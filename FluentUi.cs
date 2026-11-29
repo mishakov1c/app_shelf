@@ -81,22 +81,22 @@ namespace AppShelf
         {
             extension = extension.ToLowerInvariant();
             if (extension != ".jpg" && extension != ".jpeg" && extension != ".png")
-                throw new InvalidDataException("Поддерживаются только JPG и PNG.");
+                throw new InvalidDataException(UiLanguage.T("Поддерживаются только JPG и PNG.", "Only JPG and PNG are supported."));
             if (stream.Length == 0 || stream.Length > maxBytes)
-                throw new InvalidDataException("Недопустимый размер изображения.");
+                throw new InvalidDataException(UiLanguage.T("Недопустимый размер изображения.", "Invalid image size."));
             BitmapDecoder decoder = BitmapDecoder.Create(stream,
                 BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
             if (decoder.Frames.Count < 1)
-                throw new InvalidDataException("В файле нет изображения.");
+                throw new InvalidDataException(UiLanguage.T("В файле нет изображения.", "File contains no image."));
             BitmapFrame frame = decoder.Frames[0];
             long pixelCount = (long)frame.PixelWidth * frame.PixelHeight;
             if (pixelCount == 0 || frame.PixelWidth > 8192 ||
                 frame.PixelHeight > 8192 || pixelCount > 36000000)
-                throw new InvalidDataException("Разрешение изображения слишком большое.");
+                throw new InvalidDataException(UiLanguage.T("Разрешение изображения слишком большое.", "Image resolution is too high."));
             bool isJpeg = decoder is JpegBitmapDecoder;
             bool isPng = decoder is PngBitmapDecoder;
             if ((extension == ".png" && !isPng) || (extension != ".png" && !isJpeg))
-                throw new InvalidDataException("Содержимое изображения не соответствует расширению.");
+                throw new InvalidDataException(UiLanguage.T("Содержимое изображения не соответствует расширению.", "Image contents do not match its extension."));
             // Reading metadata alone does not detect truncated pixel data.
             int stride = checked((frame.PixelWidth * frame.Format.BitsPerPixel + 7) / 8);
             byte[] row = new byte[stride];
@@ -115,7 +115,7 @@ namespace AppShelf
                     FileAccess.Write, FileShare.None))
                 {
                     if (validate && (input.Length == 0 || input.Length > MaxFileBytes))
-                        throw new InvalidDataException("Недопустимый размер изображения.");
+                        throw new InvalidDataException(UiLanguage.T("Недопустимый размер изображения.", "Invalid image size."));
                     input.CopyTo(output);
                     output.Flush(true);
                 }
@@ -129,7 +129,7 @@ namespace AppShelf
                 try { if (File.Exists(temporary)) File.Delete(temporary); }
                 catch (Exception cleanupError)
                 {
-                    throw new AggregateException("Не удалось удалить временный файл изображения.",
+                    throw new AggregateException(UiLanguage.T("Не удалось удалить временный файл изображения.", "Could not delete temporary image file."),
                         copyError, cleanupError);
                 }
                 throw;
@@ -166,7 +166,7 @@ namespace AppShelf
                 if (resized.PixelWidth < 1 || resized.PixelHeight < 1 ||
                     resized.PixelWidth > MaxWallpaperWidth ||
                     resized.PixelHeight > MaxWallpaperHeight)
-                    throw new InvalidDataException("Не удалось уменьшить изображение до 3840 × 2160.");
+                    throw new InvalidDataException(UiLanguage.T("Не удалось уменьшить изображение до 3840 × 2160.", "Could not resize image to 3840 × 2160."));
 
                 BitmapEncoder encoder;
                 if (extension == ".png")
@@ -195,7 +195,7 @@ namespace AppShelf
                 try { if (File.Exists(temporary)) File.Delete(temporary); }
                 catch (Exception cleanupError)
                 {
-                    throw new AggregateException("Не удалось удалить временный файл фона.",
+                    throw new AggregateException(UiLanguage.T("Не удалось удалить временный файл фона.", "Could not delete temporary background file."),
                         importError, cleanupError);
                 }
                 throw;
@@ -204,13 +204,13 @@ namespace AppShelf
 
         internal static string Import(string source)
         {
-            if (!File.Exists(source)) throw new FileNotFoundException("Изображение не найдено.", source);
+            if (!File.Exists(source)) throw new FileNotFoundException(UiLanguage.T("Изображение не найдено.", "Image not found."), source);
             FileInfo details = new FileInfo(source);
             string extension = details.Extension.ToLowerInvariant();
             if (extension != ".jpg" && extension != ".jpeg" && extension != ".png")
-                throw new InvalidDataException("Поддерживаются только JPG и PNG.");
+                throw new InvalidDataException(UiLanguage.T("Поддерживаются только JPG и PNG.", "Only JPG and PNG are supported."));
             if (details.Length == 0 || details.Length > MaxFileBytes)
-                throw new InvalidDataException("Размер изображения должен быть не больше 20 МиБ.");
+                throw new InvalidDataException(UiLanguage.T("Размер изображения должен быть не больше 20 МиБ.", "Image must be no larger than 20 MiB."));
 
             int sourceWidth;
             int sourceHeight;
@@ -219,11 +219,11 @@ namespace AppShelf
                 BitmapDecoder decoder = BitmapDecoder.Create(input,
                     BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
                 if (decoder.Frames.Count < 1)
-                    throw new InvalidDataException("В файле нет изображения.");
+                    throw new InvalidDataException(UiLanguage.T("В файле нет изображения.", "File contains no image."));
                 bool isJpeg = decoder is JpegBitmapDecoder;
                 bool isPng = decoder is PngBitmapDecoder;
                 if ((extension == ".png" && !isPng) || (extension != ".png" && !isJpeg))
-                    throw new InvalidDataException("Содержимое изображения не соответствует расширению.");
+                    throw new InvalidDataException(UiLanguage.T("Содержимое изображения не соответствует расширению.", "Image contents do not match its extension."));
                 BitmapFrame frame = decoder.Frames[0];
                 sourceWidth = frame.PixelWidth;
                 sourceHeight = frame.PixelHeight;
@@ -231,7 +231,7 @@ namespace AppShelf
                 if (sourceWidth < 1 || sourceHeight < 1 ||
                     sourceWidth > 16384 || sourceHeight > 16384 ||
                     (long)sourceWidth * sourceHeight > 160000000)
-                    throw new InvalidDataException("Исходное изображение слишком большое для безопасной обработки.");
+                    throw new InvalidDataException(UiLanguage.T("Исходное изображение слишком большое для безопасной обработки.", "Source image is too large for safe processing."));
             }
 
             // FileInfo already points to a valid local filename. Preserve its
@@ -240,7 +240,7 @@ namespace AppShelf
             string displayName = Path.GetFileNameWithoutExtension(source);
             if (displayName.Length > 90) displayName = displayName.Substring(0, 90);
             displayName = displayName.Trim(' ', '.');
-            if (displayName.Length == 0) displayName = "Фон";
+            if (displayName.Length == 0) displayName = UiLanguage.T("Фон", "Background");
             Directory.CreateDirectory(DirectoryPath);
             string fileName = Guid.NewGuid().ToString("N") + "_" + displayName + extension;
             string destination = Path.Combine(DirectoryPath, fileName);
@@ -294,14 +294,14 @@ namespace AppShelf
             try
             {
                 FileInfo file = new FileInfo(FileName);
-                if (file.Length > 65536) throw new InvalidDataException("Файл размеров окон слишком большой.");
+                if (file.Length > 65536) throw new InvalidDataException(UiLanguage.T("Файл размеров окон слишком большой.", "Window size file is too large."));
                 using (FileStream input = File.OpenRead(FileName))
                 {
                     DataContractJsonSerializer serializer =
                         new DataContractJsonSerializer(typeof(List<SavedSize>));
                     List<SavedSize> restored = (List<SavedSize>)serializer.ReadObject(input);
                     if (restored == null || restored.Count > 100)
-                        throw new InvalidDataException("Повреждён список размеров окон.");
+                        throw new InvalidDataException(UiLanguage.T("Повреждён список размеров окон.", "Window size list is corrupt."));
                     foreach (SavedSize size in restored)
                         if (size != null && !String.IsNullOrWhiteSpace(size.Key) &&
                             size.Key.Length <= 150 && ValidSize(size.Width, size.Height))
@@ -360,7 +360,8 @@ namespace AppShelf
             if (window.GetType() == typeof(Window))
             {
                 string title = window.Title ?? "";
-                if (title.StartsWith("AppShelf — Поля — ", StringComparison.Ordinal))
+                if (title.StartsWith("AppShelf — Поля — ", StringComparison.Ordinal) ||
+                    title.StartsWith("AppShelf — Fields — ", StringComparison.Ordinal))
                     title = "AppShelf — Поля подборки";
                 key = title + "#" + Math.Round(window.Width) + "x" + Math.Round(window.Height);
             }
@@ -522,19 +523,19 @@ namespace AppShelf
             switch (buttons)
             {
                 case MessageBoxButton.OK:
-                    captions = new[] { "ОК" };
+                    captions = new[] { UiLanguage.T("ОК", "OK") };
                     values = new[] { MessageBoxResult.OK };
                     break;
                 case MessageBoxButton.OKCancel:
-                    captions = new[] { "ОК", "Отмена" };
+                    captions = new[] { UiLanguage.T("ОК", "OK"), UiLanguage.T("Отмена", "Cancel") };
                     values = new[] { MessageBoxResult.OK, MessageBoxResult.Cancel };
                     break;
                 case MessageBoxButton.YesNo:
-                    captions = new[] { "Да", "Нет" };
+                    captions = new[] { UiLanguage.T("Да", "Yes"), UiLanguage.T("Нет", "No") };
                     values = new[] { MessageBoxResult.Yes, MessageBoxResult.No };
                     break;
                 case MessageBoxButton.YesNoCancel:
-                    captions = new[] { "Да", "Нет", "Отмена" };
+                    captions = new[] { UiLanguage.T("Да", "Yes"), UiLanguage.T("Нет", "No"), UiLanguage.T("Отмена", "Cancel") };
                     values = new[] { MessageBoxResult.Yes, MessageBoxResult.No,
                         MessageBoxResult.Cancel };
                     break;
@@ -1534,11 +1535,13 @@ namespace AppShelf
         }
 
         private static ResourceDictionary _reminderInputs;
+        private static string _reminderInputsLocale;
 
         public static void StyleReminderInputs(Window window)
         {
-            if (_reminderInputs == null)
+            if (_reminderInputs == null || _reminderInputsLocale != UiLanguage.Current)
             {
+                _reminderInputsLocale = UiLanguage.Current;
                 // Scoped to reminder windows: keep the standard controls and their PART contracts.
                 _reminderInputs = (ResourceDictionary)XamlReader.Parse(@"
 <ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
@@ -1662,7 +1665,7 @@ namespace AppShelf
     </Popup>
    </Grid></ControlTemplate></Setter.Value></Setter>
  </Style>
-</ResourceDictionary>");
+</ResourceDictionary>".Replace("Открыть календарь", UiLanguage.T("Открыть календарь", "Open calendar")));
             }
             window.Resources.MergedDictionaries.Add(_reminderInputs);
             Style dateText = new Style(typeof(DatePickerTextBox), TextBoxStyle());
