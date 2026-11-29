@@ -59,6 +59,8 @@ namespace AppShelf
         internal static void BeginSession(string preference, string windowsLanguage)
         {
             current = Resolve(preference, windowsLanguage);
+            AppUpdate.LocalizeText = T;
+            PluginPackageStore.LocalizeText = T;
         }
 
         internal static string T(string russian, string english)
