@@ -263,7 +263,7 @@ public static class StartupSoundTests
             try { w.Show(); Drain(); Assert(!w.IsVisible && !w.ShowInTaskbar && !flashed, "Hidden startup exposed a window/taskbar button");
                 Assert(((DispatcherTimer)Get(w, "_pomodoroTimer")).IsEnabled && ((DispatcherTimer)Get(w, "_remindersTimer")).IsEnabled, "Hidden timers did not start");
                 Call(w, "SaveWindowPlacement"); Assert(Load().WindowMaximized == max && Math.Abs(Load().WindowWidth - 720) < 3 && Math.Abs(Load().WindowHeight - 510) < 3, "Hidden save lost normal/maximized geometry");
-                Forms.NotifyIcon tray = (Forms.NotifyIcon)Get(w, "_trayIcon"); ((Forms.ToolStripMenuItem)tray.ContextMenuStrip.Items[0]).PerformClick(); Drain(); Assert(w.IsVisible && w.ShowInTaskbar && w.WindowState == (max ? WindowState.Maximized : WindowState.Normal), "Tray reopen lost state");
+                Forms.NotifyIcon tray = (Forms.NotifyIcon)Get(w, "_trayIcon"); ((Forms.ToolStripMenuItem)tray.ContextMenuStrip.Items["AppShelfTrayOpen"]).PerformClick(); Drain(); Assert(w.IsVisible && w.ShowInTaskbar && w.WindowState == (max ? WindowState.Maximized : WindowState.Normal), "Tray reopen lost state");
                 Call(w, "SaveWindowPlacement"); Assert(Load().WindowMaximized == max && Math.Abs(Load().WindowWidth - 720) < 3 && Math.Abs(Load().WindowHeight - 510) < 3, "Geometry lost after hidden startup");
                 w.Hide(); object[] args = new object[] { IntPtr.Zero, 0x0312, new IntPtr(0x4711), IntPtr.Zero, false }; Call(w, "GlobalHotKeyMessage", args); Drain(); Assert(w.IsVisible && (bool)args[4], "Hotkey message did not reopen window");
             } finally { w.Close(); }
@@ -305,11 +305,14 @@ public static class StartupSoundTests
                 w.Close(); Drain();
                 Assert(!w.IsVisible && closed == 0 && tray.Visible,
                     "Close did not leave the application alive in tray");
-                ((Forms.ToolStripMenuItem)tray.ContextMenuStrip.Items[0]).PerformClick(); Drain();
+                ((Forms.ToolStripMenuItem)tray.ContextMenuStrip.Items["AppShelfTrayOpen"]).PerformClick(); Drain();
                 Assert(w.IsVisible, "Tray Open did not restore a hidden window");
                 w.Close(); Drain();
                 Assert(!w.IsVisible && closed == 0, "Second close unexpectedly exited");
-                ((Forms.ToolStripMenuItem)tray.ContextMenuStrip.Items[2]).PerformClick(); Drain();
+                Assert(tray.ContextMenuStrip.Items["AppShelfTrayUpdates"] is Forms.ToolStripMenuItem &&
+                    tray.ContextMenuStrip.Items["AppShelfTrayExit"] is Forms.ToolStripMenuItem,
+                    "Tray updates and Exit must be distinct commands");
+                ((Forms.ToolStripMenuItem)tray.ContextMenuStrip.Items["AppShelfTrayExit"]).PerformClick(); Drain();
                 Assert(closed == 1, "Tray Exit was intercepted instead of closing the application");
             } finally { if (closed == 0) ForceExit(w); }
         });
