@@ -7470,7 +7470,7 @@ namespace AppShelf
             caption.Children.Add(label);
             header.Content = caption;
             header.Tag = key;
-            header.ToolTip = "Развернуть или свернуть раздел " + title;
+            header.ToolTip = UiLanguage.T("Развернуть или свернуть раздел ", "Expand or collapse section ") + title;
             header.Click += delegate { toggle(key); };
             Border heading = new Border
             {
@@ -7541,7 +7541,7 @@ namespace AppShelf
             if (!_canSave) { ShowSaveDisabled(); return; }
             Window dialog = new Window
             {
-                Title = "AppShelf — галерея фонов", Owner = this,
+                Title = UiLanguage.T("AppShelf — галерея фонов", "AppShelf — Background gallery"), Owner = this,
                 Width = 745, Height = 535, MinWidth = 495, MinHeight = 385,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
@@ -7552,17 +7552,17 @@ namespace AppShelf
             StackPanel header = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
             DockPanel.SetDock(header, Dock.Top);
             root.Children.Add(header);
-            TextBlock heading = Text("Выбрать фон AppShelf", 23, WhiteBrush);
+            TextBlock heading = Text(UiLanguage.T("Выбрать фон AppShelf", "Choose an AppShelf background"), 23, WhiteBrush);
             heading.FontWeight = FontWeights.Bold;
             header.Children.Add(heading);
             TextBlock explanation = Text(
-                "Нажми на изображение, чтобы сразу применить его. Добавлять и удалять фоны можно в настройках.",
+                UiLanguage.T("Нажми на изображение, чтобы сразу применить его. Добавлять и удалять фоны можно в настройках.", "Click an image to apply it immediately. Add or remove backgrounds in Settings."),
                 12, MutedBrush);
             explanation.TextWrapping = TextWrapping.Wrap;
             explanation.Margin = new Thickness(0, 5, 0, 0);
             header.Children.Add(explanation);
 
-            Button close = ActionButton("Закрыть", false);
+            Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
             close.HorizontalAlignment = HorizontalAlignment.Right;
             close.Margin = new Thickness(0, 10, 0, 0);
             close.Click += delegate { dialog.Close(); };
@@ -7589,10 +7589,10 @@ namespace AppShelf
             foreach (string preset in presets)
             {
                 string selectedPreset = preset;
-                string label = preset == "blue-arcs" ? "Синие дуги" :
-                    preset == "midnight" ? "Полночь" :
-                    preset == "graphite" ? "Графит" :
-                    preset == "classic" ? "Классический" :
+                string label = preset == "blue-arcs" ? UiLanguage.T("Синие дуги", "Blue arcs") :
+                    preset == "midnight" ? UiLanguage.T("Полночь", "Midnight") :
+                    preset == "graphite" ? UiLanguage.T("Графит", "Graphite") :
+                    preset == "classic" ? UiLanguage.T("Классический", "Classic") :
                     CustomBackgroundStore.DisplayName(preset);
                 Brush thumbnail = BackgroundGalleryThumbnail(preset);
                 Button choice = ActionButton("", false);
@@ -7610,7 +7610,7 @@ namespace AppShelf
                     CornerRadius = new CornerRadius(6)
                 };
                 content.Children.Add(picture);
-                TextBlock caption = Text(thumbnail == null ? label + " (не удалось прочитать)" : label,
+                TextBlock caption = Text(thumbnail == null ? label + UiLanguage.T(" (не удалось прочитать)", " (could not read image)") : label,
                     12, WhiteBrush);
                 caption.TextTrimming = TextTrimming.CharacterEllipsis;
                 caption.MaxWidth = 190;
@@ -7654,7 +7654,7 @@ namespace AppShelf
             try { startupState = WindowsStartup.Read(); }
             catch (Exception ex)
             {
-                ShowError("Не удалось прочитать автозапуск Windows.", ex);
+                ShowError(UiLanguage.T("Не удалось прочитать автозапуск Windows.", "Could not read Windows startup settings."), ex);
                 return;
             }
             Window dialog = new Window
@@ -7679,20 +7679,20 @@ namespace AppShelf
             TextBlock settingsHint = Text(UiLanguage.T("Настрой панель под свой рабочий процесс.", "Customize the launcher for your workflow."), 12, MutedBrush);
             settingsHint.Margin = new Thickness(0, 0, 0, 19);
             layout.Children.Add(settingsHint);
-            TextBlock panelTitle = Text("НИЖНЯЯ ПАНЕЛЬ", 11, AccentBrush);
+            TextBlock panelTitle = Text(UiLanguage.T("НИЖНЯЯ ПАНЕЛЬ", "BOTTOM PANEL"), 11, AccentBrush);
             panelTitle.FontWeight = FontWeights.SemiBold;
             panelTitle.Margin = new Thickness(0, 0, 0, 12);
             layout.Children.Add(panelTitle);
-            layout.Children.Add(Text("Режим отображения:", 12, MutedBrush));
+            layout.Children.Add(Text(UiLanguage.T("Режим отображения:", "Display mode:"), 12, MutedBrush));
             ComboBox panelMode = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 5, 0, 9) };
-            panelMode.Items.Add(new ComboBoxItem { Content = "Компактный — избранные показатели", Tag = "compact" });
-            panelMode.Items.Add(new ComboBoxItem { Content = "Категории — RDP, Погода, Время", Tag = "categories" });
-            panelMode.Items.Add(new ComboBoxItem { Content = "Подробный — все показатели", Tag = "detailed" });
+            panelMode.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Компактный — избранные показатели", "Compact — favorite indicators"), Tag = "compact" });
+            panelMode.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Категории — RDP, Погода, Время", "Categories — RDP, Weather, Time"), Tag = "categories" });
+            panelMode.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Подробный — все показатели", "Detailed — all indicators"), Tag = "detailed" });
             string currentPanelMode = NormalizeBottomPanelMode(_config.BottomPanelMode);
             panelMode.SelectedIndex = currentPanelMode == "compact" ? 0 : currentPanelMode == "categories" ? 1 : 2;
             layout.Children.Add(panelMode);
             StackPanel categorySettings = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
-            categorySettings.Children.Add(Text("Видимые категории (хотя бы одна):", 12, MutedBrush));
+            categorySettings.Children.Add(Text(UiLanguage.T("Видимые категории (хотя бы одна):", "Visible categories (at least one):"), 12, MutedBrush));
             WrapPanel categoryChecks = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
             categorySettings.Children.Add(categoryChecks);
             List<string> enabledCategories = BottomPanelCategories(_config);
@@ -7701,7 +7701,7 @@ namespace AppShelf
             {
                 CheckBox check = new CheckBox
                 {
-                    Content = category == "network" ? "RDP" : category == "weather" ? "Погода" : "Время",
+                    Content = category == "network" ? "RDP" : category == "weather" ? UiLanguage.T("Погода", "Weather") : UiLanguage.T("Время", "Time"),
                     IsChecked = enabledCategories.Contains(category),
                     Tag = category, Foreground = WhiteBrush, Margin = new Thickness(0, 0, 18, 0)
                 };
@@ -7709,7 +7709,7 @@ namespace AppShelf
                 categoryChecks.Children.Add(check);
             }
             layout.Children.Add(categorySettings);
-            TextBlock favoritesLabel = Text("Избранное в компактном режиме (галочка — показывать):", 12, MutedBrush);
+            TextBlock favoritesLabel = Text(UiLanguage.T("Избранное в компактном режиме (галочка — показывать):", "Compact mode favorites (checked — visible):"), 12, MutedBrush);
             layout.Children.Add(favoritesLabel);
             ListBox favoriteList = new ListBox
             {
@@ -7735,7 +7735,7 @@ namespace AppShelf
             }
             layout.Children.Add(favoriteList);
             WrapPanel favoriteActions = new WrapPanel { Margin = new Thickness(0, 0, 0, 9) };
-            Button favoriteUp = ActionButton("↑ Выше", false);
+            Button favoriteUp = ActionButton(UiLanguage.T("↑ Выше", "↑ Up"), false);
             favoriteUp.Click += delegate
             {
                 int i = favoriteList.SelectedIndex;
@@ -7746,7 +7746,7 @@ namespace AppShelf
                 favoriteList.SelectedIndex = i - 1;
             };
             favoriteActions.Children.Add(favoriteUp);
-            Button favoriteDown = ActionButton("↓ Ниже", false);
+            Button favoriteDown = ActionButton(UiLanguage.T("↓ Ниже", "↓ Down"), false);
             favoriteDown.Click += delegate
             {
                 int i = favoriteList.SelectedIndex;
@@ -7789,55 +7789,55 @@ namespace AppShelf
             updateFavoriteAvailability();
             CheckBox weather = new CheckBox
             {
-                Content = "Показывать погоду", IsChecked = _config.ShowWeather,
+                Content = UiLanguage.T("Показывать погоду", "Show weather"), IsChecked = _config.ShowWeather,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 10)
             };
             layout.Children.Add(weather);
             CheckBox pomodoro = new CheckBox
             {
-                Content = "Показывать таймер Помодоро", IsChecked = _config.ShowPomodoro,
+                Content = UiLanguage.T("Показывать таймер Помодоро", "Show Pomodoro timer"), IsChecked = _config.ShowPomodoro,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 11)
             };
             layout.Children.Add(pomodoro);
             CheckBox countdown = new CheckBox
             {
-                Content = "Показывать обычный таймер", IsChecked = _config.ShowCountdownTimer != false,
+                Content = UiLanguage.T("Показывать обычный таймер", "Show countdown timer"), IsChecked = _config.ShowCountdownTimer != false,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 11)
             };
             layout.Children.Add(countdown);
-            TextBlock sessionTitle = Text("УДАЛЁННЫЙ СЕАНС", 11, AccentBrush);
+            TextBlock sessionTitle = Text(UiLanguage.T("УДАЛЁННЫЙ СЕАНС", "REMOTE SESSION"), 11, AccentBrush);
             sessionTitle.FontWeight = FontWeights.SemiBold;
             sessionTitle.Margin = new Thickness(0, 7, 0, 10);
             layout.Children.Add(sessionTitle);
             CheckBox rdp = new CheckBox
             {
-                Content = "Не давать простаивать RDP-сеансу (только внутри RDP)",
+                Content = UiLanguage.T("Не давать простаивать RDP-сеансу (только внутри RDP)", "Keep RDP session awake (within RDP only)"),
                 IsChecked = _config.RdpKeepAwake, Foreground = WhiteBrush,
                 Margin = new Thickness(0, 0, 0, 5)
             };
             layout.Children.Add(rdp);
-            TextBlock rdpNote = Text("Режим отправляет F15 при бездействии раз в ~50 с. Может не отменять политики сервера.", 11, MutedBrush);
+            TextBlock rdpNote = Text(UiLanguage.T("Режим отправляет F15 при бездействии раз в ~50 с. Может не отменять политики сервера.", "Sends F15 during inactivity approximately every 50 seconds. May not override server policies."), 11, MutedBrush);
             rdpNote.TextWrapping = TextWrapping.Wrap;
             rdpNote.Margin = new Thickness(16, 0, 0, 10);
             layout.Children.Add(rdpNote);
-            TextBlock weatherTitle = Text("ПОГОДА", 11, AccentBrush);
+            TextBlock weatherTitle = Text(UiLanguage.T("ПОГОДА", "WEATHER"), 11, AccentBrush);
             weatherTitle.FontWeight = FontWeights.SemiBold;
             weatherTitle.Margin = new Thickness(0, 2, 0, 9);
             layout.Children.Add(weatherTitle);
-            layout.Children.Add(Text("Город для погоды:", 12, MutedBrush));
+            layout.Children.Add(Text(UiLanguage.T("Город для погоды:", "Weather city:"), 12, MutedBrush));
             TextBox city = new TextBox
             {
                 Text = _config.WeatherCity ?? "", Height = 29,
                 Padding = new Thickness(5, 3, 5, 3), Margin = new Thickness(0, 5, 0, 12)
             };
             layout.Children.Add(city);
-            layout.Children.Add(Text("Источник прогноза:", 12, MutedBrush));
+            layout.Children.Add(Text(UiLanguage.T("Источник прогноза:", "Forecast provider:"), 12, MutedBrush));
             ComboBox weatherProvider = new ComboBox { Height = 30, Margin = new Thickness(0, 5, 0, 8) };
             weatherProvider.Style = panelMode.Style;
             foreach (ResourceDictionary styles in panelMode.Resources.MergedDictionaries)
                 weatherProvider.Resources.MergedDictionaries.Add(styles);
-            weatherProvider.Items.Add(new ComboBoxItem { Content = "MET Norway — бесплатно, без ключа", Tag = "metno" });
-            weatherProvider.Items.Add(new ComboBoxItem { Content = "Open-Meteo — бесплатно, без ключа", Tag = "openmeteo" });
+            weatherProvider.Items.Add(new ComboBoxItem { Content = UiLanguage.T("MET Norway — бесплатно, без ключа", "MET Norway — free, no API key"), Tag = "metno" });
+            weatherProvider.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Open-Meteo — бесплатно, без ключа", "Open-Meteo — free, no API key"), Tag = "openmeteo" });
             for (int i = 0; i < weatherProvider.Items.Count; i++)
             {
                 if ((string)((ComboBoxItem)weatherProvider.Items[i]).Tag == _config.WeatherProvider)
@@ -7845,30 +7845,30 @@ namespace AppShelf
             }
             if (weatherProvider.SelectedIndex < 0) weatherProvider.SelectedIndex = 0;
             layout.Children.Add(weatherProvider);
-            TextBlock providerNote = Text("MET Norway и Open-Meteo не требуют API-ключа для личного некоммерческого использования. Данные имеют отдельную лицензию CC BY 4.0; источники и ссылки на лицензии указаны в окне прогноза. Для коммерческого использования Open-Meteo нужен соответствующий тариф.", 11, MutedBrush);
+            TextBlock providerNote = Text(UiLanguage.T("MET Norway и Open-Meteo не требуют API-ключа для личного некоммерческого использования. Данные имеют отдельную лицензию CC BY 4.0; источники и ссылки на лицензии указаны в окне прогноза. Для коммерческого использования Open-Meteo нужен соответствующий тариф.", "MET Norway and Open-Meteo do not require an API key for personal non-commercial use. Data is separately licensed under CC BY 4.0; sources and license links are in the forecast window. Commercial use of Open-Meteo requires an appropriate plan."), 11, MutedBrush);
             providerNote.TextWrapping = TextWrapping.Wrap;
             providerNote.Margin = new Thickness(0, 0, 0, 12);
             layout.Children.Add(providerNote);
             CheckBox tray = new CheckBox
             {
-                Content = "При закрытии окна сворачивать в трей", IsChecked = _config.CloseToTrayEnabled,
+                Content = UiLanguage.T("При закрытии окна сворачивать в трей", "Minimize to tray when closing the window"), IsChecked = _config.CloseToTrayEnabled,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 12)
             };
             layout.Children.Add(tray);
-            TextBlock startupTitle = Text("ЗАПУСК WINDOWS", 11, AccentBrush);
+            TextBlock startupTitle = Text(UiLanguage.T("ЗАПУСК WINDOWS", "WINDOWS STARTUP"), 11, AccentBrush);
             startupTitle.FontWeight = FontWeights.SemiBold;
             startupTitle.Margin = new Thickness(0, 5, 0, 10);
             layout.Children.Add(startupTitle);
             CheckBox launchAtLogin = new CheckBox
             {
-                Content = "Запускать AppShelf при входе в Windows",
+                Content = UiLanguage.T("Запускать AppShelf при входе в Windows", "Start AppShelf when signing in to Windows"),
                 IsChecked = startupState.Enabled,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 9)
             };
             layout.Children.Add(launchAtLogin);
             CheckBox launchHidden = new CheckBox
             {
-                Content = "При автозапуске сразу скрывать в трей",
+                Content = UiLanguage.T("При автозапуске сразу скрывать в трей", "Start minimized to tray"),
                 IsChecked = startupState.InTray, IsEnabled = startupState.Enabled,
                 Foreground = WhiteBrush, Margin = new Thickness(16, 0, 0, 8)
             };
@@ -7876,41 +7876,41 @@ namespace AppShelf
             launchAtLogin.Unchecked += delegate { launchHidden.IsEnabled = false; };
             layout.Children.Add(launchHidden);
             TextBlock startupNote = Text(
-                "Автозапуск действует для текущего пользователя Windows и привязан к расположению EXE. " +
-                "После перемещения программы нажми «Сохранить», чтобы обновить путь.",
+                UiLanguage.T("Автозапуск действует для текущего пользователя Windows и привязан к расположению EXE. ", "Startup applies to the current Windows user and depends on the EXE location. ") +
+                UiLanguage.T("После перемещения программы нажми «Сохранить», чтобы обновить путь.", "After moving the program, click Save to update the path."),
                 11, MutedBrush);
             startupNote.TextWrapping = TextWrapping.Wrap;
             startupNote.Margin = new Thickness(0, 0, 0, 13);
             layout.Children.Add(startupNote);
 
-            TextBlock soundsTitle = Text("ЗВУКОВЫЕ УВЕДОМЛЕНИЯ", 11, AccentBrush);
+            TextBlock soundsTitle = Text(UiLanguage.T("ЗВУКОВЫЕ УВЕДОМЛЕНИЯ", "NOTIFICATION SOUNDS"), 11, AccentBrush);
             soundsTitle.FontWeight = FontWeights.SemiBold;
             soundsTitle.Margin = new Thickness(0, 0, 0, 10);
             layout.Children.Add(soundsTitle);
             CheckBox sounds = new CheckBox
             {
-                Content = "Включить звуки AppShelf",
+                Content = UiLanguage.T("Включить звуки AppShelf", "Enable AppShelf sounds"),
                 IsChecked = _config.SoundsEnabled != false,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 9)
             };
             layout.Children.Add(sounds);
             CheckBox pomodoroSound = new CheckBox
             {
-                Content = "Звук окончания этапа Помодоро",
+                Content = UiLanguage.T("Звук окончания этапа Помодоро", "Pomodoro phase completion sound"),
                 IsChecked = _config.PomodoroSoundEnabled != false,
                 Foreground = WhiteBrush, Margin = new Thickness(16, 0, 0, 8),
                 IsEnabled = sounds.IsChecked == true
             };
             CheckBox reminderSound = new CheckBox
             {
-                Content = "Звук напоминаний",
+                Content = UiLanguage.T("Звук напоминаний", "Reminder sound"),
                 IsChecked = _config.RemindersSoundEnabled == true,
                 Foreground = WhiteBrush, Margin = new Thickness(16, 0, 0, 8),
                 IsEnabled = sounds.IsChecked == true
             };
             CheckBox countdownSound = new CheckBox
             {
-                Content = "Звук завершения обычного таймера",
+                Content = UiLanguage.T("Звук завершения обычного таймера", "Countdown completion sound"),
                 IsChecked = _config.CountdownSoundEnabled != false,
                 Foreground = WhiteBrush, Margin = new Thickness(16, 0, 0, 8),
                 IsEnabled = sounds.IsChecked == true
@@ -7921,30 +7921,30 @@ namespace AppShelf
             layout.Children.Add(reminderSound);
             layout.Children.Add(countdownSound);
             TextBlock soundNote = Text(
-                "Используются звуки Windows. Громкость и звуки системных уведомлений в трее зависят от настроек Windows.",
+                UiLanguage.T("Используются звуки Windows. Громкость и звуки системных уведомлений в трее зависят от настроек Windows.", "Uses Windows sounds. Volume and tray notification sounds depend on Windows settings."),
                 11, MutedBrush);
             soundNote.TextWrapping = TextWrapping.Wrap;
             soundNote.Margin = new Thickness(0, 0, 0, 16);
             layout.Children.Add(soundNote);
-            TextBlock note = Text("Ctrl+Alt+Space — показать/скрыть окно. Крестик и Alt+F4 действуют согласно настройке сворачивания в трей. Команда «Выход» в трее всегда завершает AppShelf.", 11, MutedBrush);
+            TextBlock note = Text(UiLanguage.T("Ctrl+Alt+Space — показать/скрыть окно. Крестик и Alt+F4 действуют согласно настройке сворачивания в трей. Команда «Выход» в трее всегда завершает AppShelf.", "Ctrl+Alt+Space — show or hide the window. Close and Alt+F4 follow the minimize-to-tray setting. Exit in the tray always closes AppShelf."), 11, MutedBrush);
             note.TextWrapping = TextWrapping.Wrap;
             layout.Children.Add(note);
             CheckBox groupingSetting = new CheckBox
             {
-                Content = "Группировка приложений", IsChecked = _config.GroupingEnabled,
+                Content = UiLanguage.T("Группировка приложений", "Group applications"), IsChecked = _config.GroupingEnabled,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 9)
             };
-            TextBlock tileSettingLabel = Text("Режим плиток:", 12, MutedBrush);
+            TextBlock tileSettingLabel = Text(UiLanguage.T("Режим плиток:", "Tile mode:"), 12, MutedBrush);
             ComboBox tileSetting = new ComboBox { MinHeight = 33, Margin = new Thickness(0, 4, 0, 10) };
-            tileSetting.Items.Add(new ComboBoxItem { Content = "Компактный", Tag = "compact" });
-            tileSetting.Items.Add(new ComboBoxItem { Content = "Обычный", Tag = "normal" });
-            tileSetting.Items.Add(new ComboBoxItem { Content = "Обычный с подписями", Tag = "labeled" });
+            tileSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Компактный", "Compact"), Tag = "compact" });
+            tileSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Обычный", "Standard"), Tag = "normal" });
+            tileSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Обычный с подписями", "Standard with labels"), Tag = "labeled" });
             string activeTileMode = CurrentTileDisplayMode();
             tileSetting.SelectedIndex = activeTileMode == "compact" ? 0 : activeTileMode == "normal" ? 1 : 2;
             tileSetting.Style = panelMode.Style;
             foreach (ResourceDictionary styles in panelMode.Resources.MergedDictionaries)
                 tileSetting.Resources.MergedDictionaries.Add(styles);
-            TextBlock tileScaleLabel = Text("Размер плиток:", 12, MutedBrush);
+            TextBlock tileScaleLabel = Text(UiLanguage.T("Размер плиток:", "Tile size:"), 12, MutedBrush);
             tileScaleLabel.Margin = new Thickness(0, 0, 0, 2);
             Grid tileScaleRow = new Grid { Height = 27, Margin = new Thickness(0, 0, 0, 9) };
             tileScaleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -7967,10 +7967,10 @@ namespace AppShelf
             {
                 tileScaleValue.Text = FluentUi.NormalizeTileScale((int)Math.Round(tileScaleSlider.Value)) + "%";
             };
-            TextBlock groupModeDescription = Text("Свободное полотно — общая сетка групп и виджетов.", 12, MutedBrush);
+            TextBlock groupModeDescription = Text(UiLanguage.T("Свободное полотно — общая сетка групп и виджетов.", "Free canvas — shared grid for groups and widgets."), 12, MutedBrush);
             groupModeDescription.TextWrapping = TextWrapping.Wrap;
             groupModeDescription.Margin = new Thickness(0, 4, 0, 10);
-            TextBlock canvasStepLabel = Text("Шаг сетки:", 12, MutedBrush);
+            TextBlock canvasStepLabel = Text(UiLanguage.T("Шаг сетки:", "Grid spacing:"), 12, MutedBrush);
             ComboBox canvasStepSetting = new ComboBox { MinHeight = 33, Margin = new Thickness(0, 4, 0, 10),
                 Style = tileSetting.Style };
             foreach (ResourceDictionary styles in tileSetting.Resources.MergedDictionaries)
@@ -7978,14 +7978,14 @@ namespace AppShelf
             foreach (int step in new[] { 10, 20, 30, 40 })
                 canvasStepSetting.Items.Add(new ComboBoxItem { Content = step + " DIP", Tag = step,
                     IsSelected = step == FreeCanvasLayout.NormalizeStep(_config.CanvasGridStep) });
-            TextBlock canvasViewportLabel = Text("При уменьшении окна:", 12, MutedBrush);
+            TextBlock canvasViewportLabel = Text(UiLanguage.T("При уменьшении окна:", "When shrinking the window:"), 12, MutedBrush);
             ComboBox canvasViewportSetting = new ComboBox { MinHeight = 33, Margin = new Thickness(0, 4, 0, 10),
                 Style = tileSetting.Style };
             foreach (ResourceDictionary styles in tileSetting.Resources.MergedDictionaries)
                 canvasViewportSetting.Resources.MergedDictionaries.Add(styles);
             string viewportMode = FreeCanvasLayout.NormalizeViewportMode(_config.CanvasViewportMode);
             string[] viewportKeys = { "adaptive", "scale", "collapse", "scroll" };
-            string[] viewportTitles = { "Адаптивная расстановка", "Масштабирование (не ниже 75%)", "Сворачивание групп", "Прокрутка полотна" };
+            string[] viewportTitles = { UiLanguage.T("Адаптивная расстановка", "Adaptive layout"), UiLanguage.T("Масштабирование (не ниже 75%)", "Scaling (minimum 75%)"), UiLanguage.T("Сворачивание групп", "Collapse groups"), UiLanguage.T("Прокрутка полотна", "Scroll canvas") };
             for (int i = 0; i < viewportKeys.Length; i++)
                 canvasViewportSetting.Items.Add(new ComboBoxItem { Content = viewportTitles[i], Tag = viewportKeys[i], IsSelected = viewportMode == viewportKeys[i] });
 
@@ -7999,12 +7999,12 @@ namespace AppShelf
             groupingSetting.Unchecked += delegate { refreshGroupLayoutControls(); };
             refreshGroupLayoutControls();
 
-            TextBlock backgroundSettingLabel = Text("Фон главного окна:", 12, MutedBrush);
+            TextBlock backgroundSettingLabel = Text(UiLanguage.T("Фон главного окна:", "Main window background:"), 12, MutedBrush);
             ComboBox backgroundSetting = new ComboBox { MinHeight = 33, Margin = new Thickness(0, 4, 0, 10) };
-            backgroundSetting.Items.Add(new ComboBoxItem { Content = "Синие дуги", Tag = "blue-arcs" });
-            backgroundSetting.Items.Add(new ComboBoxItem { Content = "Тёмная ночь", Tag = "midnight" });
-            backgroundSetting.Items.Add(new ComboBoxItem { Content = "Графит", Tag = "graphite" });
-            backgroundSetting.Items.Add(new ComboBoxItem { Content = "Классический", Tag = "classic" });
+            backgroundSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Синие дуги", "Blue arcs"), Tag = "blue-arcs" });
+            backgroundSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Тёмная ночь", "Dark night"), Tag = "midnight" });
+            backgroundSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Графит", "Graphite"), Tag = "graphite" });
+            backgroundSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Классический", "Classic"), Tag = "classic" });
             foreach (string customPreset in CustomBackgroundStore.ListPresets())
                 backgroundSetting.Items.Add(new ComboBoxItem
                 {
@@ -8041,8 +8041,8 @@ namespace AppShelf
             {
                 Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10)
             };
-            Button addBackgroundButton = ActionButton("Добавить фон…", false);
-            Button removeBackgroundButton = ActionButton("Удалить фон", false);
+            Button addBackgroundButton = ActionButton(UiLanguage.T("Добавить фон…", "Add background…"), false);
+            Button removeBackgroundButton = ActionButton(UiLanguage.T("Удалить фон", "Remove background"), false);
             addBackgroundButton.IsEnabled = _canSave;
             removeBackgroundButton.IsEnabled = _canSave &&
                 CustomBackgroundStore.IsCustomPreset(activeBackgroundPreset);
@@ -8059,8 +8059,8 @@ namespace AppShelf
             {
                 OpenFileDialog picker = new OpenFileDialog
                 {
-                    Title = "Добавить собственный фон AppShelf",
-                    Filter = "Изображения (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png",
+                    Title = UiLanguage.T("Добавить собственный фон AppShelf", "Add custom AppShelf background"),
+                    Filter = UiLanguage.T("Изображения (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png", "Images (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png"),
                     Multiselect = false, CheckFileExists = true
                 };
                 if (picker.ShowDialog(dialog) != true) return;
@@ -8077,7 +8077,7 @@ namespace AppShelf
                     backgroundSetting.SelectedItem = choice;
                     refreshBackgroundActions();
                 }
-                catch (Exception ex) { ShowError("Не удалось добавить фон.", ex); }
+                catch (Exception ex) { ShowError(UiLanguage.T("Не удалось добавить фон.", "Could not add background."), ex); }
             };
             removeBackgroundButton.Click += delegate
             {
@@ -8086,9 +8086,9 @@ namespace AppShelf
                 string preset = selected.Tag as string;
                 if (!CustomBackgroundStore.IsCustomPreset(preset)) return;
                 if (MessageBox.Show(dialog,
-                    "Удалить пользовательский фон «" + CustomBackgroundStore.DisplayName(preset) +
-                    "»? Изменение вступит в силу после сохранения настроек.",
-                    "AppShelf — удалить фон", MessageBoxButton.YesNo,
+                    UiLanguage.T("Удалить пользовательский фон «", "Remove custom background «") + CustomBackgroundStore.DisplayName(preset) +
+                    UiLanguage.T("»? Изменение вступит в силу после сохранения настроек.", "»? Changes take effect after saving settings."),
+                    UiLanguage.T("AppShelf — удалить фон", "AppShelf — Remove background"), MessageBoxButton.YesNo,
                     MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 if (addedBackgrounds.Contains(preset))
                 {
@@ -8099,7 +8099,7 @@ namespace AppShelf
                     }
                     catch (Exception ex)
                     {
-                        ShowError("Не удалось удалить фон.", ex);
+                        ShowError(UiLanguage.T("Не удалось удалить фон.", "Could not remove background."), ex);
                         return;
                     }
                 }
@@ -8111,7 +8111,7 @@ namespace AppShelf
             backgroundSetting.SelectionChanged += delegate { refreshBackgroundActions(); };
             refreshBackgroundActions();
 
-            TextBlock bottomOpacityLabel = Text("Непрозрачность нижней панели:", 12, MutedBrush);
+            TextBlock bottomOpacityLabel = Text(UiLanguage.T("Непрозрачность нижней панели:", "Bottom panel opacity:"), 12, MutedBrush);
             bottomOpacityLabel.Margin = new Thickness(0, 0, 0, 2);
             Grid bottomOpacityRow = new Grid { Height = 27, Margin = new Thickness(0, 0, 0, 11) };
             bottomOpacityRow.ColumnDefinitions.Add(
@@ -8138,7 +8138,7 @@ namespace AppShelf
                 if (dialog.IsVisible) ApplyBottomPanelOpacity(value);
             };
 
-            TextBlock groupOpacityLabel = Text("Непрозрачность групп:", 12, MutedBrush);
+            TextBlock groupOpacityLabel = Text(UiLanguage.T("Непрозрачность групп:", "Group opacity:"), 12, MutedBrush);
             groupOpacityLabel.Margin = new Thickness(0, 0, 0, 2);
             Grid opacityRow = new Grid { Height = 27, Margin = new Thickness(0, 0, 0, 6) };
             opacityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -8159,7 +8159,7 @@ namespace AppShelf
 
             // Compact in-dialog preview: real application icons and the exact group
             // brushes. This remains visible even when Settings covers the main window.
-            TextBlock previewCaption = Text("Предпросмотр группы", 11, MutedBrush);
+            TextBlock previewCaption = Text(UiLanguage.T("Предпросмотр группы", "Group preview"), 11, MutedBrush);
             previewCaption.Margin = new Thickness(0, 4, 0, 5);
             Border previewBackdrop = new Border
             {
@@ -8177,7 +8177,7 @@ namespace AppShelf
             previewBackdrop.Child = previewGroup;
             StackPanel previewContents = new StackPanel();
             previewGroup.Child = previewContents;
-            string sampleGroup = _config.Groups.Count > 0 ? _config.Groups[0] : "Приложения";
+            string sampleGroup = _config.Groups.Count > 0 ? _config.Groups[0] : UiLanguage.T("Приложения", "Applications");
             TextBlock previewTitle = Text(sampleGroup, 11, WhiteBrush);
             previewTitle.FontWeight = FontWeights.Medium;
             previewContents.Children.Add(previewTitle);
@@ -8251,17 +8251,17 @@ namespace AppShelf
             refreshGroupPreview();
             CheckBox topmostSetting = new CheckBox
             {
-                Content = "Поверх остальных окон", IsChecked = _config.AlwaysOnTop,
+                Content = UiLanguage.T("Поверх остальных окон", "Always on top"), IsChecked = _config.AlwaysOnTop,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 5)
             };
             CheckBox collectionsSetting = new CheckBox
             {
-                Content = "Включить модуль «Подборки»",
+                Content = UiLanguage.T("Включить модуль «Подборки»", "Enable Collections module"),
                 IsChecked = _config.ShowCollections != false,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 10)
             };
             string pendingZipRestore = null;
-            Button backupSettings = ActionButton("Экспорт / импорт данных…", false);
+            Button backupSettings = ActionButton(UiLanguage.T("Экспорт / импорт данных…", "Export / import data…"), false);
             backupSettings.HorizontalAlignment = HorizontalAlignment.Left;
             backupSettings.Click += delegate
             {
@@ -8471,10 +8471,10 @@ namespace AppShelf
             AddSettingsSection(accordionRows, "appearance", UiLanguage.T("Внешний вид", "Appearance"),
                 new List<UIElement> { appearanceFrame },
                 sections, arrows, headers, toggleSection);
-            TextBlock networkPluginHint = Text("Сетевые проверки и диагностика теперь доступны в отдельном плагине «Сеть». " +
-                "При первом включении прежние настройки будут предложены к переносу.", 12, MutedBrush);
+            TextBlock networkPluginHint = Text(UiLanguage.T("Сетевые проверки и диагностика теперь доступны в отдельном плагине «Сеть». ", "Network checks and diagnostics are now available in the separate Network plugin. ") +
+                UiLanguage.T("При первом включении прежние настройки будут предложены к переносу.", "Migration of previous settings will be offered on first activation."), 12, MutedBrush);
             networkPluginHint.TextWrapping = TextWrapping.Wrap;
-            Button networkPluginButton = ActionButton("Открыть менеджер плагинов…", false);
+            Button networkPluginButton = ActionButton(UiLanguage.T("Открыть менеджер плагинов…", "Open plugin manager…"), false);
             networkPluginButton.Tag = "NetworkPluginSettings";
             networkPluginButton.Click += delegate { ShowPluginManager(dialog); };
             AddSettingsSection(accordionRows, "network", UiLanguage.T("Сеть — плагин", "Network — plugin"),
@@ -8497,15 +8497,15 @@ namespace AppShelf
                 windowsItems, sections, arrows, headers, toggleSection);
             AddSettingsSection(accordionRows, "collections", UiLanguage.T("Подборки", "Collections"),
                 new List<UIElement> { collectionsSetting }, sections, arrows, headers, toggleSection);
-            Button pluginSettings = ActionButton("Управление плагинами…", true);
+            Button pluginSettings = ActionButton(UiLanguage.T("Управление плагинами…", "Manage plugins…"), true);
             pluginSettings.Click += delegate { ShowPluginManager(dialog); };
-            TextBlock pluginHint = Text("Установка, обновление, удаление и резервирование данных плагинов.", 12, MutedBrush);
+            TextBlock pluginHint = Text(UiLanguage.T("Установка, обновление, удаление и резервирование данных плагинов.", "Install, update, remove and back up plugin data."), 12, MutedBrush);
             pluginHint.TextWrapping = TextWrapping.Wrap;
             AddSettingsSection(accordionRows, "plugins", UiLanguage.T("Плагины", "Plugins"),
                 new List<UIElement> { pluginSettings, pluginHint }, sections, arrows, headers, toggleSection);
-            Button updateSettings = ActionButton("Настройки проверки обновлений…", false);
+            Button updateSettings = ActionButton(UiLanguage.T("Настройки проверки обновлений…", "Update check settings…"), false);
             updateSettings.Click += delegate { ShowAutomaticUpdateWindow(dialog); };
-            TextBlock updateHint = Text("Фоновые проверки AppShelf и плагинов, периодичность, каналы и уведомления. Установка только вручную.", 12, MutedBrush);
+            TextBlock updateHint = Text(UiLanguage.T("Фоновые проверки AppShelf и плагинов, периодичность, каналы и уведомления. Установка только вручную.", "Background checks for AppShelf and plugins, intervals, channels and notifications. Installation is manual only."), 12, MutedBrush);
             updateHint.TextWrapping = TextWrapping.Wrap;
             AddSettingsSection(accordionRows, "updates", UiLanguage.T("Обновления", "Updates"),
                 new List<UIElement> { updateHint, updateSettings }, sections, arrows, headers, toggleSection);
@@ -8565,9 +8565,9 @@ namespace AppShelf
                 if (rdp.IsChecked == true && !_config.RdpKeepAwake)
                 {
                     if (MessageBox.Show(this,
-                        "AppShelf будет отправлять F15 при бездействии только если работает внутри RDP-сеанса. " +
-                        "Это может влиять на приложения и не гарантирует отмену серверных ограничений. Включить?",
-                        "AppShelf — антипростой RDP", MessageBoxButton.YesNo,
+                        UiLanguage.T("AppShelf будет отправлять F15 при бездействии только если работает внутри RDP-сеанса. ", "AppShelf sends F15 during inactivity only when running inside an RDP session. ") +
+                        UiLanguage.T("Это может влиять на приложения и не гарантирует отмену серверных ограничений. Включить?", "This may affect applications and does not guarantee bypassing server restrictions. Enable?"),
+                        UiLanguage.T("AppShelf — антипростой RDP", "AppShelf — RDP keep-awake"), MessageBoxButton.YesNo,
                         MessageBoxImage.Question) != MessageBoxResult.Yes)
                         rdp.IsChecked = false;
                 }
@@ -8646,7 +8646,7 @@ namespace AppShelf
                         try { WindowsStartup.WriteRaw(previousRunValue); }
                         catch (Exception rollbackError) { ConfigStore.Log(rollbackError); }
                     }
-                    ShowError("Не удалось настроить автозапуск Windows.", ex);
+                    ShowError(UiLanguage.T("Не удалось настроить автозапуск Windows.", "Could not configure Windows startup."), ex);
                     return;
                 }
                 if (!SaveConfigChanges(pending))
@@ -8654,7 +8654,7 @@ namespace AppShelf
                     if (attemptedRegistryChange)
                     {
                         try { WindowsStartup.WriteRaw(previousRunValue); }
-                        catch (Exception ex) { ShowError("Не удалось восстановить прежний автозапуск Windows.", ex); }
+                        catch (Exception ex) { ShowError(UiLanguage.T("Не удалось восстановить прежний автозапуск Windows.", "Could not restore previous Windows startup settings."), ex); }
                     }
                     return;
                 }
@@ -8714,7 +8714,7 @@ namespace AppShelf
             try { ConfigStore.Save(pending); }
             catch (Exception ex)
             {
-                if (reportError) ShowError("Не удалось сохранить настройки.", ex);
+                if (reportError) ShowError(UiLanguage.T("Не удалось сохранить настройки.", "Could not save settings."), ex);
                 else ConfigStore.Log(ex);
                 return false;
             }
