@@ -3502,18 +3502,18 @@ namespace AppShelf
                 _trayIcon.Icon = _trayDrawingIcon;
                 _trayIcon.Text = "AppShelf — быстрый запуск";
                 Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
-                Forms.ToolStripMenuItem show = new Forms.ToolStripMenuItem("Открыть AppShelf");
+                Forms.ToolStripMenuItem show = new Forms.ToolStripMenuItem("Открыть AppShelf") { Name = "AppShelfTrayOpen" };
                 show.Click += delegate { ShowPanel(); };
                 menu.Items.Add(show);
                 Forms.ToolStripMenuItem remindersMenu = new Forms.ToolStripMenuItem("Напоминания");
                 remindersMenu.Click += delegate { Dispatcher.BeginInvoke(new Action(ShowRemindersWindow)); };
                 menu.Items.Add(remindersMenu);
-                Forms.ToolStripMenuItem updatesMenu = new Forms.ToolStripMenuItem("Обновления…");
+                Forms.ToolStripMenuItem updatesMenu = new Forms.ToolStripMenuItem("Обновления…") { Name = "AppShelfTrayUpdates" };
                 updatesMenu.Click += delegate { Dispatcher.BeginInvoke(new Action(delegate {
                     ShowPanel(); ShowAutomaticUpdateWindow(this);
                 })); };
                 menu.Items.Add(updatesMenu);
-                Forms.ToolStripMenuItem exit = new Forms.ToolStripMenuItem("Выход");
+                Forms.ToolStripMenuItem exit = new Forms.ToolStripMenuItem("Выход") { Name = "AppShelfTrayExit" };
                 exit.Click += delegate
                 {
                     // Closing from the tray is an explicit exit, never a hide.
