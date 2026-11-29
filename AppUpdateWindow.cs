@@ -160,6 +160,77 @@ namespace AppShelf
         private int _automaticPluginGeneration;
         private bool _automaticPluginManagerOpen, _automaticInventoryChanged;
         private Window _automaticUpdateWindow;
+        private Button _automaticUpdateIndicator;
+
+        private int AutomaticUpdateCount
+        {
+            get { return _automaticUpdateBatch == null ? 0 : _automaticUpdateBatch.Available.Count; }
+        }
+
+        private void DetachAutomaticUpdateIndicator()
+        {
+            if (_automaticUpdateIndicator == null) return;
+            Panel parent = _automaticUpdateIndicator.Parent as Panel;
+            if (parent != null) parent.Children.Remove(_automaticUpdateIndicator);
+        }
+
+        private void PlaceAutomaticUpdateIndicator(string mode, bool expanded)
+        {
+            if (AutomaticUpdateCount == 0) return;
+            WrapPanel target = mode == "categories" ? (_pluginWidgets == null ? null : _pluginWidgets.IndicatorHost) :
+                mode == "compact" && !expanded ? _bottomCompactItems : _bottomFullMonitors;
+            if (target == null) return;
+            if (_automaticUpdateIndicator == null)
+            {
+                Button card = ActionButton("", false);
+                card.Tag = "AutomaticUpdateIndicator";
+                card.Margin = new Thickness(0, 0, 8, 8);
+                card.MinHeight = 32;
+                card.Padding = new Thickness(11, 6, 11, 6);
+                card.Foreground = FluentUi.Accent;
+                card.Background = FluentUi.SurfaceRaised;
+                card.BorderBrush = FluentUi.Accent;
+                card.Click += delegate { ShowAutomaticUpdateWindow(this); };
+                ContextMenu menu = new ContextMenu();
+                menu.Items.Add(MenuAction("Открыть обновления…", delegate { ShowAutomaticUpdateWindow(this); }));
+                AttachBottomContextMenu(card, menu);
+                card.SizeChanged += delegate
+                {
+                    if (NormalizeBottomPanelMode(_config.BottomPanelMode) == "compact")
+                        AlignCompactExpandButton();
+                };
+                _automaticUpdateIndicator = card;
+            }
+            UpdateAutomaticIndicatorText();
+            if (_automaticUpdateIndicator.Parent != target)
+            {
+                DetachAutomaticUpdateIndicator();
+                target.Children.Add(_automaticUpdateIndicator);
+            }
+            // The categories host is shared with plugin indicators but this
+            // built-in indicator is not a plugin placement and is never saved.
+            if (mode == "categories" && _pluginWidgets != null)
+                _pluginWidgets.AttachIndicatorPanel(null);
+        }
+
+        private void UpdateAutomaticIndicatorText()
+        {
+            if (_automaticUpdateIndicator == null || AutomaticUpdateCount == 0) return;
+            string caption = "Обновления (" + AutomaticUpdateCount + ")";
+            _automaticUpdateIndicator.Content = caption;
+            System.Windows.Automation.AutomationProperties.SetName(_automaticUpdateIndicator, caption);
+            _automaticUpdateIndicator.ToolTip = String.Join("\n",
+                _automaticUpdateBatch.Available.ConvertAll(delegate(AppUpdate.UpdateNotice n) { return n.Caption; }).ToArray()) +
+                "\nНажми, чтобы открыть обновления.";
+        }
+
+        private void RefreshAutomaticUpdateIndicator()
+        {
+            if (_bottomPanelLayout == null || _automaticUpdateStopped) return;
+            bool attached = _automaticUpdateIndicator != null && _automaticUpdateIndicator.Parent != null;
+            if (attached != (AutomaticUpdateCount != 0)) ApplyBottomPanelMode();
+            else if (attached) UpdateAutomaticIndicatorText();
+        }
         private Action _refreshAutomaticUpdateWindow;
         private string AutomaticUpdateStatePath { get { return Path.Combine(ConfigStore.DirectoryPath, "update-monitor.json"); } }
 
@@ -194,7 +265,14 @@ namespace AppShelf
             {
                 if (_automaticUpdateBusy || _automaticUpdateStopped || !_canSave || _automaticPluginManagerOpen ||
                     (_config.AutoCheckCoreUpdates == false && _config.AutoCheckPluginUpdates == false)) return;
-                if (_automaticUpdateState.Due(DateTime.UtcNow, _config.AutoUpdateIntervalHours,
+                DateTime now = DateTime.UtcNow;
+                DateTime? retry = AppUpdate.AutoState.Time(_automaticUpdateState.RetryTicks);
+                // The plugin manager invalidates its old inventory. Refresh on
+                // the next tick if plugin auto-checks are enabled, respecting
+                // the existing retry/cooldown even when the normal interval is long.
+                bool inventoryDue = _automaticInventoryChanged && _config.AutoCheckPluginUpdates != false &&
+                    (!retry.HasValue || retry.Value <= now);
+                if (inventoryDue || _automaticUpdateState.Due(now, _config.AutoUpdateIntervalHours,
                     _config.AutoCheckUpdatesAtStartup != false, _automaticUpdateFirst, _config.AutoNotifyUpdates != false))
                     await RunAutomaticUpdateCheck(false);
             };
@@ -211,6 +289,7 @@ namespace AppShelf
 
         private void RefreshAutomaticUpdateWindow()
         {
+            RefreshAutomaticUpdateIndicator();
             if (_refreshAutomaticUpdateWindow != null) _refreshAutomaticUpdateWindow();
         }
 

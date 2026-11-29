@@ -275,7 +275,7 @@ namespace AppShelf
 
         private void UpdateIndicatorHostVisibility()
         {
-            IndicatorHost.Visibility = Object.ReferenceEquals(indicatorPanel, IndicatorHost) && IndicatorCount != 0
+            IndicatorHost.Visibility = Object.ReferenceEquals(indicatorPanel, IndicatorHost) && IndicatorHost.Children.Count != 0
                 ? Visibility.Visible : Visibility.Collapsed;
         }
 
