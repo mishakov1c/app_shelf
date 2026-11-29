@@ -5671,15 +5671,15 @@ namespace AppShelf
         {
             switch (zone)
             {
-                case "top-center": return "Сверху по центру";
-                case "top-right": return "Сверху справа";
-                case "middle-left": return "По центру слева";
-                case "middle-center": return "По центру";
-                case "middle-right": return "По центру справа";
-                case "bottom-left": return "Снизу слева";
-                case "bottom-center": return "Снизу по центру";
-                case "bottom-right": return "Снизу справа";
-                default: return "Сверху слева";
+                case "top-center": return UiLanguage.T("Сверху по центру", "Top center");
+                case "top-right": return UiLanguage.T("Сверху справа", "Top right");
+                case "middle-left": return UiLanguage.T("По центру слева", "Middle left");
+                case "middle-center": return UiLanguage.T("По центру", "Center");
+                case "middle-right": return UiLanguage.T("По центру справа", "Middle right");
+                case "bottom-left": return UiLanguage.T("Снизу слева", "Bottom left");
+                case "bottom-center": return UiLanguage.T("Снизу по центру", "Bottom center");
+                case "bottom-right": return UiLanguage.T("Снизу справа", "Bottom right");
+                default: return UiLanguage.T("Сверху слева", "Top left");
             }
         }
 
@@ -6042,7 +6042,7 @@ namespace AppShelf
                             Padding = new Thickness(4),
                             AllowDrop = true,
                             Child = content,
-                            ToolTip = "Перетащи сюда группу: " + FreeGroupZoneLabel(key)
+                            ToolTip = UiLanguage.T("Перетащи сюда группу: ", "Drag a group here: ") + FreeGroupZoneLabel(key)
                         };
                         cell.Tag = new FreeGroupDropTarget(key, cell);
                         Grid.SetRow(cell, i / 3);
@@ -6084,7 +6084,7 @@ namespace AppShelf
                     {
                         IsExpanded = true, Foreground = WhiteBrush, Margin = new Thickness(0)
                     };
-                    TextBlock heading = Text((group.Length == 0 ? "Без группы" : group) +
+                    TextBlock heading = Text((group.Length == 0 ? UiLanguage.T("Без группы", "Ungrouped") : group) +
                         "  ·  " + inGroup, 15, WhiteBrush);
                     heading.FontWeight = FontWeights.SemiBold;
                     heading.Margin = new Thickness(5, 0, 0, 4);
@@ -6099,31 +6099,31 @@ namespace AppShelf
                         int position = orderedGroups.FindIndex(delegate(string name)
                         { return String.Equals(name, selectedGroup, StringComparison.OrdinalIgnoreCase); });
                         ContextMenu groupMenu = new ContextMenu();
-                        MenuItem up = MenuAction("Переместить выше", delegate { MoveGroup(selectedGroup, -1); });
+                        MenuItem up = MenuAction(UiLanguage.T("Переместить выше", "Move up"), delegate { MoveGroup(selectedGroup, -1); });
                         up.IsEnabled = _canSave && position > 0;
-                        MenuItem down = MenuAction("Переместить ниже", delegate { MoveGroup(selectedGroup, 1); });
+                        MenuItem down = MenuAction(UiLanguage.T("Переместить ниже", "Move down"), delegate { MoveGroup(selectedGroup, 1); });
                         down.IsEnabled = _canSave && position >= 0 && position < orderedGroups.Count - 1;
                         groupMenu.Items.Add(up);
                         groupMenu.Items.Add(down);
                         groupMenu.Items.Add(new Separator());
-                        groupMenu.Items.Add(MenuAction("Переименовать группу", delegate { RenameGroup(selectedGroup); }));
-                        groupMenu.Items.Add(MenuAction("Удалить группу", delegate { DeleteGroup(selectedGroup); }));
+                        groupMenu.Items.Add(MenuAction(UiLanguage.T("Переименовать группу", "Rename group"), delegate { RenameGroup(selectedGroup); }));
+                        groupMenu.Items.Add(MenuAction(UiLanguage.T("Удалить группу", "Delete group"), delegate { DeleteGroup(selectedGroup); }));
                         // Individual overrides are meaningful only for vertically
                         // stacked groups sized to their tiles, never in a compact grid.
                         if (NormalizeGroupLayoutMode(_config.GroupLayoutMode) == "vertical" &&
                             NormalizeGroupWidthMode(_config.GroupWidthMode) == "content")
                         {
                             groupMenu.Items.Add(new Separator());
-                            MenuItem alignMenu = new MenuItem { Header = "Выравнивание группы" };
+                            MenuItem alignMenu = new MenuItem { Header = UiLanguage.T("Выравнивание группы", "Group alignment") };
                             string current = null;
                             if (_config.GroupAlignmentOverrides != null)
                                 _config.GroupAlignmentOverrides.TryGetValue(selectedGroup, out current);
                             foreach (string option in new[] { "inherit", "left", "center", "right" })
                             {
                                 string selected = option;
-                                string label = option == "inherit" ? "По общему правилу" :
-                                    option == "left" ? "Слева" :
-                                    option == "center" ? "По центру" : "Справа";
+                                string label = option == "inherit" ? UiLanguage.T("По общему правилу", "Use shared setting") :
+                                    option == "left" ? UiLanguage.T("Слева", "Left") :
+                                    option == "center" ? UiLanguage.T("По центру", "Center") : UiLanguage.T("Справа", "Right");
                                 MenuItem choice = MenuAction(label, delegate
                                 { SetGroupAlignmentOverride(selectedGroup, selected); });
                                 choice.IsCheckable = true;
@@ -6155,7 +6155,7 @@ namespace AppShelf
                         if (freeMode)
                         {
                             groupMenu.Items.Add(new Separator());
-                            MenuItem zoneMenu = new MenuItem { Header = "Размещение группы" };
+                            MenuItem zoneMenu = new MenuItem { Header = UiLanguage.T("Размещение группы", "Group placement") };
                             foreach (string zoneOption in new[] { "inherit",
                                 "top-left", "top-center", "top-right",
                                 "middle-left", "middle-center", "middle-right",
@@ -6163,7 +6163,7 @@ namespace AppShelf
                             {
                                 string chosenZone = zoneOption;
                                 string caption = chosenZone == "inherit"
-                                    ? "По общему правилу" : FreeGroupZoneLabel(chosenZone);
+                                    ? UiLanguage.T("По общему правилу", "Use shared setting") : FreeGroupZoneLabel(chosenZone);
                                 MenuItem choice = MenuAction(caption, delegate
                                 { SetGroupZoneOverride(selectedGroup, chosenZone); });
                                 choice.IsCheckable = true;
@@ -6187,17 +6187,17 @@ namespace AppShelf
                         }
                         headerPanel.ContextMenu = groupMenu;
                         heading.ToolTip = heading.Text + "\n" + (freeMode
-                            ? "Правая кнопка — размещение группы и другие действия"
-                            : "Правая кнопка — порядок, переименование, удаление");
+                            ? UiLanguage.T("Правая кнопка — размещение группы и другие действия", "Right-click for group placement and other actions")
+                            : UiLanguage.T("Правая кнопка — порядок, переименование, удаление", "Right-click to reorder, rename or delete"));
 
                         // Drag by the dedicated handle, never by an application tile.
                         // A normal click on the heading still expands/collapses.
                         TextBlock grip = Text("⋮⋮", 19, MutedBrush);
                         grip.Margin = new Thickness(12, 0, 5, 4);
                         grip.Cursor = Cursors.SizeAll;
-                        grip.ToolTip = canvasMode ? "Перетащи группу по свободному полотну" : freeMode
-                            ? "Перетащи в одну из девяти зон или на группу в той же зоне"
-                            : "Перетащи на заголовок другой группы, чтобы поменять группы местами";
+                        grip.ToolTip = canvasMode ? UiLanguage.T("Перетащи группу по свободному полотну", "Drag the group across the free canvas") : freeMode
+                            ? UiLanguage.T("Перетащи в одну из девяти зон или на группу в той же зоне", "Drag to one of nine zones or onto a group in the same zone")
+                            : UiLanguage.T("Перетащи на заголовок другой группы, чтобы поменять группы местами", "Drag onto another group's header to swap groups");
                         DockPanel.SetDock(grip, Dock.Right);
                         headerPanel.Children.Add(grip);
                         Point canvasDragStart = new Point();
@@ -6241,7 +6241,7 @@ namespace AppShelf
                             }
                             catch (Exception ex)
                             {
-                                ShowError("Не удалось переместить группу.", ex);
+                                ShowError(UiLanguage.T("Не удалось переместить группу.", "Could not move the group."), ex);
                             }
                             finally
                             {
@@ -6275,7 +6275,7 @@ namespace AppShelf
                     if (canvasMode)
                     {
                         string key = "app:" + group;
-                        System.Windows.Automation.AutomationProperties.SetName(groupCard, group.Length == 0 ? "Без группы" : group);
+                        System.Windows.Automation.AutomationProperties.SetName(groupCard, group.Length == 0 ? UiLanguage.T("Без группы", "Ungrouped") : group);
                         int columns = (int)Math.Ceiling(NaturalGroupWidth(inGroup, 400) / _canvasBoard.CellStep);
                         _canvasBoard.AddCard(key, groupCard, columns, CanvasPosition(key));
                     }
@@ -6296,8 +6296,8 @@ namespace AppShelf
                 FluentUi.MainGroupBackground(_config.MainBackgroundPreset, FluentUi.NormalizeGroupOpacity(_config.GroupOpacity)),
                 FluentUi.MainGroupBorder(_config.MainBackgroundPreset));
             _empty.Text = _config.Items.Count == 0
-                ? "Пока здесь пусто.\n\nПеретащи EXE или ярлык из Проводника\nили нажми «+ Добавить»."
-                : "Ничего не найдено.";
+                ? UiLanguage.T("Пока здесь пусто.\n\nПеретащи EXE или ярлык из Проводника\nили нажми «+ Добавить».", "No apps here yet.\n\nDrag an EXE or shortcut from File Explorer\nor click + Add.")
+                : UiLanguage.T("Ничего не найдено.", "No results found.");
             _empty.Visibility = count == 0 && (!WidgetsInFreeLayout() || _pluginWidgets == null || !_pluginWidgets.HasWidgets)
                 ? Visibility.Visible : Visibility.Collapsed;
             ShowDefaultStatus(count);
@@ -6350,23 +6350,23 @@ namespace AppShelf
         {
             ContextMenu menu = new ContextMenu();
             bool folder = String.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase);
-            menu.Items.Add(MenuAction(folder ? "Открыть папку" : "Запустить",
+            menu.Items.Add(MenuAction(folder ? UiLanguage.T("Открыть папку", "Open folder") : UiLanguage.T("Запустить", "Launch"),
                 delegate { LaunchItem(item, false); }));
             Uri website = folder ? null : SiteLinks.ReadShortcutUrl(item.Path);
             if (folder)
             {
-                menu.Items.Add(MenuAction("Копировать путь", delegate
+                menu.Items.Add(MenuAction(UiLanguage.T("Копировать путь", "Copy path"), delegate
                 {
                     try { Clipboard.SetText(item.Path); }
-                    catch (Exception ex) { ShowError("Не удалось скопировать путь.", ex); }
+                    catch (Exception ex) { ShowError(UiLanguage.T("Не удалось скопировать путь.", "Could not copy path."), ex); }
                 }));
             }
             else if (website == null)
             {
-                menu.Items.Add(MenuAction("Запустить от администратора", delegate { LaunchItem(item, true); }));
+                menu.Items.Add(MenuAction(UiLanguage.T("Запустить от администратора", "Run as administrator"), delegate { LaunchItem(item, true); }));
                 MenuItem admin = new MenuItem
                 {
-                    Header = "Всегда запускать от администратора", IsCheckable = true,
+                    Header = UiLanguage.T("Всегда запускать от администратора", "Always run as administrator"), IsCheckable = true,
                     IsChecked = item.RunAsAdmin, IsEnabled = _canSave
                 };
                 admin.Click += delegate
@@ -6383,20 +6383,20 @@ namespace AppShelf
             else
             {
                 Uri address = website;
-                menu.Items.Add(MenuAction("Посмотреть адрес…", delegate { ShowSiteAddress(address); }));
-                menu.Items.Add(MenuAction("Копировать адрес", delegate
+                menu.Items.Add(MenuAction(UiLanguage.T("Посмотреть адрес…", "View address…"), delegate { ShowSiteAddress(address); }));
+                menu.Items.Add(MenuAction(UiLanguage.T("Копировать адрес", "Copy address"), delegate
                 {
                     try { Clipboard.SetText(address.AbsoluteUri); }
-                    catch (Exception ex) { ShowError("Не удалось скопировать адрес.", ex); }
+                    catch (Exception ex) { ShowError(UiLanguage.T("Не удалось скопировать адрес.", "Could not copy address."), ex); }
                 }));
-                MenuItem editSite = MenuAction("Изменить адрес…", delegate { EditSiteAddress(item); });
+                MenuItem editSite = MenuAction(UiLanguage.T("Изменить адрес…", "Edit address…"), delegate { EditSiteAddress(item); });
                 editSite.IsEnabled = _canSave;
                 menu.Items.Add(editSite);
             }
             menu.Items.Add(new Separator());
-            menu.Items.Add(MenuAction("Переименовать", delegate { RenameItem(item); }));
-            MenuItem groupsMenu = new MenuItem { Header = "Переместить в группу", IsEnabled = _canSave };
-            MenuItem ungrouped = MenuAction("Без группы", delegate { SetItemGroup(item, ""); });
+            menu.Items.Add(MenuAction(UiLanguage.T("Переименовать", "Rename"), delegate { RenameItem(item); }));
+            MenuItem groupsMenu = new MenuItem { Header = UiLanguage.T("Переместить в группу", "Move to group"), IsEnabled = _canSave };
+            MenuItem ungrouped = MenuAction(UiLanguage.T("Без группы", "Ungrouped"), delegate { SetItemGroup(item, ""); });
             ungrouped.IsCheckable = true;
             ungrouped.IsChecked = GroupOf(item).Length == 0;
             groupsMenu.Items.Add(ungrouped);
@@ -6409,19 +6409,19 @@ namespace AppShelf
                 groupsMenu.Items.Add(toGroup);
             }
             groupsMenu.Items.Add(new Separator());
-            groupsMenu.Items.Add(MenuAction("+ Создать группу…", delegate
+            groupsMenu.Items.Add(MenuAction(UiLanguage.T("+ Создать группу…", "+ Create group…"), delegate
             {
                 CreateGroup(item);
             }));
             menu.Items.Add(groupsMenu);
-            MenuItem left = MenuAction("Переместить левее", delegate { MoveItem(item, -1); });
-            MenuItem right = MenuAction("Переместить правее", delegate { MoveItem(item, 1); });
+            MenuItem left = MenuAction(UiLanguage.T("Переместить левее", "Move left"), delegate { MoveItem(item, -1); });
+            MenuItem right = MenuAction(UiLanguage.T("Переместить правее", "Move right"), delegate { MoveItem(item, 1); });
             left.IsEnabled = _canSave;
             right.IsEnabled = _canSave;
             menu.Items.Add(left);
             menu.Items.Add(right);
             menu.Items.Add(new Separator());
-            menu.Items.Add(MenuAction("Убрать из AppShelf", delegate { RemoveItem(item); }));
+            menu.Items.Add(MenuAction(UiLanguage.T("Убрать из AppShelf", "Remove from AppShelf"), delegate { RemoveItem(item); }));
             return menu;
         }
 
@@ -6430,7 +6430,7 @@ namespace AppShelf
             // The URL is selectable in a read-only field, including long addresses.
             Window dialog = new Window
             {
-                Title = "AppShelf — Адрес сайта", Owner = this,
+                Title = UiLanguage.T("AppShelf — Адрес сайта", "AppShelf — Website address"), Owner = this,
                 Width = 530, Height = 168, MinWidth = 390,
                 ResizeMode = ResizeMode.NoResize,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -6439,7 +6439,7 @@ namespace AppShelf
             };
             StackPanel layout = new StackPanel { Margin = new Thickness(16) };
             dialog.Content = layout;
-            layout.Children.Add(Text("Адрес сайта", 13, MutedBrush));
+            layout.Children.Add(Text(UiLanguage.T("Адрес сайта", "Website address"), 13, MutedBrush));
             TextBox link = new TextBox
             {
                 Text = uri.AbsoluteUri, IsReadOnly = true,
@@ -6454,14 +6454,14 @@ namespace AppShelf
                 HorizontalAlignment = HorizontalAlignment.Right
             };
             layout.Children.Add(buttons);
-            Button copy = ActionButton("Копировать", true);
+            Button copy = ActionButton(UiLanguage.T("Копировать", "Copy"), true);
             copy.Click += delegate
             {
                 try { Clipboard.SetText(uri.AbsoluteUri); }
-                catch (Exception ex) { ShowError("Не удалось скопировать адрес.", ex); }
+                catch (Exception ex) { ShowError(UiLanguage.T("Не удалось скопировать адрес.", "Could not copy address."), ex); }
             };
             buttons.Children.Add(copy);
-            Button close = ActionButton("Закрыть", false);
+            Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
             close.IsCancel = true;
             close.Click += delegate { dialog.Close(); };
             buttons.Children.Add(close);
@@ -6474,12 +6474,12 @@ namespace AppShelf
             if (!_canSave) { ShowSaveDisabled(); return; }
             Uri previous = SiteLinks.ReadShortcutUrl(item.Path);
             if (previous == null) return;
-            string proposed = InputDialog("Изменить адрес сайта", "Новый адрес сайта:", previous.AbsoluteUri);
+            string proposed = InputDialog(UiLanguage.T("Изменить адрес сайта", "Edit website address"), UiLanguage.T("Новый адрес сайта:", "New website address:"), previous.AbsoluteUri);
             if (proposed == null) return;
             Uri uri;
             if (!SiteLinks.TryNormalize(proposed, out uri))
             {
-                MessageBox.Show(this, "Введите корректный HTTP(S)-адрес.",
+                MessageBox.Show(this, UiLanguage.T("Введите корректный HTTP(S)-адрес.", "Enter a valid HTTP(S) address."),
                     "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
@@ -6491,7 +6491,7 @@ namespace AppShelf
                 if (duplicate != null &&
                     String.Equals(duplicate.AbsoluteUri, uri.AbsoluteUri, StringComparison.Ordinal))
                 {
-                    MessageBox.Show(this, "Этот сайт уже добавлен.",
+                    MessageBox.Show(this, UiLanguage.T("Этот сайт уже добавлен.", "This website is already added."),
                         "AppShelf", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
@@ -6508,9 +6508,9 @@ namespace AppShelf
                 pending.Items[index].RunAsAdmin = false;
                 if (!SaveConfigChanges(pending)) return;
                 RenderTiles();
-                ShowStatusMessage("Адрес сайта изменён: " + uri.AbsoluteUri);
+                ShowStatusMessage(UiLanguage.T("Адрес сайта изменён: ", "Website address changed: ") + uri.AbsoluteUri);
             }
-            catch (Exception ex) { ShowError("Не удалось изменить адрес сайта.", ex); }
+            catch (Exception ex) { ShowError(UiLanguage.T("Не удалось изменить адрес сайта.", "Could not edit website address."), ex); }
             finally
             {
                 if (created != null && !ContainsAppPath(_config.Items, created))
@@ -6527,15 +6527,15 @@ namespace AppShelf
             {
                 Launcher.Start(item, admin);
                 ShowStatusMessage(String.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase)
-                    ? "Открыта папка: " + item.Name
-                    : "Запущено: " + item.Name + (admin ? " (запрошены права администратора)" : ""));
+                    ? UiLanguage.T("Открыта папка: ", "Folder opened: ") + item.Name
+                    : UiLanguage.T("Запущено: ", "Launched: ") + item.Name + (admin ? UiLanguage.T(" (запрошены права администратора)", " (administrator privileges requested)") : ""));
             }
             catch (Win32Exception ex)
             {
-                if (ex.NativeErrorCode == 1223) ShowStatusMessage("Запуск от администратора отменён.");
-                else ShowError("Не удалось запустить «" + item.Name + "».", ex);
+                if (ex.NativeErrorCode == 1223) ShowStatusMessage(UiLanguage.T("Запуск от администратора отменён.", "Run as administrator canceled."));
+                else ShowError(UiLanguage.T("Не удалось запустить «", "Could not launch «") + item.Name + "».", ex);
             }
-            catch (Exception ex) { ShowError("Не удалось запустить «" + item.Name + "».", ex); }
+            catch (Exception ex) { ShowError(UiLanguage.T("Не удалось запустить «", "Could not launch «") + item.Name + "».", ex); }
         }
 
         private void SetBottomPanelMode(string mode)
@@ -6562,9 +6562,9 @@ namespace AppShelf
             if (!_canSave) { ShowSaveDisabled(); return; }
             if (enabled == _config.RdpKeepAwake) return;
             if (enabled && MessageBox.Show(this,
-                "AppShelf будет отправлять F15 при бездействии только внутри RDP-сеанса. " +
-                "Это не отменяет серверные политики. Включить?",
-                "AppShelf — антипростой RDP", MessageBoxButton.YesNo,
+                UiLanguage.T("AppShelf будет отправлять F15 при бездействии только внутри RDP-сеанса. ", "AppShelf sends F15 during inactivity only within an RDP session. ") +
+                UiLanguage.T("Это не отменяет серверные политики. Включить?", "This does not override server policies. Enable?"),
+                UiLanguage.T("AppShelf — антипростой RDP", "AppShelf — RDP keep-awake"), MessageBoxButton.YesNo,
                 MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             AppConfig pending = _config.Copy();
             pending.RdpKeepAwake = enabled;
@@ -6637,7 +6637,7 @@ namespace AppShelf
             string versionText = AppUpdate.InstalledVersionText();
             Window dialog = new Window
             {
-                Title = "AppShelf — О программе", Owner = this,
+                Title = UiLanguage.T("AppShelf — О программе", "AppShelf — About"), Owner = this,
                 Width = 460, Height = 390, MinWidth = 380, MinHeight = 245,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Background = BackgroundBrush, Foreground = WhiteBrush,
@@ -6655,13 +6655,13 @@ namespace AppShelf
             };
             DockPanel.SetDock(actions, Dock.Bottom);
             root.Children.Add(actions);
-            Button license = ActionButton("Лицензия", false);
+            Button license = ActionButton(UiLanguage.T("Лицензия", "License"), false);
             license.Click += delegate
             {
                 try { Process.Start(new ProcessStartInfo(
                     "https://github.com/mishakov1c/app_shelf/blob/main/LICENSE")
                     { UseShellExecute = true }); }
-                catch (Exception ex) { ShowError("Не удалось открыть лицензию.", ex); }
+                catch (Exception ex) { ShowError(UiLanguage.T("Не удалось открыть лицензию.", "Could not open license."), ex); }
             };
             actions.Children.Add(license);
             Button repository = ActionButton("GitHub", false);
@@ -6669,13 +6669,13 @@ namespace AppShelf
             {
                 try { Process.Start(new ProcessStartInfo("https://github.com/mishakov1c/app_shelf")
                     { UseShellExecute = true }); }
-                catch (Exception ex) { ShowError("Не удалось открыть репозиторий.", ex); }
+                catch (Exception ex) { ShowError(UiLanguage.T("Не удалось открыть репозиторий.", "Could not open repository."), ex); }
             };
             actions.Children.Add(repository);
-            Button updates = ActionButton("Проверить обновления", false);
+            Button updates = ActionButton(UiLanguage.T("Проверить обновления", "Check for updates"), false);
             updates.Click += delegate { ShowUpdateWindow(dialog); };
             actions.Children.Add(updates);
-            Button close = ActionButton("Закрыть", true);
+            Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), true);
             close.Click += delegate { dialog.Close(); };
             actions.Children.Add(close);
 
@@ -6696,20 +6696,20 @@ namespace AppShelf
             TextBlock title = Text("AppShelf", 23, WhiteBrush);
             title.FontWeight = FontWeights.Bold;
             header.Children.Add(title);
-            TextBlock number = Text("Версия " + versionText, 14, AccentBrush);
+            TextBlock number = Text(UiLanguage.T("Версия ", "Version ") + versionText, 14, AccentBrush);
             number.Margin = new Thickness(0, 8, 0, 10);
             header.Children.Add(number);
             TextBlock description = Text(
-                "Панель быстрого запуска приложений с напоминаниями, таймерами и инструментами Windows.",
+                UiLanguage.T("Панель быстрого запуска приложений с напоминаниями, таймерами и инструментами Windows.", "Quick application launcher with reminders, timers and Windows tools."),
                 12, MutedBrush);
             description.TextWrapping = TextWrapping.Wrap;
             header.Children.Add(description);
-            TextBlock author = Text("Автор: mishakov1c", 12, MutedBrush);
+            TextBlock author = Text(UiLanguage.T("Автор: mishakov1c", "Author: mishakov1c"), 12, MutedBrush);
             author.Margin = new Thickness(0, 10, 0, 8);
             header.Children.Add(author);
             TextBlock licenseNotice = Text(
                 "© 2026 mishakov1c · GNU GPL v3 (GPL-3.0-only).\n" +
-                "Программа предоставляется без каких-либо гарантий. Полный текст — «Лицензия».",
+                UiLanguage.T("Программа предоставляется без каких-либо гарантий. Полный текст — «Лицензия».", "This program is provided without warranty. See License for the full text."),
                 11, MutedBrush);
             licenseNotice.TextWrapping = TextWrapping.Wrap;
             licenseNotice.Margin = new Thickness(0, 0, 0, 12);
@@ -6717,7 +6717,7 @@ namespace AppShelf
 
             StackPanel notesContent = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
             scrollContent.Children.Add(notesContent);
-            TextBlock whatsNew = Text("Что нового в версии " + versionText, 14, WhiteBrush);
+            TextBlock whatsNew = Text(UiLanguage.T("Что нового в версии ", "What's new in version ") + versionText, 14, WhiteBrush);
             whatsNew.FontWeight = FontWeights.SemiBold;
             whatsNew.Margin = new Thickness(0, 0, 0, 8);
             notesContent.Children.Add(whatsNew);
@@ -6725,7 +6725,7 @@ namespace AppShelf
             if (notes == null)
             {
                 TextBlock empty = Text(
-                    "Список изменений для этой сборки не указан. Полная история версий — на GitHub.",
+                    UiLanguage.T("Список изменений для этой сборки не указан. Полная история версий — на GitHub.", "No release notes for this build. See GitHub for the full version history."),
                     12, MutedBrush);
                 empty.TextWrapping = TextWrapping.Wrap;
                 notesContent.Children.Add(empty);
@@ -6766,13 +6766,13 @@ namespace AppShelf
                 Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right
             };
             layout.Children.Add(row);
-            Button ok = ActionButton("Сохранить", true);
+            Button ok = ActionButton(UiLanguage.T("Сохранить", "Save"), true);
             ok.IsDefault = true;
             ok.Click += delegate
             {
                 if (!String.IsNullOrWhiteSpace(edit.Text)) dialog.DialogResult = true;
             };
-            Button cancel = ActionButton("Отмена", false);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
             cancel.IsCancel = true;
             cancel.Click += delegate { dialog.DialogResult = false; };
             row.Children.Add(ok);
@@ -6789,11 +6789,11 @@ namespace AppShelf
         private string CreateGroup(AppItem item)
         {
             if (!_canSave) { ShowSaveDisabled(); return null; }
-            string name = InputDialog("Новая группа", "Название группы:", "");
+            string name = InputDialog(UiLanguage.T("Новая группа", "New group"), UiLanguage.T("Название группы:", "Group name:"), "");
             if (String.IsNullOrWhiteSpace(name)) return null;
             if (ContainsGroup(AllGroups(), name))
             {
-                MessageBox.Show(this, "Такая группа уже существует.", "AppShelf", MessageBoxButton.OK,
+                MessageBox.Show(this, UiLanguage.T("Такая группа уже существует.", "A group with this name already exists."), "AppShelf", MessageBoxButton.OK,
                     MessageBoxImage.Information);
                 return null;
             }
@@ -6890,11 +6890,11 @@ namespace AppShelf
         private void RenameGroup(string name)
         {
             if (!_canSave) { ShowSaveDisabled(); return; }
-            string newName = InputDialog("Переименовать группу", "Новое название:", name);
+            string newName = InputDialog(UiLanguage.T("Переименовать группу", "Rename group"), UiLanguage.T("Новое название:", "New name:"), name);
             if (String.IsNullOrWhiteSpace(newName) || newName == name) return;
             if (ContainsGroup(AllGroups(), newName))
             {
-                MessageBox.Show(this, "Такая группа уже существует.", "AppShelf", MessageBoxButton.OK,
+                MessageBox.Show(this, UiLanguage.T("Такая группа уже существует.", "A group with this name already exists."), "AppShelf", MessageBoxButton.OK,
                     MessageBoxImage.Information);
                 return;
             }
@@ -6945,8 +6945,8 @@ namespace AppShelf
         private void DeleteGroup(string name)
         {
             if (!_canSave) { ShowSaveDisabled(); return; }
-            if (MessageBox.Show(this, "Удалить группу «" + name + "»?\n" +
-                "Приложения останутся в AppShelf и перейдут в «Без группы».", "AppShelf",
+            if (MessageBox.Show(this, UiLanguage.T("Удалить группу «", "Delete group «") + name + "»?\n" +
+                UiLanguage.T("Приложения останутся в AppShelf и перейдут в «Без группы».", "Applications will remain in AppShelf and move to Ungrouped."), "AppShelf",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             AppConfig pending = _config.Copy();
             pending.Groups.RemoveAll(delegate(string group)
@@ -7010,8 +7010,8 @@ namespace AppShelf
             if (!_canSave) { ShowSaveDisabled(); return; }
             string name = InputDialog(
                 String.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase)
-                    ? "Переименовать папку в AppShelf" : "Переименовать приложение",
-                "Подпись плитки:", item.Name);
+                    ? UiLanguage.T("Переименовать папку в AppShelf", "Rename folder in AppShelf") : UiLanguage.T("Переименовать приложение", "Rename application"),
+                UiLanguage.T("Подпись плитки:", "Tile label:"), item.Name);
             if (String.IsNullOrWhiteSpace(name)) return;
             int index = _config.Items.IndexOf(item);
             if (index < 0) return;
@@ -7023,10 +7023,10 @@ namespace AppShelf
         private void RemoveItem(AppItem item)
         {
             if (!_canSave) { ShowSaveDisabled(); return; }
-            if (MessageBox.Show(this, "Убрать «" + item.Name + "» из AppShelf?\n" +
+            if (MessageBox.Show(this, UiLanguage.T("Убрать «", "Remove «") + item.Name + UiLanguage.T("» из AppShelf?\n", "» from AppShelf?\n") +
                 (String.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase)
-                    ? "Сама папка и её содержимое не будут удалены."
-                    : "Оригинальный ярлык и программа не будут удалены."), "AppShelf",
+                    ? UiLanguage.T("Сама папка и её содержимое не будут удалены.", "The folder and its contents will not be deleted.")
+                    : UiLanguage.T("Оригинальный ярлык и программа не будут удалены.", "The original shortcut and program will not be deleted.")), "AppShelf",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             int index = _config.Items.IndexOf(item);
             if (index < 0) return;
