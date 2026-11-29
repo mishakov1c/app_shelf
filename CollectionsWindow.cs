@@ -117,7 +117,7 @@ namespace AppShelf
         public CollectionsWindow(Window owner)
         {
             Owner = owner;
-            Title = "AppShelf — Подборки";
+            Title = UiLanguage.T("AppShelf — Подборки", "AppShelf — Collections");
             Width = 1080; Height = 700;
             MinWidth = 760; MinHeight = 460;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -134,7 +134,7 @@ namespace AppShelf
             if (!String.IsNullOrWhiteSpace(warning))
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    MessageBox.Show(this, warning, "AppShelf — подборки",
+                    MessageBox.Show(this, warning, UiLanguage.T("AppShelf — подборки", "AppShelf — Collections"),
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                 }));
         }
@@ -146,10 +146,10 @@ namespace AppShelf
             StackPanel heading = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
             DockPanel.SetDock(heading, Dock.Top);
             root.Children.Add(heading);
-            TextBlock title = Label("Подборки", 24, FluentUi.Foreground);
+            TextBlock title = Label(UiLanguage.T("Подборки", "Collections"), 24, FluentUi.Foreground);
             title.FontWeight = FontWeights.Bold;
             heading.Children.Add(title);
-            _hint = Label("Собственные коллекции без предустановленных записей · все данные хранятся локально", 12,
+            _hint = Label(UiLanguage.T("Собственные коллекции без предустановленных записей · все данные хранятся локально", "Personal collections with no preloaded entries · all data is stored locally"), 12,
                 FluentUi.Secondary);
             _hint.Margin = new Thickness(0, 3, 0, 0);
             heading.Children.Add(_hint);
@@ -168,20 +168,20 @@ namespace AppShelf
             StackPanel sidebarHeader = new StackPanel();
             DockPanel.SetDock(sidebarHeader, Dock.Top);
             sidebar.Children.Add(sidebarHeader);
-            TextBlock collectionsTitle = Label("МОИ ПОДБОРКИ", 12, FluentUi.Accent);
+            TextBlock collectionsTitle = Label(UiLanguage.T("МОИ ПОДБОРКИ", "MY COLLECTIONS"), 12, FluentUi.Accent);
             collectionsTitle.FontWeight = FontWeights.SemiBold;
             sidebarHeader.Children.Add(collectionsTitle);
-            Button createCollection = ActionButton("+ Новая подборка", true);
+            Button createCollection = ActionButton(UiLanguage.T("+ Новая подборка", "+ New collection"), true);
             createCollection.Margin = new Thickness(0, 12, 0, 6);
             createCollection.IsEnabled = _canSave;
             createCollection.Click += delegate { EditCollection(true); };
             sidebarHeader.Children.Add(createCollection);
             WrapPanel exchange = new WrapPanel { Margin = new Thickness(0, 0, 0, 9) };
-            Button import = ActionButton("Импорт JSON…", false);
+            Button import = ActionButton(UiLanguage.T("Импорт JSON…", "Import JSON…"), false);
             import.IsEnabled = _canSave;
             import.Click += delegate { ImportCollections(); };
             exchange.Children.Add(import);
-            _exportCollections = ActionButton("Экспорт JSON…", false);
+            _exportCollections = ActionButton(UiLanguage.T("Экспорт JSON…", "Export JSON…"), false);
             _exportCollections.Click += delegate { ExportSelectedCollection(); };
             exchange.Children.Add(_exportCollections);
             sidebarHeader.Children.Add(exchange);
@@ -200,13 +200,13 @@ namespace AppShelf
                 RefreshEntries();
             };
             WrapPanel collectionActions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-            _editCollection = ActionButton("Изменить", false);
+            _editCollection = ActionButton(UiLanguage.T("Изменить", "Edit"), false);
             _editCollection.Click += delegate { EditCollection(false); };
             collectionActions.Children.Add(_editCollection);
-            _fieldsButton = ActionButton("Поля", false);
+            _fieldsButton = ActionButton(UiLanguage.T("Поля", "Fields"), false);
             _fieldsButton.Click += delegate { ManageFields(); };
             collectionActions.Children.Add(_fieldsButton);
-            _deleteCollection = ActionButton("Удалить", false);
+            _deleteCollection = ActionButton(UiLanguage.T("Удалить", "Delete"), false);
             _deleteCollection.Click += delegate { DeleteCollection(); };
             collectionActions.Children.Add(_deleteCollection);
             DockPanel.SetDock(collectionActions, Dock.Bottom);
@@ -221,25 +221,25 @@ namespace AppShelf
             StackPanel filters = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
             DockPanel.SetDock(filters, Dock.Top);
             middle.Children.Add(filters);
-            _entryHeading = Label("Записи", 17, FluentUi.Foreground);
+            _entryHeading = Label(UiLanguage.T("Записи", "Entries"), 17, FluentUi.Foreground);
             _entryHeading.FontWeight = FontWeights.SemiBold;
             filters.Children.Add(_entryHeading);
             _search = Input("", false);
             _search.Margin = new Thickness(0, 9, 0, 6);
-            _search.ToolTip = "Поиск по названию и описанию";
+            _search.ToolTip = UiLanguage.T("Поиск по названию и описанию", "Search by name and description");
             filters.Children.Add(_search);
             _tags = Input("", false);
-            _tags.ToolTip = "Укажи несколько тегов через запятую. Записи должны содержать каждый тег.";
+            _tags.ToolTip = UiLanguage.T("Укажи несколько тегов через запятую. Записи должны содержать каждый тег.", "Enter multiple comma-separated tags. Entries must contain every tag.");
             filters.Children.Add(_tags);
-            TextBlock tagHint = Label("Поиск · теги через запятую (совпадение всех)", 10.5, FluentUi.Secondary);
+            TextBlock tagHint = Label(UiLanguage.T("Поиск · теги через запятую (совпадение всех)", "Search · comma-separated tags (match all)"), 10.5, FluentUi.Secondary);
             tagHint.Margin = new Thickness(0, 4, 0, 8);
             filters.Children.Add(tagHint);
             WrapPanel entryActions = new WrapPanel();
             filters.Children.Add(entryActions);
-            _addEntry = ActionButton("+ Добавить запись", true);
+            _addEntry = ActionButton(UiLanguage.T("+ Добавить запись", "+ Add entry"), true);
             _addEntry.Click += delegate { EditEntry(true); };
             entryActions.Children.Add(_addEntry);
-            _choose = ActionButton("Случайный вариант", false);
+            _choose = ActionButton(UiLanguage.T("Случайный вариант", "Random choice"), false);
             _choose.Click += delegate { ChooseRandom(); };
             entryActions.Children.Add(_choose);
 
@@ -254,7 +254,7 @@ namespace AppShelf
                 ListBoxItem selected = _entriesList.SelectedItem as ListBoxItem;
                 _selectedEntryId = selected == null ? null : selected.Tag as string;
                 _lastRandomEntryId = null;
-                _choose.Content = "Случайный вариант";
+                _choose.Content = UiLanguage.T("Случайный вариант", "Random choice");
                 RefreshDetails();
             };
             middle.Children.Add(_entriesList);
@@ -267,7 +267,7 @@ namespace AppShelf
             Border right = Card(rightPanel);
             Grid.SetColumn(right, 2);
             workspace.Children.Add(right);
-            TextBlock detailsTitle = Label("ВЫБРАННАЯ ЗАПИСЬ", 12, FluentUi.Accent);
+            TextBlock detailsTitle = Label(UiLanguage.T("ВЫБРАННАЯ ЗАПИСЬ", "SELECTED ENTRY"), 12, FluentUi.Accent);
             detailsTitle.FontWeight = FontWeights.SemiBold;
             DockPanel.SetDock(detailsTitle, Dock.Top);
             detailsTitle.Margin = new Thickness(0, 0, 0, 12);
@@ -275,13 +275,13 @@ namespace AppShelf
             WrapPanel itemActions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
             DockPanel.SetDock(itemActions, Dock.Bottom);
             rightPanel.Children.Add(itemActions);
-            _editEntry = ActionButton("Изменить", false);
+            _editEntry = ActionButton(UiLanguage.T("Изменить", "Edit"), false);
             _editEntry.Click += delegate { EditEntry(false); };
             itemActions.Children.Add(_editEntry);
-            _deleteEntry = ActionButton("Удалить", false);
+            _deleteEntry = ActionButton(UiLanguage.T("Удалить", "Delete"), false);
             _deleteEntry.Click += delegate { DeleteEntry(); };
             itemActions.Children.Add(_deleteEntry);
-            _confirm = ActionButton("Подтвердить", true);
+            _confirm = ActionButton(UiLanguage.T("Подтвердить", "Confirm"), true);
             _confirm.Click += delegate { ConfirmEntry(); };
             itemActions.Children.Add(_confirm);
             ScrollViewer scroll = new ScrollViewer
@@ -320,7 +320,7 @@ namespace AppShelf
             catch (Exception error)
             {
                 ConfigStore.Log(error);
-                MessageBox.Show(this, "Не удалось сохранить подборки:\n" + error.Message,
+                MessageBox.Show(this, UiLanguage.T("Не удалось сохранить подборки:\n", "Could not save collections:\n") + error.Message,
                     "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
                 return false;
             }
@@ -405,7 +405,7 @@ namespace AppShelf
                 _selectedEntryId = selected == null ? null : selected.Tag as string;
             }
             finally { _refreshing = false; }
-            _entryHeading.Text = collection == null ? "Записи" : collection.Name + " · " + entries.Count;
+            _entryHeading.Text = collection == null ? UiLanguage.T("Записи", "Entries") : collection.Name + " · " + entries.Count;
             bool canEditGroup = _canSave && collection != null;
             _editCollection.IsEnabled = canEditGroup;
             _fieldsButton.IsEnabled = canEditGroup;
@@ -413,7 +413,7 @@ namespace AppShelf
             _exportCollections.IsEnabled = collection != null;
             _addEntry.IsEnabled = canEditGroup;
             _choose.IsEnabled = entries.Count > 0;
-            _choose.Content = _lastRandomEntryId == null ? "Случайный вариант" : "Другой вариант";
+            _choose.Content = _lastRandomEntryId == null ? UiLanguage.T("Случайный вариант", "Random choice") : UiLanguage.T("Другой вариант", "Another choice");
             RefreshDetails();
         }
 
@@ -434,8 +434,8 @@ namespace AppShelf
             if (!selected)
             {
                 DetailText(collection == null
-                    ? "Создай первую подборку. Шаблоны добавляют поля, но не создают записи."
-                    : "Добавь запись или выбери вариант из списка.",
+                    ? UiLanguage.T("Создай первую подборку. Шаблоны добавляют поля, но не создают записи.", "Create your first collection. Templates add fields, not entries.")
+                    : UiLanguage.T("Добавь запись или выбери вариант из списка.", "Add an entry or select an item from the list."),
                     13, FluentUi.Secondary, new Thickness(0));
             }
             else
@@ -475,19 +475,19 @@ namespace AppShelf
                     catch (Exception error)
                     {
                         ConfigStore.Log(error);
-                        DetailText("Обложка недоступна на этом компьютере.", 11,
+                        DetailText(UiLanguage.T("Обложка недоступна на этом компьютере.", "Cover is unavailable on this computer."), 11,
                             FluentUi.Amber, new Thickness(0, 9, 0, 0));
                     }
                 }
                 if (entry.Completed)
-                    DetailText("Отмечено как приобретённое / выполненное", 12, FluentUi.Accent,
+                    DetailText(UiLanguage.T("Отмечено как приобретённое / выполненное", "Marked as acquired / completed"), 12, FluentUi.Accent,
                         new Thickness(0, 8, 0, 0));
                 if (!String.IsNullOrWhiteSpace(entry.Description))
                     DetailText(entry.Description, 12, FluentUi.Foreground,
                         new Thickness(0, 12, 0, 3));
                 if (!String.IsNullOrWhiteSpace(entry.SourceUrl))
                 {
-                    Button openProduct = ActionButton("Открыть ссылку на товар", false);
+                    Button openProduct = ActionButton(UiLanguage.T("Открыть ссылку на товар", "Open product link"), false);
                     openProduct.HorizontalAlignment = HorizontalAlignment.Left;
                     openProduct.ToolTip = entry.SourceUrl;
                     string productAddress = entry.SourceUrl;
@@ -501,14 +501,14 @@ namespace AppShelf
                         catch (Exception error)
                         {
                             ConfigStore.Log(error);
-                            MessageBox.Show(this, "Не удалось открыть ссылку: " + error.Message,
+                            MessageBox.Show(this, UiLanguage.T("Не удалось открыть ссылку: ", "Could not open link: ") + error.Message,
                                 "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
                         }
                     };
                     _details.Children.Add(openProduct);
                 }
                 if (entry.Tags.Count > 0)
-                    DetailText("Теги: " + String.Join(", ", entry.Tags.ToArray()), 11,
+                    DetailText(UiLanguage.T("Теги: ", "Tags: ") + String.Join(", ", entry.Tags.ToArray()), 11,
                         FluentUi.Secondary, new Thickness(0, 11, 0, 8));
                 foreach (CollectionField field in collection.Fields)
                 {
@@ -520,7 +520,7 @@ namespace AppShelf
                 }
                 if (entry.History.Count > 0)
                 {
-                    DetailText("Последние подтверждения", 11, FluentUi.Accent,
+                    DetailText(UiLanguage.T("Последние подтверждения", "Recent confirmations"), 11, FluentUi.Accent,
                         new Thickness(0, 18, 0, 5));
                     for (int i = entry.History.Count - 1; i >= 0 && i >= entry.History.Count - 5; i--)
                     {
@@ -537,7 +537,7 @@ namespace AppShelf
             _editEntry.IsEnabled = _canSave && selected;
             _deleteEntry.IsEnabled = _canSave && selected;
             _confirm.IsEnabled = _canSave && selected;
-            _confirm.Content = collection == null ? "Подтвердить"
+            _confirm.Content = collection == null ? UiLanguage.T("Подтвердить", "Confirm")
                 : collection.ConfirmationLabel;
         }
 
@@ -550,7 +550,7 @@ namespace AppShelf
         {
             CollectionDefinition existing = isNew ? null : CurrentCollection();
             if (!_canSave || (!isNew && existing == null)) return;
-            Window dialog = Dialog(this, isNew ? "Новая подборка" : "Настройки подборки", 470, 420);
+            Window dialog = Dialog(this, isNew ? UiLanguage.T("Новая подборка", "New collection") : UiLanguage.T("Настройки подборки", "Collection settings"), 470, 420);
             DockPanel dock = new DockPanel { Margin = new Thickness(18) };
             dialog.Content = dock;
             WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
@@ -563,7 +563,7 @@ namespace AppShelf
             dock.Children.Add(scroll);
             TextBox name = Input(existing == null ? "" : existing.Name, false);
             name.MaxLength = 120;
-            FormRow(body, "Название подборки", name);
+            FormRow(body, UiLanguage.T("Название подборки", "Collection name"), name);
             ComboBox template = new ComboBox { MinHeight = 35 };
             foreach (CollectionTemplate option in CollectionTemplates.All)
                 template.Items.Add(new ComboBoxItem { Content = option.Title, Tag = option.Key });
@@ -575,11 +575,11 @@ namespace AppShelf
                         template.SelectedIndex = i;
                 template.IsEnabled = false; // Changing a template must not discard user fields/values.
             }
-            FormRow(body, "Шаблон (создаёт поля, но не записи)", template);
+            FormRow(body, UiLanguage.T("Шаблон (создаёт поля, но не записи)", "Template (creates fields, not entries)"), template);
             TextBox confirmation = Input(existing == null
                 ? CollectionTemplates.All[0].Confirmation : existing.ConfirmationLabel, false);
             confirmation.MaxLength = 60;
-            FormRow(body, "Название действия подтверждения", confirmation);
+            FormRow(body, UiLanguage.T("Название действия подтверждения", "Confirmation action name"), confirmation);
             if (isNew)
                 template.SelectionChanged += delegate
                 {
@@ -590,13 +590,13 @@ namespace AppShelf
             TextBlock error = Label("", 11, FluentUi.Amber);
             error.Margin = new Thickness(0, 9, 0, 0);
             body.Children.Add(error);
-            Button save = ActionButton("Сохранить", true);
+            Button save = ActionButton(UiLanguage.T("Сохранить", "Save"), true);
             save.IsDefault = true;
             save.Click += delegate
             {
                 if (!ValidTitle(name.Text, 120) || !ValidTitle(confirmation.Text, 60))
                 {
-                    error.Text = "Укажи название (до 120 символов) и действие подтверждения (до 60).";
+                    error.Text = UiLanguage.T("Укажи название (до 120 символов) и действие подтверждения (до 60).", "Enter a name (up to 120 characters) and confirmation action (up to 60).");
                     return;
                 }
                 CollectionDocument pending = _document.Copy();
@@ -620,7 +620,7 @@ namespace AppShelf
                 dialog.DialogResult = true;
             };
             actions.Children.Add(save);
-            Button cancel = ActionButton("Отмена", false);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
             cancel.IsCancel = true;
             cancel.Click += delegate { dialog.DialogResult = false; };
             actions.Children.Add(cancel);
@@ -638,7 +638,7 @@ namespace AppShelf
         // Changes only the in-memory draft; cancelling either dialog preserves the file.
         private static bool EditFieldDialog(Window owner, CollectionField field)
         {
-            Window dialog = Dialog(owner, "Поле подборки", 450, 320);
+            Window dialog = Dialog(owner, UiLanguage.T("Поле подборки", "Collection field"), 450, 320);
             DockPanel root = new DockPanel { Margin = new Thickness(18) };
             dialog.Content = root;
             WrapPanel buttons = new WrapPanel { Margin = new Thickness(0, 13, 0, 0) };
@@ -648,23 +648,23 @@ namespace AppShelf
             root.Children.Add(form);
             TextBox name = Input(field.Name, false);
             name.MaxLength = 120;
-            FormRow(form, "Название поля", name);
+            FormRow(form, UiLanguage.T("Название поля", "Field name"), name);
             ComboBox type = new ComboBox { MinHeight = 36 };
-            type.Items.Add(new ComboBoxItem { Content = "Текст", Tag = "text" });
-            type.Items.Add(new ComboBoxItem { Content = "Многострочный текст", Tag = "multiline" });
-            type.Items.Add(new ComboBoxItem { Content = "Ссылка", Tag = "url" });
+            type.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Текст", "Text"), Tag = "text" });
+            type.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Многострочный текст", "Multiline text"), Tag = "multiline" });
+            type.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Ссылка", "Link"), Tag = "url" });
             type.SelectedIndex = field.Type == "multiline" ? 1 : field.Type == "url" ? 2 : 0;
-            FormRow(form, "Тип поля", type);
+            FormRow(form, UiLanguage.T("Тип поля", "Field type"), type);
             TextBlock error = Label("", 11, FluentUi.Amber);
             error.Margin = new Thickness(0, 10, 0, 0);
             form.Children.Add(error);
-            Button save = ActionButton("Сохранить", true);
+            Button save = ActionButton(UiLanguage.T("Сохранить", "Save"), true);
             save.IsDefault = true;
             save.Click += delegate
             {
                 if (!ValidTitle(name.Text, 120))
                 {
-                    error.Text = "Укажи название поля длиной до 120 символов.";
+                    error.Text = UiLanguage.T("Укажи название поля длиной до 120 символов.", "Enter a field name up to 120 characters.");
                     return;
                 }
                 field.Name = name.Text.Trim();
@@ -672,7 +672,7 @@ namespace AppShelf
                 dialog.DialogResult = true;
             };
             buttons.Children.Add(save);
-            Button cancel = ActionButton("Отмена", false);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
             cancel.IsCancel = true;
             cancel.Click += delegate { dialog.DialogResult = false; };
             buttons.Children.Add(cancel);
@@ -687,7 +687,7 @@ namespace AppShelf
             List<CollectionField> draft = new List<CollectionField>();
             foreach (CollectionField field in original.Fields) draft.Add(field.Copy());
 
-            Window dialog = Dialog(this, "Поля — " + original.Name, 510, 525);
+            Window dialog = Dialog(this, UiLanguage.T("Поля — ", "Fields — ") + original.Name, 510, 525);
             DockPanel root = new DockPanel { Margin = new Thickness(18) };
             dialog.Content = root;
             WrapPanel saveButtons = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
@@ -696,8 +696,8 @@ namespace AppShelf
             StackPanel header = new StackPanel();
             DockPanel.SetDock(header, Dock.Top);
             root.Children.Add(header);
-            TextBlock explanation = Label("Поля доступны каждой записи этой подборки. " +
-                "Переименование сохраняет заполненные значения. Удаление поля удалит его значения во всех записях.",
+            TextBlock explanation = Label(UiLanguage.T("Поля доступны каждой записи этой подборки. ", "Fields are available for every entry in this collection. ") +
+                UiLanguage.T("Переименование сохраняет заполненные значения. Удаление поля удалит его значения во всех записях.", "Renaming retains existing values. Deleting a field removes its values from every entry."),
                 12, FluentUi.Secondary);
             explanation.Margin = new Thickness(0, 0, 0, 12);
             header.Children.Add(explanation);
@@ -714,8 +714,8 @@ namespace AppShelf
                 list.Items.Clear();
                 foreach (CollectionField field in draft)
                 {
-                    string kind = field.Type == "url" ? "Ссылка" :
-                        field.Type == "multiline" ? "Многострочный текст" : "Текст";
+                    string kind = field.Type == "url" ? UiLanguage.T("Ссылка", "Link") :
+                        field.Type == "multiline" ? UiLanguage.T("Многострочный текст", "Multiline text") : UiLanguage.T("Текст", "Text");
                     ListBoxItem row = new ListBoxItem
                     {
                         Content = field.Name + " · " + kind, Tag = field.Key,
@@ -732,12 +732,12 @@ namespace AppShelf
                 return draft.Find(delegate(CollectionField field) { return field.Key == key; });
             };
 
-            Button add = ActionButton("+ Поле", true);
+            Button add = ActionButton(UiLanguage.T("+ Поле", "+ Field"), true);
             add.Click += delegate
             {
                 if (draft.Count >= 40)
                 {
-                    MessageBox.Show(dialog, "В подборке может быть не более 40 дополнительных полей.",
+                    MessageBox.Show(dialog, UiLanguage.T("В подборке может быть не более 40 дополнительных полей.", "A collection can have up to 40 additional fields."),
                         "AppShelf", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
@@ -748,7 +748,7 @@ namespace AppShelf
                 refresh(field.Key);
             };
             fieldActions.Children.Add(add);
-            Button edit = ActionButton("Изменить", false);
+            Button edit = ActionButton(UiLanguage.T("Изменить", "Edit"), false);
             edit.Click += delegate
             {
                 CollectionField field = selected();
@@ -760,7 +760,7 @@ namespace AppShelf
                 refresh(field.Key);
             };
             fieldActions.Children.Add(edit);
-            Button remove = ActionButton("Удалить", false);
+            Button remove = ActionButton(UiLanguage.T("Удалить", "Delete"), false);
             remove.Click += delegate
             {
                 CollectionField field = selected();
@@ -778,7 +778,7 @@ namespace AppShelf
             refresh(null);
             updateSelection();
 
-            Button save = ActionButton("Сохранить поля", true);
+            Button save = ActionButton(UiLanguage.T("Сохранить поля", "Save fields"), true);
             save.IsDefault = true;
             save.Click += delegate
             {
@@ -786,8 +786,8 @@ namespace AppShelf
                 foreach (CollectionField field in draft)
                     if (!names.Add(field.Name.Trim()))
                     {
-                        MessageBox.Show(dialog, "Названия полей должны быть уникальными: " + field.Name,
-                            "AppShelf — поля", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        MessageBox.Show(dialog, UiLanguage.T("Названия полей должны быть уникальными: ", "Field names must be unique: ") + field.Name,
+                            UiLanguage.T("AppShelf — поля", "AppShelf — Fields"), MessageBoxButton.OK, MessageBoxImage.Warning);
                         return;
                     }
                 CollectionDocument pending = _document.Copy();
@@ -812,17 +812,17 @@ namespace AppShelf
                         if (value != null && !String.IsNullOrWhiteSpace(value.Value) &&
                             !IsValidWebAddress(value.Value))
                         {
-                            MessageBox.Show(dialog, "Нельзя сделать поле «" + field.Name +
-                                "» ссылкой: в некоторых записях сохранён обычный текст.",
+                            MessageBox.Show(dialog, UiLanguage.T("Нельзя сделать поле «", "Cannot convert field «") + field.Name +
+                                UiLanguage.T("» ссылкой: в некоторых записях сохранён обычный текст.", "» to a link: some entries contain plain text."),
                                 "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                             return;
                         }
                     }
                 }
                 if (removedValues > 0 &&
-                    MessageBox.Show(dialog, "Будет удалено " + removedValues +
-                        " сохранённых значений в удалённых полях. Продолжить?",
-                        "AppShelf — поля", MessageBoxButton.YesNo,
+                    MessageBox.Show(dialog, UiLanguage.T("Будет удалено ", "This will delete ") + removedValues +
+                        UiLanguage.T(" сохранённых значений в удалённых полях. Продолжить?", " saved values in removed fields. Continue?"),
+                        UiLanguage.T("AppShelf — поля", "AppShelf — Fields"), MessageBoxButton.YesNo,
                         MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
 
                 group.Fields = new List<CollectionField>();
@@ -836,7 +836,7 @@ namespace AppShelf
                 dialog.DialogResult = true;
             };
             saveButtons.Children.Add(save);
-            Button cancel = ActionButton("Отмена", false);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
             cancel.IsCancel = true;
             cancel.Click += delegate { dialog.DialogResult = false; };
             saveButtons.Children.Add(cancel);
@@ -847,9 +847,9 @@ namespace AppShelf
         {
             CollectionDefinition collection = CurrentCollection();
             if (!_canSave || collection == null) return;
-            string question = "Удалить подборку «" + collection.Name + "» и все её записи (" +
-                collection.Entries.Count + ")? Отменить удаление нельзя.";
-            if (MessageBox.Show(this, question, "AppShelf — подборки",
+            string question = UiLanguage.T("Удалить подборку «", "Delete collection «") + collection.Name + UiLanguage.T("» и все её записи (", "» and all its entries (") +
+                collection.Entries.Count + UiLanguage.T(")? Отменить удаление нельзя.", ")? Deletion cannot be undone.");
+            if (MessageBox.Show(this, question, UiLanguage.T("AppShelf — подборки", "AppShelf — Collections"),
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
             CollectionDocument pending = _document.Copy();
             pending.Collections.RemoveAll(delegate(CollectionDefinition item)
@@ -876,8 +876,8 @@ namespace AppShelf
                         return String.Equals(candidate.Name, field.Name, StringComparison.OrdinalIgnoreCase);
                     });
                 if (matched == null || matched.Type != field.Type || !targetKeys.Add(matched.Key))
-                    throw new InvalidDataException("Поле «" + field.Name +
-                        "» отсутствует, имеет другой тип или неоднозначно в выбранной подборке.");
+                    throw new InvalidDataException(UiLanguage.T("Поле «", "Field «") + field.Name +
+                        UiLanguage.T("» отсутствует, имеет другой тип или неоднозначно в выбранной подборке.", "» is missing, has a different type or is ambiguous in the selected collection."));
                 mapping.Add(field.Key, matched.Key);
             }
             return mapping;
@@ -896,7 +896,7 @@ namespace AppShelf
             foreach (CollectionEntry entry in source.Entries)
             {
                 if (!seen.Add(entry.Title.Trim()))
-                    throw new InvalidDataException("В файле повторяется название записи: " + entry.Title);
+                    throw new InvalidDataException(UiLanguage.T("В файле повторяется название записи: ", "Duplicate entry name in the file: ") + entry.Title);
                 if (target != null && target.Entries.Exists(
                     delegate(CollectionEntry item) { return SameEntryTitle(item, entry.Title); }))
                     existing++;
@@ -910,7 +910,7 @@ namespace AppShelf
             if (group == null) return;
             SaveFileDialog picker = new SaveFileDialog
             {
-                Title = "Экспорт подборки", Filter = "Подборка JSON (*.json)|*.json",
+                Title = UiLanguage.T("Экспорт подборки", "Export collection"), Filter = UiLanguage.T("Подборка JSON (*.json)|*.json", "Collection JSON (*.json)|*.json"),
                 FileName = "AppShelf-collection.json"
             };
             if (picker.ShowDialog(this) != true) return;
@@ -918,15 +918,15 @@ namespace AppShelf
             {
                 CollectionStore.ExportJson(picker.FileName, group);
                 MessageBox.Show(this,
-                    "Подборка экспортирована в JSON.\nОбложки не включены в JSON. " +
-                    "Для переноса обложек используй полную ZIP-копию AppShelf.",
-                    "AppShelf — подборки", MessageBoxButton.OK, MessageBoxImage.Information);
+                    UiLanguage.T("Подборка экспортирована в JSON.\nОбложки не включены в JSON. ", "Collection exported to JSON.\nCovers are not included in JSON. ") +
+                    UiLanguage.T("Для переноса обложек используй полную ZIP-копию AppShelf.", "Use a full AppShelf ZIP backup to transfer covers."),
+                    UiLanguage.T("AppShelf — подборки", "AppShelf — Collections"), MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception error)
             {
                 ConfigStore.Log(error);
-                MessageBox.Show(this, "Не удалось экспортировать JSON:\n" + error.Message,
-                    "AppShelf — подборки", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(this, UiLanguage.T("Не удалось экспортировать JSON:\n", "Could not export JSON:\n") + error.Message,
+                    UiLanguage.T("AppShelf — подборки", "AppShelf — Collections"), MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -935,8 +935,8 @@ namespace AppShelf
             if (!_canSave) return;
             OpenFileDialog picker = new OpenFileDialog
             {
-                Title = "Импорт подборки из JSON", CheckFileExists = true,
-                Filter = "Подборки (*.json)|*.json"
+                Title = UiLanguage.T("Импорт подборки из JSON", "Import collection from JSON"), CheckFileExists = true,
+                Filter = UiLanguage.T("Подборки (*.json)|*.json", "Collections (*.json)|*.json")
             };
             if (picker.ShowDialog(this) != true) return;
             List<CollectionDefinition> imported;
@@ -944,13 +944,13 @@ namespace AppShelf
             catch (Exception error)
             {
                 ConfigStore.Log(error);
-                MessageBox.Show(this, "Не удалось прочитать подборку:\n" + error.Message,
-                    "AppShelf — импорт", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(this, UiLanguage.T("Не удалось прочитать подборку:\n", "Could not read collection:\n") + error.Message,
+                    UiLanguage.T("AppShelf — импорт", "AppShelf — Import"), MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
             if (imported.Count == 0) return;
 
-            Window dialog = Dialog(this, "Импорт подборок", 540, 440);
+            Window dialog = Dialog(this, UiLanguage.T("Импорт подборок", "Import collections"), 540, 440);
             DockPanel root = new DockPanel { Margin = new Thickness(18) };
             dialog.Content = root;
             WrapPanel bottom = new WrapPanel { Margin = new Thickness(0, 13, 0, 0) };
@@ -963,8 +963,8 @@ namespace AppShelf
             };
             FluentUi.StyleSettingsScroll(scroll);
             root.Children.Add(scroll);
-            TextBlock note = Label("Проверь содержимое перед записью. Внешний JSON " +
-                "не переносит файлы обложек и не меняет существующие данные без выбора назначения.",
+            TextBlock note = Label(UiLanguage.T("Проверь содержимое перед записью. Внешний JSON ", "Review the content before saving. External JSON ") +
+                UiLanguage.T("не переносит файлы обложек и не меняет существующие данные без выбора назначения.", "does not transfer cover files or change existing data without selecting a destination."),
                 12, FluentUi.Secondary);
             note.Margin = new Thickness(0, 0, 0, 10);
             form.Children.Add(note);
@@ -972,32 +972,32 @@ namespace AppShelf
             foreach (CollectionDefinition group in imported)
                 sources.Items.Add(new ComboBoxItem
                 {
-                    Content = group.Name + " · " + group.Entries.Count + " записей", Tag = group
+                    Content = group.Name + " · " + group.Entries.Count + UiLanguage.T(" записей", " entries"), Tag = group
                 });
             sources.SelectedIndex = 0;
-            FormRow(form, "Подборка из файла", sources);
+            FormRow(form, UiLanguage.T("Подборка из файла", "Collection from file"), sources);
 
             CollectionDefinition current = CurrentCollection();
             ComboBox destination = new ComboBox { MinHeight = 35 };
-            destination.Items.Add(new ComboBoxItem { Content = "Создать новую подборку", Tag = "new" });
+            destination.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Создать новую подборку", "Create new collection"), Tag = "new" });
             if (current != null)
                 destination.Items.Add(new ComboBoxItem
                 {
-                    Content = "Добавить записи в «" + current.Name + "»", Tag = "existing"
+                    Content = UiLanguage.T("Добавить записи в «", "Add entries to «") + current.Name + "»", Tag = "existing"
                 });
             destination.SelectedIndex = 0;
-            FormRow(form, "Куда импортировать", destination);
+            FormRow(form, UiLanguage.T("Куда импортировать", "Import destination"), destination);
 
             ComboBox conflict = new ComboBox { MinHeight = 35 };
-            conflict.Items.Add(new ComboBoxItem { Content = "Пропустить совпадающие записи", Tag = "skip" });
-            conflict.Items.Add(new ComboBoxItem { Content = "Заменить совпадающие записи", Tag = "replace" });
+            conflict.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Пропустить совпадающие записи", "Skip matching entries"), Tag = "skip" });
+            conflict.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Заменить совпадающие записи", "Replace matching entries"), Tag = "replace" });
             conflict.SelectedIndex = 0;
-            FormRow(form, "Если название уже существует", conflict);
+            FormRow(form, UiLanguage.T("Если название уже существует", "If a name already exists"), conflict);
 
             TextBlock preview = Label("", 12, FluentUi.Foreground);
             preview.Margin = new Thickness(0, 15, 0, 8);
             form.Children.Add(preview);
-            Button apply = ActionButton("Импортировать", true);
+            Button apply = ActionButton(UiLanguage.T("Импортировать", "Import"), true);
             apply.IsDefault = true;
             Action refresh = delegate
             {
@@ -1011,10 +1011,10 @@ namespace AppShelf
                     if (existingTarget) MapImportFields(source, current);
                     CountImport(source, existingTarget ? current : null, out added, out duplicates);
                     preview.Foreground = FluentUi.Foreground;
-                    preview.Text = (existingTarget ? "Добавление в «" + current.Name + "»"
-                        : "Новая подборка «" + source.Name + "»") +
-                        "\nНовых записей: " + added + "; совпадений по названию: " + duplicates +
-                        "\nПолей: " + source.Fields.Count + ". Обложки не импортируются.";
+                    preview.Text = (existingTarget ? UiLanguage.T("Добавление в «", "Adding to «") + current.Name + "»"
+                        : UiLanguage.T("Новая подборка «", "New collection «") + source.Name + "»") +
+                        UiLanguage.T("\nНовых записей: ", "\nNew entries: ") + added + UiLanguage.T("; совпадений по названию: ", "; matching names: ") + duplicates +
+                        UiLanguage.T("\nПолей: ", "\nFields: ") + source.Fields.Count + UiLanguage.T(". Обложки не импортируются.", ". Covers are not imported.");
                     apply.IsEnabled = true;
                 }
                 catch (Exception error)
@@ -1048,7 +1048,7 @@ namespace AppShelf
                     {
                         target = pending.Collections.Find(delegate(CollectionDefinition group)
                         { return group.Id == current.Id; });
-                        if (target == null) throw new InvalidDataException("Подборка назначения не найдена.");
+                        if (target == null) throw new InvalidDataException(UiLanguage.T("Подборка назначения не найдена.", "Destination collection not found."));
                         Dictionary<string, string> map = MapImportFields(source, target);
                         foreach (CollectionEntry incoming in source.Entries)
                         {
@@ -1080,11 +1080,11 @@ namespace AppShelf
                 {
                     ConfigStore.Log(error);
                     preview.Foreground = FluentUi.Amber;
-                    preview.Text = "Импорт не выполнен: " + error.Message;
+                    preview.Text = UiLanguage.T("Импорт не выполнен: ", "Import failed: ") + error.Message;
                 }
             };
             bottom.Children.Add(apply);
-            Button cancel = ActionButton("Отмена", false);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
             cancel.IsCancel = true;
             cancel.Click += delegate { dialog.DialogResult = false; };
             bottom.Children.Add(cancel);
@@ -1101,7 +1101,7 @@ namespace AppShelf
             CollectionDefinition collection = CurrentCollection();
             CollectionEntry existing = isNew ? null : CurrentEntry(collection);
             if (!_canSave || collection == null || (!isNew && existing == null)) return;
-            Window dialog = Dialog(this, isNew ? "Новая запись" : "Изменить запись", 540, 620);
+            Window dialog = Dialog(this, isNew ? UiLanguage.T("Новая запись", "New entry") : UiLanguage.T("Изменить запись", "Edit entry"), 540, 620);
             DockPanel root = new DockPanel { Margin = new Thickness(18) };
             dialog.Content = root;
             WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 11, 0, 0) };
@@ -1113,15 +1113,15 @@ namespace AppShelf
             root.Children.Add(scroll);
             TextBox title = Input(existing == null ? "" : existing.Title, false);
             title.MaxLength = 200;
-            FormRow(fields, "Название", title);
+            FormRow(fields, UiLanguage.T("Название", "Name"), title);
             TextBox productUrl = Input(existing == null ? "" : existing.SourceUrl, false);
             productUrl.MaxLength = 2048;
-            FormRow(fields, "Ссылка на товар (необязательно)", productUrl);
+            FormRow(fields, UiLanguage.T("Ссылка на товар (необязательно)", "Product link (optional)"), productUrl);
             TextBox description = Input(existing == null ? "" : existing.Description, true);
             description.MaxLength = 5000;
-            FormRow(fields, "Описание (необязательно)", description);
+            FormRow(fields, UiLanguage.T("Описание (необязательно)", "Description (optional)"), description);
             TextBox tags = Input(existing == null ? "" : String.Join(", ", existing.Tags.ToArray()), false);
-            FormRow(fields, "Теги (через запятую)", tags);
+            FormRow(fields, UiLanguage.T("Теги (через запятую)", "Tags (comma-separated)"), tags);
             Dictionary<string, TextBox> values = new Dictionary<string, TextBox>(StringComparer.Ordinal);
             foreach (CollectionField field in collection.Fields)
             {
@@ -1137,29 +1137,29 @@ namespace AppShelf
             string coverChoice = null;
             string coverSource = null;
             TextBlock coverStatus = Label(existing != null && !String.IsNullOrEmpty(existing.CoverFile)
-                ? "Сейчас используется сохранённая обложка."
-                : "Обложка не выбрана.", 11, FluentUi.Secondary);
+                ? UiLanguage.T("Сейчас используется сохранённая обложка.", "Currently using the saved cover.")
+                : UiLanguage.T("Обложка не выбрана.", "No cover selected."), 11, FluentUi.Secondary);
             coverStatus.Margin = new Thickness(0, 6, 0, 10);
-            FormRow(fields, "Обложка записи (необязательно)", coverStatus);
+            FormRow(fields, UiLanguage.T("Обложка записи (необязательно)", "Entry cover (optional)"), coverStatus);
             WrapPanel coverButtons = new WrapPanel();
             fields.Children.Add(coverButtons);
-            Button coverFile = ActionButton("Выбрать файл…", false);
+            Button coverFile = ActionButton(UiLanguage.T("Выбрать файл…", "Select file…"), false);
             coverFile.Click += delegate
             {
                 OpenFileDialog picker = new OpenFileDialog
                 {
-                    Title = "Обложка для записи", CheckFileExists = true,
-                    Filter = "Изображения (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif"
+                    Title = UiLanguage.T("Обложка для записи", "Entry cover"), CheckFileExists = true,
+                    Filter = UiLanguage.T("Изображения (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif", "Images (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif")
                 };
                 if (picker.ShowDialog(dialog) != true) return;
                 coverChoice = "file"; coverSource = picker.FileName;
-                coverStatus.Text = "Новая обложка из файла: " + Path.GetFileName(picker.FileName);
+                coverStatus.Text = UiLanguage.T("Новая обложка из файла: ", "New cover from file: ") + Path.GetFileName(picker.FileName);
             };
             coverButtons.Children.Add(coverFile);
-            Button coverUrl = ActionButton("По ссылке…", false);
+            Button coverUrl = ActionButton(UiLanguage.T("По ссылке…", "From link…"), false);
             coverUrl.Click += delegate
             {
-                Window addressDialog = Dialog(dialog, "Обложка по ссылке", 470, 300);
+                Window addressDialog = Dialog(dialog, UiLanguage.T("Обложка по ссылке", "Cover from link"), 470, 300);
                 DockPanel addressRoot = new DockPanel { Margin = new Thickness(18) };
                 addressDialog.Content = addressRoot;
                 WrapPanel addressButtons = new WrapPanel { Margin = new Thickness(0, 13, 0, 0) };
@@ -1168,49 +1168,49 @@ namespace AppShelf
                 StackPanel addressForm = new StackPanel();
                 addressRoot.Children.Add(addressForm);
                 TextBox input = Input(coverChoice == "url" ? coverSource : "", false);
-                FormRow(addressForm, "Прямая HTTP(S)-ссылка на изображение", input);
+                FormRow(addressForm, UiLanguage.T("Прямая HTTP(S)-ссылка на изображение", "Direct HTTP(S) image link"), input);
                 TextBlock addressError = Label("", 11, FluentUi.Amber);
                 addressError.Margin = new Thickness(0, 9, 0, 0);
                 addressForm.Children.Add(addressError);
-                Button apply = ActionButton("Использовать", true);
+                Button apply = ActionButton(UiLanguage.T("Использовать", "Use"), true);
                 apply.IsDefault = true;
                 apply.Click += delegate
                 {
                     if (!IsValidWebAddress(input.Text.Trim()))
                     {
-                        addressError.Text = "Укажи полный HTTP(S)-адрес изображения.";
+                        addressError.Text = UiLanguage.T("Укажи полный HTTP(S)-адрес изображения.", "Enter a complete HTTP(S) image address.");
                         return;
                     }
                     coverChoice = "url"; coverSource = input.Text.Trim();
-                    coverStatus.Text = "Новая обложка будет загружена при сохранении.";
+                    coverStatus.Text = UiLanguage.T("Новая обложка будет загружена при сохранении.", "The new cover will be downloaded when saving.");
                     addressDialog.DialogResult = true;
                 };
                 addressButtons.Children.Add(apply);
-                Button close = ActionButton("Отмена", false);
+                Button close = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
                 close.IsCancel = true;
                 close.Click += delegate { addressDialog.DialogResult = false; };
                 addressButtons.Children.Add(close);
                 addressDialog.ShowDialog();
             };
             coverButtons.Children.Add(coverUrl);
-            Button clearCover = ActionButton("Убрать обложку", false);
+            Button clearCover = ActionButton(UiLanguage.T("Убрать обложку", "Remove cover"), false);
             clearCover.Click += delegate
             {
                 coverChoice = "remove"; coverSource = null;
-                coverStatus.Text = "Обложка будет удалена из записи после сохранения.";
+                coverStatus.Text = UiLanguage.T("Обложка будет удалена из записи после сохранения.", "The cover will be removed from the entry after saving.");
             };
             coverButtons.Children.Add(clearCover);
 
-            Button pasteProduct = ActionButton("Из скопированного текста…", false);
-            TextBlock fillStatus = Label("Выдели на странице товара название, цену и описание, " +
-                "нажми Ctrl+C и открой импорт. Сайт из приложения не запрашивается.", 11,
+            Button pasteProduct = ActionButton(UiLanguage.T("Из скопированного текста…", "From copied text…"), false);
+            TextBlock fillStatus = Label(UiLanguage.T("Выдели на странице товара название, цену и описание, ", "Select the product name, price and description on the webpage, ") +
+                UiLanguage.T("нажми Ctrl+C и открой импорт. Сайт из приложения не запрашивается.", "press Ctrl+C and open import. The app does not request the website."), 11,
                 FluentUi.Secondary);
             fillStatus.Margin = new Thickness(0, 5, 0, 10);
             fields.Children.Add(pasteProduct);
             fields.Children.Add(fillStatus);
             pasteProduct.Click += delegate
             {
-                Window pasted = Dialog(dialog, "Импорт из текста страницы", 620, 660);
+                Window pasted = Dialog(dialog, UiLanguage.T("Импорт из текста страницы", "Import from page text"), 620, 660);
                 DockPanel pasteRoot = new DockPanel { Margin = new Thickness(18) };
                 pasted.Content = pasteRoot;
                 WrapPanel pasteButtons = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
@@ -1226,18 +1226,18 @@ namespace AppShelf
                 StackPanel pasteForm = new StackPanel();
                 pasteScroll.Content = pasteForm;
                 TextBlock howTo = Label(
-                    "1. Открой товар в браузере и выдели название, цену и описание. " +
-                    "2. Скопируй выделение (Ctrl+C). 3. Вставь сюда и нажми «Распознать». " +
-                    "4. Исправь предложенные данные и нажми «Применить».", 12, FluentUi.Secondary);
+                    UiLanguage.T("1. Открой товар в браузере и выдели название, цену и описание. ", "1. Open the product in your browser and select its name, price and description. ") +
+                    UiLanguage.T("2. Скопируй выделение (Ctrl+C). 3. Вставь сюда и нажми «Распознать». ", "2. Copy the selection (Ctrl+C). 3. Paste it here and click Recognize. ") +
+                    UiLanguage.T("4. Исправь предложенные данные и нажми «Применить».", "4. Correct the suggested values and click Apply."), 12, FluentUi.Secondary);
                 howTo.Margin = new Thickness(0, 0, 0, 10);
                 pasteForm.Children.Add(howTo);
                 TextBox copied = Input("", true);
                 copied.Height = 140;
                 copied.MaxLength = 120000;
-                FormRow(pasteForm, "Текст страницы или выбранного блока", copied);
+                FormRow(pasteForm, UiLanguage.T("Текст страницы или выбранного блока", "Page or selected block text"), copied);
                 WrapPanel clipboardActions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
                 pasteForm.Children.Add(clipboardActions);
-                Button fromClipboard = ActionButton("Вставить из буфера", false);
+                Button fromClipboard = ActionButton(UiLanguage.T("Вставить из буфера", "Paste from clipboard"), false);
                 fromClipboard.Click += delegate
                 {
                     try
@@ -1251,48 +1251,48 @@ namespace AppShelf
                     }
                     catch (Exception clipboardError)
                     {
-                        MessageBox.Show(pasted, "Не удалось прочитать буфер обмена: " +
+                        MessageBox.Show(pasted, UiLanguage.T("Не удалось прочитать буфер обмена: ", "Could not read clipboard: ") +
                             clipboardError.Message, "AppShelf",
                             MessageBoxButton.OK, MessageBoxImage.Warning);
                     }
                 };
                 clipboardActions.Children.Add(fromClipboard);
-                Button recognize = ActionButton("Распознать", true);
+                Button recognize = ActionButton(UiLanguage.T("Распознать", "Recognize"), true);
                 clipboardActions.Children.Add(recognize);
 
-                TextBlock warning = Label("Это предварительные значения. " +
-                    "При копировании целой страницы заголовок и цена могут определиться неверно; " +
-                    "перед применением проверь их. Обложка добавляется отдельно.",
+                TextBlock warning = Label(UiLanguage.T("Это предварительные значения. ", "These values are preliminary. ") +
+                    UiLanguage.T("При копировании целой страницы заголовок и цена могут определиться неверно; ", "When copying an entire page, title and price may be identified incorrectly; ") +
+                    UiLanguage.T("перед применением проверь их. Обложка добавляется отдельно.", "check them before applying. Add the cover separately."),
                     11, FluentUi.Secondary);
                 warning.Margin = new Thickness(0, 9, 0, 12);
                 pasteForm.Children.Add(warning);
                 TextBox parsedTitle = Input("", false);
                 parsedTitle.MaxLength = 200;
-                FormRow(pasteForm, "Предполагаемое название", parsedTitle);
+                FormRow(pasteForm, UiLanguage.T("Предполагаемое название", "Suggested name"), parsedTitle);
                 TextBox parsedDescription = Input("", true);
                 parsedDescription.Height = 95;
                 parsedDescription.MaxLength = 5000;
-                FormRow(pasteForm, "Описание", parsedDescription);
+                FormRow(pasteForm, UiLanguage.T("Описание", "Description"), parsedDescription);
                 TextBox parsedPrice = Input("", false);
                 parsedPrice.MaxLength = 120;
-                FormRow(pasteForm, "Цена (ориентировочная)", parsedPrice);
+                FormRow(pasteForm, UiLanguage.T("Цена (ориентировочная)", "Estimated price"), parsedPrice);
                 TextBox parsedBrand = Input("", false);
                 parsedBrand.MaxLength = 200;
-                FormRow(pasteForm, "Бренд", parsedBrand);
+                FormRow(pasteForm, UiLanguage.T("Бренд", "Brand"), parsedBrand);
                 TextBox parsedSku = Input("", false);
                 parsedSku.MaxLength = 200;
-                FormRow(pasteForm, "Артикул", parsedSku);
+                FormRow(pasteForm, UiLanguage.T("Артикул", "SKU"), parsedSku);
                 TextBox parsedUrl = Input("", false);
                 parsedUrl.MaxLength = 2048;
-                FormRow(pasteForm, "Ссылка, если была в тексте", parsedUrl);
+                FormRow(pasteForm, UiLanguage.T("Ссылка, если была в тексте", "Link, if present in text"), parsedUrl);
 
                 TextBlock result = Label("", 11, FluentUi.Amber);
                 result.Margin = new Thickness(0, 10, 0, 0);
                 pasteForm.Children.Add(result);
-                Button apply = ActionButton("Применить к пустым полям", true);
+                Button apply = ActionButton(UiLanguage.T("Применить к пустым полям", "Apply to empty fields"), true);
                 apply.IsEnabled = false;
                 pasteButtons.Children.Add(apply);
-                Button cancelPaste = ActionButton("Отмена", false);
+                Button cancelPaste = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
                 cancelPaste.IsCancel = true;
                 cancelPaste.Click += delegate { pasted.DialogResult = false; };
                 pasteButtons.Children.Add(cancelPaste);
@@ -1308,14 +1308,14 @@ namespace AppShelf
                         parsedSku.Text = product.Sku ?? "";
                         parsedUrl.Text = product.SourceUrl ?? "";
                         result.Foreground = FluentUi.Secondary;
-                        result.Text = "Проверь распознанные значения. Незаполненные поля можно дописать вручную.";
+                        result.Text = UiLanguage.T("Проверь распознанные значения. Незаполненные поля можно дописать вручную.", "Review recognized values. You can fill remaining fields manually.");
                         apply.IsEnabled = true;
                     }
                     catch (Exception parseError)
                     {
                         ConfigStore.Log(parseError);
                         result.Foreground = FluentUi.Amber;
-                        result.Text = "Не удалось распознать текст: " + parseError.Message;
+                        result.Text = UiLanguage.T("Не удалось распознать текст: ", "Could not recognize text: ") + parseError.Message;
                         apply.IsEnabled = false;
                     }
                 };
@@ -1325,7 +1325,7 @@ namespace AppShelf
                         !IsValidWebAddress(parsedUrl.Text.Trim()))
                     {
                         result.Foreground = FluentUi.Amber;
-                        result.Text = "В поле ссылки нужен полный адрес HTTP(S).";
+                        result.Text = UiLanguage.T("В поле ссылки нужен полный адрес HTTP(S).", "The link field requires a complete HTTP(S) address.");
                         return;
                     }
                     List<string> applied = new List<string>();
@@ -1333,19 +1333,19 @@ namespace AppShelf
                         !String.IsNullOrWhiteSpace(parsedTitle.Text))
                     {
                         title.Text = parsedTitle.Text.Trim();
-                        applied.Add("название");
+                        applied.Add(UiLanguage.T("название", "name"));
                     }
                     if (String.IsNullOrWhiteSpace(description.Text) &&
                         !String.IsNullOrWhiteSpace(parsedDescription.Text))
                     {
                         description.Text = parsedDescription.Text.Trim();
-                        applied.Add("описание");
+                        applied.Add(UiLanguage.T("описание", "description"));
                     }
                     if (String.IsNullOrWhiteSpace(productUrl.Text) &&
                         !String.IsNullOrWhiteSpace(parsedUrl.Text))
                     {
                         productUrl.Text = parsedUrl.Text.Trim();
-                        applied.Add("ссылка");
+                        applied.Add(UiLanguage.T("ссылка", "link"));
                     }
                     foreach (CollectionField field in collection.Fields)
                     {
@@ -1374,9 +1374,9 @@ namespace AppShelf
                     }
                     fillStatus.Foreground = FluentUi.Secondary;
                     fillStatus.Text = applied.Count > 0
-                        ? "Подставлено: " + String.Join(", ", applied.ToArray()) +
-                          ". Проверь запись и сохрани её."
-                        : "Ничего не перезаписано: подходящие поля уже заполнены или отсутствуют.";
+                        ? UiLanguage.T("Подставлено: ", "Filled: ") + String.Join(", ", applied.ToArray()) +
+                          UiLanguage.T(". Проверь запись и сохрани её.", ". Review the entry and save it.")
+                        : UiLanguage.T("Ничего не перезаписано: подходящие поля уже заполнены или отсутствуют.", "Nothing overwritten: matching fields are already filled or missing.");
                     pasted.DialogResult = true;
                 };
                 pasted.ShowDialog();
@@ -1387,7 +1387,7 @@ namespace AppShelf
             {
                 completed = new CheckBox
                 {
-                    Content = collection.Template == "shopping" ? "Куплено" : "Приобретено",
+                    Content = collection.Template == "shopping" ? UiLanguage.T("Куплено", "Purchased") : UiLanguage.T("Приобретено", "Acquired"),
                     IsChecked = existing != null && existing.Completed,
                     Foreground = FluentUi.Foreground, Margin = new Thickness(0, 15, 0, 8)
                 };
@@ -1396,8 +1396,8 @@ namespace AppShelf
             TextBlock error = Label("", 11, FluentUi.Amber);
             error.Margin = new Thickness(0, 10, 0, 0);
             fields.Children.Add(error);
-            Button save = ActionButton("Сохранить", true);
-            Button cancel = ActionButton("Отмена", false);
+            Button save = ActionButton(UiLanguage.T("Сохранить", "Save"), true);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
             save.IsDefault = true;
             bool saving = false;
             dialog.Closing += delegate(object sender, CancelEventArgs args)
@@ -1406,14 +1406,14 @@ namespace AppShelf
             {
                 if (!ValidTitle(title.Text, 200))
                 {
-                    error.Text = "Название должно содержать от 1 до 200 символов.";
+                    error.Text = UiLanguage.T("Название должно содержать от 1 до 200 символов.", "The name must contain 1 to 200 characters.");
                     return;
                 }
                 if (!String.IsNullOrWhiteSpace(productUrl.Text) &&
                     (productUrl.Text.Trim().Length > 2048 ||
                      !IsValidWebAddress(productUrl.Text.Trim())))
                 {
-                    error.Text = "Ссылка на товар должна быть полным адресом HTTP(S).";
+                    error.Text = UiLanguage.T("Ссылка на товар должна быть полным адресом HTTP(S).", "The product link must be a complete HTTP(S) address.");
                     return;
                 }
                 List<string> uniqueTags = new List<string>();
@@ -1422,7 +1422,7 @@ namespace AppShelf
                 {
                     string tag = rawTag.Trim();
                     if (tag.Length == 0) continue;
-                    if (tag.Length > 60) { error.Text = "Тег не должен быть длиннее 60 символов."; return; }
+                    if (tag.Length > 60) { error.Text = UiLanguage.T("Тег не должен быть длиннее 60 символов.", "A tag must not exceed 60 characters."); return; }
                     if (seen.Add(tag)) uniqueTags.Add(tag);
                 }
                 foreach (CollectionField field in collection.Fields)
@@ -1434,7 +1434,7 @@ namespace AppShelf
                         if (!Uri.TryCreate(value, UriKind.Absolute, out uri) ||
                             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
                         {
-                            error.Text = "Поле «" + field.Name + "»: используй полный HTTP(S)-адрес.";
+                            error.Text = UiLanguage.T("Поле «", "Field «") + field.Name + UiLanguage.T("»: используй полный HTTP(S)-адрес.", "»: enter a complete HTTP(S) address.");
                             return;
                         }
                     }
@@ -1502,8 +1502,8 @@ namespace AppShelf
                     ConfigStore.Log(imageError);
                     if (!committed && preparedCover != null)
                         CollectionStore.DiscardPreparedCover(preparedCover);
-                    error.Text = committed ? "Запись сохранена, но обновление окна завершилось с ошибкой."
-                        : "Не удалось сохранить обложку: " + imageError.Message;
+                    error.Text = committed ? UiLanguage.T("Запись сохранена, но обновление окна завершилось с ошибкой.", "Entry saved, but refreshing the window failed.")
+                        : UiLanguage.T("Не удалось сохранить обложку: ", "Could not save cover: ") + imageError.Message;
                 }
                 finally
                 {
@@ -1525,8 +1525,8 @@ namespace AppShelf
             CollectionDefinition collection = CurrentCollection();
             CollectionEntry entry = CurrentEntry(collection);
             if (!_canSave || entry == null) return;
-            if (MessageBox.Show(this, "Удалить запись «" + entry.Title + "»?",
-                "AppShelf — подборки", MessageBoxButton.YesNo,
+            if (MessageBox.Show(this, UiLanguage.T("Удалить запись «", "Delete entry «") + entry.Title + "»?",
+                UiLanguage.T("AppShelf — подборки", "AppShelf — Collections"), MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
             CollectionDocument pending = _document.Copy();
             CollectionDefinition destination = pending.Collections.Find(
@@ -1592,7 +1592,7 @@ namespace AppShelf
             }
             _selectedEntryId = chosen.Id;
             _lastRandomEntryId = chosen.Id;
-            _choose.Content = "Другой вариант";
+            _choose.Content = UiLanguage.T("Другой вариант", "Another choice");
             _refreshing = true;
             try
             {
