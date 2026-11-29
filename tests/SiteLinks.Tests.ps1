@@ -15,10 +15,10 @@ try {
             $anchor = 'Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppShelf"'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Storage isolation anchor missing.' }
             $text = $text.Replace($anchor, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
-            $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*"[^"\r\n]*" \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
+            $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\) \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $errorDialog).Count -ne 1) { throw 'Error boundary missing.' }
             $text = [regex]::Replace($text, $errorDialog, 'SiteTests.Errors++;')
-            $text = [regex]::Replace($text, 'MessageBox.Show\(this, "(?:Введите корректный HTTP\(S\)-адрес\.|Этот сайт уже добавлен\.)",\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.(?:Warning|Information)\);', 'SiteTests.Invalid++;')
+            $text = [regex]::Replace($text, 'MessageBox.Show\(this, UiLanguage\.T\("(?:Введите корректный HTTP\(S\)-адрес\.|Этот сайт уже добавлен\.)", "[^"\r\n]*"\),\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.(?:Warning|Information)\);', 'SiteTests.Invalid++;')
             $text = $text.Replace('return dialog.ShowDialog() == true ? edit.Text.Trim() : null;', 'return SiteTests.Input;')
             $text = $text.Replace('            dialog.ShowDialog();', '            SiteTests.Drive(dialog);')
             $text = $text.Replace('            ContextMenu addMenu = new ContextMenu();', '            ContextMenu addMenu = new ContextMenu(); SiteTests.AddMenu = addMenu;')
