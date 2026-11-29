@@ -1921,6 +1921,72 @@ public static class Package6Tests
                 finally { w.Close(); }
             });
         }
+        Case("available updates indicator follows all footer layouts and clears", delegate {
+            Seed("normal", 1);
+            AppConfig data = Load();
+            data.BottomPanelMode = "detailed";
+            data.AutoNotifyUpdates = false;
+            data.WidgetIndicators = new List<PluginWidgetPlacementConfig> { new PluginWidgetPlacementConfig {
+                PluginId = "example.test", WidgetId = "route", Version = "1.0.0", Title = "Network", Size = "indicator" } };
+            ConfigStore.Save(data);
+            MainWindow w = Open(); try {
+                w.Width = 1050; Drain();
+                WrapPanel full = (WrapPanel)Get(w, "_bottomFullMonitors");
+                WrapPanel favorites = (WrapPanel)Get(w, "_bottomCompactItems");
+                DockPanel compact = (DockPanel)Get(w, "_bottomCompactRow");
+                PluginWidgetWorkspace workspace = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Assert(Get(w, "_automaticUpdateIndicator") == null, "No updates must not create a card");
+                AppUpdate.AutoBatch batch = new AppUpdate.AutoBatch();
+                batch.Available.Add(new AppUpdate.UpdateNotice { Key = "core", Name = "AppShelf",
+                    Installed = "2.25.0", Version = "2.26.0" });
+                batch.Available.Add(new AppUpdate.UpdateNotice { Key = "plugin:example.test@example/plugin",
+                    Name = "Network", Installed = "1.0.0", Version = "1.1.0" });
+                Set(w, "_automaticUpdateBatch", batch);
+                Call(w, "RefreshAutomaticUpdateWindow"); Drain();
+                Button card = (Button)Get(w, "_automaticUpdateIndicator");
+                Assert(card != null && card.IsVisible && card.Parent == full &&
+                    (string)card.Content == "Обновления (2)" &&
+                    ((string)card.ToolTip).Contains("Network: 1.0.0"), "Detailed update card missing or wrong");
+                Assert(workspace.IndicatorCount == 1, "Built-in card counted as plugin placement");
+                automaticUpdates = delegate(Window d) {
+                    Assert(Controls<StackPanel>(d).Find(x => Object.Equals(x.Tag, "AutoUpdateResults")).Children.Count == 2,
+                        "Card did not open the shared update center");
+                };
+                Click(card);
+                Live(w).BottomPanelMode = "compact";
+                Call(w, "ApplyBottomPanelMode"); Drain();
+                Assert(card.Parent == favorites && card.IsVisible, "Compact update card missing");
+                Click((Button)compact.Children[0]); Drain();
+                Assert(card.Parent == full && card.IsVisible && !favorites.Children.Contains(card), "Expanded compact duplicated card");
+                Click((Button)compact.Children[0]); Drain();
+                Assert(card.Parent == favorites && card.IsVisible, "Collapsed compact lost card");
+                Live(w).BottomPanelMode = "categories";
+                Call(w, "ApplyBottomPanelMode"); Drain();
+                Assert(card.Parent == workspace.IndicatorHost && card.IsVisible && workspace.IndicatorCount == 1,
+                    "Category indicator missing or counted as plugin");
+                w.Width = w.MinWidth; Drain();
+                Assert(card.IsVisible && card.ActualWidth > 0, "Card inaccessible at minimum width");
+                Call(w, "InvalidateAutomaticPluginResults"); Drain();
+                Assert((string)card.Content == "Обновления (1)" && card.IsVisible, "Plugin invalidation lost core or count");
+                // Removing the last update must leave plugin placements untouched.
+                Set(w, "_automaticUpdateBatch", new AppUpdate.AutoBatch());
+                Call(w, "RefreshAutomaticUpdateWindow"); Drain();
+                Assert(card.Parent == null && !card.IsVisible && workspace.IndicatorCount == 1 &&
+                    workspace.IndicatorHost.Visibility == Visibility.Visible, "Empty update result broke plugin host");
+                // The category host must also work when there are no plugin placements.
+                workspace.Clear(); Drain();
+                Assert(workspace.IndicatorHost.Visibility == Visibility.Collapsed, "Empty category host remains visible");
+                AppUpdate.AutoBatch core = new AppUpdate.AutoBatch();
+                core.Available.Add(new AppUpdate.UpdateNotice { Key = "core", Name = "AppShelf", Installed = "2.25.0", Version = "2.26.0" });
+                Set(w, "_automaticUpdateBatch", core);
+                Call(w, "RefreshAutomaticUpdateWindow"); Drain();
+                Assert(card.Parent == workspace.IndicatorHost && card.IsVisible && workspace.IndicatorCount == 0,
+                    "Standalone category update card hidden");
+                Call(w, "AutomaticUpdatePolicyChanged"); Drain();
+                Assert(card.Parent == null && workspace.IndicatorHost.Visibility == Visibility.Collapsed,
+                    "Policy invalidation left an empty category row");
+            } finally { w.Close(); }
+        });
         Case("plugin indicators share footer wrap layout without losing saved cards", delegate {
             Seed("normal", 1);
             AppConfig data = Load();
