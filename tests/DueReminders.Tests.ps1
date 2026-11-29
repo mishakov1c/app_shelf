@@ -19,7 +19,7 @@ try {
         }
         if ($file -eq 'Reminders.cs') {
             # Replace only save-error dialogs with a counter/reentrancy probe in the test assembly.
-            $dialogPattern = 'MessageBox.Show\(this, "[^"\r\n]*\\n" \+ error.Message,\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
+            $dialogPattern = 'MessageBox.Show\(this, UiLanguage\.T\("[^"\r\n]*\\n", "[^"\r\n]*\\n"\) \+ error.Message,\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($source, $dialogPattern).Count -ne 2) { throw 'Cannot identify save-error dialogs.' }
             $source = [regex]::Replace($source, $dialogPattern, 'DueReminderTests.RecordSaveError();')
         }
