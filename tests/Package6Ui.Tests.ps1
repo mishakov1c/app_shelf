@@ -37,7 +37,7 @@ try {
             $settings = '(?s)(private void ShowSettings\(\).*?)bool\? savedSettings = dialog.ShowDialog\(\);'
             if ([regex]::Matches($text, $settings).Count -ne 1) { throw 'Settings boundary missing.' }
             $text = [regex]::Replace($text, $settings, '$1bool? savedSettings = Package6Tests.Settings(dialog);')
-            $rdpConfirm = 'MessageBox.Show\(this,\s*"AppShelf будет отправлять F15.*?MessageBoxImage.Question\)'
+            $rdpConfirm = 'MessageBox.Show\(this,\s*UiLanguage\.T\("AppShelf будет отправлять F15.*?MessageBoxImage.Question\)'
             if ([regex]::Matches($text, $rdpConfirm, 'Singleline').Count -ne 2) { throw 'RDP confirmation boundaries missing.' }
             $text = [regex]::Replace($text, $rdpConfirm, 'Package6Tests.ConfirmRdp()', 'Singleline')
         }
