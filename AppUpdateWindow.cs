@@ -540,7 +540,7 @@ namespace AppShelf
         {
             Window dialog = new Window
             {
-                Title = "AppShelf — обновления", Owner = owner ?? this,
+                Title = UiLanguage.T("AppShelf — обновления", "AppShelf — Updates"), Owner = owner ?? this,
                 Width = 660, Height = 530, MinWidth = 510, MinHeight = 430,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
@@ -550,28 +550,28 @@ namespace AppShelf
             StackPanel top = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
             DockPanel.SetDock(top, Dock.Top);
             root.Children.Add(top);
-            TextBlock heading = Text("Обновление AppShelf", 23, WhiteBrush);
+            TextBlock heading = Text(UiLanguage.T("Обновление AppShelf", "AppShelf update"), 23, WhiteBrush);
             heading.FontWeight = FontWeights.Bold;
             top.Children.Add(heading);
-            TextBlock installed = Text("Установлена версия " +
+            TextBlock installed = Text(UiLanguage.T("Установлена версия ", "Installed version ") +
                 AppUpdate.InstalledVersionText(), 12, MutedBrush);
             installed.Margin = new Thickness(0, 4, 0, 14);
             top.Children.Add(installed);
 
-            TextBlock help = Text("Источник: github.com/" + AppUpdate.Owner + "/" +
-                AppUpdate.Repository + ". Проверяются опубликованные релизы.",
+            TextBlock help = Text(UiLanguage.T("Источник: github.com/", "Source: github.com/") + AppUpdate.Owner + "/" +
+                AppUpdate.Repository + UiLanguage.T(". Проверяются опубликованные релизы.", ". Published releases are checked."),
                 12, MutedBrush);
             help.TextWrapping = TextWrapping.Wrap;
             top.Children.Add(help);
 
             CheckBox beta = new CheckBox
             {
-                Content = "Проверять бета-версии", Foreground = WhiteBrush,
+                Content = UiLanguage.T("Проверять бета-версии", "Check for pre-releases"), Foreground = WhiteBrush,
                 IsChecked = _config.CheckBetaUpdates, IsEnabled = _canSave,
                 Margin = new Thickness(0, 8, 0, 2)
             };
             top.Children.Add(beta);
-            TextBlock betaHelp = Text("Бета-версии могут работать нестабильно. Стабильные обновления остаются доступными.",
+            TextBlock betaHelp = Text(UiLanguage.T("Бета-версии могут работать нестабильно. Стабильные обновления остаются доступными.", "Pre-releases may be unstable. Stable updates remain available."),
                 12, MutedBrush);
             betaHelp.TextWrapping = TextWrapping.Wrap;
             betaHelp.Margin = new Thickness(0, 0, 0, 8);
@@ -580,7 +580,7 @@ namespace AppShelf
                 Margin = new Thickness(0, 0, 0, 8), MinHeight = 28 };
             top.Children.Add(versions);
 
-            TextBlock state = Text("Нажми «Проверить», чтобы узнать о новой версии.",
+            TextBlock state = Text(UiLanguage.T("Нажми «Проверить», чтобы узнать о новой версии.", "Click Check to look for a new version."),
                 12, MutedBrush);
             state.TextWrapping = TextWrapping.Wrap;
             state.Margin = new Thickness(0, 0, 0, 10);
@@ -598,9 +598,9 @@ namespace AppShelf
             };
             DockPanel.SetDock(actions, Dock.Bottom);
             root.Children.Add(actions);
-            Button check = ActionButton("Проверить", false);
-            Button install = ActionButton("Скачать и установить", true);
-            Button close = ActionButton("Закрыть", false);
+            Button check = ActionButton(UiLanguage.T("Проверить", "Check"), false);
+            Button install = ActionButton(UiLanguage.T("Скачать и установить", "Download and install"), true);
+            Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
             install.IsEnabled = false;
             actions.Children.Add(check);
             actions.Children.Add(install);
@@ -627,7 +627,7 @@ namespace AppShelf
                 ReleaseNotesView.Render(notes, value, WhiteBrush, AccentBrush, true);
                 notesScroll.ScrollToHome();
             };
-            plainNotes("Здесь появится список изменений новой версии.");
+            plainNotes(UiLanguage.T("Здесь появится список изменений новой версии.", "Release notes will appear here."));
 
             bool busy = false;
             bool installing = false;
@@ -650,9 +650,9 @@ namespace AppShelf
             {
                 selected = latest;
                 if (latest == null) { install.IsEnabled = false; return; }
-                state.Text = (latest.IsBeta ? "Доступна бета-версия " : "Доступно обновление до ") + latest.VersionText +
-                    " (" + (latest.Size / 1024) + " КБ).";
-                releaseNotes("### Изменения версии " + latest.VersionText + "\n\n" + latest.Notes);
+                state.Text = (latest.IsBeta ? UiLanguage.T("Доступна бета-версия ", "Pre-release available: ") : UiLanguage.T("Доступно обновление до ", "Update available: ")) + latest.VersionText +
+                    " (" + (latest.Size / 1024) + UiLanguage.T(" КБ).", " KB).");
+                releaseNotes(UiLanguage.T("### Изменения версии ", "### Changes in version ") + latest.VersionText + "\n\n" + latest.Notes);
                 install.IsEnabled = !busy;
             };
             versions.SelectionChanged += delegate
@@ -684,7 +684,7 @@ namespace AppShelf
                 clearVersions();
                 setBusy(false);
                 lastCheck.Text = "";
-                state.Text = "Канал обновлений изменён. Нажми «Проверить».";
+                state.Text = UiLanguage.T("Канал обновлений изменён. Нажми «Проверить».", "Update channel changed. Click Check.");
                 plainNotes("");
             };
             beta.Checked += changeChannel;
@@ -696,8 +696,8 @@ namespace AppShelf
                 clearVersions();
                 setBusy(true);
                 bool includeBeta = _config.CheckBetaUpdates;
-                state.Text = includeBeta ? "Проверяю стабильные и бета-релизы GitHub…" :
-                    "Проверяю стабильный релиз GitHub…";
+                state.Text = includeBeta ? UiLanguage.T("Проверяю стабильные и бета-релизы GitHub…", "Checking stable releases and pre-releases on GitHub…") :
+                    UiLanguage.T("Проверяю стабильный релиз GitHub…", "Checking the stable release on GitHub…");
                 plainNotes("");
                 lastCheck.Text = "";
                 try
@@ -706,29 +706,29 @@ namespace AppShelf
                         delegate { return AppUpdate.CheckWithDetails(includeBeta); });
                     if (!dialog.IsVisible) return;
                     lastCheck.Text = result.CheckedUtc.HasValue
-                        ? "Последняя успешная проверка: " +
+                        ? UiLanguage.T("Последняя успешная проверка: ", "Last successful check: ") +
                             result.CheckedUtc.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") +
-                            (result.FromCache ? " (из кэша)" : "")
-                        : "Успешных проверок этого канала пока нет.";
+                            (result.FromCache ? UiLanguage.T(" (из кэша)", " (cached)") : "")
+                        : UiLanguage.T("Успешных проверок этого канала пока нет.", "No successful checks for this channel yet.");
                     if (result.RetryUtc.HasValue)
                     {
-                        state.Text = "GitHub временно ограничил запросы. Следующая проверка доступна после " +
+                        state.Text = UiLanguage.T("GitHub временно ограничил запросы. Следующая проверка доступна после ", "GitHub has temporarily limited requests. You can check again after ") +
                             result.RetryUtc.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") + ".";
                         plainNotes(result.Releases == null
-                            ? "Нет сохранённого результата проверки. Установка недоступна."
-                            : "По предыдущей проверке последний релиз: " +
+                            ? UiLanguage.T("Нет сохранённого результата проверки. Установка недоступна.", "No cached check result. Installation is unavailable.")
+                            : UiLanguage.T("По предыдущей проверке последний релиз: ", "Latest release from the previous check: ") +
                                 result.Releases[0].VersionText +
-                                ". Для установки нужна новая проверка.");
+                                UiLanguage.T(". Для установки нужна новая проверка.", ". A new check is required before installation."));
                         return;
                     }
                     if (result.Error != null)
                     {
-                        state.Text = "Не удалось проверить обновления: " + result.Error;
+                        state.Text = UiLanguage.T("Не удалось проверить обновления: ", "Could not check for updates: ") + result.Error;
                         plainNotes(result.Releases == null
-                            ? "Установка недоступна до успешной проверки."
-                            : "По предыдущей проверке последний релиз: " +
+                            ? UiLanguage.T("Установка недоступна до успешной проверки.", "Installation is unavailable until a successful check.")
+                            : UiLanguage.T("По предыдущей проверке последний релиз: ", "Latest release from the previous check: ") +
                                 result.Releases[0].VersionText +
-                                ". Для установки нужна новая проверка.");
+                                UiLanguage.T(". Для установки нужна новая проверка.", ". A new check is required before installation."));
                         return;
                     }
                     AppUpdate.Release[] releases = result.Releases;
@@ -739,13 +739,13 @@ namespace AppShelf
                             continue;
                         versions.Items.Add(new ComboBoxItem
                         {
-                            Content = latest.VersionText + (latest.IsBeta ? " — бета" : " — стабильная"),
+                            Content = latest.VersionText + (latest.IsBeta ? UiLanguage.T(" — бета", " — pre-release") : UiLanguage.T(" — стабильная", " — stable")),
                             Tag = latest
                         });
                     }
                     if (versions.Items.Count == 0)
                     {
-                        state.Text = "Нет более новой версии в выбранном канале. Последний релиз: " +
+                        state.Text = UiLanguage.T("Нет более новой версии в выбранном канале. Последний релиз: ", "No newer version in the selected channel. Latest release: ") +
                             releases[0].VersionText + ".";
                         releaseNotes(releases[0].Notes);
                     }
@@ -760,9 +760,9 @@ namespace AppShelf
                     ConfigStore.Log(error);
                     if (dialog.IsVisible)
                     {
-                        state.Text = "Не удалось проверить обновления: " + error.Message;
-                        plainNotes("Проверьте доступ к GitHub и наличие опубликованного " +
-                            "Release с AppShelf.exe. Установленная версия не изменена.");
+                        state.Text = UiLanguage.T("Не удалось проверить обновления: ", "Could not check for updates: ") + error.Message;
+                        plainNotes(UiLanguage.T("Проверьте доступ к GitHub и наличие опубликованного ", "Check access to GitHub and make sure there is a published ") +
+                            UiLanguage.T("Release с AppShelf.exe. Установленная версия не изменена.", "release containing AppShelf.exe. The installed version has not changed."));
                     }
                 }
                 finally { if (dialog.IsVisible) setBusy(false); }
@@ -773,16 +773,16 @@ namespace AppShelf
                 AppUpdate.Release release = selected;
                 if (busy || release == null) return;
                 if (MessageBox.Show(dialog,
-                    "Скачать AppShelf " + release.VersionText + " и установить после " +
-                    "закрытия текущей версии?\n\n" +
-                    (release.IsBeta ? "Это бета-версия: возможны ошибки и нестабильная работа.\n\n" : "") +
-                    "Приложение перезапустится. Пользовательские данные не меняются.",
-                    "AppShelf — установка обновления", MessageBoxButton.YesNo,
+                    UiLanguage.T("Скачать AppShelf ", "Download AppShelf ") + release.VersionText + UiLanguage.T(" и установить после ", " and install it after ") +
+                    UiLanguage.T("закрытия текущей версии?\n\n", "closing the current version?\n\n") +
+                    (release.IsBeta ? UiLanguage.T("Это бета-версия: возможны ошибки и нестабильная работа.\n\n", "This is a pre-release and may contain bugs or be unstable.\n\n") : "") +
+                    UiLanguage.T("Приложение перезапустится. Пользовательские данные не меняются.", "AppShelf will restart. User data will not change."),
+                    UiLanguage.T("AppShelf — установка обновления", "AppShelf — Install update"), MessageBoxButton.YesNo,
                     MessageBoxImage.Question) != MessageBoxResult.Yes)
                     return;
 
                 setBusy(true);
-                state.Text = "Скачивание обновления…";
+                state.Text = UiLanguage.T("Скачивание обновления…", "Downloading update…");
                 AppUpdate.PreparedUpdate prepared = null;
                 try
                 {
@@ -794,7 +794,7 @@ namespace AppShelf
                                 dialog.Dispatcher.BeginInvoke(new Action(delegate
                                 {
                                     if (dialog.IsVisible)
-                                        state.Text = "Скачивание обновления: " +
+                                        state.Text = UiLanguage.T("Скачивание обновления: ", "Downloading update: ") +
                                             (received * 100 / total) + "%";
                                 }));
                             });
@@ -809,13 +809,13 @@ namespace AppShelf
                         if (!EnsureBackupDirectory(dialog))
                         {
                             if (MessageBox.Show(dialog,
-                                "Папка резервных копий не выбрана. Установить обновление без копии данных и EXE?",
-                                "AppShelf — резервная копия", MessageBoxButton.YesNo,
+                                UiLanguage.T("Папка резервных копий не выбрана. Установить обновление без копии данных и EXE?", "No backup folder is selected. Install the update without backing up data and the EXE?"),
+                                UiLanguage.T("AppShelf — резервная копия", "AppShelf — Backup"), MessageBoxButton.YesNo,
                                 MessageBoxImage.Warning) != MessageBoxResult.Yes)
                                 return;
                             break; // Explicit user approval to proceed without a backup.
                         }
-                        state.Text = "Создаю и проверяю резервную копию перед обновлением…";
+                        state.Text = UiLanguage.T("Создаю и проверяю резервную копию перед обновлением…", "Creating and verifying a backup before updating…");
                         AppConfig backupConfig = _config.Copy();
                         string oldVersion = AppUpdate.InstalledVersionText();
                         string oldExecutable = Process.GetCurrentProcess().MainModule.FileName;
@@ -832,9 +832,9 @@ namespace AppShelf
                         {
                             ConfigStore.Log(backupError);
                             MessageBoxResult answer = MessageBox.Show(dialog,
-                                "Не удалось сохранить резервную копию:\n" +
-                                backupError.Message + "\n\nДа — повторить.\nНет — установить без копии.\nОтмена — отказаться от установки.",
-                                "AppShelf — резервная копия", MessageBoxButton.YesNoCancel,
+                                UiLanguage.T("Не удалось сохранить резервную копию:\n", "Could not save the backup:\n") +
+                                backupError.Message + UiLanguage.T("\n\nДа — повторить.\nНет — установить без копии.\nОтмена — отказаться от установки.", "\n\nYes — retry.\nNo — install without a backup.\nCancel — abort installation."),
+                                UiLanguage.T("AppShelf — резервная копия", "AppShelf — Backup"), MessageBoxButton.YesNoCancel,
                                 MessageBoxImage.Warning);
                             if (answer == MessageBoxResult.Yes) continue;
                             if (answer != MessageBoxResult.No) return;
@@ -842,9 +842,9 @@ namespace AppShelf
                         }
                     }
                     state.Text = backupReady
-                        ? "Копия сохранена. Запускаю установщик…"
-                        : (backupRequested ? "Установка без резервной копии по твоему подтверждению…"
-                            : "Резервирование перед обновлением выключено. Запускаю установщик…");
+                        ? UiLanguage.T("Копия сохранена. Запускаю установщик…", "Backup saved. Starting the installer…")
+                        : (backupRequested ? UiLanguage.T("Установка без резервной копии по твоему подтверждению…", "Installing without a backup as confirmed…")
+                            : UiLanguage.T("Резервирование перед обновлением выключено. Запускаю установщик…", "Backup before updating is disabled. Starting the installer…"));
                     AppUpdate.StartInstaller(prepared);
                     // The staged helper waits for this process to exit before replacing EXE.
                     installing = true;
@@ -856,8 +856,8 @@ namespace AppShelf
                     ConfigStore.Log(error);
                     if (dialog.IsVisible)
                     {
-                        state.Text = "Обновление не установлено: " + error.Message;
-                        plainNotes("Текущий EXE не изменён. Можно повторить попытку.");
+                        state.Text = UiLanguage.T("Обновление не установлено: ", "Update was not installed: ") + error.Message;
+                        plainNotes(UiLanguage.T("Текущий EXE не изменён. Можно повторить попытку.", "The current EXE has not changed. You can try again."));
                     }
                 }
                 finally
