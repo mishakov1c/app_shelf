@@ -739,7 +739,7 @@ namespace AppShelf
         private PluginRuntime GetPluginRuntime()
         {
             if (_pluginRuntime == null)
-                _pluginRuntime = new PluginRuntime(new PluginPackageStore(ConfigStore.DirectoryPath));
+                _pluginRuntime = new PluginRuntime(new PluginPackageStore(ConfigStore.DirectoryPath), locale: UiLanguage.Current);
             return _pluginRuntime;
         }
 

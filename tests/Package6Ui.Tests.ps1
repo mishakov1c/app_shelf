@@ -1536,10 +1536,55 @@ public static class Package6Tests
                 if (Directory.Exists(pluginsRoot)) Directory.Delete(pluginsRoot, true);
             }
         });
+        Case("language preference and restart, English shell and update center", delegate {
+            Assert(UiLanguage.Normalize(null) == "ru-RU" && UiLanguage.Normalize("invalid") == "ru-RU" &&
+                UiLanguage.Resolve("auto", "ru-RU") == "ru-RU" && UiLanguage.Resolve("auto", "en-GB") == "en-US" &&
+                UiLanguage.Resolve("auto", "de-DE") == "en-US" && UiLanguage.Resolve("en-US", "ru-RU") == "en-US",
+                "Locale resolution incorrect");
+            Seed("normal", 1);
+            MainWindow w = Open();
+            try {
+                Assert(UiLanguage.Current == "ru-RU" && w.Title.Contains("быстрый запуск"), "Legacy Russian changed");
+                settings = delegate(Window dialog) {
+                    ComboBox language = Controls<ComboBox>(dialog).Find(x => Object.Equals(x.Tag, "InterfaceLanguage"));
+                    Assert(language != null && (string)((ComboBoxItem)language.SelectedItem).Tag == "ru-RU", "Missing legacy language");
+                    language.SelectedIndex = 1;
+                    Click(ButtonNamed(dialog, "Отмена"));
+                };
+                Call(w, "ShowSettingsSection", "language");
+                Assert(UiLanguage.Normalize(Load().InterfaceLanguage) == "ru-RU", "Cancel saved language");
+                settings = delegate(Window dialog) {
+                    ComboBox language = Controls<ComboBox>(dialog).Find(x => Object.Equals(x.Tag, "InterfaceLanguage"));
+                    language.SelectedIndex = 1;
+                    Click(ButtonNamed(dialog, "Сохранить"));
+                };
+                Call(w, "ShowSettingsSection", "language");
+                Assert(Load().InterfaceLanguage == "en-US" && UiLanguage.Current == "ru-RU", "Save did not defer locale until restart");
+            } finally { w.Close(); }
+            w = Open();
+            try {
+                Assert(UiLanguage.Current == "en-US" && w.Title == "AppShelf — quick launcher", "Restart did not apply English");
+                Assert(Load().Items[0].Name == "Приложение App 0" && Load().Items[0].Group == "Первая",
+                    "User data was translated");
+                automaticUpdates = delegate(Window dialog) {
+                    Assert(dialog.Title == "AppShelf — Updates" && ButtonNamed(dialog, "Check now") != null &&
+                        Controls<TextBlock>(dialog).Exists(x => x.Text == "Updates"), "English update center missing");
+                };
+                Call(w, "ShowAutomaticUpdateWindow", w);
+                settings = delegate(Window dialog) {
+                    Assert(dialog.Title == "AppShelf — settings" && ButtonNamed(dialog, "Save") != null, "English settings missing");
+                    ComboBox language = Controls<ComboBox>(dialog).Find(x => Object.Equals(x.Tag, "InterfaceLanguage"));
+                    language.SelectedIndex = 0;
+                    Click(ButtonNamed(dialog, "Save"));
+                };
+                Call(w, "ShowSettingsSection", "language");
+                Assert(Load().InterfaceLanguage == "ru-RU", "Cannot switch back");
+            } finally { w.Close(); UiLanguage.BeginSession("ru-RU", "ru-RU"); }
+        });
         Case("settings accordion and saved navigation", delegate {
             Seed("normal", 1); MainWindow w = Open(); try {
                 settings = delegate(Window d) {
-                    string[] main = { "appearance", "network", "weather", "time", "windows", "collections", "plugins", "updates", "data" };
+                    string[] main = { "appearance", "network", "weather", "time", "windows", "collections", "plugins", "updates", "language", "data" };
                     string[] nested = { "appearance-tiles", "appearance-background", "appearance-panel" };
                     Dictionary<string, Button> headers = new Dictionary<string, Button>();
                     foreach (Button b in Controls<Button>(d))
@@ -1563,9 +1608,9 @@ public static class Package6Tests
                         "Main accordion is not using the reference dark fill");
                     StackPanel rows = frames[0].Child as StackPanel;
                     StackPanel nestedRows = subframes.Count == 1 ? subframes[0].Child as StackPanel : null;
-                    Assert(rows != null && rows.Children.Count == 17 && nestedRows != null &&
-                        nestedRows.Children.Count == 5 && dividers.Count == 10,
-                        "Expected nine main sections and three nested Appearance subsections");
+                    Assert(rows != null && rows.Children.Count == 19 && nestedRows != null &&
+                        nestedRows.Children.Count == 5 && dividers.Count == 11,
+                        "Expected ten main sections and three nested Appearance subsections");
                     foreach (string key in main) {
                         StackPanel caption = Section(d, key).Content as StackPanel;
                         System.Windows.Shapes.Path chevron = caption == null ? null :

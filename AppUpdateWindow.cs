@@ -192,7 +192,7 @@ namespace AppShelf
                 card.BorderBrush = FluentUi.Accent;
                 card.Click += delegate { ShowAutomaticUpdateWindow(this); };
                 ContextMenu menu = new ContextMenu();
-                menu.Items.Add(MenuAction("Открыть обновления…", delegate { ShowAutomaticUpdateWindow(this); }));
+                menu.Items.Add(MenuAction(UiLanguage.T("Открыть обновления…", "Open updates…"), delegate { ShowAutomaticUpdateWindow(this); }));
                 AttachBottomContextMenu(card, menu);
                 card.SizeChanged += delegate
                 {
@@ -213,15 +213,21 @@ namespace AppShelf
                 _pluginWidgets.AttachIndicatorPanel(null);
         }
 
+        private static string AutomaticNoticeCaption(AppUpdate.UpdateNotice notice)
+        {
+            return notice.Name + ": " + notice.Installed + " → " + notice.Version +
+                (notice.Preview ? UiLanguage.T(" (предварительная)", " (preview)") : "");
+        }
+
         private void UpdateAutomaticIndicatorText()
         {
             if (_automaticUpdateIndicator == null || AutomaticUpdateCount == 0) return;
-            string caption = "Обновления (" + AutomaticUpdateCount + ")";
+            string caption = UiLanguage.T("Обновления (", "Updates (") + AutomaticUpdateCount + ")";
             _automaticUpdateIndicator.Content = caption;
             System.Windows.Automation.AutomationProperties.SetName(_automaticUpdateIndicator, caption);
             _automaticUpdateIndicator.ToolTip = String.Join("\n",
-                _automaticUpdateBatch.Available.ConvertAll(delegate(AppUpdate.UpdateNotice n) { return n.Caption; }).ToArray()) +
-                "\nНажми, чтобы открыть обновления.";
+                _automaticUpdateBatch.Available.ConvertAll(delegate(AppUpdate.UpdateNotice n) { return AutomaticNoticeCaption(n); }).ToArray()) +
+                UiLanguage.T("\nНажми, чтобы открыть обновления.", "\nClick to open updates.");
         }
 
         private void RefreshAutomaticUpdateIndicator()
@@ -383,12 +389,12 @@ namespace AppShelf
                     List<AppUpdate.UpdateNotice> notices = _automaticUpdateState.Pending(batch, now);
                     if (notices.Count > 0)
                     {
-                        string message = String.Join("\n", notices.ConvertAll(delegate(AppUpdate.UpdateNotice n) { return n.Caption; }).ToArray());
+                        string message = String.Join("\n", notices.ConvertAll(delegate(AppUpdate.UpdateNotice n) { return AutomaticNoticeCaption(n); }).ToArray());
                         if (message.Length > 190) message = message.Substring(0, 189) + "…";
-                        message += "\nПодробнее: меню AppShelf → Обновления…";
+                        message += UiLanguage.T("\nПодробнее: меню AppShelf → Обновления…", "\nDetails: AppShelf menu → Updates…");
                         if (_trayIcon != null && _trayIcon.Visible && _trayIcon.Icon != null)
-                            _trayIcon.ShowBalloonTip(6000, "AppShelf · Доступны обновления", message, Forms.ToolTipIcon.Info);
-                        else ShowStatusMessage("Доступны обновления (" + notices.Count + "). Меню → Обновления…", true);
+                            _trayIcon.ShowBalloonTip(6000, UiLanguage.T("AppShelf · Доступны обновления", "AppShelf · Updates available"), message, Forms.ToolTipIcon.Info);
+                        else ShowStatusMessage(UiLanguage.T("Доступны обновления (", "Updates available (") + notices.Count + UiLanguage.T("). Меню → Обновления…", "). Menu → Updates…"), true);
                         _automaticUpdateState.MarkNotified(notices);
                     }
                 }
@@ -418,7 +424,7 @@ namespace AppShelf
         {
             if (_automaticUpdateWindow != null) { _automaticUpdateWindow.Activate(); return; }
             EnsureAutomaticUpdateState();
-            Window dialog = new Window { Title = "AppShelf — Обновления", Owner = owner ?? this,
+            Window dialog = new Window { Title = UiLanguage.T("AppShelf — Обновления", "AppShelf — Updates"), Owner = owner ?? this,
                 Width = 650, Height = 640, MinWidth = 420, MinHeight = 360,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner };
             FluentUi.PrepareWindow(dialog);
@@ -426,15 +432,15 @@ namespace AppShelf
             dialog.Content = root;
             WrapPanel actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
             DockPanel.SetDock(actions, Dock.Bottom); root.Children.Add(actions);
-            Button save = ActionButton("Сохранить настройки", true);
-            Button check = ActionButton("Проверить сейчас", false);
-            Button close = ActionButton("Закрыть", false);
+            Button save = ActionButton(UiLanguage.T("Сохранить настройки", "Save settings"), true);
+            Button check = ActionButton(UiLanguage.T("Проверить сейчас", "Check now"), false);
+            Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
             actions.Children.Add(save); actions.Children.Add(check); actions.Children.Add(close);
             close.Click += delegate { dialog.Close(); };
             StackPanel layout = new StackPanel();
             ScrollViewer scroll = new ScrollViewer { Content = layout, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             FluentUi.StyleSettingsScroll(scroll); root.Children.Add(scroll);
-            TextBlock title = Text("Обновления", 23, WhiteBrush); title.FontWeight = FontWeights.Bold;
+            TextBlock title = Text(UiLanguage.T("Обновления", "Updates"), 23, WhiteBrush); title.FontWeight = FontWeights.Bold;
             layout.Children.Add(title);
             Func<string, bool, string, CheckBox> option = delegate(string label, bool value, string tag)
             {
@@ -442,23 +448,23 @@ namespace AppShelf
                     IsChecked = value, Foreground = WhiteBrush, Tag = tag, Margin = new Thickness(0, 8, 0, 3) };
                 layout.Children.Add(box); return box;
             };
-            CheckBox core = option("Автоматически проверять обновления AppShelf", _config.AutoCheckCoreUpdates != false, "AutoUpdateCore");
-            CheckBox plugins = option("Автоматически проверять обновления плагинов", _config.AutoCheckPluginUpdates != false, "AutoUpdatePlugins");
-            TextBlock intervalLabel = Text("Периодичность проверки", 12, MutedBrush); intervalLabel.Margin = new Thickness(0, 12, 0, 4);
+            CheckBox core = option(UiLanguage.T("Автоматически проверять обновления AppShelf", "Automatically check for AppShelf updates"), _config.AutoCheckCoreUpdates != false, "AutoUpdateCore");
+            CheckBox plugins = option(UiLanguage.T("Автоматически проверять обновления плагинов", "Automatically check for plugin updates"), _config.AutoCheckPluginUpdates != false, "AutoUpdatePlugins");
+            TextBlock intervalLabel = Text(UiLanguage.T("Периодичность проверки", "Check interval"), 12, MutedBrush); intervalLabel.Margin = new Thickness(0, 12, 0, 4);
             layout.Children.Add(intervalLabel);
             ComboBox interval = new ComboBox { Tag = "AutoUpdateInterval", MinHeight = 30 };
             foreach (int hours in new[] { 1, 3, 6, 12, 24 })
             {
-                ComboBoxItem item = new ComboBoxItem { Content = hours == 24 ? "Раз в сутки" : hours == 1 ? "Каждый час" : "Каждые " + hours + " ч.", Tag = hours };
+                ComboBoxItem item = new ComboBoxItem { Content = hours == 24 ? UiLanguage.T("Раз в сутки", "Once a day") : hours == 1 ? UiLanguage.T("Каждый час", "Every hour") : UiLanguage.T("Каждые ", "Every ") + hours + UiLanguage.T(" ч.", " h"), Tag = hours };
                 interval.Items.Add(item);
                 if (hours == AppUpdate.AutoState.Interval(_config.AutoUpdateIntervalHours)) interval.SelectedItem = item;
             }
             FluentUi.StyleComboBox(interval); layout.Children.Add(interval);
-            CheckBox startup = option("Проверять при запуске приложения", _config.AutoCheckUpdatesAtStartup != false, "AutoUpdateStartup");
-            CheckBox notify = option("Уведомлять о новых версиях", _config.AutoNotifyUpdates != false, "AutoUpdateNotify");
-            CheckBox beta = option("Проверять бета-версии AppShelf", _config.CheckBetaUpdates, "AutoUpdateBeta");
-            CheckBox previews = option("Проверять предварительные версии плагинов", _config.AutoCheckPluginPreviews, "AutoUpdatePreviews");
-            TextBlock help = Text("Установка только вручную. Первая фоновая проверка через минуту после запуска; повторный запуск не создаёт запросы чаще пяти минут. «Проверить сейчас» проверяет ядро и все установленные плагины по сохранённым каналам.", 12, MutedBrush);
+            CheckBox startup = option(UiLanguage.T("Проверять при запуске приложения", "Check at startup"), _config.AutoCheckUpdatesAtStartup != false, "AutoUpdateStartup");
+            CheckBox notify = option(UiLanguage.T("Уведомлять о новых версиях", "Notify about new versions"), _config.AutoNotifyUpdates != false, "AutoUpdateNotify");
+            CheckBox beta = option(UiLanguage.T("Проверять бета-версии AppShelf", "Check AppShelf beta releases"), _config.CheckBetaUpdates, "AutoUpdateBeta");
+            CheckBox previews = option(UiLanguage.T("Проверять предварительные версии плагинов", "Check plugin previews"), _config.AutoCheckPluginPreviews, "AutoUpdatePreviews");
+            TextBlock help = Text(UiLanguage.T("Установка только вручную. Первая фоновая проверка через минуту после запуска; повторный запуск не создаёт запросы чаще пяти минут. «Проверить сейчас» проверяет ядро и все установленные плагины по сохранённым каналам.", "Installation is manual only. The first background check runs a minute after startup; restarting does not trigger requests more often than every five minutes. Check now checks the core and all installed plugins using the saved channels."), 12, MutedBrush);
             help.TextWrapping = TextWrapping.Wrap; help.Margin = new Thickness(0, 12, 0, 12);
             layout.Children.Add(help);
             TextBlock status = Text("", 12, MutedBrush); status.TextWrapping = TextWrapping.Wrap; status.Tag = "AutoUpdateStatus";
@@ -466,9 +472,9 @@ namespace AppShelf
             StackPanel results = new StackPanel { Tag = "AutoUpdateResults", Margin = new Thickness(0, 8, 0, 8) };
             layout.Children.Add(results);
             WrapPanel details = new WrapPanel();
-            Button coreDetails = ActionButton("Обновления AppShelf…", false);
-            Button pluginDetails = ActionButton("Менеджер плагинов…", false);
-            Button snooze = ActionButton("Напомнить через 6 часов", false);
+            Button coreDetails = ActionButton(UiLanguage.T("Обновления AppShelf…", "AppShelf updates…"), false);
+            Button pluginDetails = ActionButton(UiLanguage.T("Менеджер плагинов…", "Plugin manager…"), false);
+            Button snooze = ActionButton(UiLanguage.T("Напомнить через 6 часов", "Remind me in 6 hours"), false);
             details.Children.Add(coreDetails); details.Children.Add(pluginDetails); details.Children.Add(snooze);
             layout.Children.Add(details);
             coreDetails.Click += delegate { ShowUpdateWindow(dialog); beta.IsChecked = _config.CheckBetaUpdates; };
@@ -485,22 +491,22 @@ namespace AppShelf
                 bool enabled = core.IsChecked == true || plugins.IsChecked == true;
                 interval.IsEnabled = startup.IsEnabled = notify.IsEnabled = enabled;
                 DateTime? last = AppUpdate.AutoState.Time(_automaticUpdateState.LastSuccessTicks);
-                status.Text = "Последняя успешная проверка: " + (last.HasValue ? last.Value.ToLocalTime().ToString("g") : "ещё не было");
-                if (_automaticUpdateBusy) status.Text += "\nПроверка выполняется…";
+                status.Text = UiLanguage.T("Последняя успешная проверка: ", "Last successful check: ") + (last.HasValue ? last.Value.ToLocalTime().ToString("g") : UiLanguage.T("ещё не было", "not yet"));
+                if (_automaticUpdateBusy) status.Text += UiLanguage.T("\nПроверка выполняется…", "\nChecking…");
                 else if (_automaticInventoryChanged)
-                    status.Text += "\nСписок плагинов мог измениться. Для актуального результата нажмите «Проверить сейчас».";
+                    status.Text += UiLanguage.T("\nСписок плагинов мог измениться. Для актуального результата нажмите «Проверить сейчас».", "\nThe plugin list may have changed. Select Check now to refresh.");
                 else if (_automaticUpdateBatch != null)
-                    status.Text += _automaticUpdateBatch.Failed > 0 ? "\nЧасть источников недоступна. Следующая фоновая попытка не ранее чем через 30 минут." :
-                        _automaticUpdateBatch.Available.Count == 0 ? "\nБолее новых версий в проверенных каналах нет." : "\nДоступны обновления: " + _automaticUpdateBatch.Available.Count;
+                    status.Text += _automaticUpdateBatch.Failed > 0 ? UiLanguage.T("\nЧасть источников недоступна. Следующая фоновая попытка не ранее чем через 30 минут.", "\nSome sources are unavailable. The next background attempt is in at least 30 minutes.") :
+                        _automaticUpdateBatch.Available.Count == 0 ? UiLanguage.T("\nБолее новых версий в проверенных каналах нет.", "\nNo newer versions in the checked channels.") : UiLanguage.T("\nДоступны обновления: ", "\nUpdates available: ") + _automaticUpdateBatch.Available.Count;
                 DateTime? retry = AppUpdate.AutoState.Time(_automaticUpdateState.RetryTicks);
-                if (retry.HasValue && retry.Value > DateTime.UtcNow) status.Text += "\nСледующая попытка после " + retry.Value.ToLocalTime().ToString("g");
+                if (retry.HasValue && retry.Value > DateTime.UtcNow) status.Text += UiLanguage.T("\nСледующая попытка после ", "\nNext attempt after ") + retry.Value.ToLocalTime().ToString("g");
                 DateTime? later = AppUpdate.AutoState.Time(_automaticUpdateState.SnoozeTicks);
-                if (later.HasValue && later.Value > DateTime.UtcNow) status.Text += "\nУведомления отложены до " + later.Value.ToLocalTime().ToString("g");
+                if (later.HasValue && later.Value > DateTime.UtcNow) status.Text += UiLanguage.T("\nУведомления отложены до ", "\nNotifications postponed until ") + later.Value.ToLocalTime().ToString("g");
                 results.Children.Clear();
                 if (_automaticUpdateBatch != null)
                     foreach (AppUpdate.UpdateNotice notice in _automaticUpdateBatch.Available)
                     {
-                        TextBlock line = Text(notice.Caption, 13, WhiteBrush);
+                        TextBlock line = Text(AutomaticNoticeCaption(notice), 13, WhiteBrush);
                         line.TextWrapping = TextWrapping.Wrap; line.Margin = new Thickness(0, 3, 0, 3);
                         results.Children.Add(line);
                     }
@@ -520,7 +526,7 @@ namespace AppShelf
                 bool changedPolicy = AutomaticPolicy(next) != AutomaticPolicy(_config);
                 if (!SaveConfigChanges(next)) return;
                 if (changedPolicy) AutomaticUpdatePolicyChanged();
-                refresh(); status.Text += "\nНастройки сохранены.";
+                refresh(); status.Text += UiLanguage.T("\nНастройки сохранены.", "\nSettings saved.");
             };
             check.Click += async delegate { await RunAutomaticUpdateCheck(true); };
             _automaticUpdateWindow = dialog;

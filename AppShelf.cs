@@ -30,6 +30,43 @@ using Microsoft.Win32;
 
 namespace AppShelf
 {
+    internal static class UiLanguage
+    {
+        internal const string Russian = "ru-RU";
+        internal const string English = "en-US";
+        internal const string Automatic = "auto";
+        // One UI language for the lifetime of the primary window/process.
+        // Do not change CurrentCulture, persisted strings, identifiers or numbers.
+        private static string current = Russian;
+        internal static string Current { get { return current; } }
+
+        internal static string Normalize(string value)
+        {
+            if (String.Equals(value, Automatic, StringComparison.OrdinalIgnoreCase)) return Automatic;
+            if (String.Equals(value, English, StringComparison.OrdinalIgnoreCase)) return English;
+            return Russian;
+        }
+
+        internal static string Resolve(string preference, string windowsLanguage)
+        {
+            string mode = Normalize(preference);
+            if (mode != Automatic) return mode;
+            return !String.IsNullOrEmpty(windowsLanguage) &&
+                (windowsLanguage.Equals("ru", StringComparison.OrdinalIgnoreCase) ||
+                 windowsLanguage.StartsWith("ru-", StringComparison.OrdinalIgnoreCase)) ? Russian : English;
+        }
+
+        internal static void BeginSession(string preference, string windowsLanguage)
+        {
+            current = Resolve(preference, windowsLanguage);
+        }
+
+        internal static string T(string russian, string english)
+        {
+            return Current == English ? english : russian;
+        }
+    }
+
     [DataContract]
     public sealed class AppItem
     {
@@ -1099,6 +1136,10 @@ namespace AppShelf
         [DataMember(Name = "settingsLastSection", EmitDefaultValue = false)]
         public string SettingsLastSection;
 
+        // Legacy profiles without this field retain their Russian interface.
+        [DataMember(Name = "interfaceLanguage", EmitDefaultValue = false)]
+        public string InterfaceLanguage;
+
         // Main window content background only; independent of the dark control theme.
         [DataMember(Name = "mainBackgroundPreset", EmitDefaultValue = false)]
         public string MainBackgroundPreset = "blue-arcs";
@@ -1417,6 +1458,7 @@ namespace AppShelf
                     data.Version = 4;
                 }
                 if (data.Version < 5) data.Version = 5;
+                data.InterfaceLanguage = UiLanguage.Normalize(data.InterfaceLanguage);
                 data.MainBackgroundPreset = FluentUi.NormalizeMainBackground(data.MainBackgroundPreset);
                 data.GroupOpacity = FluentUi.NormalizeGroupOpacity(data.GroupOpacity);
                 data.BottomPanelOpacity = MainWindow.NormalizeBottomPanelOpacity(data.BottomPanelOpacity);
@@ -2836,7 +2878,6 @@ namespace AppShelf
         // explicitly enables the production monitor for its primary instance.
         internal MainWindow(bool startInTray, bool monitorUpdates)
         {
-            Title = "AppShelf — быстрый запуск";
             try
             {
                 // Use the same approved AppShelf emblem as the EXE and tray icon.
@@ -2856,6 +2897,8 @@ namespace AppShelf
 
             string warning;
             _config = ConfigStore.Load(out warning, out _canSave);
+            UiLanguage.BeginSession(_config.InterfaceLanguage, CultureInfo.InstalledUICulture.Name);
+            Title = UiLanguage.T("AppShelf — быстрый запуск", "AppShelf — quick launcher");
             Topmost = _config.AlwaysOnTop;
             RestoreWindowPlacement();
             _pomodoroRemaining = TimeSpan.FromMinutes(_config.PomodoroWorkMinutes);
@@ -3059,7 +3102,7 @@ namespace AppShelf
             Grid.SetColumn(brand, 0);
             commandRow.Children.Add(brand);
 
-            Button add = ActionButton("+  Добавить", true);
+            Button add = ActionButton(UiLanguage.T("+  Добавить", "+  Add"), true);
             add.Name = "AddItemButton";
             add.MinWidth = 104;
             add.MinHeight = 35;
@@ -3082,7 +3125,7 @@ namespace AppShelf
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            TextBlock addLabel = Text("Добавить", 12.5, BackgroundBrush);
+            TextBlock addLabel = Text(UiLanguage.T("Добавить", "Add"), 12.5, BackgroundBrush);
             addLabel.FontWeight = FontWeights.SemiBold;
             StackPanel addContent = new StackPanel
             {
@@ -3093,18 +3136,18 @@ namespace AppShelf
             addContent.Children.Add(plusIcon);
             addContent.Children.Add(addLabel);
             add.Content = addContent;
-            add.ToolTip = "Добавить приложение, сайт или виджет (Ctrl+O — выбрать файл)";
+            add.ToolTip = UiLanguage.T("Добавить приложение, сайт или виджет (Ctrl+O — выбрать файл)", "Add an app, website or widget (Ctrl+O — choose a file)");
             ContextMenu addMenu = new ContextMenu();
-            MenuItem addProgram = new MenuItem { Header = "Приложение или ярлык…" };
+            MenuItem addProgram = new MenuItem { Header = UiLanguage.T("Приложение или ярлык…", "Application or shortcut…") };
             addProgram.Click += delegate { AddFromDialog(); };
             addMenu.Items.Add(addProgram);
-            MenuItem addWebsite = new MenuItem { Header = "Сайт по ссылке…" };
+            MenuItem addWebsite = new MenuItem { Header = UiLanguage.T("Сайт по ссылке…", "Website URL…") };
             addWebsite.Click += delegate { ShowAddSiteDialog(null, ""); };
             addMenu.Items.Add(addWebsite);
-            MenuItem addFolder = new MenuItem { Header = "Папку…" };
+            MenuItem addFolder = new MenuItem { Header = UiLanguage.T("Папку…", "Folder…") };
             addFolder.Click += delegate { AddFolderFromDialog(); };
             addMenu.Items.Add(addFolder);
-            MenuItem addWidget = new MenuItem { Header = "Виджет плагина…", Icon = FluentUi.MenuGlyph("puzzle") };
+            MenuItem addWidget = new MenuItem { Header = UiLanguage.T("Виджет плагина…", "Plugin widget…"), Icon = FluentUi.MenuGlyph("puzzle") };
             addWidget.Click += delegate { ShowAddPluginWidget(); };
             addMenu.Items.Add(addWidget);
             addMenu.Opened += delegate { addWidget.IsEnabled = _canSave && WidgetsInFreeLayout(); };
@@ -3165,17 +3208,17 @@ namespace AppShelf
                 });
             }
             more.Content = moreDots;
-            more.ToolTip = "Дополнительные действия и настройки";
+            more.ToolTip = UiLanguage.T("Дополнительные действия и настройки", "More actions and settings");
             Grid.SetColumn(more, 3);
             commandRow.Children.Add(more);
 
             ContextMenu tools = new ContextMenu();
-            MenuItem reminders = new MenuItem { Header = "Напоминания", Icon = FluentUi.MenuGlyph("bell") };
+            MenuItem reminders = new MenuItem { Header = UiLanguage.T("Напоминания", "Reminders"), Icon = FluentUi.MenuGlyph("bell") };
             reminders.Click += delegate { ShowRemindersWindow(); };
             tools.Items.Add(reminders);
             _collectionsMenuItem = new MenuItem
             {
-                Header = "Подборки", Icon = FluentUi.MenuGlyph("folder"),
+                Header = UiLanguage.T("Подборки", "Collections"), Icon = FluentUi.MenuGlyph("folder"),
                 Visibility = _config.ShowCollections == false ? Visibility.Collapsed : Visibility.Visible
             };
             _collectionsMenuItem.Click += delegate { ShowCollectionsWindow(); };
@@ -3183,28 +3226,28 @@ namespace AppShelf
             tools.Items.Add(CreatePluginToolsMenu(tools));
             _newGroupMenuItem = new MenuItem
             {
-                Header = "Создать группу", Icon = FluentUi.MenuGlyph("folder"),
+                Header = UiLanguage.T("Создать группу", "Create group"), Icon = FluentUi.MenuGlyph("folder"),
                 IsEnabled = _config.GroupingEnabled
             };
             _newGroupMenuItem.Click += delegate { CreateGroup(); };
             tools.Items.Add(_newGroupMenuItem);
             MenuItem gallery = new MenuItem
             {
-                Header = "Выбрать фон…", Icon = FluentUi.MenuGlyph("settings")
+                Header = UiLanguage.T("Выбрать фон…", "Choose background…"), Icon = FluentUi.MenuGlyph("settings")
             };
             gallery.Click += delegate { ShowBackgroundGallery(); };
             tools.Items.Add(gallery);
             tools.Items.Add(new Separator());
 
-            MenuItem quick = new MenuItem { Header = "Быстрые настройки", Icon = FluentUi.MenuGlyph("sliders") };
-            _groupMenuItem = new MenuItem { Header = "Группировка приложений",
+            MenuItem quick = new MenuItem { Header = UiLanguage.T("Быстрые настройки", "Quick settings"), Icon = FluentUi.MenuGlyph("sliders") };
+            _groupMenuItem = new MenuItem { Header = UiLanguage.T("Группировка приложений", "Group applications"),
                 IsCheckable = true, IsChecked = _config.GroupingEnabled };
             _groupMenuItem.Click += delegate { SetGrouping(_groupMenuItem.IsChecked); };
             quick.Items.Add(_groupMenuItem);
-            MenuItem tileModes = new MenuItem { Header = "Режим плиток" };
-            _tileModeCompactMenuItem = new MenuItem { Header = "Компактный", IsCheckable = true };
-            _tileModeNormalMenuItem = new MenuItem { Header = "Обычный", IsCheckable = true };
-            _tileModeLabeledMenuItem = new MenuItem { Header = "Обычный с подписями", IsCheckable = true };
+            MenuItem tileModes = new MenuItem { Header = UiLanguage.T("Режим плиток", "Tile mode") };
+            _tileModeCompactMenuItem = new MenuItem { Header = UiLanguage.T("Компактный", "Compact"), IsCheckable = true };
+            _tileModeNormalMenuItem = new MenuItem { Header = UiLanguage.T("Обычный", "Normal"), IsCheckable = true };
+            _tileModeLabeledMenuItem = new MenuItem { Header = UiLanguage.T("Обычный с подписями", "Normal with labels"), IsCheckable = true };
             _tileModeCompactMenuItem.Click += delegate { SetTileDisplayMode("compact"); };
             _tileModeNormalMenuItem.Click += delegate { SetTileDisplayMode("normal"); };
             _tileModeLabeledMenuItem.Click += delegate { SetTileDisplayMode("labeled"); };
@@ -3213,10 +3256,10 @@ namespace AppShelf
             tileModes.Items.Add(_tileModeLabeledMenuItem);
             quick.Items.Add(tileModes);
             UpdateTileModeMenu();
-            MenuItem configureMonitor = new MenuItem { Header = "Настроить раскладку для этого экрана" };
+            MenuItem configureMonitor = new MenuItem { Header = UiLanguage.T("Настроить раскладку для этого экрана", "Configure layout for this display") };
             configureMonitor.Click += delegate { ConfigureCanvasMonitor(); };
             quick.Items.Add(configureMonitor);
-            MenuItem resetCanvas = new MenuItem { Header = "Сбросить расположение групп" };
+            MenuItem resetCanvas = new MenuItem { Header = UiLanguage.T("Сбросить расположение групп", "Reset group layout") };
             resetCanvas.Click += delegate
             {
                 if (!_canSave || _canvasBoard == null) return;
@@ -3233,9 +3276,9 @@ namespace AppShelf
                 resetCanvas.IsEnabled = enabled;
                 configureMonitor.IsEnabled = enabled && _canvasMonitorKey != null && !HasCanvasMonitorLayout(_config);
                 configureMonitor.Header = HasCanvasMonitorLayout(_config)
-                    ? "Индивидуальная раскладка этого экрана активна" : "Настроить раскладку для этого экрана";
+                    ? UiLanguage.T("Индивидуальная раскладка этого экрана активна", "Individual layout is active for this display") : UiLanguage.T("Настроить раскладку для этого экрана", "Configure layout for this display");
             };
-            _pinMenuItem = new MenuItem { Header = "Поверх остальных окон",
+            _pinMenuItem = new MenuItem { Header = UiLanguage.T("Поверх остальных окон", "Always on top"),
                 IsCheckable = true, IsChecked = _config.AlwaysOnTop };
             _pinMenuItem.Click += delegate
             {
@@ -3247,13 +3290,13 @@ namespace AppShelf
             };
             quick.Items.Add(_pinMenuItem);
             quick.Items.Add(new Separator());
-            MenuItem panelModes = new MenuItem { Header = "Нижняя панель" };
+            MenuItem panelModes = new MenuItem { Header = UiLanguage.T("Нижняя панель", "Bottom panel") };
             Dictionary<string, MenuItem> panelChoices = new Dictionary<string, MenuItem>();
             foreach (string panelMode in new string[] { "compact", "categories", "detailed" })
             {
                 string chosen = panelMode;
-                MenuItem item = new MenuItem { Header = chosen == "compact" ? "Компактная" :
-                    chosen == "categories" ? "Категории" : "Подробная", IsCheckable = true };
+                MenuItem item = new MenuItem { Header = chosen == "compact" ? UiLanguage.T("Компактная", "Compact") :
+                    chosen == "categories" ? UiLanguage.T("Категории", "Categories") : UiLanguage.T("Подробная", "Detailed"), IsCheckable = true };
                 item.Click += delegate
                 {
                     SetBottomPanelMode(chosen);
@@ -3264,7 +3307,7 @@ namespace AppShelf
                 panelChoices.Add(chosen, item);
             }
             quick.Items.Add(panelModes);
-            MenuItem sound = new MenuItem { Header = "Звук включён", IsCheckable = true };
+            MenuItem sound = new MenuItem { Header = UiLanguage.T("Звук включён", "Sound enabled"), IsCheckable = true };
             sound.Click += delegate { SetAppSounds(sound.IsChecked); sound.IsChecked = _config.SoundsEnabled != false; };
             quick.Items.Add(sound);
             quick.SubmenuOpened += delegate
@@ -3278,26 +3321,26 @@ namespace AppShelf
             };
             tools.Items.Add(quick);
 
-            MenuItem utilities = new MenuItem { Header = "Инструменты", Icon = FluentUi.MenuGlyph("tools") };
-            MenuItem start = new MenuItem { Header = "Открыть папку «Пуск»" };
+            MenuItem utilities = new MenuItem { Header = UiLanguage.T("Инструменты", "Tools"), Icon = FluentUi.MenuGlyph("tools") };
+            MenuItem start = new MenuItem { Header = UiLanguage.T("Открыть папку «Пуск»", "Open Start menu folder") };
             start.Click += delegate { ShowStartMenuFolder(); };
             utilities.Items.Add(start);
-            MenuItem backup = new MenuItem { Header = "Экспорт / импорт данных…" };
+            MenuItem backup = new MenuItem { Header = UiLanguage.T("Экспорт / импорт данных…", "Export / import data…") };
             backup.Click += delegate { ShowBackupMenuWindow(); };
             utilities.Items.Add(backup);
-            MenuItem rdpTool = new MenuItem { Header = "RDP-антипростой", IsCheckable = true };
+            MenuItem rdpTool = new MenuItem { Header = UiLanguage.T("RDP-антипростой", "Keep RDP active"), IsCheckable = true };
             rdpTool.Click += delegate { SetRdpKeepAwake(rdpTool.IsChecked); rdpTool.IsChecked = _config.RdpKeepAwake; };
             utilities.Items.Add(rdpTool);
             utilities.SubmenuOpened += delegate { rdpTool.IsChecked = _config.RdpKeepAwake; };
             tools.Items.Add(utilities);
             tools.Items.Add(new Separator());
-            MenuItem settings = new MenuItem { Header = "Настройки…", Icon = FluentUi.MenuGlyph("settings") };
+            MenuItem settings = new MenuItem { Header = UiLanguage.T("Настройки…", "Settings…"), Icon = FluentUi.MenuGlyph("settings") };
             settings.Click += delegate { ShowSettings(); };
             tools.Items.Add(settings);
-            MenuItem about = new MenuItem { Header = "О программе", Icon = FluentUi.MenuGlyph("info") };
+            MenuItem about = new MenuItem { Header = UiLanguage.T("О программе", "About"), Icon = FluentUi.MenuGlyph("info") };
             about.Click += delegate { ShowAboutWindow(); };
             tools.Items.Add(about);
-            MenuItem updateCenter = new MenuItem { Header = "Обновления…" };
+            MenuItem updateCenter = new MenuItem { Header = UiLanguage.T("Обновления…", "Updates…") };
             updateCenter.Click += delegate { ShowAutomaticUpdateWindow(this); };
             tools.Items.Add(updateCenter);
             more.Click += delegate
@@ -3321,7 +3364,7 @@ namespace AppShelf
                 FontSize = 13,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Padding = new Thickness(0, 0, 9, 0),
-                ToolTip = "Введите название приложения для поиска"
+                ToolTip = UiLanguage.T("Введите название приложения для поиска", "Search by application name")
             };
             Grid.SetColumn(_search, 1);
             searchGrid.Children.Add(_search);
@@ -3407,8 +3450,8 @@ namespace AppShelf
             DockPanel statusRow = new DockPanel();
             Button footerMenu = ActionButton("⋯", false);
             footerMenu.Tag = "BottomPanelMenu";
-            footerMenu.ToolTip = "Меню нижней панели";
-            System.Windows.Automation.AutomationProperties.SetName(footerMenu, "Меню нижней панели");
+            footerMenu.ToolTip = UiLanguage.T("Меню нижней панели", "Bottom panel menu");
+            System.Windows.Automation.AutomationProperties.SetName(footerMenu, UiLanguage.T("Меню нижней панели", "Bottom panel menu"));
             footerMenu.MinHeight = 0;
             footerMenu.Padding = new Thickness(9, 0, 9, 0);
             footerMenu.Margin = new Thickness(6, 2, 0, 0);
@@ -3500,20 +3543,20 @@ namespace AppShelf
                 // mean Windows can show a NotifyIcon: it also needs a non-null image.
                 if (_trayDrawingIcon == null) _trayDrawingIcon = (Drawing.Icon)Drawing.SystemIcons.Application.Clone();
                 _trayIcon.Icon = _trayDrawingIcon;
-                _trayIcon.Text = "AppShelf — быстрый запуск";
+                _trayIcon.Text = UiLanguage.T("AppShelf — быстрый запуск", "AppShelf — quick launcher");
                 Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
-                Forms.ToolStripMenuItem show = new Forms.ToolStripMenuItem("Открыть AppShelf") { Name = "AppShelfTrayOpen" };
+                Forms.ToolStripMenuItem show = new Forms.ToolStripMenuItem(UiLanguage.T("Открыть AppShelf", "Open AppShelf")) { Name = "AppShelfTrayOpen" };
                 show.Click += delegate { ShowPanel(); };
                 menu.Items.Add(show);
-                Forms.ToolStripMenuItem remindersMenu = new Forms.ToolStripMenuItem("Напоминания");
+                Forms.ToolStripMenuItem remindersMenu = new Forms.ToolStripMenuItem(UiLanguage.T("Напоминания", "Reminders"));
                 remindersMenu.Click += delegate { Dispatcher.BeginInvoke(new Action(ShowRemindersWindow)); };
                 menu.Items.Add(remindersMenu);
-                Forms.ToolStripMenuItem updatesMenu = new Forms.ToolStripMenuItem("Обновления…") { Name = "AppShelfTrayUpdates" };
+                Forms.ToolStripMenuItem updatesMenu = new Forms.ToolStripMenuItem(UiLanguage.T("Обновления…", "Updates…")) { Name = "AppShelfTrayUpdates" };
                 updatesMenu.Click += delegate { Dispatcher.BeginInvoke(new Action(delegate {
                     ShowPanel(); ShowAutomaticUpdateWindow(this);
                 })); };
                 menu.Items.Add(updatesMenu);
-                Forms.ToolStripMenuItem exit = new Forms.ToolStripMenuItem("Выход") { Name = "AppShelfTrayExit" };
+                Forms.ToolStripMenuItem exit = new Forms.ToolStripMenuItem(UiLanguage.T("Выход", "Exit")) { Name = "AppShelfTrayExit" };
                 exit.Click += delegate
                 {
                     // Closing from the tray is an explicit exit, never a hide.
@@ -3958,7 +4001,7 @@ namespace AppShelf
 
             _bottomCompactRow = new DockPanel { LastChildFill = true };
             _bottomPanelLayout.Children.Add(_bottomCompactRow);
-            Button expand = ActionButton("Подробнее ▾", false);
+            Button expand = ActionButton(UiLanguage.T("Подробнее ▾", "More ▾"), false);
             _bottomExpandButton = expand;
             expand.MinWidth = 98;
             // Match the indicator cards' bottom spacing and their live height.
@@ -3969,7 +4012,7 @@ namespace AppShelf
             expand.Click += delegate
             {
                 _bottomCompactExpanded = !_bottomCompactExpanded;
-                expand.Content = _bottomCompactExpanded ? "Свернуть ▴" : "Подробнее ▾";
+                expand.Content = _bottomCompactExpanded ? UiLanguage.T("Свернуть ▴", "Less ▴") : UiLanguage.T("Подробнее ▾", "More ▾");
                 ApplyBottomPanelMode();
             };
             _bottomCompactItems = new WrapPanel();
@@ -4019,9 +4062,9 @@ namespace AppShelf
                 else
                 {
                     ContextMenu categoryMenu = new ContextMenu();
-                    categoryMenu.Items.Add(MenuAction("Раскрыть или свернуть категорию",
+                    categoryMenu.Items.Add(MenuAction(UiLanguage.T("Раскрыть или свернуть категорию", "Expand or collapse category"),
                         delegate { button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }));
-                    categoryMenu.Items.Add(MenuAction("Настроить нижнюю панель…",
+                    categoryMenu.Items.Add(MenuAction(UiLanguage.T("Настроить нижнюю панель…", "Configure bottom panel…"),
                         delegate { ShowSettingsSection("appearance-panel"); }));
                     AttachBottomContextMenu(button, categoryMenu);
                 }
@@ -4041,8 +4084,8 @@ namespace AppShelf
             foreach (string mode in new string[] { "compact", "categories", "detailed" })
             {
                 string selected = mode;
-                MenuItem item = new MenuItem { Header = mode == "compact" ? "Компактная панель" :
-                    mode == "categories" ? "По категориям" : "Подробная панель" };
+                MenuItem item = new MenuItem { Header = mode == "compact" ? UiLanguage.T("Компактная панель", "Compact panel") :
+                    mode == "categories" ? UiLanguage.T("По категориям", "By category") : UiLanguage.T("Подробная панель", "Detailed panel") };
                 item.Click += delegate
                 {
                     if (!_canSave) return;
@@ -4053,10 +4096,10 @@ namespace AppShelf
                 menu.Items.Add(item);
             }
             menu.Items.Add(new Separator());
-            MenuItem configure = new MenuItem { Header = "Состав, порядок и настройки панели…" };
+            MenuItem configure = new MenuItem { Header = UiLanguage.T("Состав, порядок и настройки панели…", "Panel contents, order and settings…") };
             configure.Click += delegate { ShowSettingsSection("appearance-panel"); };
             menu.Items.Add(configure);
-            MenuItem indicator = new MenuItem { Header = "Добавить индикатор плагина…" };
+            MenuItem indicator = new MenuItem { Header = UiLanguage.T("Добавить индикатор плагина…", "Add plugin indicator…") };
             indicator.Click += delegate { ShowAddPluginIndicator(); };
             menu.Items.Add(indicator);
             menu.Opened += delegate { indicator.IsEnabled = _canSave; };
@@ -4137,7 +4180,7 @@ namespace AppShelf
             if (mode != "compact" && _bottomCompactExpanded)
             {
                 _bottomCompactExpanded = false;
-                ((Button)_bottomCompactRow.Children[0]).Content = "Подробнее ▾";
+                ((Button)_bottomCompactRow.Children[0]).Content = UiLanguage.T("Подробнее ▾", "More ▾");
             }
             _bottomCompactRow.Visibility = mode == "compact" ? Visibility.Visible : Visibility.Collapsed;
             _bottomCategoryTabs.Visibility = mode == "categories" ? Visibility.Visible : Visibility.Collapsed;
@@ -4168,7 +4211,7 @@ namespace AppShelf
                         _bottomCompactItems.Children.Add(BottomIndicatorButton(key, true));
                 if (_bottomCompactItems.Children.Count == 0 && AutomaticUpdateCount == 0 &&
                     (_pluginWidgets == null || _pluginWidgets.IndicatorCount == 0))
-                    _bottomCompactItems.Children.Add(Text("Нет выбранных показателей", 12, MutedBrush));
+                    _bottomCompactItems.Children.Add(Text(UiLanguage.T("Нет выбранных показателей", "No indicators selected"), 12, MutedBrush));
             }
             if (_pluginWidgets != null)
                 _pluginWidgets.AttachIndicatorPanel(mode == "categories" ? null :
@@ -7616,7 +7659,7 @@ namespace AppShelf
             }
             Window dialog = new Window
             {
-                Title = "AppShelf — настройки", Owner = this, Width = 555, Height = 555,
+                Title = UiLanguage.T("AppShelf — настройки", "AppShelf — settings"), Owner = this, Width = 555, Height = 555,
                 MinWidth = 490, MinHeight = 430,
                 ResizeMode = ResizeMode.CanResize, WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
@@ -7629,11 +7672,11 @@ namespace AppShelf
             StackPanel layout = new StackPanel { Margin = new Thickness(22, 19, 22, 12) };
             settingsScroll.Content = layout;
             settingsRoot.Children.Add(settingsScroll);
-            TextBlock settingsTitle = Text("Настройки", 24, WhiteBrush);
+            TextBlock settingsTitle = Text(UiLanguage.T("Настройки", "Settings"), 24, WhiteBrush);
             settingsTitle.FontWeight = FontWeights.Bold;
             settingsTitle.Margin = new Thickness(0, 0, 0, 2);
             layout.Children.Add(settingsTitle);
-            TextBlock settingsHint = Text("Настрой панель под свой рабочий процесс.", 12, MutedBrush);
+            TextBlock settingsHint = Text(UiLanguage.T("Настрой панель под свой рабочий процесс.", "Customize the launcher for your workflow."), 12, MutedBrush);
             settingsHint.Margin = new Thickness(0, 0, 0, 19);
             layout.Children.Add(settingsHint);
             TextBlock panelTitle = Text("НИЖНЯЯ ПАНЕЛЬ", 11, AccentBrush);
@@ -8229,6 +8272,20 @@ namespace AppShelf
                 });
             };
 
+            TextBlock languageLabel = Text(UiLanguage.T("Язык интерфейса", "Interface language"), 12, MutedBrush);
+            ComboBox languageSetting = new ComboBox { Tag = "InterfaceLanguage", MinHeight = 34, Margin = new Thickness(0, 5, 0, 9) };
+            foreach (string code in new string[] { UiLanguage.Russian, UiLanguage.English, UiLanguage.Automatic })
+            {
+                ComboBoxItem item = new ComboBoxItem { Tag = code, Content = code == UiLanguage.Russian ? "Русский" :
+                    code == UiLanguage.English ? "English" : UiLanguage.T("По языку Windows", "Use Windows language") };
+                languageSetting.Items.Add(item);
+                if (code == UiLanguage.Normalize(_config.InterfaceLanguage)) languageSetting.SelectedItem = item;
+            }
+            FluentUi.StyleComboBox(languageSetting);
+            TextBlock languageHint = Text(UiLanguage.T("Новый язык применяется после полного выхода и повторного запуска AppShelf.",
+                "The new language takes effect after exiting and restarting AppShelf."), 12, MutedBrush);
+            languageHint.TextWrapping = TextWrapping.Wrap;
+
             List<UIElement> originalSettings = new List<UIElement>();
             foreach (UIElement control in layout.Children) originalSettings.Add(control);
             layout.Children.Clear();
@@ -8275,7 +8332,7 @@ namespace AppShelf
                 ? "appearance" : savedSection;
             if (lastSection != "network" && lastSection != "weather" &&
                 lastSection != "time" && lastSection != "windows" &&
-                lastSection != "appearance" && lastSection != "data" && lastSection != "collections" && lastSection != "plugins" && lastSection != "updates")
+                lastSection != "appearance" && lastSection != "data" && lastSection != "collections" && lastSection != "plugins" && lastSection != "updates" && lastSection != "language")
                 lastSection = "appearance";
             if (requestedSection == "appearance-panel")
             {
@@ -8284,7 +8341,7 @@ namespace AppShelf
             }
             else if (requestedSection == "network" || requestedSection == "weather" ||
                 requestedSection == "time" || requestedSection == "windows" ||
-                requestedSection == "appearance" || requestedSection == "data" || requestedSection == "collections" || requestedSection == "plugins" || requestedSection == "updates")
+                requestedSection == "appearance" || requestedSection == "data" || requestedSection == "collections" || requestedSection == "plugins" || requestedSection == "updates" || requestedSection == "language")
                 lastSection = requestedSection;
             Action<string> toggleSection = delegate(string key)
             {
@@ -8350,13 +8407,13 @@ namespace AppShelf
                 Child = appearanceRows
             };
 
-            AddSettingsSection(appearanceRows, "appearance-tiles", "Плитки и группы",
+            AddSettingsSection(appearanceRows, "appearance-tiles", UiLanguage.T("Плитки и группы", "Tiles and groups"),
                 new List<UIElement> { groupingSetting, tileSettingLabel, tileSetting,
                     tileScaleLabel, tileScaleRow,
                     groupModeDescription, canvasStepLabel, canvasStepSetting, canvasViewportLabel, canvasViewportSetting,
                     groupOpacityLabel, opacityRow, previewCaption, previewBackdrop },
                 appearanceBodies, appearanceArrows, appearanceHeaders, toggleAppearance);
-            AddSettingsSection(appearanceRows, "appearance-background", "Фон главного окна",
+            AddSettingsSection(appearanceRows, "appearance-background", UiLanguage.T("Фон главного окна", "Main window background"),
                 new List<UIElement> { backgroundSettingLabel, backgroundSetting, backgroundActions },
                 appearanceBodies, appearanceArrows, appearanceHeaders, toggleAppearance);
 
@@ -8367,7 +8424,7 @@ namespace AppShelf
             bottomPanelItems.RemoveAt(0);
             bottomPanelItems.Add(bottomOpacityLabel);
             bottomPanelItems.Add(bottomOpacityRow);
-            AddSettingsSection(appearanceRows, "appearance-panel", "Нижняя панель",
+            AddSettingsSection(appearanceRows, "appearance-panel", UiLanguage.T("Нижняя панель", "Bottom panel"),
                 bottomPanelItems, appearanceBodies, appearanceArrows,
                 appearanceHeaders, toggleAppearance);
 
@@ -8375,7 +8432,7 @@ namespace AppShelf
             SetSettingsArrow(appearanceArrows[lastAppearance], true);
             refreshAppearanceHeadings();
 
-            Button expandAll = ActionButton("Развернуть всё", false);
+            Button expandAll = ActionButton(UiLanguage.T("Развернуть всё", "Expand all"), false);
             expandAll.Click += delegate
             {
                 foreach (KeyValuePair<string, Border> item in sections)
@@ -8392,7 +8449,7 @@ namespace AppShelf
                 refreshAppearanceHeadings();
             };
             expandActions.Children.Add(expandAll);
-            Button collapseAll = ActionButton("Свернуть всё", false);
+            Button collapseAll = ActionButton(UiLanguage.T("Свернуть всё", "Collapse all"), false);
             collapseAll.Click += delegate
             {
                 foreach (KeyValuePair<string, Border> item in sections)
@@ -8411,7 +8468,7 @@ namespace AppShelf
             expandActions.Children.Add(collapseAll);
 
             // Appearance replaces the former first-level Bottom panel entry.
-            AddSettingsSection(accordionRows, "appearance", "Внешний вид",
+            AddSettingsSection(accordionRows, "appearance", UiLanguage.T("Внешний вид", "Appearance"),
                 new List<UIElement> { appearanceFrame },
                 sections, arrows, headers, toggleSection);
             TextBlock networkPluginHint = Text("Сетевые проверки и диагностика теперь доступны в отдельном плагине «Сеть». " +
@@ -8420,39 +8477,42 @@ namespace AppShelf
             Button networkPluginButton = ActionButton("Открыть менеджер плагинов…", false);
             networkPluginButton.Tag = "NetworkPluginSettings";
             networkPluginButton.Click += delegate { ShowPluginManager(dialog); };
-            AddSettingsSection(accordionRows, "network", "Сеть — плагин",
+            AddSettingsSection(accordionRows, "network", UiLanguage.T("Сеть — плагин", "Network — plugin"),
                 new List<UIElement> { networkPluginHint, networkPluginButton },
                 sections, arrows, headers, toggleSection);
             List<UIElement> weatherItems = new List<UIElement> { weather };
             weatherItems.AddRange(SettingsRange(originalSettings, weatherTitle, providerNote));
-            AddSettingsSection(accordionRows, "weather", "Погода",
+            AddSettingsSection(accordionRows, "weather", UiLanguage.T("Погода", "Weather"),
                 weatherItems, sections, arrows, headers, toggleSection);
             List<UIElement> timeItems = new List<UIElement> { pomodoro, countdown };
             timeItems.AddRange(SettingsRange(originalSettings, soundsTitle, soundNote));
-            AddSettingsSection(accordionRows, "time", "Таймеры и напоминания",
+            AddSettingsSection(accordionRows, "time", UiLanguage.T("Таймеры и напоминания", "Timers and reminders"),
                 timeItems, sections, arrows, headers, toggleSection);
             List<UIElement> windowsItems = SettingsRange(originalSettings, sessionTitle, rdpNote);
             windowsItems.Add(tray);
             windowsItems.AddRange(SettingsRange(originalSettings, startupTitle, startupNote));
             windowsItems.Add(topmostSetting);
             windowsItems.Add(note);
-            AddSettingsSection(accordionRows, "windows", "Поведение Windows",
+            AddSettingsSection(accordionRows, "windows", UiLanguage.T("Поведение Windows", "Windows behavior"),
                 windowsItems, sections, arrows, headers, toggleSection);
-            AddSettingsSection(accordionRows, "collections", "Подборки",
+            AddSettingsSection(accordionRows, "collections", UiLanguage.T("Подборки", "Collections"),
                 new List<UIElement> { collectionsSetting }, sections, arrows, headers, toggleSection);
             Button pluginSettings = ActionButton("Управление плагинами…", true);
             pluginSettings.Click += delegate { ShowPluginManager(dialog); };
             TextBlock pluginHint = Text("Установка, обновление, удаление и резервирование данных плагинов.", 12, MutedBrush);
             pluginHint.TextWrapping = TextWrapping.Wrap;
-            AddSettingsSection(accordionRows, "plugins", "Плагины",
+            AddSettingsSection(accordionRows, "plugins", UiLanguage.T("Плагины", "Plugins"),
                 new List<UIElement> { pluginSettings, pluginHint }, sections, arrows, headers, toggleSection);
             Button updateSettings = ActionButton("Настройки проверки обновлений…", false);
             updateSettings.Click += delegate { ShowAutomaticUpdateWindow(dialog); };
             TextBlock updateHint = Text("Фоновые проверки AppShelf и плагинов, периодичность, каналы и уведомления. Установка только вручную.", 12, MutedBrush);
             updateHint.TextWrapping = TextWrapping.Wrap;
-            AddSettingsSection(accordionRows, "updates", "Обновления",
+            AddSettingsSection(accordionRows, "updates", UiLanguage.T("Обновления", "Updates"),
                 new List<UIElement> { updateHint, updateSettings }, sections, arrows, headers, toggleSection);
-            AddSettingsSection(accordionRows, "data", "Резервные копии",
+            AddSettingsSection(accordionRows, "language", "Язык / Language",
+                new List<UIElement> { languageLabel, languageSetting, languageHint },
+                sections, arrows, headers, toggleSection);
+            AddSettingsSection(accordionRows, "data", UiLanguage.T("Резервные копии", "Backups"),
                 new List<UIElement> { backupSettings },
                 sections, arrows, headers, toggleSection);
             sections[lastSection].Visibility = Visibility.Visible;
@@ -8466,14 +8526,14 @@ namespace AppShelf
             };
             DockPanel.SetDock(buttons, Dock.Bottom);
             settingsRoot.Children.Insert(0, buttons);
-            Button ok = ActionButton("Сохранить", true);
+            Button ok = ActionButton(UiLanguage.T("Сохранить", "Save"), true);
             ok.IsDefault = true;
             ok.IsEnabled = _canSave;
             ok.Click += delegate
             {
                 dialog.DialogResult = true;
             };
-            Button cancel = ActionButton("Отмена", false);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
             cancel.IsCancel = true;
             cancel.Click += delegate { dialog.DialogResult = false; };
             buttons.Children.Add(ok);
@@ -8538,6 +8598,7 @@ namespace AppShelf
                 pending.ShowCollections = collectionsSetting.IsChecked == true;
                 pending.RdpKeepAwake = rdp.IsChecked == true;
                 pending.SettingsLastSection = selectedSettingsSection;
+                pending.InterfaceLanguage = UiLanguage.Normalize((string)((ComboBoxItem)languageSetting.SelectedItem).Tag);
                 pending.GroupingEnabled = groupingSetting.IsChecked == true;
                 pending.CanvasViewportMode = (string)((ComboBoxItem)canvasViewportSetting.SelectedItem).Tag;
                 int newCanvasStep = (int)((ComboBoxItem)canvasStepSetting.SelectedItem).Tag;

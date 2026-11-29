@@ -303,10 +303,10 @@ namespace AppShelf
             get { try { return process.HasExited; } catch (InvalidOperationException) { return true; } }
         }
 
-        internal void Initialize(PluginManifest manifest, string data, CancellationToken cancel)
+        internal void Initialize(PluginManifest manifest, string data, CancellationToken cancel, string locale = "ru-RU")
         {
             PluginResponse hello = session.HelloAsync(
-                "ru-RU",
+                locale,
                 data, timeout, cancel).GetAwaiter().GetResult();
             Commands = hello.Commands ?? new PluginCommand[0];
             if (Array.IndexOf(manifest.Capabilities, "background") >= 0)
@@ -426,16 +426,18 @@ namespace AppShelf
 
         private readonly PluginPackageStore store;
         private readonly int timeout;
+        private readonly string locale;
         private readonly object sync = new object();
         private readonly SemaphoreSlim operations = new SemaphoreSlim(1, 1);
         private readonly Dictionary<string, Slot> slots = new Dictionary<string, Slot>(StringComparer.Ordinal);
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private bool closing;
 
-        internal PluginRuntime(PluginPackageStore store, int timeoutMs = 5000)
+        internal PluginRuntime(PluginPackageStore store, int timeoutMs = 5000, string locale = "ru-RU")
         {
             if (timeoutMs < 100 || timeoutMs > 60000) throw new ArgumentOutOfRangeException("timeoutMs");
             this.store = store; timeout = timeoutMs;
+            this.locale = String.Equals(locale, "en-US", StringComparison.OrdinalIgnoreCase) ? "en-US" : "ru-RU";
         }
 
         private Slot GetSlot(string id)
@@ -529,7 +531,7 @@ namespace AppShelf
                     child = new PluginChild(manifest, executable, timeout);
                     slot.Child = child; // track before any handshake or wait
                 }
-                child.Initialize(manifest, data, lifetime.Token);
+                child.Initialize(manifest, data, lifetime.Token, locale);
                 CheckOpen();
                 if (child.HasExited) throw new IOException("Процесс плагина завершился при запуске.");
                 SetState(slot, "running");
