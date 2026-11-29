@@ -37,7 +37,7 @@ try {
         if ($file -eq 'Reminders.cs') {
             $text = $text.Replace('DateTime.Now', 'ReminderUiTests.Now')
             $text = $text.Replace('            dialog.ShowDialog();', '            ReminderUiTests.Drive(dialog);')
-            $pattern = 'MessageBox.Show\(this, "[^"\r\n]*\\n" \+ error.Message,\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
+            $pattern = 'MessageBox.Show\(this, UiLanguage\.T\("[^"\r\n]*\\n", "[^"\r\n]*\\n"\) \+ error.Message,\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text,$pattern).Count -ne 2) { throw 'Save error anchors missing.' }
             $text = [regex]::Replace($text,$pattern,'ReminderUiTests.SaveError();')
             $text = [regex]::Replace($text, 'MessageBox.Show\(dialog, "[^"\r\n]*",\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning\);', 'ReminderUiTests.ValidationError();')

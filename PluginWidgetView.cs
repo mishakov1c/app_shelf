@@ -51,7 +51,7 @@ namespace AppShelf
             Panel elements = indicator ? (Panel)new WrapPanel() : new StackPanel();
             body.Children.Add(elements);
             List<Button> actions = new List<Button>();
-            TextBlock error = Literal("Не удалось выполнить команду.", 12, FluentUi.Amber);
+            TextBlock error = Literal(UiLanguage.T("Не удалось выполнить команду.", "Could not execute command."), 12, FluentUi.Amber);
             error.Margin = new Thickness(0, 6, 0, 0);
             error.Visibility = Visibility.Collapsed;
             bool busy = false;
@@ -306,10 +306,10 @@ namespace AppShelf
         {
             switch (size)
             {
-                case "full": return "Целая группа";
-                case "half-horizontal": return "Половина горизонтальная";
-                case "half-vertical": return "Половина вертикальная";
-                default: return "Четверть группы";
+                case "full": return UiLanguage.T("Целая группа", "Full group");
+                case "half-horizontal": return UiLanguage.T("Половина горизонтальная", "Horizontal half");
+                case "half-vertical": return UiLanguage.T("Половина вертикальная", "Vertical half");
+                default: return UiLanguage.T("Четверть группы", "Quarter group");
             }
         }
 
@@ -606,7 +606,7 @@ namespace AppShelf
             if (heading == null) return;
             DockPanel header = new DockPanel { LastChildFill = true };
             TextBlock grip = DragGrip();
-            grip.ToolTip = "Перетащите виджет в свободные ячейки.";
+            grip.ToolTip = UiLanguage.T("Перетащите виджет в свободные ячейки.", "Drag the widget into free cells.");
             DockPanel.SetDock(grip, Dock.Right);
             body.Children.RemoveAt(0);
             header.Children.Add(grip); header.Children.Add(heading);
@@ -636,25 +636,25 @@ namespace AppShelf
             menu.Opened += delegate
             {
                 menu.Items.Clear();
-                MenuItem rename = new MenuItem { Header = "Переименовать группу…", IsEnabled = canEdit() };
+                MenuItem rename = new MenuItem { Header = UiLanguage.T("Переименовать группу…", "Rename group…"), IsEnabled = canEdit() };
                 rename.Click += delegate {
                     string value = renameGroup(group.Title);
                     if (!String.IsNullOrWhiteSpace(value) && value.Trim().Length <= 100 && canEdit())
                     { group.Title = value.Trim(); UpdateGroupHeader(group); changed(); }
                 };
                 menu.Items.Add(rename);
-                MenuItem collapse = new MenuItem { Header = group.Cells.Visibility == Visibility.Visible ? "Свернуть группу" : "Развернуть группу", IsEnabled = canEdit() };
+                MenuItem collapse = new MenuItem { Header = group.Cells.Visibility == Visibility.Visible ? UiLanguage.T("Свернуть группу", "Collapse group") : UiLanguage.T("Развернуть группу", "Expand group"), IsEnabled = canEdit() };
                 collapse.Click += delegate {
                     ToggleGroup(group);
                 };
                 menu.Items.Add(collapse);
                 StackPanel host = group.Card.Parent as StackPanel;
                 int index = host == null ? -1 : host.Children.IndexOf(group.Card);
-                MenuItem up = new MenuItem { Header = "Переместить выше", IsEnabled = canEdit() && index > 0 };
+                MenuItem up = new MenuItem { Header = UiLanguage.T("Переместить выше", "Move up"), IsEnabled = canEdit() && index > 0 };
                 up.Click += delegate { MoveGroupBy(group, -1); }; menu.Items.Add(up);
-                MenuItem down = new MenuItem { Header = "Переместить ниже", IsEnabled = canEdit() && host != null && index >= 0 && index + 1 < host.Children.Count };
+                MenuItem down = new MenuItem { Header = UiLanguage.T("Переместить ниже", "Move down"), IsEnabled = canEdit() && host != null && index >= 0 && index + 1 < host.Children.Count };
                 down.Click += delegate { MoveGroupBy(group, 1); }; menu.Items.Add(down);
-                MenuItem location = new MenuItem { Header = "Расположение", IsEnabled = canEdit() && board != null };
+                MenuItem location = new MenuItem { Header = UiLanguage.T("Расположение", "Placement"), IsEnabled = canEdit() && board != null };
                 foreach (string key in zones)
                 {
                     string target = key;
@@ -667,7 +667,7 @@ namespace AppShelf
             };
             group.Header.ContextMenu = menu;
             group.Heading.ContextMenu = menu;
-            group.Grip.ToolTip = "Перетащите группу в другую зону.";
+            group.Grip.ToolTip = UiLanguage.T("Перетащите группу в другую зону.", "Drag the group to another zone.");
             Point start = new Point(), canvasStart = new Point();
             bool candidate = false;
             group.Grip.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
@@ -713,7 +713,7 @@ namespace AppShelf
                 StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
                 Width = 10, Height = 6, Stretch = Stretch.Uniform
             };
-            group.Collapse.ToolTip = group.Cells.Visibility == Visibility.Visible ? "Свернуть группу" : "Развернуть группу";
+            group.Collapse.ToolTip = group.Cells.Visibility == Visibility.Visible ? UiLanguage.T("Свернуть группу", "Collapse group") : UiLanguage.T("Развернуть группу", "Expand group");
         }
 
         private void ToggleGroup(WidgetGroup group)
@@ -726,7 +726,7 @@ namespace AppShelf
         private WidgetGroup NewGroup()
         {
             WidgetGroup group = new WidgetGroup { Number = ++nextGroupNumber, Zone = defaultZone };
-            group.Title = "Виджеты " + group.Number;
+            group.Title = UiLanguage.T("Виджеты ", "Widgets ") + group.Number;
             group.Cells = new Grid { Height = 280, ClipToBounds = true, Background = Brushes.Transparent, AllowDrop = true };
             for (int i = 0; i < 2; i++)
             {
@@ -825,9 +825,9 @@ namespace AppShelf
                 VerticalContentAlignment = VerticalAlignment.Stretch };
             AutomationProperties.SetName(entry.Host, entry.Title);
             ContextMenu menu = new ContextMenu();
-            MenuItem refresh = new MenuItem { Header = "Обновить индикатор" };
+            MenuItem refresh = new MenuItem { Header = UiLanguage.T("Обновить индикатор", "Refresh indicator") };
             refresh.Click += async delegate { await Refresh(entry); };
-            MenuItem remove = new MenuItem { Header = "Убрать индикатор" };
+            MenuItem remove = new MenuItem { Header = UiLanguage.T("Убрать индикатор", "Remove indicator") };
             remove.Click += delegate { Remove(entry); };
             menu.Items.Add(refresh); menu.Items.Add(remove);
             menu.Opened += delegate { remove.IsEnabled = canEditIndicators(); };
@@ -840,12 +840,12 @@ namespace AppShelf
                 HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
             ContextMenu menu = new ContextMenu();
-            MenuItem refresh = new MenuItem { Header = "Обновить виджет" };
+            MenuItem refresh = new MenuItem { Header = UiLanguage.T("Обновить виджет", "Refresh widget") };
             refresh.Click += async delegate { await Refresh(entry); };
-            MenuItem remove = new MenuItem { Header = "Убрать виджет" };
+            MenuItem remove = new MenuItem { Header = UiLanguage.T("Убрать виджет", "Remove widget") };
             remove.Click += delegate { Remove(entry); };
-            MenuItem sizeMenu = new MenuItem { Header = "Размер" };
-            MenuItem moveMenu = new MenuItem { Header = "Переместить в группу" };
+            MenuItem sizeMenu = new MenuItem { Header = UiLanguage.T("Размер", "Size") };
+            MenuItem moveMenu = new MenuItem { Header = UiLanguage.T("Переместить в группу", "Move to group") };
             menu.Items.Add(refresh); menu.Items.Add(remove); menu.Items.Add(new Separator());
             menu.Items.Add(sizeMenu); menu.Items.Add(moveMenu);
             menu.Opened += delegate
@@ -870,7 +870,7 @@ namespace AppShelf
                     item.Click += delegate { Move(entry, target); };
                     moveMenu.Items.Add(item);
                 }
-                MenuItem newGroup = new MenuItem { Header = "В новую группу", IsEnabled = canEdit() };
+                MenuItem newGroup = new MenuItem { Header = UiLanguage.T("В новую группу", "To a new group"), IsEnabled = canEdit() };
                 newGroup.Click += delegate { if (canEdit() && entries.Contains(entry)) Move(entry, NewGroup()); };
                 moveMenu.Items.Add(new Separator()); moveMenu.Items.Add(newGroup);
             };
@@ -924,7 +924,7 @@ namespace AppShelf
                 foreach (PluginWidgetPlacementConfig p in item.Widgets)
                 {
                     PluginWidgetElement[] message = new[] { new PluginWidgetElement { Type = "text",
-                        Label = "Загрузите виджет для получения данных." } };
+                        Label = UiLanguage.T("Загрузите виджет для получения данных.", "Load the widget to get data.") } };
                     PluginWidget placeholder = new PluginWidget { Id = p.WidgetId, Title = p.Title,
                         Kind = p.Size == "quarter" ? "tile" : "card", Elements = message,
                         DefaultSize = p.Size, Layouts = new[] { new PluginWidgetLayout { Size = p.Size, Elements = message } } };
@@ -934,7 +934,7 @@ namespace AppShelf
                     WirePlacement(entry);
                     entries.Add(entry);
                     Position(entry, group, p.Size, p.Row, p.Column);
-                    Unavailable(entry, "Загрузите виджет для получения данных.");
+                    Unavailable(entry, UiLanguage.T("Загрузите виджет для получения данных.", "Load the widget to get data."));
                 }
             }
             foreach (WidgetGroup group in groups) nextGroupNumber = Math.Max(nextGroupNumber, group.Number);
@@ -942,12 +942,12 @@ namespace AppShelf
                 foreach (PluginWidgetPlacementConfig p in indicators)
                 {
                     PluginWidget placeholder = new PluginWidget { Id = p.WidgetId, Title = p.Title, Kind = "indicator",
-                        Elements = new[] { new PluginWidgetElement { Type = "text", Label = "Нет данных" } } };
+                        Elements = new[] { new PluginWidgetElement { Type = "text", Label = UiLanguage.T("Нет данных", "No data") } } };
                     Placement entry = new Placement { PluginId = p.PluginId, Version = p.Version, WidgetId = p.WidgetId,
                         Title = p.Title, Kind = "indicator", Size = "indicator", Snapshot = placeholder, RestorePending = true };
                     WireIndicator(entry);
                     entries.Add(entry); indicatorPanel.Children.Add(entry.Host);
-                    Unavailable(entry, "Нет данных");
+                    Unavailable(entry, UiLanguage.T("Нет данных", "No data"));
                 }
             UpdateIndicatorHostVisibility();
             Surface.Visibility = HasWidgets ? Visibility.Visible : Visibility.Collapsed;
@@ -966,7 +966,7 @@ namespace AppShelf
                 !FindSpace(entry.Group, size, entry, out row, out column)) return false;
             if (size == entry.Size) return true;
             Position(entry, entry.Group, size, row, column);
-            if (entry.Stale) Unavailable(entry, "Виджет недоступен. Обновите его.");
+            if (entry.Stale) Unavailable(entry, UiLanguage.T("Виджет недоступен. Обновите его.", "Widget unavailable. Refresh it."));
             else Render(entry, entry.Snapshot);
             changed();
             return true;
@@ -1059,7 +1059,7 @@ namespace AppShelf
                 if (!entries.Contains(entry) || entry.Revision != revision || entry.ActionBusy || entry.Busy ||
                     (entry.Group != null && zones != null && board == null && !canvasAttached) ||
                     !Current(state(entry.PluginId), entry.Version, entry.ProcessId))
-                    throw new InvalidOperationException("Виджет устарел или обновляется.");
+                    throw new InvalidOperationException(UiLanguage.T("Виджет устарел или обновляется.", "Widget is stale or refreshing."));
                 entry.ActionBusy = true;
                 try { await invoke(entry.PluginId, entry.Version, entry.ProcessId, command); }
                 finally { entry.ActionBusy = false; }
@@ -1081,7 +1081,7 @@ namespace AppShelf
         {
             foreach (Placement entry in entries)
                 if (!entry.Stale && !Current(state(entry.PluginId), entry.Version, entry.ProcessId))
-                    Unavailable(entry, "Плагин недоступен. Запустите его и обновите виджет.");
+                    Unavailable(entry, UiLanguage.T("Плагин недоступен. Запустите его и обновите виджет.", "Plugin unavailable. Start it and refresh the widget."));
         }
 
         private void ApplySnapshot(Placement entry, PluginWidgetSnapshot snapshot)
@@ -1091,7 +1091,7 @@ namespace AppShelf
             string version = snapshot.Version ?? entry.Version;
             if (widget == null || !Current(state(entry.PluginId), version, snapshot.ProcessId))
             {
-                Unavailable(entry, "Виджет недоступен в текущем сеансе плагина.");
+                Unavailable(entry, UiLanguage.T("Виджет недоступен в текущем сеансе плагина.", "Widget is unavailable in the current plugin session."));
                 return;
             }
             bool same = !entry.Stale && entry.ProcessId == snapshot.ProcessId && entry.Version == version &&
@@ -1104,7 +1104,7 @@ namespace AppShelf
             entry.Snapshot = widget;
             if (!Compatible(entry, widget))
             {
-                Unavailable(entry, entry.Group == null ? "Индикатор больше не поддерживается." : "Размер больше не поддерживается. Выберите другой размер и обновите.");
+                Unavailable(entry, entry.Group == null ? UiLanguage.T("Индикатор больше не поддерживается.", "Indicator is no longer supported.") : UiLanguage.T("Размер больше не поддерживается. Выберите другой размер и обновите.", "Size is no longer supported. Choose another size and refresh."));
                 return;
             }
             if (!same) Render(entry, widget);
@@ -1124,7 +1124,7 @@ namespace AppShelf
             catch (Exception error)
             {
                 ConfigStore.Log(error);
-                if (entries.Contains(entry)) Unavailable(entry, "Не удалось обновить виджет.");
+                if (entries.Contains(entry)) Unavailable(entry, UiLanguage.T("Не удалось обновить виджет.", "Could not refresh widget."));
             }
             finally { entry.Busy = false; }
         }
@@ -1162,7 +1162,7 @@ namespace AppShelf
                         foreach (Placement p in batch)
                         {
                             p.RestorePending = false;
-                            if (!p.Stale) Unavailable(p, "Плагин недоступен. Обновите виджет вручную.");
+                            if (!p.Stale) Unavailable(p, UiLanguage.T("Плагин недоступен. Обновите виджет вручную.", "Plugin unavailable. Refresh the widget manually."));
                         }
                         continue;
                     }
@@ -1174,10 +1174,10 @@ namespace AppShelf
                     }
                     catch (Exception error)
                     {
-                        bool report = batch.Exists(delegate(Placement p) { return !p.Stale || p.UnavailableMessage != "Не удалось обновить виджет."; });
+                        bool report = batch.Exists(delegate(Placement p) { return !p.Stale || p.UnavailableMessage != UiLanguage.T("Не удалось обновить виджет.", "Could not refresh widget."); });
                         if (report) ConfigStore.Log(error);
                         foreach (Placement p in batch)
-                            if (entries.Contains(p)) Unavailable(p, "Не удалось обновить виджет.");
+                            if (entries.Contains(p)) Unavailable(p, UiLanguage.T("Не удалось обновить виджет.", "Could not refresh widget."));
                     }
                     finally { foreach (Placement p in batch) p.Busy = false; }
                 }
@@ -1226,7 +1226,7 @@ namespace AppShelf
                 delegate(string id, string version, int process, string command) { return GetPluginRuntime().InvokeWidgetAsync(id, version, process, command); },
                 delegate { SavePluginWidgetLayout(); });
             _pluginWidgets.ConfigureBoard(FreeGroupZones, FreeGroupZoneLabel,
-                delegate(string title) { return InputDialog("Переименовать группу", "Новое название:", title); },
+                delegate(string title) { return InputDialog(UiLanguage.T("Переименовать группу", "Rename group"), UiLanguage.T("Новое название:", "New name:"), title); },
                 delegate { return _canSave && WidgetsInFreeLayout(); });
             _pluginWidgets.ConfigureAutomaticRefresh(delegate(string id, string version, bool activate)
             { return GetPluginRuntime().ReadWidgetSnapshotAsync(id, version, activate, true); });
@@ -1255,7 +1255,7 @@ namespace AppShelf
                 pending.WidgetIndicators = _pluginWidgets.CaptureIndicators();
                 saved = SaveConfigChanges(pending);
             }
-            catch (Exception error) { ShowError("Не удалось сохранить раскладку виджетов.", error); }
+            catch (Exception error) { ShowError(UiLanguage.T("Не удалось сохранить раскладку виджетов.", "Could not save widget layout."), error); }
             if (!saved) _pluginWidgets.RestoreLayout(_config.WidgetGroups, _config.WidgetIndicators);
             ApplyBottomPanelMode();
             RenderTiles();
@@ -1278,7 +1278,7 @@ namespace AppShelf
             _pluginWidgetPickerOpen = true;
             try
             {
-                Window dialog = new Window { Owner = owner, Title = indicator ? "AppShelf — Добавить индикатор" : "AppShelf — Добавить виджет",
+                Window dialog = new Window { Owner = owner, Title = indicator ? UiLanguage.T("AppShelf — Добавить индикатор", "AppShelf — Add indicator") : UiLanguage.T("AppShelf — Добавить виджет", "AppShelf — Add widget"),
                     Width = 480, Height = 410, MinWidth = 360, MinHeight = 330,
                     WindowStartupLocation = WindowStartupLocation.CenterOwner };
                 FluentUi.PrepareWindow(dialog);
@@ -1286,23 +1286,23 @@ namespace AppShelf
                 dialog.Content = layout;
                 StackPanel top = new StackPanel();
                 DockPanel.SetDock(top, Dock.Top); layout.Children.Add(top);
-                top.Children.Add(Text(indicator ? "Индикаторы плагинов" : "Виджеты плагинов", 20, WhiteBrush));
-                TextBlock hint = Text(indicator ? "Выберите включённый плагин и загрузите его индикаторы." : "Выберите включённый плагин и загрузите список его виджетов.", 12, MutedBrush);
+                top.Children.Add(Text(indicator ? UiLanguage.T("Индикаторы плагинов", "Plugin indicators") : UiLanguage.T("Виджеты плагинов", "Plugin widgets"), 20, WhiteBrush));
+                TextBlock hint = Text(indicator ? UiLanguage.T("Выберите включённый плагин и загрузите его индикаторы.", "Choose an enabled plugin and load its indicators.") : UiLanguage.T("Выберите включённый плагин и загрузите список его виджетов.", "Choose an enabled plugin and load its widgets."), 12, MutedBrush);
                 hint.TextWrapping = TextWrapping.Wrap;
                 hint.Margin = new Thickness(0, 6, 0, 10); top.Children.Add(hint);
                 ComboBox packages = new ComboBox { MinHeight = 32, IsEnabled = false };
                 FluentUi.StyleComboBox(packages);
                 top.Children.Add(packages);
-                Button load = ActionButton(indicator ? "Загрузить индикаторы" : "Загрузить виджеты", false);
+                Button load = ActionButton(indicator ? UiLanguage.T("Загрузить индикаторы", "Load indicators") : UiLanguage.T("Загрузить виджеты", "Load widgets"), false);
                 load.Margin = new Thickness(0, 8, 0, 8); load.IsEnabled = false;
                 top.Children.Add(load);
-                TextBlock status = Text("Поиск установленных плагинов…", 12, MutedBrush);
+                TextBlock status = Text(UiLanguage.T("Поиск установленных плагинов…", "Searching installed plugins…"), 12, MutedBrush);
                 status.TextWrapping = TextWrapping.Wrap; status.Margin = new Thickness(0, 0, 0, 8);
                 top.Children.Add(status);
                 StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
                 DockPanel.SetDock(buttons, Dock.Bottom); layout.Children.Add(buttons);
-                Button add = ActionButton("Добавить", true); add.IsEnabled = false;
-                Button close = ActionButton("Закрыть", false);
+                Button add = ActionButton(UiLanguage.T("Добавить", "Add"), true); add.IsEnabled = false;
+                Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
                 close.Click += delegate { dialog.Close(); };
                 buttons.Children.Add(add); buttons.Children.Add(close);
                 ListBox widgets = new ListBox { Margin = new Thickness(0, 0, 0, 10) };
@@ -1335,11 +1335,11 @@ namespace AppShelf
                         packages.IsEnabled = packages.Items.Count > 0;
                         if (packages.Items.Count > 0)
                         {
-                            packages.SelectedIndex = 0; status.Text = "Загрузка виджетов может запустить выбранный плагин.";
+                            packages.SelectedIndex = 0; status.Text = UiLanguage.T("Загрузка виджетов может запустить выбранный плагин.", "Loading widgets may start the selected plugin.");
                         }
-                        else status.Text = "Нет включённых плагинов с поддержкой виджетов.";
+                        else status.Text = UiLanguage.T("Нет включённых плагинов с поддержкой виджетов.", "No enabled plugins support widgets.");
                     }
-                    catch (Exception error) { ConfigStore.Log(error); if (!closed) status.Text = "Не удалось получить список плагинов."; }
+                    catch (Exception error) { ConfigStore.Log(error); if (!closed) status.Text = UiLanguage.T("Не удалось получить список плагинов.", "Could not get plugin list."); }
                 };
                 load.Click += async delegate
                 {
@@ -1347,7 +1347,7 @@ namespace AppShelf
                     if (busy || choice == null) return;
                     busy = true; packages.IsEnabled = load.IsEnabled = add.IsEnabled = false;
                     widgets.Items.Clear(); snapshot = null; selected = (InstalledPlugin)choice.Tag;
-                    status.Text = "Загрузка…";
+                    status.Text = UiLanguage.T("Загрузка…", "Loading…");
                     try
                     {
                         PluginWidgetSnapshot result = await GetPluginRuntime().ReadWidgetSnapshotAsync(selected.Id, selected.Manifest.Version, true);
@@ -1356,11 +1356,11 @@ namespace AppShelf
                         foreach (PluginWidget widget in result.Widgets)
                             if ((indicator ? widget.Kind == "indicator" : widget.Kind == "card" || widget.Kind == "tile") && !_pluginWidgets.Contains(selected.Id, widget.Id))
                                 widgets.Items.Add(new ListBoxItem { Content = Text(widget.Title, 13, WhiteBrush), Tag = widget.Id });
-                        status.Text = widgets.Items.Count == 0 ? (indicator ? "Нет доступных новых индикаторов." : "Нет доступных новых карточек или плиток.") :
-                            indicator ? "Выберите индикатор для нижней панели." : "Выберите виджет для рабочего пространства.";
+                        status.Text = widgets.Items.Count == 0 ? (indicator ? UiLanguage.T("Нет доступных новых индикаторов.", "No new indicators available.") : UiLanguage.T("Нет доступных новых карточек или плиток.", "No new cards or tiles available.")) :
+                            indicator ? UiLanguage.T("Выберите индикатор для нижней панели.", "Select an indicator for the bottom panel.") : UiLanguage.T("Выберите виджет для рабочего пространства.", "Select a widget for the workspace.");
                         if (widgets.Items.Count > 0) widgets.SelectedIndex = 0;
                     }
-                    catch (Exception error) { ConfigStore.Log(error); if (!closed) status.Text = "Не удалось загрузить виджеты."; }
+                    catch (Exception error) { ConfigStore.Log(error); if (!closed) status.Text = UiLanguage.T("Не удалось загрузить виджеты.", "Could not load widgets."); }
                     finally
                     {
                         busy = false;
@@ -1374,7 +1374,7 @@ namespace AppShelf
                     bool added = indicator ? _pluginWidgets.AddIndicator(selected.Id, selected.Manifest.Version, snapshot, (string)item.Tag) :
                         _pluginWidgets.Add(selected.Id, selected.Manifest.Version, snapshot, (string)item.Tag);
                     if (added) dialog.Close();
-                    else status.Text = indicator ? "Индикатор уже добавлен, недоступен или достигнут лимит (6)." : "Виджет уже добавлен, недоступен или достигнут лимит (32).";
+                    else status.Text = indicator ? UiLanguage.T("Индикатор уже добавлен, недоступен или достигнут лимит (6).", "Indicator already added, unavailable or limit reached (6).") : UiLanguage.T("Виджет уже добавлен, недоступен или достигнут лимит (32).", "Widget already added, unavailable or limit reached (32).");
                 };
                 dialog.ShowDialog();
             }

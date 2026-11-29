@@ -19,7 +19,7 @@ try {
             $source = $source.Replace($original, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
         }
         if ($file -eq 'Reminders.cs') {
-            $pattern = 'MessageBox.Show\(this, "[^"\r\n]*\\n" \+ error.Message,\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
+            $pattern = 'MessageBox.Show\(this, UiLanguage\.T\("[^"\r\n]*\\n", "[^"\r\n]*\\n"\) \+ error.Message,\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($source, $pattern).Count -ne 2) { throw 'Cannot identify error dialogs.' }
             $source = [regex]::Replace($source, $pattern, 'ReminderEditingTests.SaveError();')
             $modalPattern = '            dialog\.Loaded \+= delegate \{ title\.Focus\(\); title\.CaretIndex = title\.Text\.Length; \};\s*dialog\.ShowDialog\(\);'

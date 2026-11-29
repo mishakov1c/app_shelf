@@ -17,7 +17,7 @@ try {
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Isolation anchor missing.' }
             $text = $text.Replace($anchor, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
             $text = $text.Replace('if (_weatherTimer == null) StartMonitors();', '')
-            $pattern = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*"[^"\r\n]*" \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
+            $pattern = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\) \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $pattern).Count -ne 1) { throw 'Config error boundary missing.' }
             $text = [regex]::Replace($text, $pattern, 'IndependentAudit.Errors++;')
             $settingsAnchor = 'bool? savedSettings = dialog.ShowDialog();'
@@ -28,7 +28,7 @@ try {
         }
         if ($file -eq 'Reminders.cs') {
             $text = $text.Replace('DateTime.Now', 'IndependentAudit.Now')
-            $pattern = 'MessageBox.Show\(this, "[^"\r\n]*\\n" \+ error.Message,\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
+            $pattern = 'MessageBox.Show\(this, UiLanguage\.T\("[^"\r\n]*\\n", "[^"\r\n]*\\n"\) \+ error.Message,\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $pattern).Count -ne 2) { throw 'Reminder error boundaries missing.' }
             $text = [regex]::Replace($text, $pattern, 'IndependentAudit.Errors++;')
             $text = $text.Replace('dialog.ShowDialog()', 'IndependentAudit.Modal(dialog)')

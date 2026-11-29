@@ -5,6 +5,38 @@
 
 ## [Unreleased]
 
+## [2.26.0] — 2026-11-29
+
+### Русский
+
+- RU/EN: выбор языка в настройках (русский, английский, язык Windows). Применяется после полного выхода и повторного запуска; для существующих профилей сохраняется русский по умолчанию.
+- Переведены интерфейс, настройки, меню и трей, нижняя панель, таймеры, напоминания, погода, подборки, резервные копии, обновления, менеджер плагинов и виджеты.
+- Форматы пользовательских данных, ключи размеров окон и контракт API v1 сохранены. Эффективный язык передаётся плагинам через hello.locale; независимые плагины переводятся отдельно.
+- Английский README, двуязычные встроенные заметки и автоматический аудит переводов. Бета прошла 27/27 тестовых скриптов; стабильный выпуск согласован пользователем. Отдельная ручная приёмка всех окон не подтверждена.
+
+### English
+
+- Russian and English interface with a Windows-language option. Select the language in Settings and restart AppShelf completely. Existing profiles default to Russian.
+- Localized menus, settings, tray, bottom panel, timers, reminders, weather, collections, backups, updates, plugin manager and host widgets.
+- User data formats, window-size identities and API v1 remain compatible. Plugins receive the effective locale via hello.locale and provide their own translations.
+- English documentation, bilingual embedded release notes and automated translation auditing. The beta passed all 27 regression scripts; stable promotion was approved. Separate manual acceptance of all windows has not been confirmed.
+
+## [2.26.0-beta.1] — 2026-11-29
+
+### Русский
+
+- RU/EN: выбор языка в настройках (русский, английский, язык Windows). Применяется после полного выхода и повторного запуска; для существующих профилей сохраняется русский по умолчанию.
+- Переведены интерфейс, настройки, меню и трей, нижняя панель, таймеры, напоминания, погода, подборки, резервные копии, обновления, менеджер плагинов и виджеты.
+- Форматы пользовательских данных, ключи размеров окон и контракт API v1 сохранены. Эффективный язык передаётся плагинам через hello.locale; независимые плагины переводятся отдельно.
+- Английский README, двуязычные встроенные заметки и автоматический аудит переводов. Это предварительный выпуск; требуется проверка на реальном рабочем ПК.
+
+### English
+
+- Russian and English interface with a Windows-language option. Select the language in Settings and restart AppShelf completely. Existing profiles default to Russian.
+- Localized menus, settings, tray, bottom panel, timers, reminders, weather, collections, backups, updates, plugin manager and host widgets.
+- User data formats, window-size identities and API v1 remain compatible. Plugins receive the effective locale via hello.locale and provide their own translations.
+- English documentation, bilingual embedded release notes and automated translation auditing. This is a pre-release; manual validation on a real Windows desktop is still required.
+
 ## [2.25.1] — 2026-11-29
 
 - Индикатор «Обновления (N)» в нижней панели, только при наличии доступных обновлений; общий центр по нажатию, подсказка с версиями, компактный, подробный и категорийный режимы. После изменения состава плагинов выполняется повторная фоновая проверка при включённой настройке и с учётом паузы GitHub API.

@@ -123,7 +123,7 @@ namespace AppShelf
             }
             catch (Exception error)
             {
-                ConfigStore.Log(new InvalidDataException("MET Norway: ошибка чтения HTTP-кеша.", error));
+                ConfigStore.Log(new InvalidDataException(UiLanguage.T("MET Norway: ошибка чтения HTTP-кеша.", "MET Norway: could not read HTTP cache."), error));
                 return null;
             }
         }
@@ -197,7 +197,7 @@ namespace AppShelf
                         new DataContractJsonSerializer(typeof(MetHttpCacheDocument))
                             .WriteObject(output, new MetHttpCacheDocument { Version = 1, Entries = entries });
                         if (output.Length > MaxFileBytes)
-                            throw new InvalidDataException("MET Norway: HTTP-кеш превышает лимит.");
+                            throw new InvalidDataException(UiLanguage.T("MET Norway: HTTP-кеш превышает лимит.", "MET Norway: HTTP cache exceeds the limit."));
                         output.Flush(true);
                     }
                     if (File.Exists(FilePath)) File.Replace(temporary, FilePath, null);
@@ -205,7 +205,7 @@ namespace AppShelf
                 }
                 catch (Exception error)
                 {
-                    ConfigStore.Log(new IOException("MET Norway: не удалось сохранить HTTP-кеш.", error));
+                    ConfigStore.Log(new IOException(UiLanguage.T("MET Norway: не удалось сохранить HTTP-кеш.", "MET Norway: could not save HTTP cache."), error));
                 }
                 finally
                 {
@@ -285,7 +285,7 @@ namespace AppShelf
             catch (Exception ex)
             {
                 // The cache is disposable. A damaged file cannot prevent startup or future saves.
-                ConfigStore.Log(new InvalidDataException("Не удалось прочитать кеш погоды.", ex));
+                ConfigStore.Log(new InvalidDataException(UiLanguage.T("Не удалось прочитать кеш погоды.", "Could not read weather cache."), ex));
                 return null;
             }
         }
@@ -355,7 +355,7 @@ namespace AppShelf
                     {
                         new DataContractJsonSerializer(typeof(WeatherCacheDocument)).WriteObject(stream, data);
                         if (stream.Length > MaxCacheBytes)
-                            throw new InvalidDataException("Кеш погоды слишком большой.");
+                            throw new InvalidDataException(UiLanguage.T("Кеш погоды слишком большой.", "Weather cache is too large."));
                         stream.Flush(true);
                     }
                     if (File.Exists(FilePath)) File.Replace(temporary, FilePath, null);
@@ -364,7 +364,7 @@ namespace AppShelf
                 catch (Exception ex)
                 {
                     // A storage error must not turn successfully loaded weather into a UI failure.
-                    ConfigStore.Log(new IOException("Не удалось сохранить кеш погоды.", ex));
+                    ConfigStore.Log(new IOException(UiLanguage.T("Не удалось сохранить кеш погоды.", "Could not save weather cache."), ex));
                 }
                 finally
                 {
@@ -385,7 +385,7 @@ namespace AppShelf
 
         private static TimeZoneInfo ResolveWeatherTimeZone(string id)
         {
-            if (String.IsNullOrWhiteSpace(id)) throw new InvalidDataException("MET Norway: часовой пояс города не указан.");
+            if (String.IsNullOrWhiteSpace(id)) throw new InvalidDataException(UiLanguage.T("MET Norway: часовой пояс города не указан.", "MET Norway: city time zone is missing."));
             try
             {
                 // Modern .NET also accepts IANA IDs directly; Framework needs Windows IDs.
@@ -402,8 +402,8 @@ namespace AppShelf
             {
                 if (!(ex is TimeZoneNotFoundException) && !(ex is InvalidTimeZoneException) &&
                     !(ex is DllNotFoundException) && !(ex is EntryPointNotFoundException)) throw;
-                throw new InvalidDataException("MET Norway: не удалось определить часовой пояс города '" + id +
-                    "'. Нужны актуальные часовые пояса и системная ICU Windows (Windows 10 1903 или новее).", ex);
+                throw new InvalidDataException(UiLanguage.T("MET Norway: не удалось определить часовой пояс города '", "MET Norway: could not resolve the city time zone '") + id +
+                    UiLanguage.T("'. Нужны актуальные часовые пояса и системная ICU Windows (Windows 10 1903 или новее).", "'. Current time zone data and Windows system ICU are required (Windows 10 1903 or later)."), ex);
             }
         }
 
@@ -436,7 +436,7 @@ namespace AppShelf
                 "MET Norway");
             if (data == null || data.Properties == null || data.Properties.Timeseries == null ||
                 data.Properties.Timeseries.Count == 0)
-                throw new InvalidDataException("MET Norway: пустой прогноз.");
+                throw new InvalidDataException(UiLanguage.T("MET Norway: пустой прогноз.", "MET Norway: empty forecast."));
             Dictionary<DateTime, WeatherDay> days = new Dictionary<DateTime, WeatherDay>();
             MetValues current = null;
             string currentCode = "";
@@ -446,18 +446,18 @@ namespace AppShelf
                 DateTimeOffset time;
                 if (item == null || !DateTimeOffset.TryParse(item.Time, CultureInfo.InvariantCulture,
                     DateTimeStyles.AssumeUniversal, out time))
-                    throw new InvalidDataException("MET Norway: отсутствует корректное время точки прогноза.");
+                    throw new InvalidDataException(UiLanguage.T("MET Norway: отсутствует корректное время точки прогноза.", "MET Norway: forecast point has no valid time."));
                 DateTimeOffset localTime = TimeZoneInfo.ConvertTime(time, zone);
                 DateTime localDate = localTime.Date;
                 if (localDate < today || localDate >= today.AddDays(7)) continue;
                 if (item.Data == null || item.Data.Instant == null || item.Data.Instant.Details == null)
-                    throw new InvalidDataException("MET Norway: отсутствуют обязательные данные точки прогноза.");
+                    throw new InvalidDataException(UiLanguage.T("MET Norway: отсутствуют обязательные данные точки прогноза.", "MET Norway: required forecast data is missing."));
                 MetValues details = item.Data.Instant.Details;
                 MetNext next = item.Data.NextHour ?? item.Data.NextSix ?? item.Data.NextTwelve;
                 string symbol = next != null && next.Summary != null ? next.Summary.Code : null;
                 if (current == null)
                 {
-                    if (!details.Temperature.HasValue) throw new InvalidDataException("MET Norway: отсутствует текущая температура.");
+                    if (!details.Temperature.HasValue) throw new InvalidDataException(UiLanguage.T("MET Norway: отсутствует текущая температура.", "MET Norway: current temperature is missing."));
                     current = details; currentCode = symbol;
                 }
                 WeatherDay day;
@@ -482,7 +482,7 @@ namespace AppShelf
                         Math.Max(day.PrecipitationProbability.Value, p);
                 }
             }
-            if (current == null || days.Count == 0) throw new InvalidDataException("MET Norway: нет прогноза на неделю.");
+            if (current == null || days.Count == 0) throw new InvalidDataException(UiLanguage.T("MET Norway: нет прогноза на неделю.", "MET Norway: weekly forecast is missing."));
             WeatherSnapshot snapshot = new WeatherSnapshot
             {
                 City = city, Source = "MET Norway",

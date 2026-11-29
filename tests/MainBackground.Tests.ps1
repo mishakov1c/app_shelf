@@ -18,7 +18,7 @@ try {
             $anchor = 'bool? savedSettings = dialog.ShowDialog();'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Settings boundary missing.' }
             $text = $text.Replace($anchor, 'bool? savedSettings = BackgroundTests.Settings(dialog);')
-            $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*"[^"\r\n]*" \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
+            $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*(?:"[^"\r\n]*"|UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\)) \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $errorDialog).Count -ne 1) { throw 'Error dialog boundary missing.' }
             $text = [regex]::Replace($text, $errorDialog, 'BackgroundTests.SaveErrors++;')
         }
