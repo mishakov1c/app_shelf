@@ -164,16 +164,16 @@ namespace AppShelf
             HashSet<string> indicatorKeys = new HashSet<string>(StringComparer.Ordinal);
             if (indicators != null)
             {
-                if (indicators.Count > 6) throw new InvalidDataException("Слишком много индикаторов плагинов.");
+                if (indicators.Count > 6) throw new InvalidDataException(UiLanguage.T("Слишком много индикаторов плагинов.", "Too many plugin indicators."));
                 foreach (PluginWidgetPlacementConfig p in indicators)
                 {
                     if (!ValidPlacementIdentity(p) || p.Size != "indicator" || p.Row != 0 || p.Column != 0 ||
                         !indicatorKeys.Add(p.PluginId + "\n" + p.WidgetId))
-                        throw new InvalidDataException("Некорректный индикатор плагина.");
+                        throw new InvalidDataException(UiLanguage.T("Некорректный индикатор плагина.", "Invalid plugin indicator."));
                 }
             }
             if (groups == null) return;
-            if (groups.Count > 32) throw new InvalidDataException("Слишком много групп виджетов.");
+            if (groups.Count > 32) throw new InvalidDataException(UiLanguage.T("Слишком много групп виджетов.", "Too many widget groups."));
             HashSet<int> numbers = new HashSet<int>();
             HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (PluginWidgetGroupConfig group in groups)
@@ -181,22 +181,22 @@ namespace AppShelf
                 if (group == null || group.Number <= 0 || group.Number > 1000000000 || !numbers.Add(group.Number) ||
                     !Valid(group.Title, 100) || !Match(group.Zone, @"\A(top|middle|bottom)-(left|center|right)\z") ||
                     group.Order < 0 || group.Widgets == null || group.Widgets.Count < 1 || group.Widgets.Count > 4)
-                    throw new InvalidDataException("Некорректная группа виджетов.");
+                    throw new InvalidDataException(UiLanguage.T("Некорректная группа виджетов.", "Invalid widget group."));
                 bool[,] cells = new bool[2, 2];
                 foreach (PluginWidgetPlacementConfig p in group.Widgets)
                 {
                     if (!ValidPlacementIdentity(p) || !keys.Add(p.PluginId + "\n" + p.WidgetId) ||
                         keys.Count > 32 || indicatorKeys.Contains(p.PluginId + "\n" + p.WidgetId) ||
                         (p.Size != "full" && p.Size != "half-horizontal" && p.Size != "half-vertical" && p.Size != "quarter"))
-                        throw new InvalidDataException("Некорректное размещение виджета.");
+                        throw new InvalidDataException(UiLanguage.T("Некорректное размещение виджета.", "Invalid widget placement."));
                     int rows = p.Size == "full" || p.Size == "half-vertical" ? 2 : 1;
                     int columns = p.Size == "full" || p.Size == "half-horizontal" ? 2 : 1;
                     if (p.Row < 0 || p.Row > 2 - rows || p.Column < 0 || p.Column > 2 - columns)
-                        throw new InvalidDataException("Виджет выходит за границы группы.");
+                        throw new InvalidDataException(UiLanguage.T("Виджет выходит за границы группы.", "Widget exceeds group bounds."));
                     for (int row = p.Row; row < p.Row + rows; row++)
                         for (int col = p.Column; col < p.Column + columns; col++)
                         {
-                            if (cells[row, col]) throw new InvalidDataException("Виджеты пересекаются.");
+                            if (cells[row, col]) throw new InvalidDataException(UiLanguage.T("Виджеты пересекаются.", "Widgets overlap."));
                             cells[row, col] = true;
                         }
                 }
@@ -552,7 +552,7 @@ namespace AppShelf
             // ownership, context menus and drop targets stay intact.
             System.Windows.Controls.Primitives.Thumb grip = new System.Windows.Controls.Primitives.Thumb
             {
-                Cursor = Cursors.SizeNWSE, ToolTip = "Изменить размер группы",
+                Cursor = Cursors.SizeNWSE, ToolTip = UiLanguage.T("Изменить размер группы", "Resize group"),
                 Background = Brushes.Transparent, Focusable = false
             };
             FrameworkElementFactory hit = new FrameworkElementFactory(typeof(Border));
@@ -576,7 +576,7 @@ namespace AppShelf
                 MinHeight = 34, Padding = new Thickness(8, 4, 8, 4),
                 Background = FluentUi.Surface, Foreground = FluentUi.Foreground,
                 BorderBrush = FluentUi.BorderColor, HorizontalContentAlignment = HorizontalAlignment.Left,
-                Visibility = Visibility.Hidden, ToolTip = "Временно раскрыть группу" };
+                Visibility = Visibility.Hidden, ToolTip = UiLanguage.T("Временно раскрыть группу", "Temporarily expand group") };
             entry.Compact = compact;
             compact.Click += delegate { ToggleTemporaryGroup(key); };
             Children.Add(compact);
@@ -1349,7 +1349,7 @@ namespace AppShelf
 
         internal void Apply(AppConfig c)
         {
-            if (Version != 1) throw new InvalidDataException("Неподдерживаемая версия настроек плагинов.");
+            if (Version != 1) throw new InvalidDataException(UiLanguage.T("Неподдерживаемая версия настроек плагинов.", "Unsupported plugin settings version."));
             PluginWidgetGroupConfig.Validate(WidgetGroups, WidgetIndicators);
             c.CanvasPositions = FreeCanvasLayout.MergePositions(CanvasPositions, FreeCanvasLayout.NormalizeStep(CanvasGridStep),
                 CanvasPositions, FreeCanvasLayout.NormalizeStep(CanvasGridStep), FreeCanvasLayout.NormalizeStep(CanvasGridStep));
@@ -1436,7 +1436,7 @@ namespace AppShelf
             using (FileStream input = File.OpenRead(path))
             {
                 AppConfig data = (AppConfig)NewSerializer().ReadObject(input);
-                if (data == null) throw new InvalidDataException("Пустой файл настроек.");
+                if (data == null) throw new InvalidDataException(UiLanguage.T("Пустой файл настроек.", "Empty settings file."));
                 if (data.Items == null) data.Items = new List<AppItem>();
                 if (data.Groups == null) data.Groups = new List<string>();
                 // Older profiles defaulted to true/null without a selected directory.
@@ -1540,14 +1540,14 @@ namespace AppShelf
                 {
                     using (FileStream input = File.OpenRead(PluginSettingsPath))
                     {
-                        if (input.Length > 16L * 1024 * 1024) throw new InvalidDataException("Слишком большой файл настроек плагинов.");
+                        if (input.Length > 16L * 1024 * 1024) throw new InvalidDataException(UiLanguage.T("Слишком большой файл настроек плагинов.", "Plugin settings file is too large."));
                         PluginSettingsDocument extension = (PluginSettingsDocument)new DataContractJsonSerializer(typeof(PluginSettingsDocument)).ReadObject(input);
-                        if (extension == null) throw new InvalidDataException("Пустой файл настроек плагинов.");
+                        if (extension == null) throw new InvalidDataException(UiLanguage.T("Пустой файл настроек плагинов.", "Empty plugin settings file."));
                         extension.Apply(config);
                     }
                 }
                 else if (File.Exists(PluginSettingsPath + ".bak"))
-                    throw new InvalidDataException("Основной файл настроек плагинов отсутствует. Сохраните резервную копию и восстановите файл.");
+                    throw new InvalidDataException(UiLanguage.T("Основной файл настроек плагинов отсутствует. Сохраните резервную копию и восстановите файл.", "Main plugin settings file is missing. Save a backup and restore the file."));
                 else if (File.Exists(FilePath) && (config.WidgetGroups != null || config.WidgetIndicators != null ||
                     config.BackupExecutable.HasValue || config.BackupPluginPackages.HasValue))
                 {
@@ -1558,7 +1558,7 @@ namespace AppShelf
             catch (Exception ex)
             {
                 Log(ex); safeToSave = false;
-                warning = "Не удалось прочитать или перенести настройки плагинов. Сохранение отключено.\n" +
+                warning = UiLanguage.T("Не удалось прочитать или перенести настройки плагинов. Сохранение отключено.\n", "Could not read or migrate plugin settings. Saving is disabled.\n") +
                     PluginSettingsPath + "\n" + ex.Message;
             }
             return config;
@@ -1576,16 +1576,16 @@ namespace AppShelf
                 try
                 {
                     AppConfig backup = Read(backupPath);
-                    warning = "Основной apps.json отсутствует. Загружена резервная копия; сохранение отключено.\n\n" +
-                        "Скопируй (не перемещай) файл " + backupPath + " в " + FilePath +
-                        " и перезапусти AppShelf. Резервная копия не изменена.";
+                    warning = UiLanguage.T("Основной apps.json отсутствует. Загружена резервная копия; сохранение отключено.\n\n", "Main apps.json is missing. Backup loaded; saving disabled.\n\n") +
+                        UiLanguage.T("Скопируй (не перемещай) файл ", "Copy (do not move) the file ") + backupPath + UiLanguage.T(" в ", " to ") + FilePath +
+                        UiLanguage.T(" и перезапусти AppShelf. Резервная копия не изменена.", " and restart AppShelf. The backup has not been modified.");
                     return backup;
                 }
                 catch (Exception backupEx)
                 {
                     Log(backupEx);
-                    warning = "Основной apps.json отсутствует, резервная копия не читается:\n" + backupPath +
-                        "\n\n" + backupEx.Message + "\n\nСохранение отключено. Пустой список не является восстановленными данными.";
+                    warning = UiLanguage.T("Основной apps.json отсутствует, резервная копия не читается:\n", "Main apps.json is missing and the backup is unreadable:\n") + backupPath +
+                        "\n\n" + backupEx.Message + UiLanguage.T("\n\nСохранение отключено. Пустой список не является восстановленными данными.", "\n\nSaving is disabled. An empty list does not represent recovered data.");
                     return new AppConfig();
                 }
             }
@@ -1603,12 +1603,12 @@ namespace AppShelf
                         AppConfig backup = Read(backupPath);
                         // Do not replace a damaged primary file automatically.
                         safeToSave = false;
-                        warning = "Основной файл настроек повреждён. Загружена резервная копия. " +
-                                  "Во избежание потери данных сохранение отключено.\n\n" +
-                                  "Файлы: " + FilePath + " и " + backupPath +
-                                  "\n\nДля восстановления закрой AppShelf, переименуй повреждённый apps.json, " +
-                                  "затем скопируй (не перемещай) apps.json.bak в apps.json и перезапусти программу. " +
-                                  "Сохрани резервную копию и повреждённый файл до проверки данных.";
+                        warning = UiLanguage.T("Основной файл настроек повреждён. Загружена резервная копия. ", "The main settings file is corrupt. Backup loaded. ") +
+                                  UiLanguage.T("Во избежание потери данных сохранение отключено.\n\n", "Saving is disabled to prevent data loss.\n\n") +
+                                  UiLanguage.T("Файлы: ", "Files: ") + FilePath + UiLanguage.T(" и ", " and ") + backupPath +
+                                  UiLanguage.T("\n\nДля восстановления закрой AppShelf, переименуй повреждённый apps.json, ", "\n\nTo restore, close AppShelf and rename the corrupt apps.json, ") +
+                                  UiLanguage.T("затем скопируй (не перемещай) apps.json.bak в apps.json и перезапусти программу. ", "then copy (do not move) apps.json.bak to apps.json and restart the program. ") +
+                                  UiLanguage.T("Сохрани резервную копию и повреждённый файл до проверки данных.", "Keep both the backup and the corrupt file until you have verified the data.");
                         return backup;
                     }
                     catch (Exception backupEx)
@@ -1617,9 +1617,9 @@ namespace AppShelf
                     }
                 }
                 safeToSave = false;
-                warning = "Не удалось прочитать настройки. Файл не перезаписан:\n" +
-                          FilePath + "\n\n" + ex.Message + "\n\nРезервная копия отсутствует или также не читается: " +
-                          backupPath + "\nСохранение отключено. Пустой список не является восстановленными данными.";
+                warning = UiLanguage.T("Не удалось прочитать настройки. Файл не перезаписан:\n", "Could not read settings. The file has not been overwritten:\n") +
+                          FilePath + "\n\n" + ex.Message + UiLanguage.T("\n\nРезервная копия отсутствует или также не читается: ", "\n\nBackup is missing or unreadable: ") +
+                          backupPath + UiLanguage.T("\nСохранение отключено. Пустой список не является восстановленными данными.", "\nSaving is disabled. An empty list does not represent recovered data.");
                 return new AppConfig();
             }
         }
@@ -1877,7 +1877,7 @@ namespace AppShelf
         {
             Type shellType = Type.GetTypeFromProgID("WScript.Shell");
             if (shellType == null)
-                throw new NotSupportedException("Windows Script Host недоступен; невозможно определить цель ярлыка.");
+                throw new NotSupportedException(UiLanguage.T("Windows Script Host недоступен; невозможно определить цель ярлыка.", "Windows Script Host is unavailable; cannot resolve the shortcut target."));
 
             object shell = null;
             object shortcut = null;
@@ -1911,7 +1911,7 @@ namespace AppShelf
         {
             string path = item.Path;
             if (!File.Exists(path) && !System.IO.Directory.Exists(path))
-                throw new FileNotFoundException("Ярлык или программа больше не существует: " + path);
+                throw new FileNotFoundException(UiLanguage.T("Ярлык или программа больше не существует: ", "Shortcut or program no longer exists: ") + path);
 
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.UseShellExecute = true;
@@ -1924,13 +1924,13 @@ namespace AppShelf
             else
             {
                 if (System.IO.Directory.Exists(path) || Extension(path) == ".url")
-                    throw new NotSupportedException("Для папок и интернет-ссылок запуск от администратора не поддерживается.");
+                    throw new NotSupportedException(UiLanguage.T("Для папок и интернет-ссылок запуск от администратора не поддерживается.", "Running as administrator is not supported for folders or web links."));
 
                 ShortcutTarget resolved = new ShortcutTarget { Path = path, Arguments = "", WorkingDirectory = "" };
                 if (Extension(path) == ".lnk") resolved = ResolveShortcut(path);
 
                 if (String.IsNullOrWhiteSpace(resolved.Path))
-                    throw new NotSupportedException("Это системный или виртуальный ярлык. Windows не предоставляет путь к EXE для запуска с правами администратора.");
+                    throw new NotSupportedException(UiLanguage.T("Это системный или виртуальный ярлык. Windows не предоставляет путь к EXE для запуска с правами администратора.", "This is a system or virtual shortcut. Windows does not provide an EXE path for elevated launch."));
 
                 string target = Environment.ExpandEnvironmentVariables(resolved.Path);
                 string targetExt = Extension(target);
@@ -1941,7 +1941,7 @@ namespace AppShelf
                 if (targetExt == ".bat" || targetExt == ".cmd")
                 {
                     // cmd.exe runs elevated; scripts with paths containing double quotes are not supported.
-                    if (target.IndexOf('"') >= 0) throw new NotSupportedException("Недопустимые кавычки в пути скрипта.");
+                    if (target.IndexOf('"') >= 0) throw new NotSupportedException(UiLanguage.T("Недопустимые кавычки в пути скрипта.", "Invalid quotation marks in script path."));
                     string cmd = Environment.GetEnvironmentVariable("ComSpec");
                     if (String.IsNullOrEmpty(cmd)) cmd = System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe");
                     arguments = "/d /s /c \"\"" + target + "\" " + arguments + "\"";
@@ -1955,8 +1955,8 @@ namespace AppShelf
                 else if (targetExt != ".exe" && targetExt != ".com")
                 {
                     throw new NotSupportedException(
-                        "Запуск от администратора поддерживается для EXE, COM, BAT, CMD, MSC " +
-                        "и обычных ярлыков на эти файлы. Цель: " + target);
+                        UiLanguage.T("Запуск от администратора поддерживается для EXE, COM, BAT, CMD, MSC ", "Running as administrator is supported for EXE, COM, BAT, CMD, MSC ") +
+                        UiLanguage.T("и обычных ярлыков на эти файлы. Цель: ", "and regular shortcuts to these files. Target: ") + target);
                 }
 
                 psi.FileName = target;
@@ -2951,7 +2951,7 @@ namespace AppShelf
                 catch (Exception ex)
                 {
                     ConfigStore.Log(ex);
-                    warning = (warning ?? "") + "\nНе удалось перенести часть старых ярлыков: " + ex.Message;
+                    warning = (warning ?? "") + UiLanguage.T("\nНе удалось перенести часть старых ярлыков: ", "\nCould not migrate some legacy shortcuts: ") + ex.Message;
                 }
                 finally { DeleteUnusedShortcutCopies(createdShortcuts); }
             }
@@ -3015,7 +3015,7 @@ namespace AppShelf
                 string message = warning;
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    MessageBox.Show(this, message, "AppShelf — настройки", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageBox.Show(this, message, UiLanguage.T("AppShelf — настройки", "AppShelf — Settings"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 }));
             }
         }
@@ -3293,10 +3293,10 @@ namespace AppShelf
             {
                 if (!_canSave || _canvasBoard == null) return;
                 string question = HasCanvasMonitorLayout(_config)
-                    ? "Сбросить расположение и размеры групп только для этого экрана? Остальные раскладки, ярлыки и виджеты сохранятся."
-                    : "Сбросить общую раскладку групп? Индивидуальные раскладки экранов, ярлыки и виджеты сохранятся.";
+                    ? UiLanguage.T("Сбросить расположение и размеры групп только для этого экрана? Остальные раскладки, ярлыки и виджеты сохранятся.", "Reset group positions and sizes for this screen only? Other layouts, shortcuts and widgets will be retained.")
+                    : UiLanguage.T("Сбросить общую раскладку групп? Индивидуальные раскладки экранов, ярлыки и виджеты сохранятся.", "Reset the shared group layout? Individual screen layouts, shortcuts and widgets will be retained.");
                 if (AppDialog.Show(this, question,
-                    "AppShelf — Свободное полотно", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                    UiLanguage.T("AppShelf — Свободное полотно", "AppShelf — Free canvas"), MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
                     ArrangeCanvas("reset");
             };
             quick.Items.Add(resetCanvas);
@@ -4808,7 +4808,7 @@ namespace AppShelf
             if (_canvasMonitorKey == null || _canvasBoard == null || HasCanvasMonitorLayout(_config)) return;
             _tilesScroller.UpdateLayout();
             var positions = _canvasBoard.CaptureEditableLayout();
-            if (positions == null) { ShowStatusMessage("Не удалось подготовить раскладку экрана.", true); return; }
+            if (positions == null) { ShowStatusMessage(UiLanguage.T("Не удалось подготовить раскладку экрана.", "Could not prepare the screen layout."), true); return; }
             AppConfig pending = _config.Copy();
             if (pending.CanvasMonitorPositions == null)
                 pending.CanvasMonitorPositions = new Dictionary<string, Dictionary<string, FreeCanvasRect>>(StringComparer.OrdinalIgnoreCase);
@@ -5086,9 +5086,9 @@ namespace AppShelf
             pending.Items.Insert(insertionIndex, moved);
             if (!SaveConfigChanges(pending)) return false;
             RenderTiles();
-            ShowStatusMessage("Перемещено: " + dragged.Name +
+            ShowStatusMessage(UiLanguage.T("Перемещено: ", "Moved: ") + dragged.Name +
                 (_config.GroupingEnabled ? " → " + (String.IsNullOrEmpty(destinationGroup)
-                    ? "Без группы" : destinationGroup) : " · порядок изменён"));
+                    ? UiLanguage.T("Без группы", "Ungrouped") : destinationGroup) : UiLanguage.T(" · порядок изменён", " · order changed")));
             return true;
         }
 
@@ -5173,7 +5173,7 @@ namespace AppShelf
                 if (previous != null &&
                     String.Equals(previous.AbsoluteUri, url.AbsoluteUri, StringComparison.Ordinal))
                 {
-                    ShowStatusMessage("Этот сайт уже добавлен: " + name);
+                    ShowStatusMessage(UiLanguage.T("Этот сайт уже добавлен: ", "This website is already added: ") + name);
                     return false;
                 }
             }
@@ -5191,12 +5191,12 @@ namespace AppShelf
                 });
                 if (!SaveConfigChanges(pending)) return false;
                 RenderTiles();
-                ShowStatusMessage("Добавлен сайт: " + name);
+                ShowStatusMessage(UiLanguage.T("Добавлен сайт: ", "Website added: ") + name);
                 return true;
             }
             catch (Exception ex)
             {
-                ShowError("Не удалось добавить сайт.", ex);
+                ShowError(UiLanguage.T("Не удалось добавить сайт.", "Could not add website."), ex);
                 return false;
             }
             finally
@@ -5215,7 +5215,7 @@ namespace AppShelf
             if (!_canSave) { ShowSaveDisabled(); return; }
             Window dialog = new Window
             {
-                Title = "AppShelf — Добавить сайт",
+                Title = UiLanguage.T("AppShelf — Добавить сайт", "AppShelf — Add website"),
                 Owner = this, Width = 490, Height = 275, MinWidth = 390,
                 ResizeMode = ResizeMode.NoResize,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -5224,7 +5224,7 @@ namespace AppShelf
             };
             StackPanel form = new StackPanel { Margin = new Thickness(18, 14, 18, 14) };
             dialog.Content = form;
-            form.Children.Add(Text("Адрес сайта (https://...)", 13, MutedBrush));
+            form.Children.Add(Text(UiLanguage.T("Адрес сайта (https://...)", "Website address (https://...)"), 13, MutedBrush));
             TextBox urlBox = new TextBox
             {
                 Text = initialUrl ?? "", MaxLength = 4096, Height = 32,
@@ -5232,7 +5232,7 @@ namespace AppShelf
                 Margin = new Thickness(0, 5, 0, 9), Padding = new Thickness(6, 4, 6, 4)
             };
             form.Children.Add(urlBox);
-            form.Children.Add(Text("Название плитки", 13, MutedBrush));
+            form.Children.Add(Text(UiLanguage.T("Название плитки", "Tile name"), 13, MutedBrush));
             TextBox nameBox = new TextBox
             {
                 MaxLength = 120, Height = 32,
@@ -5262,27 +5262,27 @@ namespace AppShelf
                 HorizontalAlignment = HorizontalAlignment.Right
             };
             form.Children.Add(actions);
-            Button save = ActionButton("Добавить сайт", true);
+            Button save = ActionButton(UiLanguage.T("Добавить сайт", "Add website"), true);
             save.IsDefault = true;
             save.Click += delegate
             {
                 Uri url;
                 if (!SiteLinks.TryNormalize(urlBox.Text, out url))
                 {
-                    error.Text = "Введите корректный адрес HTTP или HTTPS.";
+                    error.Text = UiLanguage.T("Введите корректный адрес HTTP или HTTPS.", "Enter a valid HTTP or HTTPS address.");
                     return;
                 }
                 if (String.IsNullOrWhiteSpace(nameBox.Text))
                 {
-                    error.Text = "Укажите название сайта.";
+                    error.Text = UiLanguage.T("Укажите название сайта.", "Enter a website name.");
                     return;
                 }
                 if (AddSite(url, nameBox.Text, destinationGroup))
                     dialog.DialogResult = true;
-                else error.Text = "Сайт уже добавлен или сохранить изменения не удалось.";
+                else error.Text = UiLanguage.T("Сайт уже добавлен или сохранить изменения не удалось.", "The website is already added or changes could not be saved.");
             };
             actions.Children.Add(save);
-            Button cancel = ActionButton("Отмена", false);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
             cancel.IsCancel = true;
             cancel.Click += delegate { dialog.DialogResult = false; };
             actions.Children.Add(cancel);
@@ -5294,9 +5294,9 @@ namespace AppShelf
         {
             OpenFileDialog dialog = new OpenFileDialog
             {
-                Title = "Добавить приложения в AppShelf", Multiselect = true,
-                Filter = "Программы и ярлыки (*.exe;*.lnk;*.bat;*.cmd;*.url;*.msc;*.com)|" +
-                    "*.exe;*.lnk;*.bat;*.cmd;*.url;*.msc;*.com|Все файлы (*.*)|*.*"
+                Title = UiLanguage.T("Добавить приложения в AppShelf", "Add applications to AppShelf"), Multiselect = true,
+                Filter = UiLanguage.T("Программы и ярлыки (*.exe;*.lnk;*.bat;*.cmd;*.url;*.msc;*.com)|", "Programs and shortcuts (*.exe;*.lnk;*.bat;*.cmd;*.url;*.msc;*.com)|") +
+                    UiLanguage.T("*.exe;*.lnk;*.bat;*.cmd;*.url;*.msc;*.com|Все файлы (*.*)|*.*", "*.exe;*.lnk;*.bat;*.cmd;*.url;*.msc;*.com|All files (*.*)|*.*")
             };
             if (dialog.ShowDialog(this) == true) AddPaths(dialog.FileNames);
         }
@@ -5306,7 +5306,7 @@ namespace AppShelf
             if (!_canSave) { ShowSaveDisabled(); return; }
             using (Forms.FolderBrowserDialog dialog = new Forms.FolderBrowserDialog())
             {
-                dialog.Description = "Выберите папку для быстрого доступа из AppShelf";
+                dialog.Description = UiLanguage.T("Выберите папку для быстрого доступа из AppShelf", "Select a folder for quick access from AppShelf");
                 dialog.ShowNewFolderButton = false;
                 if (dialog.ShowDialog() == Forms.DialogResult.OK)
                     AddPaths(new string[] { dialog.SelectedPath });
@@ -5320,7 +5320,7 @@ namespace AppShelf
                 string folder = Environment.GetFolderPath(Environment.SpecialFolder.StartMenu);
                 Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true });
             }
-            catch (Exception ex) { ShowError("Не удалось открыть меню «Пуск».", ex); }
+            catch (Exception ex) { ShowError(UiLanguage.T("Не удалось открыть меню «Пуск».", "Could not open the Start menu."), ex); }
         }
 
         private void AddPaths(string[] paths)
@@ -5357,7 +5357,7 @@ namespace AppShelf
                             savedPath = ConfigStore.CopyShortcut(path);
                             createdShortcuts.Add(savedPath);
                         }
-                        catch (Exception ex) { ShowError("Не удалось сохранить копию ярлыка «" + path + "».", ex); continue; }
+                        catch (Exception ex) { ShowError(UiLanguage.T("Не удалось сохранить копию ярлыка «", "Could not save a copy of shortcut «") + path + "».", ex); continue; }
                     }
                     additions.Add(new AppItem
                     {
@@ -5375,7 +5375,7 @@ namespace AppShelf
                     if (!ContainsAppPath(pending.Items, addition.SourcePath ?? addition.Path)) pending.Items.Add(addition);
                 if (pending.Items.Count == _config.Items.Count)
                 {
-                    if (paths.Length != 0) ShowStatusMessage("Новых приложений нет: уже добавлены или не поддерживаются.");
+                    if (paths.Length != 0) ShowStatusMessage(UiLanguage.T("Новых приложений нет: уже добавлены или не поддерживаются.", "No new apps: already added or unsupported."));
                     return false;
                 }
                 if (!SaveConfigChanges(pending)) return false;
@@ -5479,7 +5479,7 @@ namespace AppShelf
                         if (initials.Length == 2) break;
                     }
             }
-            return initials.Length == 0 ? "П" : initials.ToString().ToUpperInvariant();
+            return initials.Length == 0 ? UiLanguage.T("П", "A") : initials.ToString().ToUpperInvariant();
         }
 
         private static FrameworkElement MakeFolderIcon(AppItem item, double size)
@@ -5560,8 +5560,8 @@ namespace AppShelf
                 ToolTip = item.Name + "\n" + (SiteLinks.ReadShortcutUrl(item.Path) == null
                     ? (item.SourcePath ?? item.Path)
                     : SiteLinks.ReadShortcutUrl(item.Path).AbsoluteUri) +
-                    (item.RunAsAdmin ? "\nПо умолчанию: запуск от администратора" : "") +
-                    "\nПравая кнопка — действия"
+                    (item.RunAsAdmin ? UiLanguage.T("\nПо умолчанию: запуск от администратора", "\nDefault: run as administrator") : "") +
+                    UiLanguage.T("\nПравая кнопка — действия", "\nRight-click for actions")
             };
             StackPanel inside = new StackPanel
             {
@@ -5603,7 +5603,7 @@ namespace AppShelf
                 inside.Children.Add(label);
                 if (item.RunAsAdmin)
                 {
-                    TextBlock uac = Text("◆  администратор", 10, AccentBrush);
+                    TextBlock uac = Text(UiLanguage.T("◆  администратор", "◆  administrator"), 10, AccentBrush);
                     uac.HorizontalAlignment = HorizontalAlignment.Center;
                     inside.Children.Add(uac);
                 }
@@ -5638,7 +5638,7 @@ namespace AppShelf
                 }
                 catch (Exception ex)
                 {
-                    ShowError("Не удалось переместить плитку перетаскиванием.", ex);
+                    ShowError(UiLanguage.T("Не удалось переместить плитку перетаскиванием.", "Could not move the tile by dragging."), ex);
                 }
                 finally
                 {
@@ -7447,7 +7447,7 @@ namespace AppShelf
             int start = controls.IndexOf(first);
             int end = controls.IndexOf(last);
             if (start < 0 || end < start)
-                throw new InvalidOperationException("Не удалось собрать раздел настроек.");
+                throw new InvalidOperationException(UiLanguage.T("Не удалось собрать раздел настроек.", "Could not assemble settings section."));
             return controls.GetRange(start, end - start + 1);
         }
 
@@ -8755,8 +8755,8 @@ namespace AppShelf
         private void ShowSaveDisabled()
         {
             MessageBox.Show(this,
-                "Сохранение отключено из-за ошибки чтения apps.json.\n" +
-                "Проверь файл в %APPDATA%\\AppShelf и перезапусти AppShelf.",
+                UiLanguage.T("Сохранение отключено из-за ошибки чтения apps.json.\n", "Saving is disabled due to an error reading apps.json.\n") +
+                UiLanguage.T("Проверь файл в %APPDATA%\\AppShelf и перезапусти AppShelf.", "Check the file in %APPDATA%\\AppShelf and restart AppShelf."),
                 "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
@@ -8764,7 +8764,7 @@ namespace AppShelf
         {
             ConfigStore.Log(error);
             MessageBox.Show(this, title + "\n\n" + error.Message +
-                "\n\nЖурнал: " + ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
+                UiLanguage.T("\n\nЖурнал: ", "\n\nLog: ") + ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -8785,9 +8785,9 @@ namespace AppShelf
                 catch (Exception error)
                 {
                     ConfigStore.Log(error);
-                    MessageBox.Show("Установка обновления не выполнена:\n" + error.Message +
-                        "\n\nИсходный AppShelf.exe сохранён; подробности в " + ConfigStore.LogPath,
-                        "AppShelf — обновление", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show(UiLanguage.T("Установка обновления не выполнена:\n", "Update installation failed:\n") + error.Message +
+                        UiLanguage.T("\n\nИсходный AppShelf.exe сохранён; подробности в ", "\n\nOriginal AppShelf.exe retained; details in ") + ConfigStore.LogPath,
+                        UiLanguage.T("AppShelf — обновление", "AppShelf — Update"), MessageBoxButton.OK, MessageBoxImage.Error);
                 }
                 return;
             }
@@ -8806,15 +8806,15 @@ namespace AppShelf
                 {
                     // Windows logon must not show an unnecessary duplicate-instance dialog.
                     if (WindowsStartup.IsTrayLaunch()) return;
-                    MessageBox.Show("AppShelf уже запущен для этого пользователя. Откройте его через значок в трее " +
-                        "или проверьте другой сеанс Windows.", "AppShelf", MessageBoxButton.OK, MessageBoxImage.Information);
+                    MessageBox.Show(UiLanguage.T("AppShelf уже запущен для этого пользователя. Откройте его через значок в трее ", "AppShelf is already running for this user. Open it from the tray icon ") +
+                        UiLanguage.T("или проверьте другой сеанс Windows.", "or check another Windows session."), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
                 RunApplication();
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Не удалось запустить AppShelf:\n" + ex.Message, "AppShelf",
+                MessageBox.Show(UiLanguage.T("Не удалось запустить AppShelf:\n", "Could not start AppShelf:\n") + ex.Message, "AppShelf",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
@@ -8845,9 +8845,9 @@ namespace AppShelf
                         ConfigStore.Log(e.Exception);
                         try
                         {
-                            MessageBox.Show("Сбой графического движка WPF. " +
-                                "AppShelf необходимо перезапустить.\n\n" +
-                                "Подробности: " + ConfigStore.LogPath,
+                            MessageBox.Show(UiLanguage.T("Сбой графического движка WPF. ", "WPF graphics engine failure. ") +
+                                UiLanguage.T("AppShelf необходимо перезапустить.\n\n", "AppShelf must be restarted.\n\n") +
+                                UiLanguage.T("Подробности: ", "Details: ") + ConfigStore.LogPath,
                                 "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
                         }
                         catch { }
@@ -8857,8 +8857,8 @@ namespace AppShelf
                     return;
                 }
                 ConfigStore.Log(e.Exception);
-                MessageBox.Show("Внутренняя ошибка AppShelf:\n" + e.Exception.Message +
-                    "\nЖурнал: " + ConfigStore.LogPath, "AppShelf",
+                MessageBox.Show(UiLanguage.T("Внутренняя ошибка AppShelf:\n", "Internal AppShelf error:\n") + e.Exception.Message +
+                    UiLanguage.T("\nЖурнал: ", "\nLog: ") + ConfigStore.LogPath, "AppShelf",
                     MessageBoxButton.OK, MessageBoxImage.Error);
                 e.Handled = true;
             };
@@ -8866,8 +8866,8 @@ namespace AppShelf
             catch (Exception ex)
             {
                 ConfigStore.Log(ex);
-                MessageBox.Show("Не удалось открыть AppShelf:\n" + ex.Message +
-                    "\nЖурнал: " + ConfigStore.LogPath, "AppShelf",
+                MessageBox.Show(UiLanguage.T("Не удалось открыть AppShelf:\n", "Could not open AppShelf:\n") + ex.Message +
+                    UiLanguage.T("\nЖурнал: ", "\nLog: ") + ConfigStore.LogPath, "AppShelf",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
