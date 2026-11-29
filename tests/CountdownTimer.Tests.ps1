@@ -19,7 +19,7 @@ try {
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Storage isolation anchor missing.' }
             $text = $text.Replace($anchor, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
             $text = $text.Replace('DateTime.UtcNow', 'CountdownTests.UtcNow')
-            $pattern = 'MessageBox.Show\(_countdownWindow, "[^"\r\n]*",\s*"AppShelf · Таймер", MessageBoxButton.OK, MessageBoxImage.Warning\);'
+            $pattern = 'MessageBox.Show\(_countdownWindow, UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\),\s*UiLanguage\.T\("AppShelf · Таймер", "AppShelf · Timer"\), MessageBoxButton.OK, MessageBoxImage.Warning\);'
             if ([regex]::Matches($text, $pattern).Count -ne 1) { throw 'Countdown validation boundary missing.' }
             $text = [regex]::Replace($text, $pattern, 'CountdownTests.Warnings++;')
             $pattern = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*"[^"\r\n]*" \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
