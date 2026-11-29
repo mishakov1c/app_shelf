@@ -4,7 +4,7 @@
 
 AppShelf is a native Windows desktop launcher and productivity workspace, written in C# and WPF. Organize applications, websites and folders in a flexible grid, manage reminders and collections, and keep useful tools in a single window.
 
-**Stable release: [2.25.1](https://github.com/mishakov1c/app_shelf/releases/tag/2.25.1).** Download the executable from [GitHub Releases](https://github.com/mishakov1c/app_shelf/releases). This project is licensed under GPL-3.0-only.
+**Stable releases: [GitHub Releases](https://github.com/mishakov1c/app_shelf/releases/latest).** Download the executable from [GitHub Releases](https://github.com/mishakov1c/app_shelf/releases). This project is licensed under GPL-3.0-only.
 
 ## Getting started
 

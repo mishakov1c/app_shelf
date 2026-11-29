@@ -44,7 +44,7 @@ try {
             $storage = 'Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppShelf"'
             if (($source.Split(@($storage), [StringSplitOptions]::None)).Length -ne 2) { throw 'Storage isolation cannot be verified.' }
             $source = $source.Replace($storage, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
-            $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*"[^"\r\n]*" \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
+            $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*(?:"[^"\r\n]*"|UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\)) \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($source, $errorDialog).Count -ne 1) { throw 'Cannot identify error dialog.' }
             $source = [regex]::Replace($source, $errorDialog, 'ConfigTests.Error(title);')
             $confirm = 'MessageBox.Show\(this, [^;]*?MessageBoxButton.YesNo,\s*MessageBoxImage.Question\)'
@@ -60,7 +60,7 @@ try {
             # New startup behavior is verified separately against an isolated test key.
             $source = $source.Replace('WindowsStartup.Apply(enable, hidden);', '')
             $source = $source.Replace('WindowsStartup.WriteRaw(previousRunValue);', '')
-            $startup = 'MessageBox.Show\(this, message, "[^"\r\n]*", MessageBoxButton.OK, MessageBoxImage.Warning\);'
+            $startup = 'MessageBox.Show\(this, message, (?:"[^"\r\n]*"|UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\)), MessageBoxButton.OK, MessageBoxImage.Warning\);'
             if ([regex]::Matches($source, $startup).Count -ne 1) { throw 'Cannot identify startup warning.' }
             $source = [regex]::Replace($source, $startup, 'ConfigTests.StartupWarning();')
         }

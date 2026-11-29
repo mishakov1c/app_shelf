@@ -19,7 +19,7 @@ try {
             $text = $text.Replace('startupState = WindowsStartup.Read();', 'startupState = new WindowsStartup.State();')
             $text = $text.Replace('            ContextMenu tools = new ContextMenu();',
                 '            ContextMenu tools = new ContextMenu(); Ui218Probe.Tools = tools;')
-            $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*"[^"\r\n]*" \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
+            $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\) \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $errorDialog).Count -ne 1) { throw 'Error boundary missing.' }
             $text = [regex]::Replace($text, $errorDialog, 'Ui218Probe.SaveErrors++;')
         }

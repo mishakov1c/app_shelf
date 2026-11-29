@@ -30,6 +30,45 @@ using Microsoft.Win32;
 
 namespace AppShelf
 {
+    internal static class UiLanguage
+    {
+        internal const string Russian = "ru-RU";
+        internal const string English = "en-US";
+        internal const string Automatic = "auto";
+        // One UI language for the lifetime of the primary window/process.
+        // Do not change CurrentCulture, persisted strings, identifiers or numbers.
+        private static string current = Russian;
+        internal static string Current { get { return current; } }
+
+        internal static string Normalize(string value)
+        {
+            if (String.Equals(value, Automatic, StringComparison.OrdinalIgnoreCase)) return Automatic;
+            if (String.Equals(value, English, StringComparison.OrdinalIgnoreCase)) return English;
+            return Russian;
+        }
+
+        internal static string Resolve(string preference, string windowsLanguage)
+        {
+            string mode = Normalize(preference);
+            if (mode != Automatic) return mode;
+            return !String.IsNullOrEmpty(windowsLanguage) &&
+                (windowsLanguage.Equals("ru", StringComparison.OrdinalIgnoreCase) ||
+                 windowsLanguage.StartsWith("ru-", StringComparison.OrdinalIgnoreCase)) ? Russian : English;
+        }
+
+        internal static void BeginSession(string preference, string windowsLanguage)
+        {
+            current = Resolve(preference, windowsLanguage);
+            AppUpdate.LocalizeText = T;
+            PluginPackageStore.LocalizeText = T;
+        }
+
+        internal static string T(string russian, string english)
+        {
+            return Current == English ? english : russian;
+        }
+    }
+
     [DataContract]
     public sealed class AppItem
     {
@@ -127,16 +166,16 @@ namespace AppShelf
             HashSet<string> indicatorKeys = new HashSet<string>(StringComparer.Ordinal);
             if (indicators != null)
             {
-                if (indicators.Count > 6) throw new InvalidDataException("Слишком много индикаторов плагинов.");
+                if (indicators.Count > 6) throw new InvalidDataException(UiLanguage.T("Слишком много индикаторов плагинов.", "Too many plugin indicators."));
                 foreach (PluginWidgetPlacementConfig p in indicators)
                 {
                     if (!ValidPlacementIdentity(p) || p.Size != "indicator" || p.Row != 0 || p.Column != 0 ||
                         !indicatorKeys.Add(p.PluginId + "\n" + p.WidgetId))
-                        throw new InvalidDataException("Некорректный индикатор плагина.");
+                        throw new InvalidDataException(UiLanguage.T("Некорректный индикатор плагина.", "Invalid plugin indicator."));
                 }
             }
             if (groups == null) return;
-            if (groups.Count > 32) throw new InvalidDataException("Слишком много групп виджетов.");
+            if (groups.Count > 32) throw new InvalidDataException(UiLanguage.T("Слишком много групп виджетов.", "Too many widget groups."));
             HashSet<int> numbers = new HashSet<int>();
             HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (PluginWidgetGroupConfig group in groups)
@@ -144,22 +183,22 @@ namespace AppShelf
                 if (group == null || group.Number <= 0 || group.Number > 1000000000 || !numbers.Add(group.Number) ||
                     !Valid(group.Title, 100) || !Match(group.Zone, @"\A(top|middle|bottom)-(left|center|right)\z") ||
                     group.Order < 0 || group.Widgets == null || group.Widgets.Count < 1 || group.Widgets.Count > 4)
-                    throw new InvalidDataException("Некорректная группа виджетов.");
+                    throw new InvalidDataException(UiLanguage.T("Некорректная группа виджетов.", "Invalid widget group."));
                 bool[,] cells = new bool[2, 2];
                 foreach (PluginWidgetPlacementConfig p in group.Widgets)
                 {
                     if (!ValidPlacementIdentity(p) || !keys.Add(p.PluginId + "\n" + p.WidgetId) ||
                         keys.Count > 32 || indicatorKeys.Contains(p.PluginId + "\n" + p.WidgetId) ||
                         (p.Size != "full" && p.Size != "half-horizontal" && p.Size != "half-vertical" && p.Size != "quarter"))
-                        throw new InvalidDataException("Некорректное размещение виджета.");
+                        throw new InvalidDataException(UiLanguage.T("Некорректное размещение виджета.", "Invalid widget placement."));
                     int rows = p.Size == "full" || p.Size == "half-vertical" ? 2 : 1;
                     int columns = p.Size == "full" || p.Size == "half-horizontal" ? 2 : 1;
                     if (p.Row < 0 || p.Row > 2 - rows || p.Column < 0 || p.Column > 2 - columns)
-                        throw new InvalidDataException("Виджет выходит за границы группы.");
+                        throw new InvalidDataException(UiLanguage.T("Виджет выходит за границы группы.", "Widget exceeds group bounds."));
                     for (int row = p.Row; row < p.Row + rows; row++)
                         for (int col = p.Column; col < p.Column + columns; col++)
                         {
-                            if (cells[row, col]) throw new InvalidDataException("Виджеты пересекаются.");
+                            if (cells[row, col]) throw new InvalidDataException(UiLanguage.T("Виджеты пересекаются.", "Widgets overlap."));
                             cells[row, col] = true;
                         }
                 }
@@ -515,7 +554,7 @@ namespace AppShelf
             // ownership, context menus and drop targets stay intact.
             System.Windows.Controls.Primitives.Thumb grip = new System.Windows.Controls.Primitives.Thumb
             {
-                Cursor = Cursors.SizeNWSE, ToolTip = "Изменить размер группы",
+                Cursor = Cursors.SizeNWSE, ToolTip = UiLanguage.T("Изменить размер группы", "Resize group"),
                 Background = Brushes.Transparent, Focusable = false
             };
             FrameworkElementFactory hit = new FrameworkElementFactory(typeof(Border));
@@ -539,7 +578,7 @@ namespace AppShelf
                 MinHeight = 34, Padding = new Thickness(8, 4, 8, 4),
                 Background = FluentUi.Surface, Foreground = FluentUi.Foreground,
                 BorderBrush = FluentUi.BorderColor, HorizontalContentAlignment = HorizontalAlignment.Left,
-                Visibility = Visibility.Hidden, ToolTip = "Временно раскрыть группу" };
+                Visibility = Visibility.Hidden, ToolTip = UiLanguage.T("Временно раскрыть группу", "Temporarily expand group") };
             entry.Compact = compact;
             compact.Click += delegate { ToggleTemporaryGroup(key); };
             Children.Add(compact);
@@ -1099,6 +1138,10 @@ namespace AppShelf
         [DataMember(Name = "settingsLastSection", EmitDefaultValue = false)]
         public string SettingsLastSection;
 
+        // Legacy profiles without this field retain their Russian interface.
+        [DataMember(Name = "interfaceLanguage", EmitDefaultValue = false)]
+        public string InterfaceLanguage;
+
         // Main window content background only; independent of the dark control theme.
         [DataMember(Name = "mainBackgroundPreset", EmitDefaultValue = false)]
         public string MainBackgroundPreset = "blue-arcs";
@@ -1308,7 +1351,7 @@ namespace AppShelf
 
         internal void Apply(AppConfig c)
         {
-            if (Version != 1) throw new InvalidDataException("Неподдерживаемая версия настроек плагинов.");
+            if (Version != 1) throw new InvalidDataException(UiLanguage.T("Неподдерживаемая версия настроек плагинов.", "Unsupported plugin settings version."));
             PluginWidgetGroupConfig.Validate(WidgetGroups, WidgetIndicators);
             c.CanvasPositions = FreeCanvasLayout.MergePositions(CanvasPositions, FreeCanvasLayout.NormalizeStep(CanvasGridStep),
                 CanvasPositions, FreeCanvasLayout.NormalizeStep(CanvasGridStep), FreeCanvasLayout.NormalizeStep(CanvasGridStep));
@@ -1395,7 +1438,7 @@ namespace AppShelf
             using (FileStream input = File.OpenRead(path))
             {
                 AppConfig data = (AppConfig)NewSerializer().ReadObject(input);
-                if (data == null) throw new InvalidDataException("Пустой файл настроек.");
+                if (data == null) throw new InvalidDataException(UiLanguage.T("Пустой файл настроек.", "Empty settings file."));
                 if (data.Items == null) data.Items = new List<AppItem>();
                 if (data.Groups == null) data.Groups = new List<string>();
                 // Older profiles defaulted to true/null without a selected directory.
@@ -1417,6 +1460,7 @@ namespace AppShelf
                     data.Version = 4;
                 }
                 if (data.Version < 5) data.Version = 5;
+                data.InterfaceLanguage = UiLanguage.Normalize(data.InterfaceLanguage);
                 data.MainBackgroundPreset = FluentUi.NormalizeMainBackground(data.MainBackgroundPreset);
                 data.GroupOpacity = FluentUi.NormalizeGroupOpacity(data.GroupOpacity);
                 data.BottomPanelOpacity = MainWindow.NormalizeBottomPanelOpacity(data.BottomPanelOpacity);
@@ -1498,14 +1542,14 @@ namespace AppShelf
                 {
                     using (FileStream input = File.OpenRead(PluginSettingsPath))
                     {
-                        if (input.Length > 16L * 1024 * 1024) throw new InvalidDataException("Слишком большой файл настроек плагинов.");
+                        if (input.Length > 16L * 1024 * 1024) throw new InvalidDataException(UiLanguage.T("Слишком большой файл настроек плагинов.", "Plugin settings file is too large."));
                         PluginSettingsDocument extension = (PluginSettingsDocument)new DataContractJsonSerializer(typeof(PluginSettingsDocument)).ReadObject(input);
-                        if (extension == null) throw new InvalidDataException("Пустой файл настроек плагинов.");
+                        if (extension == null) throw new InvalidDataException(UiLanguage.T("Пустой файл настроек плагинов.", "Empty plugin settings file."));
                         extension.Apply(config);
                     }
                 }
                 else if (File.Exists(PluginSettingsPath + ".bak"))
-                    throw new InvalidDataException("Основной файл настроек плагинов отсутствует. Сохраните резервную копию и восстановите файл.");
+                    throw new InvalidDataException(UiLanguage.T("Основной файл настроек плагинов отсутствует. Сохраните резервную копию и восстановите файл.", "Main plugin settings file is missing. Save a backup and restore the file."));
                 else if (File.Exists(FilePath) && (config.WidgetGroups != null || config.WidgetIndicators != null ||
                     config.BackupExecutable.HasValue || config.BackupPluginPackages.HasValue))
                 {
@@ -1516,7 +1560,7 @@ namespace AppShelf
             catch (Exception ex)
             {
                 Log(ex); safeToSave = false;
-                warning = "Не удалось прочитать или перенести настройки плагинов. Сохранение отключено.\n" +
+                warning = UiLanguage.T("Не удалось прочитать или перенести настройки плагинов. Сохранение отключено.\n", "Could not read or migrate plugin settings. Saving is disabled.\n") +
                     PluginSettingsPath + "\n" + ex.Message;
             }
             return config;
@@ -1534,16 +1578,16 @@ namespace AppShelf
                 try
                 {
                     AppConfig backup = Read(backupPath);
-                    warning = "Основной apps.json отсутствует. Загружена резервная копия; сохранение отключено.\n\n" +
-                        "Скопируй (не перемещай) файл " + backupPath + " в " + FilePath +
-                        " и перезапусти AppShelf. Резервная копия не изменена.";
+                    warning = UiLanguage.T("Основной apps.json отсутствует. Загружена резервная копия; сохранение отключено.\n\n", "Main apps.json is missing. Backup loaded; saving disabled.\n\n") +
+                        UiLanguage.T("Скопируй (не перемещай) файл ", "Copy (do not move) the file ") + backupPath + UiLanguage.T(" в ", " to ") + FilePath +
+                        UiLanguage.T(" и перезапусти AppShelf. Резервная копия не изменена.", " and restart AppShelf. The backup has not been modified.");
                     return backup;
                 }
                 catch (Exception backupEx)
                 {
                     Log(backupEx);
-                    warning = "Основной apps.json отсутствует, резервная копия не читается:\n" + backupPath +
-                        "\n\n" + backupEx.Message + "\n\nСохранение отключено. Пустой список не является восстановленными данными.";
+                    warning = UiLanguage.T("Основной apps.json отсутствует, резервная копия не читается:\n", "Main apps.json is missing and the backup is unreadable:\n") + backupPath +
+                        "\n\n" + backupEx.Message + UiLanguage.T("\n\nСохранение отключено. Пустой список не является восстановленными данными.", "\n\nSaving is disabled. An empty list does not represent recovered data.");
                     return new AppConfig();
                 }
             }
@@ -1561,12 +1605,12 @@ namespace AppShelf
                         AppConfig backup = Read(backupPath);
                         // Do not replace a damaged primary file automatically.
                         safeToSave = false;
-                        warning = "Основной файл настроек повреждён. Загружена резервная копия. " +
-                                  "Во избежание потери данных сохранение отключено.\n\n" +
-                                  "Файлы: " + FilePath + " и " + backupPath +
-                                  "\n\nДля восстановления закрой AppShelf, переименуй повреждённый apps.json, " +
-                                  "затем скопируй (не перемещай) apps.json.bak в apps.json и перезапусти программу. " +
-                                  "Сохрани резервную копию и повреждённый файл до проверки данных.";
+                        warning = UiLanguage.T("Основной файл настроек повреждён. Загружена резервная копия. ", "The main settings file is corrupt. Backup loaded. ") +
+                                  UiLanguage.T("Во избежание потери данных сохранение отключено.\n\n", "Saving is disabled to prevent data loss.\n\n") +
+                                  UiLanguage.T("Файлы: ", "Files: ") + FilePath + UiLanguage.T(" и ", " and ") + backupPath +
+                                  UiLanguage.T("\n\nДля восстановления закрой AppShelf, переименуй повреждённый apps.json, ", "\n\nTo restore, close AppShelf and rename the corrupt apps.json, ") +
+                                  UiLanguage.T("затем скопируй (не перемещай) apps.json.bak в apps.json и перезапусти программу. ", "then copy (do not move) apps.json.bak to apps.json and restart the program. ") +
+                                  UiLanguage.T("Сохрани резервную копию и повреждённый файл до проверки данных.", "Keep both the backup and the corrupt file until you have verified the data.");
                         return backup;
                     }
                     catch (Exception backupEx)
@@ -1575,9 +1619,9 @@ namespace AppShelf
                     }
                 }
                 safeToSave = false;
-                warning = "Не удалось прочитать настройки. Файл не перезаписан:\n" +
-                          FilePath + "\n\n" + ex.Message + "\n\nРезервная копия отсутствует или также не читается: " +
-                          backupPath + "\nСохранение отключено. Пустой список не является восстановленными данными.";
+                warning = UiLanguage.T("Не удалось прочитать настройки. Файл не перезаписан:\n", "Could not read settings. The file has not been overwritten:\n") +
+                          FilePath + "\n\n" + ex.Message + UiLanguage.T("\n\nРезервная копия отсутствует или также не читается: ", "\n\nBackup is missing or unreadable: ") +
+                          backupPath + UiLanguage.T("\nСохранение отключено. Пустой список не является восстановленными данными.", "\nSaving is disabled. An empty list does not represent recovered data.");
                 return new AppConfig();
             }
         }
@@ -1835,7 +1879,7 @@ namespace AppShelf
         {
             Type shellType = Type.GetTypeFromProgID("WScript.Shell");
             if (shellType == null)
-                throw new NotSupportedException("Windows Script Host недоступен; невозможно определить цель ярлыка.");
+                throw new NotSupportedException(UiLanguage.T("Windows Script Host недоступен; невозможно определить цель ярлыка.", "Windows Script Host is unavailable; cannot resolve the shortcut target."));
 
             object shell = null;
             object shortcut = null;
@@ -1869,7 +1913,7 @@ namespace AppShelf
         {
             string path = item.Path;
             if (!File.Exists(path) && !System.IO.Directory.Exists(path))
-                throw new FileNotFoundException("Ярлык или программа больше не существует: " + path);
+                throw new FileNotFoundException(UiLanguage.T("Ярлык или программа больше не существует: ", "Shortcut or program no longer exists: ") + path);
 
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.UseShellExecute = true;
@@ -1882,13 +1926,13 @@ namespace AppShelf
             else
             {
                 if (System.IO.Directory.Exists(path) || Extension(path) == ".url")
-                    throw new NotSupportedException("Для папок и интернет-ссылок запуск от администратора не поддерживается.");
+                    throw new NotSupportedException(UiLanguage.T("Для папок и интернет-ссылок запуск от администратора не поддерживается.", "Running as administrator is not supported for folders or web links."));
 
                 ShortcutTarget resolved = new ShortcutTarget { Path = path, Arguments = "", WorkingDirectory = "" };
                 if (Extension(path) == ".lnk") resolved = ResolveShortcut(path);
 
                 if (String.IsNullOrWhiteSpace(resolved.Path))
-                    throw new NotSupportedException("Это системный или виртуальный ярлык. Windows не предоставляет путь к EXE для запуска с правами администратора.");
+                    throw new NotSupportedException(UiLanguage.T("Это системный или виртуальный ярлык. Windows не предоставляет путь к EXE для запуска с правами администратора.", "This is a system or virtual shortcut. Windows does not provide an EXE path for elevated launch."));
 
                 string target = Environment.ExpandEnvironmentVariables(resolved.Path);
                 string targetExt = Extension(target);
@@ -1899,7 +1943,7 @@ namespace AppShelf
                 if (targetExt == ".bat" || targetExt == ".cmd")
                 {
                     // cmd.exe runs elevated; scripts with paths containing double quotes are not supported.
-                    if (target.IndexOf('"') >= 0) throw new NotSupportedException("Недопустимые кавычки в пути скрипта.");
+                    if (target.IndexOf('"') >= 0) throw new NotSupportedException(UiLanguage.T("Недопустимые кавычки в пути скрипта.", "Invalid quotation marks in script path."));
                     string cmd = Environment.GetEnvironmentVariable("ComSpec");
                     if (String.IsNullOrEmpty(cmd)) cmd = System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe");
                     arguments = "/d /s /c \"\"" + target + "\" " + arguments + "\"";
@@ -1913,8 +1957,8 @@ namespace AppShelf
                 else if (targetExt != ".exe" && targetExt != ".com")
                 {
                     throw new NotSupportedException(
-                        "Запуск от администратора поддерживается для EXE, COM, BAT, CMD, MSC " +
-                        "и обычных ярлыков на эти файлы. Цель: " + target);
+                        UiLanguage.T("Запуск от администратора поддерживается для EXE, COM, BAT, CMD, MSC ", "Running as administrator is supported for EXE, COM, BAT, CMD, MSC ") +
+                        UiLanguage.T("и обычных ярлыков на эти файлы. Цель: ", "and regular shortcuts to these files. Target: ") + target);
                 }
 
                 psi.FileName = target;
@@ -2015,14 +2059,43 @@ namespace AppShelf
 
         public static string TemperatureText(double? value)
         {
-            return value.HasValue ? value.Value.ToString("0", CultureInfo.CurrentCulture) + " °C" : "н/д";
+            return value.HasValue ? value.Value.ToString("0", CultureInfo.CurrentCulture) + " °C" : UiLanguage.T("н/д", "n/a");
+        }
+
+        internal static string DisplayCondition(string condition)
+        {
+            if (UiLanguage.Current != UiLanguage.English) return condition;
+            switch (condition)
+            {
+                case "н/д": return "n/a";
+                case "ясно": return "clear";
+                case "малооблачно": return "mostly clear";
+                case "пасмурно": return "overcast";
+                case "туман": return "fog";
+                case "морось": return "drizzle";
+                case "дождь": return "rain";
+                case "снег": return "snow";
+                case "гроза": return "thunderstorm";
+                case "переменная погода": return "variable weather";
+                case "мокрый снег": return "sleet";
+                case "переменная облачность": return "partly cloudy";
+                case "облачно": return "cloudy";
+                default: return condition;
+            }
+        }
+
+        internal static string DisplayRangeNote(string note)
+        {
+            if (note == "Диапазоны — по точкам прогноза за местный день города, не измеренные суточные экстремумы.")
+                return UiLanguage.T(note, "Ranges use forecast points for the city's local day, not measured daily extremes.");
+            return note;
         }
 
         public string Summary()
         {
             return City + ": " + TemperatureText(Temperature) +
-                " · ощущается как " + TemperatureText(ApparentTemperature) +
-                " · " + Condition;
+                UiLanguage.T(" · ощущается как ", " · feels like ") + TemperatureText(ApparentTemperature) +
+                " · " + DisplayCondition(Condition);
         }
     }
 
@@ -2076,13 +2149,13 @@ namespace AppShelf
                         GC.KeepAlive(work.ContinueWith(delegate(Task<T> failed) { GC.KeepAlive(failed.Exception); },
                             CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
                             TaskScheduler.Default));
-                        throw new TimeoutException(stage + ": превышено время ожидания (9 с).");
+                        throw new TimeoutException(stage + UiLanguage.T(": превышено время ожидания (9 с).", ": request timed out (9 s)."));
                     }
                     try { return await work.ConfigureAwait(false); }
                     catch (Exception ex)
                     {
                         if (token.IsCancellationRequested)
-                            throw new TimeoutException(stage + ": превышено время ожидания (9 с).", ex);
+                            throw new TimeoutException(stage + UiLanguage.T(": превышено время ожидания (9 с).", ": request timed out (9 s)."), ex);
                         throw;
                     }
                 }
@@ -2093,7 +2166,7 @@ namespace AppShelf
         private static T ParseMetCachedJson<T>(byte[] body, string stage)
         {
             if (body == null || body.Length == 0 || body.Length > MaxWeatherJsonBytes)
-                throw new InvalidDataException(stage + ": повреждён кеш HTTP-ответа.");
+                throw new InvalidDataException(stage + UiLanguage.T(": повреждён кеш HTTP-ответа.", ": HTTP response cache is corrupt."));
             using (MemoryStream cached = new MemoryStream(body, false))
                 return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(cached);
         }
@@ -2157,12 +2230,12 @@ namespace AppShelf
                         // Do not trust a final HTTP response after redirection.
                         if (metNorway && (response.ResponseUri == null ||
                             response.ResponseUri.Scheme != Uri.UriSchemeHttps))
-                            throw new InvalidDataException(stage + ": ответ получен не по HTTPS.");
+                            throw new InvalidDataException(stage + UiLanguage.T(": ответ получен не по HTTPS.", ": response was not received over HTTPS."));
                         HttpWebResponse metResponse = metNorway ? response as HttpWebResponse : null;
                         if (metResponse != null && metResponse.StatusCode == HttpStatusCode.NotModified)
                         {
                             if (cachedMet == null)
-                                throw new InvalidDataException(stage + ": 304 без сохранённого ответа.");
+                                throw new InvalidDataException(stage + UiLanguage.T(": 304 без сохранённого ответа.", ": 304 without a cached response."));
                             T unchanged = ParseMetCachedJson<T>(cachedMet.Body, stage);
                             token.ThrowIfCancellationRequested();
                             MetHttpResponseCache.Save(url, cachedMet.Body,
@@ -2170,9 +2243,9 @@ namespace AppShelf
                                 metResponse.Headers[HttpResponseHeader.Expires], cachedMet);
                             return unchanged;
                         }
-                        if (stream == null) throw new InvalidDataException(stage + ": пустой ответ сервера.");
+                        if (stream == null) throw new InvalidDataException(stage + UiLanguage.T(": пустой ответ сервера.", ": empty server response."));
                         if (response.ContentLength > MaxWeatherJsonBytes)
-                            throw new InvalidDataException(stage + ": JSON превышает лимит 2 МиБ.");
+                            throw new InvalidDataException(stage + UiLanguage.T(": JSON превышает лимит 2 МиБ.", ": JSON exceeds the 2 MiB limit."));
                         using (MemoryStream json = new MemoryStream())
                         {
                             byte[] buffer = new byte[8192];
@@ -2183,7 +2256,7 @@ namespace AppShelf
                                 {
                                     token.ThrowIfCancellationRequested();
                                     if (json.Length + count > MaxWeatherJsonBytes)
-                                        throw new InvalidDataException(stage + ": JSON превышает лимит 2 МиБ.");
+                                        throw new InvalidDataException(stage + UiLanguage.T(": JSON превышает лимит 2 МиБ.", ": JSON exceeds the 2 MiB limit."));
                                     json.Write(buffer, 0, count);
                                 }
                             }
@@ -2195,7 +2268,7 @@ namespace AppShelf
                                      socket.SocketErrorCode != SocketError.ConnectionAborted &&
                                      socket.SocketErrorCode != SocketError.NetworkReset))
                                     throw;
-                                throw new WebException(stage + ": соединение прервано при получении JSON.",
+                                throw new WebException(stage + UiLanguage.T(": соединение прервано при получении JSON.", ": connection interrupted while receiving JSON."),
                                     error, WebExceptionStatus.ReceiveFailure, null);
                             }
                             token.ThrowIfCancellationRequested();
@@ -2203,7 +2276,7 @@ namespace AppShelf
                             // MET responses it cannot be compared to decompressed JSON.
                             if (!metNorway && response.ContentLength >= 0 &&
                                 json.Length < response.ContentLength)
-                                throw new WebException(stage + ": соединение закрыто до получения полного JSON.",
+                                throw new WebException(stage + UiLanguage.T(": соединение закрыто до получения полного JSON.", ": connection closed before receiving complete JSON."),
                                     WebExceptionStatus.ConnectionClosed);
                             json.Position = 0;
                             T result = (T)new DataContractJsonSerializer(typeof(T)).ReadObject(json);
@@ -2221,7 +2294,7 @@ namespace AppShelf
                     if (ex.Status == WebExceptionStatus.Timeout)
                     {
                         if (ex.Response != null) ex.Response.Dispose();
-                        throw new TimeoutException(stage + ": превышено время ожидания (9 с).", ex);
+                        throw new TimeoutException(stage + UiLanguage.T(": превышено время ожидания (9 с).", ": request timed out (9 s)."), ex);
                     }
                     HttpWebResponse response = ex.Response as HttpWebResponse;
                     // HttpWebRequest exposes 304 as ProtocolError on .NET Framework.
@@ -2232,7 +2305,7 @@ namespace AppShelf
                         {
                             if (response.ResponseUri == null ||
                                 response.ResponseUri.Scheme != Uri.UriSchemeHttps)
-                                throw new InvalidDataException(stage + ": ответ 304 получен не по HTTPS.");
+                                throw new InvalidDataException(stage + UiLanguage.T(": ответ 304 получен не по HTTPS.", ": 304 response was not received over HTTPS."));
                             T unchanged = ParseMetCachedJson<T>(cachedMet.Body, stage);
                             token.ThrowIfCancellationRequested();
                             MetHttpResponseCache.Save(url, cachedMet.Body,
@@ -2251,7 +2324,7 @@ namespace AppShelf
                 }
             }
             if (retryTls) return ReadJsonWorker<T>(url, stage, false, token);
-            throw new InvalidOperationException(stage + ": неизвестная ошибка TLS.");
+            throw new InvalidOperationException(stage + UiLanguage.T(": неизвестная ошибка TLS.", ": unknown TLS error."));
         }
 
         public static bool IsKemerovo(string city)
@@ -2278,14 +2351,14 @@ namespace AppShelf
                 string query = Uri.EscapeDataString(city.Trim());
                 GeoSearchResponse result = await ReadJson<GeoSearchResponse>(
                     "https://geocoding-api.open-meteo.com/v1/search?name=" + query +
-                    "&count=5&language=ru&format=json", "Поиск города");
+                    "&count=5&language=ru&format=json", UiLanguage.T("Поиск города", "City lookup"));
                 if (result == null || result.Results == null || result.Results.Count == 0)
-                    throw new InvalidOperationException("Город не найден: " + city);
+                    throw new InvalidOperationException(UiLanguage.T("Город не найден: ", "City not found: ") + city);
                 GeoPlace place = result.Results[0];
                 if (place == null || !place.Latitude.HasValue || !place.Longitude.HasValue ||
                     Double.IsNaN(place.Latitude.Value) || Double.IsNaN(place.Longitude.Value) ||
                     Math.Abs(place.Latitude.Value) > 90 || Math.Abs(place.Longitude.Value) > 180)
-                    throw new InvalidDataException("Поиск города: отсутствуют корректные координаты.");
+                    throw new InvalidDataException(UiLanguage.T("Поиск города: отсутствуют корректные координаты.", "City lookup: no valid coordinates."));
                 title = place.Name;
                 latitude = place.Latitude.Value;
                 longitude = place.Longitude.Value;
@@ -2301,16 +2374,16 @@ namespace AppShelf
                 "&current=temperature_2m,apparent_temperature,weather_code" +
                 "&daily=weather_code,temperature_2m_max,temperature_2m_min," +
                 "apparent_temperature_max,apparent_temperature_min,precipitation_probability_max" +
-                "&timezone=auto&forecast_days=7", "Прогноз погоды");
+                "&timezone=auto&forecast_days=7", UiLanguage.T("Прогноз погоды", "Weather forecast"));
             if (forecast == null || forecast.Current == null || !forecast.Current.Temperature.HasValue || forecast.Daily == null)
-                throw new InvalidDataException("Прогноз погоды: сервер вернул неполные данные.");
+                throw new InvalidDataException(UiLanguage.T("Прогноз погоды: сервер вернул неполные данные.", "Weather forecast: incomplete server response."));
             DailyWeather daily = forecast.Daily;
             if (daily.Dates == null)
-                throw new InvalidDataException("Прогноз погоды: отсутствуют ежедневные показатели.");
+                throw new InvalidDataException(UiLanguage.T("Прогноз погоды: отсутствуют ежедневные показатели.", "Weather forecast: daily values missing."));
             int count = daily.Dates.Count;
             if (count > 7) count = 7;
             if (count == 0)
-                throw new InvalidDataException("Прогноз погоды: неполный прогноз на неделю.");
+                throw new InvalidDataException(UiLanguage.T("Прогноз погоды: неполный прогноз на неделю.", "Weather forecast: incomplete weekly forecast."));
 
             WeatherSnapshot snapshot = new WeatherSnapshot
             {
@@ -2326,7 +2399,7 @@ namespace AppShelf
                 DateTime day;
                 if (!DateTime.TryParseExact(daily.Dates[i], "yyyy-MM-dd", CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out day))
-                    throw new InvalidDataException("Прогноз погоды: неверная дата " + daily.Dates[i]);
+                    throw new InvalidDataException(UiLanguage.T("Прогноз погоды: неверная дата ", "Weather forecast: invalid date ") + daily.Dates[i]);
                 snapshot.Days.Add(new WeatherDay
                 {
                     Date = day,
@@ -2393,7 +2466,7 @@ namespace AppShelf
 
         public WeatherForecastWindow(Action refresh, Action changeCity)
         {
-            Title = "AppShelf — погода на неделю";
+            Title = UiLanguage.T("AppShelf — погода на неделю", "AppShelf — Weekly weather");
             Width = 760;
             Height = 690;
             // Leave room for all five forecast columns and the vertical scrollbar.
@@ -2411,7 +2484,7 @@ namespace AppShelf
             headerCard.Child = header;
             DockPanel.SetDock(headerCard, Dock.Top);
             layout.Children.Add(headerCard);
-            TextBlock title = Label("Прогноз на 7 дней", 23, ForegroundBrush);
+            TextBlock title = Label(UiLanguage.T("Прогноз на 7 дней", "7-day forecast"), 23, ForegroundBrush);
             title.FontWeight = FontWeights.Bold;
             header.Children.Add(title);
             _location = Label("", 12, Muted);
@@ -2421,7 +2494,7 @@ namespace AppShelf
             StackPanel bottom = new StackPanel { Margin = new Thickness(22, 8, 20, 18) };
             DockPanel.SetDock(bottom, Dock.Bottom);
             layout.Children.Add(bottom);
-            _source = Label("Источник погоды", 11, Muted);
+            _source = Label(UiLanguage.T("Источник погоды", "Weather source"), 11, Muted);
             bottom.Children.Add(_source);
             _credits = Label("", 11, Muted);
             _credits.Margin = new Thickness(0, 5, 0, 0);
@@ -2429,15 +2502,15 @@ namespace AppShelf
             WrapPanel controls = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(0, 9, 0, 0) };
             bottom.Children.Add(controls);
-            Button update = new Button { Content = "Обновить", MinHeight = 30,
+            Button update = new Button { Content = UiLanguage.T("Обновить", "Refresh"), MinHeight = 30,
                 Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 9, 0) };
             update.Click += delegate { refresh(); };
             controls.Children.Add(update);
-            Button settings = new Button { Content = "Изменить город", MinHeight = 30,
+            Button settings = new Button { Content = UiLanguage.T("Изменить город", "Change city"), MinHeight = 30,
                 Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 9, 0) };
             settings.Click += delegate { changeCity(); };
             controls.Children.Add(settings);
-            Button close = new Button { Content = "Закрыть", MinHeight = 30,
+            Button close = new Button { Content = UiLanguage.T("Закрыть", "Close"), MinHeight = 30,
                 Padding = new Thickness(12, 5, 12, 5) };
             close.Click += delegate { Close(); };
             controls.Children.Add(close);
@@ -2470,7 +2543,7 @@ namespace AppShelf
                 bool openMeteo = String.Equals(snapshot.Source, "Open-Meteo", StringComparison.OrdinalIgnoreCase);
                 if (met || openMeteo)
                 {
-                    _credits.Inlines.Add(new Run("Погодные данные: "));
+                    _credits.Inlines.Add(new Run(UiLanguage.T("Погодные данные: ", "Weather data: ")));
                     AddCreditLink(_credits, snapshot.Source,
                         met ? "https://api.met.no/" : "https://open-meteo.com/");
                     _credits.Inlines.Add(new Run(" · "));
@@ -2480,29 +2553,29 @@ namespace AppShelf
                         _credits.Inlines.Add(new Run(" / "));
                         AddCreditLink(_credits, "NLOD 2.0", "https://api.met.no/doc/License");
                     }
-                    _credits.Inlines.Add(new Run(". AppShelf форматирует и агрегирует прогноз."));
+                    _credits.Inlines.Add(new Run(UiLanguage.T(". AppShelf форматирует и агрегирует прогноз.", ". AppShelf formats and aggregates the forecast.")));
                 }
             }
-            _source.Text = snapshot == null ? "Источник: выбранный в настройках" :
-                "Источник: " + (snapshot.Source ?? "неизвестен") +
-                " · вероятность осадков отображается, только если доступна в ответе" +
-                (String.IsNullOrEmpty(snapshot.DailyRangeNote) ? "" : "\n" + snapshot.DailyRangeNote) +
-                (saved ? "\nСохранённые данные" + (String.IsNullOrEmpty(error) ? "" : " · ошибка обновления: " + error) : "");
-            _location.Text = snapshot != null ? snapshot.City + (saved ? " · сохранено " : " · обновлено ") +
+            _source.Text = snapshot == null ? UiLanguage.T("Источник: выбранный в настройках", "Source: selected in settings") :
+                UiLanguage.T("Источник: ", "Source: ") + (snapshot.Source ?? UiLanguage.T("неизвестен", "unknown")) +
+                UiLanguage.T(" · вероятность осадков отображается, только если доступна в ответе", " · precipitation probability is shown only if available") +
+                (String.IsNullOrEmpty(snapshot.DailyRangeNote) ? "" : "\n" + WeatherSnapshot.DisplayRangeNote(snapshot.DailyRangeNote)) +
+                (saved ? UiLanguage.T("\nСохранённые данные", "\nCached data") + (String.IsNullOrEmpty(error) ? "" : UiLanguage.T(" · ошибка обновления: ", " · refresh error: ") + error) : "");
+            _location.Text = snapshot != null ? snapshot.City + (saved ? UiLanguage.T(" · сохранено ", " · saved ") : UiLanguage.T(" · обновлено ", " · updated ")) +
                 snapshot.UpdatedAt.ToString(saved ? "dd.MM HH:mm" : "HH:mm") : city;
             if (snapshot == null)
             {
-                TextBlock info = Label(pending ? "Получаем прогноз…" :
-                    (String.IsNullOrWhiteSpace(error) ? "Прогноз ещё не загружен." : "Ошибка: " + error),
+                TextBlock info = Label(pending ? UiLanguage.T("Получаем прогноз…", "Loading forecast…") :
+                    (String.IsNullOrWhiteSpace(error) ? UiLanguage.T("Прогноз ещё не загружен.", "Forecast not loaded yet.") : UiLanguage.T("Ошибка: ", "Error: ") + error),
                     14, ForegroundBrush);
                 info.Margin = new Thickness(8, 18, 8, 12);
                 _details.Children.Add(info);
                 return;
             }
 
-            TextBlock current = Label((saved ? "На момент обновления: " : "Сейчас: ") + WeatherSnapshot.TemperatureText(snapshot.Temperature) +
-                " · ощущается как " + WeatherSnapshot.TemperatureText(snapshot.ApparentTemperature) +
-                " · " + snapshot.Condition, 14, ForegroundBrush);
+            TextBlock current = Label((saved ? UiLanguage.T("На момент обновления: ", "At last update: ") : UiLanguage.T("Сейчас: ", "Now: ")) + WeatherSnapshot.TemperatureText(snapshot.Temperature) +
+                UiLanguage.T(" · ощущается как ", " · feels like ") + WeatherSnapshot.TemperatureText(snapshot.ApparentTemperature) +
+                " · " + WeatherSnapshot.DisplayCondition(snapshot.Condition), 14, ForegroundBrush);
             current.FontWeight = FontWeights.SemiBold;
             current.Margin = new Thickness(7, 9, 4, 15);
             _details.Children.Add(current);
@@ -2521,15 +2594,15 @@ namespace AppShelf
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 // A partial response can start tomorrow, or refer to a city on another calendar day.
-                string dayLabel = day.Date.ToString("ddd, dd.MM", new CultureInfo("ru-RU"));
+                string dayLabel = day.Date.ToString("ddd, dd.MM", new CultureInfo(UiLanguage.Current));
                 AddCell(row, 0, dayLabel, ForegroundBrush, true);
-                AddCell(row, 1, day.Condition, ForegroundBrush, false);
+                AddCell(row, 1, WeatherSnapshot.DisplayCondition(day.Condition), ForegroundBrush, false);
                 AddCell(row, 2, WeatherSnapshot.TemperatureText(day.Min) + "…" +
                     WeatherSnapshot.TemperatureText(day.Max), ForegroundBrush, true);
-                AddCell(row, 3, "ощущ. " + WeatherSnapshot.TemperatureText(day.ApparentMin) +
+                AddCell(row, 3, UiLanguage.T("ощущ. ", "Feels ") + WeatherSnapshot.TemperatureText(day.ApparentMin) +
                     "…" + WeatherSnapshot.TemperatureText(day.ApparentMax), Muted, false);
                 AddCell(row, 4, day.PrecipitationProbability.HasValue ?
-                    "осадки " + day.PrecipitationProbability.Value + "%" : "осадки —", Muted, false);
+                    UiLanguage.T("осадки ", "precip. ") + day.PrecipitationProbability.Value + "%" : UiLanguage.T("осадки —", "precip. —"), Muted, false);
                 area.Child = row;
                 _details.Children.Add(area);
             }
@@ -2836,7 +2909,6 @@ namespace AppShelf
         // explicitly enables the production monitor for its primary instance.
         internal MainWindow(bool startInTray, bool monitorUpdates)
         {
-            Title = "AppShelf — быстрый запуск";
             try
             {
                 // Use the same approved AppShelf emblem as the EXE and tray icon.
@@ -2856,6 +2928,8 @@ namespace AppShelf
 
             string warning;
             _config = ConfigStore.Load(out warning, out _canSave);
+            UiLanguage.BeginSession(_config.InterfaceLanguage, CultureInfo.CurrentUICulture.Name);
+            Title = UiLanguage.T("AppShelf — быстрый запуск", "AppShelf — quick launcher");
             Topmost = _config.AlwaysOnTop;
             RestoreWindowPlacement();
             _pomodoroRemaining = TimeSpan.FromMinutes(_config.PomodoroWorkMinutes);
@@ -2879,7 +2953,7 @@ namespace AppShelf
                 catch (Exception ex)
                 {
                     ConfigStore.Log(ex);
-                    warning = (warning ?? "") + "\nНе удалось перенести часть старых ярлыков: " + ex.Message;
+                    warning = (warning ?? "") + UiLanguage.T("\nНе удалось перенести часть старых ярлыков: ", "\nCould not migrate some legacy shortcuts: ") + ex.Message;
                 }
                 finally { DeleteUnusedShortcutCopies(createdShortcuts); }
             }
@@ -2943,7 +3017,7 @@ namespace AppShelf
                 string message = warning;
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    MessageBox.Show(this, message, "AppShelf — настройки", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageBox.Show(this, message, UiLanguage.T("AppShelf — настройки", "AppShelf — Settings"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 }));
             }
         }
@@ -2961,9 +3035,9 @@ namespace AppShelf
 
         private void ShowDefaultStatus(int visibleCount)
         {
-            _defaultStatusText = visibleCount + " из " + _config.Items.Count +
-                " приложений   ·   Ctrl+O — добавить   ·   Ctrl+F — поиск   ·   " +
-                "Перетащи плитку для перемещения   ·   Правая кнопка — действия";
+            _defaultStatusText = visibleCount + UiLanguage.T(" из ", " of ") + _config.Items.Count +
+                UiLanguage.T(" приложений   ·   Ctrl+O — добавить   ·   Ctrl+F — поиск   ·   ", " apps   ·   Ctrl+O — add   ·   Ctrl+F — search   ·   ") +
+                UiLanguage.T("Перетащи плитку для перемещения   ·   Правая кнопка — действия", "Drag a tile to move it   ·   Right-click for actions");
             if (!_statusMessageVisible && _status != null)
                 _status.Text = _defaultStatusText;
         }
@@ -3039,7 +3113,7 @@ namespace AppShelf
             {
                 Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 13, 0),
-                ToolTip = "AppShelf · Ctrl+Alt+Space — показать или скрыть окно"
+                ToolTip = UiLanguage.T("AppShelf · Ctrl+Alt+Space — показать или скрыть окно", "AppShelf · Ctrl+Alt+Space — show or hide window")
             };
             // Real branding asset, not the temporary square-grid text glyph.
             ImageSource brandMark = FluentUi.BrandImageSource() ?? Icon;
@@ -3059,7 +3133,7 @@ namespace AppShelf
             Grid.SetColumn(brand, 0);
             commandRow.Children.Add(brand);
 
-            Button add = ActionButton("+  Добавить", true);
+            Button add = ActionButton(UiLanguage.T("+  Добавить", "+  Add"), true);
             add.Name = "AddItemButton";
             add.MinWidth = 104;
             add.MinHeight = 35;
@@ -3082,7 +3156,7 @@ namespace AppShelf
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            TextBlock addLabel = Text("Добавить", 12.5, BackgroundBrush);
+            TextBlock addLabel = Text(UiLanguage.T("Добавить", "Add"), 12.5, BackgroundBrush);
             addLabel.FontWeight = FontWeights.SemiBold;
             StackPanel addContent = new StackPanel
             {
@@ -3093,18 +3167,18 @@ namespace AppShelf
             addContent.Children.Add(plusIcon);
             addContent.Children.Add(addLabel);
             add.Content = addContent;
-            add.ToolTip = "Добавить приложение, сайт или виджет (Ctrl+O — выбрать файл)";
+            add.ToolTip = UiLanguage.T("Добавить приложение, сайт или виджет (Ctrl+O — выбрать файл)", "Add an app, website or widget (Ctrl+O — choose a file)");
             ContextMenu addMenu = new ContextMenu();
-            MenuItem addProgram = new MenuItem { Header = "Приложение или ярлык…" };
+            MenuItem addProgram = new MenuItem { Header = UiLanguage.T("Приложение или ярлык…", "Application or shortcut…") };
             addProgram.Click += delegate { AddFromDialog(); };
             addMenu.Items.Add(addProgram);
-            MenuItem addWebsite = new MenuItem { Header = "Сайт по ссылке…" };
+            MenuItem addWebsite = new MenuItem { Header = UiLanguage.T("Сайт по ссылке…", "Website URL…") };
             addWebsite.Click += delegate { ShowAddSiteDialog(null, ""); };
             addMenu.Items.Add(addWebsite);
-            MenuItem addFolder = new MenuItem { Header = "Папку…" };
+            MenuItem addFolder = new MenuItem { Header = UiLanguage.T("Папку…", "Folder…") };
             addFolder.Click += delegate { AddFolderFromDialog(); };
             addMenu.Items.Add(addFolder);
-            MenuItem addWidget = new MenuItem { Header = "Виджет плагина…", Icon = FluentUi.MenuGlyph("puzzle") };
+            MenuItem addWidget = new MenuItem { Header = UiLanguage.T("Виджет плагина…", "Plugin widget…"), Icon = FluentUi.MenuGlyph("puzzle") };
             addWidget.Click += delegate { ShowAddPluginWidget(); };
             addMenu.Items.Add(addWidget);
             addMenu.Opened += delegate { addWidget.IsEnabled = _canSave && WidgetsInFreeLayout(); };
@@ -3165,17 +3239,17 @@ namespace AppShelf
                 });
             }
             more.Content = moreDots;
-            more.ToolTip = "Дополнительные действия и настройки";
+            more.ToolTip = UiLanguage.T("Дополнительные действия и настройки", "More actions and settings");
             Grid.SetColumn(more, 3);
             commandRow.Children.Add(more);
 
             ContextMenu tools = new ContextMenu();
-            MenuItem reminders = new MenuItem { Header = "Напоминания", Icon = FluentUi.MenuGlyph("bell") };
+            MenuItem reminders = new MenuItem { Header = UiLanguage.T("Напоминания", "Reminders"), Icon = FluentUi.MenuGlyph("bell") };
             reminders.Click += delegate { ShowRemindersWindow(); };
             tools.Items.Add(reminders);
             _collectionsMenuItem = new MenuItem
             {
-                Header = "Подборки", Icon = FluentUi.MenuGlyph("folder"),
+                Header = UiLanguage.T("Подборки", "Collections"), Icon = FluentUi.MenuGlyph("folder"),
                 Visibility = _config.ShowCollections == false ? Visibility.Collapsed : Visibility.Visible
             };
             _collectionsMenuItem.Click += delegate { ShowCollectionsWindow(); };
@@ -3183,28 +3257,28 @@ namespace AppShelf
             tools.Items.Add(CreatePluginToolsMenu(tools));
             _newGroupMenuItem = new MenuItem
             {
-                Header = "Создать группу", Icon = FluentUi.MenuGlyph("folder"),
+                Header = UiLanguage.T("Создать группу", "Create group"), Icon = FluentUi.MenuGlyph("folder"),
                 IsEnabled = _config.GroupingEnabled
             };
             _newGroupMenuItem.Click += delegate { CreateGroup(); };
             tools.Items.Add(_newGroupMenuItem);
             MenuItem gallery = new MenuItem
             {
-                Header = "Выбрать фон…", Icon = FluentUi.MenuGlyph("settings")
+                Header = UiLanguage.T("Выбрать фон…", "Choose background…"), Icon = FluentUi.MenuGlyph("settings")
             };
             gallery.Click += delegate { ShowBackgroundGallery(); };
             tools.Items.Add(gallery);
             tools.Items.Add(new Separator());
 
-            MenuItem quick = new MenuItem { Header = "Быстрые настройки", Icon = FluentUi.MenuGlyph("sliders") };
-            _groupMenuItem = new MenuItem { Header = "Группировка приложений",
+            MenuItem quick = new MenuItem { Header = UiLanguage.T("Быстрые настройки", "Quick settings"), Icon = FluentUi.MenuGlyph("sliders") };
+            _groupMenuItem = new MenuItem { Header = UiLanguage.T("Группировка приложений", "Group applications"),
                 IsCheckable = true, IsChecked = _config.GroupingEnabled };
             _groupMenuItem.Click += delegate { SetGrouping(_groupMenuItem.IsChecked); };
             quick.Items.Add(_groupMenuItem);
-            MenuItem tileModes = new MenuItem { Header = "Режим плиток" };
-            _tileModeCompactMenuItem = new MenuItem { Header = "Компактный", IsCheckable = true };
-            _tileModeNormalMenuItem = new MenuItem { Header = "Обычный", IsCheckable = true };
-            _tileModeLabeledMenuItem = new MenuItem { Header = "Обычный с подписями", IsCheckable = true };
+            MenuItem tileModes = new MenuItem { Header = UiLanguage.T("Режим плиток", "Tile mode") };
+            _tileModeCompactMenuItem = new MenuItem { Header = UiLanguage.T("Компактный", "Compact"), IsCheckable = true };
+            _tileModeNormalMenuItem = new MenuItem { Header = UiLanguage.T("Обычный", "Normal"), IsCheckable = true };
+            _tileModeLabeledMenuItem = new MenuItem { Header = UiLanguage.T("Обычный с подписями", "Normal with labels"), IsCheckable = true };
             _tileModeCompactMenuItem.Click += delegate { SetTileDisplayMode("compact"); };
             _tileModeNormalMenuItem.Click += delegate { SetTileDisplayMode("normal"); };
             _tileModeLabeledMenuItem.Click += delegate { SetTileDisplayMode("labeled"); };
@@ -3213,18 +3287,18 @@ namespace AppShelf
             tileModes.Items.Add(_tileModeLabeledMenuItem);
             quick.Items.Add(tileModes);
             UpdateTileModeMenu();
-            MenuItem configureMonitor = new MenuItem { Header = "Настроить раскладку для этого экрана" };
+            MenuItem configureMonitor = new MenuItem { Header = UiLanguage.T("Настроить раскладку для этого экрана", "Configure layout for this display") };
             configureMonitor.Click += delegate { ConfigureCanvasMonitor(); };
             quick.Items.Add(configureMonitor);
-            MenuItem resetCanvas = new MenuItem { Header = "Сбросить расположение групп" };
+            MenuItem resetCanvas = new MenuItem { Header = UiLanguage.T("Сбросить расположение групп", "Reset group layout") };
             resetCanvas.Click += delegate
             {
                 if (!_canSave || _canvasBoard == null) return;
                 string question = HasCanvasMonitorLayout(_config)
-                    ? "Сбросить расположение и размеры групп только для этого экрана? Остальные раскладки, ярлыки и виджеты сохранятся."
-                    : "Сбросить общую раскладку групп? Индивидуальные раскладки экранов, ярлыки и виджеты сохранятся.";
+                    ? UiLanguage.T("Сбросить расположение и размеры групп только для этого экрана? Остальные раскладки, ярлыки и виджеты сохранятся.", "Reset group positions and sizes for this screen only? Other layouts, shortcuts and widgets will be retained.")
+                    : UiLanguage.T("Сбросить общую раскладку групп? Индивидуальные раскладки экранов, ярлыки и виджеты сохранятся.", "Reset the shared group layout? Individual screen layouts, shortcuts and widgets will be retained.");
                 if (AppDialog.Show(this, question,
-                    "AppShelf — Свободное полотно", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                    UiLanguage.T("AppShelf — Свободное полотно", "AppShelf — Free canvas"), MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
                     ArrangeCanvas("reset");
             };
             quick.Items.Add(resetCanvas);
@@ -3233,9 +3307,9 @@ namespace AppShelf
                 resetCanvas.IsEnabled = enabled;
                 configureMonitor.IsEnabled = enabled && _canvasMonitorKey != null && !HasCanvasMonitorLayout(_config);
                 configureMonitor.Header = HasCanvasMonitorLayout(_config)
-                    ? "Индивидуальная раскладка этого экрана активна" : "Настроить раскладку для этого экрана";
+                    ? UiLanguage.T("Индивидуальная раскладка этого экрана активна", "Individual layout is active for this display") : UiLanguage.T("Настроить раскладку для этого экрана", "Configure layout for this display");
             };
-            _pinMenuItem = new MenuItem { Header = "Поверх остальных окон",
+            _pinMenuItem = new MenuItem { Header = UiLanguage.T("Поверх остальных окон", "Always on top"),
                 IsCheckable = true, IsChecked = _config.AlwaysOnTop };
             _pinMenuItem.Click += delegate
             {
@@ -3247,13 +3321,13 @@ namespace AppShelf
             };
             quick.Items.Add(_pinMenuItem);
             quick.Items.Add(new Separator());
-            MenuItem panelModes = new MenuItem { Header = "Нижняя панель" };
+            MenuItem panelModes = new MenuItem { Header = UiLanguage.T("Нижняя панель", "Bottom panel") };
             Dictionary<string, MenuItem> panelChoices = new Dictionary<string, MenuItem>();
             foreach (string panelMode in new string[] { "compact", "categories", "detailed" })
             {
                 string chosen = panelMode;
-                MenuItem item = new MenuItem { Header = chosen == "compact" ? "Компактная" :
-                    chosen == "categories" ? "Категории" : "Подробная", IsCheckable = true };
+                MenuItem item = new MenuItem { Header = chosen == "compact" ? UiLanguage.T("Компактная", "Compact") :
+                    chosen == "categories" ? UiLanguage.T("Категории", "Categories") : UiLanguage.T("Подробная", "Detailed"), IsCheckable = true };
                 item.Click += delegate
                 {
                     SetBottomPanelMode(chosen);
@@ -3264,7 +3338,7 @@ namespace AppShelf
                 panelChoices.Add(chosen, item);
             }
             quick.Items.Add(panelModes);
-            MenuItem sound = new MenuItem { Header = "Звук включён", IsCheckable = true };
+            MenuItem sound = new MenuItem { Header = UiLanguage.T("Звук включён", "Sound enabled"), IsCheckable = true };
             sound.Click += delegate { SetAppSounds(sound.IsChecked); sound.IsChecked = _config.SoundsEnabled != false; };
             quick.Items.Add(sound);
             quick.SubmenuOpened += delegate
@@ -3278,26 +3352,26 @@ namespace AppShelf
             };
             tools.Items.Add(quick);
 
-            MenuItem utilities = new MenuItem { Header = "Инструменты", Icon = FluentUi.MenuGlyph("tools") };
-            MenuItem start = new MenuItem { Header = "Открыть папку «Пуск»" };
+            MenuItem utilities = new MenuItem { Header = UiLanguage.T("Инструменты", "Tools"), Icon = FluentUi.MenuGlyph("tools") };
+            MenuItem start = new MenuItem { Header = UiLanguage.T("Открыть папку «Пуск»", "Open Start menu folder") };
             start.Click += delegate { ShowStartMenuFolder(); };
             utilities.Items.Add(start);
-            MenuItem backup = new MenuItem { Header = "Экспорт / импорт данных…" };
+            MenuItem backup = new MenuItem { Header = UiLanguage.T("Экспорт / импорт данных…", "Export / import data…") };
             backup.Click += delegate { ShowBackupMenuWindow(); };
             utilities.Items.Add(backup);
-            MenuItem rdpTool = new MenuItem { Header = "RDP-антипростой", IsCheckable = true };
+            MenuItem rdpTool = new MenuItem { Header = UiLanguage.T("RDP-антипростой", "Keep RDP active"), IsCheckable = true };
             rdpTool.Click += delegate { SetRdpKeepAwake(rdpTool.IsChecked); rdpTool.IsChecked = _config.RdpKeepAwake; };
             utilities.Items.Add(rdpTool);
             utilities.SubmenuOpened += delegate { rdpTool.IsChecked = _config.RdpKeepAwake; };
             tools.Items.Add(utilities);
             tools.Items.Add(new Separator());
-            MenuItem settings = new MenuItem { Header = "Настройки…", Icon = FluentUi.MenuGlyph("settings") };
+            MenuItem settings = new MenuItem { Header = UiLanguage.T("Настройки…", "Settings…"), Icon = FluentUi.MenuGlyph("settings") };
             settings.Click += delegate { ShowSettings(); };
             tools.Items.Add(settings);
-            MenuItem about = new MenuItem { Header = "О программе", Icon = FluentUi.MenuGlyph("info") };
+            MenuItem about = new MenuItem { Header = UiLanguage.T("О программе", "About"), Icon = FluentUi.MenuGlyph("info") };
             about.Click += delegate { ShowAboutWindow(); };
             tools.Items.Add(about);
-            MenuItem updateCenter = new MenuItem { Header = "Обновления…" };
+            MenuItem updateCenter = new MenuItem { Header = UiLanguage.T("Обновления…", "Updates…") };
             updateCenter.Click += delegate { ShowAutomaticUpdateWindow(this); };
             tools.Items.Add(updateCenter);
             more.Click += delegate
@@ -3321,7 +3395,7 @@ namespace AppShelf
                 FontSize = 13,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Padding = new Thickness(0, 0, 9, 0),
-                ToolTip = "Введите название приложения для поиска"
+                ToolTip = UiLanguage.T("Введите название приложения для поиска", "Search by application name")
             };
             Grid.SetColumn(_search, 1);
             searchGrid.Children.Add(_search);
@@ -3357,25 +3431,25 @@ namespace AppShelf
             footerStack.Children.Add(_monitorBorder);
             WrapPanel monitors = new WrapPanel { Orientation = Orientation.Horizontal };
             _monitorBorder.Child = monitors;
-            _weather = Text("Погода: укажи город", 12, WhiteBrush);
+            _weather = Text(UiLanguage.T("Погода: укажи город", "Weather: set city"), 12, WhiteBrush);
             // The detailed weather chip must also keep full conditions visible.
             _weather.TextWrapping = TextWrapping.Wrap;
             _weather.MaxWidth = 310;
-            _pomodoro = Text("Помодоро: 25:00", 12, WhiteBrush);
-            _countdownText = Text("Таймер: 00:05:00", 12, WhiteBrush);
-            _rdpStatus = Text("RDP: проверяем…", 12, MutedBrush);
+            _pomodoro = Text(UiLanguage.T("Помодоро: 25:00", "Pomodoro: 25:00"), 12, WhiteBrush);
+            _countdownText = Text(UiLanguage.T("Таймер: 00:05:00", "Timer: 00:05:00"), 12, WhiteBrush);
+            _rdpStatus = Text(UiLanguage.T("RDP: проверяем…", "RDP: checking…"), 12, MutedBrush);
             _weatherChip = FluentUi.Chip(_weather, FluentUi.Amber, true);
             _pomodoroChip = FluentUi.Chip(_pomodoro, FluentUi.Green, true);
             _countdownChip = FluentUi.Chip(_countdownText, FluentUi.Amber, true);
             _rdpChip = FluentUi.Chip(_rdpStatus, AccentBrush, true);
             CreateRemindersChip();
-            _pomodoroChip.ToolTip = "Нажми, чтобы открыть Помодоро.";
+            _pomodoroChip.ToolTip = UiLanguage.T("Нажми, чтобы открыть Помодоро.", "Click to open Pomodoro.");
             _pomodoroChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("pomodoro"); };
-            _countdownChip.ToolTip = "Нажми, чтобы открыть обычный таймер.";
+            _countdownChip.ToolTip = UiLanguage.T("Нажми, чтобы открыть обычный таймер.", "Click to open the countdown timer.");
             _countdownChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("countdown"); };
-            _rdpChip.ToolTip = "Режим антипростоя RDP. Нажми, чтобы открыть настройки.";
+            _rdpChip.ToolTip = UiLanguage.T("Режим антипростоя RDP. Нажми, чтобы открыть настройки.", "RDP keep-awake. Click to open settings.");
             _rdpChip.MouseLeftButtonUp += delegate { ShowSettingsSection("windows"); };
-            _weatherChip.ToolTip = "Нажми для прогноза на 7 дней. Правая кнопка — параметры.";
+            _weatherChip.ToolTip = UiLanguage.T("Нажми для прогноза на 7 дней. Правая кнопка — параметры.", "Click for a 7-day forecast. Right-click for settings.");
             _weatherChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("weather"); };
             AttachBottomIndicatorMenu(_weatherChip, "weather", false);
             AttachBottomIndicatorMenu(_pomodoroChip, "pomodoro", false);
@@ -3393,7 +3467,7 @@ namespace AppShelf
             _bottomPanelLayout.Children.Add(_pluginWidgets.IndicatorHost);
             _status = Text("", 11.5, WhiteBrush);
             _status.TextTrimming = TextTrimming.CharacterEllipsis;
-            _status.ToolTip = "Ctrl+O — добавить · Ctrl+F — поиск · Перетащи плитки, чтобы изменить порядок или группу";
+            _status.ToolTip = UiLanguage.T("Ctrl+O — добавить · Ctrl+F — поиск · Перетащи плитки, чтобы изменить порядок или группу", "Ctrl+O — add · Ctrl+F — search · Drag tiles to reorder or change groups");
             // A separate, consistently dark background keeps status text legible
             // even when the footer itself is fully transparent over a bright image.
             Border statusBackdrop = new Border
@@ -3407,8 +3481,8 @@ namespace AppShelf
             DockPanel statusRow = new DockPanel();
             Button footerMenu = ActionButton("⋯", false);
             footerMenu.Tag = "BottomPanelMenu";
-            footerMenu.ToolTip = "Меню нижней панели";
-            System.Windows.Automation.AutomationProperties.SetName(footerMenu, "Меню нижней панели");
+            footerMenu.ToolTip = UiLanguage.T("Меню нижней панели", "Bottom panel menu");
+            System.Windows.Automation.AutomationProperties.SetName(footerMenu, UiLanguage.T("Меню нижней панели", "Bottom panel menu"));
             footerMenu.MinHeight = 0;
             footerMenu.Padding = new Thickness(9, 0, 9, 0);
             footerMenu.Margin = new Thickness(6, 2, 0, 0);
@@ -3457,7 +3531,7 @@ namespace AppShelf
             contentGrid.AllowDrop = true;
             scroller.Content = _tileHost;
             contentGrid.Children.Add(scroller);
-            _empty = Text("Здесь пока нет приложений.\n\nПеретащи ярлык из Проводника\nили нажми «Добавить приложение».", 16, MutedBrush);
+            _empty = Text(UiLanguage.T("Здесь пока нет приложений.\n\nПеретащи ярлык из Проводника\nили нажми «Добавить приложение».", "No apps here yet.\n\nDrag a shortcut from File Explorer\nor click Add application."), 16, MutedBrush);
             _empty.TextAlignment = TextAlignment.Center;
             _empty.HorizontalAlignment = HorizontalAlignment.Center;
             _empty.VerticalAlignment = VerticalAlignment.Center;
@@ -3500,20 +3574,20 @@ namespace AppShelf
                 // mean Windows can show a NotifyIcon: it also needs a non-null image.
                 if (_trayDrawingIcon == null) _trayDrawingIcon = (Drawing.Icon)Drawing.SystemIcons.Application.Clone();
                 _trayIcon.Icon = _trayDrawingIcon;
-                _trayIcon.Text = "AppShelf — быстрый запуск";
+                _trayIcon.Text = UiLanguage.T("AppShelf — быстрый запуск", "AppShelf — quick launcher");
                 Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
-                Forms.ToolStripMenuItem show = new Forms.ToolStripMenuItem("Открыть AppShelf") { Name = "AppShelfTrayOpen" };
+                Forms.ToolStripMenuItem show = new Forms.ToolStripMenuItem(UiLanguage.T("Открыть AppShelf", "Open AppShelf")) { Name = "AppShelfTrayOpen" };
                 show.Click += delegate { ShowPanel(); };
                 menu.Items.Add(show);
-                Forms.ToolStripMenuItem remindersMenu = new Forms.ToolStripMenuItem("Напоминания");
+                Forms.ToolStripMenuItem remindersMenu = new Forms.ToolStripMenuItem(UiLanguage.T("Напоминания", "Reminders"));
                 remindersMenu.Click += delegate { Dispatcher.BeginInvoke(new Action(ShowRemindersWindow)); };
                 menu.Items.Add(remindersMenu);
-                Forms.ToolStripMenuItem updatesMenu = new Forms.ToolStripMenuItem("Обновления…") { Name = "AppShelfTrayUpdates" };
+                Forms.ToolStripMenuItem updatesMenu = new Forms.ToolStripMenuItem(UiLanguage.T("Обновления…", "Updates…")) { Name = "AppShelfTrayUpdates" };
                 updatesMenu.Click += delegate { Dispatcher.BeginInvoke(new Action(delegate {
                     ShowPanel(); ShowAutomaticUpdateWindow(this);
                 })); };
                 menu.Items.Add(updatesMenu);
-                Forms.ToolStripMenuItem exit = new Forms.ToolStripMenuItem("Выход") { Name = "AppShelfTrayExit" };
+                Forms.ToolStripMenuItem exit = new Forms.ToolStripMenuItem(UiLanguage.T("Выход", "Exit")) { Name = "AppShelfTrayExit" };
                 exit.Click += delegate
                 {
                     // Closing from the tray is an explicit exit, never a hide.
@@ -3721,7 +3795,7 @@ namespace AppShelf
             // MOD_CONTROL | MOD_ALT; VK_SPACE.
             _registeredHotkey = RegisterHotKey(handle, HotKeyId, 0x0002 | 0x0001, 0x20);
             if (!_registeredHotkey)
-                ShowStatusMessage("Ctrl+Alt+Space занято другой программой. Открывай AppShelf через трей.", true);
+                ShowStatusMessage(UiLanguage.T("Ctrl+Alt+Space занято другой программой. Открывай AppShelf через трей.", "Ctrl+Alt+Space is used by another application. Open AppShelf from the tray."), true);
         }
 
         private IntPtr GlobalHotKeyMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -3809,11 +3883,11 @@ namespace AppShelf
         {
             switch (key)
             {
-                case "weather": return "Погода";
-                case "pomodoro": return "Помодоро";
-                case "countdown": return "Таймер";
+                case "weather": return UiLanguage.T("Погода", "Weather");
+                case "pomodoro": return UiLanguage.T("Помодоро", "Pomodoro");
+                case "countdown": return UiLanguage.T("Таймер", "Timer");
                 case "rdp": return "RDP";
-                default: return "Напоминания";
+                default: return UiLanguage.T("Напоминания", "Reminders");
             }
         }
 
@@ -3918,7 +3992,7 @@ namespace AppShelf
             });
             Button button = ActionButton("", false);
             button.Content = label;
-            button.ToolTip = BottomIndicatorName(key) + ". Нажми для открытия инструмента.";
+            button.ToolTip = BottomIndicatorName(key) + UiLanguage.T(". Нажми для открытия инструмента.", ". Click to open the tool.");
             button.Margin = new Thickness(0, 0, 8, 8);
             button.MinHeight = 32;
             button.Click += delegate
@@ -3958,7 +4032,7 @@ namespace AppShelf
 
             _bottomCompactRow = new DockPanel { LastChildFill = true };
             _bottomPanelLayout.Children.Add(_bottomCompactRow);
-            Button expand = ActionButton("Подробнее ▾", false);
+            Button expand = ActionButton(UiLanguage.T("Подробнее ▾", "More ▾"), false);
             _bottomExpandButton = expand;
             expand.MinWidth = 98;
             // Match the indicator cards' bottom spacing and their live height.
@@ -3969,7 +4043,7 @@ namespace AppShelf
             expand.Click += delegate
             {
                 _bottomCompactExpanded = !_bottomCompactExpanded;
-                expand.Content = _bottomCompactExpanded ? "Свернуть ▴" : "Подробнее ▾";
+                expand.Content = _bottomCompactExpanded ? UiLanguage.T("Свернуть ▴", "Less ▴") : UiLanguage.T("Подробнее ▾", "More ▾");
                 ApplyBottomPanelMode();
             };
             _bottomCompactItems = new WrapPanel();
@@ -3992,7 +4066,7 @@ namespace AppShelf
                 card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 card.Children.Add(FluentUi.BottomCategoryIcon(category));
-                TextBlock title = Text(category == "network" ? "RDP" : category == "weather" ? "Погода" : "Время", 12, WhiteBrush);
+                TextBlock title = Text(category == "network" ? "RDP" : category == "weather" ? UiLanguage.T("Погода", "Weather") : UiLanguage.T("Время", "Time"), 12, WhiteBrush);
                 title.TextAlignment = TextAlignment.Center;
                 title.Margin = new Thickness(0, 3, 0, 3);
                 Grid.SetRow(title, 1);
@@ -4013,15 +4087,15 @@ namespace AppShelf
                 Grid.SetRow(summary, 2);
                 card.Children.Add(summary);
                 button.Content = card;
-                button.ToolTip = category == "network" ? "Антипростой RDP" :
-                    category == "weather" ? "Прогноз погоды" : "Таймер, Помодоро и напоминания";
+                button.ToolTip = category == "network" ? UiLanguage.T("Антипростой RDP", "RDP keep-awake") :
+                    category == "weather" ? UiLanguage.T("Прогноз погоды", "Weather forecast") : UiLanguage.T("Таймер, Помодоро и напоминания", "Timer, Pomodoro and reminders");
                 if (category == "weather") AttachBottomIndicatorMenu(button, "weather", false);
                 else
                 {
                     ContextMenu categoryMenu = new ContextMenu();
-                    categoryMenu.Items.Add(MenuAction("Раскрыть или свернуть категорию",
+                    categoryMenu.Items.Add(MenuAction(UiLanguage.T("Раскрыть или свернуть категорию", "Expand or collapse category"),
                         delegate { button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }));
-                    categoryMenu.Items.Add(MenuAction("Настроить нижнюю панель…",
+                    categoryMenu.Items.Add(MenuAction(UiLanguage.T("Настроить нижнюю панель…", "Configure bottom panel…"),
                         delegate { ShowSettingsSection("appearance-panel"); }));
                     AttachBottomContextMenu(button, categoryMenu);
                 }
@@ -4041,8 +4115,8 @@ namespace AppShelf
             foreach (string mode in new string[] { "compact", "categories", "detailed" })
             {
                 string selected = mode;
-                MenuItem item = new MenuItem { Header = mode == "compact" ? "Компактная панель" :
-                    mode == "categories" ? "По категориям" : "Подробная панель" };
+                MenuItem item = new MenuItem { Header = mode == "compact" ? UiLanguage.T("Компактная панель", "Compact panel") :
+                    mode == "categories" ? UiLanguage.T("По категориям", "By category") : UiLanguage.T("Подробная панель", "Detailed panel") };
                 item.Click += delegate
                 {
                     if (!_canSave) return;
@@ -4053,10 +4127,10 @@ namespace AppShelf
                 menu.Items.Add(item);
             }
             menu.Items.Add(new Separator());
-            MenuItem configure = new MenuItem { Header = "Состав, порядок и настройки панели…" };
+            MenuItem configure = new MenuItem { Header = UiLanguage.T("Состав, порядок и настройки панели…", "Panel contents, order and settings…") };
             configure.Click += delegate { ShowSettingsSection("appearance-panel"); };
             menu.Items.Add(configure);
-            MenuItem indicator = new MenuItem { Header = "Добавить индикатор плагина…" };
+            MenuItem indicator = new MenuItem { Header = UiLanguage.T("Добавить индикатор плагина…", "Add plugin indicator…") };
             indicator.Click += delegate { ShowAddPluginIndicator(); };
             menu.Items.Add(indicator);
             menu.Opened += delegate { indicator.IsEnabled = _canSave; };
@@ -4077,22 +4151,22 @@ namespace AppShelf
             {
                 AppConfig config = _window._config;
                 if (_category == "network")
-                    return config.RdpKeepAwake ? System.Convert.ToString(values[0]).Replace("RDP: ", "") : "RDP выключен";
+                    return config.RdpKeepAwake ? System.Convert.ToString(values[0]).Replace("RDP: ", "") : UiLanguage.T("RDP выключен", "RDP disabled");
                 if (_category == "weather")
                 {
-                    if (!config.ShowWeather) return "Погода выключена";
+                    if (!config.ShowWeather) return UiLanguage.T("Погода выключена", "Weather disabled");
                     string weather = System.Convert.ToString(values[1]);
                     // Extract only the current temperature from the existing live indicator.
                     System.Text.RegularExpressions.Match temperature =
                         System.Text.RegularExpressions.Regex.Match(weather, @"-?\d+ °C");
-                    return temperature.Success ? temperature.Value : weather.Replace("Погода: ", "");
+                    return temperature.Success ? temperature.Value : weather.Replace(UiLanguage.T("Погода: ", "Weather: "), "");
                 }
                 string countdown = System.Convert.ToString(values[2]);
                 string pomodoro = System.Convert.ToString(values[3]);
                 if (config.ShowPomodoro && (pomodoro.Contains("▶") || config.ShowCountdownTimer == false))
-                    return pomodoro.Replace("Помодоро: ", "");
-                if (config.ShowCountdownTimer != false) return countdown.Replace("Таймер: ", "");
-                return "Таймеры выключены";
+                    return pomodoro.Replace(UiLanguage.T("Помодоро: ", "Pomodoro: "), "");
+                if (config.ShowCountdownTimer != false) return countdown.Replace(UiLanguage.T("Таймер: ", "Timer: "), "");
+                return UiLanguage.T("Таймеры выключены", "Timers disabled");
             }
             public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
             {
@@ -4137,7 +4211,7 @@ namespace AppShelf
             if (mode != "compact" && _bottomCompactExpanded)
             {
                 _bottomCompactExpanded = false;
-                ((Button)_bottomCompactRow.Children[0]).Content = "Подробнее ▾";
+                ((Button)_bottomCompactRow.Children[0]).Content = UiLanguage.T("Подробнее ▾", "More ▾");
             }
             _bottomCompactRow.Visibility = mode == "compact" ? Visibility.Visible : Visibility.Collapsed;
             _bottomCategoryTabs.Visibility = mode == "categories" ? Visibility.Visible : Visibility.Collapsed;
@@ -4168,7 +4242,7 @@ namespace AppShelf
                         _bottomCompactItems.Children.Add(BottomIndicatorButton(key, true));
                 if (_bottomCompactItems.Children.Count == 0 && AutomaticUpdateCount == 0 &&
                     (_pluginWidgets == null || _pluginWidgets.IndicatorCount == 0))
-                    _bottomCompactItems.Children.Add(Text("Нет выбранных показателей", 12, MutedBrush));
+                    _bottomCompactItems.Children.Add(Text(UiLanguage.T("Нет выбранных показателей", "No indicators selected"), 12, MutedBrush));
             }
             if (_pluginWidgets != null)
                 _pluginWidgets.AttachIndicatorPanel(mode == "categories" ? null :
@@ -4234,27 +4308,27 @@ namespace AppShelf
             // Read nested causes: the weather client wraps the original WebException.
             for (Exception current = error; current != null; current = current.InnerException)
             {
-                if (current is TimeoutException) return "тайм-аут запроса";
+                if (current is TimeoutException) return UiLanguage.T("тайм-аут запроса", "request timed out");
                 WebException web = current as WebException;
                 if (web == null) continue;
                 if (web.Status == WebExceptionStatus.SecureChannelFailure)
-                    return "ошибка TLS/HTTPS";
+                    return UiLanguage.T("ошибка TLS/HTTPS", "TLS/HTTPS error");
                 if (web.Status == WebExceptionStatus.TrustFailure)
-                    return "неверный сертификат HTTPS";
+                    return UiLanguage.T("неверный сертификат HTTPS", "invalid HTTPS certificate");
                 if (web.Status == WebExceptionStatus.NameResolutionFailure)
-                    return "ошибка DNS";
+                    return UiLanguage.T("ошибка DNS", "DNS error");
                 if (web.Status == WebExceptionStatus.ConnectFailure)
-                    return "нет соединения с сервисом";
+                    return UiLanguage.T("нет соединения с сервисом", "cannot connect to service");
                 if (web.Status == WebExceptionStatus.Timeout)
-                    return "тайм-аут HTTPS";
+                    return UiLanguage.T("тайм-аут HTTPS", "HTTPS timeout");
                 if (web.Status == WebExceptionStatus.ProtocolError)
                 {
                     HttpWebResponse response = web.Response as HttpWebResponse;
                     if (response != null) return "HTTP " + (int)response.StatusCode;
                 }
-                return "сбой HTTPS: " + web.Status;
+                return UiLanguage.T("сбой HTTPS: ", "HTTPS failure: ") + web.Status;
             }
-            string message = error.Message ?? "неизвестная ошибка";
+            string message = error.Message ?? UiLanguage.T("неизвестная ошибка", "unknown error");
             return message.Length <= 72 ? message : message.Substring(0, 69) + "…";
         }
 
@@ -4309,11 +4383,11 @@ namespace AppShelf
         {
             ContextMenu menu = key == "weather" ? CreateWeatherContextMenu() : new ContextMenu();
             if (key != "weather")
-                menu.Items.Add(MenuAction("Открыть: " + BottomIndicatorName(key),
+                menu.Items.Add(MenuAction(UiLanguage.T("Открыть: ", "Open: ") + BottomIndicatorName(key),
                     delegate { ToggleBottomModuleWindow(key); }));
             if (compact)
             {
-                MenuItem hide = MenuAction("Убрать из компактной панели", delegate
+                MenuItem hide = MenuAction(UiLanguage.T("Убрать из компактной панели", "Remove from compact panel"), delegate
                 {
                     AppConfig pending = _config.Copy();
                     pending.BottomPanelFavorites = BottomPanelFavorites(pending);
@@ -4345,14 +4419,14 @@ namespace AppShelf
         {
             // Each weather indicator gets its own menu; WPF context menus have one owner.
             ContextMenu menu = new ContextMenu();
-            MenuItem forecast = new MenuItem { Header = "Прогноз на неделю" };
+            MenuItem forecast = new MenuItem { Header = UiLanguage.T("Прогноз на неделю", "Weekly forecast") };
             forecast.Click += delegate { ShowForecastWindow(); };
             menu.Items.Add(forecast);
-            MenuItem refresh = new MenuItem { Header = "Обновить погоду" };
+            MenuItem refresh = new MenuItem { Header = UiLanguage.T("Обновить погоду", "Refresh weather") };
             refresh.Click += delegate { RefreshWeather(); };
             menu.Items.Add(refresh);
             menu.Items.Add(new Separator());
-            menu.Items.Add(new MenuItem { Header = "Источник погоды", IsEnabled = false });
+            menu.Items.Add(new MenuItem { Header = UiLanguage.T("Источник погоды", "Weather source"), IsEnabled = false });
             MenuItem met = new MenuItem { Header = "MET Norway", IsCheckable = true };
             MenuItem openMeteo = new MenuItem { Header = "Open-Meteo", IsCheckable = true };
             met.Click += delegate { SelectWeatherProvider("metno"); };
@@ -4366,7 +4440,7 @@ namespace AppShelf
                 openMeteo.IsChecked = current == "openmeteo";
             };
             menu.Items.Add(new Separator());
-            MenuItem city = new MenuItem { Header = "Изменить город" };
+            MenuItem city = new MenuItem { Header = UiLanguage.T("Изменить город", "Change city") };
             city.Click += delegate { ShowSettingsSection("weather"); };
             menu.Items.Add(city);
             return menu;
@@ -4410,9 +4484,9 @@ namespace AppShelf
                         return;
                     }
                     ResetWeatherSnapshot();
-                    _lastWeatherError = "сохранённые данные устарели";
-                    _weather.Text = _weatherPending ? "Погода: обновление…" : "Погода: " + _lastWeatherError;
-                    _weather.ToolTip = "Последний полученный прогноз старше 24 часов.";
+                    _lastWeatherError = UiLanguage.T("сохранённые данные устарели", "cached data expired");
+                    _weather.Text = _weatherPending ? UiLanguage.T("Погода: обновление…", "Weather: refreshing…") : UiLanguage.T("Погода: ", "Weather: ") + _lastWeatherError;
+                    _weather.ToolTip = UiLanguage.T("Последний полученный прогноз старше 24 часов.", "Last forecast is older than 24 hours.");
                     UpdateForecastWindow();
                 };
             }
@@ -4431,17 +4505,17 @@ namespace AppShelf
         {
             if (_lastWeather == null) return;
             string saved = _lastWeather.UpdatedAt.ToString("dd.MM HH:mm");
-            _weather.Text = (_lastWeatherIsCached ? "Погода · сохранено " + saved + " · " : "Погода · ") +
+            _weather.Text = (_lastWeatherIsCached ? UiLanguage.T("Погода · сохранено ", "Weather · saved ") + saved + " · " : UiLanguage.T("Погода · ", "Weather · ")) +
                 _lastWeather.Summary();
             _weather.ToolTip = (_lastWeatherIsCached
-                ? "Сохранённые данные от " + saved + ". " +
+                ? UiLanguage.T("Сохранённые данные от ", "Cached data from ") + saved + ". " +
                   (String.IsNullOrWhiteSpace(_lastWeatherError)
-                    ? "Ожидается обновление прогноза."
-                    : "Не удалось обновить: " + _lastWeatherError + ".")
-                : "Источник: " + _lastWeather.Source + ".") +
-                "\nДанные: " + _lastWeather.Source +
-                " (CC BY 4.0). Прогноз обработан AppShelf; ссылки на лицензии — в окне прогноза." +
-                "\nНажми для прогноза на 7 дней. Правая кнопка — настройки города.";
+                    ? UiLanguage.T("Ожидается обновление прогноза.", "Waiting for forecast refresh.")
+                    : UiLanguage.T("Не удалось обновить: ", "Could not refresh: ") + _lastWeatherError + ".")
+                : UiLanguage.T("Источник: ", "Source: ") + _lastWeather.Source + ".") +
+                UiLanguage.T("\nДанные: ", "\nData: ") + _lastWeather.Source +
+                UiLanguage.T(" (CC BY 4.0). Прогноз обработан AppShelf; ссылки на лицензии — в окне прогноза.", " (CC BY 4.0). Forecast processed by AppShelf; license links are in the forecast window.") +
+                UiLanguage.T("\nНажми для прогноза на 7 дней. Правая кнопка — настройки города.", "\nClick for a 7-day forecast. Right-click for city settings.");
         }
 
         private void SynchronizeWeatherSettings()
@@ -4470,8 +4544,8 @@ namespace AppShelf
             }
             else
             {
-                _weather.Text = city.Length == 0 ? "Погода: указать город" : "Погода: обновление…";
-                _weather.ToolTip = "Прогноз для новых настроек ещё не получен.";
+                _weather.Text = city.Length == 0 ? UiLanguage.T("Погода: указать город", "Weather: set city") : UiLanguage.T("Погода: обновление…", "Weather: refreshing…");
+                _weather.ToolTip = UiLanguage.T("Прогноз для новых настроек ещё не получен.", "Forecast for the new settings is not available yet.");
             }
         }
 
@@ -4493,9 +4567,9 @@ namespace AppShelf
                 DateTime.UtcNow - previousRequest < TimeSpan.FromHours(3))
             {
                 if (_lastWeather != null) ShowWeatherSnapshot();
-                else _weather.Text = "MET Norway: ожидаем интервал обновления";
-                _weather.ToolTip = (_lastWeatherIsCached ? "Сохранённые данные. " : "") +
-                    "MET Norway: следующий запрос для этого города не раньше " +
+                else _weather.Text = UiLanguage.T("MET Norway: ожидаем интервал обновления", "MET Norway: waiting for refresh interval");
+                _weather.ToolTip = (_lastWeatherIsCached ? UiLanguage.T("Сохранённые данные. ", "Cached data. ") : "") +
+                    UiLanguage.T("MET Norway: следующий запрос для этого города не раньше ", "MET Norway: next request for this city no earlier than ") +
                     previousRequest.AddHours(3).ToLocalTime().ToString("dd.MM HH:mm") + ".";
                 // A warm restart should poll when the remaining cooldown ends,
                 // not another three hours after opening AppShelf.
@@ -4509,8 +4583,8 @@ namespace AppShelf
             }
             if (city.Length == 0)
             {
-                _weather.Text = "Погода: указать город";
-                _weather.ToolTip = "Нажми, чтобы указать город";
+                _weather.Text = UiLanguage.T("Погода: указать город", "Weather: set city");
+                _weather.ToolTip = UiLanguage.T("Нажми, чтобы указать город", "Click to set city");
                 ResetWeatherSnapshot();
                 _lastWeatherCity = city;
                 _lastWeatherError = null;
@@ -4521,7 +4595,7 @@ namespace AppShelf
             if (_weatherTimer != null) _weatherTimer.Interval = WeatherRefreshInterval();
             if (provider == "metno") _metWeatherRequests[city] = DateTime.UtcNow;
             if (_lastWeather != null) ShowWeatherSnapshot();
-            else _weather.Text = "Погода: обновление…";
+            else _weather.Text = UiLanguage.T("Погода: обновление…", "Weather: refreshing…");
             UpdateForecastWindow();
             try
             {
@@ -4546,14 +4620,14 @@ namespace AppShelf
                     bool expectedNetworkFailure = IsExpectedWeatherNetworkFailure(ex, out tlsFailure);
                     if (!expectedNetworkFailure)
                         ConfigStore.Log(new InvalidOperationException(
-                            "Ошибка погоды для '" + city + "' (" + provider + ")", ex));
+                            UiLanguage.T("Ошибка погоды для '", "Weather error for '") + city + "' (" + provider + ")", ex));
                     else if (tlsFailure)
                     {
                         string reason = WeatherErrorText(ex);
                         string key = city + "|" + provider + "|" + reason;
                         if (_loggedWeatherTlsFailures.Add(key))
                             ConfigStore.Log(new InvalidOperationException(
-                                "Погода: проблема TLS/HTTPS для '" + city +
+                                UiLanguage.T("Погода: проблема TLS/HTTPS для '", "Weather: TLS/HTTPS issue for '") + city +
                                 "' (" + provider + "): " + reason + "."));
                     }
                     _lastWeatherCity = city;
@@ -4567,12 +4641,12 @@ namespace AppShelf
                     else
                     {
                         ResetWeatherSnapshot();
-                        _weather.Text = "Погода: " + _lastWeatherError;
-                        _weather.ToolTip = "Ошибка получения погоды: " + _lastWeatherError +
+                        _weather.Text = UiLanguage.T("Погода: ", "Weather: ") + _lastWeatherError;
+                        _weather.ToolTip = UiLanguage.T("Ошибка получения погоды: ", "Could not fetch weather: ") + _lastWeatherError +
                             (expectedNetworkFailure
-                                ? "\nПовтори обновление позже."
-                                : "\nПодробности: " + ConfigStore.LogPath) +
-                            "\nНажми для прогноза или открой настройки правой кнопкой.";
+                                ? UiLanguage.T("\nПовтори обновление позже.", "\nTry refreshing later.")
+                                : UiLanguage.T("\nПодробности: ", "\nDetails: ") + ConfigStore.LogPath) +
+                            UiLanguage.T("\nНажми для прогноза или открой настройки правой кнопкой.", "\nClick for the forecast or right-click for settings.");
                     }
                     UpdateForecastWindow();
                 }
@@ -4736,7 +4810,7 @@ namespace AppShelf
             if (_canvasMonitorKey == null || _canvasBoard == null || HasCanvasMonitorLayout(_config)) return;
             _tilesScroller.UpdateLayout();
             var positions = _canvasBoard.CaptureEditableLayout();
-            if (positions == null) { ShowStatusMessage("Не удалось подготовить раскладку экрана.", true); return; }
+            if (positions == null) { ShowStatusMessage(UiLanguage.T("Не удалось подготовить раскладку экрана.", "Could not prepare the screen layout."), true); return; }
             AppConfig pending = _config.Copy();
             if (pending.CanvasMonitorPositions == null)
                 pending.CanvasMonitorPositions = new Dictionary<string, Dictionary<string, FreeCanvasRect>>(StringComparer.OrdinalIgnoreCase);
@@ -5014,9 +5088,9 @@ namespace AppShelf
             pending.Items.Insert(insertionIndex, moved);
             if (!SaveConfigChanges(pending)) return false;
             RenderTiles();
-            ShowStatusMessage("Перемещено: " + dragged.Name +
+            ShowStatusMessage(UiLanguage.T("Перемещено: ", "Moved: ") + dragged.Name +
                 (_config.GroupingEnabled ? " → " + (String.IsNullOrEmpty(destinationGroup)
-                    ? "Без группы" : destinationGroup) : " · порядок изменён"));
+                    ? UiLanguage.T("Без группы", "Ungrouped") : destinationGroup) : UiLanguage.T(" · порядок изменён", " · order changed")));
             return true;
         }
 
@@ -5101,7 +5175,7 @@ namespace AppShelf
                 if (previous != null &&
                     String.Equals(previous.AbsoluteUri, url.AbsoluteUri, StringComparison.Ordinal))
                 {
-                    ShowStatusMessage("Этот сайт уже добавлен: " + name);
+                    ShowStatusMessage(UiLanguage.T("Этот сайт уже добавлен: ", "This website is already added: ") + name);
                     return false;
                 }
             }
@@ -5119,12 +5193,12 @@ namespace AppShelf
                 });
                 if (!SaveConfigChanges(pending)) return false;
                 RenderTiles();
-                ShowStatusMessage("Добавлен сайт: " + name);
+                ShowStatusMessage(UiLanguage.T("Добавлен сайт: ", "Website added: ") + name);
                 return true;
             }
             catch (Exception ex)
             {
-                ShowError("Не удалось добавить сайт.", ex);
+                ShowError(UiLanguage.T("Не удалось добавить сайт.", "Could not add website."), ex);
                 return false;
             }
             finally
@@ -5143,7 +5217,7 @@ namespace AppShelf
             if (!_canSave) { ShowSaveDisabled(); return; }
             Window dialog = new Window
             {
-                Title = "AppShelf — Добавить сайт",
+                Title = UiLanguage.T("AppShelf — Добавить сайт", "AppShelf — Add website"),
                 Owner = this, Width = 490, Height = 275, MinWidth = 390,
                 ResizeMode = ResizeMode.NoResize,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -5152,7 +5226,7 @@ namespace AppShelf
             };
             StackPanel form = new StackPanel { Margin = new Thickness(18, 14, 18, 14) };
             dialog.Content = form;
-            form.Children.Add(Text("Адрес сайта (https://...)", 13, MutedBrush));
+            form.Children.Add(Text(UiLanguage.T("Адрес сайта (https://...)", "Website address (https://...)"), 13, MutedBrush));
             TextBox urlBox = new TextBox
             {
                 Text = initialUrl ?? "", MaxLength = 4096, Height = 32,
@@ -5160,7 +5234,7 @@ namespace AppShelf
                 Margin = new Thickness(0, 5, 0, 9), Padding = new Thickness(6, 4, 6, 4)
             };
             form.Children.Add(urlBox);
-            form.Children.Add(Text("Название плитки", 13, MutedBrush));
+            form.Children.Add(Text(UiLanguage.T("Название плитки", "Tile name"), 13, MutedBrush));
             TextBox nameBox = new TextBox
             {
                 MaxLength = 120, Height = 32,
@@ -5190,27 +5264,27 @@ namespace AppShelf
                 HorizontalAlignment = HorizontalAlignment.Right
             };
             form.Children.Add(actions);
-            Button save = ActionButton("Добавить сайт", true);
+            Button save = ActionButton(UiLanguage.T("Добавить сайт", "Add website"), true);
             save.IsDefault = true;
             save.Click += delegate
             {
                 Uri url;
                 if (!SiteLinks.TryNormalize(urlBox.Text, out url))
                 {
-                    error.Text = "Введите корректный адрес HTTP или HTTPS.";
+                    error.Text = UiLanguage.T("Введите корректный адрес HTTP или HTTPS.", "Enter a valid HTTP or HTTPS address.");
                     return;
                 }
                 if (String.IsNullOrWhiteSpace(nameBox.Text))
                 {
-                    error.Text = "Укажите название сайта.";
+                    error.Text = UiLanguage.T("Укажите название сайта.", "Enter a website name.");
                     return;
                 }
                 if (AddSite(url, nameBox.Text, destinationGroup))
                     dialog.DialogResult = true;
-                else error.Text = "Сайт уже добавлен или сохранить изменения не удалось.";
+                else error.Text = UiLanguage.T("Сайт уже добавлен или сохранить изменения не удалось.", "The website is already added or changes could not be saved.");
             };
             actions.Children.Add(save);
-            Button cancel = ActionButton("Отмена", false);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
             cancel.IsCancel = true;
             cancel.Click += delegate { dialog.DialogResult = false; };
             actions.Children.Add(cancel);
@@ -5222,9 +5296,9 @@ namespace AppShelf
         {
             OpenFileDialog dialog = new OpenFileDialog
             {
-                Title = "Добавить приложения в AppShelf", Multiselect = true,
-                Filter = "Программы и ярлыки (*.exe;*.lnk;*.bat;*.cmd;*.url;*.msc;*.com)|" +
-                    "*.exe;*.lnk;*.bat;*.cmd;*.url;*.msc;*.com|Все файлы (*.*)|*.*"
+                Title = UiLanguage.T("Добавить приложения в AppShelf", "Add applications to AppShelf"), Multiselect = true,
+                Filter = UiLanguage.T("Программы и ярлыки (*.exe;*.lnk;*.bat;*.cmd;*.url;*.msc;*.com)|", "Programs and shortcuts (*.exe;*.lnk;*.bat;*.cmd;*.url;*.msc;*.com)|") +
+                    UiLanguage.T("*.exe;*.lnk;*.bat;*.cmd;*.url;*.msc;*.com|Все файлы (*.*)|*.*", "*.exe;*.lnk;*.bat;*.cmd;*.url;*.msc;*.com|All files (*.*)|*.*")
             };
             if (dialog.ShowDialog(this) == true) AddPaths(dialog.FileNames);
         }
@@ -5234,7 +5308,7 @@ namespace AppShelf
             if (!_canSave) { ShowSaveDisabled(); return; }
             using (Forms.FolderBrowserDialog dialog = new Forms.FolderBrowserDialog())
             {
-                dialog.Description = "Выберите папку для быстрого доступа из AppShelf";
+                dialog.Description = UiLanguage.T("Выберите папку для быстрого доступа из AppShelf", "Select a folder for quick access from AppShelf");
                 dialog.ShowNewFolderButton = false;
                 if (dialog.ShowDialog() == Forms.DialogResult.OK)
                     AddPaths(new string[] { dialog.SelectedPath });
@@ -5248,7 +5322,7 @@ namespace AppShelf
                 string folder = Environment.GetFolderPath(Environment.SpecialFolder.StartMenu);
                 Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true });
             }
-            catch (Exception ex) { ShowError("Не удалось открыть меню «Пуск».", ex); }
+            catch (Exception ex) { ShowError(UiLanguage.T("Не удалось открыть меню «Пуск».", "Could not open the Start menu."), ex); }
         }
 
         private void AddPaths(string[] paths)
@@ -5285,7 +5359,7 @@ namespace AppShelf
                             savedPath = ConfigStore.CopyShortcut(path);
                             createdShortcuts.Add(savedPath);
                         }
-                        catch (Exception ex) { ShowError("Не удалось сохранить копию ярлыка «" + path + "».", ex); continue; }
+                        catch (Exception ex) { ShowError(UiLanguage.T("Не удалось сохранить копию ярлыка «", "Could not save a copy of shortcut «") + path + "».", ex); continue; }
                     }
                     additions.Add(new AppItem
                     {
@@ -5303,7 +5377,7 @@ namespace AppShelf
                     if (!ContainsAppPath(pending.Items, addition.SourcePath ?? addition.Path)) pending.Items.Add(addition);
                 if (pending.Items.Count == _config.Items.Count)
                 {
-                    if (paths.Length != 0) ShowStatusMessage("Новых приложений нет: уже добавлены или не поддерживаются.");
+                    if (paths.Length != 0) ShowStatusMessage(UiLanguage.T("Новых приложений нет: уже добавлены или не поддерживаются.", "No new apps: already added or unsupported."));
                     return false;
                 }
                 if (!SaveConfigChanges(pending)) return false;
@@ -5407,7 +5481,7 @@ namespace AppShelf
                         if (initials.Length == 2) break;
                     }
             }
-            return initials.Length == 0 ? "П" : initials.ToString().ToUpperInvariant();
+            return initials.Length == 0 ? UiLanguage.T("П", "A") : initials.ToString().ToUpperInvariant();
         }
 
         private static FrameworkElement MakeFolderIcon(AppItem item, double size)
@@ -5488,8 +5562,8 @@ namespace AppShelf
                 ToolTip = item.Name + "\n" + (SiteLinks.ReadShortcutUrl(item.Path) == null
                     ? (item.SourcePath ?? item.Path)
                     : SiteLinks.ReadShortcutUrl(item.Path).AbsoluteUri) +
-                    (item.RunAsAdmin ? "\nПо умолчанию: запуск от администратора" : "") +
-                    "\nПравая кнопка — действия"
+                    (item.RunAsAdmin ? UiLanguage.T("\nПо умолчанию: запуск от администратора", "\nDefault: run as administrator") : "") +
+                    UiLanguage.T("\nПравая кнопка — действия", "\nRight-click for actions")
             };
             StackPanel inside = new StackPanel
             {
@@ -5531,7 +5605,7 @@ namespace AppShelf
                 inside.Children.Add(label);
                 if (item.RunAsAdmin)
                 {
-                    TextBlock uac = Text("◆  администратор", 10, AccentBrush);
+                    TextBlock uac = Text(UiLanguage.T("◆  администратор", "◆  administrator"), 10, AccentBrush);
                     uac.HorizontalAlignment = HorizontalAlignment.Center;
                     inside.Children.Add(uac);
                 }
@@ -5566,7 +5640,7 @@ namespace AppShelf
                 }
                 catch (Exception ex)
                 {
-                    ShowError("Не удалось переместить плитку перетаскиванием.", ex);
+                    ShowError(UiLanguage.T("Не удалось переместить плитку перетаскиванием.", "Could not move the tile by dragging."), ex);
                 }
                 finally
                 {
@@ -5628,15 +5702,15 @@ namespace AppShelf
         {
             switch (zone)
             {
-                case "top-center": return "Сверху по центру";
-                case "top-right": return "Сверху справа";
-                case "middle-left": return "По центру слева";
-                case "middle-center": return "По центру";
-                case "middle-right": return "По центру справа";
-                case "bottom-left": return "Снизу слева";
-                case "bottom-center": return "Снизу по центру";
-                case "bottom-right": return "Снизу справа";
-                default: return "Сверху слева";
+                case "top-center": return UiLanguage.T("Сверху по центру", "Top center");
+                case "top-right": return UiLanguage.T("Сверху справа", "Top right");
+                case "middle-left": return UiLanguage.T("По центру слева", "Middle left");
+                case "middle-center": return UiLanguage.T("По центру", "Center");
+                case "middle-right": return UiLanguage.T("По центру справа", "Middle right");
+                case "bottom-left": return UiLanguage.T("Снизу слева", "Bottom left");
+                case "bottom-center": return UiLanguage.T("Снизу по центру", "Bottom center");
+                case "bottom-right": return UiLanguage.T("Снизу справа", "Bottom right");
+                default: return UiLanguage.T("Сверху слева", "Top left");
             }
         }
 
@@ -5999,7 +6073,7 @@ namespace AppShelf
                             Padding = new Thickness(4),
                             AllowDrop = true,
                             Child = content,
-                            ToolTip = "Перетащи сюда группу: " + FreeGroupZoneLabel(key)
+                            ToolTip = UiLanguage.T("Перетащи сюда группу: ", "Drag a group here: ") + FreeGroupZoneLabel(key)
                         };
                         cell.Tag = new FreeGroupDropTarget(key, cell);
                         Grid.SetRow(cell, i / 3);
@@ -6041,7 +6115,7 @@ namespace AppShelf
                     {
                         IsExpanded = true, Foreground = WhiteBrush, Margin = new Thickness(0)
                     };
-                    TextBlock heading = Text((group.Length == 0 ? "Без группы" : group) +
+                    TextBlock heading = Text((group.Length == 0 ? UiLanguage.T("Без группы", "Ungrouped") : group) +
                         "  ·  " + inGroup, 15, WhiteBrush);
                     heading.FontWeight = FontWeights.SemiBold;
                     heading.Margin = new Thickness(5, 0, 0, 4);
@@ -6056,31 +6130,31 @@ namespace AppShelf
                         int position = orderedGroups.FindIndex(delegate(string name)
                         { return String.Equals(name, selectedGroup, StringComparison.OrdinalIgnoreCase); });
                         ContextMenu groupMenu = new ContextMenu();
-                        MenuItem up = MenuAction("Переместить выше", delegate { MoveGroup(selectedGroup, -1); });
+                        MenuItem up = MenuAction(UiLanguage.T("Переместить выше", "Move up"), delegate { MoveGroup(selectedGroup, -1); });
                         up.IsEnabled = _canSave && position > 0;
-                        MenuItem down = MenuAction("Переместить ниже", delegate { MoveGroup(selectedGroup, 1); });
+                        MenuItem down = MenuAction(UiLanguage.T("Переместить ниже", "Move down"), delegate { MoveGroup(selectedGroup, 1); });
                         down.IsEnabled = _canSave && position >= 0 && position < orderedGroups.Count - 1;
                         groupMenu.Items.Add(up);
                         groupMenu.Items.Add(down);
                         groupMenu.Items.Add(new Separator());
-                        groupMenu.Items.Add(MenuAction("Переименовать группу", delegate { RenameGroup(selectedGroup); }));
-                        groupMenu.Items.Add(MenuAction("Удалить группу", delegate { DeleteGroup(selectedGroup); }));
+                        groupMenu.Items.Add(MenuAction(UiLanguage.T("Переименовать группу", "Rename group"), delegate { RenameGroup(selectedGroup); }));
+                        groupMenu.Items.Add(MenuAction(UiLanguage.T("Удалить группу", "Delete group"), delegate { DeleteGroup(selectedGroup); }));
                         // Individual overrides are meaningful only for vertically
                         // stacked groups sized to their tiles, never in a compact grid.
                         if (NormalizeGroupLayoutMode(_config.GroupLayoutMode) == "vertical" &&
                             NormalizeGroupWidthMode(_config.GroupWidthMode) == "content")
                         {
                             groupMenu.Items.Add(new Separator());
-                            MenuItem alignMenu = new MenuItem { Header = "Выравнивание группы" };
+                            MenuItem alignMenu = new MenuItem { Header = UiLanguage.T("Выравнивание группы", "Group alignment") };
                             string current = null;
                             if (_config.GroupAlignmentOverrides != null)
                                 _config.GroupAlignmentOverrides.TryGetValue(selectedGroup, out current);
                             foreach (string option in new[] { "inherit", "left", "center", "right" })
                             {
                                 string selected = option;
-                                string label = option == "inherit" ? "По общему правилу" :
-                                    option == "left" ? "Слева" :
-                                    option == "center" ? "По центру" : "Справа";
+                                string label = option == "inherit" ? UiLanguage.T("По общему правилу", "Use shared setting") :
+                                    option == "left" ? UiLanguage.T("Слева", "Left") :
+                                    option == "center" ? UiLanguage.T("По центру", "Center") : UiLanguage.T("Справа", "Right");
                                 MenuItem choice = MenuAction(label, delegate
                                 { SetGroupAlignmentOverride(selectedGroup, selected); });
                                 choice.IsCheckable = true;
@@ -6112,7 +6186,7 @@ namespace AppShelf
                         if (freeMode)
                         {
                             groupMenu.Items.Add(new Separator());
-                            MenuItem zoneMenu = new MenuItem { Header = "Размещение группы" };
+                            MenuItem zoneMenu = new MenuItem { Header = UiLanguage.T("Размещение группы", "Group placement") };
                             foreach (string zoneOption in new[] { "inherit",
                                 "top-left", "top-center", "top-right",
                                 "middle-left", "middle-center", "middle-right",
@@ -6120,7 +6194,7 @@ namespace AppShelf
                             {
                                 string chosenZone = zoneOption;
                                 string caption = chosenZone == "inherit"
-                                    ? "По общему правилу" : FreeGroupZoneLabel(chosenZone);
+                                    ? UiLanguage.T("По общему правилу", "Use shared setting") : FreeGroupZoneLabel(chosenZone);
                                 MenuItem choice = MenuAction(caption, delegate
                                 { SetGroupZoneOverride(selectedGroup, chosenZone); });
                                 choice.IsCheckable = true;
@@ -6144,17 +6218,17 @@ namespace AppShelf
                         }
                         headerPanel.ContextMenu = groupMenu;
                         heading.ToolTip = heading.Text + "\n" + (freeMode
-                            ? "Правая кнопка — размещение группы и другие действия"
-                            : "Правая кнопка — порядок, переименование, удаление");
+                            ? UiLanguage.T("Правая кнопка — размещение группы и другие действия", "Right-click for group placement and other actions")
+                            : UiLanguage.T("Правая кнопка — порядок, переименование, удаление", "Right-click to reorder, rename or delete"));
 
                         // Drag by the dedicated handle, never by an application tile.
                         // A normal click on the heading still expands/collapses.
                         TextBlock grip = Text("⋮⋮", 19, MutedBrush);
                         grip.Margin = new Thickness(12, 0, 5, 4);
                         grip.Cursor = Cursors.SizeAll;
-                        grip.ToolTip = canvasMode ? "Перетащи группу по свободному полотну" : freeMode
-                            ? "Перетащи в одну из девяти зон или на группу в той же зоне"
-                            : "Перетащи на заголовок другой группы, чтобы поменять группы местами";
+                        grip.ToolTip = canvasMode ? UiLanguage.T("Перетащи группу по свободному полотну", "Drag the group across the free canvas") : freeMode
+                            ? UiLanguage.T("Перетащи в одну из девяти зон или на группу в той же зоне", "Drag to one of nine zones or onto a group in the same zone")
+                            : UiLanguage.T("Перетащи на заголовок другой группы, чтобы поменять группы местами", "Drag onto another group's header to swap groups");
                         DockPanel.SetDock(grip, Dock.Right);
                         headerPanel.Children.Add(grip);
                         Point canvasDragStart = new Point();
@@ -6198,7 +6272,7 @@ namespace AppShelf
                             }
                             catch (Exception ex)
                             {
-                                ShowError("Не удалось переместить группу.", ex);
+                                ShowError(UiLanguage.T("Не удалось переместить группу.", "Could not move the group."), ex);
                             }
                             finally
                             {
@@ -6232,7 +6306,7 @@ namespace AppShelf
                     if (canvasMode)
                     {
                         string key = "app:" + group;
-                        System.Windows.Automation.AutomationProperties.SetName(groupCard, group.Length == 0 ? "Без группы" : group);
+                        System.Windows.Automation.AutomationProperties.SetName(groupCard, group.Length == 0 ? UiLanguage.T("Без группы", "Ungrouped") : group);
                         int columns = (int)Math.Ceiling(NaturalGroupWidth(inGroup, 400) / _canvasBoard.CellStep);
                         _canvasBoard.AddCard(key, groupCard, columns, CanvasPosition(key));
                     }
@@ -6253,8 +6327,8 @@ namespace AppShelf
                 FluentUi.MainGroupBackground(_config.MainBackgroundPreset, FluentUi.NormalizeGroupOpacity(_config.GroupOpacity)),
                 FluentUi.MainGroupBorder(_config.MainBackgroundPreset));
             _empty.Text = _config.Items.Count == 0
-                ? "Пока здесь пусто.\n\nПеретащи EXE или ярлык из Проводника\nили нажми «+ Добавить»."
-                : "Ничего не найдено.";
+                ? UiLanguage.T("Пока здесь пусто.\n\nПеретащи EXE или ярлык из Проводника\nили нажми «+ Добавить».", "No apps here yet.\n\nDrag an EXE or shortcut from File Explorer\nor click + Add.")
+                : UiLanguage.T("Ничего не найдено.", "No results found.");
             _empty.Visibility = count == 0 && (!WidgetsInFreeLayout() || _pluginWidgets == null || !_pluginWidgets.HasWidgets)
                 ? Visibility.Visible : Visibility.Collapsed;
             ShowDefaultStatus(count);
@@ -6307,23 +6381,23 @@ namespace AppShelf
         {
             ContextMenu menu = new ContextMenu();
             bool folder = String.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase);
-            menu.Items.Add(MenuAction(folder ? "Открыть папку" : "Запустить",
+            menu.Items.Add(MenuAction(folder ? UiLanguage.T("Открыть папку", "Open folder") : UiLanguage.T("Запустить", "Launch"),
                 delegate { LaunchItem(item, false); }));
             Uri website = folder ? null : SiteLinks.ReadShortcutUrl(item.Path);
             if (folder)
             {
-                menu.Items.Add(MenuAction("Копировать путь", delegate
+                menu.Items.Add(MenuAction(UiLanguage.T("Копировать путь", "Copy path"), delegate
                 {
                     try { Clipboard.SetText(item.Path); }
-                    catch (Exception ex) { ShowError("Не удалось скопировать путь.", ex); }
+                    catch (Exception ex) { ShowError(UiLanguage.T("Не удалось скопировать путь.", "Could not copy path."), ex); }
                 }));
             }
             else if (website == null)
             {
-                menu.Items.Add(MenuAction("Запустить от администратора", delegate { LaunchItem(item, true); }));
+                menu.Items.Add(MenuAction(UiLanguage.T("Запустить от администратора", "Run as administrator"), delegate { LaunchItem(item, true); }));
                 MenuItem admin = new MenuItem
                 {
-                    Header = "Всегда запускать от администратора", IsCheckable = true,
+                    Header = UiLanguage.T("Всегда запускать от администратора", "Always run as administrator"), IsCheckable = true,
                     IsChecked = item.RunAsAdmin, IsEnabled = _canSave
                 };
                 admin.Click += delegate
@@ -6340,20 +6414,20 @@ namespace AppShelf
             else
             {
                 Uri address = website;
-                menu.Items.Add(MenuAction("Посмотреть адрес…", delegate { ShowSiteAddress(address); }));
-                menu.Items.Add(MenuAction("Копировать адрес", delegate
+                menu.Items.Add(MenuAction(UiLanguage.T("Посмотреть адрес…", "View address…"), delegate { ShowSiteAddress(address); }));
+                menu.Items.Add(MenuAction(UiLanguage.T("Копировать адрес", "Copy address"), delegate
                 {
                     try { Clipboard.SetText(address.AbsoluteUri); }
-                    catch (Exception ex) { ShowError("Не удалось скопировать адрес.", ex); }
+                    catch (Exception ex) { ShowError(UiLanguage.T("Не удалось скопировать адрес.", "Could not copy address."), ex); }
                 }));
-                MenuItem editSite = MenuAction("Изменить адрес…", delegate { EditSiteAddress(item); });
+                MenuItem editSite = MenuAction(UiLanguage.T("Изменить адрес…", "Edit address…"), delegate { EditSiteAddress(item); });
                 editSite.IsEnabled = _canSave;
                 menu.Items.Add(editSite);
             }
             menu.Items.Add(new Separator());
-            menu.Items.Add(MenuAction("Переименовать", delegate { RenameItem(item); }));
-            MenuItem groupsMenu = new MenuItem { Header = "Переместить в группу", IsEnabled = _canSave };
-            MenuItem ungrouped = MenuAction("Без группы", delegate { SetItemGroup(item, ""); });
+            menu.Items.Add(MenuAction(UiLanguage.T("Переименовать", "Rename"), delegate { RenameItem(item); }));
+            MenuItem groupsMenu = new MenuItem { Header = UiLanguage.T("Переместить в группу", "Move to group"), IsEnabled = _canSave };
+            MenuItem ungrouped = MenuAction(UiLanguage.T("Без группы", "Ungrouped"), delegate { SetItemGroup(item, ""); });
             ungrouped.IsCheckable = true;
             ungrouped.IsChecked = GroupOf(item).Length == 0;
             groupsMenu.Items.Add(ungrouped);
@@ -6366,19 +6440,19 @@ namespace AppShelf
                 groupsMenu.Items.Add(toGroup);
             }
             groupsMenu.Items.Add(new Separator());
-            groupsMenu.Items.Add(MenuAction("+ Создать группу…", delegate
+            groupsMenu.Items.Add(MenuAction(UiLanguage.T("+ Создать группу…", "+ Create group…"), delegate
             {
                 CreateGroup(item);
             }));
             menu.Items.Add(groupsMenu);
-            MenuItem left = MenuAction("Переместить левее", delegate { MoveItem(item, -1); });
-            MenuItem right = MenuAction("Переместить правее", delegate { MoveItem(item, 1); });
+            MenuItem left = MenuAction(UiLanguage.T("Переместить левее", "Move left"), delegate { MoveItem(item, -1); });
+            MenuItem right = MenuAction(UiLanguage.T("Переместить правее", "Move right"), delegate { MoveItem(item, 1); });
             left.IsEnabled = _canSave;
             right.IsEnabled = _canSave;
             menu.Items.Add(left);
             menu.Items.Add(right);
             menu.Items.Add(new Separator());
-            menu.Items.Add(MenuAction("Убрать из AppShelf", delegate { RemoveItem(item); }));
+            menu.Items.Add(MenuAction(UiLanguage.T("Убрать из AppShelf", "Remove from AppShelf"), delegate { RemoveItem(item); }));
             return menu;
         }
 
@@ -6387,7 +6461,7 @@ namespace AppShelf
             // The URL is selectable in a read-only field, including long addresses.
             Window dialog = new Window
             {
-                Title = "AppShelf — Адрес сайта", Owner = this,
+                Title = UiLanguage.T("AppShelf — Адрес сайта", "AppShelf — Website address"), Owner = this,
                 Width = 530, Height = 168, MinWidth = 390,
                 ResizeMode = ResizeMode.NoResize,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -6396,7 +6470,7 @@ namespace AppShelf
             };
             StackPanel layout = new StackPanel { Margin = new Thickness(16) };
             dialog.Content = layout;
-            layout.Children.Add(Text("Адрес сайта", 13, MutedBrush));
+            layout.Children.Add(Text(UiLanguage.T("Адрес сайта", "Website address"), 13, MutedBrush));
             TextBox link = new TextBox
             {
                 Text = uri.AbsoluteUri, IsReadOnly = true,
@@ -6411,14 +6485,14 @@ namespace AppShelf
                 HorizontalAlignment = HorizontalAlignment.Right
             };
             layout.Children.Add(buttons);
-            Button copy = ActionButton("Копировать", true);
+            Button copy = ActionButton(UiLanguage.T("Копировать", "Copy"), true);
             copy.Click += delegate
             {
                 try { Clipboard.SetText(uri.AbsoluteUri); }
-                catch (Exception ex) { ShowError("Не удалось скопировать адрес.", ex); }
+                catch (Exception ex) { ShowError(UiLanguage.T("Не удалось скопировать адрес.", "Could not copy address."), ex); }
             };
             buttons.Children.Add(copy);
-            Button close = ActionButton("Закрыть", false);
+            Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
             close.IsCancel = true;
             close.Click += delegate { dialog.Close(); };
             buttons.Children.Add(close);
@@ -6431,12 +6505,12 @@ namespace AppShelf
             if (!_canSave) { ShowSaveDisabled(); return; }
             Uri previous = SiteLinks.ReadShortcutUrl(item.Path);
             if (previous == null) return;
-            string proposed = InputDialog("Изменить адрес сайта", "Новый адрес сайта:", previous.AbsoluteUri);
+            string proposed = InputDialog(UiLanguage.T("Изменить адрес сайта", "Edit website address"), UiLanguage.T("Новый адрес сайта:", "New website address:"), previous.AbsoluteUri);
             if (proposed == null) return;
             Uri uri;
             if (!SiteLinks.TryNormalize(proposed, out uri))
             {
-                MessageBox.Show(this, "Введите корректный HTTP(S)-адрес.",
+                MessageBox.Show(this, UiLanguage.T("Введите корректный HTTP(S)-адрес.", "Enter a valid HTTP(S) address."),
                     "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
@@ -6448,7 +6522,7 @@ namespace AppShelf
                 if (duplicate != null &&
                     String.Equals(duplicate.AbsoluteUri, uri.AbsoluteUri, StringComparison.Ordinal))
                 {
-                    MessageBox.Show(this, "Этот сайт уже добавлен.",
+                    MessageBox.Show(this, UiLanguage.T("Этот сайт уже добавлен.", "This website is already added."),
                         "AppShelf", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
@@ -6465,9 +6539,9 @@ namespace AppShelf
                 pending.Items[index].RunAsAdmin = false;
                 if (!SaveConfigChanges(pending)) return;
                 RenderTiles();
-                ShowStatusMessage("Адрес сайта изменён: " + uri.AbsoluteUri);
+                ShowStatusMessage(UiLanguage.T("Адрес сайта изменён: ", "Website address changed: ") + uri.AbsoluteUri);
             }
-            catch (Exception ex) { ShowError("Не удалось изменить адрес сайта.", ex); }
+            catch (Exception ex) { ShowError(UiLanguage.T("Не удалось изменить адрес сайта.", "Could not edit website address."), ex); }
             finally
             {
                 if (created != null && !ContainsAppPath(_config.Items, created))
@@ -6484,15 +6558,15 @@ namespace AppShelf
             {
                 Launcher.Start(item, admin);
                 ShowStatusMessage(String.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase)
-                    ? "Открыта папка: " + item.Name
-                    : "Запущено: " + item.Name + (admin ? " (запрошены права администратора)" : ""));
+                    ? UiLanguage.T("Открыта папка: ", "Folder opened: ") + item.Name
+                    : UiLanguage.T("Запущено: ", "Launched: ") + item.Name + (admin ? UiLanguage.T(" (запрошены права администратора)", " (administrator privileges requested)") : ""));
             }
             catch (Win32Exception ex)
             {
-                if (ex.NativeErrorCode == 1223) ShowStatusMessage("Запуск от администратора отменён.");
-                else ShowError("Не удалось запустить «" + item.Name + "».", ex);
+                if (ex.NativeErrorCode == 1223) ShowStatusMessage(UiLanguage.T("Запуск от администратора отменён.", "Run as administrator canceled."));
+                else ShowError(UiLanguage.T("Не удалось запустить «", "Could not launch «") + item.Name + "».", ex);
             }
-            catch (Exception ex) { ShowError("Не удалось запустить «" + item.Name + "».", ex); }
+            catch (Exception ex) { ShowError(UiLanguage.T("Не удалось запустить «", "Could not launch «") + item.Name + "».", ex); }
         }
 
         private void SetBottomPanelMode(string mode)
@@ -6519,9 +6593,9 @@ namespace AppShelf
             if (!_canSave) { ShowSaveDisabled(); return; }
             if (enabled == _config.RdpKeepAwake) return;
             if (enabled && MessageBox.Show(this,
-                "AppShelf будет отправлять F15 при бездействии только внутри RDP-сеанса. " +
-                "Это не отменяет серверные политики. Включить?",
-                "AppShelf — антипростой RDP", MessageBoxButton.YesNo,
+                UiLanguage.T("AppShelf будет отправлять F15 при бездействии только внутри RDP-сеанса. ", "AppShelf sends F15 during inactivity only within an RDP session. ") +
+                UiLanguage.T("Это не отменяет серверные политики. Включить?", "This does not override server policies. Enable?"),
+                UiLanguage.T("AppShelf — антипростой RDP", "AppShelf — RDP keep-awake"), MessageBoxButton.YesNo,
                 MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             AppConfig pending = _config.Copy();
             pending.RdpKeepAwake = enabled;
@@ -6573,7 +6647,7 @@ namespace AppShelf
         private static string CompiledReleaseNotes(string versionText)
         {
             string notesVersion = null;
-            string notes = null;
+            string notes = null, notesEnglish = null;
             object[] metadata = typeof(MainWindow).Assembly.GetCustomAttributes(
                 typeof(System.Reflection.AssemblyMetadataAttribute), false);
             foreach (object attribute in metadata)
@@ -6583,7 +6657,10 @@ namespace AppShelf
                 if (value == null) continue;
                 if (value.Key == "AppShelf.ReleaseNotesVersion") notesVersion = value.Value;
                 else if (value.Key == "AppShelf.ReleaseNotes") notes = value.Value;
+                else if (value.Key == "AppShelf.ReleaseNotesEn") notesEnglish = value.Value;
             }
+            if (UiLanguage.Current == UiLanguage.English && !String.IsNullOrWhiteSpace(notesEnglish))
+                notes = notesEnglish;
             // Fail closed when release preparation updates the number but not the notes.
             return String.Equals(notesVersion, versionText, StringComparison.Ordinal) &&
                 !String.IsNullOrWhiteSpace(notes) ? notes : null;
@@ -6594,7 +6671,7 @@ namespace AppShelf
             string versionText = AppUpdate.InstalledVersionText();
             Window dialog = new Window
             {
-                Title = "AppShelf — О программе", Owner = this,
+                Title = UiLanguage.T("AppShelf — О программе", "AppShelf — About"), Owner = this,
                 Width = 460, Height = 390, MinWidth = 380, MinHeight = 245,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Background = BackgroundBrush, Foreground = WhiteBrush,
@@ -6612,13 +6689,13 @@ namespace AppShelf
             };
             DockPanel.SetDock(actions, Dock.Bottom);
             root.Children.Add(actions);
-            Button license = ActionButton("Лицензия", false);
+            Button license = ActionButton(UiLanguage.T("Лицензия", "License"), false);
             license.Click += delegate
             {
                 try { Process.Start(new ProcessStartInfo(
                     "https://github.com/mishakov1c/app_shelf/blob/main/LICENSE")
                     { UseShellExecute = true }); }
-                catch (Exception ex) { ShowError("Не удалось открыть лицензию.", ex); }
+                catch (Exception ex) { ShowError(UiLanguage.T("Не удалось открыть лицензию.", "Could not open license."), ex); }
             };
             actions.Children.Add(license);
             Button repository = ActionButton("GitHub", false);
@@ -6626,13 +6703,13 @@ namespace AppShelf
             {
                 try { Process.Start(new ProcessStartInfo("https://github.com/mishakov1c/app_shelf")
                     { UseShellExecute = true }); }
-                catch (Exception ex) { ShowError("Не удалось открыть репозиторий.", ex); }
+                catch (Exception ex) { ShowError(UiLanguage.T("Не удалось открыть репозиторий.", "Could not open repository."), ex); }
             };
             actions.Children.Add(repository);
-            Button updates = ActionButton("Проверить обновления", false);
+            Button updates = ActionButton(UiLanguage.T("Проверить обновления", "Check for updates"), false);
             updates.Click += delegate { ShowUpdateWindow(dialog); };
             actions.Children.Add(updates);
-            Button close = ActionButton("Закрыть", true);
+            Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), true);
             close.Click += delegate { dialog.Close(); };
             actions.Children.Add(close);
 
@@ -6653,20 +6730,20 @@ namespace AppShelf
             TextBlock title = Text("AppShelf", 23, WhiteBrush);
             title.FontWeight = FontWeights.Bold;
             header.Children.Add(title);
-            TextBlock number = Text("Версия " + versionText, 14, AccentBrush);
+            TextBlock number = Text(UiLanguage.T("Версия ", "Version ") + versionText, 14, AccentBrush);
             number.Margin = new Thickness(0, 8, 0, 10);
             header.Children.Add(number);
             TextBlock description = Text(
-                "Панель быстрого запуска приложений с напоминаниями, таймерами и инструментами Windows.",
+                UiLanguage.T("Панель быстрого запуска приложений с напоминаниями, таймерами и инструментами Windows.", "Quick application launcher with reminders, timers and Windows tools."),
                 12, MutedBrush);
             description.TextWrapping = TextWrapping.Wrap;
             header.Children.Add(description);
-            TextBlock author = Text("Автор: mishakov1c", 12, MutedBrush);
+            TextBlock author = Text(UiLanguage.T("Автор: mishakov1c", "Author: mishakov1c"), 12, MutedBrush);
             author.Margin = new Thickness(0, 10, 0, 8);
             header.Children.Add(author);
             TextBlock licenseNotice = Text(
                 "© 2026 mishakov1c · GNU GPL v3 (GPL-3.0-only).\n" +
-                "Программа предоставляется без каких-либо гарантий. Полный текст — «Лицензия».",
+                UiLanguage.T("Программа предоставляется без каких-либо гарантий. Полный текст — «Лицензия».", "This program is provided without warranty. See License for the full text."),
                 11, MutedBrush);
             licenseNotice.TextWrapping = TextWrapping.Wrap;
             licenseNotice.Margin = new Thickness(0, 0, 0, 12);
@@ -6674,7 +6751,7 @@ namespace AppShelf
 
             StackPanel notesContent = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
             scrollContent.Children.Add(notesContent);
-            TextBlock whatsNew = Text("Что нового в версии " + versionText, 14, WhiteBrush);
+            TextBlock whatsNew = Text(UiLanguage.T("Что нового в версии ", "What's new in version ") + versionText, 14, WhiteBrush);
             whatsNew.FontWeight = FontWeights.SemiBold;
             whatsNew.Margin = new Thickness(0, 0, 0, 8);
             notesContent.Children.Add(whatsNew);
@@ -6682,7 +6759,7 @@ namespace AppShelf
             if (notes == null)
             {
                 TextBlock empty = Text(
-                    "Список изменений для этой сборки не указан. Полная история версий — на GitHub.",
+                    UiLanguage.T("Список изменений для этой сборки не указан. Полная история версий — на GitHub.", "No release notes for this build. See GitHub for the full version history."),
                     12, MutedBrush);
                 empty.TextWrapping = TextWrapping.Wrap;
                 notesContent.Children.Add(empty);
@@ -6723,13 +6800,13 @@ namespace AppShelf
                 Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right
             };
             layout.Children.Add(row);
-            Button ok = ActionButton("Сохранить", true);
+            Button ok = ActionButton(UiLanguage.T("Сохранить", "Save"), true);
             ok.IsDefault = true;
             ok.Click += delegate
             {
                 if (!String.IsNullOrWhiteSpace(edit.Text)) dialog.DialogResult = true;
             };
-            Button cancel = ActionButton("Отмена", false);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
             cancel.IsCancel = true;
             cancel.Click += delegate { dialog.DialogResult = false; };
             row.Children.Add(ok);
@@ -6746,11 +6823,11 @@ namespace AppShelf
         private string CreateGroup(AppItem item)
         {
             if (!_canSave) { ShowSaveDisabled(); return null; }
-            string name = InputDialog("Новая группа", "Название группы:", "");
+            string name = InputDialog(UiLanguage.T("Новая группа", "New group"), UiLanguage.T("Название группы:", "Group name:"), "");
             if (String.IsNullOrWhiteSpace(name)) return null;
             if (ContainsGroup(AllGroups(), name))
             {
-                MessageBox.Show(this, "Такая группа уже существует.", "AppShelf", MessageBoxButton.OK,
+                MessageBox.Show(this, UiLanguage.T("Такая группа уже существует.", "A group with this name already exists."), "AppShelf", MessageBoxButton.OK,
                     MessageBoxImage.Information);
                 return null;
             }
@@ -6847,11 +6924,11 @@ namespace AppShelf
         private void RenameGroup(string name)
         {
             if (!_canSave) { ShowSaveDisabled(); return; }
-            string newName = InputDialog("Переименовать группу", "Новое название:", name);
+            string newName = InputDialog(UiLanguage.T("Переименовать группу", "Rename group"), UiLanguage.T("Новое название:", "New name:"), name);
             if (String.IsNullOrWhiteSpace(newName) || newName == name) return;
             if (ContainsGroup(AllGroups(), newName))
             {
-                MessageBox.Show(this, "Такая группа уже существует.", "AppShelf", MessageBoxButton.OK,
+                MessageBox.Show(this, UiLanguage.T("Такая группа уже существует.", "A group with this name already exists."), "AppShelf", MessageBoxButton.OK,
                     MessageBoxImage.Information);
                 return;
             }
@@ -6902,8 +6979,8 @@ namespace AppShelf
         private void DeleteGroup(string name)
         {
             if (!_canSave) { ShowSaveDisabled(); return; }
-            if (MessageBox.Show(this, "Удалить группу «" + name + "»?\n" +
-                "Приложения останутся в AppShelf и перейдут в «Без группы».", "AppShelf",
+            if (MessageBox.Show(this, UiLanguage.T("Удалить группу «", "Delete group «") + name + "»?\n" +
+                UiLanguage.T("Приложения останутся в AppShelf и перейдут в «Без группы».", "Applications will remain in AppShelf and move to Ungrouped."), "AppShelf",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             AppConfig pending = _config.Copy();
             pending.Groups.RemoveAll(delegate(string group)
@@ -6967,8 +7044,8 @@ namespace AppShelf
             if (!_canSave) { ShowSaveDisabled(); return; }
             string name = InputDialog(
                 String.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase)
-                    ? "Переименовать папку в AppShelf" : "Переименовать приложение",
-                "Подпись плитки:", item.Name);
+                    ? UiLanguage.T("Переименовать папку в AppShelf", "Rename folder in AppShelf") : UiLanguage.T("Переименовать приложение", "Rename application"),
+                UiLanguage.T("Подпись плитки:", "Tile label:"), item.Name);
             if (String.IsNullOrWhiteSpace(name)) return;
             int index = _config.Items.IndexOf(item);
             if (index < 0) return;
@@ -6980,10 +7057,10 @@ namespace AppShelf
         private void RemoveItem(AppItem item)
         {
             if (!_canSave) { ShowSaveDisabled(); return; }
-            if (MessageBox.Show(this, "Убрать «" + item.Name + "» из AppShelf?\n" +
+            if (MessageBox.Show(this, UiLanguage.T("Убрать «", "Remove «") + item.Name + UiLanguage.T("» из AppShelf?\n", "» from AppShelf?\n") +
                 (String.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase)
-                    ? "Сама папка и её содержимое не будут удалены."
-                    : "Оригинальный ярлык и программа не будут удалены."), "AppShelf",
+                    ? UiLanguage.T("Сама папка и её содержимое не будут удалены.", "The folder and its contents will not be deleted.")
+                    : UiLanguage.T("Оригинальный ярлык и программа не будут удалены.", "The original shortcut and program will not be deleted.")), "AppShelf",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             int index = _config.Items.IndexOf(item);
             if (index < 0) return;
@@ -7021,11 +7098,11 @@ namespace AppShelf
                 NotificationAudio.PlayCountdown(_config);
                 if (_trayIcon != null)
                 {
-                    try { _trayIcon.ShowBalloonTip(6000, "AppShelf · Таймер",
-                        "Время вышло.", Forms.ToolTipIcon.Info); }
+                    try { _trayIcon.ShowBalloonTip(6000, UiLanguage.T("AppShelf · Таймер", "AppShelf · Timer"),
+                        UiLanguage.T("Время вышло.", "Time is up."), Forms.ToolTipIcon.Info); }
                     catch (Exception ex) { ConfigStore.Log(ex); }
                 }
-                ShowStatusMessage("Таймер завершён.");
+                ShowStatusMessage(UiLanguage.T("Таймер завершён.", "Timer completed."));
             }
             UpdateCountdownUi();
         }
@@ -7043,16 +7120,16 @@ namespace AppShelf
             if (_countdownEngine == null) return;
             string clock = CountdownClock(_countdownEngine.RemainingAt(DateTime.UtcNow));
             if (_countdownText != null)
-                _countdownText.Text = "Таймер: " + clock +
+                _countdownText.Text = UiLanguage.T("Таймер: ", "Timer: ") + clock +
                     (_countdownEngine.Running ? " ▶" : _countdownEngine.Paused ? " ⏸" : "");
             if (_countdownClock != null) _countdownClock.Text = clock;
             if (_countdownStage != null)
-                _countdownStage.Text = _countdownEngine.Completed ? "Время вышло" :
-                    _countdownEngine.Running ? "Идёт отсчёт" :
-                    _countdownEngine.Paused ? "Пауза" : "Готов к запуску";
+                _countdownStage.Text = _countdownEngine.Completed ? UiLanguage.T("Время вышло", "Time is up") :
+                    _countdownEngine.Running ? UiLanguage.T("Идёт отсчёт", "Counting down") :
+                    _countdownEngine.Paused ? UiLanguage.T("Пауза", "Paused") : UiLanguage.T("Готов к запуску", "Ready to start");
             if (_countdownToggle != null)
-                _countdownToggle.Content = _countdownEngine.Running ? "Пауза" :
-                    _countdownEngine.Paused ? "Продолжить" : "Старт";
+                _countdownToggle.Content = _countdownEngine.Running ? UiLanguage.T("Пауза", "Pause") :
+                    _countdownEngine.Paused ? UiLanguage.T("Продолжить", "Resume") : UiLanguage.T("Старт", "Start");
             bool editable = !_countdownEngine.Running && !_countdownEngine.Paused;
             if (_countdownHours != null) _countdownHours.IsEnabled = editable;
             if (_countdownMinutes != null) _countdownMinutes.IsEnabled = editable;
@@ -7071,11 +7148,11 @@ namespace AppShelf
                     NotificationAudio.PlayCountdown(_config);
                     if (_trayIcon != null)
                     {
-                        try { _trayIcon.ShowBalloonTip(6000, "AppShelf · Таймер",
-                            "Время вышло.", Forms.ToolTipIcon.Info); }
+                        try { _trayIcon.ShowBalloonTip(6000, UiLanguage.T("AppShelf · Таймер", "AppShelf · Timer"),
+                            UiLanguage.T("Время вышло.", "Time is up."), Forms.ToolTipIcon.Info); }
                         catch (Exception ex) { ConfigStore.Log(ex); }
                     }
-                    ShowStatusMessage("Таймер завершён.");
+                    ShowStatusMessage(UiLanguage.T("Таймер завершён.", "Timer completed."));
                 }
                 else _countdownEngine.Pause(now);
             }
@@ -7088,8 +7165,8 @@ namespace AppShelf
                     !Int32.TryParse(_countdownSeconds.Text, out sec) || sec < 0 || sec > 59 ||
                     h + m + sec == 0)
                 {
-                    MessageBox.Show(_countdownWindow, "Укажи время от 00:00:01 до 23:59:59.",
-                        "AppShelf · Таймер", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageBox.Show(_countdownWindow, UiLanguage.T("Укажи время от 00:00:01 до 23:59:59.", "Enter a duration from 00:00:01 to 23:59:59."),
+                        UiLanguage.T("AppShelf · Таймер", "AppShelf · Timer"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
                 int duration = h * 3600 + m * 60 + sec;
@@ -7123,7 +7200,7 @@ namespace AppShelf
             }
             Window dialog = new Window
             {
-                Title = "AppShelf — таймер", Owner = this, Width = 460, Height = 380,
+                Title = UiLanguage.T("AppShelf — таймер", "AppShelf — Timer"), Owner = this, Width = 460, Height = 380,
                 MinWidth = 425, MinHeight = 360,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
@@ -7131,7 +7208,7 @@ namespace AppShelf
             _countdownWindow = dialog;
             StackPanel panel = new StackPanel { Margin = new Thickness(22) };
             dialog.Content = panel;
-            TextBlock heading = Text("ТАЙМЕР ОБРАТНОГО ОТСЧЁТА", 11, AccentBrush);
+            TextBlock heading = Text(UiLanguage.T("ТАЙМЕР ОБРАТНОГО ОТСЧЁТА", "COUNTDOWN TIMER"), 11, AccentBrush);
             heading.FontWeight = FontWeights.SemiBold;
             heading.Margin = new Thickness(0, 0, 0, 8);
             panel.Children.Add(heading);
@@ -7142,26 +7219,26 @@ namespace AppShelf
             _countdownClock.Margin = new Thickness(0, 8, 0, 15);
             panel.Children.Add(_countdownClock);
             WrapPanel buttons = new WrapPanel();
-            _countdownToggle = ActionButton("Старт", true);
+            _countdownToggle = ActionButton(UiLanguage.T("Старт", "Start"), true);
             _countdownToggle.Click += delegate { ToggleCountdown(); };
             buttons.Children.Add(_countdownToggle);
-            Button reset = ActionButton("Сброс", false);
+            Button reset = ActionButton(UiLanguage.T("Сброс", "Reset"), false);
             reset.Click += delegate { ResetCountdown(); };
             buttons.Children.Add(reset);
             panel.Children.Add(buttons);
-            TextBlock hint = Text("Длительность (часы / минуты / секунды):", 12, MutedBrush);
+            TextBlock hint = Text(UiLanguage.T("Длительность (часы / минуты / секунды):", "Duration (hours / minutes / seconds):"), 12, MutedBrush);
             hint.Margin = new Thickness(0, 7, 0, 5);
             panel.Children.Add(hint);
             WrapPanel fields = new WrapPanel();
             panel.Children.Add(fields);
             int duration = _countdownEngine.DurationSeconds;
-            _countdownHours = PomodoroNumberBox(fields, "Часы", duration / 3600);
-            _countdownMinutes = PomodoroNumberBox(fields, "Минуты", duration / 60 % 60);
-            _countdownSeconds = PomodoroNumberBox(fields, "Секунды", duration % 60);
+            _countdownHours = PomodoroNumberBox(fields, UiLanguage.T("Часы", "Hours"), duration / 3600);
+            _countdownMinutes = PomodoroNumberBox(fields, UiLanguage.T("Минуты", "Minutes"), duration / 60 % 60);
+            _countdownSeconds = PomodoroNumberBox(fields, UiLanguage.T("Секунды", "Seconds"), duration % 60);
             _countdownHours.MaxLength = 2;
             _countdownMinutes.MaxLength = 2;
             _countdownSeconds.MaxLength = 2;
-            TextBlock soundHint = Text("Звук настраивается в общих настройках AppShelf.", 11, MutedBrush);
+            TextBlock soundHint = Text(UiLanguage.T("Звук настраивается в общих настройках AppShelf.", "Sound is configured in AppShelf settings."), 11, MutedBrush);
             soundHint.Margin = new Thickness(0, 12, 0, 0);
             panel.Children.Add(soundHint);
             dialog.Closed += delegate
@@ -7180,8 +7257,8 @@ namespace AppShelf
 
         private string PomodoroPhaseName()
         {
-            if (_pomodoroPhase == 0) return "Работа";
-            return _pomodoroPhase == 1 ? "Короткий перерыв" : "Длинный перерыв";
+            if (_pomodoroPhase == 0) return UiLanguage.T("Работа", "Work");
+            return _pomodoroPhase == 1 ? UiLanguage.T("Короткий перерыв", "Short break") : UiLanguage.T("Длинный перерыв", "Long break");
         }
 
         private TimeSpan PomodoroPhaseDuration()
@@ -7211,16 +7288,16 @@ namespace AppShelf
                 }
                 else _pomodoroPhase = 0;
                 _pomodoroRemaining = PomodoroPhaseDuration();
-                string message = workFinished ? "Работа закончена. Пора сделать перерыв." :
-                    "Перерыв закончился. Можно начинать работу.";
+                string message = workFinished ? UiLanguage.T("Работа закончена. Пора сделать перерыв.", "Work is complete. Time for a break.") :
+                    UiLanguage.T("Перерыв закончился. Можно начинать работу.", "Break is over. Time to start working.");
                 NotificationAudio.PlayPomodoro(_config);
                 if (_trayIcon != null)
                 {
-                    try { _trayIcon.ShowBalloonTip(6000, "AppShelf · Помодоро", message,
+                    try { _trayIcon.ShowBalloonTip(6000, UiLanguage.T("AppShelf · Помодоро", "AppShelf · Pomodoro"), message,
                         Forms.ToolTipIcon.Info); }
                     catch (Exception ex) { ConfigStore.Log(ex); }
                 }
-                ShowStatusMessage(message + " Следующий этап запускается вручную.");
+                ShowStatusMessage(message + UiLanguage.T(" Следующий этап запускается вручную.", " Start the next phase manually."));
             }
             UpdatePomodoroUi();
         }
@@ -7231,13 +7308,13 @@ namespace AppShelf
             int seconds = Math.Max(0, (int)Math.Ceiling(left.TotalSeconds));
             string clock = (seconds / 60).ToString("00") + ":" + (seconds % 60).ToString("00");
             if (_pomodoro != null)
-                _pomodoro.Text = "Помодоро: " + PomodoroPhaseName() + " " + clock +
+                _pomodoro.Text = UiLanguage.T("Помодоро: ", "Pomodoro: ") + PomodoroPhaseName() + " " + clock +
                     (_pomodoroRunning ? " ▶" : " ⏸");
             if (_pomodoroClock != null) _pomodoroClock.Text = clock;
             if (_pomodoroStage != null)
-                _pomodoroStage.Text = PomodoroPhaseName() + " · завершено рабочих этапов: " + _completedPomodoros;
+                _pomodoroStage.Text = PomodoroPhaseName() + UiLanguage.T(" · завершено рабочих этапов: ", " · completed work phases: ") + _completedPomodoros;
             if (_pomodoroToggle != null)
-                _pomodoroToggle.Content = _pomodoroRunning ? "Пауза" : "Старт";
+                _pomodoroToggle.Content = _pomodoroRunning ? UiLanguage.T("Пауза", "Pause") : UiLanguage.T("Старт", "Start");
         }
 
         private void TogglePomodoro()
@@ -7275,7 +7352,7 @@ namespace AppShelf
             }
             Window dialog = new Window
             {
-                Title = "AppShelf — Помодоро", Owner = this, Width = 475, Height = 410,
+                Title = UiLanguage.T("AppShelf — Помодоро", "AppShelf — Pomodoro"), Owner = this, Width = 475, Height = 410,
                 MinWidth = 435, MinHeight = 380,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
@@ -7283,7 +7360,7 @@ namespace AppShelf
             _pomodoroWindow = dialog;
             StackPanel panel = new StackPanel { Margin = new Thickness(22) };
             dialog.Content = panel;
-            TextBlock focusCaption = Text("ТАЙМЕР ФОКУСА", 11, AccentBrush);
+            TextBlock focusCaption = Text(UiLanguage.T("ТАЙМЕР ФОКУСА", "FOCUS TIMER"), 11, AccentBrush);
             focusCaption.FontWeight = FontWeights.SemiBold;
             focusCaption.Margin = new Thickness(0, 0, 0, 9);
             panel.Children.Add(focusCaption);
@@ -7295,22 +7372,22 @@ namespace AppShelf
             panel.Children.Add(_pomodoroClock);
             WrapPanel buttons = new WrapPanel();
             panel.Children.Add(buttons);
-            _pomodoroToggle = ActionButton("Старт", true);
+            _pomodoroToggle = ActionButton(UiLanguage.T("Старт", "Start"), true);
             _pomodoroToggle.Click += delegate { TogglePomodoro(); };
             buttons.Children.Add(_pomodoroToggle);
-            Button reset = ActionButton("Сброс", false);
+            Button reset = ActionButton(UiLanguage.T("Сброс", "Reset"), false);
             reset.Click += delegate { ResetPomodoro(false); };
             buttons.Children.Add(reset);
-            Button skip = ActionButton("Следующий этап", false);
+            Button skip = ActionButton(UiLanguage.T("Следующий этап", "Next phase"), false);
             skip.Click += delegate { ResetPomodoro(true); };
             buttons.Children.Add(skip);
-            panel.Children.Add(Text("Интервалы, минут (применяются после сброса или к следующему этапу):", 12, MutedBrush));
+            panel.Children.Add(Text(UiLanguage.T("Интервалы, минут (применяются после сброса или к следующему этапу):", "Intervals in minutes (apply after reset or to the next phase):"), 12, MutedBrush));
             WrapPanel settingRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 3) };
             panel.Children.Add(settingRow);
-            TextBox work = PomodoroNumberBox(settingRow, "Работа", _config.PomodoroWorkMinutes);
-            TextBox shortBreak = PomodoroNumberBox(settingRow, "Короткий", _config.PomodoroShortMinutes);
-            TextBox longBreak = PomodoroNumberBox(settingRow, "Длинный", _config.PomodoroLongMinutes);
-            Button apply = ActionButton("Сохранить интервалы", false);
+            TextBox work = PomodoroNumberBox(settingRow, UiLanguage.T("Работа", "Work"), _config.PomodoroWorkMinutes);
+            TextBox shortBreak = PomodoroNumberBox(settingRow, UiLanguage.T("Короткий", "Short"), _config.PomodoroShortMinutes);
+            TextBox longBreak = PomodoroNumberBox(settingRow, UiLanguage.T("Длинный", "Long"), _config.PomodoroLongMinutes);
+            Button apply = ActionButton(UiLanguage.T("Сохранить интервалы", "Save intervals"), false);
             apply.IsEnabled = _canSave;
             apply.Margin = new Thickness(0, 9, 0, 4);
             apply.Click += delegate
@@ -7320,8 +7397,8 @@ namespace AppShelf
                     !Int32.TryParse(shortBreak.Text, out sb) || sb < 1 || sb > 120 ||
                     !Int32.TryParse(longBreak.Text, out lb) || lb < 1 || lb > 120)
                 {
-                    MessageBox.Show(dialog, "Работа: 1–240 минут, перерывы: 1–120 минут.",
-                        "Помодоро", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageBox.Show(dialog, UiLanguage.T("Работа: 1–240 минут, перерывы: 1–120 минут.", "Work: 1–240 minutes; breaks: 1–120 minutes."),
+                        UiLanguage.T("Помодоро", "Pomodoro"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
                 AppConfig pending = _config.Copy();
@@ -7329,7 +7406,7 @@ namespace AppShelf
                 pending.PomodoroShortMinutes = sb;
                 pending.PomodoroLongMinutes = lb;
                 if (!SaveConfigChanges(pending)) return;
-                ShowStatusMessage("Интервалы Помодоро сохранены.");
+                ShowStatusMessage(UiLanguage.T("Интервалы Помодоро сохранены.", "Pomodoro intervals saved."));
             };
             panel.Children.Add(apply);
             dialog.Closed += delegate
@@ -7357,9 +7434,9 @@ namespace AppShelf
         private void UpdateRdpStatus()
         {
             if (_rdpStatus == null) return;
-            if (!_config.RdpKeepAwake) _rdpStatus.Text = "RDP: выключено";
-            else if (!RdpKeepAwake.IsRemoteSession()) _rdpStatus.Text = "RDP: не удалённый сеанс";
-            else _rdpStatus.Text = "RDP: антипростой включён";
+            if (!_config.RdpKeepAwake) _rdpStatus.Text = UiLanguage.T("RDP: выключено", "RDP: disabled");
+            else if (!RdpKeepAwake.IsRemoteSession()) _rdpStatus.Text = UiLanguage.T("RDP: не удалённый сеанс", "RDP: not a remote session");
+            else _rdpStatus.Text = UiLanguage.T("RDP: антипростой включён", "RDP: keep-awake enabled");
         }
 
         private void TickRdpKeepAwake()
@@ -7375,7 +7452,7 @@ namespace AppShelf
             int start = controls.IndexOf(first);
             int end = controls.IndexOf(last);
             if (start < 0 || end < start)
-                throw new InvalidOperationException("Не удалось собрать раздел настроек.");
+                throw new InvalidOperationException(UiLanguage.T("Не удалось собрать раздел настроек.", "Could not assemble settings section."));
             return controls.GetRange(start, end - start + 1);
         }
 
@@ -7427,7 +7504,7 @@ namespace AppShelf
             caption.Children.Add(label);
             header.Content = caption;
             header.Tag = key;
-            header.ToolTip = "Развернуть или свернуть раздел " + title;
+            header.ToolTip = UiLanguage.T("Развернуть или свернуть раздел ", "Expand or collapse section ") + title;
             header.Click += delegate { toggle(key); };
             Border heading = new Border
             {
@@ -7498,7 +7575,7 @@ namespace AppShelf
             if (!_canSave) { ShowSaveDisabled(); return; }
             Window dialog = new Window
             {
-                Title = "AppShelf — галерея фонов", Owner = this,
+                Title = UiLanguage.T("AppShelf — галерея фонов", "AppShelf — Background gallery"), Owner = this,
                 Width = 745, Height = 535, MinWidth = 495, MinHeight = 385,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
@@ -7509,17 +7586,17 @@ namespace AppShelf
             StackPanel header = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
             DockPanel.SetDock(header, Dock.Top);
             root.Children.Add(header);
-            TextBlock heading = Text("Выбрать фон AppShelf", 23, WhiteBrush);
+            TextBlock heading = Text(UiLanguage.T("Выбрать фон AppShelf", "Choose an AppShelf background"), 23, WhiteBrush);
             heading.FontWeight = FontWeights.Bold;
             header.Children.Add(heading);
             TextBlock explanation = Text(
-                "Нажми на изображение, чтобы сразу применить его. Добавлять и удалять фоны можно в настройках.",
+                UiLanguage.T("Нажми на изображение, чтобы сразу применить его. Добавлять и удалять фоны можно в настройках.", "Click an image to apply it immediately. Add or remove backgrounds in Settings."),
                 12, MutedBrush);
             explanation.TextWrapping = TextWrapping.Wrap;
             explanation.Margin = new Thickness(0, 5, 0, 0);
             header.Children.Add(explanation);
 
-            Button close = ActionButton("Закрыть", false);
+            Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
             close.HorizontalAlignment = HorizontalAlignment.Right;
             close.Margin = new Thickness(0, 10, 0, 0);
             close.Click += delegate { dialog.Close(); };
@@ -7546,10 +7623,10 @@ namespace AppShelf
             foreach (string preset in presets)
             {
                 string selectedPreset = preset;
-                string label = preset == "blue-arcs" ? "Синие дуги" :
-                    preset == "midnight" ? "Полночь" :
-                    preset == "graphite" ? "Графит" :
-                    preset == "classic" ? "Классический" :
+                string label = preset == "blue-arcs" ? UiLanguage.T("Синие дуги", "Blue arcs") :
+                    preset == "midnight" ? UiLanguage.T("Полночь", "Midnight") :
+                    preset == "graphite" ? UiLanguage.T("Графит", "Graphite") :
+                    preset == "classic" ? UiLanguage.T("Классический", "Classic") :
                     CustomBackgroundStore.DisplayName(preset);
                 Brush thumbnail = BackgroundGalleryThumbnail(preset);
                 Button choice = ActionButton("", false);
@@ -7567,7 +7644,7 @@ namespace AppShelf
                     CornerRadius = new CornerRadius(6)
                 };
                 content.Children.Add(picture);
-                TextBlock caption = Text(thumbnail == null ? label + " (не удалось прочитать)" : label,
+                TextBlock caption = Text(thumbnail == null ? label + UiLanguage.T(" (не удалось прочитать)", " (could not read image)") : label,
                     12, WhiteBrush);
                 caption.TextTrimming = TextTrimming.CharacterEllipsis;
                 caption.MaxWidth = 190;
@@ -7611,12 +7688,12 @@ namespace AppShelf
             try { startupState = WindowsStartup.Read(); }
             catch (Exception ex)
             {
-                ShowError("Не удалось прочитать автозапуск Windows.", ex);
+                ShowError(UiLanguage.T("Не удалось прочитать автозапуск Windows.", "Could not read Windows startup settings."), ex);
                 return;
             }
             Window dialog = new Window
             {
-                Title = "AppShelf — настройки", Owner = this, Width = 555, Height = 555,
+                Title = UiLanguage.T("AppShelf — настройки", "AppShelf — settings"), Owner = this, Width = 555, Height = 555,
                 MinWidth = 490, MinHeight = 430,
                 ResizeMode = ResizeMode.CanResize, WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
@@ -7629,27 +7706,27 @@ namespace AppShelf
             StackPanel layout = new StackPanel { Margin = new Thickness(22, 19, 22, 12) };
             settingsScroll.Content = layout;
             settingsRoot.Children.Add(settingsScroll);
-            TextBlock settingsTitle = Text("Настройки", 24, WhiteBrush);
+            TextBlock settingsTitle = Text(UiLanguage.T("Настройки", "Settings"), 24, WhiteBrush);
             settingsTitle.FontWeight = FontWeights.Bold;
             settingsTitle.Margin = new Thickness(0, 0, 0, 2);
             layout.Children.Add(settingsTitle);
-            TextBlock settingsHint = Text("Настрой панель под свой рабочий процесс.", 12, MutedBrush);
+            TextBlock settingsHint = Text(UiLanguage.T("Настрой панель под свой рабочий процесс.", "Customize the launcher for your workflow."), 12, MutedBrush);
             settingsHint.Margin = new Thickness(0, 0, 0, 19);
             layout.Children.Add(settingsHint);
-            TextBlock panelTitle = Text("НИЖНЯЯ ПАНЕЛЬ", 11, AccentBrush);
+            TextBlock panelTitle = Text(UiLanguage.T("НИЖНЯЯ ПАНЕЛЬ", "BOTTOM PANEL"), 11, AccentBrush);
             panelTitle.FontWeight = FontWeights.SemiBold;
             panelTitle.Margin = new Thickness(0, 0, 0, 12);
             layout.Children.Add(panelTitle);
-            layout.Children.Add(Text("Режим отображения:", 12, MutedBrush));
+            layout.Children.Add(Text(UiLanguage.T("Режим отображения:", "Display mode:"), 12, MutedBrush));
             ComboBox panelMode = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 5, 0, 9) };
-            panelMode.Items.Add(new ComboBoxItem { Content = "Компактный — избранные показатели", Tag = "compact" });
-            panelMode.Items.Add(new ComboBoxItem { Content = "Категории — RDP, Погода, Время", Tag = "categories" });
-            panelMode.Items.Add(new ComboBoxItem { Content = "Подробный — все показатели", Tag = "detailed" });
+            panelMode.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Компактный — избранные показатели", "Compact — favorite indicators"), Tag = "compact" });
+            panelMode.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Категории — RDP, Погода, Время", "Categories — RDP, Weather, Time"), Tag = "categories" });
+            panelMode.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Подробный — все показатели", "Detailed — all indicators"), Tag = "detailed" });
             string currentPanelMode = NormalizeBottomPanelMode(_config.BottomPanelMode);
             panelMode.SelectedIndex = currentPanelMode == "compact" ? 0 : currentPanelMode == "categories" ? 1 : 2;
             layout.Children.Add(panelMode);
             StackPanel categorySettings = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
-            categorySettings.Children.Add(Text("Видимые категории (хотя бы одна):", 12, MutedBrush));
+            categorySettings.Children.Add(Text(UiLanguage.T("Видимые категории (хотя бы одна):", "Visible categories (at least one):"), 12, MutedBrush));
             WrapPanel categoryChecks = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
             categorySettings.Children.Add(categoryChecks);
             List<string> enabledCategories = BottomPanelCategories(_config);
@@ -7658,7 +7735,7 @@ namespace AppShelf
             {
                 CheckBox check = new CheckBox
                 {
-                    Content = category == "network" ? "RDP" : category == "weather" ? "Погода" : "Время",
+                    Content = category == "network" ? "RDP" : category == "weather" ? UiLanguage.T("Погода", "Weather") : UiLanguage.T("Время", "Time"),
                     IsChecked = enabledCategories.Contains(category),
                     Tag = category, Foreground = WhiteBrush, Margin = new Thickness(0, 0, 18, 0)
                 };
@@ -7666,7 +7743,7 @@ namespace AppShelf
                 categoryChecks.Children.Add(check);
             }
             layout.Children.Add(categorySettings);
-            TextBlock favoritesLabel = Text("Избранное в компактном режиме (галочка — показывать):", 12, MutedBrush);
+            TextBlock favoritesLabel = Text(UiLanguage.T("Избранное в компактном режиме (галочка — показывать):", "Compact mode favorites (checked — visible):"), 12, MutedBrush);
             layout.Children.Add(favoritesLabel);
             ListBox favoriteList = new ListBox
             {
@@ -7692,7 +7769,7 @@ namespace AppShelf
             }
             layout.Children.Add(favoriteList);
             WrapPanel favoriteActions = new WrapPanel { Margin = new Thickness(0, 0, 0, 9) };
-            Button favoriteUp = ActionButton("↑ Выше", false);
+            Button favoriteUp = ActionButton(UiLanguage.T("↑ Выше", "↑ Up"), false);
             favoriteUp.Click += delegate
             {
                 int i = favoriteList.SelectedIndex;
@@ -7703,7 +7780,7 @@ namespace AppShelf
                 favoriteList.SelectedIndex = i - 1;
             };
             favoriteActions.Children.Add(favoriteUp);
-            Button favoriteDown = ActionButton("↓ Ниже", false);
+            Button favoriteDown = ActionButton(UiLanguage.T("↓ Ниже", "↓ Down"), false);
             favoriteDown.Click += delegate
             {
                 int i = favoriteList.SelectedIndex;
@@ -7746,55 +7823,55 @@ namespace AppShelf
             updateFavoriteAvailability();
             CheckBox weather = new CheckBox
             {
-                Content = "Показывать погоду", IsChecked = _config.ShowWeather,
+                Content = UiLanguage.T("Показывать погоду", "Show weather"), IsChecked = _config.ShowWeather,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 10)
             };
             layout.Children.Add(weather);
             CheckBox pomodoro = new CheckBox
             {
-                Content = "Показывать таймер Помодоро", IsChecked = _config.ShowPomodoro,
+                Content = UiLanguage.T("Показывать таймер Помодоро", "Show Pomodoro timer"), IsChecked = _config.ShowPomodoro,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 11)
             };
             layout.Children.Add(pomodoro);
             CheckBox countdown = new CheckBox
             {
-                Content = "Показывать обычный таймер", IsChecked = _config.ShowCountdownTimer != false,
+                Content = UiLanguage.T("Показывать обычный таймер", "Show countdown timer"), IsChecked = _config.ShowCountdownTimer != false,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 11)
             };
             layout.Children.Add(countdown);
-            TextBlock sessionTitle = Text("УДАЛЁННЫЙ СЕАНС", 11, AccentBrush);
+            TextBlock sessionTitle = Text(UiLanguage.T("УДАЛЁННЫЙ СЕАНС", "REMOTE SESSION"), 11, AccentBrush);
             sessionTitle.FontWeight = FontWeights.SemiBold;
             sessionTitle.Margin = new Thickness(0, 7, 0, 10);
             layout.Children.Add(sessionTitle);
             CheckBox rdp = new CheckBox
             {
-                Content = "Не давать простаивать RDP-сеансу (только внутри RDP)",
+                Content = UiLanguage.T("Не давать простаивать RDP-сеансу (только внутри RDP)", "Keep RDP session awake (within RDP only)"),
                 IsChecked = _config.RdpKeepAwake, Foreground = WhiteBrush,
                 Margin = new Thickness(0, 0, 0, 5)
             };
             layout.Children.Add(rdp);
-            TextBlock rdpNote = Text("Режим отправляет F15 при бездействии раз в ~50 с. Может не отменять политики сервера.", 11, MutedBrush);
+            TextBlock rdpNote = Text(UiLanguage.T("Режим отправляет F15 при бездействии раз в ~50 с. Может не отменять политики сервера.", "Sends F15 during inactivity approximately every 50 seconds. May not override server policies."), 11, MutedBrush);
             rdpNote.TextWrapping = TextWrapping.Wrap;
             rdpNote.Margin = new Thickness(16, 0, 0, 10);
             layout.Children.Add(rdpNote);
-            TextBlock weatherTitle = Text("ПОГОДА", 11, AccentBrush);
+            TextBlock weatherTitle = Text(UiLanguage.T("ПОГОДА", "WEATHER"), 11, AccentBrush);
             weatherTitle.FontWeight = FontWeights.SemiBold;
             weatherTitle.Margin = new Thickness(0, 2, 0, 9);
             layout.Children.Add(weatherTitle);
-            layout.Children.Add(Text("Город для погоды:", 12, MutedBrush));
+            layout.Children.Add(Text(UiLanguage.T("Город для погоды:", "Weather city:"), 12, MutedBrush));
             TextBox city = new TextBox
             {
                 Text = _config.WeatherCity ?? "", Height = 29,
                 Padding = new Thickness(5, 3, 5, 3), Margin = new Thickness(0, 5, 0, 12)
             };
             layout.Children.Add(city);
-            layout.Children.Add(Text("Источник прогноза:", 12, MutedBrush));
+            layout.Children.Add(Text(UiLanguage.T("Источник прогноза:", "Forecast provider:"), 12, MutedBrush));
             ComboBox weatherProvider = new ComboBox { Height = 30, Margin = new Thickness(0, 5, 0, 8) };
             weatherProvider.Style = panelMode.Style;
             foreach (ResourceDictionary styles in panelMode.Resources.MergedDictionaries)
                 weatherProvider.Resources.MergedDictionaries.Add(styles);
-            weatherProvider.Items.Add(new ComboBoxItem { Content = "MET Norway — бесплатно, без ключа", Tag = "metno" });
-            weatherProvider.Items.Add(new ComboBoxItem { Content = "Open-Meteo — бесплатно, без ключа", Tag = "openmeteo" });
+            weatherProvider.Items.Add(new ComboBoxItem { Content = UiLanguage.T("MET Norway — бесплатно, без ключа", "MET Norway — free, no API key"), Tag = "metno" });
+            weatherProvider.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Open-Meteo — бесплатно, без ключа", "Open-Meteo — free, no API key"), Tag = "openmeteo" });
             for (int i = 0; i < weatherProvider.Items.Count; i++)
             {
                 if ((string)((ComboBoxItem)weatherProvider.Items[i]).Tag == _config.WeatherProvider)
@@ -7802,30 +7879,30 @@ namespace AppShelf
             }
             if (weatherProvider.SelectedIndex < 0) weatherProvider.SelectedIndex = 0;
             layout.Children.Add(weatherProvider);
-            TextBlock providerNote = Text("MET Norway и Open-Meteo не требуют API-ключа для личного некоммерческого использования. Данные имеют отдельную лицензию CC BY 4.0; источники и ссылки на лицензии указаны в окне прогноза. Для коммерческого использования Open-Meteo нужен соответствующий тариф.", 11, MutedBrush);
+            TextBlock providerNote = Text(UiLanguage.T("MET Norway и Open-Meteo не требуют API-ключа для личного некоммерческого использования. Данные имеют отдельную лицензию CC BY 4.0; источники и ссылки на лицензии указаны в окне прогноза. Для коммерческого использования Open-Meteo нужен соответствующий тариф.", "MET Norway and Open-Meteo do not require an API key for personal non-commercial use. Data is separately licensed under CC BY 4.0; sources and license links are in the forecast window. Commercial use of Open-Meteo requires an appropriate plan."), 11, MutedBrush);
             providerNote.TextWrapping = TextWrapping.Wrap;
             providerNote.Margin = new Thickness(0, 0, 0, 12);
             layout.Children.Add(providerNote);
             CheckBox tray = new CheckBox
             {
-                Content = "При закрытии окна сворачивать в трей", IsChecked = _config.CloseToTrayEnabled,
+                Content = UiLanguage.T("При закрытии окна сворачивать в трей", "Minimize to tray when closing the window"), IsChecked = _config.CloseToTrayEnabled,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 12)
             };
             layout.Children.Add(tray);
-            TextBlock startupTitle = Text("ЗАПУСК WINDOWS", 11, AccentBrush);
+            TextBlock startupTitle = Text(UiLanguage.T("ЗАПУСК WINDOWS", "WINDOWS STARTUP"), 11, AccentBrush);
             startupTitle.FontWeight = FontWeights.SemiBold;
             startupTitle.Margin = new Thickness(0, 5, 0, 10);
             layout.Children.Add(startupTitle);
             CheckBox launchAtLogin = new CheckBox
             {
-                Content = "Запускать AppShelf при входе в Windows",
+                Content = UiLanguage.T("Запускать AppShelf при входе в Windows", "Start AppShelf when signing in to Windows"),
                 IsChecked = startupState.Enabled,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 9)
             };
             layout.Children.Add(launchAtLogin);
             CheckBox launchHidden = new CheckBox
             {
-                Content = "При автозапуске сразу скрывать в трей",
+                Content = UiLanguage.T("При автозапуске сразу скрывать в трей", "Start minimized to tray"),
                 IsChecked = startupState.InTray, IsEnabled = startupState.Enabled,
                 Foreground = WhiteBrush, Margin = new Thickness(16, 0, 0, 8)
             };
@@ -7833,41 +7910,41 @@ namespace AppShelf
             launchAtLogin.Unchecked += delegate { launchHidden.IsEnabled = false; };
             layout.Children.Add(launchHidden);
             TextBlock startupNote = Text(
-                "Автозапуск действует для текущего пользователя Windows и привязан к расположению EXE. " +
-                "После перемещения программы нажми «Сохранить», чтобы обновить путь.",
+                UiLanguage.T("Автозапуск действует для текущего пользователя Windows и привязан к расположению EXE. ", "Startup applies to the current Windows user and depends on the EXE location. ") +
+                UiLanguage.T("После перемещения программы нажми «Сохранить», чтобы обновить путь.", "After moving the program, click Save to update the path."),
                 11, MutedBrush);
             startupNote.TextWrapping = TextWrapping.Wrap;
             startupNote.Margin = new Thickness(0, 0, 0, 13);
             layout.Children.Add(startupNote);
 
-            TextBlock soundsTitle = Text("ЗВУКОВЫЕ УВЕДОМЛЕНИЯ", 11, AccentBrush);
+            TextBlock soundsTitle = Text(UiLanguage.T("ЗВУКОВЫЕ УВЕДОМЛЕНИЯ", "NOTIFICATION SOUNDS"), 11, AccentBrush);
             soundsTitle.FontWeight = FontWeights.SemiBold;
             soundsTitle.Margin = new Thickness(0, 0, 0, 10);
             layout.Children.Add(soundsTitle);
             CheckBox sounds = new CheckBox
             {
-                Content = "Включить звуки AppShelf",
+                Content = UiLanguage.T("Включить звуки AppShelf", "Enable AppShelf sounds"),
                 IsChecked = _config.SoundsEnabled != false,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 9)
             };
             layout.Children.Add(sounds);
             CheckBox pomodoroSound = new CheckBox
             {
-                Content = "Звук окончания этапа Помодоро",
+                Content = UiLanguage.T("Звук окончания этапа Помодоро", "Pomodoro phase completion sound"),
                 IsChecked = _config.PomodoroSoundEnabled != false,
                 Foreground = WhiteBrush, Margin = new Thickness(16, 0, 0, 8),
                 IsEnabled = sounds.IsChecked == true
             };
             CheckBox reminderSound = new CheckBox
             {
-                Content = "Звук напоминаний",
+                Content = UiLanguage.T("Звук напоминаний", "Reminder sound"),
                 IsChecked = _config.RemindersSoundEnabled == true,
                 Foreground = WhiteBrush, Margin = new Thickness(16, 0, 0, 8),
                 IsEnabled = sounds.IsChecked == true
             };
             CheckBox countdownSound = new CheckBox
             {
-                Content = "Звук завершения обычного таймера",
+                Content = UiLanguage.T("Звук завершения обычного таймера", "Countdown completion sound"),
                 IsChecked = _config.CountdownSoundEnabled != false,
                 Foreground = WhiteBrush, Margin = new Thickness(16, 0, 0, 8),
                 IsEnabled = sounds.IsChecked == true
@@ -7878,30 +7955,30 @@ namespace AppShelf
             layout.Children.Add(reminderSound);
             layout.Children.Add(countdownSound);
             TextBlock soundNote = Text(
-                "Используются звуки Windows. Громкость и звуки системных уведомлений в трее зависят от настроек Windows.",
+                UiLanguage.T("Используются звуки Windows. Громкость и звуки системных уведомлений в трее зависят от настроек Windows.", "Uses Windows sounds. Volume and tray notification sounds depend on Windows settings."),
                 11, MutedBrush);
             soundNote.TextWrapping = TextWrapping.Wrap;
             soundNote.Margin = new Thickness(0, 0, 0, 16);
             layout.Children.Add(soundNote);
-            TextBlock note = Text("Ctrl+Alt+Space — показать/скрыть окно. Крестик и Alt+F4 действуют согласно настройке сворачивания в трей. Команда «Выход» в трее всегда завершает AppShelf.", 11, MutedBrush);
+            TextBlock note = Text(UiLanguage.T("Ctrl+Alt+Space — показать/скрыть окно. Крестик и Alt+F4 действуют согласно настройке сворачивания в трей. Команда «Выход» в трее всегда завершает AppShelf.", "Ctrl+Alt+Space — show or hide the window. Close and Alt+F4 follow the minimize-to-tray setting. Exit in the tray always closes AppShelf."), 11, MutedBrush);
             note.TextWrapping = TextWrapping.Wrap;
             layout.Children.Add(note);
             CheckBox groupingSetting = new CheckBox
             {
-                Content = "Группировка приложений", IsChecked = _config.GroupingEnabled,
+                Content = UiLanguage.T("Группировка приложений", "Group applications"), IsChecked = _config.GroupingEnabled,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 9)
             };
-            TextBlock tileSettingLabel = Text("Режим плиток:", 12, MutedBrush);
+            TextBlock tileSettingLabel = Text(UiLanguage.T("Режим плиток:", "Tile mode:"), 12, MutedBrush);
             ComboBox tileSetting = new ComboBox { MinHeight = 33, Margin = new Thickness(0, 4, 0, 10) };
-            tileSetting.Items.Add(new ComboBoxItem { Content = "Компактный", Tag = "compact" });
-            tileSetting.Items.Add(new ComboBoxItem { Content = "Обычный", Tag = "normal" });
-            tileSetting.Items.Add(new ComboBoxItem { Content = "Обычный с подписями", Tag = "labeled" });
+            tileSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Компактный", "Compact"), Tag = "compact" });
+            tileSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Обычный", "Standard"), Tag = "normal" });
+            tileSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Обычный с подписями", "Standard with labels"), Tag = "labeled" });
             string activeTileMode = CurrentTileDisplayMode();
             tileSetting.SelectedIndex = activeTileMode == "compact" ? 0 : activeTileMode == "normal" ? 1 : 2;
             tileSetting.Style = panelMode.Style;
             foreach (ResourceDictionary styles in panelMode.Resources.MergedDictionaries)
                 tileSetting.Resources.MergedDictionaries.Add(styles);
-            TextBlock tileScaleLabel = Text("Размер плиток:", 12, MutedBrush);
+            TextBlock tileScaleLabel = Text(UiLanguage.T("Размер плиток:", "Tile size:"), 12, MutedBrush);
             tileScaleLabel.Margin = new Thickness(0, 0, 0, 2);
             Grid tileScaleRow = new Grid { Height = 27, Margin = new Thickness(0, 0, 0, 9) };
             tileScaleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -7924,10 +8001,10 @@ namespace AppShelf
             {
                 tileScaleValue.Text = FluentUi.NormalizeTileScale((int)Math.Round(tileScaleSlider.Value)) + "%";
             };
-            TextBlock groupModeDescription = Text("Свободное полотно — общая сетка групп и виджетов.", 12, MutedBrush);
+            TextBlock groupModeDescription = Text(UiLanguage.T("Свободное полотно — общая сетка групп и виджетов.", "Free canvas — shared grid for groups and widgets."), 12, MutedBrush);
             groupModeDescription.TextWrapping = TextWrapping.Wrap;
             groupModeDescription.Margin = new Thickness(0, 4, 0, 10);
-            TextBlock canvasStepLabel = Text("Шаг сетки:", 12, MutedBrush);
+            TextBlock canvasStepLabel = Text(UiLanguage.T("Шаг сетки:", "Grid spacing:"), 12, MutedBrush);
             ComboBox canvasStepSetting = new ComboBox { MinHeight = 33, Margin = new Thickness(0, 4, 0, 10),
                 Style = tileSetting.Style };
             foreach (ResourceDictionary styles in tileSetting.Resources.MergedDictionaries)
@@ -7935,14 +8012,14 @@ namespace AppShelf
             foreach (int step in new[] { 10, 20, 30, 40 })
                 canvasStepSetting.Items.Add(new ComboBoxItem { Content = step + " DIP", Tag = step,
                     IsSelected = step == FreeCanvasLayout.NormalizeStep(_config.CanvasGridStep) });
-            TextBlock canvasViewportLabel = Text("При уменьшении окна:", 12, MutedBrush);
+            TextBlock canvasViewportLabel = Text(UiLanguage.T("При уменьшении окна:", "When shrinking the window:"), 12, MutedBrush);
             ComboBox canvasViewportSetting = new ComboBox { MinHeight = 33, Margin = new Thickness(0, 4, 0, 10),
                 Style = tileSetting.Style };
             foreach (ResourceDictionary styles in tileSetting.Resources.MergedDictionaries)
                 canvasViewportSetting.Resources.MergedDictionaries.Add(styles);
             string viewportMode = FreeCanvasLayout.NormalizeViewportMode(_config.CanvasViewportMode);
             string[] viewportKeys = { "adaptive", "scale", "collapse", "scroll" };
-            string[] viewportTitles = { "Адаптивная расстановка", "Масштабирование (не ниже 75%)", "Сворачивание групп", "Прокрутка полотна" };
+            string[] viewportTitles = { UiLanguage.T("Адаптивная расстановка", "Adaptive layout"), UiLanguage.T("Масштабирование (не ниже 75%)", "Scaling (minimum 75%)"), UiLanguage.T("Сворачивание групп", "Collapse groups"), UiLanguage.T("Прокрутка полотна", "Scroll canvas") };
             for (int i = 0; i < viewportKeys.Length; i++)
                 canvasViewportSetting.Items.Add(new ComboBoxItem { Content = viewportTitles[i], Tag = viewportKeys[i], IsSelected = viewportMode == viewportKeys[i] });
 
@@ -7956,12 +8033,12 @@ namespace AppShelf
             groupingSetting.Unchecked += delegate { refreshGroupLayoutControls(); };
             refreshGroupLayoutControls();
 
-            TextBlock backgroundSettingLabel = Text("Фон главного окна:", 12, MutedBrush);
+            TextBlock backgroundSettingLabel = Text(UiLanguage.T("Фон главного окна:", "Main window background:"), 12, MutedBrush);
             ComboBox backgroundSetting = new ComboBox { MinHeight = 33, Margin = new Thickness(0, 4, 0, 10) };
-            backgroundSetting.Items.Add(new ComboBoxItem { Content = "Синие дуги", Tag = "blue-arcs" });
-            backgroundSetting.Items.Add(new ComboBoxItem { Content = "Тёмная ночь", Tag = "midnight" });
-            backgroundSetting.Items.Add(new ComboBoxItem { Content = "Графит", Tag = "graphite" });
-            backgroundSetting.Items.Add(new ComboBoxItem { Content = "Классический", Tag = "classic" });
+            backgroundSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Синие дуги", "Blue arcs"), Tag = "blue-arcs" });
+            backgroundSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Тёмная ночь", "Dark night"), Tag = "midnight" });
+            backgroundSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Графит", "Graphite"), Tag = "graphite" });
+            backgroundSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Классический", "Classic"), Tag = "classic" });
             foreach (string customPreset in CustomBackgroundStore.ListPresets())
                 backgroundSetting.Items.Add(new ComboBoxItem
                 {
@@ -7998,8 +8075,8 @@ namespace AppShelf
             {
                 Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10)
             };
-            Button addBackgroundButton = ActionButton("Добавить фон…", false);
-            Button removeBackgroundButton = ActionButton("Удалить фон", false);
+            Button addBackgroundButton = ActionButton(UiLanguage.T("Добавить фон…", "Add background…"), false);
+            Button removeBackgroundButton = ActionButton(UiLanguage.T("Удалить фон", "Remove background"), false);
             addBackgroundButton.IsEnabled = _canSave;
             removeBackgroundButton.IsEnabled = _canSave &&
                 CustomBackgroundStore.IsCustomPreset(activeBackgroundPreset);
@@ -8016,8 +8093,8 @@ namespace AppShelf
             {
                 OpenFileDialog picker = new OpenFileDialog
                 {
-                    Title = "Добавить собственный фон AppShelf",
-                    Filter = "Изображения (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png",
+                    Title = UiLanguage.T("Добавить собственный фон AppShelf", "Add custom AppShelf background"),
+                    Filter = UiLanguage.T("Изображения (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png", "Images (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png"),
                     Multiselect = false, CheckFileExists = true
                 };
                 if (picker.ShowDialog(dialog) != true) return;
@@ -8034,7 +8111,7 @@ namespace AppShelf
                     backgroundSetting.SelectedItem = choice;
                     refreshBackgroundActions();
                 }
-                catch (Exception ex) { ShowError("Не удалось добавить фон.", ex); }
+                catch (Exception ex) { ShowError(UiLanguage.T("Не удалось добавить фон.", "Could not add background."), ex); }
             };
             removeBackgroundButton.Click += delegate
             {
@@ -8043,9 +8120,9 @@ namespace AppShelf
                 string preset = selected.Tag as string;
                 if (!CustomBackgroundStore.IsCustomPreset(preset)) return;
                 if (MessageBox.Show(dialog,
-                    "Удалить пользовательский фон «" + CustomBackgroundStore.DisplayName(preset) +
-                    "»? Изменение вступит в силу после сохранения настроек.",
-                    "AppShelf — удалить фон", MessageBoxButton.YesNo,
+                    UiLanguage.T("Удалить пользовательский фон «", "Remove custom background «") + CustomBackgroundStore.DisplayName(preset) +
+                    UiLanguage.T("»? Изменение вступит в силу после сохранения настроек.", "»? Changes take effect after saving settings."),
+                    UiLanguage.T("AppShelf — удалить фон", "AppShelf — Remove background"), MessageBoxButton.YesNo,
                     MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 if (addedBackgrounds.Contains(preset))
                 {
@@ -8056,7 +8133,7 @@ namespace AppShelf
                     }
                     catch (Exception ex)
                     {
-                        ShowError("Не удалось удалить фон.", ex);
+                        ShowError(UiLanguage.T("Не удалось удалить фон.", "Could not remove background."), ex);
                         return;
                     }
                 }
@@ -8068,7 +8145,7 @@ namespace AppShelf
             backgroundSetting.SelectionChanged += delegate { refreshBackgroundActions(); };
             refreshBackgroundActions();
 
-            TextBlock bottomOpacityLabel = Text("Непрозрачность нижней панели:", 12, MutedBrush);
+            TextBlock bottomOpacityLabel = Text(UiLanguage.T("Непрозрачность нижней панели:", "Bottom panel opacity:"), 12, MutedBrush);
             bottomOpacityLabel.Margin = new Thickness(0, 0, 0, 2);
             Grid bottomOpacityRow = new Grid { Height = 27, Margin = new Thickness(0, 0, 0, 11) };
             bottomOpacityRow.ColumnDefinitions.Add(
@@ -8095,7 +8172,7 @@ namespace AppShelf
                 if (dialog.IsVisible) ApplyBottomPanelOpacity(value);
             };
 
-            TextBlock groupOpacityLabel = Text("Непрозрачность групп:", 12, MutedBrush);
+            TextBlock groupOpacityLabel = Text(UiLanguage.T("Непрозрачность групп:", "Group opacity:"), 12, MutedBrush);
             groupOpacityLabel.Margin = new Thickness(0, 0, 0, 2);
             Grid opacityRow = new Grid { Height = 27, Margin = new Thickness(0, 0, 0, 6) };
             opacityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -8116,7 +8193,7 @@ namespace AppShelf
 
             // Compact in-dialog preview: real application icons and the exact group
             // brushes. This remains visible even when Settings covers the main window.
-            TextBlock previewCaption = Text("Предпросмотр группы", 11, MutedBrush);
+            TextBlock previewCaption = Text(UiLanguage.T("Предпросмотр группы", "Group preview"), 11, MutedBrush);
             previewCaption.Margin = new Thickness(0, 4, 0, 5);
             Border previewBackdrop = new Border
             {
@@ -8134,7 +8211,7 @@ namespace AppShelf
             previewBackdrop.Child = previewGroup;
             StackPanel previewContents = new StackPanel();
             previewGroup.Child = previewContents;
-            string sampleGroup = _config.Groups.Count > 0 ? _config.Groups[0] : "Приложения";
+            string sampleGroup = _config.Groups.Count > 0 ? _config.Groups[0] : UiLanguage.T("Приложения", "Applications");
             TextBlock previewTitle = Text(sampleGroup, 11, WhiteBrush);
             previewTitle.FontWeight = FontWeights.Medium;
             previewContents.Children.Add(previewTitle);
@@ -8208,17 +8285,17 @@ namespace AppShelf
             refreshGroupPreview();
             CheckBox topmostSetting = new CheckBox
             {
-                Content = "Поверх остальных окон", IsChecked = _config.AlwaysOnTop,
+                Content = UiLanguage.T("Поверх остальных окон", "Always on top"), IsChecked = _config.AlwaysOnTop,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 5)
             };
             CheckBox collectionsSetting = new CheckBox
             {
-                Content = "Включить модуль «Подборки»",
+                Content = UiLanguage.T("Включить модуль «Подборки»", "Enable Collections module"),
                 IsChecked = _config.ShowCollections != false,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 10)
             };
             string pendingZipRestore = null;
-            Button backupSettings = ActionButton("Экспорт / импорт данных…", false);
+            Button backupSettings = ActionButton(UiLanguage.T("Экспорт / импорт данных…", "Export / import data…"), false);
             backupSettings.HorizontalAlignment = HorizontalAlignment.Left;
             backupSettings.Click += delegate
             {
@@ -8228,6 +8305,20 @@ namespace AppShelf
                     dialog.DialogResult = false;
                 });
             };
+
+            TextBlock languageLabel = Text(UiLanguage.T("Язык интерфейса", "Interface language"), 12, MutedBrush);
+            ComboBox languageSetting = new ComboBox { Tag = "InterfaceLanguage", MinHeight = 34, Margin = new Thickness(0, 5, 0, 9) };
+            foreach (string code in new string[] { UiLanguage.Russian, UiLanguage.English, UiLanguage.Automatic })
+            {
+                ComboBoxItem item = new ComboBoxItem { Tag = code, Content = code == UiLanguage.Russian ? "Русский" :
+                    code == UiLanguage.English ? "English" : UiLanguage.T("По языку Windows", "Use Windows language") };
+                languageSetting.Items.Add(item);
+                if (code == UiLanguage.Normalize(_config.InterfaceLanguage)) languageSetting.SelectedItem = item;
+            }
+            FluentUi.StyleComboBox(languageSetting);
+            TextBlock languageHint = Text(UiLanguage.T("Новый язык применяется после полного выхода и повторного запуска AppShelf.",
+                "The new language takes effect after exiting and restarting AppShelf."), 12, MutedBrush);
+            languageHint.TextWrapping = TextWrapping.Wrap;
 
             List<UIElement> originalSettings = new List<UIElement>();
             foreach (UIElement control in layout.Children) originalSettings.Add(control);
@@ -8275,7 +8366,7 @@ namespace AppShelf
                 ? "appearance" : savedSection;
             if (lastSection != "network" && lastSection != "weather" &&
                 lastSection != "time" && lastSection != "windows" &&
-                lastSection != "appearance" && lastSection != "data" && lastSection != "collections" && lastSection != "plugins" && lastSection != "updates")
+                lastSection != "appearance" && lastSection != "data" && lastSection != "collections" && lastSection != "plugins" && lastSection != "updates" && lastSection != "language")
                 lastSection = "appearance";
             if (requestedSection == "appearance-panel")
             {
@@ -8284,7 +8375,7 @@ namespace AppShelf
             }
             else if (requestedSection == "network" || requestedSection == "weather" ||
                 requestedSection == "time" || requestedSection == "windows" ||
-                requestedSection == "appearance" || requestedSection == "data" || requestedSection == "collections" || requestedSection == "plugins" || requestedSection == "updates")
+                requestedSection == "appearance" || requestedSection == "data" || requestedSection == "collections" || requestedSection == "plugins" || requestedSection == "updates" || requestedSection == "language")
                 lastSection = requestedSection;
             Action<string> toggleSection = delegate(string key)
             {
@@ -8350,13 +8441,13 @@ namespace AppShelf
                 Child = appearanceRows
             };
 
-            AddSettingsSection(appearanceRows, "appearance-tiles", "Плитки и группы",
+            AddSettingsSection(appearanceRows, "appearance-tiles", UiLanguage.T("Плитки и группы", "Tiles and groups"),
                 new List<UIElement> { groupingSetting, tileSettingLabel, tileSetting,
                     tileScaleLabel, tileScaleRow,
                     groupModeDescription, canvasStepLabel, canvasStepSetting, canvasViewportLabel, canvasViewportSetting,
                     groupOpacityLabel, opacityRow, previewCaption, previewBackdrop },
                 appearanceBodies, appearanceArrows, appearanceHeaders, toggleAppearance);
-            AddSettingsSection(appearanceRows, "appearance-background", "Фон главного окна",
+            AddSettingsSection(appearanceRows, "appearance-background", UiLanguage.T("Фон главного окна", "Main window background"),
                 new List<UIElement> { backgroundSettingLabel, backgroundSetting, backgroundActions },
                 appearanceBodies, appearanceArrows, appearanceHeaders, toggleAppearance);
 
@@ -8367,7 +8458,7 @@ namespace AppShelf
             bottomPanelItems.RemoveAt(0);
             bottomPanelItems.Add(bottomOpacityLabel);
             bottomPanelItems.Add(bottomOpacityRow);
-            AddSettingsSection(appearanceRows, "appearance-panel", "Нижняя панель",
+            AddSettingsSection(appearanceRows, "appearance-panel", UiLanguage.T("Нижняя панель", "Bottom panel"),
                 bottomPanelItems, appearanceBodies, appearanceArrows,
                 appearanceHeaders, toggleAppearance);
 
@@ -8375,7 +8466,7 @@ namespace AppShelf
             SetSettingsArrow(appearanceArrows[lastAppearance], true);
             refreshAppearanceHeadings();
 
-            Button expandAll = ActionButton("Развернуть всё", false);
+            Button expandAll = ActionButton(UiLanguage.T("Развернуть всё", "Expand all"), false);
             expandAll.Click += delegate
             {
                 foreach (KeyValuePair<string, Border> item in sections)
@@ -8392,7 +8483,7 @@ namespace AppShelf
                 refreshAppearanceHeadings();
             };
             expandActions.Children.Add(expandAll);
-            Button collapseAll = ActionButton("Свернуть всё", false);
+            Button collapseAll = ActionButton(UiLanguage.T("Свернуть всё", "Collapse all"), false);
             collapseAll.Click += delegate
             {
                 foreach (KeyValuePair<string, Border> item in sections)
@@ -8411,48 +8502,51 @@ namespace AppShelf
             expandActions.Children.Add(collapseAll);
 
             // Appearance replaces the former first-level Bottom panel entry.
-            AddSettingsSection(accordionRows, "appearance", "Внешний вид",
+            AddSettingsSection(accordionRows, "appearance", UiLanguage.T("Внешний вид", "Appearance"),
                 new List<UIElement> { appearanceFrame },
                 sections, arrows, headers, toggleSection);
-            TextBlock networkPluginHint = Text("Сетевые проверки и диагностика теперь доступны в отдельном плагине «Сеть». " +
-                "При первом включении прежние настройки будут предложены к переносу.", 12, MutedBrush);
+            TextBlock networkPluginHint = Text(UiLanguage.T("Сетевые проверки и диагностика теперь доступны в отдельном плагине «Сеть». ", "Network checks and diagnostics are now available in the separate Network plugin. ") +
+                UiLanguage.T("При первом включении прежние настройки будут предложены к переносу.", "Migration of previous settings will be offered on first activation."), 12, MutedBrush);
             networkPluginHint.TextWrapping = TextWrapping.Wrap;
-            Button networkPluginButton = ActionButton("Открыть менеджер плагинов…", false);
+            Button networkPluginButton = ActionButton(UiLanguage.T("Открыть менеджер плагинов…", "Open plugin manager…"), false);
             networkPluginButton.Tag = "NetworkPluginSettings";
             networkPluginButton.Click += delegate { ShowPluginManager(dialog); };
-            AddSettingsSection(accordionRows, "network", "Сеть — плагин",
+            AddSettingsSection(accordionRows, "network", UiLanguage.T("Сеть — плагин", "Network — plugin"),
                 new List<UIElement> { networkPluginHint, networkPluginButton },
                 sections, arrows, headers, toggleSection);
             List<UIElement> weatherItems = new List<UIElement> { weather };
             weatherItems.AddRange(SettingsRange(originalSettings, weatherTitle, providerNote));
-            AddSettingsSection(accordionRows, "weather", "Погода",
+            AddSettingsSection(accordionRows, "weather", UiLanguage.T("Погода", "Weather"),
                 weatherItems, sections, arrows, headers, toggleSection);
             List<UIElement> timeItems = new List<UIElement> { pomodoro, countdown };
             timeItems.AddRange(SettingsRange(originalSettings, soundsTitle, soundNote));
-            AddSettingsSection(accordionRows, "time", "Таймеры и напоминания",
+            AddSettingsSection(accordionRows, "time", UiLanguage.T("Таймеры и напоминания", "Timers and reminders"),
                 timeItems, sections, arrows, headers, toggleSection);
             List<UIElement> windowsItems = SettingsRange(originalSettings, sessionTitle, rdpNote);
             windowsItems.Add(tray);
             windowsItems.AddRange(SettingsRange(originalSettings, startupTitle, startupNote));
             windowsItems.Add(topmostSetting);
             windowsItems.Add(note);
-            AddSettingsSection(accordionRows, "windows", "Поведение Windows",
+            AddSettingsSection(accordionRows, "windows", UiLanguage.T("Поведение Windows", "Windows behavior"),
                 windowsItems, sections, arrows, headers, toggleSection);
-            AddSettingsSection(accordionRows, "collections", "Подборки",
+            AddSettingsSection(accordionRows, "collections", UiLanguage.T("Подборки", "Collections"),
                 new List<UIElement> { collectionsSetting }, sections, arrows, headers, toggleSection);
-            Button pluginSettings = ActionButton("Управление плагинами…", true);
+            Button pluginSettings = ActionButton(UiLanguage.T("Управление плагинами…", "Manage plugins…"), true);
             pluginSettings.Click += delegate { ShowPluginManager(dialog); };
-            TextBlock pluginHint = Text("Установка, обновление, удаление и резервирование данных плагинов.", 12, MutedBrush);
+            TextBlock pluginHint = Text(UiLanguage.T("Установка, обновление, удаление и резервирование данных плагинов.", "Install, update, remove and back up plugin data."), 12, MutedBrush);
             pluginHint.TextWrapping = TextWrapping.Wrap;
-            AddSettingsSection(accordionRows, "plugins", "Плагины",
+            AddSettingsSection(accordionRows, "plugins", UiLanguage.T("Плагины", "Plugins"),
                 new List<UIElement> { pluginSettings, pluginHint }, sections, arrows, headers, toggleSection);
-            Button updateSettings = ActionButton("Настройки проверки обновлений…", false);
+            Button updateSettings = ActionButton(UiLanguage.T("Настройки проверки обновлений…", "Update check settings…"), false);
             updateSettings.Click += delegate { ShowAutomaticUpdateWindow(dialog); };
-            TextBlock updateHint = Text("Фоновые проверки AppShelf и плагинов, периодичность, каналы и уведомления. Установка только вручную.", 12, MutedBrush);
+            TextBlock updateHint = Text(UiLanguage.T("Фоновые проверки AppShelf и плагинов, периодичность, каналы и уведомления. Установка только вручную.", "Background checks for AppShelf and plugins, intervals, channels and notifications. Installation is manual only."), 12, MutedBrush);
             updateHint.TextWrapping = TextWrapping.Wrap;
-            AddSettingsSection(accordionRows, "updates", "Обновления",
+            AddSettingsSection(accordionRows, "updates", UiLanguage.T("Обновления", "Updates"),
                 new List<UIElement> { updateHint, updateSettings }, sections, arrows, headers, toggleSection);
-            AddSettingsSection(accordionRows, "data", "Резервные копии",
+            AddSettingsSection(accordionRows, "language", "Язык / Language",
+                new List<UIElement> { languageLabel, languageSetting, languageHint },
+                sections, arrows, headers, toggleSection);
+            AddSettingsSection(accordionRows, "data", UiLanguage.T("Резервные копии", "Backups"),
                 new List<UIElement> { backupSettings },
                 sections, arrows, headers, toggleSection);
             sections[lastSection].Visibility = Visibility.Visible;
@@ -8466,14 +8560,14 @@ namespace AppShelf
             };
             DockPanel.SetDock(buttons, Dock.Bottom);
             settingsRoot.Children.Insert(0, buttons);
-            Button ok = ActionButton("Сохранить", true);
+            Button ok = ActionButton(UiLanguage.T("Сохранить", "Save"), true);
             ok.IsDefault = true;
             ok.IsEnabled = _canSave;
             ok.Click += delegate
             {
                 dialog.DialogResult = true;
             };
-            Button cancel = ActionButton("Отмена", false);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
             cancel.IsCancel = true;
             cancel.Click += delegate { dialog.DialogResult = false; };
             buttons.Children.Add(ok);
@@ -8505,9 +8599,9 @@ namespace AppShelf
                 if (rdp.IsChecked == true && !_config.RdpKeepAwake)
                 {
                     if (MessageBox.Show(this,
-                        "AppShelf будет отправлять F15 при бездействии только если работает внутри RDP-сеанса. " +
-                        "Это может влиять на приложения и не гарантирует отмену серверных ограничений. Включить?",
-                        "AppShelf — антипростой RDP", MessageBoxButton.YesNo,
+                        UiLanguage.T("AppShelf будет отправлять F15 при бездействии только если работает внутри RDP-сеанса. ", "AppShelf sends F15 during inactivity only when running inside an RDP session. ") +
+                        UiLanguage.T("Это может влиять на приложения и не гарантирует отмену серверных ограничений. Включить?", "This may affect applications and does not guarantee bypassing server restrictions. Enable?"),
+                        UiLanguage.T("AppShelf — антипростой RDP", "AppShelf — RDP keep-awake"), MessageBoxButton.YesNo,
                         MessageBoxImage.Question) != MessageBoxResult.Yes)
                         rdp.IsChecked = false;
                 }
@@ -8538,6 +8632,7 @@ namespace AppShelf
                 pending.ShowCollections = collectionsSetting.IsChecked == true;
                 pending.RdpKeepAwake = rdp.IsChecked == true;
                 pending.SettingsLastSection = selectedSettingsSection;
+                pending.InterfaceLanguage = UiLanguage.Normalize((string)((ComboBoxItem)languageSetting.SelectedItem).Tag);
                 pending.GroupingEnabled = groupingSetting.IsChecked == true;
                 pending.CanvasViewportMode = (string)((ComboBoxItem)canvasViewportSetting.SelectedItem).Tag;
                 int newCanvasStep = (int)((ComboBoxItem)canvasStepSetting.SelectedItem).Tag;
@@ -8585,7 +8680,7 @@ namespace AppShelf
                         try { WindowsStartup.WriteRaw(previousRunValue); }
                         catch (Exception rollbackError) { ConfigStore.Log(rollbackError); }
                     }
-                    ShowError("Не удалось настроить автозапуск Windows.", ex);
+                    ShowError(UiLanguage.T("Не удалось настроить автозапуск Windows.", "Could not configure Windows startup."), ex);
                     return;
                 }
                 if (!SaveConfigChanges(pending))
@@ -8593,7 +8688,7 @@ namespace AppShelf
                     if (attemptedRegistryChange)
                     {
                         try { WindowsStartup.WriteRaw(previousRunValue); }
-                        catch (Exception ex) { ShowError("Не удалось восстановить прежний автозапуск Windows.", ex); }
+                        catch (Exception ex) { ShowError(UiLanguage.T("Не удалось восстановить прежний автозапуск Windows.", "Could not restore previous Windows startup settings."), ex); }
                     }
                     return;
                 }
@@ -8653,7 +8748,7 @@ namespace AppShelf
             try { ConfigStore.Save(pending); }
             catch (Exception ex)
             {
-                if (reportError) ShowError("Не удалось сохранить настройки.", ex);
+                if (reportError) ShowError(UiLanguage.T("Не удалось сохранить настройки.", "Could not save settings."), ex);
                 else ConfigStore.Log(ex);
                 return false;
             }
@@ -8665,8 +8760,8 @@ namespace AppShelf
         private void ShowSaveDisabled()
         {
             MessageBox.Show(this,
-                "Сохранение отключено из-за ошибки чтения apps.json.\n" +
-                "Проверь файл в %APPDATA%\\AppShelf и перезапусти AppShelf.",
+                UiLanguage.T("Сохранение отключено из-за ошибки чтения apps.json.\n", "Saving is disabled due to an error reading apps.json.\n") +
+                UiLanguage.T("Проверь файл в %APPDATA%\\AppShelf и перезапусти AppShelf.", "Check the file in %APPDATA%\\AppShelf and restart AppShelf."),
                 "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
@@ -8674,7 +8769,7 @@ namespace AppShelf
         {
             ConfigStore.Log(error);
             MessageBox.Show(this, title + "\n\n" + error.Message +
-                "\n\nЖурнал: " + ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
+                UiLanguage.T("\n\nЖурнал: ", "\n\nLog: ") + ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -8695,9 +8790,9 @@ namespace AppShelf
                 catch (Exception error)
                 {
                     ConfigStore.Log(error);
-                    MessageBox.Show("Установка обновления не выполнена:\n" + error.Message +
-                        "\n\nИсходный AppShelf.exe сохранён; подробности в " + ConfigStore.LogPath,
-                        "AppShelf — обновление", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show(UiLanguage.T("Установка обновления не выполнена:\n", "Update installation failed:\n") + error.Message +
+                        UiLanguage.T("\n\nИсходный AppShelf.exe сохранён; подробности в ", "\n\nOriginal AppShelf.exe retained; details in ") + ConfigStore.LogPath,
+                        UiLanguage.T("AppShelf — обновление", "AppShelf — Update"), MessageBoxButton.OK, MessageBoxImage.Error);
                 }
                 return;
             }
@@ -8716,15 +8811,15 @@ namespace AppShelf
                 {
                     // Windows logon must not show an unnecessary duplicate-instance dialog.
                     if (WindowsStartup.IsTrayLaunch()) return;
-                    MessageBox.Show("AppShelf уже запущен для этого пользователя. Откройте его через значок в трее " +
-                        "или проверьте другой сеанс Windows.", "AppShelf", MessageBoxButton.OK, MessageBoxImage.Information);
+                    MessageBox.Show(UiLanguage.T("AppShelf уже запущен для этого пользователя. Откройте его через значок в трее ", "AppShelf is already running for this user. Open it from the tray icon ") +
+                        UiLanguage.T("или проверьте другой сеанс Windows.", "or check another Windows session."), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
                 RunApplication();
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Не удалось запустить AppShelf:\n" + ex.Message, "AppShelf",
+                MessageBox.Show(UiLanguage.T("Не удалось запустить AppShelf:\n", "Could not start AppShelf:\n") + ex.Message, "AppShelf",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
@@ -8737,10 +8832,10 @@ namespace AppShelf
         private static void RunApplication()
         {
             try { NetworkTls.Configure(); }
-            catch (Exception ex) { ConfigStore.Log(new InvalidOperationException("Ошибка настройки TLS", ex)); }
+            catch (Exception ex) { ConfigStore.Log(new InvalidOperationException(UiLanguage.T("Ошибка настройки TLS", "TLS setup error"), ex)); }
             Application app = new Application();
             try { FluentUi.Install(app); }
-            catch (Exception ex) { ConfigStore.Log(new InvalidOperationException("Ошибка оформления AppShelf", ex)); }
+            catch (Exception ex) { ConfigStore.Log(new InvalidOperationException(UiLanguage.T("Ошибка оформления AppShelf", "AppShelf appearance setup error"), ex)); }
             app.DispatcherUnhandledException += delegate(object sender,
                 System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
             {
@@ -8755,9 +8850,9 @@ namespace AppShelf
                         ConfigStore.Log(e.Exception);
                         try
                         {
-                            MessageBox.Show("Сбой графического движка WPF. " +
-                                "AppShelf необходимо перезапустить.\n\n" +
-                                "Подробности: " + ConfigStore.LogPath,
+                            MessageBox.Show(UiLanguage.T("Сбой графического движка WPF. ", "WPF graphics engine failure. ") +
+                                UiLanguage.T("AppShelf необходимо перезапустить.\n\n", "AppShelf must be restarted.\n\n") +
+                                UiLanguage.T("Подробности: ", "Details: ") + ConfigStore.LogPath,
                                 "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
                         }
                         catch { }
@@ -8767,8 +8862,8 @@ namespace AppShelf
                     return;
                 }
                 ConfigStore.Log(e.Exception);
-                MessageBox.Show("Внутренняя ошибка AppShelf:\n" + e.Exception.Message +
-                    "\nЖурнал: " + ConfigStore.LogPath, "AppShelf",
+                MessageBox.Show(UiLanguage.T("Внутренняя ошибка AppShelf:\n", "Internal AppShelf error:\n") + e.Exception.Message +
+                    UiLanguage.T("\nЖурнал: ", "\nLog: ") + ConfigStore.LogPath, "AppShelf",
                     MessageBoxButton.OK, MessageBoxImage.Error);
                 e.Handled = true;
             };
@@ -8776,8 +8871,8 @@ namespace AppShelf
             catch (Exception ex)
             {
                 ConfigStore.Log(ex);
-                MessageBox.Show("Не удалось открыть AppShelf:\n" + ex.Message +
-                    "\nЖурнал: " + ConfigStore.LogPath, "AppShelf",
+                MessageBox.Show(UiLanguage.T("Не удалось открыть AppShelf:\n", "Could not open AppShelf:\n") + ex.Message +
+                    UiLanguage.T("\nЖурнал: ", "\nLog: ") + ConfigStore.LogPath, "AppShelf",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }

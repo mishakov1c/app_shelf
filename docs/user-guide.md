@@ -4,7 +4,9 @@
 
 AppShelf — панель быстрого запуска приложений и сайтов для Windows (C# / WPF). Объединяет ярлыки, группы, напоминания, «Подборки», погоду и дополнительные инструменты в одном окне; поддерживает работу из системного трея.
 
-**Стабильный выпуск: [2.25.1](https://github.com/mishakov1c/app_shelf/releases/tag/2.25.1).** Готовый `AppShelf.exe` доступен в [GitHub Releases](https://github.com/mishakov1c/app_shelf/releases/latest). Исходный код открыт под GPL-3.0-only.
+**Стабильные выпуски: [GitHub Releases](https://github.com/mishakov1c/app_shelf/releases/latest).** Готовый `AppShelf.exe` доступен в [GitHub Releases](https://github.com/mishakov1c/app_shelf/releases/latest). Исходный код открыт под GPL-3.0-only.
+
+В 2.26.0 доступен выбор русского, английского или языка Windows в настройках. Изменение применяется после полного перезапуска; пользовательские данные не переводятся.
 
 ## Начало работы и обновления
 

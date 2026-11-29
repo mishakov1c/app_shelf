@@ -18,6 +18,9 @@ namespace AppShelf
 {
     internal static class AppUpdate
     {
+        // Standalone compatibility tests and installer helpers retain the Russian fallback.
+        internal static Func<string, string, string> LocalizeText = delegate(string russian, string english) { return russian; };
+
         internal const string Owner = "mishakov1c";
         internal const string Repository = "app_shelf";
         private const long MaximumDownloadBytes = 200L * 1024 * 1024;
@@ -50,7 +53,7 @@ namespace AppShelf
         {
             internal readonly DateTime RetryUtc;
             internal GithubRateLimitException(DateTime retryUtc)
-                : base("GitHub временно ограничил запросы.") { RetryUtc = retryUtc; }
+                : base(LocalizeText("GitHub временно ограничил запросы.", "GitHub has temporarily limited requests.")) { RetryUtc = retryUtc; }
         }
 
         // DataContractJsonSerializer assigns these fields via reflection.
@@ -101,11 +104,11 @@ namespace AppShelf
             if (value.StartsWith("v", StringComparison.OrdinalIgnoreCase))
                 value = value.Substring(1);
             if (!Regex.IsMatch(value, @"\A[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\z"))
-                throw new InvalidDataException("Некорректный номер версии релиза.");
+                throw new InvalidDataException(LocalizeText("Некорректный номер версии релиза.", "Invalid release version."));
             Version version;
             if (!Version.TryParse(value, out version) || version.Major < 0 ||
                 version.Minor < 0 || version.Build < 0)
-                throw new InvalidDataException("Некорректный номер версии релиза.");
+                throw new InvalidDataException(LocalizeText("Некорректный номер версии релиза.", "Invalid release version."));
             return version;
         }
 
@@ -123,10 +126,10 @@ namespace AppShelf
             Match match = Regex.Match(value,
                 @"\A[vV]?((?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4}))(?:-beta\.([1-9][0-9]{0,8}))?\z");
             if (!match.Success)
-                throw new InvalidDataException("Некорректный номер версии релиза.");
+                throw new InvalidDataException(LocalizeText("Некорректный номер версии релиза.", "Invalid release version."));
             Version core = ParseVersion(match.Groups[1].Value);
             if (core.Major > 65534 || core.Minor > 65534 || core.Build > 65534)
-                throw new InvalidDataException("Некорректный номер версии релиза.");
+                throw new InvalidDataException(LocalizeText("Некорректный номер версии релиза.", "Invalid release version."));
             return match.Groups[1].Value + (match.Groups[2].Success
                 ? "-beta." + match.Groups[2].Value : "");
         }
@@ -166,7 +169,7 @@ namespace AppShelf
                 {
                     string normalized = NormalizeReleaseVersion(value);
                     if (!CoreVersion(normalized).Equals(InstalledVersion()))
-                        throw new InvalidDataException("Метаданные бета-версии не совпадают.");
+                        throw new InvalidDataException(LocalizeText("Метаданные бета-версии не совпадают.", "Pre-release metadata does not match."));
                     return normalized;
                 }
             }
@@ -216,7 +219,7 @@ namespace AppShelf
                     while ((count = input.Read(block, 0, block.Length)) != 0)
                     {
                         if (buffer.Length + count > 8 * 1024 * 1024)
-                            throw new InvalidDataException("Слишком большой ответ GitHub.");
+                            throw new InvalidDataException(LocalizeText("Слишком большой ответ GitHub.", "GitHub response is too large."));
                         buffer.Write(block, 0, count);
                     }
                     buffer.Position = 0;
@@ -235,7 +238,7 @@ namespace AppShelf
                         response.Headers["Retry-After"], DateTime.UtcNow);
                     if (retry.HasValue) throw new GithubRateLimitException(retry.Value);
                     if (status == 403)
-                        throw new IOException("GitHub отказал в доступе (403). Проверь сеть, VPN и доступ к GitHub.", error);
+                        throw new IOException(LocalizeText("GitHub отказал в доступе (403). Проверь сеть, VPN и доступ к GitHub.", "GitHub denied access (403). Check your network, VPN and access to GitHub."), error);
                     throw;
                 }
             }
@@ -255,11 +258,11 @@ namespace AppShelf
                 {
                     List<GithubRelease> part = ReadGithub<List<GithubRelease>>(
                         address + "?per_page=100&page=" + page);
-                    if (part == null) throw new InvalidDataException("Некорректный ответ GitHub.");
+                    if (part == null) throw new InvalidDataException(LocalizeText("Некорректный ответ GitHub.", "Invalid GitHub response."));
                     releases.AddRange(part);
                     if (part.Count < 100) { complete = true; break; }
                 }
-                if (!complete) throw new InvalidDataException("Слишком много релизов GitHub.");
+                if (!complete) throw new InvalidDataException(LocalizeText("Слишком много релизов GitHub.", "Too many GitHub releases."));
             }
             using (MemoryStream buffer = new MemoryStream())
             {
@@ -418,7 +421,7 @@ namespace AppShelf
                     }
                 }
             if (release == null)
-                throw new InvalidDataException("Нет подходящего опубликованного релиза.");
+                throw new InvalidDataException(LocalizeText("Нет подходящего опубликованного релиза.", "No suitable published release found."));
             Version version = CoreVersion(versionText);
             GithubAsset asset = null;
             if (release.Assets != null)
@@ -430,12 +433,12 @@ namespace AppShelf
                     }
             if (asset == null || asset.Size < 10000 || asset.Size > MaximumDownloadBytes)
                 throw new InvalidDataException(
-                    "Релиз должен содержать AppShelf.exe допустимого размера.");
+                    LocalizeText("Релиз должен содержать AppShelf.exe допустимого размера.", "The release must contain AppShelf.exe of a supported size."));
 
             string hash = ExtractSha256(asset.Digest);
             if (hash == null)
                 throw new InvalidDataException(
-                    "GitHub не предоставил SHA-256 для AppShelf.exe. Установка запрещена.");
+                    LocalizeText("GitHub не предоставил SHA-256 для AppShelf.exe. Установка запрещена.", "GitHub did not provide a SHA-256 for AppShelf.exe. Installation is blocked."));
 
             Uri download;
             if (!Uri.TryCreate(asset.DownloadUrl, UriKind.Absolute, out download) ||
@@ -444,7 +447,7 @@ namespace AppShelf
                 !String.Equals(download.AbsolutePath, "/" + Owner + "/" + Repository +
                     "/releases/download/" + release.Tag.Trim() + "/AppShelf.exe", StringComparison.Ordinal) ||
                 !String.IsNullOrEmpty(download.Query) || !String.IsNullOrEmpty(download.Fragment))
-                throw new InvalidDataException("GitHub вернул неожиданный адрес EXE.");
+                throw new InvalidDataException(LocalizeText("GitHub вернул неожиданный адрес EXE.", "GitHub returned an unexpected EXE address."));
 
             return new Release
             {
@@ -452,7 +455,7 @@ namespace AppShelf
                 VersionText = versionText,
                 IsBeta = release.Prerelease,
                 Notes = String.IsNullOrWhiteSpace(release.Body)
-                    ? "Описание отсутствует." : release.Body,
+                    ? LocalizeText("Описание отсутствует.", "No description provided.") : release.Body,
                 DownloadUrl = asset.DownloadUrl,
                 Sha256 = hash,
                 Size = asset.Size
@@ -522,8 +525,8 @@ namespace AppShelf
         private static PluginRelease[] SelectPluginReleases(List<GithubRelease> entries, string repository, string installed)
         {
             if (!ValidPluginRepository(repository) || PluginVersion(installed) != installed || installed == null)
-                throw new InvalidDataException("Некорректный источник или установленная версия плагина.");
-            if (entries == null) throw new InvalidDataException("Некорректный список релизов.");
+                throw new InvalidDataException(LocalizeText("Некорректный источник или установленная версия плагина.", "Invalid plugin update source or installed version."));
+            if (entries == null) throw new InvalidDataException(LocalizeText("Некорректный список релизов.", "Invalid release list."));
             PluginRelease stable = null, preview = null;
             foreach (GithubRelease entry in entries)
             {
@@ -542,7 +545,7 @@ namespace AppShelf
                 PluginRelease release = new PluginRelease { Repository = repository, Version = version,
                     Tag = entry.Tag, Asset = selected.Name, DownloadUrl = selected.DownloadUrl, Sha256 = hash,
                     Size = selected.Size, Preview = entry.Prerelease,
-                    Notes = String.IsNullOrWhiteSpace(entry.Body) ? "Описание отсутствует." : entry.Body };
+                    Notes = String.IsNullOrWhiteSpace(entry.Body) ? LocalizeText("Описание отсутствует.", "No description provided.") : entry.Body };
                 PluginRelease previous = entry.Prerelease ? preview : stable;
                 if (previous != null && new Version(previous.Version).CompareTo(new Version(version)) >= 0) continue;
                 if (entry.Prerelease) preview = release; else stable = release;
@@ -567,11 +570,11 @@ namespace AppShelf
             {
                 List<GithubRelease> part = ReadGithub<List<GithubRelease>>("https://api.github.com/repos/" +
                     repository + "/releases?per_page=100&page=" + page, false);
-                if (part == null) throw new InvalidDataException("Некорректный список релизов.");
+                if (part == null) throw new InvalidDataException(LocalizeText("Некорректный список релизов.", "Invalid release list."));
                 all.AddRange(part);
                 if (part.Count < 100) { complete = true; break; }
             }
-            if (!complete) throw new InvalidDataException("Слишком много релизов. Установите пакет вручную.");
+            if (!complete) throw new InvalidDataException(LocalizeText("Слишком много релизов. Установите пакет вручную.", "Too many releases. Install the package manually."));
             using (MemoryStream buffer = new MemoryStream())
             {
                 new DataContractJsonSerializer(typeof(List<GithubRelease>)).WriteObject(buffer, all);
@@ -585,7 +588,7 @@ namespace AppShelf
             string root, Func<string, string> fetch, DateTime now)
         {
             if (!ValidPluginRepository(repository) || installed == null || PluginVersion(installed) != installed)
-                throw new InvalidDataException("Некорректный источник или установленная версия плагина.");
+                throw new InvalidDataException(LocalizeText("Некорректный источник или установленная версия плагина.", "Invalid plugin update source or installed version."));
             lock (CacheGate)
             {
                 string cooldown = Path.Combine(root, "cooldown.json");
@@ -632,7 +635,7 @@ namespace AppShelf
             internal string Key, Name, Installed, Version;
             internal bool Preview;
             internal string Caption { get { return Name + ": " + Installed + " → " + Version +
-                (Preview ? " (предварительная)" : ""); } }
+                (Preview ? LocalizeText(" (предварительная)", " (pre-release)") : ""); } }
         }
 
         internal sealed class AutoBatch
@@ -824,7 +827,7 @@ namespace AppShelf
             if (release == null || !ValidPluginDownload(release.DownloadUrl, release.Repository, release.Tag, release.Asset) ||
                 release.Version != PluginVersion(release.Tag) || release.Size <= 0 || release.Size > MaxPluginDownload ||
                 ExtractSha256("sha256:" + release.Sha256) == null)
-                throw new InvalidDataException("Нет проверенных данных релиза плагина.");
+                throw new InvalidDataException(LocalizeText("Нет проверенных данных релиза плагина.", "No verified plugin release data."));
             Uri address = new Uri(release.DownloadUrl);
             bool created = false, success = false;
             try
@@ -845,11 +848,11 @@ namespace AppShelf
                                 !String.IsNullOrEmpty(next.UserInfo) ||
                                 !(next.Host == "release-assets.githubusercontent.com" || next.Host == "objects.githubusercontent.com" ||
                                   next.Host == "github-releases.githubusercontent.com"))
-                                throw new InvalidDataException("Недоверенный адрес загрузки пакета.");
+                                throw new InvalidDataException(LocalizeText("Недоверенный адрес загрузки пакета.", "Untrusted package download address."));
                             address = next; continue;
                         }
                         if (status != 200 || (response.ContentLength >= 0 && response.ContentLength != release.Size))
-                            throw new InvalidDataException("Размер или ответ сервера не соответствует релизу.");
+                            throw new InvalidDataException(LocalizeText("Размер или ответ сервера не соответствует релизу.", "Server response or file size does not match the release."));
                         using (Stream input = response.GetResponseStream())
                         using (FileStream output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                         {
@@ -858,18 +861,18 @@ namespace AppShelf
                             while ((count = input.Read(buffer, 0, buffer.Length)) > 0)
                             {
                                 received += count;
-                                if (received > release.Size) throw new InvalidDataException("Пакет больше заявленного размера.");
+                                if (received > release.Size) throw new InvalidDataException(LocalizeText("Пакет больше заявленного размера.", "Package exceeds its declared size."));
                                 output.Write(buffer, 0, count);
                             }
                             output.Flush(true);
-                            if (received != release.Size) throw new InvalidDataException("Пакет загружен не полностью.");
+                            if (received != release.Size) throw new InvalidDataException(LocalizeText("Пакет загружен не полностью.", "Package download is incomplete."));
                         }
                         if (!String.Equals(FileHash(path), release.Sha256, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidDataException("SHA-256 пакета не совпадает.");
+                            throw new InvalidDataException(LocalizeText("SHA-256 пакета не совпадает.", "Package SHA-256 does not match."));
                         success = true; return;
                     }
                 }
-                throw new InvalidDataException("Слишком много перенаправлений загрузки.");
+                throw new InvalidDataException(LocalizeText("Слишком много перенаправлений загрузки.", "Too many download redirects."));
             }
             finally
             {
@@ -882,7 +885,7 @@ namespace AppShelf
             if (release == null || release.Size < 10000 ||
                 release.Size > MaximumDownloadBytes ||
                 ExtractSha256("sha256:" + release.Sha256) == null)
-                throw new InvalidOperationException("Нет проверенных данных о релизе.");
+                throw new InvalidOperationException(LocalizeText("Нет проверенных данных о релизе.", "No verified release data."));
 
             Directory.CreateDirectory(StagingRoot);
             string folder = Path.Combine(StagingRoot, Guid.NewGuid().ToString("N"));
@@ -903,9 +906,9 @@ namespace AppShelf
                 {
                     if (response.ResponseUri == null ||
                         response.ResponseUri.Scheme != Uri.UriSchemeHttps)
-                        throw new InvalidDataException("Небезопасная ссылка на файл обновления.");
+                        throw new InvalidDataException(LocalizeText("Небезопасная ссылка на файл обновления.", "Unsafe update file link."));
                     if (response.ContentLength > release.Size)
-                        throw new InvalidDataException("Размер EXE отличается от данных релиза.");
+                        throw new InvalidDataException(LocalizeText("Размер EXE отличается от данных релиза.", "EXE size differs from release metadata."));
                     long received = 0;
                     byte[] bytes = new byte[65536];
                     int count;
@@ -913,17 +916,17 @@ namespace AppShelf
                     {
                         received += count;
                         if (received > release.Size || received > MaximumDownloadBytes)
-                            throw new InvalidDataException("Файл обновления больше заявленного.");
+                            throw new InvalidDataException(LocalizeText("Файл обновления больше заявленного.", "Update file exceeds its declared size."));
                         output.Write(bytes, 0, count);
                         if (progress != null) progress(received, release.Size);
                     }
                     output.Flush(true);
                     if (received != release.Size)
-                        throw new InvalidDataException("Файл обновления загружен не полностью.");
+                        throw new InvalidDataException(LocalizeText("Файл обновления загружен не полностью.", "Update file download is incomplete."));
                 }
                 if (!String.Equals(FileHash(temporary), release.Sha256,
                     StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("SHA-256 файла обновления не совпадает.");
+                    throw new InvalidDataException(LocalizeText("SHA-256 файла обновления не совпадает.", "Update file SHA-256 does not match."));
 
                 // The standard AppShelf release is a .NET Framework executable.
                 // Reject unrelated programs even if they are named AppShelf.exe.
@@ -935,7 +938,7 @@ namespace AppShelf
                     !String.Equals(FileVersionInfo.GetVersionInfo(temporary).ProductVersion,
                         release.VersionText, StringComparison.Ordinal))
                     throw new InvalidDataException(
-                        "Файл обновления не соответствует версии AppShelf.");
+                        LocalizeText("Файл обновления не соответствует версии AppShelf.", "Update file does not match the AppShelf version."));
                 File.Move(temporary, payload);
                 return new PreparedUpdate
                 {
@@ -956,7 +959,7 @@ namespace AppShelf
         private static string Quote(string argument)
         {
             if (argument.IndexOf('"') >= 0)
-                throw new InvalidOperationException("Недопустимый путь обновления.");
+                throw new InvalidOperationException(LocalizeText("Недопустимый путь обновления.", "Invalid update path."));
             return "\"" + argument + "\"";
         }
 
@@ -967,7 +970,7 @@ namespace AppShelf
                 !String.Equals(AssemblyName.GetAssemblyName(target).Name, "AppShelf",
                     StringComparison.OrdinalIgnoreCase) ||
                 !String.Equals(FileHash(target), expectedHash, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Исходный EXE не соответствует запущенному AppShelf.");
+                throw new InvalidOperationException(LocalizeText("Исходный EXE не соответствует запущенному AppShelf.", "Original EXE does not match the running AppShelf."));
         }
 
         internal static void StartInstaller(PreparedUpdate update)
@@ -977,7 +980,7 @@ namespace AppShelf
             ValidateInstalledTarget(target, FileHash(typeof(AppUpdate).Assembly.Location));
             if (!String.Equals(FileHash(update.Payload), update.Sha256,
                 StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Файл обновления был изменён после загрузки.");
+                throw new InvalidDataException(LocalizeText("Файл обновления был изменён после загрузки.", "Update file was modified after download."));
 
             string helper = Path.Combine(update.Directory, "AppShelfUpdater.exe");
             File.Copy(target, helper, false);
@@ -1022,10 +1025,10 @@ namespace AppShelf
         internal static void Apply(string[] args)
         {
             if (args == null || args.Length != 5 || args[0] != "--apply-update")
-                throw new InvalidOperationException("Неверные параметры установщика.");
+                throw new InvalidOperationException(LocalizeText("Неверные параметры установщика.", "Invalid installer arguments."));
             int parentId;
             if (!Int32.TryParse(args[1], out parentId) || parentId <= 0)
-                throw new InvalidOperationException("Неверный идентификатор процесса.");
+                throw new InvalidOperationException(LocalizeText("Неверный идентификатор процесса.", "Invalid process ID."));
             string target = Path.GetFullPath(args[2]);
             string payload = Path.GetFullPath(args[3]);
             string expectedHash = args[4];
@@ -1040,7 +1043,7 @@ namespace AppShelf
                     StringComparison.OrdinalIgnoreCase) ||
                 ExtractSha256("sha256:" + expectedHash) == null ||
                 !File.Exists(target) || !File.Exists(payload))
-                throw new InvalidOperationException("Некорректные пути или хеш обновления.");
+                throw new InvalidOperationException(LocalizeText("Некорректные пути или хеш обновления.", "Invalid update paths or hash."));
 
             try
             {
@@ -1056,16 +1059,16 @@ namespace AppShelf
                     catch (System.ComponentModel.Win32Exception) { if (!previous.HasExited) throw; }
                     if (parentPath != null && !String.Equals(parentPath, target,
                         StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("Установщик запущен не для исходного процесса AppShelf.");
+                        throw new InvalidOperationException(LocalizeText("Установщик запущен не для исходного процесса AppShelf.", "Installer was not started for the original AppShelf process."));
                     if (!previous.WaitForExit(60000))
-                        throw new IOException("AppShelf не закрылся за 60 секунд.");
+                        throw new IOException(LocalizeText("AppShelf не закрылся за 60 секунд.", "AppShelf did not close within 60 seconds."));
                 }
             }
             catch (ArgumentException) { } // The old process already exited.
 
             if (!String.Equals(FileHash(payload), expectedHash,
                 StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Проверка SHA-256 перед установкой не пройдена.");
+                throw new InvalidDataException(LocalizeText("Проверка SHA-256 перед установкой не пройдена.", "SHA-256 verification before installation failed."));
 
             string candidate = target + ".update-" + Guid.NewGuid().ToString("N") + ".tmp";
             // The old EXE is already backed up under the user-selected root.
@@ -1080,7 +1083,7 @@ namespace AppShelf
                 File.Copy(payload, candidate, false);
                 if (!String.Equals(FileHash(candidate), expectedHash,
                     StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Файл изменился во время копирования.");
+                    throw new InvalidDataException(LocalizeText("Файл изменился во время копирования.", "File changed during copying."));
                 File.Replace(candidate, target, null, true);
                 replaced = true;
                 Process.Start(new ProcessStartInfo

@@ -70,6 +70,9 @@ namespace AppShelf
 
     internal sealed class PluginPackageStore
     {
+        // Standalone compatibility tests and installer helpers retain the Russian fallback.
+        internal static Func<string, string, string> LocalizeText = delegate(string russian, string english) { return russian; };
+
         internal const int SchemaVersion = 1;
         internal const int ApiVersion = 1;
         internal const long MaxArchiveBytes = 128L * 1024 * 1024;
@@ -112,9 +115,9 @@ namespace AppShelf
         private static void ValidateId(string id)
         {
             if (id == null || id.Length > 100 || !IdPattern.IsMatch(id))
-                Reject("Недопустимый идентификатор плагина.");
+                Reject(LocalizeText("Недопустимый идентификатор плагина.", "Invalid plugin identifier."));
             foreach (string segment in id.Split('.'))
-                if (!ValidSegment(segment)) Reject("Недопустимый идентификатор плагина.");
+                if (!ValidSegment(segment)) Reject(LocalizeText("Недопустимый идентификатор плагина.", "Invalid plugin identifier."));
         }
 
         // Archive paths must be relative, canonical, ASCII, and portable on Windows.
@@ -122,15 +125,15 @@ namespace AppShelf
         private static string SafeRelative(string value, bool directory)
         {
             if (String.IsNullOrEmpty(value) || value.Length > 180 || value.IndexOf('\\') >= 0)
-                Reject("Недопустимый путь в пакете.");
+                Reject(LocalizeText("Недопустимый путь в пакете.", "Invalid package path."));
             if (directory) value = value.Substring(0, value.Length - 1);
             foreach (string segment in value.Split('/'))
-                if (!ValidSegment(segment)) Reject("Недопустимый путь в пакете: " + value);
+                if (!ValidSegment(segment)) Reject(LocalizeText("Недопустимый путь в пакете: ", "Invalid package path: ") + value);
             if (value != "plugin.json" && value != "bin" &&
                 !value.StartsWith("bin/", StringComparison.Ordinal))
-                Reject("Пакет может содержать только plugin.json и bin/.");
-            if (directory && value == "plugin.json") Reject("Манифест должен быть файлом.");
-            if (!directory && value == "bin") Reject("bin должен быть каталогом.");
+                Reject(LocalizeText("Пакет может содержать только plugin.json и bin/.", "Package may contain only plugin.json and bin/."));
+            if (directory && value == "plugin.json") Reject(LocalizeText("Манифест должен быть файлом.", "Manifest must be a file."));
+            if (!directory && value == "bin") Reject(LocalizeText("bin должен быть каталогом.", "bin must be a directory."));
             return value;
         }
 
@@ -138,7 +141,7 @@ namespace AppShelf
         {
             string full = Path.GetFullPath(Path.Combine(parent, relative.Replace('/', Path.DirectorySeparatorChar)));
             string prefix = Path.GetFullPath(parent).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) Reject("Путь выходит за пределы пакета.");
+            if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) Reject(LocalizeText("Путь выходит за пределы пакета.", "Path escapes the package directory."));
             return full;
         }
 
@@ -146,7 +149,7 @@ namespace AppShelf
         {
             Directory.CreateDirectory(path);
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                Reject("Каталоги-ссылки для плагинов не поддерживаются.");
+                Reject(LocalizeText("Каталоги-ссылки для плагинов не поддерживаются.", "Directory links are not supported for plugins."));
         }
 
         private void EnsureInstalledRoot()
@@ -159,12 +162,12 @@ namespace AppShelf
         private static void CheckPlainTree(string path)
         {
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                Reject("Ссылки внутри плагина не поддерживаются.");
+                Reject(LocalizeText("Ссылки внутри плагина не поддерживаются.", "Links inside plugins are not supported."));
             foreach (string item in Directory.GetFileSystemEntries(path))
             {
                 FileAttributes attributes = File.GetAttributes(item);
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
-                    Reject("Ссылки внутри плагина не поддерживаются.");
+                    Reject(LocalizeText("Ссылки внутри плагина не поддерживаются.", "Links inside plugins are not supported."));
                 if ((attributes & FileAttributes.Directory) != 0) CheckPlainTree(item);
             }
         }
@@ -174,7 +177,7 @@ namespace AppShelf
             string filename = Path.Combine(directory, "plugin.json");
             FileInfo info = new FileInfo(filename);
             if (!info.Exists || info.Length == 0 || info.Length > MaxManifestBytes)
-                Reject("Отсутствует или превышает лимит plugin.json.");
+                Reject(LocalizeText("Отсутствует или превышает лимит plugin.json.", "plugin.json is missing or exceeds its limit."));
             PluginManifest manifest;
             using (FileStream input = File.OpenRead(filename))
             {
@@ -184,76 +187,76 @@ namespace AppShelf
                 }
                 catch (SerializationException error)
                 {
-                    throw new InvalidDataException("Некорректный plugin.json.", error);
+                    throw new InvalidDataException(LocalizeText("Некорректный plugin.json.", "Invalid plugin.json."), error);
                 }
             }
             if (manifest == null || manifest.SchemaVersion != SchemaVersion || manifest.ApiVersion != ApiVersion)
-                Reject("Несовместимая версия схемы или API плагина.");
+                Reject(LocalizeText("Несовместимая версия схемы или API плагина.", "Incompatible plugin schema or API version."));
             ValidateId(manifest.Id);
             if (String.IsNullOrWhiteSpace(manifest.Name) || manifest.Name.Length > 100 ||
                 (manifest.Description != null && manifest.Description.Length > 2000) ||
                 (manifest.Publisher != null && manifest.Publisher.Length > 100))
-                Reject("Некорректное название или описание плагина.");
+                Reject(LocalizeText("Некорректное название или описание плагина.", "Invalid plugin name or description."));
             if (manifest.Version == null || !VersionPattern.IsMatch(manifest.Version))
-                Reject("Версия плагина должна иметь формат X.Y.Z.");
+                Reject(LocalizeText("Версия плагина должна иметь формат X.Y.Z.", "Plugin version must have the format X.Y.Z."));
             if (manifest.EntryPoint == null || !manifest.EntryPoint.StartsWith("bin/", StringComparison.Ordinal) ||
                 !manifest.EntryPoint.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                Reject("Точка входа должна быть EXE внутри bin/.");
+                Reject(LocalizeText("Точка входа должна быть EXE внутри bin/.", "Entry point must be an EXE within bin/."));
             string entry = SafeRelative(manifest.EntryPoint, false);
-            if (!File.Exists(Child(directory, entry))) Reject("Исполняемый файл плагина отсутствует.");
+            if (!File.Exists(Child(directory, entry))) Reject(LocalizeText("Исполняемый файл плагина отсутствует.", "Plugin executable is missing."));
             if (manifest.Capabilities == null || manifest.Capabilities.Length == 0 ||
                 manifest.Capabilities.Length > Capabilities.Count)
-                Reject("Не указаны возможности плагина.");
+                Reject(LocalizeText("Не указаны возможности плагина.", "Plugin capabilities are not specified."));
             HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (string capability in manifest.Capabilities)
                 if (capability == null || !Capabilities.Contains(capability) || !seen.Add(capability))
-                    Reject("Неизвестная или повторяющаяся возможность плагина.");
+                    Reject(LocalizeText("Неизвестная или повторяющаяся возможность плагина.", "Unknown or duplicate plugin capability."));
             ValidateBackupPaths(manifest.BackupFiles);
             if (manifest.Update != null && (manifest.Update.Provider != "github" ||
                 manifest.Update.Repository == null || !Regex.IsMatch(manifest.Update.Repository,
                     @"\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\z", RegexOptions.CultureInvariant) ||
                 manifest.Update.Repository.EndsWith(".", StringComparison.Ordinal)))
-                Reject("Некорректный источник обновлений плагина.");
+                Reject(LocalizeText("Некорректный источник обновлений плагина.", "Invalid plugin update source."));
             return manifest;
         }
 
         private static void ExtractPackage(string package, string stage, string expectedSha256 = null)
         {
             if (!String.Equals(Path.GetExtension(package), ".asplugin", StringComparison.OrdinalIgnoreCase))
-                Reject("Ожидается пакет .asplugin.");
+                Reject(LocalizeText("Ожидается пакет .asplugin.", "Expected an .asplugin package."));
             using (FileStream input = new FileStream(package, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                if (input.Length == 0 || input.Length > MaxArchiveBytes) Reject("Недопустимый размер пакета.");
+                if (input.Length == 0 || input.Length > MaxArchiveBytes) Reject(LocalizeText("Недопустимый размер пакета.", "Invalid package size."));
                 // Bind the release digest to the same locked stream used for extraction.
                 if (expectedSha256 != null)
                 {
                     using (SHA256 hash = SHA256.Create())
                         if (!String.Equals(BitConverter.ToString(hash.ComputeHash(input)).Replace("-", ""), expectedSha256, StringComparison.OrdinalIgnoreCase))
-                            Reject("SHA-256 пакета не соответствует выбранному релизу.");
+                            Reject(LocalizeText("SHA-256 пакета не соответствует выбранному релизу.", "Package SHA-256 does not match the selected release."));
                     input.Position = 0;
                 }
                 using (ZipArchive archive = new ZipArchive(input, ZipArchiveMode.Read))
                 {
                     if (archive.Entries.Count == 0 || archive.Entries.Count > MaxEntries)
-                        Reject("Недопустимое количество файлов.");
+                        Reject(LocalizeText("Недопустимое количество файлов.", "Invalid file count."));
                     HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     long total = 0;
                     foreach (ZipArchiveEntry entry in archive.Entries)
                     {
                         bool directory = entry.FullName.EndsWith("/", StringComparison.Ordinal);
                         string relative = SafeRelative(entry.FullName, directory);
-                        if (!seen.Add(relative)) Reject("Повторяющийся путь в пакете: " + relative);
+                        if (!seen.Add(relative)) Reject(LocalizeText("Повторяющийся путь в пакете: ", "Duplicate package path: ") + relative);
                         // ZIP Unix symlink and Windows reparse attributes are not supported.
                         int mode = (entry.ExternalAttributes >> 16) & 0xF000;
                         if (mode == 0xA000 || (entry.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0)
-                            Reject("Ссылки в пакете не поддерживаются.");
+                            Reject(LocalizeText("Ссылки в пакете не поддерживаются.", "Links in packages are not supported."));
                         long limit = relative == "plugin.json" ? MaxManifestBytes : MaxArchiveBytes;
                         if (entry.Length < 0 || entry.Length > limit || entry.Length > MaxArchiveBytes - total)
-                            Reject("Превышен лимит распакованных данных.");
+                            Reject(LocalizeText("Превышен лимит распакованных данных.", "Unpacked data limit exceeded."));
                         string destination = Child(stage, relative);
                         if (directory)
                         {
-                            if (entry.Length != 0) Reject("Некорректная запись каталога.");
+                            if (entry.Length != 0) Reject(LocalizeText("Некорректная запись каталога.", "Invalid directory entry."));
                             Directory.CreateDirectory(destination);
                             continue;
                         }
@@ -267,11 +270,11 @@ namespace AppShelf
                             while ((read = source.Read(buffer, 0, buffer.Length)) != 0)
                             {
                                 if (read > limit - copied || read > MaxArchiveBytes - total - copied ||
-                                    read > entry.Length - copied) Reject("Превышен лимит распакованных данных.");
+                                    read > entry.Length - copied) Reject(LocalizeText("Превышен лимит распакованных данных.", "Unpacked data limit exceeded."));
                                 output.Write(buffer, 0, read);
                                 copied += read;
                             }
-                            if (copied != entry.Length) Reject("Повреждённая запись ZIP.");
+                            if (copied != entry.Length) Reject(LocalizeText("Повреждённая запись ZIP.", "Corrupt ZIP entry."));
                             output.Flush(true);
                             total += copied;
                         }
@@ -324,7 +327,7 @@ namespace AppShelf
             string path = JournalPath(id);
             FileInfo file = new FileInfo(path);
             if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length < 1 || file.Length > 4096)
-                Reject("Некорректный журнал обновления плагина.");
+                Reject(LocalizeText("Некорректный журнал обновления плагина.", "Invalid plugin update journal."));
             UpdateJournal journal;
             using (FileStream input = File.OpenRead(path))
                 journal = (UpdateJournal)new DataContractJsonSerializer(typeof(UpdateJournal)).ReadObject(input);
@@ -333,7 +336,7 @@ namespace AppShelf
                 journal.OldVersion == null || journal.NewVersion == null ||
                 !VersionPattern.IsMatch(journal.OldVersion) || !VersionPattern.IsMatch(journal.NewVersion) ||
                 new Version(journal.NewVersion).CompareTo(new Version(journal.OldVersion)) <= 0)
-                Reject("Некорректный журнал обновления плагина.");
+                Reject(LocalizeText("Некорректный журнал обновления плагина.", "Invalid plugin update journal."));
             return journal;
         }
 
@@ -342,7 +345,7 @@ namespace AppShelf
             CheckPlainTree(path);
             PluginManifest manifest = ReadManifest(path);
             if (manifest.Id != id || manifest.Version != version || (requireApproval && !Approved(path, manifest)))
-                Reject("Версия или идентификатор пакета не совпадает с журналом обновления.");
+                Reject(LocalizeText("Версия или идентификатор пакета не совпадает с журналом обновления.", "Package version or identifier does not match the update journal."));
             return manifest;
         }
 
@@ -368,29 +371,29 @@ namespace AppShelf
             {
                 CheckPlainTree(target);
                 PluginManifest current = ReadManifest(target);
-                if (current.Id != id) Reject("Конфликт идентификаторов при восстановлении плагина.");
+                if (current.Id != id) Reject(LocalizeText("Конфликт идентификаторов при восстановлении плагина.", "Plugin ID conflict during recovery."));
                 if (current.Version == journal.OldVersion)
                 {
                     // Crash before moving old, or after rollback. No second old tree is expected.
-                    if (Directory.Exists(previous)) Reject("Два каталога старой версии; требуется проверка.");
+                    if (Directory.Exists(previous)) Reject(LocalizeText("Два каталога старой версии; требуется проверка.", "Two directories contain the previous version; inspection required."));
                     DeleteTransactionTree(stage);
                 }
                 else if (current.Version == journal.NewVersion && Approved(target, current))
                 {
                     // New version is installed. Verify old before deletion; a missing old tree
                     // is valid if cleanup completed just before the crash.
-                    if (Directory.Exists(stage)) Reject("Конфликт каталогов новой версии.");
+                    if (Directory.Exists(stage)) Reject(LocalizeText("Конфликт каталогов новой версии.", "Conflicting directories for the new version."));
                     // The old tree may be partially deleted by a previous cleanup attempt.
                     // The validated new target is authoritative at this point; never follow links.
                     DeleteTransactionTree(previous);
                 }
-                else Reject("Не удалось однозначно определить установленную версию плагина.");
+                else Reject(LocalizeText("Не удалось однозначно определить установленную версию плагина.", "Could not uniquely identify the installed plugin version."));
             }
             else
             {
                 // Crash between renames. Restore only the exact old version; never
                 // activate staged code in the absence of a valid old package.
-                if (!Directory.Exists(previous)) Reject("Не найдена предыдущая версия плагина.");
+                if (!Directory.Exists(previous)) Reject(LocalizeText("Не найдена предыдущая версия плагина.", "Previous plugin version not found."));
                 CheckedVersion(previous, id, journal.OldVersion, false);
                 Directory.Move(previous, target);
                 DeleteTransactionTree(stage);
@@ -403,8 +406,8 @@ namespace AppShelf
             try { RecoverOne(id); }
             catch (Exception error)
             {
-                throw new InvalidDataException("Не завершено восстановление обновления " + id +
-                    ". Файлы сохранены. " + error.Message, error);
+                throw new InvalidDataException(LocalizeText("Не завершено восстановление обновления ", "Update recovery incomplete for ") + id +
+                    LocalizeText(". Файлы сохранены. ", ". Files retained. ") + error.Message, error);
             }
         }
 
@@ -424,7 +427,7 @@ namespace AppShelf
                 ExtractPackage(package, stage, expectedSha256);
                 PluginManifest manifest = ReadManifest(stage);
                 if (expectedId != null && manifest.Id != expectedId)
-                    Reject("Пакет относится к другому плагину.");
+                    Reject(LocalizeText("Пакет относится к другому плагину.", "Package belongs to a different plugin."));
                 string target = Child(InstalledRoot, manifest.Id);
                 lock (CommitGate)
                 {
@@ -490,9 +493,9 @@ namespace AppShelf
             if (!Directory.Exists(target)) return;
             CheckPlainTree(target);
             PluginManifest previous = ReadManifest(target);
-            if (previous.Id != manifest.Id) Reject("Идентификатор установленного плагина не совпадает.");
+            if (previous.Id != manifest.Id) Reject(LocalizeText("Идентификатор установленного плагина не совпадает.", "Installed plugin ID does not match."));
             if (new Version(manifest.Version).CompareTo(new Version(previous.Version)) <= 0)
-                Reject("Для обновления требуется более новая версия плагина.");
+                Reject(LocalizeText("Для обновления требуется более новая версия плагина.", "A newer plugin version is required to update."));
         }
 
         internal bool HasInstalledDirectory { get { return Directory.Exists(InstalledRoot); } }
@@ -505,7 +508,7 @@ namespace AppShelf
                 string directory = Child(InstalledRoot, id);
                 string flag = Path.Combine(directory, "enabled.flag");
                 if (!Approved(directory, manifest) || !File.Exists(flag) || new FileInfo(flag).Length != 0)
-                    Reject("Плагин отключён или не подтверждён.");
+                    Reject(LocalizeText("Плагин отключён или не подтверждён.", "Plugin is disabled or not approved."));
                 executable = Child(directory, manifest.EntryPoint);
                 return manifest;
             }
@@ -535,7 +538,7 @@ namespace AppShelf
                 string path = Child(InstalledRoot, id);
                 CheckPlainTree(path);
                 PluginManifest manifest = ReadManifest(path);
-                if (manifest.Id != id) Reject("Идентификатор установленного плагина не совпадает.");
+                if (manifest.Id != id) Reject(LocalizeText("Идентификатор установленного плагина не совпадает.", "Installed plugin ID does not match."));
                 return manifest;
             }
         }
@@ -575,7 +578,7 @@ namespace AppShelf
                 files.Add(relative);
             }
             files.Sort(StringComparer.Ordinal);
-            if (files.Count > MaxEntries) Reject("Слишком много файлов плагина.");
+            if (files.Count > MaxEntries) Reject(LocalizeText("Слишком много файлов плагина.", "Too many plugin files."));
             return files;
         }
 
@@ -585,7 +588,7 @@ namespace AppShelf
         {
             string folder = Child(InstalledRoot, id);
             PluginManifest manifest = ReadInstalled(id);
-            if (!Approved(folder, manifest)) Reject("Плагин не подтверждён: " + id);
+            if (!Approved(folder, manifest)) Reject(LocalizeText("Плагин не подтверждён: ", "Plugin is not approved: ") + id);
             List<string> files = PackageFiles(folder);
             long total = 0;
             using (FileStream output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -597,7 +600,7 @@ namespace AppShelf
                         using (FileStream input = File.OpenRead(Child(folder, name)))
                         {
                             long length = input.Length;
-                            if (length > MaxArchiveBytes - total) Reject("Слишком большой пакет плагина.");
+                            if (length > MaxArchiveBytes - total) Reject(LocalizeText("Слишком большой пакет плагина.", "Plugin package is too large."));
                             total += length;
                             ZipArchiveEntry entry = zip.CreateEntry(name, CompressionLevel.Optimal);
                             entry.LastWriteTime = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -607,7 +610,7 @@ namespace AppShelf
                 }
                 output.Flush(true);
             }
-            if (new FileInfo(destination).Length > MaxArchiveBytes) Reject("Слишком большой архив плагина.");
+            if (new FileInfo(destination).Length > MaxArchiveBytes) Reject(LocalizeText("Слишком большой архив плагина.", "Plugin archive is too large."));
         }
 
         internal List<string> CapturePackages(string directory)
@@ -619,11 +622,11 @@ namespace AppShelf
                 long total = 0;
                 foreach (InstalledPlugin item in List())
                 {
-                    if (item.Error != null || item.Manifest == null) Reject("Нельзя создать полную копию плагина: " + item.Id);
+                    if (item.Error != null || item.Manifest == null) Reject(LocalizeText("Нельзя создать полную копию плагина: ", "Cannot create a complete plugin backup: ") + item.Id);
                     string filename = Path.Combine(directory, item.Id + ".asplugin");
                     WriteInstalledPackage(item.Id, filename);
                     total += new FileInfo(filename).Length;
-                    if (total > MaxPackageBackupTotal) Reject("Превышен общий лимит пакетов плагинов.");
+                    if (total > MaxPackageBackupTotal) Reject(LocalizeText("Превышен общий лимит пакетов плагинов.", "Total plugin package limit exceeded."));
                     result.Add(filename);
                 }
                 return result;
@@ -638,7 +641,7 @@ namespace AppShelf
                 if (!HasInstalledDirectory) return total;
                 foreach (InstalledPlugin item in List())
                 {
-                    if (item.Error != null || item.Manifest == null) Reject("Нельзя оценить пакет: " + item.Id);
+                    if (item.Error != null || item.Manifest == null) Reject(LocalizeText("Нельзя оценить пакет: ", "Cannot estimate package: ") + item.Id);
                     string folder = Child(InstalledRoot, item.Id);
                     foreach (string name in PackageFiles(folder))
                         total += new FileInfo(Child(folder, name)).Length;
@@ -657,7 +660,7 @@ namespace AppShelf
                 installed.Sort(delegate(InstalledPlugin a, InstalledPlugin b) { return StringComparer.Ordinal.Compare(a.Id,b.Id); });
                 foreach (InstalledPlugin item in installed)
                 {
-                    if (item.Error != null || item.Manifest == null) Reject("Нельзя создать полную копию плагина: " + item.Id);
+                    if (item.Error != null || item.Manifest == null) Reject(LocalizeText("Нельзя создать полную копию плагина: ", "Cannot create a complete plugin backup: ") + item.Id);
                     string folder = Child(InstalledRoot, item.Id);
                     foreach (string name in PackageFiles(folder))
                         using (FileStream input = File.OpenRead(Child(folder, name)))
@@ -678,14 +681,14 @@ namespace AppShelf
             {
                 ExtractPackage(filename, stage);
                 PluginManifest manifest = ReadManifest(stage);
-                if (manifest.Id != expectedId) Reject("Идентификатор пакета не совпадает с архивом.");
+                if (manifest.Id != expectedId) Reject(LocalizeText("Идентификатор пакета не совпадает с архивом.", "Package identifier does not match the archive."));
             }
             finally { TryRemoveStage(stage); }
         }
 
         private void BackupPreviousPackage(string id, string version, string backupRoot)
         {
-            if (String.IsNullOrWhiteSpace(backupRoot)) Reject("Перед обновлением плагина выберите папку резервных копий AppShelf.");
+            if (String.IsNullOrWhiteSpace(backupRoot)) Reject(LocalizeText("Перед обновлением плагина выберите папку резервных копий AppShelf.", "Choose an AppShelf backup folder before updating the plugin."));
             string directory = Path.Combine(backupRoot, "BeforePluginUpdate");
             Directory.CreateDirectory(directory);
             string target = Path.Combine(directory, id + "-" + version + "-" + Guid.NewGuid().ToString("N") + ".asplugin");
@@ -708,20 +711,20 @@ namespace AppShelf
         private static void ValidateBackupPaths(string[] paths)
         {
             if (paths == null) return;
-            if (paths.Length > 64) Reject("Слишком много файлов данных плагина для копирования.");
+            if (paths.Length > 64) Reject(LocalizeText("Слишком много файлов данных плагина для копирования.", "Too many plugin data files for backup."));
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string path in paths)
             {
                 if (String.IsNullOrEmpty(path) || path.Length > 180 || path.IndexOf('\\') >= 0)
-                    Reject("Недопустимый путь данных плагина.");
+                    Reject(LocalizeText("Недопустимый путь данных плагина.", "Invalid plugin data path."));
                 foreach (string part in path.Split('/'))
-                    if (!ValidSegment(part)) Reject("Недопустимый путь данных плагина: " + path);
-                if (!seen.Add(path)) Reject("Повторяющийся путь данных плагина.");
+                    if (!ValidSegment(part)) Reject(LocalizeText("Недопустимый путь данных плагина: ", "Invalid plugin data path: ") + path);
+                if (!seen.Add(path)) Reject(LocalizeText("Повторяющийся путь данных плагина.", "Duplicate plugin data path."));
             }
             foreach (string path in paths)
                 foreach (string other in paths)
                     if (other.StartsWith(path + "/", StringComparison.OrdinalIgnoreCase))
-                        Reject("Конфликт путей данных плагина.");
+                        Reject(LocalizeText("Конфликт путей данных плагина.", "Conflicting plugin data paths."));
         }
 
         // No links in host-owned policy/recovery locations or declared data paths.
@@ -730,7 +733,7 @@ namespace AppShelf
             try
             {
                 if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                    Reject("Ссылки в данных плагина не поддерживаются.");
+                    Reject(LocalizeText("Ссылки в данных плагина не поддерживаются.", "Links in plugin data are not supported."));
             }
             catch (FileNotFoundException) { }
             catch (DirectoryNotFoundException) { }
@@ -781,7 +784,7 @@ namespace AppShelf
                 if (!enabled) { if (File.Exists(path)) File.Delete(path); return; }
                 PluginManifest manifest = ReadInstalled(id);
                 if (manifest.BackupFiles == null || manifest.BackupFiles.Length == 0)
-                    Reject("Плагин не объявляет файлы для резервирования.");
+                    Reject(LocalizeText("Плагин не объявляет файлы для резервирования.", "Plugin does not declare files for backup."));
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 byte[] bytes = Encoding.UTF8.GetBytes(BackupConsent(manifest));
                 string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -819,7 +822,7 @@ namespace AppShelf
                 int read;
                 while ((read = input.Read(buffer, 0, buffer.Length)) != 0)
                 {
-                    if (read > max - output.Length) Reject("Превышен лимит резервной копии плагинов.");
+                    if (read > max - output.Length) Reject(LocalizeText("Превышен лимит резервной копии плагинов.", "Plugin backup size limit exceeded."));
                     output.Write(buffer, 0, read);
                 }
                 return output.ToArray();
@@ -842,7 +845,7 @@ namespace AppShelf
                     {
                         // Don't silently omit data that the user opted into.
                         if (plugin.Id != null && IdPattern.IsMatch(plugin.Id) && BackupPolicyExists(plugin.Id))
-                            Reject("Нельзя сохранить данные повреждённого плагина: " + plugin.Id);
+                            Reject(LocalizeText("Нельзя сохранить данные повреждённого плагина: ", "Cannot save data from a damaged plugin: ") + plugin.Id);
                         continue;
                     }
                     PluginManifest m = plugin.Manifest;
@@ -857,7 +860,7 @@ namespace AppShelf
                         foreach (string name in names)
                         {
                             string path = DataFile(m.Id, name);
-                            if (Directory.Exists(path)) Reject("Ожидался файл данных плагина: " + name);
+                            if (Directory.Exists(path)) Reject(LocalizeText("Ожидался файл данных плагина: ", "Expected a plugin data file: ") + name);
                             if (!File.Exists(path)) continue; // optional declared file
                             byte[] bytes;
                             using (FileStream input = File.OpenRead(path))
@@ -879,7 +882,7 @@ namespace AppShelf
             using (MemoryStream output = new MemoryStream())
             {
                 new DataContractJsonSerializer(typeof(PluginBackupDocument)).WriteObject(output, document);
-                if (output.Length > MaxBackupDocument) Reject("Слишком большой архив данных плагинов.");
+                if (output.Length > MaxBackupDocument) Reject(LocalizeText("Слишком большой архив данных плагинов.", "Plugin data archive is too large."));
                 return output.ToArray();
             }
         }
@@ -887,28 +890,28 @@ namespace AppShelf
         private static void ValidateBackup(PluginBackupDocument document)
         {
             if (document == null || document.SchemaVersion != 1 || document.Plugins == null ||
-                document.Plugins.Count > 256) Reject("Некорректный список резервных копий плагинов.");
+                document.Plugins.Count > 256) Reject(LocalizeText("Некорректный список резервных копий плагинов.", "Invalid plugin backup list."));
             HashSet<string> ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int total = 0;
             foreach (PluginBackupItem item in document.Plugins)
             {
-                if (item == null) Reject("Некорректная запись плагина.");
+                if (item == null) Reject(LocalizeText("Некорректная запись плагина.", "Invalid plugin entry."));
                 ValidateId(item.Id);
                 if (!ids.Add(item.Id) || String.IsNullOrWhiteSpace(item.Name) || item.Name.Length > 100 ||
                     item.Version == null || !VersionPattern.IsMatch(item.Version) || item.Files == null ||
                     item.Files.Count > 64 || (!item.DataIncluded && item.Files.Count != 0))
-                    Reject("Некорректная запись плагина в архиве.");
+                    Reject(LocalizeText("Некорректная запись плагина в архиве.", "Invalid plugin entry in archive."));
                 List<string> paths = new List<string>();
                 foreach (PluginBackupFile file in item.Files)
                 {
                     if (file == null || file.Base64 == null || file.Base64.Length > ((MaxBackupFile + 2) / 3) * 4)
-                        Reject("Некорректный файл данных плагина.");
+                        Reject(LocalizeText("Некорректный файл данных плагина.", "Invalid plugin data file."));
                     paths.Add(file.Path);
                     byte[] bytes;
                     try { bytes = Convert.FromBase64String(file.Base64); }
-                    catch (FormatException error) { throw new InvalidDataException("Некорректные данные плагина.", error); }
+                    catch (FormatException error) { throw new InvalidDataException(LocalizeText("Некорректные данные плагина.", "Invalid plugin data."), error); }
                     if (bytes.Length > MaxBackupFile || bytes.Length > MaxBackupTotal - total)
-                        Reject("Превышен лимит данных плагинов.");
+                        Reject(LocalizeText("Превышен лимит данных плагинов.", "Plugin data size limit exceeded."));
                     total += bytes.Length;
                 }
                 ValidateBackupPaths(paths.ToArray());
@@ -955,15 +958,15 @@ namespace AppShelf
             lock (CommitGate)
             {
                 PluginManifest manifest = ReadInstalled(id);
-                if (manifest.Version != version) Reject("Для восстановления нужна та же версия плагина.");
-                if (!Approved(Child(InstalledRoot, id), manifest)) Reject("Плагин не подтверждён.");
+                if (manifest.Version != version) Reject(LocalizeText("Для восстановления нужна та же версия плагина.", "Restoring requires the same plugin version."));
+                if (!Approved(Child(InstalledRoot, id), manifest)) Reject(LocalizeText("Плагин не подтверждён.", "Plugin is not approved."));
                 PluginBackupItem item = ReadRecovered().Find(delegate(PluginBackupItem x) { return x.Id == id; });
                 if (item == null || item.Version != version || !item.DataIncluded || item.Files.Count == 0)
-                    Reject("Нет подходящих сохранённых данных плагина.");
+                    Reject(LocalizeText("Нет подходящих сохранённых данных плагина.", "No suitable saved plugin data found."));
                 HashSet<string> allowed = new HashSet<string>(manifest.BackupFiles ?? new string[0], StringComparer.Ordinal);
                 foreach (PluginBackupFile file in item.Files)
-                    if (!allowed.Contains(file.Path)) Reject("Плагин не разрешает восстановление файла: " + file.Path);
-                if (String.IsNullOrWhiteSpace(backupRoot)) Reject("Сначала выберите папку резервных копий AppShelf.");
+                    if (!allowed.Contains(file.Path)) Reject(LocalizeText("Плагин не разрешает восстановление файла: ", "Plugin does not allow restoring file: ") + file.Path);
+                if (String.IsNullOrWhiteSpace(backupRoot)) Reject(LocalizeText("Сначала выберите папку резервных копий AppShelf.", "Choose an AppShelf backup folder first."));
                 // Keep the plugin disabled even if rollback fails; never automatically
                 // run code against a partly restored data set after restart.
                 SetEnabled(id, false);
@@ -974,7 +977,7 @@ namespace AppShelf
                 foreach (PluginBackupFile file in item.Files)
                 {
                     string active = DataFile(id, file.Path);
-                    if (Directory.Exists(active)) Reject("Конфликт файла данных: " + file.Path);
+                    if (Directory.Exists(active)) Reject(LocalizeText("Конфликт файла данных: ", "Data file conflict: ") + file.Path);
                     if (File.Exists(active))
                     {
                         string old = Child(safety, file.Path);
@@ -1016,9 +1019,9 @@ namespace AppShelf
                         catch (Exception failure) { rollback.Add(failure); }
                     }
                     if (rollback.Count != 0)
-                        throw new IOException("Не удалось полностью отменить восстановление. Предыдущие файлы: " + safety,
+                        throw new IOException(LocalizeText("Не удалось полностью отменить восстановление. Предыдущие файлы: ", "Could not fully roll back restore. Previous files: ") + safety,
                             new AggregateException(rollback));
-                    throw new IOException("Восстановление данных отменено. Предыдущие файлы: " + safety, error);
+                    throw new IOException(LocalizeText("Восстановление данных отменено. Предыдущие файлы: ", "Data restore rolled back. Previous files: ") + safety, error);
                 }
             }
         }
@@ -1058,7 +1061,7 @@ namespace AppShelf
                 {
                     row.Manifest = ReadInstalled(id);
                     if (!Approved(directory, row.Manifest))
-                        Reject("Нет подтверждения доверия для этой версии.");
+                        Reject(LocalizeText("Нет подтверждения доверия для этой версии.", "No trust approval for this version."));
                     string flag = Path.Combine(directory, "enabled.flag");
                     row.Enabled = File.Exists(flag) && new FileInfo(flag).Length == 0;
                 }
@@ -1084,7 +1087,7 @@ namespace AppShelf
             string flag = Path.Combine(directory, "enabled.flag");
             if (enabled)
             {
-                if (!Approved(directory, manifest)) Reject("Нет подтверждения доверия для этой версии.");
+                if (!Approved(directory, manifest)) Reject(LocalizeText("Нет подтверждения доверия для этой версии.", "No trust approval for this version."));
                 using (FileStream output = new FileStream(flag, FileMode.Create, FileAccess.Write, FileShare.None))
                     output.Flush(true);
             }

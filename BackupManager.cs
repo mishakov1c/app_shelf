@@ -35,10 +35,10 @@ namespace AppShelf
 
         private static string RestoreErrorText(Exception error, List<Exception> rollbackErrors, string safetyCopy)
         {
-            string text = "Ошибка импорта: " + error.Message + "\n" +
-                (rollbackErrors.Count == 0 ? "Откат выполнен." : "Откат выполнен не полностью. Сохранение отключено до восстановления данных.");
-            foreach (Exception rollbackError in rollbackErrors) text += "\nОшибка отката: " + rollbackError.Message;
-            return text + "\nСтраховочная копия сохранена: " + safetyCopy;
+            string text = UiLanguage.T("Ошибка импорта: ", "Import error: ") + error.Message + "\n" +
+                (rollbackErrors.Count == 0 ? UiLanguage.T("Откат выполнен.", "Rollback completed.") : UiLanguage.T("Откат выполнен не полностью. Сохранение отключено до восстановления данных.", "Rollback incomplete. Saving is disabled until data is restored."));
+            foreach (Exception rollbackError in rollbackErrors) text += UiLanguage.T("\nОшибка отката: ", "\nRollback error: ") + rollbackError.Message;
+            return text + UiLanguage.T("\nСтраховочная копия сохранена: ", "\nSafety backup saved: ") + safetyCopy;
         }
     }
 
@@ -76,16 +76,16 @@ namespace AppShelf
 
         private static void CopyBounded(Stream input, Stream target, long expected, long limit)
         {
-            if (expected <= 0 || expected > limit) throw new InvalidDataException("Недопустимый размер файла программы.");
+            if (expected <= 0 || expected > limit) throw new InvalidDataException(UiLanguage.T("Недопустимый размер файла программы.", "Invalid program file size."));
             byte[] buffer = new byte[81920];
             long total = 0;
             int read;
             while ((read = input.Read(buffer, 0, buffer.Length)) != 0)
             {
-                if (read > expected - total) throw new InvalidDataException("Файл превышает заявленный размер.");
+                if (read > expected - total) throw new InvalidDataException(UiLanguage.T("Файл превышает заявленный размер.", "File exceeds declared size."));
                 target.Write(buffer, 0, read); total += read;
             }
-            if (total != expected) throw new InvalidDataException("Неполный файл программы.");
+            if (total != expected) throw new InvalidDataException(UiLanguage.T("Неполный файл программы.", "Incomplete program file."));
         }
 
         private static void AddBinary(ZipArchive archive, string name, string path, long limit)
@@ -110,7 +110,7 @@ namespace AppShelf
                 {
                     using (FileStream input = File.OpenRead(file))
                         if (input.ReadByte() != 77 || input.ReadByte() != 90)
-                            throw new InvalidDataException("В архиве нет заголовка EXE.");
+                            throw new InvalidDataException(UiLanguage.T("В архиве нет заголовка EXE.", "No EXE header in archive."));
                 }
                 else PluginPackageStore.ValidateArchivedPackage(file, Path.GetFileNameWithoutExtension(name));
                 if (extraction != null && (core ? executable : packages))
@@ -125,7 +125,7 @@ namespace AppShelf
 
         public static string ExtractPrograms(string filename, string destination, bool executable, bool packages)
         {
-            if (!executable && !packages) throw new InvalidOperationException("Выберите компоненты.");
+            if (!executable && !packages) throw new InvalidOperationException(UiLanguage.T("Выберите компоненты.", "Select components."));
             if (!Directory.Exists(destination)) throw new DirectoryNotFoundException(destination);
             string result = Path.Combine(destination, "AppShelf-programs-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(result);
@@ -136,7 +136,7 @@ namespace AppShelf
                 CollectionDocument collections;
                 ReadBackup(filename, null, out reminders, out shortcuts, out collections, out images, result, executable, packages);
                 if (Directory.GetFiles(result, "*", SearchOption.AllDirectories).Length == 0)
-                    throw new InvalidDataException("Выбранных компонентов нет в архиве.");
+                    throw new InvalidDataException(UiLanguage.T("Выбранных компонентов нет в архиве.", "Selected components are missing from the archive."));
                 return result;
             }
             catch { Directory.Delete(result, true); throw; }
@@ -158,9 +158,9 @@ namespace AppShelf
         {
             AppConfig config = (AppConfig)new DataContractJsonSerializer(typeof(AppConfig)).ReadObject(stream);
             if (config == null || config.Items == null || config.Groups == null)
-                throw new InvalidDataException("Файл apps.json повреждён.");
+                throw new InvalidDataException(UiLanguage.T("Файл apps.json повреждён.", "apps.json is corrupt."));
             if (config.Items.Count > 10000 || config.Groups.Count > 1000)
-                throw new InvalidDataException("Слишком большой список программ или групп.");
+                throw new InvalidDataException(UiLanguage.T("Слишком большой список программ или групп.", "Too many applications or groups."));
             PluginWidgetGroupConfig.Validate(config.WidgetGroups, config.WidgetIndicators);
             return config;
         }
@@ -170,11 +170,11 @@ namespace AppShelf
             ReminderDocument reminders = (ReminderDocument)new DataContractJsonSerializer(
                 typeof(ReminderDocument)).ReadObject(stream);
             if (reminders == null || reminders.Reminders == null || reminders.Reminders.Count > 10000)
-                throw new InvalidDataException("Некорректный файл reminders.json.");
+                throw new InvalidDataException(UiLanguage.T("Некорректный файл reminders.json.", "Invalid reminders.json file."));
             foreach (ReminderItem item in reminders.Reminders)
             {
                 if (!ReminderStore.IsValid(item))
-                    throw new InvalidDataException("Некорректная запись напоминания.");
+                    throw new InvalidDataException(UiLanguage.T("Некорректная запись напоминания.", "Invalid reminder entry."));
             }
             return reminders;
         }
@@ -304,10 +304,10 @@ namespace AppShelf
             string executablePath, BackupComponents components)
         {
             if (config == null || (Includes(components, BackupComponents.Reminders) && reminders == null))
-                throw new InvalidOperationException("Данные приложения не загружены.");
+                throw new InvalidOperationException(UiLanguage.T("Данные приложения не загружены.", "Application data has not been loaded."));
             if (!Includes(components, BackupComponents.Settings) || (components & ~BackupComponents.All) != 0 ||
                 (Includes(components, BackupComponents.Covers) && !Includes(components, BackupComponents.Collections)))
-                throw new InvalidDataException("Недопустимый состав резервной копии.");
+                throw new InvalidDataException(UiLanguage.T("Недопустимый состав резервной копии.", "Invalid backup composition."));
             string collectionWarning;
             bool collectionsCanSave;
             CollectionDocument collections = null;
@@ -316,7 +316,7 @@ namespace AppShelf
             {
                 collections = CollectionStore.Load(out collectionWarning, out collectionsCanSave);
                 if (!collectionsCanSave)
-                    throw new InvalidDataException("Нельзя создавать неполную резервную копию: " + collectionWarning);
+                    throw new InvalidDataException(UiLanguage.T("Нельзя создавать неполную резервную копию: ", "Cannot create an incomplete backup: ") + collectionWarning);
                 CollectionStore.Validate(collections);
                 collections = collections.Copy();
                 foreach (CollectionDefinition group in collections.Collections)
@@ -350,11 +350,11 @@ namespace AppShelf
             foreach (AppItem item in portable.Items)
             {
                 if (item == null || String.IsNullOrWhiteSpace(item.Path))
-                    throw new InvalidDataException("Недопустимая запись приложения для экспорта.");
+                    throw new InvalidDataException(UiLanguage.T("Недопустимая запись приложения для экспорта.", "Invalid application entry for export."));
                 if (ConfigStore.IsOwnedShortcut(item.Path))
                 {
                     if (!File.Exists(item.Path))
-                        throw new FileNotFoundException("Не найден собственный ярлык, резервная копия неполна.", item.Path);
+                        throw new FileNotFoundException(UiLanguage.T("Не найден собственный ярлык, резервная копия неполна.", "Managed shortcut not found; backup is incomplete."), item.Path);
                     string name = Path.GetFileName(item.Path);
                     owned[name] = item.Path;
                     item.Path = "Shortcuts/" + name;
@@ -382,7 +382,7 @@ namespace AppShelf
                 }
                 if (owned.Count + images.Count + backgrounds.Count + 4 + (pluginBackup == null ? 0 : 1) +
                     (includeCore ? 1 : 0) + packages.Count > MaxEntries)
-                    throw new InvalidDataException("Слишком много файлов для резервной копии.");
+                    throw new InvalidDataException(UiLanguage.T("Слишком много файлов для резервной копии.", "Too many files for backup."));
                 using (FileStream output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     using (ZipArchive archive = new ZipArchive(output, ZipArchiveMode.Create, true))
@@ -402,13 +402,13 @@ namespace AppShelf
                         {
                             string source = CollectionStore.CoverPath(image);
                             if (!File.Exists(source))
-                                throw new FileNotFoundException("Не найдена обложка, архив был бы неполным.", source);
+                                throw new FileNotFoundException(UiLanguage.T("Не найдена обложка, архив был бы неполным.", "Cover not found; archive would be incomplete."), source);
                             ZipArchiveEntry cover = archive.CreateEntry(
                                 "Collections/Images/" + image, CompressionLevel.Optimal);
                             using (FileStream input = File.OpenRead(source))
                             {
                                 if (input.Length == 0 || input.Length > MaxEntryBytes)
-                                    throw new InvalidDataException("Недопустимый размер обложки.");
+                                    throw new InvalidDataException(UiLanguage.T("Недопустимый размер обложки.", "Invalid cover size."));
                                 using (Stream target = cover.Open()) input.CopyTo(target);
                             }
                         }
@@ -416,13 +416,13 @@ namespace AppShelf
                         {
                             string source = CustomBackgroundStore.FilePath(preset);
                             if (source == null || !File.Exists(source))
-                                throw new FileNotFoundException("Не найден пользовательский фон.", source);
+                                throw new FileNotFoundException(UiLanguage.T("Не найден пользовательский фон.", "Custom background not found."), source);
                             ZipArchiveEntry wallpaper = archive.CreateEntry(
                                 "Backgrounds/" + Path.GetFileName(source), CompressionLevel.Optimal);
                             using (FileStream input = File.OpenRead(source))
                             {
                                 if (input.Length == 0 || input.Length > CustomBackgroundStore.MaxFileBytes)
-                                    throw new InvalidDataException("Недопустимый размер пользовательского фона.");
+                                    throw new InvalidDataException(UiLanguage.T("Недопустимый размер пользовательского фона.", "Invalid custom background size."));
                                 using (Stream target = wallpaper.Open()) input.CopyTo(target);
                             }
                         }
@@ -431,7 +431,7 @@ namespace AppShelf
                             ZipArchiveEntry entry = archive.CreateEntry("Shortcuts/" + file.Key, CompressionLevel.Optimal);
                             using (FileStream input = File.OpenRead(file.Value))
                             {
-                                if (input.Length > MaxEntryBytes) throw new InvalidDataException("Слишком большой ярлык: " + file.Key);
+                                if (input.Length > MaxEntryBytes) throw new InvalidDataException(UiLanguage.T("Слишком большой ярлык: ", "Shortcut too large: ") + file.Key);
                                 using (Stream target = entry.Open()) input.CopyTo(target);
                             }
                         }
@@ -455,10 +455,10 @@ namespace AppShelf
                 byte[] afterPlugins = includePluginData ? pluginStore.CaptureBackup() : null;
                 if ((pluginBackup == null) != (afterPlugins == null) ||
                     (pluginBackup != null && !System.Linq.Enumerable.SequenceEqual(pluginBackup, afterPlugins)))
-                    throw new IOException("Данные плагинов изменились во время резервного копирования.");
+                    throw new IOException(UiLanguage.T("Данные плагинов изменились во время резервного копирования.", "Plugin data changed during backup."));
                 if ((includeCore && beforeCore != HashFile(executablePath)) ||
                     (includePackages && beforePackages != pluginStore.PackageSignature()))
-                    throw new IOException("Программы изменились во время резервного копирования.");
+                    throw new IOException(UiLanguage.T("Программы изменились во время резервного копирования.", "Programs changed during backup."));
                 CommitExport(temp, filename);
             }
             finally
@@ -471,7 +471,7 @@ namespace AppShelf
 
         public static void ExportReminders(string filename, ReminderDocument reminders)
         {
-            if (reminders == null) throw new InvalidOperationException("Напоминания не загружены.");
+            if (reminders == null) throw new InvalidOperationException(UiLanguage.T("Напоминания не загружены.", "Reminders have not been loaded."));
             string temp = filename + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
@@ -511,7 +511,7 @@ namespace AppShelf
             using (FileStream input = File.OpenRead(filename))
             using (ZipArchive archive = new ZipArchive(input, ZipArchiveMode.Read))
             {
-                if (archive.Entries.Count > MaxEntries) throw new InvalidDataException("Слишком много файлов в архиве.");
+                if (archive.Entries.Count > MaxEntries) throw new InvalidDataException(UiLanguage.T("Слишком много файлов в архиве.", "Too many files in archive."));
                 long total = 0;
                 long coverTotal = 0;
                 long wallpaperTotal = 0;
@@ -544,26 +544,26 @@ namespace AppShelf
                         ? CollectionStore.MaxDocumentBytes :
                         isWallpaper ? CustomBackgroundStore.MaxFileBytes : MaxEntryBytes;
                     if (!allowed || !entries.Add(name) || entry.Length > entryLimit)
-                        throw new InvalidDataException("Небезопасный или неподдерживаемый файл в ZIP: " + name);
+                        throw new InvalidDataException(UiLanguage.T("Небезопасный или неподдерживаемый файл в ZIP: ", "Unsafe or unsupported ZIP file: ") + name);
                     if (isCover) coverTotal += entry.Length;
                     else if (isWallpaper) wallpaperTotal += entry.Length;
                     else if (isPackage) packageTotal += entry.Length;
                     else if (!isPluginBackup && !isCore) total += entry.Length;
                     if (total > MaxTotalBytes || coverTotal > MaxCoverTotalBytes ||
                         wallpaperTotal > MaxBackgroundTotalBytes || packageTotal > PluginPackageStore.MaxPackageBackupTotal)
-                        throw new InvalidDataException("Резервная копия слишком большая.");
+                        throw new InvalidDataException(UiLanguage.T("Резервная копия слишком большая.", "Backup is too large."));
                     if (isCore || isPackage)
                     {
                         if (entry.FullName != name || ((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000 ||
                             (entry.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0)
-                            throw new InvalidDataException("Недопустимая запись программы в архиве.");
+                            throw new InvalidDataException(UiLanguage.T("Недопустимая запись программы в архиве.", "Invalid program entry in archive."));
                         ReadBinary(entry, name, programExtraction, extractExecutable, extractPackages);
                     }
                     else if (isPluginBackup)
                     {
                         byte[] bytes;
                         using (Stream content = entry.Open()) bytes = PluginPackageStore.ReadBackupBytes(content);
-                        if (bytes.Length != entry.Length) throw new InvalidDataException("Неполная копия данных плагинов.");
+                        if (bytes.Length != entry.Length) throw new InvalidDataException(UiLanguage.T("Неполная копия данных плагинов.", "Incomplete plugin data backup."));
                         if (stage != null) File.WriteAllBytes(Path.Combine(stage, "plugin-recovery.json"), bytes);
                     }
                     else if (name == "apps.json")
@@ -592,11 +592,11 @@ namespace AppShelf
                             while ((read = content.Read(buffer, 0, buffer.Length)) != 0)
                             {
                                 if (image.Length + read > entryLimit)
-                                    throw new InvalidDataException("Изображение в ZIP превышает лимит.");
+                                    throw new InvalidDataException(UiLanguage.T("Изображение в ZIP превышает лимит.", "Image in ZIP exceeds limit."));
                                 image.Write(buffer, 0, read);
                             }
                             if (image.Length != entry.Length)
-                                throw new InvalidDataException("Неполное изображение в ZIP.");
+                                throw new InvalidDataException(UiLanguage.T("Неполное изображение в ZIP.", "Incomplete image in ZIP."));
                             image.Position = 0;
                             CustomBackgroundStore.ValidateImage(image, Path.GetExtension(nameOnly), entryLimit);
                             if (target != null)
@@ -621,7 +621,7 @@ namespace AppShelf
                     }
                 }
             }
-            if (restored == null) throw new InvalidDataException("Архив должен содержать apps.json.");
+            if (restored == null) throw new InvalidDataException(UiLanguage.T("Архив должен содержать apps.json.", "Archive must contain apps.json."));
             BackupComponents components = ArchiveSelection(restored, reminders, collections);
             if (restored.ArchiveComponents.HasValue)
             {
@@ -632,17 +632,17 @@ namespace AppShelf
                         (restored.WidgetGroups != null || restored.WidgetIndicators != null ||
                             FreeCanvasLayout.SelectPositions(restored.CanvasPositions, true).Count != 0 ||
                             FreeCanvasLayout.HasMonitorWidgetPositions(restored.CanvasMonitorPositions))))
-                    throw new InvalidDataException("Состав архива не соответствует описанию.");
+                    throw new InvalidDataException(UiLanguage.T("Состав архива не соответствует описанию.", "Archive contents do not match its description."));
                 foreach (string name in entries)
                     if ((!Includes(components, BackupComponents.Backgrounds) && name.StartsWith("Backgrounds/", StringComparison.OrdinalIgnoreCase)) ||
                         (!Includes(components, BackupComponents.Covers) && name.StartsWith("Collections/Images/", StringComparison.OrdinalIgnoreCase)) ||
                         (!Includes(components, BackupComponents.PluginData) && name == PluginPackageStore.BackupArchiveEntry) ||
                         (!Includes(components, BackupComponents.Executable) && name == ExecutableEntry) ||
                         (!Includes(components, BackupComponents.Packages) && PluginPackageStore.IsPackageBackupEntry(name)))
-                        throw new InvalidDataException("В архиве есть неуказанный компонент: " + name);
+                        throw new InvalidDataException(UiLanguage.T("В архиве есть неуказанный компонент: ", "Archive contains an undeclared component: ") + name);
             }
             else if (reminders == null)
-                throw new InvalidDataException("Архив должен содержать apps.json и reminders.json.");
+                throw new InvalidDataException(UiLanguage.T("Архив должен содержать apps.json и reminders.json.", "Archive must contain apps.json and reminders.json."));
             // Archives created before Collections were introduced remain valid.
             // They must not overwrite or delete existing collection data.
             HashSet<string> requiredImages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -654,32 +654,32 @@ namespace AppShelf
                             requiredImages.Add("Collections/Images/" + entry.CoverFile);
                 foreach (string image in requiredImages)
                     if (!images.ContainsKey(image))
-                        throw new InvalidDataException("В архиве отсутствует обложка: " + image);
+                        throw new InvalidDataException(UiLanguage.T("В архиве отсутствует обложка: ", "Cover missing from archive: ") + image);
             }
             int archivedCoverCount = 0;
             foreach (string key in images.Keys)
                 if (key.StartsWith("Collections/Images/", StringComparison.OrdinalIgnoreCase))
                     archivedCoverCount++;
             if (archivedCoverCount != requiredImages.Count)
-                throw new InvalidDataException("В архиве есть обложки, не относящиеся к подборкам.");
+                throw new InvalidDataException(UiLanguage.T("В архиве есть обложки, не относящиеся к подборкам.", "Archive contains covers unrelated to collections."));
             if (Includes(components, BackupComponents.Backgrounds) &&
                 CustomBackgroundStore.IsCustomPreset(restored.MainBackgroundPreset) &&
                 !images.ContainsKey("Backgrounds/" + restored.MainBackgroundPreset.Substring(7)))
-                throw new InvalidDataException("В архиве нет выбранного пользовательского фона.");
+                throw new InvalidDataException(UiLanguage.T("В архиве нет выбранного пользовательского фона.", "Selected custom background missing from archive."));
             foreach (AppItem item in restored.Items)
             {
                 if (item == null || String.IsNullOrWhiteSpace(item.Path))
-                    throw new InvalidDataException("Недопустимая запись приложения в архиве.");
+                    throw new InvalidDataException(UiLanguage.T("Недопустимая запись приложения в архиве.", "Invalid application entry in archive."));
                 if (item.Path.StartsWith("Shortcuts/", StringComparison.OrdinalIgnoreCase))
                 {
                     if (!shortcuts.ContainsKey(item.Path))
-                        throw new InvalidDataException("В архиве отсутствует ярлык: " + item.Path);
+                        throw new InvalidDataException(UiLanguage.T("В архиве отсутствует ярлык: ", "Shortcut missing from archive: ") + item.Path);
                     item.Path = Path.Combine(ConfigStore.ShortcutsDirectory, Path.GetFileName(item.Path));
                 }
                 else if (ConfigStore.IsOwnedShortcut(item.Path))
                 {
                     // A raw local apps.json is not a portable backup.
-                    throw new InvalidDataException("Резервная копия содержит абсолютные пути к внутренним ярлыкам.");
+                    throw new InvalidDataException(UiLanguage.T("Резервная копия содержит абсолютные пути к внутренним ярлыкам.", "Backup contains absolute paths to managed shortcuts."));
                 }
             }
             return restored;
@@ -692,7 +692,7 @@ namespace AppShelf
                 BackupComponents components = (BackupComponents)restored.ArchiveComponents.Value;
                 if (!Includes(components, BackupComponents.Settings) || (components & ~BackupComponents.All) != 0 ||
                     (Includes(components, BackupComponents.Covers) && !Includes(components, BackupComponents.Collections)))
-                    throw new InvalidDataException("Некорректный состав архива.");
+                    throw new InvalidDataException(UiLanguage.T("Некорректный состав архива.", "Invalid archive composition."));
                 return components;
             }
             BackupComponents legacy = BackupComponents.All;
@@ -762,7 +762,7 @@ namespace AppShelf
             }
             catch (Exception ex)
             {
-                errors.Add(new IOException("Не удалось восстановить " + active + ": " + ex.Message, ex));
+                errors.Add(new IOException(UiLanguage.T("Не удалось восстановить ", "Could not restore ") + active + ": " + ex.Message, ex));
             }
         }
 
@@ -800,7 +800,7 @@ namespace AppShelf
                 AppConfig current = ConfigStore.Load(out currentWarning, out currentSafe);
                 if (!currentSafe && restoreConfig && (!restoreSettings || !restoreBackgrounds ||
                     (!restoreWidgets && File.Exists(ConfigStore.PluginSettingsPath))))
-                    throw new InvalidDataException("Для выборочного восстановления нужны читаемые текущие настройки: " + currentWarning);
+                    throw new InvalidDataException(UiLanguage.T("Для выборочного восстановления нужны читаемые текущие настройки: ", "Selective restore requires readable current settings: ") + currentWarning);
                 // Keep the backup policy local and preserve every unselected component.
                 if (currentSafe)
                 {
@@ -894,7 +894,7 @@ namespace AppShelf
                                         File.Copy(file, Path.Combine(target, Path.GetFileName(file)), false);
                             }
                             File.WriteAllText(Path.Combine(backupDir, "missing-assets.txt"),
-                                "Некоторые ссылки ведут на отсутствующие файлы. Существующие изображения и исходные JSON сохранены отдельно.");
+                                UiLanguage.T("Некоторые ссылки ведут на отсутствующие файлы. Существующие изображения и исходные JSON сохранены отдельно.", "Some links point to missing files. Existing images and original JSON files have been saved separately."));
                         }
                         ExportSelected(Path.Combine(backupDir, "AppShelf-before-restore.zip"), current,
                             currentReminders, CurrentExecutable(), safetyComponents);
@@ -957,8 +957,8 @@ namespace AppShelf
                             if (File.Exists(destination))
                             {
                                 if (!SameFile(item.Value, destination))
-                                    throw new InvalidDataException("Конфликт обложки в локальной папке: " +
-                                        Path.GetFileName(destination) + ". Существующий файл сохранён.");
+                                    throw new InvalidDataException(UiLanguage.T("Конфликт обложки в локальной папке: ", "Cover conflict in local folder: ") +
+                                        Path.GetFileName(destination) + UiLanguage.T(". Существующий файл сохранён.", ". Existing file retained."));
                             }
                             else
                             {
@@ -975,11 +975,11 @@ namespace AppShelf
                         string preset = "custom:" + Path.GetFileName(item.Key);
                         string destination = CustomBackgroundStore.FilePath(preset);
                         if (destination == null)
-                            throw new InvalidDataException("Недопустимое имя пользовательского фона.");
+                            throw new InvalidDataException(UiLanguage.T("Недопустимое имя пользовательского фона.", "Invalid custom background name."));
                         if (File.Exists(destination))
                         {
                             if (!SameFile(item.Value, destination))
-                                throw new InvalidDataException("Конфликт пользовательского фона: " +
+                                throw new InvalidDataException(UiLanguage.T("Конфликт пользовательского фона: ", "Custom background conflict: ") +
                                     Path.GetFileName(destination));
                         }
                         else
@@ -1036,7 +1036,7 @@ namespace AppShelf
                     {
                         try { if (File.Exists(image)) File.Delete(image); }
                         catch (Exception error) { rollbackErrors.Add(
-                            new IOException("Не удалось удалить новый файл изображения: " + image, error)); }
+                            new IOException(UiLanguage.T("Не удалось удалить новый файл изображения: ", "Could not delete new image file: ") + image, error)); }
                     }
                     foreach (Exception error in rollbackErrors) ConfigStore.Log(error);
                     throw new BackupRestoreException(importError, rollbackErrors, backupDir);
@@ -1072,19 +1072,19 @@ namespace AppShelf
         internal static string ValidateRoot(string directory)
         {
             if (String.IsNullOrWhiteSpace(directory))
-                throw new InvalidOperationException("Выбери папку для резервных копий.");
+                throw new InvalidOperationException(UiLanguage.T("Выбери папку для резервных копий.", "Select a backup folder."));
             if (!Path.IsPathRooted(directory))
-                throw new InvalidOperationException("Папка резервных копий должна иметь абсолютный путь.");
+                throw new InvalidOperationException(UiLanguage.T("Папка резервных копий должна иметь абсолютный путь.", "Backup folder must have an absolute path."));
             string full = Path.GetFullPath(directory.Trim()).TrimEnd('\\', '/');
             if (full.Length == 0 || Path.GetPathRoot(full).TrimEnd('\\', '/') ==
                 full.TrimEnd('\\', '/'))
-                throw new InvalidOperationException("Нельзя сохранять копии в корень диска.");
+                throw new InvalidOperationException(UiLanguage.T("Нельзя сохранять копии в корень диска.", "Backups cannot be stored at the root of a drive."));
             string data = Path.GetFullPath(ConfigStore.DirectoryPath);
             if (Inside(full, data) || Inside(data, full))
-                throw new InvalidOperationException("Папка копий не должна пересекаться с папкой данных AppShelf.");
+                throw new InvalidOperationException(UiLanguage.T("Папка копий не должна пересекаться с папкой данных AppShelf.", "Backup folder must not overlap with AppShelf data folder."));
             string exe = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
             if (Inside(full, exe) || Inside(exe, full))
-                throw new InvalidOperationException("Папка копий не должна пересекаться с папкой программы.");
+                throw new InvalidOperationException(UiLanguage.T("Папка копий не должна пересекаться с папкой программы.", "Backup folder must not overlap with program folder."));
             return full;
         }
 
@@ -1125,7 +1125,7 @@ namespace AppShelf
             config = ConfigStore.Load(out settingsWarning, out settingsSafe);
             reminders = ReminderStore.Load(out reminderWarning, out remindersSafe);
             if (!settingsSafe || (!remindersSafe && (full || config.BackupReminders != false)))
-                throw new InvalidDataException("Нельзя создавать копию из повреждённых данных: " +
+                throw new InvalidDataException(UiLanguage.T("Нельзя создавать копию из повреждённых данных: ", "Cannot back up corrupt data: ") +
                     (settingsWarning ?? "") + " " + (reminderWarning ?? ""));
         }
 
@@ -1150,7 +1150,7 @@ namespace AppShelf
             string root = ConfigStore.DirectoryPath;
             string warning; bool canSave;
             AppConfig policy = ConfigStore.Load(out warning, out canSave);
-            if (!canSave) throw new InvalidDataException("Не удалось прочитать настройки копирования.");
+            if (!canSave) throw new InvalidDataException(UiLanguage.T("Не удалось прочитать настройки копирования.", "Could not read backup settings."));
             BackupComponents selected = full ? BackupComponents.All : BackupStore.SelectedComponents(policy);
             List<string> files = new List<string>();
             files.Add(Path.Combine(root, "apps.json"));
@@ -1452,7 +1452,7 @@ namespace AppShelf
                     ReadSavedDocuments(out savedConfig, out savedReminders);
                     BackupStore.ExportAll(filename, savedConfig, savedReminders);
                     if (!String.Equals(before, DataSignature(), StringComparison.Ordinal))
-                        throw new IOException("Данные изменились во время создания резервной копии.");
+                        throw new IOException(UiLanguage.T("Данные изменились во время создания резервной копии.", "Data changed during backup creation."));
                 }
                 catch
                 {
@@ -1505,7 +1505,7 @@ namespace AppShelf
                     File.Copy(legacy, candidate, false);
                     if (!String.Equals(originalHash, Sha256File(candidate),
                         StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("Не удалось проверить прежнюю копию EXE.");
+                        throw new IOException(UiLanguage.T("Не удалось проверить прежнюю копию EXE.", "Could not verify previous EXE backup."));
                     CompleteUpdateSet(destination);
                     completed = true;
                     // If another process changed the original, preserve it.
@@ -1532,7 +1532,7 @@ namespace AppShelf
         private sealed class BackupDataChangedException : IOException
         {
             internal BackupDataChangedException()
-                : base("Данные изменились во время резервного копирования.") { }
+                : base(UiLanguage.T("Данные изменились во время резервного копирования.", "Data changed during backup.")) { }
         }
 
         internal static string CreateBeforeUpdate(AppConfig config,
@@ -1579,7 +1579,7 @@ namespace AppShelf
                     File.Copy(oldExecutable, executable, false);
                     if (!String.Equals(Sha256File(executable), Sha256File(oldExecutable),
                         StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("Копия исполняемого файла не прошла проверку.");
+                        throw new IOException(UiLanguage.T("Копия исполняемого файла не прошла проверку.", "Executable backup failed verification."));
                     CompleteUpdateSet(result);
                     completed = true;
                 }
@@ -1658,7 +1658,7 @@ namespace AppShelf
         {
             using (Forms.FolderBrowserDialog picker = new Forms.FolderBrowserDialog())
             {
-                picker.Description = "Выбери папку для резервных копий AppShelf (можно Dropbox или OneDrive).";
+                picker.Description = UiLanguage.T("Выбери папку для резервных копий AppShelf (можно Dropbox или OneDrive).", "Choose an AppShelf backup folder (Dropbox or OneDrive can be used).");
                 picker.ShowNewFolderButton = true;
                 picker.SelectedPath = !String.IsNullOrWhiteSpace(_config.BackupDirectory) &&
                     Directory.Exists(_config.BackupDirectory) ? _config.BackupDirectory :
@@ -1675,7 +1675,7 @@ namespace AppShelf
                 }
                 catch (Exception error)
                 {
-                    MessageBox.Show(owner, "Не удалось выбрать папку копий:\n" + error.Message,
+                    MessageBox.Show(owner, UiLanguage.T("Не удалось выбрать папку копий:\n", "Could not select backup folder:\n") + error.Message,
                         "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return false;
                 }
@@ -1693,7 +1693,7 @@ namespace AppShelf
             }
             catch (Exception error)
             {
-                MessageBox.Show(owner, "Папка резервных копий недоступна или выбрана неправильно:\n" +
+                MessageBox.Show(owner, UiLanguage.T("Папка резервных копий недоступна или выбрана неправильно:\n", "Backup folder is unavailable or invalid:\n") +
                     error.Message, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return SelectBackupDirectory(owner);
             }
@@ -1706,7 +1706,7 @@ namespace AppShelf
             BackupComponents components = _pendingRestoreComponents ?? BackupComponents.All;
             _pendingRestoreComponents = null;
             if (_collectionsWindow != null)
-                throw new InvalidOperationException("Закрой окно «Подборки» перед восстановлением архива.");
+                throw new InvalidOperationException(UiLanguage.T("Закрой окно «Подборки» перед восстановлением архива.", "Close Collections before restoring the archive."));
             bool couldSaveConfig = _canSave;
             bool couldSaveReminders = _remindersCanSave;
             bool placementTimerWasEnabled = _windowPlacementSaveTimer != null && _windowPlacementSaveTimer.IsEnabled;
@@ -1748,8 +1748,8 @@ namespace AppShelf
             try
             {
                 string safetyCopy = RestoreBackup(filename);
-                MessageBox.Show(dialog, "Восстановление завершено. Запусти AppShelf заново.\n" +
-                    "Предыдущие файлы сохранены в:\n" + safetyCopy, "AppShelf",
+                MessageBox.Show(dialog, UiLanguage.T("Восстановление завершено. Запусти AppShelf заново.\n", "Restore complete. Restart AppShelf.\n") +
+                    UiLanguage.T("Предыдущие файлы сохранены в:\n", "Previous files are saved in:\n") + safetyCopy, "AppShelf",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 if (!Object.ReferenceEquals(dialog, this)) dialog.Close();
                 _explicitExitRequested = true;
@@ -1758,7 +1758,7 @@ namespace AppShelf
             }
             catch (Exception ex)
             {
-                ShowError("Не удалось восстановить данные. Текущие файлы проверь в папке резервных копий.", ex);
+                ShowError(UiLanguage.T("Не удалось восстановить данные. Текущие файлы проверь в папке резервных копий.", "Could not restore data. Check current files in the backup folder."), ex);
                 return false;
             }
         }
@@ -1769,9 +1769,9 @@ namespace AppShelf
             BackupComponents.Executable, BackupComponents.Packages, BackupComponents.PluginData
         };
         private static readonly string[] BackupItemTitles = {
-            "Основные настройки, ярлыки и группы", "Напоминания", "Подборки", "Обложки подборок",
-            "Пользовательские обои", "Настройки раскладки виджетов", "AppShelf.exe",
-            "Установленные пакеты плагинов", "Разрешённые данные плагинов"
+            UiLanguage.T("Основные настройки, ярлыки и группы", "Main settings, shortcuts and groups"), UiLanguage.T("Напоминания", "Reminders"), UiLanguage.T("Подборки", "Collections"), UiLanguage.T("Обложки подборок", "Collection covers"),
+            UiLanguage.T("Пользовательские обои", "Custom wallpapers"), UiLanguage.T("Настройки раскладки виджетов", "Widget layout settings"), "AppShelf.exe",
+            UiLanguage.T("Установленные пакеты плагинов", "Installed plugin packages"), UiLanguage.T("Разрешённые данные плагинов", "Authorized plugin data")
         };
 
         private sealed class BackupChoice
@@ -1795,7 +1795,7 @@ namespace AppShelf
                     long length;
                     if (sizes != null && sizes.TryGetValue(item, out length))
                     {
-                        TextBlock size = new TextBlock { Text = length < 0 ? "н/д" : FormatBytes(length),
+                        TextBlock size = new TextBlock { Text = length < 0 ? UiLanguage.T("н/д", "n/a") : FormatBytes(length),
                             Foreground = FluentUi.Secondary, Margin = new Thickness(6, 0, 0, 0),
                             VerticalAlignment = VerticalAlignment.Center };
                         DockPanel.SetDock(size, Dock.Right); row.Children.Add(size);
@@ -1807,10 +1807,10 @@ namespace AppShelf
                     box.Checked += delegate { Refresh(); }; box.Unchecked += delegate { Refresh(); };
                 }
                 StackPanel commands = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 4) };
-                Button all = ActionButton("Выбрать всё", false);
+                Button all = ActionButton(UiLanguage.T("Выбрать всё", "Select all"), false);
                 all.Margin = new Thickness(0, 0, 6, 0);
                 all.Click += delegate { Set(available); };
-                Button minimum = ActionButton(required ? "Минимальный набор" : "Снять выбор", false);
+                Button minimum = ActionButton(required ? UiLanguage.T("Минимальный набор", "Minimum selection") : UiLanguage.T("Снять выбор", "Clear selection"), false);
                 minimum.Margin = new Thickness(0);
                 minimum.Click += delegate { Set(required ? BackupComponents.Settings : (BackupComponents)0); };
                 commands.Children.Add(all); commands.Children.Add(minimum); Panel.Children.Add(commands);
@@ -1841,9 +1841,9 @@ namespace AppShelf
 
             private static string FormatBytes(long bytes)
             {
-                if (bytes < 1024) return bytes + " Б";
-                if (bytes < 1024 * 1024) return (bytes / 1024.0).ToString("0.#") + " КБ";
-                return (bytes / (1024.0 * 1024)).ToString("0.##") + " МБ";
+                if (bytes < 1024) return bytes + UiLanguage.T(" Б", " B");
+                if (bytes < 1024 * 1024) return (bytes / 1024.0).ToString("0.#") + UiLanguage.T(" КБ", " KB");
+                return (bytes / (1024.0 * 1024)).ToString("0.##") + UiLanguage.T(" МБ", " MB");
             }
 
             private void Refresh()
@@ -1857,27 +1857,27 @@ namespace AppShelf
                 foreach (KeyValuePair<BackupComponents, long> pair in sizes)
                     if (BackupStore.Includes(Selected, pair.Key))
                     { if (pair.Value < 0) unknown = true; else size += pair.Value; }
-                total.Text = "Оценка до сжатия: " + FormatBytes(size) + (unknown ? " + компоненты неизвестного размера" : "");
+                total.Text = UiLanguage.T("Оценка до сжатия: ", "Estimated size before compression: ") + FormatBytes(size) + (unknown ? UiLanguage.T(" + компоненты неизвестного размера", " + components of unknown size") : "");
             }
         }
 
         private BackupComponents? ChooseBackupComponents(Window owner, BackupComponents allowed,
             BackupComponents initial, bool export, Dictionary<BackupComponents, long> sizes)
         {
-            Window choice = new Window { Owner = owner, Title = export ? "Состав резервной копии" : "Компоненты восстановления",
+            Window choice = new Window { Owner = owner, Title = export ? UiLanguage.T("Состав резервной копии", "Backup contents") : UiLanguage.T("Компоненты восстановления", "Restore components"),
                 Width = 500, Height = 580, MinWidth = 440, MinHeight = 340, WindowStartupLocation = WindowStartupLocation.CenterOwner };
             FluentUi.PrepareWindow(choice);
             ScrollViewer scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             StackPanel panel = new StackPanel { Margin = new Thickness(18) };
             scroll.Content = panel; choice.Content = scroll;
             TextBlock note = Text(export
-                ? "Основные настройки обязательны. Обложки включаются только вместе с подборками."
-                : "Невыбранные компоненты останутся без изменений. Программы извлекаются отдельно; данные плагинов только подготавливаются к восстановлению.",
+                ? UiLanguage.T("Основные настройки обязательны. Обложки включаются только вместе с подборками.", "Main settings are required. Covers are included only with collections.")
+                : UiLanguage.T("Невыбранные компоненты останутся без изменений. Программы извлекаются отдельно; данные плагинов только подготавливаются к восстановлению.", "Unselected components will remain unchanged. Programs are extracted separately; plugin data is only prepared for restoration."),
                 12, MutedBrush);
             note.TextWrapping = TextWrapping.Wrap; panel.Children.Add(note);
             BackupChoice picker = new BackupChoice(allowed, initial, export, sizes);
             panel.Children.Add(picker.Panel);
-            Button proceed = ActionButton(export ? "Продолжить…" : "Восстановить выбранное…", true);
+            Button proceed = ActionButton(export ? UiLanguage.T("Продолжить…", "Continue…") : UiLanguage.T("Восстановить выбранное…", "Restore selected…"), true);
             proceed.Click += delegate { if (picker.Selected != 0) choice.DialogResult = true; };
             panel.Children.Add(proceed);
             return choice.ShowDialog() == true ? (BackupComponents?)picker.Selected : null;
@@ -1889,7 +1889,7 @@ namespace AppShelf
         {
             Window dialog = new Window
             {
-                Title = "AppShelf — резервные копии", Owner = owner,
+                Title = UiLanguage.T("AppShelf — резервные копии", "AppShelf — Backups"), Owner = owner,
                 Width = 530, Height = 445, MinWidth = 440, MinHeight = 380,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
@@ -1899,10 +1899,10 @@ namespace AppShelf
             StackPanel layout = new StackPanel { Margin = new Thickness(22) };
             scroll.Content = layout;
             dialog.Content = scroll;
-            TextBlock title = Text("Резервные копии", 23, WhiteBrush);
+            TextBlock title = Text(UiLanguage.T("Резервные копии", "Backups"), 23, WhiteBrush);
             title.FontWeight = FontWeights.Bold;
             layout.Children.Add(title);
-            TextBlock note = Text("Выберите состав ручного ZIP. При восстановлении можно выбрать компоненты из архива. Программы не запускаются автоматически. Журнал ошибок не экспортируется.", 12, MutedBrush);
+            TextBlock note = Text(UiLanguage.T("Выберите состав ручного ZIP. При восстановлении можно выбрать компоненты из архива. Программы не запускаются автоматически. Журнал ошибок не экспортируется.", "Choose what to include in a manual ZIP backup. During restore, you can select components from the archive. Programs are not run automatically. Error logs are not exported."), 12, MutedBrush);
             note.TextWrapping = TextWrapping.Wrap;
             note.Margin = new Thickness(0, 7, 0, 13);
             // Keep the compact status visible even when every group is collapsed.
@@ -1922,25 +1922,25 @@ namespace AppShelf
             backupStatus.Visibility = Visibility.Collapsed;
             Action refreshInfo = delegate
             {
-                configuredFolder.Text = "Папка: " + (String.IsNullOrWhiteSpace(_config.BackupDirectory)
-                    ? "не выбрана" : _config.BackupDirectory);
+                configuredFolder.Text = UiLanguage.T("Папка: ", "Folder: ") + (String.IsNullOrWhiteSpace(_config.BackupDirectory)
+                    ? UiLanguage.T("не выбрана", "not selected") : _config.BackupDirectory);
                 DateTime recent = DateTime.MinValue;
                 try { recent = BackupAutomation.LastDaily(_config.BackupDirectory); }
                 catch (Exception error) { ConfigStore.Log(error); }
                 lastBackup.Text = recent == DateTime.MinValue
-                    ? "Ежедневных копий пока нет."
-                    : "Последняя ежедневная копия: " + recent.ToString("dd.MM.yyyy HH:mm");
+                    ? UiLanguage.T("Ежедневных копий пока нет.", "No daily backups yet.")
+                    : UiLanguage.T("Последняя ежедневная копия: ", "Last daily backup: ") + recent.ToString("dd.MM.yyyy HH:mm");
                 string lastIssue = BackupAutomation.LastError(_config.BackupDirectory);
                 backupStatus.Text = String.IsNullOrWhiteSpace(lastIssue) ? "" :
-                    "Последняя ошибка: " + lastIssue;
+                    UiLanguage.T("Последняя ошибка: ", "Last error: ") + lastIssue;
                 if (!String.IsNullOrWhiteSpace(_config.BackupDirectory))
                 {
                     try
                     {
                         DriveInfo drive = new DriveInfo(Path.GetPathRoot(_config.BackupDirectory));
                         if (drive.IsReady)
-                            backupStatus.Text += "\nСвободно на диске: " +
-                                (drive.AvailableFreeSpace / (1024L * 1024L)) + " МБ.";
+                            backupStatus.Text += UiLanguage.T("\nСвободно на диске: ", "\nFree disk space: ") +
+                                (drive.AvailableFreeSpace / (1024L * 1024L)) + UiLanguage.T(" МБ.", " MB.");
                     }
                     catch (Exception) { /* Network/cloud folder may not expose drive metrics. */ }
                 }
@@ -1949,12 +1949,12 @@ namespace AppShelf
                     ? Visibility.Collapsed : Visibility.Visible;
             };
             refreshInfo();
-            Button chooseFolder = ActionButton("Выбрать папку копий…", false);
+            Button chooseFolder = ActionButton(UiLanguage.T("Выбрать папку копий…", "Choose backup folder…"), false);
             chooseFolder.Click += delegate { if (SelectBackupDirectory(dialog)) refreshInfo(); };
 
             CheckBox automatic = new CheckBox
             {
-                Content = "Включить автоматическое резервное копирование",
+                Content = UiLanguage.T("Включить автоматическое резервное копирование", "Enable automatic backups"),
                 Tag = "BackupAutomaticEnabled",
                 IsChecked = BackupAutomation.AutomaticEnabled(_config),
                 Foreground = WhiteBrush, Margin = new Thickness(0, 6, 0, 8)
@@ -1962,20 +1962,20 @@ namespace AppShelf
 
             CheckBox beforeUpdate = new CheckBox
             {
-                Content = "Создавать копии перед обновлением AppShelf и плагинов",
+                Content = UiLanguage.T("Создавать копии перед обновлением AppShelf и плагинов", "Create backups before AppShelf and plugin updates"),
                 Tag = "BackupBeforeUpdateEnabled", IsChecked = _config.BackupBeforeUpdateEnabled != false,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 6, 0, 8)
             };
 
-            TextBlock cadenceLabel = Text("Периодичность", 12, MutedBrush);
+            TextBlock cadenceLabel = Text(UiLanguage.T("Периодичность", "Frequency"), 12, MutedBrush);
             cadenceLabel.Margin = new Thickness(0, 3, 0, 4);
 
             ComboBox cadence = new ComboBox { MinHeight = 30, Margin = new Thickness(0, 0, 0, 8) };
-            cadence.Items.Add("Раз в сутки");
-            cadence.Items.Add("Раз в неделю");
+            cadence.Items.Add(UiLanguage.T("Раз в сутки", "Once a day"));
+            cadence.Items.Add(UiLanguage.T("Раз в неделю", "Once a week"));
             cadence.SelectedIndex = BackupAutomation.IntervalDays(_config) == 7 ? 1 : 0;
 
-            TextBlock countLabel = Text("Количество ежедневных архивов", 12, MutedBrush);
+            TextBlock countLabel = Text(UiLanguage.T("Количество ежедневных архивов", "Number of daily archives"), 12, MutedBrush);
             countLabel.Margin = new Thickness(0, 3, 0, 4);
 
             ComboBox count = new ComboBox { MinHeight = 30, Margin = new Thickness(0, 0, 0, 8) };
@@ -1983,26 +1983,26 @@ namespace AppShelf
             count.SelectedIndex = BackupAutomation.KeepDaily(_config) == 3 ? 0 :
                 BackupAutomation.KeepDaily(_config) == 14 ? 2 : 1;
 
-            TextBlock quotaLabel = Text("Лимит автоматических копий и копий перед обновлением", 12, MutedBrush);
+            TextBlock quotaLabel = Text(UiLanguage.T("Лимит автоматических копий и копий перед обновлением", "Limit for automatic and pre-update backups"), 12, MutedBrush);
             quotaLabel.TextWrapping = TextWrapping.Wrap;
             quotaLabel.Margin = new Thickness(0, 3, 0, 4);
 
             ComboBox quota = new ComboBox { MinHeight = 30, Margin = new Thickness(0, 0, 0, 8) };
-            quota.Items.Add("512 МБ"); quota.Items.Add("1 ГБ");
-            quota.Items.Add("2 ГБ"); quota.Items.Add("4 ГБ");
+            quota.Items.Add(UiLanguage.T("512 МБ", "512 MB")); quota.Items.Add(UiLanguage.T("1 ГБ", "1 GB"));
+            quota.Items.Add(UiLanguage.T("2 ГБ", "2 GB")); quota.Items.Add(UiLanguage.T("4 ГБ", "4 GB"));
             int currentQuota = BackupAutomation.QuotaMb(_config);
             quota.SelectedIndex = currentQuota == 512 ? 0 : currentQuota == 2048 ? 2 :
                 currentQuota == 4096 ? 3 : 1;
             foreach (ComboBox field in new[] { cadence, count, quota }) FluentUi.StyleComboBox(field);
 
-            TextBlock compositionTitle = Text("Состав автоматических копий", 13, WhiteBrush);
+            TextBlock compositionTitle = Text(UiLanguage.T("Состав автоматических копий", "Automatic backup contents"), 13, WhiteBrush);
             compositionTitle.Margin = new Thickness(0, 6, 0, 4);
             BackupChoice automaticChoice = new BackupChoice(BackupComponents.All, BackupStore.SelectedComponents(_config),
                 true, BackupStore.EstimateSizes(_config, _reminderDocument));
-            TextBlock privateWarning = Text("В архив попадут и приватные плагины. ZIP не шифруется.", 12, MutedBrush);
+            TextBlock privateWarning = Text(UiLanguage.T("В архив попадут и приватные плагины. ZIP не шифруется.", "Private plugins are included in the archive. ZIP is not encrypted."), 12, MutedBrush);
             privateWarning.TextWrapping = TextWrapping.Wrap;
             privateWarning.Margin = new Thickness(0, 0, 0, 10);
-            Button savePolicy = ActionButton("Сохранить настройки бэкапа", false);
+            Button savePolicy = ActionButton(UiLanguage.T("Сохранить настройки бэкапа", "Save backup settings"), false);
             savePolicy.Click += delegate
             {
                 if (automatic.IsChecked == true && !EnsureBackupDirectory(dialog)) return;
@@ -2023,7 +2023,7 @@ namespace AppShelf
                 }
             };
 
-            Button openBackupFolder = ActionButton("Открыть папку резервных копий", false);
+            Button openBackupFolder = ActionButton(UiLanguage.T("Открыть папку резервных копий", "Open backup folder"), false);
             openBackupFolder.Click += delegate
             {
                 if (!EnsureBackupDirectory(dialog)) return;
@@ -2033,18 +2033,18 @@ namespace AppShelf
                     Process.Start(new ProcessStartInfo("explorer.exe",
                         "\"" + _config.BackupDirectory + "\"") { UseShellExecute = true });
                 }
-                catch (Exception error) { ShowError("Не удалось открыть папку копий.", error); }
+                catch (Exception error) { ShowError(UiLanguage.T("Не удалось открыть папку копий.", "Could not open backup folder."), error); }
             };
 
             TextBlock backupHelp = Text(
-                "Ежедневные копии создаются в фоне, только если данные изменились. " +
-                "Копии перед обновлением создаются только при включённой опции; технический откат обновления и страховка восстановления остаются доступны всегда. " +
-                "Dropbox/OneDrive могут синхронизировать выбранную папку, но AppShelf не проверяет загрузку в облако.",
+                UiLanguage.T("Ежедневные копии создаются в фоне, только если данные изменились. ", "Daily backups are created in the background only when data changes. ") +
+                UiLanguage.T("Копии перед обновлением создаются только при включённой опции; технический откат обновления и страховка восстановления остаются доступны всегда. ", "Pre-update backups are created only when enabled; technical update rollback and restore safety copies are always available. ") +
+                UiLanguage.T("Dropbox/OneDrive могут синхронизировать выбранную папку, но AppShelf не проверяет загрузку в облако.", "Dropbox/OneDrive can sync the selected folder, but AppShelf does not verify cloud uploads."),
                 12, MutedBrush);
             backupHelp.TextWrapping = TextWrapping.Wrap;
             backupHelp.Margin = new Thickness(0, 0, 0, 12);
 
-            Button exportAll = ActionButton("Создать резервную копию ZIP…", true);
+            Button exportAll = ActionButton(UiLanguage.T("Создать резервную копию ZIP…", "Create ZIP backup…"), true);
             exportAll.Click += delegate
             {
                 if (!_canSave) { ShowSaveDisabled(); return; }
@@ -2059,28 +2059,28 @@ namespace AppShelf
                     string preferred = Path.Combine(_config.BackupDirectory, "Manual");
                     manualDirectory = Directory.Exists(preferred) ? preferred : _config.BackupDirectory;
                 }
-                SaveFileDialog picker = new SaveFileDialog { Title = "Экспорт AppShelf",
+                SaveFileDialog picker = new SaveFileDialog { Title = UiLanguage.T("Экспорт AppShelf", "Export AppShelf"),
                     InitialDirectory = manualDirectory,
-                    Filter = "Архив AppShelf (*.zip)|*.zip", FileName = "AppShelf-backup-" + DateTime.Now.ToString("yyyy-MM-dd") + ".zip" };
+                    Filter = UiLanguage.T("Архив AppShelf (*.zip)|*.zip", "AppShelf archive (*.zip)|*.zip"), FileName = "AppShelf-backup-" + DateTime.Now.ToString("yyyy-MM-dd") + ".zip" };
                 if (picker.ShowDialog(dialog) != true) return;
                 try
                 {
                     BackupStore.ExportSelected(picker.FileName, _config, _reminderDocument,
                         BackupStore.CurrentExecutable(), selection.Value);
-                    MessageBox.Show(dialog, "Резервная копия сохранена:\n" + picker.FileName +
-                        "\nРазмер ZIP: " + new FileInfo(picker.FileName).Length.ToString("N0") + " байт",
+                    MessageBox.Show(dialog, UiLanguage.T("Резервная копия сохранена:\n", "Backup saved:\n") + picker.FileName +
+                        UiLanguage.T("\nРазмер ZIP: ", "\nZIP size: ") + new FileInfo(picker.FileName).Length.ToString("N0") + UiLanguage.T(" байт", " bytes"),
                         "AppShelf", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
-                catch (Exception ex) { ShowError("Не удалось экспортировать данные.", ex); }
+                catch (Exception ex) { ShowError(UiLanguage.T("Не удалось экспортировать данные.", "Could not export data."), ex); }
             };
 
-            Button importAll = ActionButton("Восстановить из ZIP…", false);
+            Button importAll = ActionButton(UiLanguage.T("Восстановить из ZIP…", "Restore from ZIP…"), false);
             importAll.Click += delegate
             {
-                OpenFileDialog picker = new OpenFileDialog { Title = "Восстановление AppShelf",
+                OpenFileDialog picker = new OpenFileDialog { Title = UiLanguage.T("Восстановление AppShelf", "Restore AppShelf"),
                     InitialDirectory = Directory.Exists(_config.BackupDirectory) ? _config.BackupDirectory :
                         Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                    Filter = "Архив AppShelf (*.zip)|*.zip" };
+                    Filter = UiLanguage.T("Архив AppShelf (*.zip)|*.zip", "AppShelf archive (*.zip)|*.zip") };
                 if (picker.ShowDialog(dialog) != true) return;
                 BackupComponents? selection;
                 try
@@ -2089,13 +2089,13 @@ namespace AppShelf
                         ~(BackupComponents.Executable | BackupComponents.Packages);
                     selection = ChooseBackupComponents(dialog, available, available, false, null);
                 }
-                catch (Exception error) { ShowError("Не удалось прочитать архив.", error); return; }
+                catch (Exception error) { ShowError(UiLanguage.T("Не удалось прочитать архив.", "Could not read archive."), error); return; }
                 if (!selection.HasValue) return;
-                if (MessageBox.Show(dialog, "Заменить выбранные компоненты содержимым архива?\n" +
-                    "Перед заменой будет создана резервная копия текущих файлов.\n" +
-                    "Данные плагинов будут доступны для отдельного восстановления в менеджере.\n" +
-                    (deferRestore != null ? "Несохранённые изменения в настройках будут отменены; окно настроек закроется перед импортом.\n" : "") +
-                    "AppShelf закроется после импорта.", "AppShelf", MessageBoxButton.YesNo,
+                if (MessageBox.Show(dialog, UiLanguage.T("Заменить выбранные компоненты содержимым архива?\n", "Replace selected components with archive contents?\n") +
+                    UiLanguage.T("Перед заменой будет создана резервная копия текущих файлов.\n", "A backup of current files will be created before replacement.\n") +
+                    UiLanguage.T("Данные плагинов будут доступны для отдельного восстановления в менеджере.\n", "Plugin data will be available for separate restore in the manager.\n") +
+                    (deferRestore != null ? UiLanguage.T("Несохранённые изменения в настройках будут отменены; окно настроек закроется перед импортом.\n", "Unsaved settings changes will be discarded; Settings will close before import.\n") : "") +
+                    UiLanguage.T("AppShelf закроется после импорта.", "AppShelf will close after import."), "AppShelf", MessageBoxButton.YesNo,
                     MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
                 _pendingRestoreComponents = selection.Value;
                 if (deferRestore != null)
@@ -2110,30 +2110,30 @@ namespace AppShelf
                 CompleteZipRestore(picker.FileName, dialog);
             };
 
-            Button extractPrograms = ActionButton("Извлечь программу и плагины из ZIP…", false);
+            Button extractPrograms = ActionButton(UiLanguage.T("Извлечь программу и плагины из ZIP…", "Extract program and plugins from ZIP…"), false);
             extractPrograms.Click += async delegate
             {
-                OpenFileDialog picker = new OpenFileDialog { Title = "Выберите резервную копию",
-                    Filter = "Архив AppShelf (*.zip)|*.zip" };
+                OpenFileDialog picker = new OpenFileDialog { Title = UiLanguage.T("Выберите резервную копию", "Select backup"),
+                    Filter = UiLanguage.T("Архив AppShelf (*.zip)|*.zip", "AppShelf archive (*.zip)|*.zip") };
                 if (picker.ShowDialog(dialog) != true) return;
-                Window choice = new Window { Owner = dialog, Title = "AppShelf — Извлечение программ",
+                Window choice = new Window { Owner = dialog, Title = UiLanguage.T("AppShelf — Извлечение программ", "AppShelf — Extract programs"),
                     Width = 460, Height = 280, MinWidth = 400, MinHeight = 250, WindowStartupLocation = WindowStartupLocation.CenterOwner };
                 FluentUi.PrepareWindow(choice);
                 StackPanel options = new StackPanel { Margin = new Thickness(18) };
                 choice.Content = options;
                 CheckBox core = new CheckBox { Content = "AppShelf.exe", IsChecked = true, Foreground = WhiteBrush };
-                CheckBox plugins = new CheckBox { Content = "Пакеты плагинов (.asplugin)", IsChecked = true,
+                CheckBox plugins = new CheckBox { Content = UiLanguage.T("Пакеты плагинов (.asplugin)", "Plugin packages (.asplugin)"), IsChecked = true,
                     Foreground = WhiteBrush, Margin = new Thickness(0, 12, 0, 12) };
                 options.Children.Add(core); options.Children.Add(plugins);
-                TextBlock info = Text("Файлы будут извлечены в новую папку. Текущая программа и плагины не заменяются и не запускаются. Устанавливайте только доверенные пакеты.", 12, MutedBrush);
+                TextBlock info = Text(UiLanguage.T("Файлы будут извлечены в новую папку. Текущая программа и плагины не заменяются и не запускаются. Устанавливайте только доверенные пакеты.", "Files will be extracted to a new folder. The current program and plugins are not replaced or run. Install only trusted packages."), 12, MutedBrush);
                 info.TextWrapping = TextWrapping.Wrap; options.Children.Add(info);
-                Button proceed = ActionButton("Выбрать папку и извлечь…", true);
+                Button proceed = ActionButton(UiLanguage.T("Выбрать папку и извлечь…", "Select folder and extract…"), true);
                 proceed.Click += delegate { if (core.IsChecked == true || plugins.IsChecked == true) choice.DialogResult = true; };
                 options.Children.Add(proceed);
                 if (choice.ShowDialog() != true) return;
                 using (Forms.FolderBrowserDialog folder = new Forms.FolderBrowserDialog())
                 {
-                    folder.Description = "Выберите папку для извлечения программы и пакетов";
+                    folder.Description = UiLanguage.T("Выберите папку для извлечения программы и пакетов", "Choose a folder to extract the program and packages");
                     if (folder.ShowDialog() != Forms.DialogResult.OK) return;
                     string destination = folder.SelectedPath, archive = picker.FileName;
                     bool copyCore = core.IsChecked == true, copyPlugins = plugins.IsChecked == true;
@@ -2141,32 +2141,32 @@ namespace AppShelf
                     try
                     {
                         string result = await Task.Run(delegate { return BackupStore.ExtractPrograms(archive, destination, copyCore, copyPlugins); });
-                        MessageBox.Show(dialog, "Файлы извлечены:\n" + result + "\n\nДля установки плагинов используйте менеджер плагинов.",
+                        MessageBox.Show(dialog, UiLanguage.T("Файлы извлечены:\n", "Files extracted:\n") + result + UiLanguage.T("\n\nДля установки плагинов используйте менеджер плагинов.", "\n\nUse the plugin manager to install plugins."),
                             "AppShelf", MessageBoxButton.OK, MessageBoxImage.Information);
                     }
-                    catch (Exception error) { ShowError("Не удалось извлечь программы.", error); }
+                    catch (Exception error) { ShowError(UiLanguage.T("Не удалось извлечь программы.", "Could not extract programs."), error); }
                     finally { extractPrograms.IsEnabled = true; }
                 }
             };
 
-            Button exportRem = ActionButton("Экспортировать напоминания в JSON…", false);
+            Button exportRem = ActionButton(UiLanguage.T("Экспортировать напоминания в JSON…", "Export reminders to JSON…"), false);
             exportRem.Click += delegate
             {
-                SaveFileDialog picker = new SaveFileDialog { Title = "Экспорт напоминаний",
-                    Filter = "Напоминания (*.json)|*.json", FileName = "AppShelf-reminders.json" };
+                SaveFileDialog picker = new SaveFileDialog { Title = UiLanguage.T("Экспорт напоминаний", "Export reminders"),
+                    Filter = UiLanguage.T("Напоминания (*.json)|*.json", "Reminders (*.json)|*.json"), FileName = "AppShelf-reminders.json" };
                 if (picker.ShowDialog(dialog) != true) return;
                 try { BackupStore.ExportReminders(picker.FileName, _reminderDocument); }
-                catch (Exception ex) { ShowError("Не удалось экспортировать напоминания.", ex); }
+                catch (Exception ex) { ShowError(UiLanguage.T("Не удалось экспортировать напоминания.", "Could not export reminders."), ex); }
             };
 
-            Button importRem = ActionButton("Импортировать напоминания из JSON…", false);
+            Button importRem = ActionButton(UiLanguage.T("Импортировать напоминания из JSON…", "Import reminders from JSON…"), false);
             importRem.Click += delegate
             {
                 if (!_remindersCanSave) { ShowSaveDisabled(); return; }
-                OpenFileDialog picker = new OpenFileDialog { Title = "Импорт напоминаний",
-                    Filter = "Напоминания (*.json)|*.json" };
+                OpenFileDialog picker = new OpenFileDialog { Title = UiLanguage.T("Импорт напоминаний", "Import reminders"),
+                    Filter = UiLanguage.T("Напоминания (*.json)|*.json", "Reminders (*.json)|*.json") };
                 if (picker.ShowDialog(dialog) != true) return;
-                if (MessageBox.Show(dialog, "Заменить текущие напоминания содержимым выбранного файла?",
+                if (MessageBox.Show(dialog, UiLanguage.T("Заменить текущие напоминания содержимым выбранного файла?", "Replace current reminders with the contents of the selected file?"),
                     "AppShelf", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 try
                 {
@@ -2175,13 +2175,13 @@ namespace AppShelf
                     _reminderDocument = imported;
                     UpdateReminderChip();
                     UpdateReminderList();
-                    MessageBox.Show(dialog, "Напоминания импортированы. Старый файл сохранён рядом как reminders.json.bak.",
+                    MessageBox.Show(dialog, UiLanguage.T("Напоминания импортированы. Старый файл сохранён рядом как reminders.json.bak.", "Reminders imported. Previous file saved alongside as reminders.json.bak."),
                         "AppShelf", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
-                catch (Exception ex) { ShowError("Не удалось импортировать напоминания.", ex); }
+                catch (Exception ex) { ShowError(UiLanguage.T("Не удалось импортировать напоминания.", "Could not import reminders."), ex); }
             };
 
-            Button openFolder = ActionButton("Открыть папку данных AppShelf", false);
+            Button openFolder = ActionButton(UiLanguage.T("Открыть папку данных AppShelf", "Open AppShelf data folder"), false);
             openFolder.Margin = new Thickness(0, 16, 0, 0);
             openFolder.Click += delegate
             {
@@ -2235,13 +2235,13 @@ namespace AppShelf
             automatic.Checked += delegate { updateAutomaticOptions(); };
             automatic.Unchecked += delegate { updateAutomaticOptions(); };
             updateAutomaticOptions();
-            AddSettingsSection(backupRows, "backup-automatic", "Автоматические копии",
+            AddSettingsSection(backupRows, "backup-automatic", UiLanguage.T("Автоматические копии", "Automatic backups"),
                 new List<UIElement> { automatic, automaticOptions, savePolicy },
                 bodies, arrows, headers, toggleBackupSection);
-            AddSettingsSection(backupRows, "backup-full", "Экспорт и восстановление",
+            AddSettingsSection(backupRows, "backup-full", UiLanguage.T("Экспорт и восстановление", "Export and restore"),
                 new List<UIElement> { note, exportAll, importAll, extractPrograms },
                 bodies, arrows, headers, toggleBackupSection);
-            AddSettingsSection(backupRows, "backup-reminders", "Только напоминания",
+            AddSettingsSection(backupRows, "backup-reminders", UiLanguage.T("Только напоминания", "Reminders only"),
                 new List<UIElement> { exportRem, importRem },
                 bodies, arrows, headers, toggleBackupSection);
             layout.Children.Add(openFolder);

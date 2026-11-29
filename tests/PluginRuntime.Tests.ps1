@@ -31,6 +31,7 @@ public static class FakePlugin {
                 data=request.DataDirectory;
                 File.WriteAllText(Path.Combine(data,"pid"),System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
                 File.WriteAllText(Path.Combine(data,"hello"),"yes");
+                File.WriteAllText(Path.Combine(data,"locale"),request.Locale ?? "");
                 // More than a pipe buffer: host must drain stderr independently.
                 Console.Error.Write(new string('x',65536)); Console.Error.Flush();
                 reply.PluginId=request.PluginId; reply.PluginVersion=request.PluginVersion;
@@ -123,6 +124,7 @@ public static class PluginRuntimeTests {
             }
             State(runtime,bg,"running"); State(runtime,fg,"idle");
             Assert(File.Exists(Path.Combine(data,"started")),"background starts");
+            Assert(File.ReadAllText(Path.Combine(data,"locale"))=="ru-RU","default handshake locale");
             Assert(!File.Exists(Path.Combine(fgData,"pid")),"foreground remains idle");
             try { runtime.GetWidgetsAsync(fg,"1.0.0").GetAwaiter().GetResult(); throw new Exception("idle widget read accepted"); }
             catch(InvalidOperationException) { count++; }
@@ -219,6 +221,11 @@ public static class PluginRuntimeTests {
             Assert(activated.ProcessId==foreground && activated.Widgets.Length==1,"explicit widget selection activates idle plugin");
         }
         Assert(Exited(last) && Exited(foreground),"host shutdown closed both processes");
+        using(PluginRuntime english=new PluginRuntime(store,1500,"en-US")) {
+            english.StartAsync(fg).GetAwaiter().GetResult();
+            State(english,fg,"running");
+            Assert(File.ReadAllText(Path.Combine(fgData,"locale"))=="en-US","selected handshake locale");
+        }
         Console.WriteLine("PASS: "+count+" real plugin lifecycle checks");
     }
 }

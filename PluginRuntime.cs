@@ -303,10 +303,10 @@ namespace AppShelf
             get { try { return process.HasExited; } catch (InvalidOperationException) { return true; } }
         }
 
-        internal void Initialize(PluginManifest manifest, string data, CancellationToken cancel)
+        internal void Initialize(PluginManifest manifest, string data, CancellationToken cancel, string locale = "ru-RU")
         {
             PluginResponse hello = session.HelloAsync(
-                "ru-RU",
+                locale,
                 data, timeout, cancel).GetAwaiter().GetResult();
             Commands = hello.Commands ?? new PluginCommand[0];
             if (Array.IndexOf(manifest.Capabilities, "background") >= 0)
@@ -371,7 +371,7 @@ namespace AppShelf
                 finally { ForceTerminate(); }
                 // Do not let an update/remove proceed if the owned process is still alive.
                 if (!process.WaitForExit(1000))
-                    throw new IOException("Не удалось подтвердить остановку процесса плагина.");
+                    throw new IOException(PluginPackageStore.LocalizeText("Не удалось подтвердить остановку процесса плагина.", "Could not confirm that the plugin process stopped."));
                 process.Dispose();
                 stopped = true;
             }
@@ -426,6 +426,7 @@ namespace AppShelf
 
         private readonly PluginPackageStore store;
         private readonly int timeout;
+        private readonly string locale;
         private readonly object sync = new object();
         private readonly SemaphoreSlim operations = new SemaphoreSlim(1, 1);
         private readonly Dictionary<string, Slot> slots = new Dictionary<string, Slot>(StringComparer.Ordinal);
@@ -433,9 +434,13 @@ namespace AppShelf
         private bool closing;
 
         internal PluginRuntime(PluginPackageStore store, int timeoutMs = 5000)
+            : this(store, timeoutMs, "ru-RU") { }
+
+        internal PluginRuntime(PluginPackageStore store, int timeoutMs, string locale)
         {
             if (timeoutMs < 100 || timeoutMs > 60000) throw new ArgumentOutOfRangeException("timeoutMs");
             this.store = store; timeout = timeoutMs;
+            this.locale = String.Equals(locale, "en-US", StringComparison.OrdinalIgnoreCase) ? "en-US" : "ru-RU";
         }
 
         private Slot GetSlot(string id)
@@ -455,7 +460,7 @@ namespace AppShelf
                 Slot slot;
                 if (!slots.TryGetValue(id, out slot)) return new PluginRuntimeState { Status = "idle" };
                 if (slot.Status == "running" && slot.Child != null && slot.Child.HasExited)
-                    return new PluginRuntimeState { Status = "error", Error = "Процесс плагина завершился." };
+                    return new PluginRuntimeState { Status = "error", Error = PluginPackageStore.LocalizeText("Процесс плагина завершился.", "Plugin process exited.") };
                 return new PluginRuntimeState { Status = slot.Status, Error = slot.Error,
                     Version = slot.Child == null ? null : slot.Child.Manifest.Version,
                     ProcessId = slot.Child == null ? 0 : slot.Child.ProcessId,
@@ -480,7 +485,7 @@ namespace AppShelf
 
         private void CheckOpen()
         {
-            lock (sync) { if (closing) throw new OperationCanceledException("AppShelf завершает работу."); }
+            lock (sync) { if (closing) throw new OperationCanceledException(PluginPackageStore.LocalizeText("AppShelf завершает работу.", "AppShelf is closing.")); }
         }
 
         private void StopSlot(Slot slot)
@@ -529,9 +534,9 @@ namespace AppShelf
                     child = new PluginChild(manifest, executable, timeout);
                     slot.Child = child; // track before any handshake or wait
                 }
-                child.Initialize(manifest, data, lifetime.Token);
+                child.Initialize(manifest, data, lifetime.Token, locale);
                 CheckOpen();
-                if (child.HasExited) throw new IOException("Процесс плагина завершился при запуске.");
+                if (child.HasExited) throw new IOException(PluginPackageStore.LocalizeText("Процесс плагина завершился при запуске.", "Plugin process exited during startup."));
                 SetState(slot, "running");
             }
             catch (Exception error) { FailSlot(slot, error); throw; }
@@ -558,7 +563,7 @@ namespace AppShelf
             string executable;
             PluginManifest manifest = store.ReadEnabled(id, out executable);
             if (manifest.Version != version)
-                throw new InvalidOperationException("Версия плагина изменилась. Откройте меню заново.");
+                throw new InvalidOperationException(PluginPackageStore.LocalizeText("Версия плагина изменилась. Откройте меню заново.", "Plugin version changed. Reopen the menu."));
             return manifest;
         }
 
@@ -570,7 +575,7 @@ namespace AppShelf
                 PluginManifest manifest = CheckActionVersion(id, version);
                 if (Array.IndexOf(manifest.Capabilities, "command") < 0 &&
                     Array.IndexOf(manifest.Capabilities, "window") < 0)
-                    throw new InvalidOperationException("Плагин не объявляет команды.");
+                    throw new InvalidOperationException(PluginPackageStore.LocalizeText("Плагин не объявляет команды.", "Plugin declares no commands."));
                 StartCore(id, false, false);
                 result = CopyCommands(GetSlot(id).Child.Commands);
             }).ConfigureAwait(false);
@@ -581,16 +586,16 @@ namespace AppShelf
         {
             PluginManifest manifest = CheckActionVersion(id, version);
             if (settings && Array.IndexOf(manifest.Capabilities, "settings") < 0)
-                throw new InvalidOperationException("Плагин не предоставляет настройки.");
+                throw new InvalidOperationException(PluginPackageStore.LocalizeText("Плагин не предоставляет настройки.", "Plugin provides no settings."));
             if (!settings && (String.IsNullOrEmpty(command) ||
                 (Array.IndexOf(manifest.Capabilities, "command") < 0 &&
                  Array.IndexOf(manifest.Capabilities, "window") < 0)))
-                throw new InvalidOperationException("Плагин не объявляет команды.");
+                throw new InvalidOperationException(PluginPackageStore.LocalizeText("Плагин не объявляет команды.", "Plugin declares no commands."));
             StartCore(id, false, false);
             Slot slot = GetSlot(id);
             PluginChild child = slot.Child;
             if (!settings && !Array.Exists(child.Commands, delegate(PluginCommand item) { return item.Id == command; }))
-                throw new InvalidOperationException("Команда недоступна. Откройте меню заново.");
+                throw new InvalidOperationException(PluginPackageStore.LocalizeText("Команда недоступна. Откройте меню заново.", "Command unavailable. Reopen the menu."));
             try
             {
                 if (settings) child.OpenSettings(lifetime.Token);
@@ -614,16 +619,16 @@ namespace AppShelf
                 PluginManifest manifest = activate && version == null
                     ? store.ReadEnabled(id, out executable) : CheckActionVersion(id, version);
                 if (Array.IndexOf(manifest.Capabilities, "widget") < 0)
-                    throw new InvalidOperationException("Плагин не предоставляет виджеты.");
+                    throw new InvalidOperationException(PluginPackageStore.LocalizeText("Плагин не предоставляет виджеты.", "Plugin provides no widgets."));
                 Slot slot = GetSlot(id);
                 if (activate && automatic && (slot.Status == "error" || slot.Status == "stopping" ||
                     (slot.Child != null && slot.Child.HasExited)))
-                    throw new InvalidOperationException("Плагин требует ручного перезапуска.");
+                    throw new InvalidOperationException(PluginPackageStore.LocalizeText("Плагин требует ручного перезапуска.", "Plugin requires a manual restart."));
                 if (activate) StartCore(id, false, false);
                 PluginChild child = slot.Child;
                 if (slot.Status != "running" || child == null || child.HasExited ||
                     child.Manifest.Version != manifest.Version)
-                    throw new InvalidOperationException("Плагин виджетов не запущен.");
+                    throw new InvalidOperationException(PluginPackageStore.LocalizeText("Плагин виджетов не запущен.", "Widget plugin is not running."));
                 try
                 {
                     result = new PluginWidgetSnapshot { ProcessId = child.ProcessId, Version = manifest.Version,
@@ -655,7 +660,7 @@ namespace AppShelf
                     slot.Status != "running" || child == null || child.HasExited ||
                     child.ProcessId != processId || child.Manifest.Version != version ||
                     !Array.Exists(child.Commands, delegate(PluginCommand item) { return item.Id == command; }))
-                    throw new InvalidOperationException("Виджет устарел. Обновите его.");
+                    throw new InvalidOperationException(PluginPackageStore.LocalizeText("Виджет устарел. Обновите его.", "Widget is stale. Refresh it."));
                 try { child.Invoke(command, lifetime.Token); }
                 catch (Exception error)
                 {
@@ -745,7 +750,7 @@ namespace AppShelf
                         if (child == null || slot.Status != "running") continue;
                         try
                         {
-                            if (child.HasExited) throw new IOException("Процесс плагина завершился.");
+                            if (child.HasExited) throw new IOException(PluginPackageStore.LocalizeText("Процесс плагина завершился.", "Plugin process exited."));
                             child.Ping(lifetime.Token);
                             if (Array.IndexOf(child.Manifest.Capabilities, "notification") >= 0)
                             {

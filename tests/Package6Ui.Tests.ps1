@@ -15,10 +15,10 @@ try {
             $anchor = 'Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppShelf"'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Isolation anchor missing.' }
             $text = $text.Replace($anchor, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
-            $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*"[^"\r\n]*" \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
+            $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\) \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $errorDialog).Count -ne 1) { throw 'Error dialog anchor missing.' }
             $text = [regex]::Replace($text, $errorDialog, 'Package6Tests.Errors++;')
-            $warning = 'MessageBox.Show\(this,\s*"Сохранение отключено[^;]*?MessageBoxImage.Warning\);'
+            $warning = 'MessageBox.Show\(this,\s*UiLanguage\.T\("Сохранение отключено[^;]*?MessageBoxImage.Warning\);'
             if ([regex]::Matches($text, $warning).Count -ne 1) { throw 'Save-disabled boundary missing.' }
             $text = [regex]::Replace($text, $warning, 'Package6Tests.DisabledWarnings++;')
             $about = '(?s)(private void ShowAboutWindow\(\).*?)            dialog.ShowDialog\(\);'
@@ -37,7 +37,7 @@ try {
             $settings = '(?s)(private void ShowSettings\(\).*?)bool\? savedSettings = dialog.ShowDialog\(\);'
             if ([regex]::Matches($text, $settings).Count -ne 1) { throw 'Settings boundary missing.' }
             $text = [regex]::Replace($text, $settings, '$1bool? savedSettings = Package6Tests.Settings(dialog);')
-            $rdpConfirm = 'MessageBox.Show\(this,\s*"AppShelf будет отправлять F15.*?MessageBoxImage.Question\)'
+            $rdpConfirm = 'MessageBox.Show\(this,\s*UiLanguage\.T\("AppShelf будет отправлять F15.*?MessageBoxImage.Question\)'
             if ([regex]::Matches($text, $rdpConfirm, 'Singleline').Count -ne 2) { throw 'RDP confirmation boundaries missing.' }
             $text = [regex]::Replace($text, $rdpConfirm, 'Package6Tests.ConfirmRdp()', 'Singleline')
         }
@@ -1536,10 +1536,108 @@ public static class Package6Tests
                 if (Directory.Exists(pluginsRoot)) Directory.Delete(pluginsRoot, true);
             }
         });
+        Case("language preference and restart, English shell and update center", delegate {
+            Assert(UiLanguage.Normalize(null) == "ru-RU" && UiLanguage.Normalize("invalid") == "ru-RU" &&
+                UiLanguage.Resolve("auto", "ru-RU") == "ru-RU" && UiLanguage.Resolve("auto", "en-GB") == "en-US" &&
+                UiLanguage.Resolve("auto", "de-DE") == "en-US" && UiLanguage.Resolve("en-US", "ru-RU") == "en-US",
+                "Locale resolution incorrect");
+            Seed("normal", 1);
+            MainWindow w = Open();
+            try {
+                Assert(UiLanguage.Current == "ru-RU" && w.Title.Contains("быстрый запуск"), "Legacy Russian changed");
+                settings = delegate(Window dialog) {
+                    ComboBox language = Controls<ComboBox>(dialog).Find(x => Object.Equals(x.Tag, "InterfaceLanguage"));
+                    Assert(language != null && (string)((ComboBoxItem)language.SelectedItem).Tag == "ru-RU", "Missing legacy language");
+                    language.SelectedIndex = 1;
+                    Click(ButtonNamed(dialog, "Отмена"));
+                };
+                Call(w, "ShowSettingsSection", "language");
+                Assert(UiLanguage.Normalize(Load().InterfaceLanguage) == "ru-RU", "Cancel saved language");
+                settings = delegate(Window dialog) {
+                    ComboBox language = Controls<ComboBox>(dialog).Find(x => Object.Equals(x.Tag, "InterfaceLanguage"));
+                    language.SelectedIndex = 1;
+                    Click(ButtonNamed(dialog, "Сохранить"));
+                };
+                Call(w, "ShowSettingsSection", "language");
+                Assert(Load().InterfaceLanguage == "en-US" && UiLanguage.Current == "ru-RU", "Save did not defer locale until restart");
+            } finally { w.Close(); }
+            w = Open();
+            try {
+                Assert(UiLanguage.Current == "en-US" && w.Title == "AppShelf — quick launcher", "Restart did not apply English");
+                Assert(Load().Items[0].Name == "Приложение App 0" && Load().Items[0].Group == "Первая",
+                    "User data was translated");
+                Assert(Convert.ToString(Get(w, "_defaultStatusText")).Contains("Right-click for actions"), "English footer missing");
+                Assert(WindowSizeStore.CanonicalTitle("AppShelf — About", 460) == "AppShelf — О программе" &&
+                    WindowSizeStore.CanonicalTitle("AppShelf — Updates", 650) == "AppShelf — Обновления" &&
+                    WindowSizeStore.CanonicalTitle("AppShelf — Updates", 660) == "AppShelf — обновления",
+                    "Locale changed persisted dialog-size identities");
+                Call(w, "ToggleBottomModuleWindow", "countdown");
+                Window countdown = (Window)Get(w, "_countdownWindow");
+                Assert(countdown != null && countdown.Title == "AppShelf — Timer" &&
+                    ButtonNamed(countdown, "Start") != null && ButtonNamed(countdown, "Reset") != null,
+                    "English countdown missing");
+                Call(w, "ToggleBottomModuleWindow", "countdown");
+                Call(w, "ToggleBottomModuleWindow", "pomodoro");
+                Window pomodoro = (Window)Get(w, "_pomodoroWindow");
+                Assert(pomodoro != null && pomodoro.Title == "AppShelf — Pomodoro" &&
+                    ButtonNamed(pomodoro, "Next phase") != null, "English Pomodoro missing");
+                Call(w, "ToggleBottomModuleWindow", "pomodoro");
+                Call(w, "ShowRemindersWindow");
+                Window reminders = (Window)Get(w, "_remindersWindow");
+                Assert(reminders != null && reminders.Title == "AppShelf — Reminders" &&
+                    ButtonNamed(reminders, "+  Add reminder") != null, "English reminders missing");
+                reminders.Close();
+                Assert(ReminderStore.RepeatLabel(new ReminderItem { Repeat = "daily" }) == "daily",
+                    "English recurrence label missing");
+                WeatherSnapshot snapshot = new WeatherSnapshot {
+                    City = "Кемерово", Source = "Open-Meteo", Temperature = -1,
+                    Condition = "пасмурно", UpdatedAt = DateTime.Now
+                };
+                Assert(snapshot.Summary().Contains("overcast") && snapshot.Summary().Contains("Кемерово") &&
+                    snapshot.Condition == "пасмурно", "English weather changed cached or user data");
+                WeatherForecastWindow forecast = new WeatherForecastWindow(delegate { }, delegate { });
+                try {
+                    forecast.UpdateForecast(snapshot, snapshot.City, null, false);
+                    Assert(forecast.Title == "AppShelf — Weekly weather" &&
+                        ButtonNamed(forecast, "Change city") != null, "English forecast missing");
+                } finally { forecast.Close(); }
+                CollectionDefinition created = CollectionTemplates.Create("wishlist", "Мой список");
+                Assert(created.Name == "Мой список" && created.ConfirmationLabel == "Acquired" &&
+                    created.Fields.Exists(x => x.Key == "price" && x.Name == "Estimated price"),
+                    "English collection template or data preservation failed");
+                CollectionsWindow collections = new CollectionsWindow(w);
+                try {
+                    Assert(collections.Title == "AppShelf — Collections" &&
+                        ButtonNamed(collections, "+ New collection") != null, "English collections missing");
+                } finally { collections.Close(); }
+                backup = delegate(Window dialog) {
+                    Assert(dialog.Title == "AppShelf — Backups" &&
+                        ButtonNamed(dialog, "Create ZIP backup…") != null, "English backup dialog missing");
+                };
+                typeof(MainWindow).GetMethod("ShowBackupMenuWindow", Private, null, Type.EmptyTypes, null)
+                    .Invoke(w, new object[0]);
+                Assert(AppUpdate.LocalizeText("Ошибка", "Error") == "Error" &&
+                    PluginPackageStore.LocalizeText("Ошибка", "Error") == "Error",
+                    "Standalone diagnostics did not receive the selected language");
+                automaticUpdates = delegate(Window dialog) {
+                    Assert(dialog.Title == "AppShelf — Updates" && ButtonNamed(dialog, "Check now") != null &&
+                        Controls<TextBlock>(dialog).Exists(x => x.Text == "Updates"), "English update center missing");
+                };
+                Call(w, "ShowAutomaticUpdateWindow", w);
+                settings = delegate(Window dialog) {
+                    Assert(dialog.Title == "AppShelf — settings" && ButtonNamed(dialog, "Save") != null, "English settings missing");
+                    ComboBox language = Controls<ComboBox>(dialog).Find(x => Object.Equals(x.Tag, "InterfaceLanguage"));
+                    language.SelectedIndex = 0;
+                    Click(ButtonNamed(dialog, "Save"));
+                };
+                Call(w, "ShowSettingsSection", "language");
+                Assert(Load().InterfaceLanguage == "ru-RU", "Cannot switch back");
+            } finally { w.Close(); UiLanguage.BeginSession("ru-RU", "ru-RU"); }
+        });
         Case("settings accordion and saved navigation", delegate {
             Seed("normal", 1); MainWindow w = Open(); try {
                 settings = delegate(Window d) {
-                    string[] main = { "appearance", "network", "weather", "time", "windows", "collections", "plugins", "updates", "data" };
+                    string[] main = { "appearance", "network", "weather", "time", "windows", "collections", "plugins", "updates", "language", "data" };
                     string[] nested = { "appearance-tiles", "appearance-background", "appearance-panel" };
                     Dictionary<string, Button> headers = new Dictionary<string, Button>();
                     foreach (Button b in Controls<Button>(d))
@@ -1563,9 +1661,9 @@ public static class Package6Tests
                         "Main accordion is not using the reference dark fill");
                     StackPanel rows = frames[0].Child as StackPanel;
                     StackPanel nestedRows = subframes.Count == 1 ? subframes[0].Child as StackPanel : null;
-                    Assert(rows != null && rows.Children.Count == 17 && nestedRows != null &&
-                        nestedRows.Children.Count == 5 && dividers.Count == 10,
-                        "Expected nine main sections and three nested Appearance subsections");
+                    Assert(rows != null && rows.Children.Count == 19 && nestedRows != null &&
+                        nestedRows.Children.Count == 5 && dividers.Count == 11,
+                        "Expected ten main sections and three nested Appearance subsections");
                     foreach (string key in main) {
                         StackPanel caption = Section(d, key).Content as StackPanel;
                         System.Windows.Shapes.Path chevron = caption == null ? null :
