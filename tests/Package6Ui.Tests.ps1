@@ -15,10 +15,10 @@ try {
             $anchor = 'Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppShelf"'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Isolation anchor missing.' }
             $text = $text.Replace($anchor, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
-            $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*"[^"\r\n]*" \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
+            $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\) \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $errorDialog).Count -ne 1) { throw 'Error dialog anchor missing.' }
             $text = [regex]::Replace($text, $errorDialog, 'Package6Tests.Errors++;')
-            $warning = 'MessageBox.Show\(this,\s*"Сохранение отключено[^;]*?MessageBoxImage.Warning\);'
+            $warning = 'MessageBox.Show\(this,\s*UiLanguage\.T\("Сохранение отключено[^;]*?MessageBoxImage.Warning\);'
             if ([regex]::Matches($text, $warning).Count -ne 1) { throw 'Save-disabled boundary missing.' }
             $text = [regex]::Replace($text, $warning, 'Package6Tests.DisabledWarnings++;')
             $about = '(?s)(private void ShowAboutWindow\(\).*?)            dialog.ShowDialog\(\);'
