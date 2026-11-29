@@ -433,7 +433,10 @@ namespace AppShelf
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private bool closing;
 
-        internal PluginRuntime(PluginPackageStore store, int timeoutMs = 5000, string locale = "ru-RU")
+        internal PluginRuntime(PluginPackageStore store, int timeoutMs = 5000)
+            : this(store, timeoutMs, "ru-RU") { }
+
+        internal PluginRuntime(PluginPackageStore store, int timeoutMs, string locale)
         {
             if (timeoutMs < 100 || timeoutMs > 60000) throw new ArgumentOutOfRangeException("timeoutMs");
             this.store = store; timeout = timeoutMs;

@@ -2897,7 +2897,7 @@ namespace AppShelf
 
             string warning;
             _config = ConfigStore.Load(out warning, out _canSave);
-            UiLanguage.BeginSession(_config.InterfaceLanguage, CultureInfo.InstalledUICulture.Name);
+            UiLanguage.BeginSession(_config.InterfaceLanguage, CultureInfo.CurrentUICulture.Name);
             Title = UiLanguage.T("AppShelf — быстрый запуск", "AppShelf — quick launcher");
             Topmost = _config.AlwaysOnTop;
             RestoreWindowPlacement();
