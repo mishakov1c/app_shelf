@@ -2,10 +2,10 @@
 // At release preparation, update the version AND the matching release notes below.
 // The About dialog reads only metadata embedded in the compiled executable.
 using System.Reflection;
-[assembly: AssemblyVersion("2.24.4.0")]
-[assembly: AssemblyFileVersion("2.24.4.0")]
-[assembly: AssemblyInformationalVersion("2.24.4")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.24.4")]
+[assembly: AssemblyVersion("2.25.0.0")]
+[assembly: AssemblyFileVersion("2.25.0.0")]
+[assembly: AssemblyInformationalVersion("2.25.0")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.25.0")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Резервное копирование добровольное: для новых и ранее ненастроенных профилей выключено, действующие настройки сохраняются.\n" +
-    "Копии перед обновлением AppShelf и плагинов управляются отдельной настройкой. Ручной экспорт и восстановление доступны без общей папки резервирования. Технические механизмы отката сохранены.")]
+    "Автоматическая проверка обновлений AppShelf и установленных плагинов: раздельное включение, периодичность, проверка после запуска и выбор каналов.\n" +
+    "Общее уведомление и список новых версий, ручная проверка, напоминание через 6 часов. Общий кэш и учёт ограничений GitHub API. Скачивание и установка только вручную.")]
