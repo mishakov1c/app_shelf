@@ -5,9 +5,21 @@
 
 ## [Unreleased]
 
-- RU/EN: выбор языка с применением после полного перезапуска, совместимость старых профилей, передача эффективного языка плагинам через hello API v1.
-- Переведены основные окна и настройки, нижняя панель, погода, таймеры, напоминания, подборки, резервные копии, обновления и менеджер плагинов. Пользовательские данные и идентификаторы сохраняются; сторонние плагины и содержимое внешних релизов не переводятся автоматически.
-- Английская документация, локализованные встроенные заметки о выпуске, сохранение идентификаторов размеров окон и автоматический аудит локализации.
+## [2.26.0-beta.1] — 2026-11-29
+
+### Русский
+
+- RU/EN: выбор языка в настройках (русский, английский, язык Windows). Применяется после полного выхода и повторного запуска; для существующих профилей сохраняется русский по умолчанию.
+- Переведены интерфейс, настройки, меню и трей, нижняя панель, таймеры, напоминания, погода, подборки, резервные копии, обновления, менеджер плагинов и виджеты.
+- Форматы пользовательских данных, ключи размеров окон и контракт API v1 сохранены. Эффективный язык передаётся плагинам через hello.locale; независимые плагины переводятся отдельно.
+- Английский README, двуязычные встроенные заметки и автоматический аудит переводов. Это предварительный выпуск; требуется проверка на реальном рабочем ПК.
+
+### English
+
+- Russian and English interface with a Windows-language option. Select the language in Settings and restart AppShelf completely. Existing profiles default to Russian.
+- Localized menus, settings, tray, bottom panel, timers, reminders, weather, collections, backups, updates, plugin manager and host widgets.
+- User data formats, window-size identities and API v1 remain compatible. Plugins receive the effective locale via hello.locale and provide their own translations.
+- English documentation, bilingual embedded release notes and automated translation auditing. This is a pre-release; manual validation on a real Windows desktop is still required.
 
 ## [2.25.1] — 2026-11-29
 
