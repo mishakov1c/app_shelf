@@ -46,7 +46,7 @@ namespace AppShelf
             placeWidget = placement;
             canPlaceWidget = widgetPlacementAvailable;
             Owner = owner;
-            Title = "AppShelf — Плагины";
+            Title = UiLanguage.T("AppShelf — Плагины", "AppShelf — Plugins");
             Width = 760; Height = 580; MinWidth = 480; MinHeight = 360;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             FluentUi.PrepareWindow(this);
@@ -54,18 +54,18 @@ namespace AppShelf
             Content = root;
             StackPanel heading = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
             DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
-            TextBlock title = Label("Плагины", 24, FluentUi.Foreground);
+            TextBlock title = Label(UiLanguage.T("Плагины", "Plugins"), 24, FluentUi.Foreground);
             title.FontWeight = FontWeights.Bold;
             heading.Children.Add(title);
-            heading.Children.Add(Label("Устанавливайте дополнительные инструменты из доверенных источников.", 12, FluentUi.Secondary));
-            install = ButtonFor("＋ Установить плагин…", true);
+            heading.Children.Add(Label(UiLanguage.T("Устанавливайте дополнительные инструменты из доверенных источников.", "Install additional tools from trusted sources."), 12, FluentUi.Secondary));
+            install = ButtonFor(UiLanguage.T("＋ Установить плагин…", "＋ Install plugin…"), true);
             install.MinHeight = 52;
             install.Margin = new Thickness(0, 12, 0, 4);
             install.Tag = "PluginInstall";
             install.Click += delegate { ChoosePackage(null); };
             heading.Children.Add(install);
-            heading.Children.Add(Label("Или перетащите файл .asplugin в это окно.", 12, FluentUi.Secondary));
-            TextBlock phase = Label("Фоновые плагины запускаются автоматически. Остальные — по требованию.", 12, FluentUi.Secondary);
+            heading.Children.Add(Label(UiLanguage.T("Или перетащите файл .asplugin в это окно.", "Or drop an .asplugin file into this window."), 12, FluentUi.Secondary));
+            TextBlock phase = Label(UiLanguage.T("Фоновые плагины запускаются автоматически. Остальные — по требованию.", "Background plugins start automatically. Others start on demand."), 12, FluentUi.Secondary);
             phase.Margin = new Thickness(0, 8, 0, 0);
             heading.Children.Add(phase);
             status.Foreground = FluentUi.Secondary; status.TextWrapping = TextWrapping.Wrap;
@@ -104,12 +104,12 @@ namespace AppShelf
             {
                 switch (capability)
                 {
-                    case "command": return "команды";
-                    case "window": return "собственные окна";
-                    case "settings": return "настройки";
-                    case "notification": return "уведомления";
-                    case "background": return "фоновая работа";
-                    case "widget": return "виджеты";
+                    case "command": return UiLanguage.T("команды", "commands");
+                    case "window": return UiLanguage.T("собственные окна", "custom windows");
+                    case "settings": return UiLanguage.T("настройки", "settings");
+                    case "notification": return UiLanguage.T("уведомления", "notifications");
+                    case "background": return UiLanguage.T("фоновая работа", "background operation");
+                    case "widget": return UiLanguage.T("виджеты", "widgets");
                     default: return capability;
                 }
             }));
@@ -167,11 +167,11 @@ namespace AppShelf
             style.Setters.Add(new Setter(Control.FontSizeProperty, 13.0));
             style.Setters.Add(new Setter(Control.FontWeightProperty, FontWeights.SemiBold));
             style.Setters.Add(new Setter(FrameworkElement.CursorProperty, Cursors.Hand));
-            style.Setters.Add(new Setter(ContentControl.ContentProperty, "Плагин выключен"));
-            style.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, "Нажмите, чтобы включить плагин."));
+            style.Setters.Add(new Setter(ContentControl.ContentProperty, UiLanguage.T("Плагин выключен", "Plugin disabled")));
+            style.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, UiLanguage.T("Нажмите, чтобы включить плагин.", "Click to enable the plugin.")));
             Trigger checkedLabel = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true };
-            checkedLabel.Setters.Add(new Setter(ContentControl.ContentProperty, "Плагин включён"));
-            checkedLabel.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, "Нажмите, чтобы выключить плагин."));
+            checkedLabel.Setters.Add(new Setter(ContentControl.ContentProperty, UiLanguage.T("Плагин включён", "Plugin enabled")));
+            checkedLabel.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, UiLanguage.T("Нажмите, чтобы выключить плагин.", "Click to disable the plugin.")));
             style.Triggers.Add(checkedLabel);
             return style;
         }
@@ -187,11 +187,11 @@ namespace AppShelf
                 catch (Exception error)
                 {
                     recovered = new List<PluginBackupItem>();
-                    status.Text = "Не удалось прочитать восстановленные данные плагинов: " + error.Message;
+                    status.Text = UiLanguage.T("Не удалось прочитать восстановленные данные плагинов: ", "Could not read restored plugin data: ") + error.Message;
                 }
                 if (plugins.Count == 0)
                 {
-                    TextBlock empty = Label("Плагины пока не установлены.", 14, FluentUi.Secondary);
+                    TextBlock empty = Label(UiLanguage.T("Плагины пока не установлены.", "No plugins installed yet."), 14, FluentUi.Secondary);
                     empty.Margin = new Thickness(0, 20, 0, 0);
                     rows.Children.Add(empty);
                 }
@@ -199,15 +199,15 @@ namespace AppShelf
                 foreach (PluginBackupItem item in recovered)
                 {
                     if (plugins.Exists(delegate(InstalledPlugin p) { return p.Id == item.Id; })) continue;
-                    TextBlock missing = Label("Из резервной копии: " + item.Name + " · " + item.Version +
-                        " (" + item.Id + "). Установите пакет вручную." +
-                        (item.Files.Count > 0 ? " Сохранённые данные доступны после установки." : ""), 13, FluentUi.Secondary);
+                    TextBlock missing = Label(UiLanguage.T("Из резервной копии: ", "From backup: ") + item.Name + " · " + item.Version +
+                        " (" + item.Id + UiLanguage.T("). Установите пакет вручную.", "). Install the package manually.") +
+                        (item.Files.Count > 0 ? UiLanguage.T(" Сохранённые данные доступны после установки.", " Saved data is available after installation.") : ""), 13, FluentUi.Secondary);
                     missing.Margin = new Thickness(0, 9, 0, 5);
                     rows.Children.Add(missing);
                 }
                 UpdateStates();
             }
-            catch (Exception error) { status.Text = "Не удалось прочитать список: " + error.Message; }
+            catch (Exception error) { status.Text = UiLanguage.T("Не удалось прочитать список: ", "Could not read the list: ") + error.Message; }
         }
 
         private void UpdateStates()
@@ -219,7 +219,7 @@ namespace AppShelf
         {
             if (busy) return;
             busy = true; install.IsEnabled = false; rows.IsEnabled = false;
-            status.Text = "Выполнение…";
+            status.Text = UiLanguage.T("Выполнение…", "Working…");
             try { await action(); status.Text = success; }
             catch (Exception error) { status.Text = error.Message; }
             finally { busy = false; install.IsEnabled = true; rows.IsEnabled = true; Refresh(); }
@@ -240,17 +240,17 @@ namespace AppShelf
             if (manifest != null) detail += " · " + manifest.Version + " · API " + manifest.ApiVersion;
             body.Children.Add(Label(detail, 12, FluentUi.Secondary));
             if (manifest != null && !String.IsNullOrWhiteSpace(manifest.Publisher))
-                body.Children.Add(Label("Издатель (указан автором): " + manifest.Publisher, 12, FluentUi.Secondary));
+                body.Children.Add(Label(UiLanguage.T("Издатель (указан автором): ", "Publisher (as declared by the author): ") + manifest.Publisher, 12, FluentUi.Secondary));
             if (manifest != null && !String.IsNullOrWhiteSpace(manifest.Description))
                 body.Children.Add(Label(manifest.Description, 13, FluentUi.Foreground));
-            if (manifest != null) body.Children.Add(Label("Возможности: " + CapabilityLabels(manifest.Capabilities), 12, FluentUi.Secondary));
+            if (manifest != null) body.Children.Add(Label(UiLanguage.T("Возможности: ", "Capabilities: ") + CapabilityLabels(manifest.Capabilities), 12, FluentUi.Secondary));
             TextBlock liveState = Label("", 12, FluentUi.Secondary);
             liveState.Tag = "PluginState:" + plugin.Id;
             CheckBox enabled = new CheckBox { Style = PluginSwitchStyle(),
                 IsChecked = plugin.Enabled, IsEnabled = plugin.Error == null,
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 10, 0, 5), Tag = "PluginEnabled:" + plugin.Id };
-            System.Windows.Automation.AutomationProperties.SetName(enabled, "Включить плагин " + name.Text);
+            System.Windows.Automation.AutomationProperties.SetName(enabled, UiLanguage.T("Включить плагин ", "Enable plugin ") + name.Text);
             enabled.Click += delegate
             {
                 bool enable = enabled.IsChecked == true;
@@ -264,42 +264,42 @@ namespace AppShelf
                     }
                     catch (Exception error) { enabled.IsChecked = false; status.Text = error.Message; return; }
                 }
-                RunAction(action, "Состояние сохранено.");
+                RunAction(action, UiLanguage.T("Состояние сохранено.", "State saved."));
             };
             body.Children.Add(enabled);
             body.Children.Add(liveState);
             WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 9, 0, 0) };
             body.Children.Add(actions);
-            Button start = ButtonFor("Запустить", false);
+            Button start = ButtonFor(UiLanguage.T("Запустить", "Start"), false);
             start.Tag = "PluginStart:" + plugin.Id;
             start.Click += delegate
             {
                 bool restart = runtime.State(plugin.Id).Status != "idle";
-                RunAction(delegate { return runtime.StartAsync(plugin.Id, restart); }, "Плагин запущен.");
+                RunAction(delegate { return runtime.StartAsync(plugin.Id, restart); }, UiLanguage.T("Плагин запущен.", "Plugin started."));
             };
             actions.Children.Add(start);
             if (manifest != null && (Array.IndexOf(manifest.Capabilities, "command") >= 0 ||
                 Array.IndexOf(manifest.Capabilities, "window") >= 0))
             {
-                Button commands = ButtonFor("Команды…", false);
+                Button commands = ButtonFor(UiLanguage.T("Команды…", "Commands…"), false);
                 commands.Tag = "PluginCommands:" + plugin.Id;
                 commands.IsEnabled = plugin.Enabled && plugin.Error == null;
                 commands.Click += delegate
                 {
                     RunAction(delegate { return PluginUiActions.ChooseAsync(this, runtime, plugin.Id, manifest.Version); },
-                        "Готово.");
+                        UiLanguage.T("Готово.", "Done."));
                 };
                 actions.Children.Add(commands);
             }
             if (manifest != null && Array.IndexOf(manifest.Capabilities, "settings") >= 0)
             {
-                Button settings = ButtonFor("Настройки…", false);
+                Button settings = ButtonFor(UiLanguage.T("Настройки…", "Settings…"), false);
                 settings.Tag = "PluginSettings:" + plugin.Id;
                 settings.IsEnabled = plugin.Enabled && plugin.Error == null;
                 settings.Click += delegate
                 {
                     RunAction(delegate { return runtime.OpenSettingsAsync(plugin.Id, manifest.Version); },
-                        "Запрос открытия настроек выполнен.");
+                        UiLanguage.T("Запрос открытия настроек выполнен.", "Settings request completed."));
                 };
                 actions.Children.Add(settings);
             }
@@ -308,7 +308,7 @@ namespace AppShelf
                 foreach (bool indicator in new[] { true, false })
                 {
                     bool chosen = indicator;
-                    Button place = ButtonFor(chosen ? "Добавить индикатор…" : "Добавить виджет…", false);
+                    Button place = ButtonFor(chosen ? UiLanguage.T("Добавить индикатор…", "Add indicator…") : UiLanguage.T("Добавить виджет…", "Add widget…"), false);
                     place.Tag = (chosen ? "PluginAddIndicator:" : "PluginAddWidget:") + plugin.Id;
                     place.IsEnabled = plugin.Enabled && plugin.Error == null && (chosen || canPlaceWidget == null || canPlaceWidget());
                     place.Click += delegate { if (!busy && place.IsEnabled) placeWidget(this, chosen, plugin.Id); };
@@ -320,65 +320,65 @@ namespace AppShelf
                 PluginRuntimeState state = runtime.State(plugin.Id);
                 string value;
                 Brush color = FluentUi.Secondary;
-                if (plugin.Error != null) { value = "Ошибка: " + plugin.Error; color = Brushes.Salmon; }
-                else if (state.Status == "running") { value = "Работает"; color = Brushes.LightGreen; }
-                else if (state.Status == "starting") value = "Запускается…";
-                else if (state.Status == "stopping") value = "Останавливается…";
-                else if (state.Status == "error") { value = "Ошибка: " + state.Error; color = Brushes.Salmon; }
-                else value = "Остановлен";
-                liveState.Text = "Состояние процесса: " + value; liveState.Foreground = color;
-                start.Content = state.Status == "idle" ? "Запустить" : "Перезапустить";
+                if (plugin.Error != null) { value = UiLanguage.T("Ошибка: ", "Error: ") + plugin.Error; color = Brushes.Salmon; }
+                else if (state.Status == "running") { value = UiLanguage.T("Работает", "Running"); color = Brushes.LightGreen; }
+                else if (state.Status == "starting") value = UiLanguage.T("Запускается…", "Starting…");
+                else if (state.Status == "stopping") value = UiLanguage.T("Останавливается…", "Stopping…");
+                else if (state.Status == "error") { value = UiLanguage.T("Ошибка: ", "Error: ") + state.Error; color = Brushes.Salmon; }
+                else value = UiLanguage.T("Остановлен", "Stopped");
+                liveState.Text = UiLanguage.T("Состояние процесса: ", "Process status: ") + value; liveState.Foreground = color;
+                start.Content = state.Status == "idle" ? UiLanguage.T("Запустить", "Start") : UiLanguage.T("Перезапустить", "Restart");
                 start.IsEnabled = plugin.Enabled && plugin.Error == null &&
                     state.Status != "starting" && state.Status != "stopping";
             });
             if (manifest != null && manifest.Update != null)
             {
-                body.Children.Add(Label("Источник обновлений: " + manifest.Update.Repository, 12, FluentUi.Secondary));
-                Button online = ButtonFor("Проверить обновления…", false);
+                body.Children.Add(Label(UiLanguage.T("Источник обновлений: ", "Update source: ") + manifest.Update.Repository, 12, FluentUi.Secondary));
+                Button online = ButtonFor(UiLanguage.T("Проверить обновления…", "Check for updates…"), false);
                 online.Tag = "PluginCheckUpdate:" + plugin.Id;
                 online.IsEnabled = plugin.Error == null;
                 online.Click += delegate { CheckOnlineUpdate(plugin); };
                 actions.Children.Add(online);
             }
-            Button update = ButtonFor("Обновить из файла…", false);
+            Button update = ButtonFor(UiLanguage.T("Обновить из файла…", "Update from file…"), false);
             update.IsEnabled = plugin.Error == null; update.Click += delegate { ChoosePackage(plugin.Id); };
             actions.Children.Add(update);
-            Button remove = ButtonFor("Удалить…", false);
+            Button remove = ButtonFor(UiLanguage.T("Удалить…", "Remove…"), false);
             remove.Click += delegate
             {
-                if (AppDialog.Show(this, "Удалить плагин " + (manifest == null ? plugin.Id : manifest.Name) +
-                    "?\nПользовательские данные плагина останутся на диске.", "AppShelf — Плагины",
+                if (AppDialog.Show(this, UiLanguage.T("Удалить плагин ", "Remove plugin ") + (manifest == null ? plugin.Id : manifest.Name) +
+                    UiLanguage.T("?\nПользовательские данные плагина останутся на диске.", "?\nThe plugin's user data will remain on disk."), UiLanguage.T("AppShelf — Плагины", "AppShelf — Plugins"),
                     MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-                RunAction(delegate { return runtime.RemoveAsync(plugin.Id); }, "Плагин удалён. Данные сохранены.");
+                RunAction(delegate { return runtime.RemoveAsync(plugin.Id); }, UiLanguage.T("Плагин удалён. Данные сохранены.", "Plugin removed. Data retained."));
             };
             actions.Children.Add(remove);
             if (manifest != null && plugin.Error == null && manifest.BackupFiles != null && manifest.BackupFiles.Length != 0)
             {
-                CheckBox backup = new CheckBox { Content = "Включать данные в резервные копии",
+                CheckBox backup = new CheckBox { Content = UiLanguage.T("Включать данные в резервные копии", "Include data in backups"),
                     IsChecked = store.BackupDataEnabled(plugin.Id), Foreground = FluentUi.Foreground,
                     Margin = new Thickness(0, 8, 0, 4), Tag = "PluginBackup:" + plugin.Id };
                 backup.Click += delegate
                 {
                     bool enableBackup = backup.IsChecked == true;
                     if (enableBackup && AppDialog.Show(this,
-                        "Включать следующие файлы в ручные, автоматические копии и копии перед обновлением?\n\n" +
+                        UiLanguage.T("Включать следующие файлы в ручные, автоматические копии и копии перед обновлением?\n\n", "Include the following files in manual, automatic and pre-update backups?\n\n") +
                         String.Join("\n", manifest.BackupFiles) +
-                        "\n\nАрхив может синхронизироваться с облаком. Содержимое не шифруется.",
-                        "AppShelf — Данные плагина", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                        UiLanguage.T("\n\nАрхив может синхронизироваться с облаком. Содержимое не шифруется.", "\n\nThe archive may be synced to the cloud. Its contents are not encrypted."),
+                        UiLanguage.T("AppShelf — Данные плагина", "AppShelf — Plugin data"), MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
                     { backup.IsChecked = false; return; }
                     RunAction(delegate { return Task.Run(delegate { store.SetBackupDataEnabled(plugin.Id, enableBackup); }); },
-                        "Настройка резервирования сохранена.");
+                        UiLanguage.T("Настройка резервирования сохранена.", "Backup preference saved."));
                 };
                 body.Children.Add(backup);
             }
             PluginBackupItem saved = recovered.Find(delegate(PluginBackupItem item) { return item.Id == plugin.Id; });
             if (saved != null)
             {
-                body.Children.Add(Label("Резервная копия: " + saved.Version + " · " + saved.Files.Count + " файлов" +
-                    (saved.Enabled ? " · был включён" : " · был отключён"), 12, FluentUi.Secondary));
+                body.Children.Add(Label(UiLanguage.T("Резервная копия: ", "Backup: ") + saved.Version + " · " + saved.Files.Count + UiLanguage.T(" файлов", " files") +
+                    (saved.Enabled ? UiLanguage.T(" · был включён", " · was enabled") : UiLanguage.T(" · был отключён", " · was disabled")), 12, FluentUi.Secondary));
                 if (saved.Files.Count != 0)
                 {
-                    Button restore = ButtonFor("Восстановить данные…", false);
+                    Button restore = ButtonFor(UiLanguage.T("Восстановить данные…", "Restore data…"), false);
                     restore.Margin = new Thickness(0, 10, 6, 4);
                     restore.Tag = "PluginRestore:" + plugin.Id;
                     restore.IsEnabled = manifest != null && plugin.Error == null && manifest.Version == saved.Version;
@@ -393,16 +393,16 @@ namespace AppShelf
                         }
                         catch (Exception error)
                         {
-                            AppDialog.Show(this, error.Message, "AppShelf — Плагины", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            AppDialog.Show(this, error.Message, UiLanguage.T("AppShelf — Плагины", "AppShelf — Plugins"), MessageBoxButton.OK, MessageBoxImage.Warning);
                             return;
                         }
-                        if (AppDialog.Show(this, "Остановить и отключить плагин, затем заменить перечисленные файлы сохранёнными данными?\n\n" +
+                        if (AppDialog.Show(this, UiLanguage.T("Остановить и отключить плагин, затем заменить перечисленные файлы сохранёнными данными?\n\n", "Stop and disable the plugin, then replace the listed files with saved data?\n\n") +
                             String.Join("\n", saved.Files.ConvertAll(delegate(PluginBackupFile file) { return file.Path; }).ToArray()) +
-                            "\n\nТекущие файлы будут сохранены в папке резервных копий. Остальные данные не изменятся.",
-                            "AppShelf — Восстановление данных плагина", MessageBoxButton.YesNo, MessageBoxImage.Warning)
+                            UiLanguage.T("\n\nТекущие файлы будут сохранены в папке резервных копий. Остальные данные не изменятся.", "\n\nCurrent files will be saved in the backup folder. Other data will not change."),
+                            UiLanguage.T("AppShelf — Восстановление данных плагина", "AppShelf — Restore plugin data"), MessageBoxButton.YesNo, MessageBoxImage.Warning)
                             != MessageBoxResult.Yes) return;
                         RunAction(delegate { return runtime.RestoreDataAsync(plugin.Id, saved.Version,
-                            restoreRoot); }, "Данные восстановлены. Плагин отключён; включите его при необходимости.");
+                            restoreRoot); }, UiLanguage.T("Данные восстановлены. Плагин отключён; включите его при необходимости.", "Data restored. The plugin is disabled; enable it if needed."));
                     };
                     body.Children.Add(restore);
                 }
@@ -433,14 +433,14 @@ namespace AppShelf
         private void ChoosePackage(string expectedId)
         {
             if (busy) return;
-            OpenFileDialog picker = new OpenFileDialog { Filter = "Пакеты AppShelf (*.asplugin)|*.asplugin",
-                CheckFileExists = true, Multiselect = false, Title = "Выберите пакет плагина" };
+            OpenFileDialog picker = new OpenFileDialog { Filter = UiLanguage.T("Пакеты AppShelf (*.asplugin)|*.asplugin", "AppShelf packages (*.asplugin)|*.asplugin"),
+                CheckFileExists = true, Multiselect = false, Title = UiLanguage.T("Выберите пакет плагина", "Select a plugin package") };
             if (picker.ShowDialog(this) == true) Install(picker.FileName, expectedId);
         }
 
         private AppUpdate.PluginRelease ChooseOnlineRelease(PluginManifest installed, AppUpdate.PluginRelease[] releases)
         {
-            Window dialog = new Window { Owner = this, Title = "AppShelf — Обновление плагина",
+            Window dialog = new Window { Owner = this, Title = UiLanguage.T("AppShelf — Обновление плагина", "AppShelf — Plugin update"),
                 Width = 540, Height = 450, MinWidth = 360, MinHeight = 280,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner };
             FluentUi.PrepareWindow(dialog);
@@ -448,17 +448,17 @@ namespace AppShelf
             dialog.Content = layout;
             StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             DockPanel.SetDock(buttons, Dock.Bottom); layout.Children.Add(buttons);
-            Button installRelease = ButtonFor("Скачать и установить…", true);
-            Button cancel = ButtonFor("Отмена", false);
+            Button installRelease = ButtonFor(UiLanguage.T("Скачать и установить…", "Download and install…"), true);
+            Button cancel = ButtonFor(UiLanguage.T("Отмена", "Cancel"), false);
             buttons.Children.Add(installRelease); buttons.Children.Add(cancel);
             StackPanel header = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
             DockPanel.SetDock(header, Dock.Top); layout.Children.Add(header);
-            header.Children.Add(Label(installed.Name + " · установлена " + installed.Version, 18, FluentUi.Foreground));
-            header.Children.Add(Label("Источник: " + installed.Update.Repository, 12, FluentUi.Secondary));
+            header.Children.Add(Label(installed.Name + UiLanguage.T(" · установлена ", " · installed version ") + installed.Version, 18, FluentUi.Foreground));
+            header.Children.Add(Label(UiLanguage.T("Источник: ", "Source: ") + installed.Update.Repository, 12, FluentUi.Secondary));
             ComboBox choices = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 8, 0, 0) };
             FluentUi.StyleComboBox(choices);
             foreach (AppUpdate.PluginRelease item in releases)
-                choices.Items.Add(new ComboBoxItem { Content = item.Version + (item.Preview ? " (предварительный выпуск)" : " (стабильный)"), Tag = item });
+                choices.Items.Add(new ComboBoxItem { Content = item.Version + (item.Preview ? UiLanguage.T(" (предварительный выпуск)", " (pre-release)") : UiLanguage.T(" (стабильный)", " (stable)")), Tag = item });
             header.Children.Add(choices);
             StackPanel notes = new StackPanel();
             ScrollViewer scroll = new ScrollViewer { Content = notes, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -486,24 +486,24 @@ namespace AppShelf
             string folder = null;
             try
             {
-                status.Text = "Проверка GitHub Releases…";
+                status.Text = UiLanguage.T("Проверка GitHub Releases…", "Checking GitHub Releases…");
                 AppUpdate.PluginRelease[] releases = await Task.Run(delegate {
                     return AppUpdate.CheckPluginReleases(plugin.Manifest.Update.Repository, plugin.Manifest.Version);
                 });
-                if (releases.Length == 0) { status.Text = "Нет подходящего проверяемого обновления."; return; }
+                if (releases.Length == 0) { status.Text = UiLanguage.T("Нет подходящего проверяемого обновления.", "No suitable verifiable update found."); return; }
                 AppUpdate.PluginRelease chosen = ChooseOnlineRelease(plugin.Manifest, releases);
-                if (chosen == null) { status.Text = "Обновление отменено."; return; }
+                if (chosen == null) { status.Text = UiLanguage.T("Обновление отменено.", "Update canceled."); return; }
                 folder = Path.Combine(Path.GetTempPath(), "AppShelf-PluginUpdate-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(folder);
                 string path = Path.Combine(folder, chosen.Asset);
-                status.Text = "Загрузка и проверка SHA-256…";
+                status.Text = UiLanguage.T("Загрузка и проверка SHA-256…", "Downloading and verifying SHA-256…");
                 await Task.Run(delegate { AppUpdate.DownloadPluginRelease(chosen, path); });
-                status.Text = "Проверка пакета…";
+                status.Text = UiLanguage.T("Проверка пакета…", "Validating package…");
                 PluginManifest manifest = await InstallCoreAsync(path, plugin.Id, chosen);
                 status.Text = InstallStatus(manifest);
             }
-            catch (AppUpdate.GithubRateLimitException error) { status.Text = "GitHub временно ограничил запросы. Повторите после " + error.RetryUtc.ToLocalTime().ToString("g") + "."; }
-            catch (Exception error) { status.Text = "Не удалось обновить плагин: " + error.Message; }
+            catch (AppUpdate.GithubRateLimitException error) { status.Text = UiLanguage.T("GitHub временно ограничил запросы. Повторите после ", "GitHub temporarily limited requests. Try again after ") + error.RetryUtc.ToLocalTime().ToString("g") + "."; }
+            catch (Exception error) { status.Text = UiLanguage.T("Не удалось обновить плагин: ", "Could not update plugin: ") + error.Message; }
             finally
             {
                 if (folder != null) try { Directory.Delete(folder, true); } catch (Exception error) { ConfigStore.Log(error); }
@@ -513,7 +513,7 @@ namespace AppShelf
 
         private static string InstallStatus(PluginManifest manifest)
         {
-            return manifest == null ? "Установка отменена." : "Установлен " + manifest.Name + " " + manifest.Version + ". Включите его переключателем в списке.";
+            return manifest == null ? UiLanguage.T("Установка отменена.", "Installation canceled.") : UiLanguage.T("Установлен ", "Installed ") + manifest.Name + " " + manifest.Version + UiLanguage.T(". Включите его переключателем в списке.", ". Enable it using the switch in the list.");
         }
 
         // Confirmation applies to the validated staged bytes, not to a second read.
@@ -525,19 +525,19 @@ namespace AppShelf
                 {
                     if (release != null && (candidate.Version != release.Version || candidate.Update == null ||
                         candidate.Update.Provider != "github" || !String.Equals(candidate.Update.Repository, release.Repository, StringComparison.OrdinalIgnoreCase)))
-                        throw new InvalidDataException("Версия или источник пакета не соответствует выбранному релизу.");
+                        throw new InvalidDataException(UiLanguage.T("Версия или источник пакета не соответствует выбранному релизу.", "The package version or source does not match the selected release."));
                     return Dispatcher.Invoke(new Func<bool>(delegate
                     {
                         return AppDialog.Show(this, candidate.Name + " " + candidate.Version +
                             "\nID: " + candidate.Id +
-                            "\nИздатель (не проверен): " + (String.IsNullOrWhiteSpace(candidate.Publisher) ? "не указан" : candidate.Publisher) +
-                            "\nФайл: " + Path.GetFileName(path) +
-                            "\nИсточник обновлений: " + (candidate.Update == null ? "не указан" : candidate.Update.Repository) +
-                            "\nВозможности: " + CapabilityLabels(candidate.Capabilities) +
-                            "\n\nПлагин — сторонняя программа с правами вашей учётной записи. " +
-                            "Устанавливайте только пакеты из доверенных источников. " +
-                            "После установки или обновления плагин будет отключён.\n\nДоверять этому пакету и установить его?",
-                            "AppShelf — Доверие к плагину", MessageBoxButton.YesNo,
+                            UiLanguage.T("\nИздатель (не проверен): ", "\nPublisher (unverified): ") + (String.IsNullOrWhiteSpace(candidate.Publisher) ? UiLanguage.T("не указан", "not specified") : candidate.Publisher) +
+                            UiLanguage.T("\nФайл: ", "\nFile: ") + Path.GetFileName(path) +
+                            UiLanguage.T("\nИсточник обновлений: ", "\nUpdate source: ") + (candidate.Update == null ? UiLanguage.T("не указан", "not specified") : candidate.Update.Repository) +
+                            UiLanguage.T("\nВозможности: ", "\nCapabilities: ") + CapabilityLabels(candidate.Capabilities) +
+                            UiLanguage.T("\n\nПлагин — сторонняя программа с правами вашей учётной записи. ", "\n\nA plugin is a third-party program running with your account's permissions. ") +
+                            UiLanguage.T("Устанавливайте только пакеты из доверенных источников. ", "Install packages only from trusted sources. ") +
+                            UiLanguage.T("После установки или обновления плагин будет отключён.\n\nДоверять этому пакету и установить его?", "The plugin will be disabled after installation or updating.\n\nTrust and install this package?"),
+                            UiLanguage.T("AppShelf — Доверие к плагину", "AppShelf — Trust plugin"), MessageBoxButton.YesNo,
                             MessageBoxImage.Warning) == MessageBoxResult.Yes;
                     }));
                 }, expectedId, runtime.BeforePackageCommit,
@@ -550,9 +550,9 @@ namespace AppShelf
         {
             if (busy) return;
             busy = true; install.IsEnabled = false; rows.IsEnabled = false;
-            status.Text = "Проверка пакета…";
+            status.Text = UiLanguage.T("Проверка пакета…", "Validating package…");
             try { status.Text = InstallStatus(await InstallCoreAsync(path, expectedId, null)); }
-            catch (Exception error) { status.Text = "Не удалось установить пакет: " + error.Message; }
+            catch (Exception error) { status.Text = UiLanguage.T("Не удалось установить пакет: ", "Could not install package: ") + error.Message; }
             finally { busy = false; install.IsEnabled = true; rows.IsEnabled = true; Refresh(); }
         }
     }
@@ -570,14 +570,14 @@ namespace AppShelf
             PluginCommand[] commands = await runtime.GetCommandsAsync(id, version);
             if (commands.Length == 0)
             {
-                AppDialog.Show(owner, "Плагин не предоставил команд.", "AppShelf — Плагины",
+                AppDialog.Show(owner, UiLanguage.T("Плагин не предоставил команд.", "The plugin provided no commands."), UiLanguage.T("AppShelf — Плагины", "AppShelf — Plugins"),
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             PluginCommand chosen = commands.Length == 1 ? commands[0] : null;
             if (chosen == null)
             {
-                Window dialog = new Window { Owner = owner, Title = "AppShelf — Команды плагина",
+                Window dialog = new Window { Owner = owner, Title = UiLanguage.T("AppShelf — Команды плагина", "AppShelf — Plugin commands"),
                     Width = 420, Height = 360, MinWidth = 300, MinHeight = 220,
                     WindowStartupLocation = WindowStartupLocation.CenterOwner };
                 FluentUi.PrepareWindow(dialog);
@@ -628,7 +628,7 @@ namespace AppShelf
                     return item.PluginId == Id && item.WidgetId == key;
                 })) continue;
                 if (next.WidgetIndicators.Count >= 6)
-                    throw new InvalidOperationException("Недостаточно места для переноса сетевых индикаторов. Освободите место в нижней панели и повторите.");
+                    throw new InvalidOperationException(UiLanguage.T("Недостаточно места для переноса сетевых индикаторов. Освободите место в нижней панели и повторите.", "Not enough room to migrate network indicators. Free up space in the bottom panel and try again."));
                 string title = key == "route" ? "Сеть" :
                     LegacyNetworkTargets.Label(LegacyNetworkTargets.Resolve(source, key == "network1" ? 1 : 2), key == "network1" ? 1 : 2);
                 if (title.Length > 100) title = title.Substring(0, 99) + "…";
@@ -683,11 +683,11 @@ namespace AppShelf
             if (!_canSave) { ShowSaveDisabled(); return null; }
             foreach (string capability in new[] { "background", "widget", "settings", "command" })
                 if (Array.IndexOf(plugin.Manifest.Capabilities, capability) < 0)
-                    throw new InvalidDataException("Пакет не поддерживает перенос прежних сетевых проверок.");
-            if (AppDialog.Show(owner, "Перенести прежние настройки сетевых проверок в плагин «Сеть»?\n\n" +
-                "Существующий файл настроек плагина не будет заменён. Сетевые индикаторы перейдут в панель индикаторов плагинов; " +
-                "встроенный монитор больше не входит в ядро. Настройки прежней версии сохранятся для отката.",
-                "AppShelf — перенос сети", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return null;
+                    throw new InvalidDataException(UiLanguage.T("Пакет не поддерживает перенос прежних сетевых проверок.", "The package does not support migration of legacy network checks."));
+            if (AppDialog.Show(owner, UiLanguage.T("Перенести прежние настройки сетевых проверок в плагин «Сеть»?\n\n", "Migrate legacy network check settings to the Network plugin?\n\n") +
+                UiLanguage.T("Существующий файл настроек плагина не будет заменён. Сетевые индикаторы перейдут в панель индикаторов плагинов; ", "The existing plugin settings file will not be replaced. Network indicators will move to the plugin indicator panel; ") +
+                UiLanguage.T("встроенный монитор больше не входит в ядро. Настройки прежней версии сохранятся для отката.", "the built-in monitor is no longer part of the core. Legacy settings will be retained for rollback."),
+                UiLanguage.T("AppShelf — перенос сети", "AppShelf — Network migration"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return null;
             List<string> keys = new List<string>();
             if (_config.ShowNetwork)
             {
@@ -711,7 +711,7 @@ namespace AppShelf
                     // unrelated fields while the plugin process was starting.
                     AppConfig pending = NetworkPluginMigration.Prepare(_config, plugin.Manifest.Version, keys, directory);
                     if (!SaveConfigChanges(pending, false))
-                        throw new IOException("Не удалось сохранить раскладку после переноса сети.");
+                        throw new IOException(UiLanguage.T("Не удалось сохранить раскладку после переноса сети.", "Could not save the layout after network migration."));
                 }
                 catch (Exception original) { failure = original; }
                 // C# 5 does not permit await inside a catch block.
@@ -722,7 +722,7 @@ namespace AppShelf
                     {
                         ConfigStore.Log(failure);
                         ConfigStore.Log(rollback);
-                        throw new IOException("Перенос не завершён, не удалось отключить плагин: " + rollback.Message, failure);
+                        throw new IOException(UiLanguage.T("Перенос не завершён, не удалось отключить плагин: ", "Migration incomplete; could not disable the plugin: ") + rollback.Message, failure);
                     }
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
                 }
@@ -823,7 +823,7 @@ namespace AppShelf
 
         private MenuItem CreatePluginToolsMenu(ContextMenu owner)
         {
-            MenuItem menu = new MenuItem { Header = "Плагины", Icon = FluentUi.MenuGlyph("puzzle"),
+            MenuItem menu = new MenuItem { Header = UiLanguage.T("Плагины", "Plugins"), Icon = FluentUi.MenuGlyph("puzzle"),
                 Visibility = Visibility.Collapsed };
             int revision = 0;
             // Refresh from storage each time the main menu opens. Do not launch a
@@ -917,7 +917,7 @@ namespace AppShelf
             catch (Exception error)
             {
                 if (!_pluginRuntimeStopping)
-                    AppDialog.Show(this, error.Message, "AppShelf — Плагины", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    AppDialog.Show(this, error.Message, UiLanguage.T("AppShelf — Плагины", "AppShelf — Plugins"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally { _pluginMenuBusy = false; }
         }
@@ -944,8 +944,8 @@ namespace AppShelf
             catch (Exception error)
             {
                 ConfigStore.Log(error);
-                AppDialog.Show(owner, "Не удалось открыть менеджер плагинов:\n" + error.Message,
-                    "AppShelf — Плагины", MessageBoxButton.OK, MessageBoxImage.Error);
+                AppDialog.Show(owner, UiLanguage.T("Не удалось открыть менеджер плагинов:\n", "Could not open the plugin manager:\n") + error.Message,
+                    UiLanguage.T("AppShelf — Плагины", "AppShelf — Plugins"), MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
     }
