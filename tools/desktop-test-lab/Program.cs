@@ -92,6 +92,7 @@ internal static class Probe
             WindowStartupLocation=WindowStartupLocation.CenterScreen,Topmost=true,ResizeMode=ResizeMode.NoResize,
             ShowInTaskbar=true};
         window.Show();window.Activate();hwnd=new WindowInteropHelper(window).Handle;
+        HwndSource.FromHwnd(hwnd)?.AddHook(Hook);
         await Task.Delay(350);
         Add("wpf_window",hwnd!=IntPtr.Zero&&IsWindowVisible(hwnd)?"PASS":"BLOCKED","Synthetic WPF window creation and visibility");
         try{
@@ -108,6 +109,7 @@ internal static class Probe
     private static async Task TestClipboard()
     {
         bool opened=false;
+        int baseline=updates;
         try{
             for(int i=0;i<10&&!opened;i++){opened=OpenClipboard(hwnd);if(!opened)await Task.Delay(50);}
             if(!opened){Add("clipboard_roundtrip","BLOCKED","OpenClipboard failed");return;}
@@ -118,9 +120,10 @@ internal static class Probe
             uint ignore=RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
             if(privacy==0||ignore==0)throw new InvalidOperationException("RegisterClipboardFormat failed");
             Put(privacy,BitConverter.GetBytes(0u));Put(ignore,new byte[]{1});
-            ownedSequence=GetClipboardSequenceNumber();
             CloseClipboard();opened=false;
-            bool got=registeredListener&&await Until(()=>updates>0);
+            if(GetClipboardOwner()!=hwnd){Add("clipboard_roundtrip","BLOCKED","Ownership lost after writing synthetic content");return;}
+            ownedSequence=GetClipboardSequenceNumber();
+            bool got=registeredListener&&await Until(()=>updates>baseline);
             Add("clipboard_notification",got?"PASS":"BLOCKED","WM_CLIPBOARDUPDATE delivery");
             opened=OpenClipboard(hwnd);
             if(!opened){Add("clipboard_roundtrip","BLOCKED","Reopen failed");return;}
