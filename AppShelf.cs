@@ -2057,14 +2057,43 @@ namespace AppShelf
 
         public static string TemperatureText(double? value)
         {
-            return value.HasValue ? value.Value.ToString("0", CultureInfo.CurrentCulture) + " °C" : "н/д";
+            return value.HasValue ? value.Value.ToString("0", CultureInfo.CurrentCulture) + " °C" : UiLanguage.T("н/д", "n/a");
+        }
+
+        internal static string DisplayCondition(string condition)
+        {
+            if (UiLanguage.Current != UiLanguage.English) return condition;
+            switch (condition)
+            {
+                case "н/д": return "n/a";
+                case "ясно": return "clear";
+                case "малооблачно": return "mostly clear";
+                case "пасмурно": return "overcast";
+                case "туман": return "fog";
+                case "морось": return "drizzle";
+                case "дождь": return "rain";
+                case "снег": return "snow";
+                case "гроза": return "thunderstorm";
+                case "переменная погода": return "variable weather";
+                case "мокрый снег": return "sleet";
+                case "переменная облачность": return "partly cloudy";
+                case "облачно": return "cloudy";
+                default: return condition;
+            }
+        }
+
+        internal static string DisplayRangeNote(string note)
+        {
+            if (note == "Диапазоны — по точкам прогноза за местный день города, не измеренные суточные экстремумы.")
+                return UiLanguage.T(note, "Ranges use forecast points for the city's local day, not measured daily extremes.");
+            return note;
         }
 
         public string Summary()
         {
             return City + ": " + TemperatureText(Temperature) +
-                " · ощущается как " + TemperatureText(ApparentTemperature) +
-                " · " + Condition;
+                UiLanguage.T(" · ощущается как ", " · feels like ") + TemperatureText(ApparentTemperature) +
+                " · " + DisplayCondition(Condition);
         }
     }
 
@@ -2118,13 +2147,13 @@ namespace AppShelf
                         GC.KeepAlive(work.ContinueWith(delegate(Task<T> failed) { GC.KeepAlive(failed.Exception); },
                             CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
                             TaskScheduler.Default));
-                        throw new TimeoutException(stage + ": превышено время ожидания (9 с).");
+                        throw new TimeoutException(stage + UiLanguage.T(": превышено время ожидания (9 с).", ": request timed out (9 s)."));
                     }
                     try { return await work.ConfigureAwait(false); }
                     catch (Exception ex)
                     {
                         if (token.IsCancellationRequested)
-                            throw new TimeoutException(stage + ": превышено время ожидания (9 с).", ex);
+                            throw new TimeoutException(stage + UiLanguage.T(": превышено время ожидания (9 с).", ": request timed out (9 s)."), ex);
                         throw;
                     }
                 }
@@ -2135,7 +2164,7 @@ namespace AppShelf
         private static T ParseMetCachedJson<T>(byte[] body, string stage)
         {
             if (body == null || body.Length == 0 || body.Length > MaxWeatherJsonBytes)
-                throw new InvalidDataException(stage + ": повреждён кеш HTTP-ответа.");
+                throw new InvalidDataException(stage + UiLanguage.T(": повреждён кеш HTTP-ответа.", ": HTTP response cache is corrupt."));
             using (MemoryStream cached = new MemoryStream(body, false))
                 return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(cached);
         }
@@ -2199,12 +2228,12 @@ namespace AppShelf
                         // Do not trust a final HTTP response after redirection.
                         if (metNorway && (response.ResponseUri == null ||
                             response.ResponseUri.Scheme != Uri.UriSchemeHttps))
-                            throw new InvalidDataException(stage + ": ответ получен не по HTTPS.");
+                            throw new InvalidDataException(stage + UiLanguage.T(": ответ получен не по HTTPS.", ": response was not received over HTTPS."));
                         HttpWebResponse metResponse = metNorway ? response as HttpWebResponse : null;
                         if (metResponse != null && metResponse.StatusCode == HttpStatusCode.NotModified)
                         {
                             if (cachedMet == null)
-                                throw new InvalidDataException(stage + ": 304 без сохранённого ответа.");
+                                throw new InvalidDataException(stage + UiLanguage.T(": 304 без сохранённого ответа.", ": 304 without a cached response."));
                             T unchanged = ParseMetCachedJson<T>(cachedMet.Body, stage);
                             token.ThrowIfCancellationRequested();
                             MetHttpResponseCache.Save(url, cachedMet.Body,
@@ -2212,9 +2241,9 @@ namespace AppShelf
                                 metResponse.Headers[HttpResponseHeader.Expires], cachedMet);
                             return unchanged;
                         }
-                        if (stream == null) throw new InvalidDataException(stage + ": пустой ответ сервера.");
+                        if (stream == null) throw new InvalidDataException(stage + UiLanguage.T(": пустой ответ сервера.", ": empty server response."));
                         if (response.ContentLength > MaxWeatherJsonBytes)
-                            throw new InvalidDataException(stage + ": JSON превышает лимит 2 МиБ.");
+                            throw new InvalidDataException(stage + UiLanguage.T(": JSON превышает лимит 2 МиБ.", ": JSON exceeds the 2 MiB limit."));
                         using (MemoryStream json = new MemoryStream())
                         {
                             byte[] buffer = new byte[8192];
@@ -2225,7 +2254,7 @@ namespace AppShelf
                                 {
                                     token.ThrowIfCancellationRequested();
                                     if (json.Length + count > MaxWeatherJsonBytes)
-                                        throw new InvalidDataException(stage + ": JSON превышает лимит 2 МиБ.");
+                                        throw new InvalidDataException(stage + UiLanguage.T(": JSON превышает лимит 2 МиБ.", ": JSON exceeds the 2 MiB limit."));
                                     json.Write(buffer, 0, count);
                                 }
                             }
@@ -2237,7 +2266,7 @@ namespace AppShelf
                                      socket.SocketErrorCode != SocketError.ConnectionAborted &&
                                      socket.SocketErrorCode != SocketError.NetworkReset))
                                     throw;
-                                throw new WebException(stage + ": соединение прервано при получении JSON.",
+                                throw new WebException(stage + UiLanguage.T(": соединение прервано при получении JSON.", ": connection interrupted while receiving JSON."),
                                     error, WebExceptionStatus.ReceiveFailure, null);
                             }
                             token.ThrowIfCancellationRequested();
@@ -2245,7 +2274,7 @@ namespace AppShelf
                             // MET responses it cannot be compared to decompressed JSON.
                             if (!metNorway && response.ContentLength >= 0 &&
                                 json.Length < response.ContentLength)
-                                throw new WebException(stage + ": соединение закрыто до получения полного JSON.",
+                                throw new WebException(stage + UiLanguage.T(": соединение закрыто до получения полного JSON.", ": connection closed before receiving complete JSON."),
                                     WebExceptionStatus.ConnectionClosed);
                             json.Position = 0;
                             T result = (T)new DataContractJsonSerializer(typeof(T)).ReadObject(json);
@@ -2263,7 +2292,7 @@ namespace AppShelf
                     if (ex.Status == WebExceptionStatus.Timeout)
                     {
                         if (ex.Response != null) ex.Response.Dispose();
-                        throw new TimeoutException(stage + ": превышено время ожидания (9 с).", ex);
+                        throw new TimeoutException(stage + UiLanguage.T(": превышено время ожидания (9 с).", ": request timed out (9 s)."), ex);
                     }
                     HttpWebResponse response = ex.Response as HttpWebResponse;
                     // HttpWebRequest exposes 304 as ProtocolError on .NET Framework.
@@ -2274,7 +2303,7 @@ namespace AppShelf
                         {
                             if (response.ResponseUri == null ||
                                 response.ResponseUri.Scheme != Uri.UriSchemeHttps)
-                                throw new InvalidDataException(stage + ": ответ 304 получен не по HTTPS.");
+                                throw new InvalidDataException(stage + UiLanguage.T(": ответ 304 получен не по HTTPS.", ": 304 response was not received over HTTPS."));
                             T unchanged = ParseMetCachedJson<T>(cachedMet.Body, stage);
                             token.ThrowIfCancellationRequested();
                             MetHttpResponseCache.Save(url, cachedMet.Body,
@@ -2293,7 +2322,7 @@ namespace AppShelf
                 }
             }
             if (retryTls) return ReadJsonWorker<T>(url, stage, false, token);
-            throw new InvalidOperationException(stage + ": неизвестная ошибка TLS.");
+            throw new InvalidOperationException(stage + UiLanguage.T(": неизвестная ошибка TLS.", ": unknown TLS error."));
         }
 
         public static bool IsKemerovo(string city)
@@ -2320,14 +2349,14 @@ namespace AppShelf
                 string query = Uri.EscapeDataString(city.Trim());
                 GeoSearchResponse result = await ReadJson<GeoSearchResponse>(
                     "https://geocoding-api.open-meteo.com/v1/search?name=" + query +
-                    "&count=5&language=ru&format=json", "Поиск города");
+                    "&count=5&language=ru&format=json", UiLanguage.T("Поиск города", "City lookup"));
                 if (result == null || result.Results == null || result.Results.Count == 0)
-                    throw new InvalidOperationException("Город не найден: " + city);
+                    throw new InvalidOperationException(UiLanguage.T("Город не найден: ", "City not found: ") + city);
                 GeoPlace place = result.Results[0];
                 if (place == null || !place.Latitude.HasValue || !place.Longitude.HasValue ||
                     Double.IsNaN(place.Latitude.Value) || Double.IsNaN(place.Longitude.Value) ||
                     Math.Abs(place.Latitude.Value) > 90 || Math.Abs(place.Longitude.Value) > 180)
-                    throw new InvalidDataException("Поиск города: отсутствуют корректные координаты.");
+                    throw new InvalidDataException(UiLanguage.T("Поиск города: отсутствуют корректные координаты.", "City lookup: no valid coordinates."));
                 title = place.Name;
                 latitude = place.Latitude.Value;
                 longitude = place.Longitude.Value;
@@ -2343,16 +2372,16 @@ namespace AppShelf
                 "&current=temperature_2m,apparent_temperature,weather_code" +
                 "&daily=weather_code,temperature_2m_max,temperature_2m_min," +
                 "apparent_temperature_max,apparent_temperature_min,precipitation_probability_max" +
-                "&timezone=auto&forecast_days=7", "Прогноз погоды");
+                "&timezone=auto&forecast_days=7", UiLanguage.T("Прогноз погоды", "Weather forecast"));
             if (forecast == null || forecast.Current == null || !forecast.Current.Temperature.HasValue || forecast.Daily == null)
-                throw new InvalidDataException("Прогноз погоды: сервер вернул неполные данные.");
+                throw new InvalidDataException(UiLanguage.T("Прогноз погоды: сервер вернул неполные данные.", "Weather forecast: incomplete server response."));
             DailyWeather daily = forecast.Daily;
             if (daily.Dates == null)
-                throw new InvalidDataException("Прогноз погоды: отсутствуют ежедневные показатели.");
+                throw new InvalidDataException(UiLanguage.T("Прогноз погоды: отсутствуют ежедневные показатели.", "Weather forecast: daily values missing."));
             int count = daily.Dates.Count;
             if (count > 7) count = 7;
             if (count == 0)
-                throw new InvalidDataException("Прогноз погоды: неполный прогноз на неделю.");
+                throw new InvalidDataException(UiLanguage.T("Прогноз погоды: неполный прогноз на неделю.", "Weather forecast: incomplete weekly forecast."));
 
             WeatherSnapshot snapshot = new WeatherSnapshot
             {
@@ -2368,7 +2397,7 @@ namespace AppShelf
                 DateTime day;
                 if (!DateTime.TryParseExact(daily.Dates[i], "yyyy-MM-dd", CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out day))
-                    throw new InvalidDataException("Прогноз погоды: неверная дата " + daily.Dates[i]);
+                    throw new InvalidDataException(UiLanguage.T("Прогноз погоды: неверная дата ", "Weather forecast: invalid date ") + daily.Dates[i]);
                 snapshot.Days.Add(new WeatherDay
                 {
                     Date = day,
@@ -2435,7 +2464,7 @@ namespace AppShelf
 
         public WeatherForecastWindow(Action refresh, Action changeCity)
         {
-            Title = "AppShelf — погода на неделю";
+            Title = UiLanguage.T("AppShelf — погода на неделю", "AppShelf — Weekly weather");
             Width = 760;
             Height = 690;
             // Leave room for all five forecast columns and the vertical scrollbar.
@@ -2453,7 +2482,7 @@ namespace AppShelf
             headerCard.Child = header;
             DockPanel.SetDock(headerCard, Dock.Top);
             layout.Children.Add(headerCard);
-            TextBlock title = Label("Прогноз на 7 дней", 23, ForegroundBrush);
+            TextBlock title = Label(UiLanguage.T("Прогноз на 7 дней", "7-day forecast"), 23, ForegroundBrush);
             title.FontWeight = FontWeights.Bold;
             header.Children.Add(title);
             _location = Label("", 12, Muted);
@@ -2463,7 +2492,7 @@ namespace AppShelf
             StackPanel bottom = new StackPanel { Margin = new Thickness(22, 8, 20, 18) };
             DockPanel.SetDock(bottom, Dock.Bottom);
             layout.Children.Add(bottom);
-            _source = Label("Источник погоды", 11, Muted);
+            _source = Label(UiLanguage.T("Источник погоды", "Weather source"), 11, Muted);
             bottom.Children.Add(_source);
             _credits = Label("", 11, Muted);
             _credits.Margin = new Thickness(0, 5, 0, 0);
@@ -2471,15 +2500,15 @@ namespace AppShelf
             WrapPanel controls = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(0, 9, 0, 0) };
             bottom.Children.Add(controls);
-            Button update = new Button { Content = "Обновить", MinHeight = 30,
+            Button update = new Button { Content = UiLanguage.T("Обновить", "Refresh"), MinHeight = 30,
                 Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 9, 0) };
             update.Click += delegate { refresh(); };
             controls.Children.Add(update);
-            Button settings = new Button { Content = "Изменить город", MinHeight = 30,
+            Button settings = new Button { Content = UiLanguage.T("Изменить город", "Change city"), MinHeight = 30,
                 Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 9, 0) };
             settings.Click += delegate { changeCity(); };
             controls.Children.Add(settings);
-            Button close = new Button { Content = "Закрыть", MinHeight = 30,
+            Button close = new Button { Content = UiLanguage.T("Закрыть", "Close"), MinHeight = 30,
                 Padding = new Thickness(12, 5, 12, 5) };
             close.Click += delegate { Close(); };
             controls.Children.Add(close);
@@ -2512,7 +2541,7 @@ namespace AppShelf
                 bool openMeteo = String.Equals(snapshot.Source, "Open-Meteo", StringComparison.OrdinalIgnoreCase);
                 if (met || openMeteo)
                 {
-                    _credits.Inlines.Add(new Run("Погодные данные: "));
+                    _credits.Inlines.Add(new Run(UiLanguage.T("Погодные данные: ", "Weather data: ")));
                     AddCreditLink(_credits, snapshot.Source,
                         met ? "https://api.met.no/" : "https://open-meteo.com/");
                     _credits.Inlines.Add(new Run(" · "));
@@ -2522,29 +2551,29 @@ namespace AppShelf
                         _credits.Inlines.Add(new Run(" / "));
                         AddCreditLink(_credits, "NLOD 2.0", "https://api.met.no/doc/License");
                     }
-                    _credits.Inlines.Add(new Run(". AppShelf форматирует и агрегирует прогноз."));
+                    _credits.Inlines.Add(new Run(UiLanguage.T(". AppShelf форматирует и агрегирует прогноз.", ". AppShelf formats and aggregates the forecast.")));
                 }
             }
-            _source.Text = snapshot == null ? "Источник: выбранный в настройках" :
-                "Источник: " + (snapshot.Source ?? "неизвестен") +
-                " · вероятность осадков отображается, только если доступна в ответе" +
-                (String.IsNullOrEmpty(snapshot.DailyRangeNote) ? "" : "\n" + snapshot.DailyRangeNote) +
-                (saved ? "\nСохранённые данные" + (String.IsNullOrEmpty(error) ? "" : " · ошибка обновления: " + error) : "");
-            _location.Text = snapshot != null ? snapshot.City + (saved ? " · сохранено " : " · обновлено ") +
+            _source.Text = snapshot == null ? UiLanguage.T("Источник: выбранный в настройках", "Source: selected in settings") :
+                UiLanguage.T("Источник: ", "Source: ") + (snapshot.Source ?? UiLanguage.T("неизвестен", "unknown")) +
+                UiLanguage.T(" · вероятность осадков отображается, только если доступна в ответе", " · precipitation probability is shown only if available") +
+                (String.IsNullOrEmpty(snapshot.DailyRangeNote) ? "" : "\n" + WeatherSnapshot.DisplayRangeNote(snapshot.DailyRangeNote)) +
+                (saved ? UiLanguage.T("\nСохранённые данные", "\nCached data") + (String.IsNullOrEmpty(error) ? "" : UiLanguage.T(" · ошибка обновления: ", " · refresh error: ") + error) : "");
+            _location.Text = snapshot != null ? snapshot.City + (saved ? UiLanguage.T(" · сохранено ", " · saved ") : UiLanguage.T(" · обновлено ", " · updated ")) +
                 snapshot.UpdatedAt.ToString(saved ? "dd.MM HH:mm" : "HH:mm") : city;
             if (snapshot == null)
             {
-                TextBlock info = Label(pending ? "Получаем прогноз…" :
-                    (String.IsNullOrWhiteSpace(error) ? "Прогноз ещё не загружен." : "Ошибка: " + error),
+                TextBlock info = Label(pending ? UiLanguage.T("Получаем прогноз…", "Loading forecast…") :
+                    (String.IsNullOrWhiteSpace(error) ? UiLanguage.T("Прогноз ещё не загружен.", "Forecast not loaded yet.") : UiLanguage.T("Ошибка: ", "Error: ") + error),
                     14, ForegroundBrush);
                 info.Margin = new Thickness(8, 18, 8, 12);
                 _details.Children.Add(info);
                 return;
             }
 
-            TextBlock current = Label((saved ? "На момент обновления: " : "Сейчас: ") + WeatherSnapshot.TemperatureText(snapshot.Temperature) +
-                " · ощущается как " + WeatherSnapshot.TemperatureText(snapshot.ApparentTemperature) +
-                " · " + snapshot.Condition, 14, ForegroundBrush);
+            TextBlock current = Label((saved ? UiLanguage.T("На момент обновления: ", "At last update: ") : UiLanguage.T("Сейчас: ", "Now: ")) + WeatherSnapshot.TemperatureText(snapshot.Temperature) +
+                UiLanguage.T(" · ощущается как ", " · feels like ") + WeatherSnapshot.TemperatureText(snapshot.ApparentTemperature) +
+                " · " + WeatherSnapshot.DisplayCondition(snapshot.Condition), 14, ForegroundBrush);
             current.FontWeight = FontWeights.SemiBold;
             current.Margin = new Thickness(7, 9, 4, 15);
             _details.Children.Add(current);
@@ -2563,15 +2592,15 @@ namespace AppShelf
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 // A partial response can start tomorrow, or refer to a city on another calendar day.
-                string dayLabel = day.Date.ToString("ddd, dd.MM", new CultureInfo("ru-RU"));
+                string dayLabel = day.Date.ToString("ddd, dd.MM", new CultureInfo(UiLanguage.Current));
                 AddCell(row, 0, dayLabel, ForegroundBrush, true);
-                AddCell(row, 1, day.Condition, ForegroundBrush, false);
+                AddCell(row, 1, WeatherSnapshot.DisplayCondition(day.Condition), ForegroundBrush, false);
                 AddCell(row, 2, WeatherSnapshot.TemperatureText(day.Min) + "…" +
                     WeatherSnapshot.TemperatureText(day.Max), ForegroundBrush, true);
-                AddCell(row, 3, "ощущ. " + WeatherSnapshot.TemperatureText(day.ApparentMin) +
+                AddCell(row, 3, UiLanguage.T("ощущ. ", "Feels ") + WeatherSnapshot.TemperatureText(day.ApparentMin) +
                     "…" + WeatherSnapshot.TemperatureText(day.ApparentMax), Muted, false);
                 AddCell(row, 4, day.PrecipitationProbability.HasValue ?
-                    "осадки " + day.PrecipitationProbability.Value + "%" : "осадки —", Muted, false);
+                    UiLanguage.T("осадки ", "precip. ") + day.PrecipitationProbability.Value + "%" : UiLanguage.T("осадки —", "precip. —"), Muted, false);
                 area.Child = row;
                 _details.Children.Add(area);
             }
@@ -3400,7 +3429,7 @@ namespace AppShelf
             footerStack.Children.Add(_monitorBorder);
             WrapPanel monitors = new WrapPanel { Orientation = Orientation.Horizontal };
             _monitorBorder.Child = monitors;
-            _weather = Text("Погода: укажи город", 12, WhiteBrush);
+            _weather = Text(UiLanguage.T("Погода: укажи город", "Weather: set city"), 12, WhiteBrush);
             // The detailed weather chip must also keep full conditions visible.
             _weather.TextWrapping = TextWrapping.Wrap;
             _weather.MaxWidth = 310;
@@ -3418,7 +3447,7 @@ namespace AppShelf
             _countdownChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("countdown"); };
             _rdpChip.ToolTip = UiLanguage.T("Режим антипростоя RDP. Нажми, чтобы открыть настройки.", "RDP keep-awake. Click to open settings.");
             _rdpChip.MouseLeftButtonUp += delegate { ShowSettingsSection("windows"); };
-            _weatherChip.ToolTip = "Нажми для прогноза на 7 дней. Правая кнопка — параметры.";
+            _weatherChip.ToolTip = UiLanguage.T("Нажми для прогноза на 7 дней. Правая кнопка — параметры.", "Click for a 7-day forecast. Right-click for settings.");
             _weatherChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("weather"); };
             AttachBottomIndicatorMenu(_weatherChip, "weather", false);
             AttachBottomIndicatorMenu(_pomodoroChip, "pomodoro", false);
@@ -4128,7 +4157,7 @@ namespace AppShelf
                     // Extract only the current temperature from the existing live indicator.
                     System.Text.RegularExpressions.Match temperature =
                         System.Text.RegularExpressions.Regex.Match(weather, @"-?\d+ °C");
-                    return temperature.Success ? temperature.Value : weather.Replace("Погода: ", "").Replace("Weather: ", "");
+                    return temperature.Success ? temperature.Value : weather.Replace(UiLanguage.T("Погода: ", "Weather: "), "");
                 }
                 string countdown = System.Convert.ToString(values[2]);
                 string pomodoro = System.Convert.ToString(values[3]);
@@ -4277,27 +4306,27 @@ namespace AppShelf
             // Read nested causes: the weather client wraps the original WebException.
             for (Exception current = error; current != null; current = current.InnerException)
             {
-                if (current is TimeoutException) return "тайм-аут запроса";
+                if (current is TimeoutException) return UiLanguage.T("тайм-аут запроса", "request timed out");
                 WebException web = current as WebException;
                 if (web == null) continue;
                 if (web.Status == WebExceptionStatus.SecureChannelFailure)
-                    return "ошибка TLS/HTTPS";
+                    return UiLanguage.T("ошибка TLS/HTTPS", "TLS/HTTPS error");
                 if (web.Status == WebExceptionStatus.TrustFailure)
-                    return "неверный сертификат HTTPS";
+                    return UiLanguage.T("неверный сертификат HTTPS", "invalid HTTPS certificate");
                 if (web.Status == WebExceptionStatus.NameResolutionFailure)
-                    return "ошибка DNS";
+                    return UiLanguage.T("ошибка DNS", "DNS error");
                 if (web.Status == WebExceptionStatus.ConnectFailure)
-                    return "нет соединения с сервисом";
+                    return UiLanguage.T("нет соединения с сервисом", "cannot connect to service");
                 if (web.Status == WebExceptionStatus.Timeout)
-                    return "тайм-аут HTTPS";
+                    return UiLanguage.T("тайм-аут HTTPS", "HTTPS timeout");
                 if (web.Status == WebExceptionStatus.ProtocolError)
                 {
                     HttpWebResponse response = web.Response as HttpWebResponse;
                     if (response != null) return "HTTP " + (int)response.StatusCode;
                 }
-                return "сбой HTTPS: " + web.Status;
+                return UiLanguage.T("сбой HTTPS: ", "HTTPS failure: ") + web.Status;
             }
-            string message = error.Message ?? "неизвестная ошибка";
+            string message = error.Message ?? UiLanguage.T("неизвестная ошибка", "unknown error");
             return message.Length <= 72 ? message : message.Substring(0, 69) + "…";
         }
 
@@ -4388,14 +4417,14 @@ namespace AppShelf
         {
             // Each weather indicator gets its own menu; WPF context menus have one owner.
             ContextMenu menu = new ContextMenu();
-            MenuItem forecast = new MenuItem { Header = "Прогноз на неделю" };
+            MenuItem forecast = new MenuItem { Header = UiLanguage.T("Прогноз на неделю", "Weekly forecast") };
             forecast.Click += delegate { ShowForecastWindow(); };
             menu.Items.Add(forecast);
-            MenuItem refresh = new MenuItem { Header = "Обновить погоду" };
+            MenuItem refresh = new MenuItem { Header = UiLanguage.T("Обновить погоду", "Refresh weather") };
             refresh.Click += delegate { RefreshWeather(); };
             menu.Items.Add(refresh);
             menu.Items.Add(new Separator());
-            menu.Items.Add(new MenuItem { Header = "Источник погоды", IsEnabled = false });
+            menu.Items.Add(new MenuItem { Header = UiLanguage.T("Источник погоды", "Weather source"), IsEnabled = false });
             MenuItem met = new MenuItem { Header = "MET Norway", IsCheckable = true };
             MenuItem openMeteo = new MenuItem { Header = "Open-Meteo", IsCheckable = true };
             met.Click += delegate { SelectWeatherProvider("metno"); };
@@ -4409,7 +4438,7 @@ namespace AppShelf
                 openMeteo.IsChecked = current == "openmeteo";
             };
             menu.Items.Add(new Separator());
-            MenuItem city = new MenuItem { Header = "Изменить город" };
+            MenuItem city = new MenuItem { Header = UiLanguage.T("Изменить город", "Change city") };
             city.Click += delegate { ShowSettingsSection("weather"); };
             menu.Items.Add(city);
             return menu;
@@ -4453,9 +4482,9 @@ namespace AppShelf
                         return;
                     }
                     ResetWeatherSnapshot();
-                    _lastWeatherError = "сохранённые данные устарели";
-                    _weather.Text = _weatherPending ? "Погода: обновление…" : "Погода: " + _lastWeatherError;
-                    _weather.ToolTip = "Последний полученный прогноз старше 24 часов.";
+                    _lastWeatherError = UiLanguage.T("сохранённые данные устарели", "cached data expired");
+                    _weather.Text = _weatherPending ? UiLanguage.T("Погода: обновление…", "Weather: refreshing…") : UiLanguage.T("Погода: ", "Weather: ") + _lastWeatherError;
+                    _weather.ToolTip = UiLanguage.T("Последний полученный прогноз старше 24 часов.", "Last forecast is older than 24 hours.");
                     UpdateForecastWindow();
                 };
             }
@@ -4474,17 +4503,17 @@ namespace AppShelf
         {
             if (_lastWeather == null) return;
             string saved = _lastWeather.UpdatedAt.ToString("dd.MM HH:mm");
-            _weather.Text = (_lastWeatherIsCached ? "Погода · сохранено " + saved + " · " : "Погода · ") +
+            _weather.Text = (_lastWeatherIsCached ? UiLanguage.T("Погода · сохранено ", "Weather · saved ") + saved + " · " : UiLanguage.T("Погода · ", "Weather · ")) +
                 _lastWeather.Summary();
             _weather.ToolTip = (_lastWeatherIsCached
-                ? "Сохранённые данные от " + saved + ". " +
+                ? UiLanguage.T("Сохранённые данные от ", "Cached data from ") + saved + ". " +
                   (String.IsNullOrWhiteSpace(_lastWeatherError)
-                    ? "Ожидается обновление прогноза."
-                    : "Не удалось обновить: " + _lastWeatherError + ".")
-                : "Источник: " + _lastWeather.Source + ".") +
-                "\nДанные: " + _lastWeather.Source +
-                " (CC BY 4.0). Прогноз обработан AppShelf; ссылки на лицензии — в окне прогноза." +
-                "\nНажми для прогноза на 7 дней. Правая кнопка — настройки города.";
+                    ? UiLanguage.T("Ожидается обновление прогноза.", "Waiting for forecast refresh.")
+                    : UiLanguage.T("Не удалось обновить: ", "Could not refresh: ") + _lastWeatherError + ".")
+                : UiLanguage.T("Источник: ", "Source: ") + _lastWeather.Source + ".") +
+                UiLanguage.T("\nДанные: ", "\nData: ") + _lastWeather.Source +
+                UiLanguage.T(" (CC BY 4.0). Прогноз обработан AppShelf; ссылки на лицензии — в окне прогноза.", " (CC BY 4.0). Forecast processed by AppShelf; license links are in the forecast window.") +
+                UiLanguage.T("\nНажми для прогноза на 7 дней. Правая кнопка — настройки города.", "\nClick for a 7-day forecast. Right-click for city settings.");
         }
 
         private void SynchronizeWeatherSettings()
@@ -4513,8 +4542,8 @@ namespace AppShelf
             }
             else
             {
-                _weather.Text = city.Length == 0 ? "Погода: указать город" : "Погода: обновление…";
-                _weather.ToolTip = "Прогноз для новых настроек ещё не получен.";
+                _weather.Text = city.Length == 0 ? UiLanguage.T("Погода: указать город", "Weather: set city") : UiLanguage.T("Погода: обновление…", "Weather: refreshing…");
+                _weather.ToolTip = UiLanguage.T("Прогноз для новых настроек ещё не получен.", "Forecast for the new settings is not available yet.");
             }
         }
 
@@ -4536,9 +4565,9 @@ namespace AppShelf
                 DateTime.UtcNow - previousRequest < TimeSpan.FromHours(3))
             {
                 if (_lastWeather != null) ShowWeatherSnapshot();
-                else _weather.Text = "MET Norway: ожидаем интервал обновления";
-                _weather.ToolTip = (_lastWeatherIsCached ? "Сохранённые данные. " : "") +
-                    "MET Norway: следующий запрос для этого города не раньше " +
+                else _weather.Text = UiLanguage.T("MET Norway: ожидаем интервал обновления", "MET Norway: waiting for refresh interval");
+                _weather.ToolTip = (_lastWeatherIsCached ? UiLanguage.T("Сохранённые данные. ", "Cached data. ") : "") +
+                    UiLanguage.T("MET Norway: следующий запрос для этого города не раньше ", "MET Norway: next request for this city no earlier than ") +
                     previousRequest.AddHours(3).ToLocalTime().ToString("dd.MM HH:mm") + ".";
                 // A warm restart should poll when the remaining cooldown ends,
                 // not another three hours after opening AppShelf.
@@ -4552,8 +4581,8 @@ namespace AppShelf
             }
             if (city.Length == 0)
             {
-                _weather.Text = "Погода: указать город";
-                _weather.ToolTip = "Нажми, чтобы указать город";
+                _weather.Text = UiLanguage.T("Погода: указать город", "Weather: set city");
+                _weather.ToolTip = UiLanguage.T("Нажми, чтобы указать город", "Click to set city");
                 ResetWeatherSnapshot();
                 _lastWeatherCity = city;
                 _lastWeatherError = null;
@@ -4564,7 +4593,7 @@ namespace AppShelf
             if (_weatherTimer != null) _weatherTimer.Interval = WeatherRefreshInterval();
             if (provider == "metno") _metWeatherRequests[city] = DateTime.UtcNow;
             if (_lastWeather != null) ShowWeatherSnapshot();
-            else _weather.Text = "Погода: обновление…";
+            else _weather.Text = UiLanguage.T("Погода: обновление…", "Weather: refreshing…");
             UpdateForecastWindow();
             try
             {
@@ -4610,12 +4639,12 @@ namespace AppShelf
                     else
                     {
                         ResetWeatherSnapshot();
-                        _weather.Text = "Погода: " + _lastWeatherError;
-                        _weather.ToolTip = "Ошибка получения погоды: " + _lastWeatherError +
+                        _weather.Text = UiLanguage.T("Погода: ", "Weather: ") + _lastWeatherError;
+                        _weather.ToolTip = UiLanguage.T("Ошибка получения погоды: ", "Could not fetch weather: ") + _lastWeatherError +
                             (expectedNetworkFailure
-                                ? "\nПовтори обновление позже."
-                                : "\nПодробности: " + ConfigStore.LogPath) +
-                            "\nНажми для прогноза или открой настройки правой кнопкой.";
+                                ? UiLanguage.T("\nПовтори обновление позже.", "\nTry refreshing later.")
+                                : UiLanguage.T("\nПодробности: ", "\nDetails: ") + ConfigStore.LogPath) +
+                            UiLanguage.T("\nНажми для прогноза или открой настройки правой кнопкой.", "\nClick for the forecast or right-click for settings.");
                     }
                     UpdateForecastWindow();
                 }
