@@ -1,0 +1,55 @@
+# AppShelf
+
+[Русская документация](README.md)
+
+AppShelf is a native Windows desktop launcher and productivity workspace, written in C# and WPF. Organize applications, websites and folders in a flexible grid, manage reminders and collections, and keep useful tools in a single window.
+
+**Stable release: [2.25.1](https://github.com/mishakov1c/app_shelf/releases/tag/2.25.1).** Download the executable from [GitHub Releases](https://github.com/mishakov1c/app_shelf/releases). This project is licensed under GPL-3.0-only.
+
+## Getting started
+
+1. Download and run `AppShelf.exe` on Windows 10 or 11 with .NET Framework 4.8.
+2. Add applications, folders or websites with the Add menu or by dragging shortcuts into the window.
+3. Organize tiles into groups. Use the search box or Ctrl+F to find a shortcut.
+
+The 2.26 series adds Russian and English interface languages. Open **Settings → Language**, choose English, Russian or the Windows language, save, then exit AppShelf completely and restart it. Existing profiles default to Russian. User-created names, reminder text and collection data are not translated. Independently installed plugins provide their own translations.
+
+## Features
+
+- **Launcher:** application, folder and website shortcuts; grouped tiles; search; drag and drop; free-canvas layouts with separate monitor layouts and adaptive behavior.
+- **Appearance:** dark interface, custom wallpapers, adjustable tile size and group/bottom-panel opacity, compact and detailed indicators.
+- **Reminders:** one-time and recurring reminders, selected weekdays, quiet hours, snooze, completion history, JSON import/export. AppShelf must be running, including in the tray.
+- **Timers:** countdown timer and Pomodoro focus/break intervals.
+- **Collections:** customizable fields, tags, images, random selection, confirmation history, shopping lists and wishlists; local storage and JSON import/export.
+- **Weather:** 7-day forecasts from MET Norway or Open-Meteo, with local caching and attribution.
+- **Plugins:** separate trusted packages (`.asplugin`) with API v1, command windows, indicators and widgets. [NetworkPlugin](https://github.com/mishakov1c/app_shelf_network/releases) is available separately.
+- **Backups:** selective ZIP export and restore, optional automatic backups and backups before updates. You can use a Dropbox or OneDrive synchronized folder; AppShelf does not verify cloud uploads.
+- **Updates:** manual and optional background checks for the core and plugins, stable and opt-in pre-release channels, verified downloads. Installation always requires user action.
+
+## Data and safety
+
+AppShelf saves its profile in `%APPDATA%\AppShelf`, separately from the executable. Configuration and collection data are local. External network requests are used by optional weather, update and website icon features. Plugins run with your Windows account permissions; only install packages from trusted sources. Backup ZIPs are not encrypted.
+
+## Build from source
+
+Clone the repository and build with the Windows .NET Framework compiler:
+
+```cmd
+git clone https://github.com/mishakov1c/app_shelf.git
+cd app_shelf
+Build-AppShelf.cmd --no-start --no-pause
+```
+
+The result is `AppShelf.exe` in the repository root. For an optional self-contained Windows x64 build with the .NET 8 SDK, run `Publish-SelfContained.cmd`.
+
+Automated Windows regression scripts are in [tests/](tests/). Run them with Windows PowerShell 5.1 in STA mode after building. Release workflows validate the executable and run regression tests before publication.
+
+## Documentation and license
+
+- [Release history](CHANGELOG.md) and [roadmap](ROADMAP.md)
+- [Plugin architecture and API](docs/plugin-architecture.md)
+- [Update documentation](docs/github-updates.md)
+- [Third-party notices](docs/THIRD-PARTY-NOTICES.md)
+- [Full Russian documentation](README.md)
+
+AppShelf is distributed under the GNU General Public License version 3 only ([LICENSE](LICENSE)). Third-party weather data and user-provided images have their own terms. Copyright © 2026 mishakov1c.

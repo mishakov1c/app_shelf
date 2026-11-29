@@ -344,6 +344,46 @@ namespace AppShelf
             }
         }
 
+        // Keep the existing saved dialog-size identities independent of the displayed language.
+        internal static string CanonicalTitle(string title, double initialWidth)
+        {
+            if (title.StartsWith("AppShelf — Поля — ", StringComparison.Ordinal) ||
+                title.StartsWith("AppShelf — Fields — ", StringComparison.Ordinal))
+                return "AppShelf — Поля подборки";
+            if (title == "AppShelf — Updates")
+                return initialWidth == 650 ? "AppShelf — Обновления" : "AppShelf — обновления";
+            switch (title)
+            {
+                case "AppShelf — Add website": return "AppShelf — Добавить сайт";
+                case "AppShelf — Website address": return "AppShelf — Адрес сайта";
+                case "AppShelf — About": return "AppShelf — О программе";
+                case "AppShelf — Timer": return "AppShelf — таймер";
+                case "AppShelf — Pomodoro": return "AppShelf — Помодоро";
+                case "AppShelf — Background gallery": return "AppShelf — галерея фонов";
+                case "AppShelf — settings": return "AppShelf — настройки";
+                case "AppShelf — Custom interval": return "AppShelf — Свой интервал";
+                case "AppShelf — Quick intervals": return "AppShelf — Быстрые интервалы";
+                case "AppShelf — Reminders": return "AppShelf — Напоминания";
+                case "AppShelf — Confirmation": return "AppShelf — Подтверждение";
+                case "AppShelf — Clear history": return "AppShelf — Очистить историю";
+                case "AppShelf — New collection": return "AppShelf — Новая подборка";
+                case "AppShelf — Collection settings": return "AppShelf — Настройки подборки";
+                case "AppShelf — Collection field": return "AppShelf — Поле подборки";
+                case "AppShelf — Import collections": return "AppShelf — Импорт подборок";
+                case "AppShelf — New entry": return "AppShelf — Новая запись";
+                case "AppShelf — Edit entry": return "AppShelf — Изменить запись";
+                case "AppShelf — Cover from link": return "AppShelf — Обложка по ссылке";
+                case "AppShelf — Import from page text": return "AppShelf — Импорт из текста страницы";
+                case "AppShelf — Backups": return "AppShelf — резервные копии";
+                case "AppShelf — Extract programs": return "AppShelf — Извлечение программ";
+                case "AppShelf — Plugin update": return "AppShelf — Обновление плагина";
+                case "AppShelf — Plugin commands": return "AppShelf — Команды плагина";
+                case "AppShelf — Add indicator": return "AppShelf — Добавить индикатор";
+                case "AppShelf — Add widget": return "AppShelf — Добавить виджет";
+                default: return title;
+            }
+        }
+
         internal static void Attach(Window window)
         {
             if (window == null || window is MainWindow ||
@@ -359,10 +399,7 @@ namespace AppShelf
             string key;
             if (window.GetType() == typeof(Window))
             {
-                string title = window.Title ?? "";
-                if (title.StartsWith("AppShelf — Поля — ", StringComparison.Ordinal) ||
-                    title.StartsWith("AppShelf — Fields — ", StringComparison.Ordinal))
-                    title = "AppShelf — Поля подборки";
+                string title = CanonicalTitle(window.Title ?? "", window.Width);
                 key = title + "#" + Math.Round(window.Width) + "x" + Math.Round(window.Height);
             }
             else key = window.GetType().FullName;
@@ -1630,7 +1667,7 @@ namespace AppShelf
   <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='DatePicker'>
    <Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='1' CornerRadius='8'>
     <DockPanel>
-     <Button x:Name='PART_Button' Content='&#x25A6;' AutomationProperties.Name='Открыть календарь' ToolTip='Открыть календарь (Alt+↓)' DockPanel.Dock='Right' Width='30' Margin='0,2,2,2' MinHeight='0' Padding='0' Focusable='False'/>
+     <Button x:Name='PART_Button' Content='&#x25A6;' AutomationProperties.Name='__APPSHELF_OPEN_CALENDAR__' ToolTip='__APPSHELF_OPEN_CALENDAR__ (Alt+↓)' DockPanel.Dock='Right' Width='30' Margin='0,2,2,2' MinHeight='0' Padding='0' Focusable='False'/>
      <Popup x:Name='PART_Popup' Placement='Bottom' PlacementTarget='{Binding RelativeSource={RelativeSource TemplatedParent}}' StaysOpen='False' AllowsTransparency='True'/>
      <p:DatePickerTextBox x:Name='PART_TextBox' Background='Transparent' Foreground='{TemplateBinding Foreground}' BorderThickness='0' Padding='8,4' VerticalContentAlignment='Center'/>
     </DockPanel>
@@ -1665,7 +1702,7 @@ namespace AppShelf
     </Popup>
    </Grid></ControlTemplate></Setter.Value></Setter>
  </Style>
-</ResourceDictionary>".Replace("Открыть календарь", UiLanguage.T("Открыть календарь", "Open calendar")));
+</ResourceDictionary>".Replace("__APPSHELF_OPEN_CALENDAR__", UiLanguage.T("Открыть календарь", "Open calendar")));
             }
             window.Resources.MergedDictionaries.Add(_reminderInputs);
             Style dateText = new Style(typeof(DatePickerTextBox), TextBoxStyle());

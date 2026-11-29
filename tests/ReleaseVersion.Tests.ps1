@@ -44,4 +44,14 @@ if ([string]::IsNullOrWhiteSpace($values['AppShelf.ReleaseNotes']) -or
     $values['AppShelf.ReleaseNotes'] -cne $expectedNotes) {
     throw 'Embedded release notes differ from the declared release notes.'
 }
+$english = [regex]::Match($metadata, '(?s)AssemblyMetadata\("AppShelf\.ReleaseNotesEn",\s*((?:"(?:[^"\\]|\\.)*"\s*\+?\s*)+)\)')
+if (-not $english.Success) { throw 'Declared English release notes missing.' }
+$expectedEnglish = -join @([regex]::Matches($english.Groups[1].Value, '"((?:[^"\\]|\\.)*)"') | ForEach-Object {
+    [regex]::Unescape($_.Groups[1].Value)
+})
+if ([string]::IsNullOrWhiteSpace($values['AppShelf.ReleaseNotesEn']) -or
+    $values['AppShelf.ReleaseNotesEn'] -cne $expectedEnglish -or $expectedEnglish -match '[\u0400-\u04ff]') {
+    throw 'English embedded release notes are missing or do not match the declaration.'
+}
+
 Write-Output "PASS release version, file metadata and matching declared release notes: $expected"

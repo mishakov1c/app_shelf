@@ -1566,6 +1566,59 @@ public static class Package6Tests
                 Assert(UiLanguage.Current == "en-US" && w.Title == "AppShelf — quick launcher", "Restart did not apply English");
                 Assert(Load().Items[0].Name == "Приложение App 0" && Load().Items[0].Group == "Первая",
                     "User data was translated");
+                Assert(Convert.ToString(Get(w, "_defaultStatusText")).Contains("Right-click for actions"), "English footer missing");
+                Assert(WindowSizeStore.CanonicalTitle("AppShelf — About", 460) == "AppShelf — О программе" &&
+                    WindowSizeStore.CanonicalTitle("AppShelf — Updates", 650) == "AppShelf — Обновления" &&
+                    WindowSizeStore.CanonicalTitle("AppShelf — Updates", 660) == "AppShelf — обновления",
+                    "Locale changed persisted dialog-size identities");
+                Call(w, "ToggleBottomModuleWindow", "countdown");
+                Window countdown = (Window)Get(w, "_countdownWindow");
+                Assert(countdown != null && countdown.Title == "AppShelf — Timer" &&
+                    ButtonNamed(countdown, "Start") != null && ButtonNamed(countdown, "Reset") != null,
+                    "English countdown missing");
+                Call(w, "ToggleBottomModuleWindow", "countdown");
+                Call(w, "ToggleBottomModuleWindow", "pomodoro");
+                Window pomodoro = (Window)Get(w, "_pomodoroWindow");
+                Assert(pomodoro != null && pomodoro.Title == "AppShelf — Pomodoro" &&
+                    ButtonNamed(pomodoro, "Next phase") != null, "English Pomodoro missing");
+                Call(w, "ToggleBottomModuleWindow", "pomodoro");
+                Call(w, "ShowRemindersWindow");
+                Window reminders = (Window)Get(w, "_remindersWindow");
+                Assert(reminders != null && reminders.Title == "AppShelf — Reminders" &&
+                    ButtonNamed(reminders, "+  Add reminder") != null, "English reminders missing");
+                reminders.Close();
+                Assert(ReminderStore.RepeatLabel(new ReminderItem { Repeat = "daily" }) == "daily",
+                    "English recurrence label missing");
+                WeatherSnapshot snapshot = new WeatherSnapshot {
+                    City = "Кемерово", Source = "Open-Meteo", Temperature = -1,
+                    Condition = "пасмурно", UpdatedAt = DateTime.Now
+                };
+                Assert(snapshot.Summary().Contains("overcast") && snapshot.Summary().Contains("Кемерово") &&
+                    snapshot.Condition == "пасмурно", "English weather changed cached or user data");
+                WeatherForecastWindow forecast = new WeatherForecastWindow(delegate { }, delegate { });
+                try {
+                    forecast.UpdateForecast(snapshot, snapshot.City, null, false);
+                    Assert(forecast.Title == "AppShelf — Weekly weather" &&
+                        ButtonNamed(forecast, "Change city") != null, "English forecast missing");
+                } finally { forecast.Close(); }
+                CollectionDefinition created = CollectionTemplates.Create("wishlist", "Мой список");
+                Assert(created.Name == "Мой список" && created.ConfirmationLabel == "Acquired" &&
+                    created.Fields.Exists(x => x.Key == "price" && x.Name == "Estimated price"),
+                    "English collection template or data preservation failed");
+                CollectionsWindow collections = new CollectionsWindow(w);
+                try {
+                    Assert(collections.Title == "AppShelf — Collections" &&
+                        ButtonNamed(collections, "+ New collection") != null, "English collections missing");
+                } finally { collections.Close(); }
+                backup = delegate(Window dialog) {
+                    Assert(dialog.Title == "AppShelf — Backups" &&
+                        ButtonNamed(dialog, "Create ZIP backup…") != null, "English backup dialog missing");
+                };
+                typeof(MainWindow).GetMethod("ShowBackupMenuWindow", Private, null, Type.EmptyTypes, null)
+                    .Invoke(w, new object[0]);
+                Assert(AppUpdate.LocalizeText("Ошибка", "Error") == "Error" &&
+                    PluginPackageStore.LocalizeText("Ошибка", "Error") == "Error",
+                    "Standalone diagnostics did not receive the selected language");
                 automaticUpdates = delegate(Window dialog) {
                     Assert(dialog.Title == "AppShelf — Updates" && ButtonNamed(dialog, "Check now") != null &&
                         Controls<TextBlock>(dialog).Exists(x => x.Text == "Updates"), "English update center missing");
