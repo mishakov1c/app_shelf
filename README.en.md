@@ -1,5 +1,9 @@
 # AppShelf
 
+[![Stable release](https://img.shields.io/github/v/release/mishakov1c/app_shelf)](https://github.com/mishakov1c/app_shelf/releases/latest)
+[![Windows CI](https://github.com/mishakov1c/app_shelf/actions/workflows/build-windows.yml/badge.svg?branch=main)](https://github.com/mishakov1c/app_shelf/actions/workflows/build-windows.yml)
+[![License](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
+
 [Русская документация](README.md)
 
 AppShelf is a native Windows desktop launcher and productivity workspace, written in C# and WPF. Organize applications, websites and folders in a flexible grid, manage reminders and collections, and keep useful tools in a single window.
@@ -26,6 +30,16 @@ The 2.26 series adds Russian and English interface languages. Open **Settings �
 - **Backups:** selective ZIP export and restore, optional automatic backups and backups before updates. You can use a Dropbox or OneDrive synchronized folder; AppShelf does not verify cloud uploads.
 - **Updates:** manual and optional background checks for the core and plugins, stable and opt-in pre-release channels, verified downloads. Installation always requires user action.
 
+## Plugins
+
+| Plugin | Purpose | Status |
+| --- | --- | --- |
+| [NetworkPlugin](https://github.com/mishakov1c/app_shelf_network) | Network checks and diagnostics | [Download](https://github.com/mishakov1c/app_shelf_network/releases) |
+| [ClipboardPlugin](https://github.com/mishakov1c/app_shelf_clipboard) | Clipboard history | In development, not released |
+| Notes / Stocks | API examples, simulated stock quotes | [Demo packages](https://github.com/mishakov1c/app_shelf/releases/latest) |
+
+[Plugin directory and installation](docs/plugins.md)
+
 ## Data and safety
 
 AppShelf saves its profile in `%APPDATA%\AppShelf`, separately from the executable. Configuration and collection data are local. External network requests are used by optional weather, update and website icon features. Plugins run with your Windows account permissions; only install packages from trusted sources. Backup ZIPs are not encrypted.
@@ -50,6 +64,6 @@ Automated Windows regression scripts are in [tests/](tests/). Run them with Wind
 - [Plugin architecture and API](docs/plugin-architecture.md)
 - [Update documentation](docs/github-updates.md)
 - [Third-party notices](docs/THIRD-PARTY-NOTICES.md)
-- [Full Russian documentation](README.md)
+- [Full Russian documentation](docs/user-guide.md)
 
 AppShelf is distributed under the GNU General Public License version 3 only ([LICENSE](LICENSE)). Third-party weather data and user-provided images have their own terms. Copyright © 2026 mishakov1c.

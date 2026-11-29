@@ -1,5 +1,9 @@
 # AppShelf
 
+[![Stable release](https://img.shields.io/github/v/release/mishakov1c/app_shelf)](https://github.com/mishakov1c/app_shelf/releases/latest)
+[![Windows CI](https://github.com/mishakov1c/app_shelf/actions/workflows/build-windows.yml/badge.svg?branch=main)](https://github.com/mishakov1c/app_shelf/actions/workflows/build-windows.yml)
+[![License](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
+
 [English documentation](README.en.md)
 
 AppShelf — панель быстрого запуска приложений и сайтов для Windows (C# / WPF). Объединяет ярлыки, группы, напоминания, «Подборки», погоду и дополнительные инструменты в одном окне; поддерживает работу из системного трея.
@@ -46,11 +50,13 @@ Windows 10/11 · .NET Framework 4.8 · [GPL-3.0-only](LICENSE)
 
 ## Плагины
 
-[NetworkPlugin](https://github.com/mishakov1c/app_shelf_network) — отдельный публичный плагин сетевых проверок и диагностики. [Скачать пакет](https://github.com/mishakov1c/app_shelf_network/releases).
+| Плагин | Назначение | Статус |
+| --- | --- | --- |
+| [NetworkPlugin](https://github.com/mishakov1c/app_shelf_network) | Сетевые проверки и диагностика | [Скачать](https://github.com/mishakov1c/app_shelf_network/releases) |
+| [ClipboardPlugin](https://github.com/mishakov1c/app_shelf_clipboard) | История буфера обмена | В разработке, релиза пока нет |
+| Notes / Stocks | Примеры API, котировки демонстрационные | [Демонстрационные пакеты](https://github.com/mishakov1c/app_shelf/releases/latest) |
 
-Демонстрационные пакеты Notes и Stocks доступны в релизах AppShelf. Данные котировок демонстрационные. Установка и включение плагинов требуют явного согласия; плагины запускаются с правами пользователя, не в песочнице.
-
-[Архитектура и API плагинов](docs/plugin-architecture.md)
+[Каталог плагинов и установка](docs/plugins.md) · [Архитектура и API](docs/plugin-architecture.md)
 
 ## Документация и разработка
 
