@@ -3004,9 +3004,9 @@ namespace AppShelf
 
         private void ShowDefaultStatus(int visibleCount)
         {
-            _defaultStatusText = visibleCount + " из " + _config.Items.Count +
-                " приложений   ·   Ctrl+O — добавить   ·   Ctrl+F — поиск   ·   " +
-                "Перетащи плитку для перемещения   ·   Правая кнопка — действия";
+            _defaultStatusText = visibleCount + UiLanguage.T(" из ", " of ") + _config.Items.Count +
+                UiLanguage.T(" приложений   ·   Ctrl+O — добавить   ·   Ctrl+F — поиск   ·   ", " apps   ·   Ctrl+O — add   ·   Ctrl+F — search   ·   ") +
+                UiLanguage.T("Перетащи плитку для перемещения   ·   Правая кнопка — действия", "Drag a tile to move it   ·   Right-click for actions");
             if (!_statusMessageVisible && _status != null)
                 _status.Text = _defaultStatusText;
         }
@@ -3082,7 +3082,7 @@ namespace AppShelf
             {
                 Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 13, 0),
-                ToolTip = "AppShelf · Ctrl+Alt+Space — показать или скрыть окно"
+                ToolTip = UiLanguage.T("AppShelf · Ctrl+Alt+Space — показать или скрыть окно", "AppShelf · Ctrl+Alt+Space — show or hide window")
             };
             // Real branding asset, not the temporary square-grid text glyph.
             ImageSource brandMark = FluentUi.BrandImageSource() ?? Icon;
@@ -3404,19 +3404,19 @@ namespace AppShelf
             // The detailed weather chip must also keep full conditions visible.
             _weather.TextWrapping = TextWrapping.Wrap;
             _weather.MaxWidth = 310;
-            _pomodoro = Text("Помодоро: 25:00", 12, WhiteBrush);
-            _countdownText = Text("Таймер: 00:05:00", 12, WhiteBrush);
-            _rdpStatus = Text("RDP: проверяем…", 12, MutedBrush);
+            _pomodoro = Text(UiLanguage.T("Помодоро: 25:00", "Pomodoro: 25:00"), 12, WhiteBrush);
+            _countdownText = Text(UiLanguage.T("Таймер: 00:05:00", "Timer: 00:05:00"), 12, WhiteBrush);
+            _rdpStatus = Text(UiLanguage.T("RDP: проверяем…", "RDP: checking…"), 12, MutedBrush);
             _weatherChip = FluentUi.Chip(_weather, FluentUi.Amber, true);
             _pomodoroChip = FluentUi.Chip(_pomodoro, FluentUi.Green, true);
             _countdownChip = FluentUi.Chip(_countdownText, FluentUi.Amber, true);
             _rdpChip = FluentUi.Chip(_rdpStatus, AccentBrush, true);
             CreateRemindersChip();
-            _pomodoroChip.ToolTip = "Нажми, чтобы открыть Помодоро.";
+            _pomodoroChip.ToolTip = UiLanguage.T("Нажми, чтобы открыть Помодоро.", "Click to open Pomodoro.");
             _pomodoroChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("pomodoro"); };
-            _countdownChip.ToolTip = "Нажми, чтобы открыть обычный таймер.";
+            _countdownChip.ToolTip = UiLanguage.T("Нажми, чтобы открыть обычный таймер.", "Click to open the countdown timer.");
             _countdownChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("countdown"); };
-            _rdpChip.ToolTip = "Режим антипростоя RDP. Нажми, чтобы открыть настройки.";
+            _rdpChip.ToolTip = UiLanguage.T("Режим антипростоя RDP. Нажми, чтобы открыть настройки.", "RDP keep-awake. Click to open settings.");
             _rdpChip.MouseLeftButtonUp += delegate { ShowSettingsSection("windows"); };
             _weatherChip.ToolTip = "Нажми для прогноза на 7 дней. Правая кнопка — параметры.";
             _weatherChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("weather"); };
@@ -3436,7 +3436,7 @@ namespace AppShelf
             _bottomPanelLayout.Children.Add(_pluginWidgets.IndicatorHost);
             _status = Text("", 11.5, WhiteBrush);
             _status.TextTrimming = TextTrimming.CharacterEllipsis;
-            _status.ToolTip = "Ctrl+O — добавить · Ctrl+F — поиск · Перетащи плитки, чтобы изменить порядок или группу";
+            _status.ToolTip = UiLanguage.T("Ctrl+O — добавить · Ctrl+F — поиск · Перетащи плитки, чтобы изменить порядок или группу", "Ctrl+O — add · Ctrl+F — search · Drag tiles to reorder or change groups");
             // A separate, consistently dark background keeps status text legible
             // even when the footer itself is fully transparent over a bright image.
             Border statusBackdrop = new Border
@@ -3500,7 +3500,7 @@ namespace AppShelf
             contentGrid.AllowDrop = true;
             scroller.Content = _tileHost;
             contentGrid.Children.Add(scroller);
-            _empty = Text("Здесь пока нет приложений.\n\nПеретащи ярлык из Проводника\nили нажми «Добавить приложение».", 16, MutedBrush);
+            _empty = Text(UiLanguage.T("Здесь пока нет приложений.\n\nПеретащи ярлык из Проводника\nили нажми «Добавить приложение».", "No apps here yet.\n\nDrag a shortcut from File Explorer\nor click Add application."), 16, MutedBrush);
             _empty.TextAlignment = TextAlignment.Center;
             _empty.HorizontalAlignment = HorizontalAlignment.Center;
             _empty.VerticalAlignment = VerticalAlignment.Center;
@@ -3764,7 +3764,7 @@ namespace AppShelf
             // MOD_CONTROL | MOD_ALT; VK_SPACE.
             _registeredHotkey = RegisterHotKey(handle, HotKeyId, 0x0002 | 0x0001, 0x20);
             if (!_registeredHotkey)
-                ShowStatusMessage("Ctrl+Alt+Space занято другой программой. Открывай AppShelf через трей.", true);
+                ShowStatusMessage(UiLanguage.T("Ctrl+Alt+Space занято другой программой. Открывай AppShelf через трей.", "Ctrl+Alt+Space is used by another application. Open AppShelf from the tray."), true);
         }
 
         private IntPtr GlobalHotKeyMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -3852,11 +3852,11 @@ namespace AppShelf
         {
             switch (key)
             {
-                case "weather": return "Погода";
-                case "pomodoro": return "Помодоро";
-                case "countdown": return "Таймер";
+                case "weather": return UiLanguage.T("Погода", "Weather");
+                case "pomodoro": return UiLanguage.T("Помодоро", "Pomodoro");
+                case "countdown": return UiLanguage.T("Таймер", "Timer");
                 case "rdp": return "RDP";
-                default: return "Напоминания";
+                default: return UiLanguage.T("Напоминания", "Reminders");
             }
         }
 
@@ -3961,7 +3961,7 @@ namespace AppShelf
             });
             Button button = ActionButton("", false);
             button.Content = label;
-            button.ToolTip = BottomIndicatorName(key) + ". Нажми для открытия инструмента.";
+            button.ToolTip = BottomIndicatorName(key) + UiLanguage.T(". Нажми для открытия инструмента.", ". Click to open the tool.");
             button.Margin = new Thickness(0, 0, 8, 8);
             button.MinHeight = 32;
             button.Click += delegate
@@ -4035,7 +4035,7 @@ namespace AppShelf
                 card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 card.Children.Add(FluentUi.BottomCategoryIcon(category));
-                TextBlock title = Text(category == "network" ? "RDP" : category == "weather" ? "Погода" : "Время", 12, WhiteBrush);
+                TextBlock title = Text(category == "network" ? "RDP" : category == "weather" ? UiLanguage.T("Погода", "Weather") : UiLanguage.T("Время", "Time"), 12, WhiteBrush);
                 title.TextAlignment = TextAlignment.Center;
                 title.Margin = new Thickness(0, 3, 0, 3);
                 Grid.SetRow(title, 1);
@@ -4056,8 +4056,8 @@ namespace AppShelf
                 Grid.SetRow(summary, 2);
                 card.Children.Add(summary);
                 button.Content = card;
-                button.ToolTip = category == "network" ? "Антипростой RDP" :
-                    category == "weather" ? "Прогноз погоды" : "Таймер, Помодоро и напоминания";
+                button.ToolTip = category == "network" ? UiLanguage.T("Антипростой RDP", "RDP keep-awake") :
+                    category == "weather" ? UiLanguage.T("Прогноз погоды", "Weather forecast") : UiLanguage.T("Таймер, Помодоро и напоминания", "Timer, Pomodoro and reminders");
                 if (category == "weather") AttachBottomIndicatorMenu(button, "weather", false);
                 else
                 {
@@ -4120,22 +4120,22 @@ namespace AppShelf
             {
                 AppConfig config = _window._config;
                 if (_category == "network")
-                    return config.RdpKeepAwake ? System.Convert.ToString(values[0]).Replace("RDP: ", "") : "RDP выключен";
+                    return config.RdpKeepAwake ? System.Convert.ToString(values[0]).Replace("RDP: ", "") : UiLanguage.T("RDP выключен", "RDP disabled");
                 if (_category == "weather")
                 {
-                    if (!config.ShowWeather) return "Погода выключена";
+                    if (!config.ShowWeather) return UiLanguage.T("Погода выключена", "Weather disabled");
                     string weather = System.Convert.ToString(values[1]);
                     // Extract only the current temperature from the existing live indicator.
                     System.Text.RegularExpressions.Match temperature =
                         System.Text.RegularExpressions.Regex.Match(weather, @"-?\d+ °C");
-                    return temperature.Success ? temperature.Value : weather.Replace("Погода: ", "");
+                    return temperature.Success ? temperature.Value : weather.Replace("Погода: ", "").Replace("Weather: ", "");
                 }
                 string countdown = System.Convert.ToString(values[2]);
                 string pomodoro = System.Convert.ToString(values[3]);
                 if (config.ShowPomodoro && (pomodoro.Contains("▶") || config.ShowCountdownTimer == false))
-                    return pomodoro.Replace("Помодоро: ", "");
-                if (config.ShowCountdownTimer != false) return countdown.Replace("Таймер: ", "");
-                return "Таймеры выключены";
+                    return pomodoro.Replace(UiLanguage.T("Помодоро: ", "Pomodoro: "), "");
+                if (config.ShowCountdownTimer != false) return countdown.Replace(UiLanguage.T("Таймер: ", "Timer: "), "");
+                return UiLanguage.T("Таймеры выключены", "Timers disabled");
             }
             public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
             {
@@ -4352,11 +4352,11 @@ namespace AppShelf
         {
             ContextMenu menu = key == "weather" ? CreateWeatherContextMenu() : new ContextMenu();
             if (key != "weather")
-                menu.Items.Add(MenuAction("Открыть: " + BottomIndicatorName(key),
+                menu.Items.Add(MenuAction(UiLanguage.T("Открыть: ", "Open: ") + BottomIndicatorName(key),
                     delegate { ToggleBottomModuleWindow(key); }));
             if (compact)
             {
-                MenuItem hide = MenuAction("Убрать из компактной панели", delegate
+                MenuItem hide = MenuAction(UiLanguage.T("Убрать из компактной панели", "Remove from compact panel"), delegate
                 {
                     AppConfig pending = _config.Copy();
                     pending.BottomPanelFavorites = BottomPanelFavorites(pending);
@@ -7064,11 +7064,11 @@ namespace AppShelf
                 NotificationAudio.PlayCountdown(_config);
                 if (_trayIcon != null)
                 {
-                    try { _trayIcon.ShowBalloonTip(6000, "AppShelf · Таймер",
-                        "Время вышло.", Forms.ToolTipIcon.Info); }
+                    try { _trayIcon.ShowBalloonTip(6000, UiLanguage.T("AppShelf · Таймер", "AppShelf · Timer"),
+                        UiLanguage.T("Время вышло.", "Time is up."), Forms.ToolTipIcon.Info); }
                     catch (Exception ex) { ConfigStore.Log(ex); }
                 }
-                ShowStatusMessage("Таймер завершён.");
+                ShowStatusMessage(UiLanguage.T("Таймер завершён.", "Timer completed."));
             }
             UpdateCountdownUi();
         }
@@ -7086,16 +7086,16 @@ namespace AppShelf
             if (_countdownEngine == null) return;
             string clock = CountdownClock(_countdownEngine.RemainingAt(DateTime.UtcNow));
             if (_countdownText != null)
-                _countdownText.Text = "Таймер: " + clock +
+                _countdownText.Text = UiLanguage.T("Таймер: ", "Timer: ") + clock +
                     (_countdownEngine.Running ? " ▶" : _countdownEngine.Paused ? " ⏸" : "");
             if (_countdownClock != null) _countdownClock.Text = clock;
             if (_countdownStage != null)
-                _countdownStage.Text = _countdownEngine.Completed ? "Время вышло" :
-                    _countdownEngine.Running ? "Идёт отсчёт" :
-                    _countdownEngine.Paused ? "Пауза" : "Готов к запуску";
+                _countdownStage.Text = _countdownEngine.Completed ? UiLanguage.T("Время вышло", "Time is up") :
+                    _countdownEngine.Running ? UiLanguage.T("Идёт отсчёт", "Counting down") :
+                    _countdownEngine.Paused ? UiLanguage.T("Пауза", "Paused") : UiLanguage.T("Готов к запуску", "Ready to start");
             if (_countdownToggle != null)
-                _countdownToggle.Content = _countdownEngine.Running ? "Пауза" :
-                    _countdownEngine.Paused ? "Продолжить" : "Старт";
+                _countdownToggle.Content = _countdownEngine.Running ? UiLanguage.T("Пауза", "Pause") :
+                    _countdownEngine.Paused ? UiLanguage.T("Продолжить", "Resume") : UiLanguage.T("Старт", "Start");
             bool editable = !_countdownEngine.Running && !_countdownEngine.Paused;
             if (_countdownHours != null) _countdownHours.IsEnabled = editable;
             if (_countdownMinutes != null) _countdownMinutes.IsEnabled = editable;
@@ -7114,11 +7114,11 @@ namespace AppShelf
                     NotificationAudio.PlayCountdown(_config);
                     if (_trayIcon != null)
                     {
-                        try { _trayIcon.ShowBalloonTip(6000, "AppShelf · Таймер",
-                            "Время вышло.", Forms.ToolTipIcon.Info); }
+                        try { _trayIcon.ShowBalloonTip(6000, UiLanguage.T("AppShelf · Таймер", "AppShelf · Timer"),
+                            UiLanguage.T("Время вышло.", "Time is up."), Forms.ToolTipIcon.Info); }
                         catch (Exception ex) { ConfigStore.Log(ex); }
                     }
-                    ShowStatusMessage("Таймер завершён.");
+                    ShowStatusMessage(UiLanguage.T("Таймер завершён.", "Timer completed."));
                 }
                 else _countdownEngine.Pause(now);
             }
@@ -7131,8 +7131,8 @@ namespace AppShelf
                     !Int32.TryParse(_countdownSeconds.Text, out sec) || sec < 0 || sec > 59 ||
                     h + m + sec == 0)
                 {
-                    MessageBox.Show(_countdownWindow, "Укажи время от 00:00:01 до 23:59:59.",
-                        "AppShelf · Таймер", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageBox.Show(_countdownWindow, UiLanguage.T("Укажи время от 00:00:01 до 23:59:59.", "Enter a duration from 00:00:01 to 23:59:59."),
+                        UiLanguage.T("AppShelf · Таймер", "AppShelf · Timer"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
                 int duration = h * 3600 + m * 60 + sec;
@@ -7166,7 +7166,7 @@ namespace AppShelf
             }
             Window dialog = new Window
             {
-                Title = "AppShelf — таймер", Owner = this, Width = 460, Height = 380,
+                Title = UiLanguage.T("AppShelf — таймер", "AppShelf — Timer"), Owner = this, Width = 460, Height = 380,
                 MinWidth = 425, MinHeight = 360,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
@@ -7174,7 +7174,7 @@ namespace AppShelf
             _countdownWindow = dialog;
             StackPanel panel = new StackPanel { Margin = new Thickness(22) };
             dialog.Content = panel;
-            TextBlock heading = Text("ТАЙМЕР ОБРАТНОГО ОТСЧЁТА", 11, AccentBrush);
+            TextBlock heading = Text(UiLanguage.T("ТАЙМЕР ОБРАТНОГО ОТСЧЁТА", "COUNTDOWN TIMER"), 11, AccentBrush);
             heading.FontWeight = FontWeights.SemiBold;
             heading.Margin = new Thickness(0, 0, 0, 8);
             panel.Children.Add(heading);
@@ -7185,26 +7185,26 @@ namespace AppShelf
             _countdownClock.Margin = new Thickness(0, 8, 0, 15);
             panel.Children.Add(_countdownClock);
             WrapPanel buttons = new WrapPanel();
-            _countdownToggle = ActionButton("Старт", true);
+            _countdownToggle = ActionButton(UiLanguage.T("Старт", "Start"), true);
             _countdownToggle.Click += delegate { ToggleCountdown(); };
             buttons.Children.Add(_countdownToggle);
-            Button reset = ActionButton("Сброс", false);
+            Button reset = ActionButton(UiLanguage.T("Сброс", "Reset"), false);
             reset.Click += delegate { ResetCountdown(); };
             buttons.Children.Add(reset);
             panel.Children.Add(buttons);
-            TextBlock hint = Text("Длительность (часы / минуты / секунды):", 12, MutedBrush);
+            TextBlock hint = Text(UiLanguage.T("Длительность (часы / минуты / секунды):", "Duration (hours / minutes / seconds):"), 12, MutedBrush);
             hint.Margin = new Thickness(0, 7, 0, 5);
             panel.Children.Add(hint);
             WrapPanel fields = new WrapPanel();
             panel.Children.Add(fields);
             int duration = _countdownEngine.DurationSeconds;
-            _countdownHours = PomodoroNumberBox(fields, "Часы", duration / 3600);
-            _countdownMinutes = PomodoroNumberBox(fields, "Минуты", duration / 60 % 60);
-            _countdownSeconds = PomodoroNumberBox(fields, "Секунды", duration % 60);
+            _countdownHours = PomodoroNumberBox(fields, UiLanguage.T("Часы", "Hours"), duration / 3600);
+            _countdownMinutes = PomodoroNumberBox(fields, UiLanguage.T("Минуты", "Minutes"), duration / 60 % 60);
+            _countdownSeconds = PomodoroNumberBox(fields, UiLanguage.T("Секунды", "Seconds"), duration % 60);
             _countdownHours.MaxLength = 2;
             _countdownMinutes.MaxLength = 2;
             _countdownSeconds.MaxLength = 2;
-            TextBlock soundHint = Text("Звук настраивается в общих настройках AppShelf.", 11, MutedBrush);
+            TextBlock soundHint = Text(UiLanguage.T("Звук настраивается в общих настройках AppShelf.", "Sound is configured in AppShelf settings."), 11, MutedBrush);
             soundHint.Margin = new Thickness(0, 12, 0, 0);
             panel.Children.Add(soundHint);
             dialog.Closed += delegate
@@ -7223,8 +7223,8 @@ namespace AppShelf
 
         private string PomodoroPhaseName()
         {
-            if (_pomodoroPhase == 0) return "Работа";
-            return _pomodoroPhase == 1 ? "Короткий перерыв" : "Длинный перерыв";
+            if (_pomodoroPhase == 0) return UiLanguage.T("Работа", "Work");
+            return _pomodoroPhase == 1 ? UiLanguage.T("Короткий перерыв", "Short break") : UiLanguage.T("Длинный перерыв", "Long break");
         }
 
         private TimeSpan PomodoroPhaseDuration()
@@ -7254,16 +7254,16 @@ namespace AppShelf
                 }
                 else _pomodoroPhase = 0;
                 _pomodoroRemaining = PomodoroPhaseDuration();
-                string message = workFinished ? "Работа закончена. Пора сделать перерыв." :
-                    "Перерыв закончился. Можно начинать работу.";
+                string message = workFinished ? UiLanguage.T("Работа закончена. Пора сделать перерыв.", "Work is complete. Time for a break.") :
+                    UiLanguage.T("Перерыв закончился. Можно начинать работу.", "Break is over. Time to start working.");
                 NotificationAudio.PlayPomodoro(_config);
                 if (_trayIcon != null)
                 {
-                    try { _trayIcon.ShowBalloonTip(6000, "AppShelf · Помодоро", message,
+                    try { _trayIcon.ShowBalloonTip(6000, UiLanguage.T("AppShelf · Помодоро", "AppShelf · Pomodoro"), message,
                         Forms.ToolTipIcon.Info); }
                     catch (Exception ex) { ConfigStore.Log(ex); }
                 }
-                ShowStatusMessage(message + " Следующий этап запускается вручную.");
+                ShowStatusMessage(message + UiLanguage.T(" Следующий этап запускается вручную.", " Start the next phase manually."));
             }
             UpdatePomodoroUi();
         }
@@ -7274,13 +7274,13 @@ namespace AppShelf
             int seconds = Math.Max(0, (int)Math.Ceiling(left.TotalSeconds));
             string clock = (seconds / 60).ToString("00") + ":" + (seconds % 60).ToString("00");
             if (_pomodoro != null)
-                _pomodoro.Text = "Помодоро: " + PomodoroPhaseName() + " " + clock +
+                _pomodoro.Text = UiLanguage.T("Помодоро: ", "Pomodoro: ") + PomodoroPhaseName() + " " + clock +
                     (_pomodoroRunning ? " ▶" : " ⏸");
             if (_pomodoroClock != null) _pomodoroClock.Text = clock;
             if (_pomodoroStage != null)
-                _pomodoroStage.Text = PomodoroPhaseName() + " · завершено рабочих этапов: " + _completedPomodoros;
+                _pomodoroStage.Text = PomodoroPhaseName() + UiLanguage.T(" · завершено рабочих этапов: ", " · completed work phases: ") + _completedPomodoros;
             if (_pomodoroToggle != null)
-                _pomodoroToggle.Content = _pomodoroRunning ? "Пауза" : "Старт";
+                _pomodoroToggle.Content = _pomodoroRunning ? UiLanguage.T("Пауза", "Pause") : UiLanguage.T("Старт", "Start");
         }
 
         private void TogglePomodoro()
@@ -7318,7 +7318,7 @@ namespace AppShelf
             }
             Window dialog = new Window
             {
-                Title = "AppShelf — Помодоро", Owner = this, Width = 475, Height = 410,
+                Title = UiLanguage.T("AppShelf — Помодоро", "AppShelf — Pomodoro"), Owner = this, Width = 475, Height = 410,
                 MinWidth = 435, MinHeight = 380,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
@@ -7326,7 +7326,7 @@ namespace AppShelf
             _pomodoroWindow = dialog;
             StackPanel panel = new StackPanel { Margin = new Thickness(22) };
             dialog.Content = panel;
-            TextBlock focusCaption = Text("ТАЙМЕР ФОКУСА", 11, AccentBrush);
+            TextBlock focusCaption = Text(UiLanguage.T("ТАЙМЕР ФОКУСА", "FOCUS TIMER"), 11, AccentBrush);
             focusCaption.FontWeight = FontWeights.SemiBold;
             focusCaption.Margin = new Thickness(0, 0, 0, 9);
             panel.Children.Add(focusCaption);
@@ -7338,22 +7338,22 @@ namespace AppShelf
             panel.Children.Add(_pomodoroClock);
             WrapPanel buttons = new WrapPanel();
             panel.Children.Add(buttons);
-            _pomodoroToggle = ActionButton("Старт", true);
+            _pomodoroToggle = ActionButton(UiLanguage.T("Старт", "Start"), true);
             _pomodoroToggle.Click += delegate { TogglePomodoro(); };
             buttons.Children.Add(_pomodoroToggle);
-            Button reset = ActionButton("Сброс", false);
+            Button reset = ActionButton(UiLanguage.T("Сброс", "Reset"), false);
             reset.Click += delegate { ResetPomodoro(false); };
             buttons.Children.Add(reset);
-            Button skip = ActionButton("Следующий этап", false);
+            Button skip = ActionButton(UiLanguage.T("Следующий этап", "Next phase"), false);
             skip.Click += delegate { ResetPomodoro(true); };
             buttons.Children.Add(skip);
-            panel.Children.Add(Text("Интервалы, минут (применяются после сброса или к следующему этапу):", 12, MutedBrush));
+            panel.Children.Add(Text(UiLanguage.T("Интервалы, минут (применяются после сброса или к следующему этапу):", "Intervals in minutes (apply after reset or to the next phase):"), 12, MutedBrush));
             WrapPanel settingRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 3) };
             panel.Children.Add(settingRow);
-            TextBox work = PomodoroNumberBox(settingRow, "Работа", _config.PomodoroWorkMinutes);
-            TextBox shortBreak = PomodoroNumberBox(settingRow, "Короткий", _config.PomodoroShortMinutes);
-            TextBox longBreak = PomodoroNumberBox(settingRow, "Длинный", _config.PomodoroLongMinutes);
-            Button apply = ActionButton("Сохранить интервалы", false);
+            TextBox work = PomodoroNumberBox(settingRow, UiLanguage.T("Работа", "Work"), _config.PomodoroWorkMinutes);
+            TextBox shortBreak = PomodoroNumberBox(settingRow, UiLanguage.T("Короткий", "Short"), _config.PomodoroShortMinutes);
+            TextBox longBreak = PomodoroNumberBox(settingRow, UiLanguage.T("Длинный", "Long"), _config.PomodoroLongMinutes);
+            Button apply = ActionButton(UiLanguage.T("Сохранить интервалы", "Save intervals"), false);
             apply.IsEnabled = _canSave;
             apply.Margin = new Thickness(0, 9, 0, 4);
             apply.Click += delegate
@@ -7363,8 +7363,8 @@ namespace AppShelf
                     !Int32.TryParse(shortBreak.Text, out sb) || sb < 1 || sb > 120 ||
                     !Int32.TryParse(longBreak.Text, out lb) || lb < 1 || lb > 120)
                 {
-                    MessageBox.Show(dialog, "Работа: 1–240 минут, перерывы: 1–120 минут.",
-                        "Помодоро", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageBox.Show(dialog, UiLanguage.T("Работа: 1–240 минут, перерывы: 1–120 минут.", "Work: 1–240 minutes; breaks: 1–120 minutes."),
+                        UiLanguage.T("Помодоро", "Pomodoro"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
                 AppConfig pending = _config.Copy();
@@ -7372,7 +7372,7 @@ namespace AppShelf
                 pending.PomodoroShortMinutes = sb;
                 pending.PomodoroLongMinutes = lb;
                 if (!SaveConfigChanges(pending)) return;
-                ShowStatusMessage("Интервалы Помодоро сохранены.");
+                ShowStatusMessage(UiLanguage.T("Интервалы Помодоро сохранены.", "Pomodoro intervals saved."));
             };
             panel.Children.Add(apply);
             dialog.Closed += delegate
@@ -7400,9 +7400,9 @@ namespace AppShelf
         private void UpdateRdpStatus()
         {
             if (_rdpStatus == null) return;
-            if (!_config.RdpKeepAwake) _rdpStatus.Text = "RDP: выключено";
-            else if (!RdpKeepAwake.IsRemoteSession()) _rdpStatus.Text = "RDP: не удалённый сеанс";
-            else _rdpStatus.Text = "RDP: антипростой включён";
+            if (!_config.RdpKeepAwake) _rdpStatus.Text = UiLanguage.T("RDP: выключено", "RDP: disabled");
+            else if (!RdpKeepAwake.IsRemoteSession()) _rdpStatus.Text = UiLanguage.T("RDP: не удалённый сеанс", "RDP: not a remote session");
+            else _rdpStatus.Text = UiLanguage.T("RDP: антипростой включён", "RDP: keep-awake enabled");
         }
 
         private void TickRdpKeepAwake()
