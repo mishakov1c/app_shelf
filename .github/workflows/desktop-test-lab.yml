@@ -1,0 +1,44 @@
+name: Windows desktop test lab (experiment)
+on:
+  workflow_dispatch:
+  push:
+    branches: [experiment/desktop-test-lab]
+    paths:
+      - '.github/workflows/desktop-test-lab.yml'
+      - 'tools/desktop-test-lab/**'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Probe isolated desktop capabilities
+        shell: pwsh
+        run: |
+          dotnet run --project tools/desktop-test-lab/DesktopLab.csproj -c Release -- "$env:RUNNER_TEMP\desktop-lab"
+          if ($LASTEXITCODE -ne 0) { throw "Desktop probe infrastructure failed" }
+          $report = Join-Path $env:RUNNER_TEMP 'desktop-lab/results.json'
+          if (!(Test-Path $report)) { throw "Missing capability report" }
+          Get-Content $report -Raw
+          $r = Get-Content $report -Raw | ConvertFrom-Json
+          "## Desktop capability probe" >> $env:GITHUB_STEP_SUMMARY
+          "Session: $($r.session); UserInteractive: $($r.interactive)" >> $env:GITHUB_STEP_SUMMARY
+          "| Probe | Status | Detail |" >> $env:GITHUB_STEP_SUMMARY
+          "| --- | --- | --- |" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($item in $r.results) { "| $($item.Id) | $($item.Status) | $($item.Detail) |" >> $env:GITHUB_STEP_SUMMARY }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-lab-capabilities
+          path: |
+            ${{ runner.temp }}/desktop-lab/results.json
+            ${{ runner.temp }}/desktop-lab/wpf-render.png
+            ${{ runner.temp }}/desktop-lab/screen-marker.png
+          if-no-files-found: warn
