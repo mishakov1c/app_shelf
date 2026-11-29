@@ -4,8 +4,8 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.26.0.0")]
 [assembly: AssemblyFileVersion("2.26.0.0")]
-[assembly: AssemblyInformationalVersion("2.26.0-beta.1")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.26.0-beta.1")]
+[assembly: AssemblyInformationalVersion("2.26.0")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.26.0")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
     "Русский и английский интерфейс AppShelf: выбор языка в настройках, применение после полного перезапуска.\n" +
     "Переведены настройки, нижняя панель, погода, таймеры, напоминания, подборки, резервные копии и менеджер плагинов.\n" +
