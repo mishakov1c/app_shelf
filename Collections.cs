@@ -157,36 +157,39 @@ namespace AppShelf
             return new CollectionField { Key = key, Name = title, Type = type };
         }
 
-        internal static readonly CollectionTemplate[] All = new CollectionTemplate[]
+        internal static CollectionTemplate[] All
         {
-            new CollectionTemplate("custom", "Пустая подборка", "Выбрано"),
-            new CollectionTemplate("recipes", "Рецепты", "Приготовили",
-                Field("ingredients", "Ингредиенты", "multiline"),
-                Field("preparation", "Приготовление", "multiline"),
-                Field("time", "Время приготовления", "text"),
-                Field("link", "Ссылка", "url")),
-            new CollectionTemplate("movies", "Фильмы и сериалы", "Посмотрели",
-                Field("kind", "Тип", "text"), Field("genre", "Жанр", "text"),
-                Field("year", "Год", "text"), Field("platform", "Платформа", "text"),
-                Field("link", "Ссылка", "url")),
-            new CollectionTemplate("games", "Игры", "Поиграли",
-                Field("platform", "Платформа", "text"), Field("genre", "Жанр", "text"),
-                Field("link", "Ссылка", "url"), Field("notes", "Заметки", "multiline")),
-            new CollectionTemplate("places", "Места и досуг", "Посетили",
-                Field("address", "Адрес", "text"), Field("price", "Стоимость", "text"),
-                Field("link", "Ссылка", "url"), Field("notes", "Заметки", "multiline")),
-            new CollectionTemplate("books", "Книги", "Прочитали",
-                Field("author", "Автор", "text"), Field("genre", "Жанр", "text"),
-                Field("link", "Ссылка", "url")),
-            new CollectionTemplate("activities", "Идеи и занятия", "Выполнено",
-                Field("category", "Категория", "text"), Field("requirements", "Необходимые условия", "multiline"),
-                Field("notes", "Заметки", "multiline")),
-            new CollectionTemplate("shopping", "Список покупок", "Куплено",
-                Field("quantity", "Количество", "text"), Field("notes", "Заметки", "multiline")),
-            new CollectionTemplate("wishlist", "Вишлист", "Приобретено",
-                Field("link", "Ссылка", "url"), Field("price", "Ориентировочная цена", "text"),
-                Field("priority", "Приоритет", "text"))
-        };
+            get { return new CollectionTemplate[]
+            {
+            new CollectionTemplate("custom", UiLanguage.T("Пустая подборка", "Blank collection"), UiLanguage.T("Выбрано", "Selected")),
+            new CollectionTemplate("recipes", UiLanguage.T("Рецепты", "Recipes"), UiLanguage.T("Приготовили", "Cooked"),
+                Field("ingredients", UiLanguage.T("Ингредиенты", "Ingredients"), "multiline"),
+                Field("preparation", UiLanguage.T("Приготовление", "Preparation"), "multiline"),
+                Field("time", UiLanguage.T("Время приготовления", "Cooking time"), "text"),
+                Field("link", UiLanguage.T("Ссылка", "Link"), "url")),
+            new CollectionTemplate("movies", UiLanguage.T("Фильмы и сериалы", "Movies and series"), UiLanguage.T("Посмотрели", "Watched"),
+                Field("kind", UiLanguage.T("Тип", "Type"), "text"), Field("genre", UiLanguage.T("Жанр", "Genre"), "text"),
+                Field("year", UiLanguage.T("Год", "Year"), "text"), Field("platform", UiLanguage.T("Платформа", "Platform"), "text"),
+                Field("link", UiLanguage.T("Ссылка", "Link"), "url")),
+            new CollectionTemplate("games", UiLanguage.T("Игры", "Games"), UiLanguage.T("Поиграли", "Played"),
+                Field("platform", UiLanguage.T("Платформа", "Platform"), "text"), Field("genre", UiLanguage.T("Жанр", "Genre"), "text"),
+                Field("link", UiLanguage.T("Ссылка", "Link"), "url"), Field("notes", UiLanguage.T("Заметки", "Notes"), "multiline")),
+            new CollectionTemplate("places", UiLanguage.T("Места и досуг", "Places and leisure"), UiLanguage.T("Посетили", "Visited"),
+                Field("address", UiLanguage.T("Адрес", "Address"), "text"), Field("price", UiLanguage.T("Стоимость", "Cost"), "text"),
+                Field("link", UiLanguage.T("Ссылка", "Link"), "url"), Field("notes", UiLanguage.T("Заметки", "Notes"), "multiline")),
+            new CollectionTemplate("books", UiLanguage.T("Книги", "Books"), UiLanguage.T("Прочитали", "Read"),
+                Field("author", UiLanguage.T("Автор", "Author"), "text"), Field("genre", UiLanguage.T("Жанр", "Genre"), "text"),
+                Field("link", UiLanguage.T("Ссылка", "Link"), "url")),
+            new CollectionTemplate("activities", UiLanguage.T("Идеи и занятия", "Ideas and activities"), UiLanguage.T("Выполнено", "Completed"),
+                Field("category", UiLanguage.T("Категория", "Category"), "text"), Field("requirements", UiLanguage.T("Необходимые условия", "Requirements"), "multiline"),
+                Field("notes", UiLanguage.T("Заметки", "Notes"), "multiline")),
+            new CollectionTemplate("shopping", UiLanguage.T("Список покупок", "Shopping list"), UiLanguage.T("Куплено", "Purchased"),
+                Field("quantity", UiLanguage.T("Количество", "Quantity"), "text"), Field("notes", UiLanguage.T("Заметки", "Notes"), "multiline")),
+            new CollectionTemplate("wishlist", UiLanguage.T("Вишлист", "Wishlist"), UiLanguage.T("Приобретено", "Acquired"),
+                Field("link", UiLanguage.T("Ссылка", "Link"), "url"), Field("price", UiLanguage.T("Ориентировочная цена", "Estimated price"), "text"),
+                Field("priority", UiLanguage.T("Приоритет", "Priority"), "text"))
+            }; }
+        }
 
         internal static CollectionTemplate Find(string key)
         {
@@ -264,9 +267,9 @@ namespace AppShelf
         internal static PastedProductPreview Parse(string clipboardText)
         {
             if (String.IsNullOrWhiteSpace(clipboardText))
-                throw new InvalidDataException("Нет текста для распознавания. Скопируй название, цену и описание товара.");
+                throw new InvalidDataException(UiLanguage.T("Нет текста для распознавания. Скопируй название, цену и описание товара.", "No text to recognize. Copy the product name, price and description."));
             if (clipboardText.Length > MaxInputLength)
-                throw new InvalidDataException("Скопировано слишком много текста. Выдели только блок товара.");
+                throw new InvalidDataException(UiLanguage.T("Скопировано слишком много текста. Выдели только блок товара.", "Too much text copied. Select only the product block."));
 
             string normalized = clipboardText.Replace("\r\n", "\n").Replace('\r', '\n');
             string[] raw = normalized.Split('\n');
@@ -390,9 +393,9 @@ namespace AppShelf
         internal static void Validate(CollectionDocument document)
         {
             if (document == null || document.Version != 1 || document.Collections == null)
-                throw new InvalidDataException("Неподдерживаемый файл подборок.");
+                throw new InvalidDataException(UiLanguage.T("Неподдерживаемый файл подборок.", "Unsupported collections file."));
             if (document.Collections.Count > 200)
-                throw new InvalidDataException("Слишком много подборок.");
+                throw new InvalidDataException(UiLanguage.T("Слишком много подборок.", "Too many collections."));
             HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
             foreach (CollectionDefinition group in document.Collections)
             {
@@ -401,7 +404,7 @@ namespace AppShelf
                     String.IsNullOrWhiteSpace(group.ConfirmationLabel) || group.ConfirmationLabel.Length > 60 ||
                     group.Fields == null || group.Entries == null ||
                     group.Fields.Count > 40 || group.Entries.Count > 10000)
-                    throw new InvalidDataException("Повреждена подборка или её описание.");
+                    throw new InvalidDataException(UiLanguage.T("Повреждена подборка или её описание.", "Collection or its description is corrupt."));
 
                 HashSet<string> fieldKeys = new HashSet<string>(StringComparer.Ordinal);
                 foreach (CollectionField field in group.Fields)
@@ -410,7 +413,7 @@ namespace AppShelf
                         !fieldKeys.Add(field.Key) || String.IsNullOrWhiteSpace(field.Name) ||
                         field.Name.Length > 120 || (field.Type != "text" && field.Type != "multiline" &&
                         field.Type != "url"))
-                        throw new InvalidDataException("Некорректное поле подборки.");
+                        throw new InvalidDataException(UiLanguage.T("Некорректное поле подборки.", "Invalid collection field."));
                 }
                 HashSet<string> entryIds = new HashSet<string>(StringComparer.Ordinal);
                 foreach (CollectionEntry entry in group.Entries)
@@ -418,29 +421,29 @@ namespace AppShelf
                     if (entry == null || String.IsNullOrWhiteSpace(entry.Id) || !entryIds.Add(entry.Id) ||
                         String.IsNullOrWhiteSpace(entry.Title) || entry.Title.Length > 200 ||
                         entry.Tags == null || entry.Values == null || entry.History == null)
-                        throw new InvalidDataException("Некорректная запись подборки.");
+                        throw new InvalidDataException(UiLanguage.T("Некорректная запись подборки.", "Invalid collection entry."));
                     if (entry.Tags.Count > 200 || entry.History.Count > 3000 ||
                         entry.Values.Count > group.Fields.Count)
-                        throw new InvalidDataException("Слишком много тегов, полей или событий истории.");
+                        throw new InvalidDataException(UiLanguage.T("Слишком много тегов, полей или событий истории.", "Too many tags, fields or history events."));
                     if (entry.Description != null && entry.Description.Length > 5000)
-                        throw new InvalidDataException("Слишком длинное описание записи.");
+                        throw new InvalidDataException(UiLanguage.T("Слишком длинное описание записи.", "Entry description too long."));
                     Uri sourceAddress;
                     if (!String.IsNullOrEmpty(entry.SourceUrl) &&
                         (entry.SourceUrl.Length > 2048 ||
                          !Uri.TryCreate(entry.SourceUrl, UriKind.Absolute, out sourceAddress) ||
                          (sourceAddress.Scheme != Uri.UriSchemeHttp &&
                           sourceAddress.Scheme != Uri.UriSchemeHttps)))
-                        throw new InvalidDataException("Недопустимая ссылка на товар.");
+                        throw new InvalidDataException(UiLanguage.T("Недопустимая ссылка на товар.", "Invalid product link."));
                     if (entry.CoverFile != null && !ValidCoverFile(entry.CoverFile))
-                        throw new InvalidDataException("Небезопасная ссылка на обложку.");
+                        throw new InvalidDataException(UiLanguage.T("Небезопасная ссылка на обложку.", "Unsafe cover link."));
                     HashSet<string> valueKeys = new HashSet<string>(StringComparer.Ordinal);
                     foreach (CollectionValue value in entry.Values)
                         if (value == null || !fieldKeys.Contains(value.Key) ||
                             !valueKeys.Add(value.Key) || value.Value == null || value.Value.Length > 10000)
-                            throw new InvalidDataException("Некорректные значения дополнительных полей.");
+                            throw new InvalidDataException(UiLanguage.T("Некорректные значения дополнительных полей.", "Invalid additional field values."));
                     foreach (string tag in entry.Tags)
                         if (String.IsNullOrWhiteSpace(tag) || tag.Length > 60)
-                            throw new InvalidDataException("Некорректный тег записи.");
+                            throw new InvalidDataException(UiLanguage.T("Некорректный тег записи.", "Invalid entry tag."));
                     foreach (CollectionAction action in entry.History)
                     {
                         DateTime stamp;
@@ -448,7 +451,7 @@ namespace AppShelf
                             System.Globalization.CultureInfo.InvariantCulture,
                             System.Globalization.DateTimeStyles.RoundtripKind, out stamp) ||
                             String.IsNullOrWhiteSpace(action.Label) || action.Label.Length > 60)
-                            throw new InvalidDataException("Некорректная история записи.");
+                            throw new InvalidDataException(UiLanguage.T("Некорректная история записи.", "Invalid entry history."));
                     }
                 }
             }
@@ -462,7 +465,7 @@ namespace AppShelf
 
         internal static string CoverPath(string filename)
         {
-            if (!ValidCoverFile(filename)) throw new InvalidDataException("Недопустимое имя обложки.");
+            if (!ValidCoverFile(filename)) throw new InvalidDataException(UiLanguage.T("Недопустимое имя обложки.", "Invalid cover filename."));
             return Path.Combine(ImagesPath, filename);
         }
 
@@ -491,7 +494,7 @@ namespace AppShelf
                     encoder.Save(output);
                     output.Flush(true);
                     if (output.Length == 0 || output.Length > MaxStoredCoverBytes)
-                        throw new InvalidDataException("Размер сохранённой обложки слишком велик.");
+                        throw new InvalidDataException(UiLanguage.T("Размер сохранённой обложки слишком велик.", "Saved cover size is too large."));
                 }
                 return filename;
             }
@@ -506,9 +509,9 @@ namespace AppShelf
         internal static string ImportCoverFile(string source)
         {
             FileInfo info = new FileInfo(source);
-            if (!info.Exists) throw new FileNotFoundException("Не найден файл обложки.", source);
+            if (!info.Exists) throw new FileNotFoundException(UiLanguage.T("Не найден файл обложки.", "Cover file not found."), source);
             if (info.Length == 0 || info.Length > MaxCoverSourceBytes)
-                throw new InvalidDataException("Файл обложки должен быть меньше 6 МБ.");
+                throw new InvalidDataException(UiLanguage.T("Файл обложки должен быть меньше 6 МБ.", "Cover file must be smaller than 6 MB."));
             using (FileStream input = File.OpenRead(source))
                 return SaveCoverPng(input);
         }
@@ -518,7 +521,7 @@ namespace AppShelf
             Uri address;
             if (!Uri.TryCreate(url, UriKind.Absolute, out address) ||
                 (address.Scheme != Uri.UriSchemeHttp && address.Scheme != Uri.UriSchemeHttps))
-                throw new InvalidDataException("Нужна ссылка HTTP(S) на изображение.");
+                throw new InvalidDataException(UiLanguage.T("Нужна ссылка HTTP(S) на изображение.", "An HTTP(S) image link is required."));
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create(address);
             request.UserAgent = "AppShelf/2.17";
             request.Timeout = 10000;
@@ -530,16 +533,16 @@ namespace AppShelf
             using (MemoryStream bytes = new MemoryStream())
             {
                 if (input == null || response.ContentLength > MaxCoverSourceBytes)
-                    throw new InvalidDataException("Изображение слишком велико или недоступно.");
+                    throw new InvalidDataException(UiLanguage.T("Изображение слишком велико или недоступно.", "Image is too large or unavailable."));
                 byte[] chunk = new byte[16384];
                 int read;
                 while ((read = input.Read(chunk, 0, chunk.Length)) > 0)
                 {
                     if (bytes.Length + read > MaxCoverSourceBytes)
-                        throw new InvalidDataException("Изображение превышает 6 МБ.");
+                        throw new InvalidDataException(UiLanguage.T("Изображение превышает 6 МБ.", "Image exceeds 6 MB."));
                     bytes.Write(chunk, 0, read);
                 }
-                if (bytes.Length == 0) throw new InvalidDataException("Получен пустой файл.");
+                if (bytes.Length == 0) throw new InvalidDataException(UiLanguage.T("Получен пустой файл.", "Empty file received."));
                 bytes.Position = 0;
                 return SaveCoverPng(bytes);
             }
@@ -597,18 +600,18 @@ namespace AppShelf
         {
             FileInfo info = new FileInfo(filename);
             if (!info.Exists || info.Length <= 0 || info.Length > MaxDocumentBytes)
-                throw new InvalidDataException("JSON должен быть непустым файлом размером до 16 МБ.");
+                throw new InvalidDataException(UiLanguage.T("JSON должен быть непустым файлом размером до 16 МБ.", "JSON must be a non-empty file up to 16 MB."));
             CollectionImportShape input;
             using (FileStream source = File.OpenRead(filename))
                 input = (CollectionImportShape)new DataContractJsonSerializer(
                     typeof(CollectionImportShape)).ReadObject(source);
             if (input == null || (input.Version != 0 && input.Version != 1))
-                throw new InvalidDataException("Неподдерживаемая версия подборок.");
+                throw new InvalidDataException(UiLanguage.T("Неподдерживаемая версия подборок.", "Unsupported collections version."));
             List<CollectionDefinition> imported = input.Collections;
             if (imported == null)
             {
                 if (String.IsNullOrWhiteSpace(input.Name))
-                    throw new InvalidDataException("В JSON нет названия подборки или массива collections.");
+                    throw new InvalidDataException(UiLanguage.T("В JSON нет названия подборки или массива collections.", "JSON has no collection name or collections array."));
                 imported = new List<CollectionDefinition>
                 {
                     new CollectionDefinition
@@ -644,7 +647,7 @@ namespace AppShelf
                     new DataContractJsonSerializer(typeof(CollectionDocument)).WriteObject(output, document);
                     output.Flush(true);
                     if (output.Length > MaxDocumentBytes)
-                        throw new InvalidDataException("JSON подборки превышает допустимые 16 МиБ.");
+                        throw new InvalidDataException(UiLanguage.T("JSON подборки превышает допустимые 16 МиБ.", "Collection JSON exceeds the 16 MiB limit."));
                 }
                 if (File.Exists(filename)) File.Replace(temporary, filename, null);
                 else File.Move(temporary, filename);
@@ -660,7 +663,7 @@ namespace AppShelf
         {
             FileInfo info = new FileInfo(path);
             if (info.Length > MaxDocumentBytes)
-                throw new InvalidDataException("Файл подборок превышает допустимый размер.");
+                throw new InvalidDataException(UiLanguage.T("Файл подборок превышает допустимый размер.", "Collections file exceeds the size limit."));
             using (FileStream stream = File.OpenRead(path))
                 return ReadDocument(stream);
         }
@@ -675,13 +678,13 @@ namespace AppShelf
                 canSave = false;
                 try
                 {
-                    warning = "Основной collections.json отсутствует. Загружена резервная копия; сохранение отключено.";
+                    warning = UiLanguage.T("Основной collections.json отсутствует. Загружена резервная копия; сохранение отключено.", "Main collections.json is missing. Backup loaded; saving disabled.");
                     return Read(FilePath + ".bak");
                 }
                 catch (Exception ex)
                 {
                     ConfigStore.Log(ex);
-                    warning = "Файл подборок отсутствует, резервная копия повреждена. Сохранение отключено.";
+                    warning = UiLanguage.T("Файл подборок отсутствует, резервная копия повреждена. Сохранение отключено.", "Collections file is missing and backup is corrupt. Saving disabled.");
                     return new CollectionDocument();
                 }
             }
@@ -690,8 +693,8 @@ namespace AppShelf
             {
                 ConfigStore.Log(error);
                 canSave = false;
-                warning = "Не удалось прочитать Collections\\collections.json. Файл не будет перезаписан. " +
-                    "Проверь сохранённый файл и его копию .bak. " + error.Message;
+                warning = UiLanguage.T("Не удалось прочитать Collections\\collections.json. Файл не будет перезаписан. ", "Could not read Collections\\collections.json. The file will not be overwritten. ") +
+                    UiLanguage.T("Проверь сохранённый файл и его копию .bak. ", "Check the saved file and its .bak copy. ") + error.Message;
                 try
                 {
                     if (File.Exists(FilePath + ".bak")) return Read(FilePath + ".bak");
@@ -717,8 +720,8 @@ namespace AppShelf
                     // current collections.json and its .bak remain untouched.
                     if (stream.Length > MaxDocumentBytes)
                         throw new InvalidDataException(
-                            "Подборки занимают более 16 МиБ. Изменения не сохранены; " +
-                            "уменьши размер данных или импортируемой подборки.");
+                            UiLanguage.T("Подборки занимают более 16 МиБ. Изменения не сохранены; ", "Collections exceed 16 MiB. Changes were not saved; ") +
+                            UiLanguage.T("уменьши размер данных или импортируемой подборки.", "reduce the data size or imported collection."));
                 }
                 if (File.Exists(FilePath)) File.Replace(temporary, FilePath, FilePath + ".bak", true);
                 else File.Move(temporary, FilePath);
