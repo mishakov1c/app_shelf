@@ -629,7 +629,7 @@ namespace AppShelf
                 })) continue;
                 if (next.WidgetIndicators.Count >= 6)
                     throw new InvalidOperationException(UiLanguage.T("Недостаточно места для переноса сетевых индикаторов. Освободите место в нижней панели и повторите.", "Not enough room to migrate network indicators. Free up space in the bottom panel and try again."));
-                string title = key == "route" ? "Сеть" :
+                string title = key == "route" ? UiLanguage.T("Сеть", "Network") :
                     LegacyNetworkTargets.Label(LegacyNetworkTargets.Resolve(source, key == "network1" ? 1 : 2), key == "network1" ? 1 : 2);
                 if (title.Length > 100) title = title.Substring(0, 99) + "…";
                 next.WidgetIndicators.Add(new PluginWidgetPlacementConfig {

@@ -74,7 +74,7 @@ namespace AppShelf
             error = null;
             if (index != 1 && index != 2)
             {
-                error = "Недопустимый номер проверки.";
+                error = UiLanguage.T("Недопустимый номер проверки.", "Invalid check number.");
                 return false;
             }
             mode = String.IsNullOrWhiteSpace(mode) ? "default" : mode.Trim().ToLowerInvariant();
@@ -87,13 +87,13 @@ namespace AppShelf
             }
             if (mode != "icmp" && mode != "https" && mode != "tcp")
             {
-                error = "Неизвестный тип проверки.";
+                error = UiLanguage.T("Неизвестный тип проверки.", "Unknown check type.");
                 return false;
             }
             if (value.Length == 0 || value.Length > 512 ||
                 value.IndexOfAny(new char[] { '\r', '\n', '\t', ' ' }) >= 0)
             {
-                error = "Укажи один адрес без пробелов (не более 512 символов).";
+                error = UiLanguage.T("Укажи один адрес без пробелов (не более 512 символов).", "Enter one address without spaces (up to 512 characters).");
                 return false;
             }
             string host = value;
@@ -106,7 +106,7 @@ namespace AppShelf
                     uri.Fragment.Length != 0 ||
                     uri.Host.Length == 0 || Uri.CheckHostName(uri.Host) == UriHostNameType.Unknown)
                 {
-                    error = "Для HTTPS укажи полный адрес https://site.example/path без логина и фрагмента.";
+                    error = UiLanguage.T("Для HTTPS укажи полный адрес https://site.example/path без логина и фрагмента.", "For HTTPS, enter a full address such as https://site.example/path without credentials or a fragment.");
                     return false;
                 }
                 host = uri.Host;
@@ -120,7 +120,7 @@ namespace AppShelf
                     !Int32.TryParse(value.Substring(separator + 1), out port) ||
                     port < 1 || port > 65535)
                 {
-                    error = "Для TCP укажи host:port, например server.company.local:443.";
+                    error = UiLanguage.T("Для TCP укажи host:port, например server.company.local:443.", "For TCP, enter host:port, e.g. server.company.local:443.");
                     return false;
                 }
                 host = value.Substring(0, separator);
@@ -133,7 +133,7 @@ namespace AppShelf
                     '/', '\\', '@', '?', '#', '%', '[', ']', ' ' }) >= 0 ||
                  Uri.CheckHostName(host) == UriHostNameType.Unknown))
             {
-                error = "Некорректный адрес узла. Укажи домен или IP без протокола.";
+                error = UiLanguage.T("Некорректный адрес узла. Укажи домен или IP без протокола.", "Invalid host address. Enter a domain or IP without a protocol.");
                 return false;
             }
             target = new Target { Mode = mode, Value = value, Host = host, Port = port };
@@ -151,7 +151,7 @@ namespace AppShelf
 
         internal static string Label(Target target, int index)
         {
-            return target.Mode == "default" ? DefaultHost(index) : target.Value ?? ("Проверка " + index);
+            return target.Mode == "default" ? DefaultHost(index) : target.Value ?? (UiLanguage.T("Проверка ", "Check ") + index);
         }
 
     }

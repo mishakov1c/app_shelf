@@ -9,3 +9,7 @@ using System.Reflection;
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
     "Индикатор доступных обновлений в нижней панели: количество новых версий ядра и плагинов, подсказка с версиями, открытие общего центра обновлений.\n" +
     "Работает во всех режимах панели, скрывается при отсутствии обновлений и не зависит от всплывающих уведомлений.")]
+
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
+    "Available updates indicator in the bottom panel: number of new core and plugin versions, version tooltip and a link to the update center.\n" +
+    "Works in every panel mode, hides when no updates are available and does not depend on pop-up notifications.")]

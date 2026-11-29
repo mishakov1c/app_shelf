@@ -4620,14 +4620,14 @@ namespace AppShelf
                     bool expectedNetworkFailure = IsExpectedWeatherNetworkFailure(ex, out tlsFailure);
                     if (!expectedNetworkFailure)
                         ConfigStore.Log(new InvalidOperationException(
-                            "Ошибка погоды для '" + city + "' (" + provider + ")", ex));
+                            UiLanguage.T("Ошибка погоды для '", "Weather error for '") + city + "' (" + provider + ")", ex));
                     else if (tlsFailure)
                     {
                         string reason = WeatherErrorText(ex);
                         string key = city + "|" + provider + "|" + reason;
                         if (_loggedWeatherTlsFailures.Add(key))
                             ConfigStore.Log(new InvalidOperationException(
-                                "Погода: проблема TLS/HTTPS для '" + city +
+                                UiLanguage.T("Погода: проблема TLS/HTTPS для '", "Weather: TLS/HTTPS issue for '") + city +
                                 "' (" + provider + "): " + reason + "."));
                     }
                     _lastWeatherCity = city;
@@ -6647,7 +6647,7 @@ namespace AppShelf
         private static string CompiledReleaseNotes(string versionText)
         {
             string notesVersion = null;
-            string notes = null;
+            string notes = null, notesEnglish = null;
             object[] metadata = typeof(MainWindow).Assembly.GetCustomAttributes(
                 typeof(System.Reflection.AssemblyMetadataAttribute), false);
             foreach (object attribute in metadata)
@@ -6657,7 +6657,10 @@ namespace AppShelf
                 if (value == null) continue;
                 if (value.Key == "AppShelf.ReleaseNotesVersion") notesVersion = value.Value;
                 else if (value.Key == "AppShelf.ReleaseNotes") notes = value.Value;
+                else if (value.Key == "AppShelf.ReleaseNotesEn") notesEnglish = value.Value;
             }
+            if (UiLanguage.Current == UiLanguage.English && !String.IsNullOrWhiteSpace(notesEnglish))
+                notes = notesEnglish;
             // Fail closed when release preparation updates the number but not the notes.
             return String.Equals(notesVersion, versionText, StringComparison.Ordinal) &&
                 !String.IsNullOrWhiteSpace(notes) ? notes : null;
@@ -8829,10 +8832,10 @@ namespace AppShelf
         private static void RunApplication()
         {
             try { NetworkTls.Configure(); }
-            catch (Exception ex) { ConfigStore.Log(new InvalidOperationException("Ошибка настройки TLS", ex)); }
+            catch (Exception ex) { ConfigStore.Log(new InvalidOperationException(UiLanguage.T("Ошибка настройки TLS", "TLS setup error"), ex)); }
             Application app = new Application();
             try { FluentUi.Install(app); }
-            catch (Exception ex) { ConfigStore.Log(new InvalidOperationException("Ошибка оформления AppShelf", ex)); }
+            catch (Exception ex) { ConfigStore.Log(new InvalidOperationException(UiLanguage.T("Ошибка оформления AppShelf", "AppShelf appearance setup error"), ex)); }
             app.DispatcherUnhandledException += delegate(object sender,
                 System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
             {

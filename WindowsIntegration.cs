@@ -33,7 +33,7 @@ namespace AppShelf
             string filename = Process.GetCurrentProcess().MainModule.FileName;
             if (String.IsNullOrWhiteSpace(filename) ||
                 filename.IndexOf('"') >= 0 || !Path.IsPathRooted(filename))
-                throw new InvalidOperationException("Не удалось определить путь к AppShelf.exe.");
+                throw new InvalidOperationException(UiLanguage.T("Не удалось определить путь к AppShelf.exe.", "Could not determine the AppShelf.exe path."));
             return Path.GetFullPath(filename);
         }
 
@@ -75,7 +75,7 @@ namespace AppShelf
             }
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKeyPath))
             {
-                if (key == null) throw new InvalidOperationException("Нет доступа к автозапуску Windows.");
+                if (key == null) throw new InvalidOperationException(UiLanguage.T("Нет доступа к автозапуску Windows.", "Windows startup settings are inaccessible."));
                 key.SetValue(AppValueName, command, RegistryValueKind.String);
             }
         }
