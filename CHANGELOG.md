@@ -5,6 +5,26 @@
 
 ## [Unreleased]
 
+## [2.27.0] — 2026-12-01
+
+### Русский
+- Единый центр обновлений AppShelf и плагинов с разделами AppShelf, Плагины и Автопроверка. Компактные карточки, состояния отдельных источников, список изменений и согласованные действия проверки, скачивания и установки.
+- Карточки состояния, автоматической проверки, уведомлений и предварительных версий; переключатели и компактный выбор периодичности.
+- Публичные JSON-манифесты ядра, ClipboardPlugin и NetworkPlugin без GitHub REST API, независимые кеши и ограничения источников; сторонние GitHub-плагины сохраняют REST API.
+- Ручная проверка, отдельное и повторное скачивание, подтверждённая переустановка той же версии плагина, проверка HTTPS, размера и SHA-256, защита от отката и сохранение резервных копий.
+- Локализованные названия плагинов RU/EN, совместимость старых пакетов, необязательные поля nameRu/nameEn без изменения ID и API v1.
+- Прямой пункт менеджера плагинов, «Обновления» выше «О программе», независимая настройка видимости строки состояния и подсказок.
+- Ручная приёмка всех четырёх бет: 64/64; автоматическая регрессия beta.4 прошла. Стабильный выпуск использует тот же функциональный код, что и принятая beta.4.
+
+### English
+- Unified AppShelf and plugin update center with core, plugins and automatic checks tabs. Compact cards, per-source status, release notes and consistent check, download and install actions.
+- Status, automatic checks, notifications and pre-release cards with compact switches and interval selector.
+- Public JSON manifests for AppShelf, ClipboardPlugin and NetworkPlugin without GitHub REST API requests; independent source caches and cooldowns. Third-party GitHub plugins retain REST API support.
+- Manual fresh checks, separate and repeat downloads, confirmed same-version plugin reinstall, HTTPS/size/SHA-256 verification, downgrade protection and existing backup safeguards.
+- RU/EN plugin display names, legacy package compatibility and optional nameRu/nameEn fields without changing IDs or API v1.
+- Direct Plugin manager entry, Updates above About, and optional status and hints row.
+- All four beta desktop acceptance checklists passed (64/64); full beta.4 CI regression passed. The stable release uses the accepted beta.4 functional code.
+
 ## [2.27.0-beta.4] — 2026-12-01
 
 ### Русский

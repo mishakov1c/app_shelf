@@ -2,8 +2,8 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.27.0.0")]
 [assembly: AssemblyFileVersion("2.27.0.0")]
-[assembly: AssemblyInformationalVersion("2.27.0-beta.4")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.27.0-beta.4")]
+[assembly: AssemblyInformationalVersion("2.27.0")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.27.0")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
     "Автопроверка: карточки состояния, проверки, уведомлений и предварительных версий; компактные переключатели.\n" +
     "Компактные карточки центра обновлений, статусы источников и согласованная компоновка.\n" +
@@ -14,7 +14,7 @@ using System.Reflection;
     "Ручная проверка обновлений, отдельное и повторное скачивание с проверкой HTTPS, размера и SHA-256.\n" +
     "Подтверждённая переустановка той же версии плагина с защитой от отката.\n" +
     "Сохранены улучшения 2.26.1: компактные индикаторы и погода без повторения города в строке.\n" +
-    "Сохранены данные, резервные копии и ограничения GitHub. Предварительная версия; полная регрессия выполняется в CI.")]
+    "Сохранены данные, резервные копии и ограничения GitHub. Ручная приёмка четырёх бет пройдена (64/64).")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
     "Automatic checks: status, checks, notifications and pre-release cards with compact switches.\n" +
     "Compact update center cards, per-source status and consistent layout.\n" +
@@ -25,4 +25,4 @@ using System.Reflection;
     "Manual update checks and separate/repeat downloads with HTTPS, size and SHA-256 validation.\n" +
     "Confirmed same-version plugin reinstalls with downgrade protection.\n" +
     "Includes 2.26.1 compact indicators and weather without the repeated city name.\n" +
-    "User data, backups and GitHub limits are preserved. Prerelease; full regression runs in CI.")]
+    "User data, backups and GitHub limits are preserved. All four beta desktop acceptance checklists passed (64/64).")]
