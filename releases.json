@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.27.0-beta.3",
+      "body": "### Русский\r\n- Центр обновлений: компактная карточка AppShelf, отдельный блок списка изменений, единый стиль вкладок и кнопок.\r\n- Карточки плагинов с иконками, версией, состоянием и компактной кнопкой «Подробнее» вместо растянутых кнопок.\r\n- Статусы проверки отдельных источников; отсутствие проверки и ошибки не выдаются за актуальную версию. Напоминание показывается только при доступных обновлениях.\r\n- Сохранены прежние проверка, скачивание, установка, выбор каналов и защитные механизмы. Ручная визуальная приёмка ожидается.\r\n\r\n### English\r\n- Update center: compact AppShelf card, separate release notes panel and consistent tabs and buttons.\r\n- Plugin cards with icons, installed version, status and compact Details action.\r\n- Per-source check status; unchecked and failed sources are not shown as up to date. Snooze appears only when updates are available.\r\n- Existing checking, downloading, installation, channels and safeguards remain unchanged. Desktop visual acceptance pending.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 938496,
+          "digest": "sha256:7b0d2a29cda3387cd410575e379d7b9b7dda2041f2656eb3d4112026ef21625b",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.0-beta.3/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15103,
+          "digest": "sha256:990e7d4b800dfc35d97d57e684018604294350d8011db7fe4072ab9c56b46aaa",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.0-beta.3/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12619,
+          "digest": "sha256:7236bdfff9ecf54ef87191a2f8f3f4d1f3e42633bdd90a2708c1c7a71259e29f",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.0-beta.3/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.27.0-beta.2",
       "body": "### Русский\r\n- Локализованные отображаемые имена плагинов в менеджере, центре обновлений, подтверждениях установки и удаления, выборе виджетов и уведомлениях.\r\n- Необязательные поля манифеста nameRu и nameEn; старые пакеты AppShelf, Clipboard, Network и демонстрационные плагины получают отображаемые имена без переустановки.\r\n- При отсутствии перевода используется английское имя; технический суффикс Plugin скрывается в отображаемом имени. ID, API v1, версии, файлы, источники обновлений и пользовательские данные не меняются.\r\n- Окна и содержимое самих плагинов остаются ответственностью их процессов. Ручная приёмка второй беты ожидается.\r\n\r\n### English\r\n- Localized plugin display names in the manager, update center, install/remove confirmations, widget picker and notifications.\r\n- Optional manifest nameRu and nameEn fields; existing Clipboard, Network and demo packages receive friendly names without reinstalling.\r\n- English fallback for missing translations and technical Plugin suffix removal; package IDs, API v1, versions, files, update sources and user data are unchanged.\r\n- Plugin-owned windows and content remain the responsibility of plugin processes. Desktop acceptance is pending.",
       "draft": false,
