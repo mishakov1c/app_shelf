@@ -1781,6 +1781,14 @@ public static class Package6Tests
                     CheckBox notify = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdateNotify"));
                     CheckBox previews = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdatePreviews"));
                     ComboBox interval = Controls<ComboBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdateInterval"));
+                    Assert(Controls<Border>(d).Exists(x => Object.Equals(x.Tag, "UpdateSettingsSummary") && x.IsVisible) &&
+                        Controls<Border>(d).Exists(x => Object.Equals(x.Tag, "UpdateSettingsChecks")) &&
+                        Controls<Border>(d).Exists(x => Object.Equals(x.Tag, "UpdateSettingsNotifications")) &&
+                        Controls<Border>(d).Exists(x => Object.Equals(x.Tag, "UpdateSettingsPreviews")), "Automatic settings cards missing");
+                    core.ApplyTemplate(); plugins.ApplyTemplate();
+                    Assert(core.Template.FindName("UpdateSwitchTrack", core) is Border &&
+                        plugins.Template.FindName("UpdateSwitchKnob", plugins) is Border && interval.Width == 150,
+                        "Automatic settings switch template or compact interval missing");
                     Assert(core.IsChecked == true && plugins.IsChecked == true && startup.IsChecked == true &&
                         notify.IsChecked == true && previews.IsChecked == false && (int)((ComboBoxItem)interval.SelectedItem).Tag == 24,
                         "Automatic update defaults incorrect");

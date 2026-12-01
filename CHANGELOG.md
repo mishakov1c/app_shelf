@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [2.27.0-beta.4] — 2026-12-01
+
+### Русский
+- Вкладка «Автопроверка» оформлена в едином стиле центра обновлений: отдельная карточка состояния, три смысловые группы, переключатели справа, компактный выбор периодичности.
+- Состояние последней проверки, ошибки, отложенные уведомления и доступные обновления показаны без ложного статуса актуальности; технические пояснения перенесены в подсказки.
+- Сохранены значения настроек, ручное сохранение, расписание, каналы и все защитные механизмы. Визуальная приёмка ожидается.
+
+### English
+- Automatic checks uses the same update center design: a status card, three settings groups, right-aligned switches and a compact interval selector.
+- Accurate check status, errors, snoozed notifications and available updates; technical details in tooltips.
+- Existing settings, explicit save, schedules, channels and safeguards are unchanged. Desktop visual acceptance pending.
+
 ## [2.27.0-beta.3] — 2026-12-01
 
 ### Русский

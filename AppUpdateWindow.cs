@@ -447,6 +447,9 @@ namespace AppShelf
             switch (id)
             {
                 case "core": geometry = "M3,4 H21 V16 H3 Z M9,20 H15 M12,16 V20"; break;
+                case "refresh": geometry = "M21,3 V9 H15 M21,9 A9,9 0 1 0 20,17"; break;
+                case "bell": geometry = "M4,17 H20 L18,14 V9 A6,6 0 0 0 6,9 V14 Z M10,20 Q12,23 14,20"; break;
+                case "preview": geometry = "M9,3 H15 M10,3 V10 L4,20 Q4,21 6,21 H18 Q20,21 20,20 L14,10 V3 M7,15 H17"; break;
                 case "mishakov1c.clipboard":
                 case "mishakov1c.clipboard.rustpreview":
                     geometry = "M8,5 H5 V21 H19 V5 H16 M8,3 H16 V7 H8 Z M8,11 H16 M8,15 H16"; break;
@@ -498,6 +501,77 @@ namespace AppShelf
             else label.Text = UiLanguage.T("Не проверено", "Not checked");
         }
 
+        // Preserve CheckBox semantics and automation while rendering a full-width switch row.
+        private static Style UpdateSwitchStyle()
+        {
+            ControlTemplate template = new ControlTemplate(typeof(CheckBox));
+            FrameworkElementFactory row = new FrameworkElementFactory(typeof(DockPanel));
+            row.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
+            row.SetValue(DockPanel.LastChildFillProperty, true);
+            FrameworkElementFactory track = new FrameworkElementFactory(typeof(Border));
+            track.Name = "UpdateSwitchTrack";
+            track.SetValue(DockPanel.DockProperty, Dock.Right);
+            track.SetValue(FrameworkElement.WidthProperty, 36.0);
+            track.SetValue(FrameworkElement.HeightProperty, 22.0);
+            track.SetValue(FrameworkElement.MarginProperty, new Thickness(12, 0, 0, 0));
+            track.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            track.SetValue(Border.CornerRadiusProperty, new CornerRadius(11));
+            track.SetValue(Border.BackgroundProperty, FluentUi.Brush("#354154"));
+            track.SetValue(Border.BorderBrushProperty, FluentUi.BorderColor);
+            track.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            FrameworkElementFactory knob = new FrameworkElementFactory(typeof(Border));
+            knob.Name = "UpdateSwitchKnob";
+            knob.SetValue(FrameworkElement.WidthProperty, 16.0);
+            knob.SetValue(FrameworkElement.HeightProperty, 16.0);
+            knob.SetValue(FrameworkElement.MarginProperty, new Thickness(2, 0, 2, 0));
+            knob.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+            knob.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            knob.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+            knob.SetValue(Border.BackgroundProperty, WhiteBrush);
+            track.AppendChild(knob);
+            row.AppendChild(track);
+            FrameworkElementFactory caption = new FrameworkElementFactory(typeof(ContentPresenter));
+            caption.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            caption.SetBinding(ContentPresenter.ContentProperty, new System.Windows.Data.Binding("Content") {
+                RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            row.AppendChild(caption);
+            template.VisualTree = row;
+            Trigger on = new Trigger { Property = CheckBox.IsCheckedProperty, Value = true };
+            on.Setters.Add(new Setter(Border.BackgroundProperty, FluentUi.Brush("#5179AD"), "UpdateSwitchTrack"));
+            on.Setters.Add(new Setter(Border.BorderBrushProperty, FluentUi.Brush("#5179AD"), "UpdateSwitchTrack"));
+            on.Setters.Add(new Setter(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Right, "UpdateSwitchKnob"));
+            template.Triggers.Add(on);
+            Trigger focus = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
+            focus.Setters.Add(new Setter(Border.BorderBrushProperty, WhiteBrush, "UpdateSwitchTrack"));
+            focus.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(2), "UpdateSwitchTrack"));
+            template.Triggers.Add(focus);
+            Trigger disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+            disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.5));
+            template.Triggers.Add(disabled);
+            Style style = new Style(typeof(CheckBox));
+            style.Setters.Add(new Setter(Control.TemplateProperty, template));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, WhiteBrush));
+            style.Setters.Add(new Setter(FrameworkElement.CursorProperty, System.Windows.Input.Cursors.Hand));
+            style.Setters.Add(new Setter(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch));
+            return style;
+        }
+
+        private static StackPanel UpdateSettingsCard(StackPanel parent, string tag, string glyph, string title)
+        {
+            StackPanel body = new StackPanel();
+            DockPanel heading = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 8) };
+            FrameworkElement icon = UpdateGlyph(glyph);
+            icon.Width = icon.Height = 18;
+            DockPanel.SetDock(icon, Dock.Left); heading.Children.Add(icon);
+            TextBlock label = Text(title, 15, WhiteBrush);
+            label.FontWeight = FontWeights.SemiBold; label.TextWrapping = TextWrapping.Wrap;
+            heading.Children.Add(label); body.Children.Add(heading);
+            Border card = UpdateCard(body);
+            card.Tag = tag;
+            parent.Children.Add(card);
+            return body;
+        }
+
         private void ShowUpdateCenter(Window owner, string initialSection)
         {
             if (_automaticUpdateWindow != null) { _automaticUpdateWindow.Activate(); return; }
@@ -521,7 +595,7 @@ namespace AppShelf
             Button check = UpdateCenterButton(UiLanguage.T("Проверить сейчас", "Check now"), true);
             Button close = UpdateCenterButton(UiLanguage.T("Закрыть", "Close"), false);
             close.Margin = new Thickness(0);
-            actions.Children.Add(save); actions.Children.Add(check); actions.Children.Add(close);
+            actions.Children.Add(check); actions.Children.Add(save); actions.Children.Add(close);
             close.Click += delegate { dialog.Close(); };
             StackPanel layout = new StackPanel();
             ScrollViewer scroll = new ScrollViewer { Content = layout, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -639,31 +713,77 @@ namespace AppShelf
                 }
                 catch (Exception error) { ConfigStore.Log(error); pluginStatus.Text = error.Message; }
             };
-            Func<string, bool, string, CheckBox> option = delegate(string label, bool value, string tag)
+            settingsPanel.Margin = new Thickness(0, 6, 0, 0);
+            StackPanel checkSettings = UpdateSettingsCard(settingsPanel, "UpdateSettingsChecks", "refresh",
+                UiLanguage.T("Автоматическая проверка", "Automatic checks"));
+            Style switchStyle = UpdateSwitchStyle();
+            Func<StackPanel, string, bool, string, CheckBox> option = delegate(StackPanel parent, string label, bool value, string tag)
             {
-                CheckBox box = new CheckBox { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap },
-                    IsChecked = value, Foreground = WhiteBrush, Tag = tag, Margin = new Thickness(0, 8, 0, 3) };
-                settingsPanel.Children.Add(box); return box;
+                CheckBox box = new CheckBox { Content = new TextBlock { Text = label, FontSize = 13,
+                        Foreground = WhiteBrush, TextWrapping = TextWrapping.Wrap },
+                    IsChecked = value, Style = switchStyle, Tag = tag, MinHeight = 30,
+                    Margin = new Thickness(0, 2, 0, 3) };
+                System.Windows.Automation.AutomationProperties.SetName(box, label);
+                parent.Children.Add(box); return box;
             };
-            CheckBox core = option(UiLanguage.T("Автоматически проверять обновления AppShelf", "Automatically check for AppShelf updates"), _config.AutoCheckCoreUpdates != false, "AutoUpdateCore");
-            CheckBox plugins = option(UiLanguage.T("Автоматически проверять обновления плагинов", "Automatically check for plugin updates"), _config.AutoCheckPluginUpdates != false, "AutoUpdatePlugins");
-            TextBlock intervalLabel = Text(UiLanguage.T("Периодичность проверки", "Check interval"), 12, MutedBrush); intervalLabel.Margin = new Thickness(0, 12, 0, 4);
-            settingsPanel.Children.Add(intervalLabel);
-            ComboBox interval = new ComboBox { Tag = "AutoUpdateInterval", MinHeight = 30 };
+            CheckBox core = option(checkSettings, UiLanguage.T("Обновления AppShelf", "AppShelf updates"), _config.AutoCheckCoreUpdates != false, "AutoUpdateCore");
+            CheckBox plugins = option(checkSettings, UiLanguage.T("Обновления плагинов", "Plugin updates"), _config.AutoCheckPluginUpdates != false, "AutoUpdatePlugins");
+            checkSettings.Children.Add(new Border { Height = 1, Background = UpdateCardBorder, Margin = new Thickness(0, 6, 0, 8) });
+            DockPanel cadence = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 4) };
+            TextBlock intervalLabel = Text(UiLanguage.T("Периодичность", "Check interval"), 13, WhiteBrush);
+            intervalLabel.TextWrapping = TextWrapping.Wrap;
+            intervalLabel.Margin = new Thickness(0, 0, 8, 0);
+            ComboBox interval = new ComboBox { Tag = "AutoUpdateInterval", MinHeight = 30, Width = 150 };
+            System.Windows.Automation.AutomationProperties.SetName(interval, intervalLabel.Text);
             foreach (int hours in new[] { 1, 3, 6, 12, 24 })
             {
                 ComboBoxItem item = new ComboBoxItem { Content = hours == 24 ? UiLanguage.T("Раз в сутки", "Once a day") : hours == 1 ? UiLanguage.T("Каждый час", "Every hour") : UiLanguage.T("Каждые ", "Every ") + hours + UiLanguage.T(" ч.", " h"), Tag = hours };
                 interval.Items.Add(item);
                 if (hours == AppUpdate.AutoState.Interval(_config.AutoUpdateIntervalHours)) interval.SelectedItem = item;
             }
-            FluentUi.StyleComboBox(interval); settingsPanel.Children.Add(interval);
-            CheckBox startup = option(UiLanguage.T("Проверять при запуске приложения", "Check at startup"), _config.AutoCheckUpdatesAtStartup != false, "AutoUpdateStartup");
-            CheckBox notify = option(UiLanguage.T("Уведомлять о новых версиях", "Notify about new versions"), _config.AutoNotifyUpdates != false, "AutoUpdateNotify");
-            CheckBox beta = option(UiLanguage.T("Проверять бета-версии AppShelf", "Check AppShelf beta releases"), _config.CheckBetaUpdates, "AutoUpdateBeta");
-            CheckBox previews = option(UiLanguage.T("Проверять предварительные версии плагинов", "Check plugin previews"), _config.AutoCheckPluginPreviews, "AutoUpdatePreviews");
-            TextBlock help = Text(UiLanguage.T("Установка только вручную. Первая фоновая проверка через минуту после запуска; повторный запуск не создаёт запросы чаще пяти минут. «Проверить сейчас» проверяет ядро и все установленные плагины по сохранённым каналам.", "Installation is manual only. The first background check runs a minute after startup; restarting does not trigger requests more often than every five minutes. Check now checks the core and all installed plugins using the saved channels."), 12, MutedBrush);
-            help.TextWrapping = TextWrapping.Wrap; help.Margin = new Thickness(0, 12, 0, 12);
-            settingsPanel.Children.Add(help);
+            FluentUi.StyleComboBox(interval);
+            DockPanel.SetDock(interval, Dock.Right); cadence.Children.Add(interval); cadence.Children.Add(intervalLabel);
+            checkSettings.Children.Add(cadence);
+            CheckBox startup = option(checkSettings, UiLanguage.T("Проверять при запуске", "Check at startup"), _config.AutoCheckUpdatesAtStartup != false, "AutoUpdateStartup");
+            startup.ToolTip = UiLanguage.T("Первая фоновая проверка через минуту после запуска; повторный запуск не создаёт запросы чаще пяти минут.", "The first background check runs a minute after startup; restarting does not trigger requests more often than every five minutes.");
+            StackPanel notificationSettings = UpdateSettingsCard(settingsPanel, "UpdateSettingsNotifications", "bell",
+                UiLanguage.T("Уведомления", "Notifications"));
+            CheckBox notify = option(notificationSettings, UiLanguage.T("Уведомлять о новых версиях", "Notify about new versions"), _config.AutoNotifyUpdates != false, "AutoUpdateNotify");
+            StackPanel previewSettings = UpdateSettingsCard(settingsPanel, "UpdateSettingsPreviews", "preview",
+                UiLanguage.T("Предварительные версии", "Pre-releases"));
+            CheckBox beta = option(previewSettings, UiLanguage.T("Бета-версии AppShelf", "AppShelf beta releases"), _config.CheckBetaUpdates, "AutoUpdateBeta");
+            CheckBox previews = option(previewSettings, UiLanguage.T("Предварительные версии плагинов", "Plugin previews"), _config.AutoCheckPluginPreviews, "AutoUpdatePreviews");
+            TextBlock previewHelp = Text(UiLanguage.T("Предварительные версии могут содержать ошибки.", "Pre-releases may contain bugs."), 12, MutedBrush);
+            previewHelp.TextWrapping = TextWrapping.Wrap; previewHelp.Margin = new Thickness(0, 6, 0, 0);
+            previewSettings.Children.Add(previewHelp);
+            DockPanel helpRow = new DockPanel { Margin = new Thickness(0, 2, 0, 8), LastChildFill = true };
+            TextBlock helpIcon = Text("ⓘ", 16, MutedBrush);
+            helpIcon.Margin = new Thickness(0, 0, 8, 0);
+            DockPanel.SetDock(helpIcon, Dock.Left); helpRow.Children.Add(helpIcon);
+            TextBlock help = Text(UiLanguage.T("Обновления устанавливаются только вручную.", "Updates are installed manually only."), 12, MutedBrush);
+            help.TextWrapping = TextWrapping.Wrap;
+            help.ToolTip = UiLanguage.T("«Проверить сейчас» проверяет ядро и все установленные плагины по сохранённым каналам.", "Check now checks the core and all installed plugins using the saved channels.");
+            helpRow.Children.Add(help); settingsPanel.Children.Add(helpRow);
+            DockPanel summaryBody = new DockPanel { LastChildFill = true };
+            System.Windows.Shapes.Path summaryIcon = new System.Windows.Shapes.Path {
+                Width = 24, Height = 24, Stretch = Stretch.Uniform, StrokeThickness = 1.6,
+                Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false };
+            DockPanel.SetDock(summaryIcon, Dock.Left); summaryBody.Children.Add(summaryIcon);
+            StackPanel summaryInfo = new StackPanel();
+            TextBlock summaryTitle = Text("", 15, WhiteBrush);
+            summaryTitle.FontWeight = FontWeights.SemiBold; summaryTitle.TextWrapping = TextWrapping.Wrap;
+            summaryTitle.Tag = "UpdateSettingsSummaryTitle";
+            TextBlock summaryTime = Text("", 12, MutedBrush);
+            summaryTime.TextWrapping = TextWrapping.Wrap; summaryTime.Margin = new Thickness(0, 4, 0, 0);
+            TextBlock summaryDetail = Text("", 12, MutedBrush);
+            summaryDetail.TextWrapping = TextWrapping.Wrap; summaryDetail.Margin = new Thickness(0, 4, 0, 0);
+            summaryInfo.Children.Add(summaryTitle); summaryInfo.Children.Add(summaryTime); summaryInfo.Children.Add(summaryDetail);
+            summaryBody.Children.Add(summaryInfo);
+            Border settingsSummary = UpdateCard(summaryBody);
+            settingsSummary.Tag = "UpdateSettingsSummary";
+            settingsSummary.Margin = new Thickness(0, 6, 0, 4);
+            layout.Children.Add(settingsSummary);
             TextBlock status = Text("", 12, MutedBrush); status.TextWrapping = TextWrapping.Wrap; status.Tag = "AutoUpdateStatus";
             status.Margin = new Thickness(0, 4, 0, 8);
             layout.Children.Add(status);
@@ -698,7 +818,8 @@ namespace AppShelf
                 status.Text = checkedAt;
                 footerStatus.Text = checkedAt;
                 footerStatus.Visibility = currentSection == "core" ? Visibility.Visible : Visibility.Collapsed;
-                status.Visibility = currentSection == "core" ? Visibility.Collapsed : Visibility.Visible;
+                status.Visibility = currentSection == "plugins" ? Visibility.Visible : Visibility.Collapsed;
+                settingsSummary.Visibility = currentSection == "settings" ? Visibility.Visible : Visibility.Collapsed;
                 if (_automaticUpdateBusy) status.Text += UiLanguage.T("\nПроверка выполняется…", "\nChecking…");
                 else if (_automaticInventoryChanged && currentSection != "core")
                     status.Text += UiLanguage.T("\nПроверьте плагины для обновления статусов.", "\nCheck plugins to refresh their status.");
@@ -709,8 +830,45 @@ namespace AppShelf
                 if (retry.HasValue && retry.Value > DateTime.UtcNow) status.Text += UiLanguage.T("\nСледующая попытка после ", "\nNext attempt after ") + retry.Value.ToLocalTime().ToString("g");
                 DateTime? later = AppUpdate.AutoState.Time(_automaticUpdateState.SnoozeTicks);
                 if (later.HasValue && later.Value > DateTime.UtcNow) status.Text += UiLanguage.T("\nУведомления отложены до ", "\nNotifications postponed until ") + later.Value.ToLocalTime().ToString("g");
+                summaryTime.Text = checkedAt;
+                summaryTitle.Foreground = MutedBrush;
+                summaryIcon.Data = Geometry.Parse("M12,2 A10,10 0 1 1 12,22 A10,10 0 1 1 12,2 M12,7 V13 M12,17 H12.2");
+                if (_automaticUpdateBusy)
+                    summaryTitle.Text = UiLanguage.T("Проверка выполняется…", "Checking…");
+                else if (_automaticInventoryChanged)
+                    summaryTitle.Text = UiLanguage.T("Требуется повторная проверка", "Check again to refresh");
+                else if (_automaticUpdateBatch == null || _automaticUpdateBatch.Checked == 0 && _automaticUpdateBatch.Failed == 0)
+                    summaryTitle.Text = UiLanguage.T("Нет актуальных результатов проверки", "No current check results");
+                else if (_automaticUpdateBatch.Failed > 0)
+                {
+                    summaryTitle.Text = UiLanguage.T("Часть источников недоступна", "Some sources are unavailable");
+                    summaryTitle.Foreground = FluentUi.Amber;
+                }
+                else if (_automaticUpdateBatch.Available.Count > 0)
+                {
+                    summaryTitle.Text = UiLanguage.T("Доступны обновления: ", "Updates available: ") + _automaticUpdateBatch.Available.Count;
+                    summaryTitle.Foreground = FluentUi.Accent;
+                }
+                else
+                {
+                    summaryTitle.Text = UiLanguage.T("Все проверенные компоненты актуальны", "All checked components are up to date");
+                    summaryTitle.Foreground = UpdateSuccessBrush;
+                    summaryIcon.Data = Geometry.Parse("M12,2 A10,10 0 1 1 12,22 A10,10 0 1 1 12,2 M7,12 L10,15 L17,8");
+                }
+                summaryIcon.Stroke = summaryTitle.Foreground;
+                summaryDetail.Text = "";
+                if (_automaticInventoryChanged && !_automaticUpdateBusy)
+                    summaryDetail.Text = UiLanguage.T("Проверьте плагины для обновления статусов.", "Check plugins to refresh their status.");
+                if (retry.HasValue && retry.Value > DateTime.UtcNow)
+                    summaryDetail.Text += (summaryDetail.Text.Length == 0 ? "" : "\n") + UiLanguage.T("Следующая попытка после ", "Next attempt after ") + retry.Value.ToLocalTime().ToString("g");
+                else if (!_automaticUpdateBusy && _automaticUpdateBatch != null && _automaticUpdateBatch.Failed > 0)
+                    summaryDetail.Text += (summaryDetail.Text.Length == 0 ? "" : "\n") + UiLanguage.T("Следующая фоновая попытка не ранее чем через 30 минут.", "The next background attempt is in at least 30 minutes.");
+                if (later.HasValue && later.Value > DateTime.UtcNow)
+                    summaryDetail.Text += (summaryDetail.Text.Length == 0 ? "" : "\n") + UiLanguage.T("Уведомления отложены до ", "Notifications postponed until ") + later.Value.ToLocalTime().ToString("g");
+                summaryDetail.Visibility = summaryDetail.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 results.Children.Clear();
-                results.Visibility = currentSection == "settings" ? Visibility.Visible : Visibility.Collapsed;
+                results.Visibility = currentSection == "settings" && _automaticUpdateBatch != null &&
+                    _automaticUpdateBatch.Available.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
                 refreshCoreStatus(_automaticUpdateBatch, _automaticUpdateBusy);
                 foreach (Action updateStatus in pluginStatusRefreshers) updateStatus();
                 if (_automaticUpdateBatch != null)
@@ -740,6 +898,8 @@ namespace AppShelf
                 if (changedChannel) resetCoreChannel();
                 if (changedPolicy) AutomaticUpdatePolicyChanged();
                 refresh(); status.Text += UiLanguage.T("\nНастройки сохранены.", "\nSettings saved.");
+                summaryDetail.Text += (summaryDetail.Text.Length == 0 ? "" : "\n") + UiLanguage.T("Настройки сохранены.", "Settings saved.");
+                summaryDetail.Visibility = Visibility.Visible;
             };
             check.Click += async delegate { if (!coreBusy && !pluginBusy) await RunAutomaticUpdateCheck(true); };
             _automaticUpdateWindow = dialog;
