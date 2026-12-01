@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.27.0-beta.4",
+      "body": "### Русский\r\n- Вкладка «Автопроверка» оформлена в едином стиле центра обновлений: отдельная карточка состояния, три смысловые группы, переключатели справа, компактный выбор периодичности.\r\n- Состояние последней проверки, ошибки, отложенные уведомления и доступные обновления показаны без ложного статуса актуальности; технические пояснения перенесены в подсказки.\r\n- Сохранены значения настроек, ручное сохранение, расписание, каналы и все защитные механизмы. Визуальная приёмка ожидается.\r\n\r\n### English\r\n- Automatic checks uses the same update center design: a status card, three settings groups, right-aligned switches and a compact interval selector.\r\n- Accurate check status, errors, snoozed notifications and available updates; technical details in tooltips.\r\n- Existing settings, explicit save, schedules, channels and safeguards are unchanged. Desktop visual acceptance pending.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 945664,
+          "digest": "sha256:5e0a4c9ea2c55ae2454d995c29ba04b1ccf4b761086c364039f785209ce95487",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.0-beta.4/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15101,
+          "digest": "sha256:73369442541fd8ad8b3ead3842a6820b6ca5c485d161946ebf5440ffc82d8975",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.0-beta.4/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12619,
+          "digest": "sha256:a34487289e31b9d2d94c5f52a319f977a59e557491da09de24bd1dabc39299a3",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.0-beta.4/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.27.0-beta.3",
       "body": "### Русский\r\n- Центр обновлений: компактная карточка AppShelf, отдельный блок списка изменений, единый стиль вкладок и кнопок.\r\n- Карточки плагинов с иконками, версией, состоянием и компактной кнопкой «Подробнее» вместо растянутых кнопок.\r\n- Статусы проверки отдельных источников; отсутствие проверки и ошибки не выдаются за актуальную версию. Напоминание показывается только при доступных обновлениях.\r\n- Сохранены прежние проверка, скачивание, установка, выбор каналов и защитные механизмы. Ручная визуальная приёмка ожидается.\r\n\r\n### English\r\n- Update center: compact AppShelf card, separate release notes panel and consistent tabs and buttons.\r\n- Plugin cards with icons, installed version, status and compact Details action.\r\n- Per-source check status; unchecked and failed sources are not shown as up to date. Snooze appears only when updates are available.\r\n- Existing checking, downloading, installation, channels and safeguards remain unchanged. Desktop visual acceptance pending.",
       "draft": false,
