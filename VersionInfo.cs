@@ -1,16 +1,14 @@
 // Shared assembly metadata for .NET Framework and .NET 8 build paths.
-// At release preparation, update the version AND the matching release notes below.
-// The About dialog reads only metadata embedded in the compiled executable.
 using System.Reflection;
-[assembly: AssemblyVersion("2.26.0.0")]
-[assembly: AssemblyFileVersion("2.26.0.0")]
-[assembly: AssemblyInformationalVersion("2.26.0")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.26.0")]
+[assembly: AssemblyVersion("2.26.1.0")]
+[assembly: AssemblyFileVersion("2.26.1.0")]
+[assembly: AssemblyInformationalVersion("2.26.1")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.26.1")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Русский и английский интерфейс AppShelf: выбор языка в настройках, применение после полного перезапуска.\n" +
-    "Переведены настройки, нижняя панель, погода, таймеры, напоминания, подборки, резервные копии и менеджер плагинов.\n" +
-    "Сохранены пользовательские данные, прежний API плагинов и идентификаторы размеров окон. Плагины переводятся отдельно.")]
+    "Компактные индикаторы нижней панели: простые индикаторы плагинов размещаются в одной строке с переносом при необходимости.\n" +
+    "Погода показывает температуру, ощущаемую температуру и состояние без повторения названия города; подробности и отметка сохранённых данных остаются доступны.\n" +
+    "Сохранены API v1, команды, размещение и настройки плагинов.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Russian and English AppShelf interface: select a language in Settings and restart AppShelf completely.\n" +
-    "Localized settings, bottom panel, weather, timers, reminders, collections, backups and plugin manager.\n" +
-    "User data, the existing plugin API and window-size identities are preserved. Plugins are localized separately.")]
+    "Compact bottom-panel indicators: simple plugin indicators use a wrapping row.\n" +
+    "Weather shows temperature, feels-like temperature and condition without repeating the city; details and cached-data status remain available.\n" +
+    "API v1, commands, placements and plugin settings are preserved.")]

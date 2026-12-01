@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.26.1] — 2026-12-01
+
+### Русский
+
+- Простые индикаторы плагинов: название и значение в одной строке с переносом при необходимости, точные повторы заголовка удалены из отображения. Подсказка сохраняет исходную информацию и действие.
+- Погода без названия города в строке; город и источник доступны в подсказке и прогнозе. Состояние сохранённых данных и ошибки остаются видимыми.
+- API v1, сложные виджеты, команды и настройки размещения сохранены. Скрытие строки подсказок — отдельная будущая задача.
+
+### English
+
+- Simple plugin indicators place title and value in a wrapping row and remove exact repeated title prefixes. Tooltips preserve original information and action.
+- Weather displays temperature, feels-like and condition; city and provider remain in details. Cached status and errors remain visible.
+- API v1, complex widgets, actions and placements unchanged. Hiding the hints bar is separate.
+
 ## [2.26.0] — 2026-11-29
 
 ### Русский
