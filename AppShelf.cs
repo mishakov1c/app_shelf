@@ -2093,7 +2093,12 @@ namespace AppShelf
 
         public string Summary()
         {
-            return City + ": " + TemperatureText(Temperature) +
+            return City + ": " + CompactSummary();
+        }
+
+        public string CompactSummary()
+        {
+            return TemperatureText(Temperature) +
                 UiLanguage.T(" · ощущается как ", " · feels like ") + TemperatureText(ApparentTemperature) +
                 " · " + DisplayCondition(Condition);
         }
@@ -3449,7 +3454,11 @@ namespace AppShelf
             _countdownChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("countdown"); };
             _rdpChip.ToolTip = UiLanguage.T("Режим антипростоя RDP. Нажми, чтобы открыть настройки.", "RDP keep-awake. Click to open settings.");
             _rdpChip.MouseLeftButtonUp += delegate { ShowSettingsSection("windows"); };
-            _weatherChip.ToolTip = UiLanguage.T("Нажми для прогноза на 7 дней. Правая кнопка — параметры.", "Click for a 7-day forecast. Right-click for settings.");
+            _weatherChip.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("ToolTip")
+            {
+                Source = _weather, Mode = System.Windows.Data.BindingMode.OneWay,
+                TargetNullValue = UiLanguage.T("Нажми для прогноза на 7 дней. Правая кнопка — параметры.", "Click for a 7-day forecast. Right-click for settings.")
+            });
             _weatherChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("weather"); };
             AttachBottomIndicatorMenu(_weatherChip, "weather", false);
             AttachBottomIndicatorMenu(_pomodoroChip, "pomodoro", false);
@@ -3993,6 +4002,12 @@ namespace AppShelf
             Button button = ActionButton("", false);
             button.Content = label;
             button.ToolTip = BottomIndicatorName(key) + UiLanguage.T(". Нажми для открытия инструмента.", ". Click to open the tool.");
+            if (key == "weather")
+                button.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("ToolTip")
+                {
+                    Source = _weather, Mode = System.Windows.Data.BindingMode.OneWay,
+                    TargetNullValue = button.ToolTip
+                });
             button.Margin = new Thickness(0, 0, 8, 8);
             button.MinHeight = 32;
             button.Click += delegate
@@ -4505,9 +4520,9 @@ namespace AppShelf
         {
             if (_lastWeather == null) return;
             string saved = _lastWeather.UpdatedAt.ToString("dd.MM HH:mm");
-            _weather.Text = (_lastWeatherIsCached ? UiLanguage.T("Погода · сохранено ", "Weather · saved ") + saved + " · " : UiLanguage.T("Погода · ", "Weather · ")) +
-                _lastWeather.Summary();
-            _weather.ToolTip = (_lastWeatherIsCached
+            _weather.Text = _lastWeather.CompactSummary() +
+                (_lastWeatherIsCached ? UiLanguage.T(" · сохранено", " · saved") : "");
+            _weather.ToolTip = _lastWeather.Summary() + "\n" + (_lastWeatherIsCached
                 ? UiLanguage.T("Сохранённые данные от ", "Cached data from ") + saved + ". " +
                   (String.IsNullOrWhiteSpace(_lastWeatherError)
                     ? UiLanguage.T("Ожидается обновление прогноза.", "Waiting for forecast refresh.")
@@ -4568,7 +4583,8 @@ namespace AppShelf
             {
                 if (_lastWeather != null) ShowWeatherSnapshot();
                 else _weather.Text = UiLanguage.T("MET Norway: ожидаем интервал обновления", "MET Norway: waiting for refresh interval");
-                _weather.ToolTip = (_lastWeatherIsCached ? UiLanguage.T("Сохранённые данные. ", "Cached data. ") : "") +
+                _weather.ToolTip = (_lastWeather != null ? _lastWeather.Summary() + "\n" : "") +
+                    (_lastWeatherIsCached ? UiLanguage.T("Сохранённые данные. ", "Cached data. ") : "") +
                     UiLanguage.T("MET Norway: следующий запрос для этого города не раньше ", "MET Norway: next request for this city no earlier than ") +
                     previousRequest.AddHours(3).ToLocalTime().ToString("dd.MM HH:mm") + ".";
                 // A warm restart should poll when the remaining cooldown ends,

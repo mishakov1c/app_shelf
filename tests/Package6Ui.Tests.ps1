@@ -713,6 +713,14 @@ public static class Package6Tests
                 Assert(bars.Count == 1 && bars[0].Value == 24 && bars[0].Maximum == 100, "Progress data missing");
                 Button primary = clickable.Child as Button;
                 Assert(primary != null && Controls<Button>(clickable).Count == 1 && primary.IsEnabled, "Indicator surface is not the only action");
+                Assert(Controls<WrapPanel>(clickable).Exists(x => x.Children.Count == 2 &&
+                    x.Children[0] is TextBlock && ((TextBlock)x.Children[0]).Text == "Network" &&
+                    x.Children[1] is TextBlock && ((TextBlock)x.Children[1]).Text == "OK"),
+                    "Simple indicator must use one wrapping row");
+                Assert(PluginWidgetView.CompactIndicatorText("Clipboard", "Clipboard · Recording") == "Recording" &&
+                    PluginWidgetView.CompactIndicatorText("Network", "Network: 572 ms") == "572 ms" &&
+                    PluginWidgetView.CompactIndicatorText("Network", "Network unavailable") == "Network unavailable",
+                    "Exact duplicate removal lost information");
                 Click(primary); Drain(); Assert(indicatorCalls == 1, "Indicator action not invoked");
                 List<Button> buttons = Controls<Button>(view);
                 Assert(buttons.Count == 2 && buttons[0].IsEnabled && !Controls<Button>(indicator)[0].IsEnabled,
@@ -1595,6 +1603,8 @@ public static class Package6Tests
                 };
                 Assert(snapshot.Summary().Contains("overcast") && snapshot.Summary().Contains("Кемерово") &&
                     snapshot.Condition == "пасмурно", "English weather changed cached or user data");
+                Assert(snapshot.CompactSummary().Contains("overcast") && snapshot.CompactSummary().Contains("feels like") &&
+                    !snapshot.CompactSummary().Contains("Кемерово"), "Compact weather must omit city only");
                 WeatherForecastWindow forecast = new WeatherForecastWindow(delegate { }, delegate { });
                 try {
                     forecast.UpdateForecast(snapshot, snapshot.City, null, false);
