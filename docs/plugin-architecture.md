@@ -12,6 +12,8 @@ Approved 24.11.2026: separate processes, language-independent protocol; existing
   "apiVersion": 1,
   "id": "example.hello",
   "name": "Hello",
+  "nameRu": "Привет",
+  "nameEn": "Hello",
   "version": "1.0.0",
   "entryPoint": "bin/Hello.exe",
   "description": "Example plugin",
@@ -20,6 +22,10 @@ Approved 24.11.2026: separate processes, language-independent protocol; existing
 ```
 
 IDs are stable, lowercase ASCII, reverse-domain-like; plugin versions remain numeric X.Y.Z. Previews use GitHub's Pre-release flag, not version suffixes; subsequent previews increment the numeric version. The installer rejects unsupported schema/API, unsafe paths, links, duplicate paths, oversized packages, missing entry points and unknown capabilities. Extraction is staged; replacing an installed version requires a greater version, or explicit same-version reinstall consent, and a failed directory replacement attempts rollback. Installed code and user data are separate under the existing profile root: `Plugins/Installed/<id>` and `Plugins/Data/<id>`. Uninstall removes code only. No arbitrary plugin code is loaded into the AppShelf process. Only install trusted packages; an independent process is not a security sandbox.
+
+### Localized display names (AppShelf 2.27.0-beta.2)
+
+The required legacy `name` remains unchanged and serves as the default English display name for new packages. Optional `nameRu` and `nameEn` are nonblank strings of at most 100 UTF-16 code units. The host chooses the current UI language without launching the plugin, falls back to the English display name if a translation is missing, and omits a trailing technical `Plugin` suffix from display only. Known legacy package IDs have host-provided RU/EN aliases, so existing packages need no reinstall. The package ID and declared name are not rewritten; technical IDs remain visible in trust/manager details. Backup inventory retains its original name and uses legacy aliases when displaying missing packages. Plugin-owned windows and commands remain localized by the plugin via the existing hello locale. API/schema versions, binary names and user data paths are unchanged.
 
 ## Next stages (not implemented by this change)
 

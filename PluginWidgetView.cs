@@ -1365,7 +1365,7 @@ namespace AppShelf
                             if (plugin.Enabled && plugin.Error == null && plugin.Manifest != null &&
                                 Array.IndexOf(plugin.Manifest.Capabilities, "widget") >= 0 &&
                                 (preferredId == null || String.Equals(plugin.Id, preferredId, StringComparison.Ordinal)))
-                                packages.Items.Add(new ComboBoxItem { Content = plugin.Manifest.Name, Tag = plugin });
+                                packages.Items.Add(new ComboBoxItem { Content = plugin.Manifest.DisplayName, Tag = plugin });
                         packages.IsEnabled = packages.Items.Count > 0;
                         if (packages.Items.Count > 0)
                         {

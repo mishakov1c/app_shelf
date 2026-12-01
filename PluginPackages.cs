@@ -26,6 +26,9 @@ namespace AppShelf
         [DataMember(Name = "apiVersion", IsRequired = true)] public int ApiVersion { get; set; }
         [DataMember(Name = "id", IsRequired = true)] public string Id { get; set; }
         [DataMember(Name = "name", IsRequired = true)] public string Name { get; set; }
+        [DataMember(Name = "nameRu", EmitDefaultValue = false)] public string NameRu { get; set; }
+        [DataMember(Name = "nameEn", EmitDefaultValue = false)] public string NameEn { get; set; }
+        internal string DisplayName { get { return PluginPackageStore.GetDisplayName(Id, Name, NameRu, NameEn); } }
         [DataMember(Name = "version", IsRequired = true)] public string Version { get; set; }
         [DataMember(Name = "entryPoint", IsRequired = true)] public string EntryPoint { get; set; }
         [DataMember(Name = "description", EmitDefaultValue = false)] public string Description { get; set; }
@@ -72,6 +75,44 @@ namespace AppShelf
     {
         // Standalone compatibility tests and installer helpers retain the Russian fallback.
         internal static Func<string, string, string> LocalizeText = delegate(string russian, string english) { return russian; };
+
+        // Display metadata is independent of package identity, version and data paths.
+        // Keep old packages readable; built-in aliases apply only to known legacy IDs.
+        internal static string GetDisplayName(string id, string name, string nameRu = null, string nameEn = null)
+        {
+            string legacyRu = null, legacyEn = null;
+            switch (id)
+            {
+                case "mishakov1c.clipboard": legacyRu = "Буфер обмена"; legacyEn = "Clipboard"; break;
+                case "mishakov1c.clipboard.rustpreview": legacyRu = "Буфер обмена (экспериментальный)"; legacyEn = "Clipboard (experimental)"; break;
+                case "appshelf.network": legacyRu = "Сеть"; legacyEn = "Network"; break;
+                case "appshelf.happ": legacyRu = legacyEn = "Happ"; break;
+                case "example.notes": legacyRu = "Заметки (демо)"; legacyEn = "Notes (demo)"; break;
+                case "example.stocks": legacyRu = "Курсы акций (демо)"; legacyEn = "Stock quotes (demo)"; break;
+            }
+            string english = String.IsNullOrWhiteSpace(nameEn) ? (legacyEn ?? name ?? id) : nameEn;
+            string russian = String.IsNullOrWhiteSpace(nameRu)
+                ? (String.IsNullOrWhiteSpace(nameEn) ? (legacyRu ?? english) : english) : nameRu;
+            return LocalizeText(WithoutTechnicalSuffix(russian), WithoutTechnicalSuffix(english));
+        }
+
+        private static string WithoutTechnicalSuffix(string value)
+        {
+            if (String.IsNullOrWhiteSpace(value)) return value;
+            value = value.Trim();
+            const string suffix = "Plugin";
+            if (value.Length > suffix.Length && value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                string display = value.Substring(0, value.Length - suffix.Length).TrimEnd();
+                if (display.Length > 0) return display;
+            }
+            return value;
+        }
+
+        private static bool ValidOptionalDisplayName(string value)
+        {
+            return value == null || (!String.IsNullOrWhiteSpace(value) && value.Length <= 100);
+        }
 
         internal const int SchemaVersion = 1;
         internal const int ApiVersion = 1;
@@ -194,6 +235,7 @@ namespace AppShelf
                 Reject(LocalizeText("Несовместимая версия схемы или API плагина.", "Incompatible plugin schema or API version."));
             ValidateId(manifest.Id);
             if (String.IsNullOrWhiteSpace(manifest.Name) || manifest.Name.Length > 100 ||
+                !ValidOptionalDisplayName(manifest.NameRu) || !ValidOptionalDisplayName(manifest.NameEn) ||
                 (manifest.Description != null && manifest.Description.Length > 2000) ||
                 (manifest.Publisher != null && manifest.Publisher.Length > 100))
                 Reject(LocalizeText("Некорректное название или описание плагина.", "Invalid plugin name or description."));
@@ -1095,8 +1137,8 @@ namespace AppShelf
             result.Sort(delegate(InstalledPlugin a, InstalledPlugin b)
             {
                 return StringComparer.CurrentCultureIgnoreCase.Compare(
-                    a.Manifest == null ? a.Id : a.Manifest.Name,
-                    b.Manifest == null ? b.Id : b.Manifest.Name);
+                    a.Manifest == null ? a.Id : a.Manifest.DisplayName,
+                    b.Manifest == null ? b.Id : b.Manifest.DisplayName);
             });
             return result;
             }

@@ -353,7 +353,7 @@ namespace AppShelf
                                 PluginManifest m = plugin.Manifest;
                                 if (plugin.Error != null || m == null || m.Update == null ||
                                     m.Update.Provider != "github" || !AppUpdate.ValidPluginRepository(m.Update.Repository)) continue;
-                                targets.Add(new AppUpdate.AutoTarget { Id = m.Id, Name = m.Name,
+                                targets.Add(new AppUpdate.AutoTarget { Id = m.Id, Name = m.DisplayName,
                                     Repository = m.Update.Repository, Installed = m.Version });
                             }
                         }
@@ -493,7 +493,7 @@ namespace AppShelf
                         InstalledPlugin plugin = entry;
                         if (plugin.Manifest == null || plugin.Error != null) continue;
                         StackPanel row = new StackPanel { Margin = new Thickness(0, 6, 0, 8) };
-                        row.Children.Add(Text(plugin.Manifest.Name + " · " + plugin.Manifest.Version, 15, WhiteBrush));
+                        row.Children.Add(Text(plugin.Manifest.DisplayName + " · " + plugin.Manifest.Version, 15, WhiteBrush));
                         if (plugin.Manifest.Update != null && plugin.Manifest.Update.Provider == "github")
                         {
                             Button update = ActionButton(UiLanguage.T("Проверить / скачать / установить…", "Check / download / install…"), false);

@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.27.0-beta.2] — 2026-12-01
+
+### Русский
+- Локализованные отображаемые имена плагинов в менеджере, центре обновлений, подтверждениях установки и удаления, выборе виджетов и уведомлениях.
+- Необязательные поля манифеста nameRu и nameEn; старые пакеты AppShelf, Clipboard, Network и демонстрационные плагины получают отображаемые имена без переустановки.
+- При отсутствии перевода используется английское имя; технический суффикс Plugin скрывается в отображаемом имени. ID, API v1, версии, файлы, источники обновлений и пользовательские данные не меняются.
+- Окна и содержимое самих плагинов остаются ответственностью их процессов. Ручная приёмка второй беты ожидается.
+
+### English
+- Localized plugin display names in the manager, update center, install/remove confirmations, widget picker and notifications.
+- Optional manifest nameRu and nameEn fields; existing Clipboard, Network and demo packages receive friendly names without reinstalling.
+- English fallback for missing translations and technical Plugin suffix removal; package IDs, API v1, versions, files, update sources and user data are unchanged.
+- Plugin-owned windows and content remain the responsibility of plugin processes. Desktop acceptance is pending.
+
 ## [2.27.0-beta.1] — 2026-12-01
 
 ### Русский

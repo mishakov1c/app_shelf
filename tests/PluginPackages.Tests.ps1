@@ -152,6 +152,40 @@ public static class PluginPackageTests {
         string unsafeManifest=Manifest("1.0.0","example.unsafe",1).Replace("\"capabilities\"","\"backupFiles\":[\"../bad\"],\"capabilities\"");
         Reject(delegate { Install(store,Package(root,unsafeManifest,null,true)); },"unsafe manifest backup path");
     }
+    static void DisplayNameChecks(string root) {
+        var previous = PluginPackageStore.LocalizeText;
+        try {
+            PluginPackageStore.LocalizeText = delegate(string ru, string en) { return ru; };
+            Assert(PluginPackageStore.GetDisplayName("mishakov1c.clipboard", "ClipboardPlugin") == "\u0411\u0443\u0444\u0435\u0440 \u043e\u0431\u043c\u0435\u043d\u0430", "legacy clipboard Russian");
+            Assert(PluginPackageStore.GetDisplayName("appshelf.network", "NetworkPlugin") == "\u0421\u0435\u0442\u044c", "legacy network Russian");
+            Assert(PluginPackageStore.GetDisplayName("example.other", "OtherPlugin") == "Other", "generic English fallback without technical suffix");
+            Assert(PluginPackageStore.GetDisplayName("example.other", "Old", null, "English") == "English", "missing Russian translation falls back to English");
+            string id = "example.localized";
+            var store = new PluginPackageStore(Path.Combine(root, "localized-profile"));
+            var old = Install(store, Package(root, Manifest("1.0.0", id, 1), null, true));
+            Assert(old.DisplayName == "Hello" && old.Name == "Hello", "legacy manifest works");
+            store.SetEnabled(id, true);
+            string data = Path.Combine(store.GetDataDirectory(id), "keep.txt");
+            File.WriteAllText(data, "keep");
+            string v2 = Manifest("1.1.0", id, 1).Replace("\"capabilities\"", "\"nameRu\":\"Russian name\",\"nameEn\":\"English name\",\"capabilities\"");
+            var updated = Install(store, Package(root, v2, null, true));
+            Assert(updated.Id == id && updated.Name == "Hello" && updated.DisplayName == "Russian name", "explicit Russian display metadata, identity unchanged");
+            Assert(!store.List()[0].Enabled && store.List()[0].Manifest.DisplayName == "Russian name", "disabled package localized without starting");
+            Assert(File.ReadAllText(data) == "keep", "localized package update preserves user data");
+            PluginPackageStore.LocalizeText = delegate(string ru, string en) { return en; };
+            Assert(store.ReadInstalled(id).DisplayName == "English name", "explicit English display metadata");
+            Assert(PluginPackageStore.GetDisplayName("mishakov1c.clipboard", "ClipboardPlugin") == "Clipboard", "legacy clipboard English");
+            Assert(PluginPackageStore.GetDisplayName("appshelf.network", "NetworkPlugin") == "Network", "legacy network English");
+            Assert(PluginPackageStore.GetDisplayName("example.notes", "NotesPlugin") == "Notes (demo)", "legacy notes English");
+            Assert(PluginPackageStore.GetDisplayName("example.stocks", "StocksPlugin") == "Stock quotes (demo)", "legacy stocks English");
+            Assert(PluginPackageStore.GetDisplayName("example.other", "Plugin") == "Plugin", "nonempty display fallback");
+            string bad = Manifest("1.2.0", id, 1).Replace("\"capabilities\"", "\"nameRu\":\"" + new string('a', 101) + "\",\"capabilities\"");
+            Reject(delegate { Install(store, Package(root, bad, null, true)); }, "oversized localized name");
+            bad = Manifest("1.2.0", id, 1).Replace("\"capabilities\"", "\"nameEn\":\"  \",\"capabilities\"");
+            Reject(delegate { Install(store, Package(root, bad, null, true)); }, "blank localized name");
+            Assert(store.ReadInstalled(id).Version == "1.1.0" && File.ReadAllText(data) == "keep", "invalid names do not replace package");
+        } finally { PluginPackageStore.LocalizeText = previous; }
+    }
     public static void Run() {
         string root = Path.Combine(Path.GetTempPath(), "AppShelf-PluginTests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -203,6 +237,7 @@ public static class PluginPackageTests {
             foreach(string scenario in new[]{"before","between","after","cleanup","missing","badjournal"}) Recovery(root,scenario);
             foreach(string scenario in new[]{"before","between","after","cleanup","cleaned","missing","badjournal"}) Recovery(root,"reinstall-"+scenario);
             BackupChecks(root);
+            DisplayNameChecks(root);
             Reject(delegate { Install(store,Package(root,Manifest("1.1.0-beta.1","example.numeric",1),null,true)); },"plugin manifest versions stay numeric");
             Console.WriteLine("PASS: " + count + " package checks");
         } finally { Directory.Delete(root, true); }

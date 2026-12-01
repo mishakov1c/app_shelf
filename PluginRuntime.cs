@@ -765,7 +765,7 @@ namespace AppShelf
                                 {
                                     slot.LastNoticeUtc = now;
                                     deliveries.Add(new PluginDelivery { Id = child.Manifest.Id,
-                                        Version = child.Manifest.Version, Name = child.Manifest.Name, ProcessId = child.ProcessId, Notice = notices[0] });
+                                        Version = child.Manifest.Version, Name = child.Manifest.DisplayName, ProcessId = child.ProcessId, Notice = notices[0] });
                                 }
                             }
                         }

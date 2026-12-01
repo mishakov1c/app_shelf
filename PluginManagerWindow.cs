@@ -199,7 +199,7 @@ namespace AppShelf
                 foreach (PluginBackupItem item in recovered)
                 {
                     if (plugins.Exists(delegate(InstalledPlugin p) { return p.Id == item.Id; })) continue;
-                    TextBlock missing = Label(UiLanguage.T("Из резервной копии: ", "From backup: ") + item.Name + " · " + item.Version +
+                    TextBlock missing = Label(UiLanguage.T("Из резервной копии: ", "From backup: ") + PluginPackageStore.GetDisplayName(item.Id, item.Name) + " · " + item.Version +
                         " (" + item.Id + UiLanguage.T("). Установите пакет вручную.", "). Install the package manually.") +
                         (item.Files.Count > 0 ? UiLanguage.T(" Сохранённые данные доступны после установки.", " Saved data is available after installation.") : ""), 13, FluentUi.Secondary);
                     missing.Margin = new Thickness(0, 9, 0, 5);
@@ -234,7 +234,7 @@ namespace AppShelf
                 CornerRadius = new CornerRadius(9), Padding = new Thickness(13), Margin = new Thickness(0, 0, 0, 8) };
             border.Tag = "PluginRow:" + plugin.Id;
             rows.Children.Add(border);
-            TextBlock name = Label(manifest == null ? plugin.Id : manifest.Name, 17, FluentUi.Foreground);
+            TextBlock name = Label(manifest == null ? plugin.Id : manifest.DisplayName, 17, FluentUi.Foreground);
             name.FontWeight = FontWeights.SemiBold; body.Children.Add(name);
             string detail = plugin.Id;
             if (manifest != null) detail += " · " + manifest.Version + " · API " + manifest.ApiVersion;
@@ -346,7 +346,7 @@ namespace AppShelf
             Button remove = ButtonFor(UiLanguage.T("Удалить…", "Remove…"), false);
             remove.Click += delegate
             {
-                if (AppDialog.Show(this, UiLanguage.T("Удалить плагин ", "Remove plugin ") + (manifest == null ? plugin.Id : manifest.Name) +
+                if (AppDialog.Show(this, UiLanguage.T("Удалить плагин ", "Remove plugin ") + (manifest == null ? plugin.Id : manifest.DisplayName) +
                     UiLanguage.T("?\nПользовательские данные плагина останутся на диске.", "?\nThe plugin's user data will remain on disk."), UiLanguage.T("AppShelf — Плагины", "AppShelf — Plugins"),
                     MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 RunAction(delegate { return runtime.RemoveAsync(plugin.Id); }, UiLanguage.T("Плагин удалён. Данные сохранены.", "Plugin removed. Data retained."));
@@ -454,7 +454,7 @@ namespace AppShelf
             buttons.Children.Add(installRelease); buttons.Children.Add(download); buttons.Children.Add(cancel);
             StackPanel header = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
             DockPanel.SetDock(header, Dock.Top); layout.Children.Add(header);
-            header.Children.Add(Label(installed.Name + UiLanguage.T(" · установлена ", " · installed version ") + installed.Version, 18, FluentUi.Foreground));
+            header.Children.Add(Label(installed.DisplayName + UiLanguage.T(" · установлена ", " · installed version ") + installed.Version, 18, FluentUi.Foreground));
             header.Children.Add(Label(UiLanguage.T("Источник: ", "Source: ") + installed.Update.Repository, 12, FluentUi.Secondary));
             if (!String.IsNullOrWhiteSpace(metadataNotice))
                 header.Children.Add(Label(metadataNotice, 12, FluentUi.Secondary));
@@ -558,7 +558,7 @@ namespace AppShelf
 
         private static string InstallStatus(PluginManifest manifest)
         {
-            return manifest == null ? UiLanguage.T("Установка отменена.", "Installation canceled.") : UiLanguage.T("Установлен ", "Installed ") + manifest.Name + " " + manifest.Version + UiLanguage.T(". Включите его переключателем в списке.", ". Enable it using the switch in the list.");
+            return manifest == null ? UiLanguage.T("Установка отменена.", "Installation canceled.") : UiLanguage.T("Установлен ", "Installed ") + manifest.DisplayName + " " + manifest.Version + UiLanguage.T(". Включите его переключателем в списке.", ". Enable it using the switch in the list.");
         }
 
         // Confirmation applies to the validated staged bytes, not to a second read.
@@ -584,7 +584,7 @@ namespace AppShelf
                     ValidateReleaseManifest(candidate, release);
                     return owner.Dispatcher.Invoke(new Func<bool>(delegate
                     {
-                        return AppDialog.Show(owner, candidate.Name + " " + candidate.Version +
+                        return AppDialog.Show(owner, candidate.DisplayName + " " + candidate.Version +
                             "\nID: " + candidate.Id +
                             UiLanguage.T("\nИздатель (не проверен): ", "\nPublisher (unverified): ") + (String.IsNullOrWhiteSpace(candidate.Publisher) ? UiLanguage.T("не указан", "not specified") : candidate.Publisher) +
                             UiLanguage.T("\nФайл: ", "\nFile: ") + Path.GetFileName(path) +
