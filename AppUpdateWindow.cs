@@ -358,9 +358,11 @@ namespace AppShelf
                             }
                         }
                         catch (Exception error) { ConfigStore.Log(error); inventoryFailed = true; }
+                    Func<bool, AppUpdate.CheckResult> checkCore = manual ? (Func<bool, AppUpdate.CheckResult>)AppUpdate.CheckManually : AppUpdate.CheckWithDetails;
+                    Func<string, string, AppUpdate.PluginRelease[]> checkPlugins = manual ? (Func<string, string, AppUpdate.PluginRelease[]>)AppUpdate.CheckPluginManualReleases : AppUpdate.CheckPluginReleases;
                     AppUpdate.AutoBatch result = AppUpdate.CollectAutomatic(AppUpdate.InstalledVersionText(), core,
                         snapshot.CheckBetaUpdates, snapshot.AutoCheckPluginPreviews, targets,
-                        AppUpdate.CheckWithDetails, AppUpdate.CheckPluginReleases, cancel.Token);
+                        checkCore, checkPlugins, cancel.Token);
                     if (inventoryFailed) result.Failed++;
                     return result;
                 });
@@ -600,10 +602,13 @@ namespace AppShelf
             root.Children.Add(actions);
             Button check = ActionButton(UiLanguage.T("Проверить", "Check"), false);
             Button install = ActionButton(UiLanguage.T("Скачать и установить", "Download and install"), true);
+            Button downloadOnly = ActionButton(UiLanguage.T("Скачать файл…", "Download file…"), false);
             Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
             install.IsEnabled = false;
+            downloadOnly.IsEnabled = false;
             actions.Children.Add(check);
             actions.Children.Add(install);
+            actions.Children.Add(downloadOnly);
             actions.Children.Add(close);
             close.Click += delegate { dialog.Close(); };
 
@@ -636,11 +641,13 @@ namespace AppShelf
                 if (busy && !installing) e.Cancel = true;
             };
             AppUpdate.Release selected = null;
+            string metadataNotice = "";
             Action<bool> setBusy = delegate(bool value)
             {
                 busy = value;
                 check.IsEnabled = !busy;
-                install.IsEnabled = !busy && selected != null;
+                install.IsEnabled = !busy && selected != null && AppUpdate.CanInstallCore(selected.VersionText, AppUpdate.InstalledVersionText());
+                downloadOnly.IsEnabled = !busy && selected != null;
                 close.IsEnabled = !busy;
                 beta.IsEnabled = !busy && _canSave;
                 versions.IsEnabled = !busy;
@@ -649,11 +656,14 @@ namespace AppShelf
             Action<AppUpdate.Release> showRelease = delegate(AppUpdate.Release latest)
             {
                 selected = latest;
-                if (latest == null) { install.IsEnabled = false; return; }
+                if (latest == null) { install.IsEnabled = false; downloadOnly.IsEnabled = false; return; }
                 state.Text = (latest.IsBeta ? UiLanguage.T("Доступна бета-версия ", "Pre-release available: ") : UiLanguage.T("Доступно обновление до ", "Update available: ")) + latest.VersionText +
-                    " (" + (latest.Size / 1024) + UiLanguage.T(" КБ).", " KB).");
+                    " (" + (latest.Size / 1024) + UiLanguage.T(" КБ).", " KB).") + metadataNotice +
+                    (latest.VersionText == AppUpdate.InstalledVersionText() ? UiLanguage.T("\nУстановленная версия: доступно повторное скачивание.", "\nInstalled version: repeat download available.") : "") +
+                    (AppUpdate.CanInstallCore(latest.VersionText, AppUpdate.InstalledVersionText()) ? "" : UiLanguage.T("\nВерсия старее установленной: доступно только скачивание файла.", "\nOlder than installed: file download only."));
                 releaseNotes(UiLanguage.T("### Изменения версии ", "### Changes in version ") + latest.VersionText + "\n\n" + latest.Notes);
-                install.IsEnabled = !busy;
+                install.IsEnabled = !busy && AppUpdate.CanInstallCore(latest.VersionText, AppUpdate.InstalledVersionText());
+                downloadOnly.IsEnabled = !busy;
             };
             versions.SelectionChanged += delegate
             {
@@ -665,6 +675,7 @@ namespace AppShelf
                 versions.Items.Clear();
                 versions.Visibility = Visibility.Collapsed;
                 selected = null;
+                metadataNotice = "";
             };
 
             bool syncingBeta = false;
@@ -703,7 +714,7 @@ namespace AppShelf
                 try
                 {
                     AppUpdate.CheckResult result = await Task.Run<AppUpdate.CheckResult>(
-                        delegate { return AppUpdate.CheckWithDetails(includeBeta); });
+                        delegate { return AppUpdate.CheckManually(includeBeta); });
                     if (!dialog.IsVisible) return;
                     lastCheck.Text = result.CheckedUtc.HasValue
                         ? UiLanguage.T("Последняя успешная проверка: ", "Last successful check: ") +
@@ -712,34 +723,28 @@ namespace AppShelf
                         : UiLanguage.T("Успешных проверок этого канала пока нет.", "No successful checks for this channel yet.");
                     if (result.RetryUtc.HasValue)
                     {
-                        state.Text = UiLanguage.T("GitHub временно ограничил запросы. Следующая проверка доступна после ", "GitHub has temporarily limited requests. You can check again after ") +
+                        metadataNotice = "\n" + UiLanguage.T("GitHub ограничил API до ", "GitHub API is limited until ") +
                             result.RetryUtc.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") + ".";
-                        plainNotes(result.Releases == null
-                            ? UiLanguage.T("Нет сохранённого результата проверки. Установка недоступна.", "No cached check result. Installation is unavailable.")
-                            : UiLanguage.T("По предыдущей проверке последний релиз: ", "Latest release from the previous check: ") +
-                                result.Releases[0].VersionText +
-                                UiLanguage.T(". Для установки нужна новая проверка.", ". A new check is required before installation."));
-                        return;
                     }
                     if (result.Error != null)
                     {
-                        state.Text = UiLanguage.T("Не удалось проверить обновления: ", "Could not check for updates: ") + result.Error;
-                        plainNotes(result.Releases == null
-                            ? UiLanguage.T("Установка недоступна до успешной проверки.", "Installation is unavailable until a successful check.")
-                            : UiLanguage.T("По предыдущей проверке последний релиз: ", "Latest release from the previous check: ") +
-                                result.Releases[0].VersionText +
-                                UiLanguage.T(". Для установки нужна новая проверка.", ". A new check is required before installation."));
+                        metadataNotice += "\n" + UiLanguage.T("API недоступен: ", "API unavailable: ") + result.Error;
+                    }
+                    if (result.FromCache && result.CheckedUtc.HasValue)
+                        metadataNotice += "\n" + UiLanguage.T("Используются проверенные метаданные от ", "Using verified metadata from ") + result.CheckedUtc.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") +
+                            UiLanguage.T(". Файл будет заново проверен по SHA-256.", ". The file will be checked against SHA-256 again.");
+                    AppUpdate.Release[] releases = result.Releases;
+                    if (releases == null || releases.Length == 0)
+                    {
+                        state.Text = UiLanguage.T("Нет проверенных метаданных для скачивания.", "No verified metadata for downloading.") + metadataNotice;
                         return;
                     }
-                    AppUpdate.Release[] releases = result.Releases;
                     string installedVersion = AppUpdate.InstalledVersionText();
                     foreach (AppUpdate.Release latest in releases)
                     {
-                        if (AppUpdate.CompareReleaseVersions(latest.VersionText, installedVersion) <= 0)
-                            continue;
                         versions.Items.Add(new ComboBoxItem
                         {
-                            Content = latest.VersionText + (latest.IsBeta ? UiLanguage.T(" — бета", " — pre-release") : UiLanguage.T(" — стабильная", " — stable")),
+                            Content = latest.VersionText + (latest.VersionText == installedVersion ? UiLanguage.T(" — установлена", " — installed") : "") + (latest.IsBeta ? UiLanguage.T(" — бета", " — pre-release") : UiLanguage.T(" — стабильная", " — stable")),
                             Tag = latest
                         });
                     }
@@ -768,10 +773,37 @@ namespace AppShelf
                 finally { if (dialog.IsVisible) setBusy(false); }
             };
 
+            downloadOnly.Click += async delegate
+            {
+                AppUpdate.Release release = selected;
+                if (busy || release == null) return;
+                Microsoft.Win32.SaveFileDialog picker = new Microsoft.Win32.SaveFileDialog {
+                    Filter = UiLanguage.T("Приложение Windows (*.exe)|*.exe", "Windows application (*.exe)|*.exe"),
+                    FileName = "AppShelf-" + release.VersionText + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".exe",
+                    OverwritePrompt = false };
+                if (picker.ShowDialog(dialog) != true) return;
+                setBusy(true);
+                AppUpdate.PreparedUpdate prepared = null;
+                try
+                {
+                    state.Text = UiLanguage.T("Скачивание и проверка EXE…", "Downloading and verifying EXE…");
+                    prepared = await Task.Run(delegate { return AppUpdate.Download(release, null); });
+                    await Task.Run(delegate { AppUpdate.SavePreparedUpdate(prepared, picker.FileName); });
+                    state.Text = UiLanguage.T("EXE скачан и проверен. Установка не запускалась: ", "EXE downloaded and verified. Installation was not started: ") + picker.FileName;
+                }
+                catch (Exception error) { state.Text = UiLanguage.T("Не удалось скачать EXE: ", "Could not download EXE: ") + error.Message; }
+                finally { if (prepared != null) AppUpdate.Discard(prepared); if (dialog.IsVisible) setBusy(false); }
+            };
+
             install.Click += async delegate
             {
                 AppUpdate.Release release = selected;
                 if (busy || release == null) return;
+                if (!AppUpdate.CanInstallCore(release.VersionText, AppUpdate.InstalledVersionText()))
+                {
+                    state.Text = UiLanguage.T("Установка более старой версии запрещена. Можно скачать файл отдельно.", "Installing an older version is blocked. You can download the file separately.");
+                    return;
+                }
                 if (MessageBox.Show(dialog,
                     UiLanguage.T("Скачать AppShelf ", "Download AppShelf ") + release.VersionText + UiLanguage.T(" и установить после ", " and install it after ") +
                     UiLanguage.T("закрытия текущей версии?\n\n", "closing the current version?\n\n") +

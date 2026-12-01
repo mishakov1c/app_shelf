@@ -290,6 +290,7 @@ namespace AppShelf
             [DataMember(Name = "token", IsRequired = true)] public string Token { get; set; }
             [DataMember(Name = "oldVersion", IsRequired = true)] public string OldVersion { get; set; }
             [DataMember(Name = "newVersion", IsRequired = true)] public string NewVersion { get; set; }
+            [DataMember(Name = "reinstall", EmitDefaultValue = false)] public bool Reinstall { get; set; }
         }
 
         private string JournalPath(string id) { return Child(InstalledRoot, ".update-" + id + ".json"); }
@@ -335,7 +336,8 @@ namespace AppShelf
                 !Regex.IsMatch(journal.Token, @"\A[0-9a-f]{32}\z", RegexOptions.CultureInvariant) ||
                 journal.OldVersion == null || journal.NewVersion == null ||
                 !VersionPattern.IsMatch(journal.OldVersion) || !VersionPattern.IsMatch(journal.NewVersion) ||
-                new Version(journal.NewVersion).CompareTo(new Version(journal.OldVersion)) <= 0)
+                new Version(journal.NewVersion).CompareTo(new Version(journal.OldVersion)) < 0 ||
+                (new Version(journal.NewVersion).CompareTo(new Version(journal.OldVersion)) == 0) != journal.Reinstall)
                 Reject(LocalizeText("Некорректный журнал обновления плагина.", "Invalid plugin update journal."));
             return journal;
         }
@@ -372,7 +374,22 @@ namespace AppShelf
                 CheckPlainTree(target);
                 PluginManifest current = ReadManifest(target);
                 if (current.Id != id) Reject(LocalizeText("Конфликт идентификаторов при восстановлении плагина.", "Plugin ID conflict during recovery."));
-                if (current.Version == journal.OldVersion)
+                if (journal.Reinstall && current.Version == journal.NewVersion)
+                {
+                    // Equal versions are distinguished by transaction directories, not version text.
+                    // Before swap: old target + stage. After swap: new target + previous.
+                    if (Directory.Exists(stage))
+                    {
+                        if (Directory.Exists(previous)) Reject(LocalizeText("Конфликт каталогов переустановки.", "Conflicting reinstall directories."));
+                        DeleteTransactionTree(stage);
+                    }
+                    else
+                    {
+                        CheckedVersion(target, id, journal.NewVersion, true);
+                        DeleteTransactionTree(previous);
+                    }
+                }
+                else if (current.Version == journal.OldVersion)
                 {
                     // Crash before moving old, or after rollback. No second old tree is expected.
                     if (Directory.Exists(previous)) Reject(LocalizeText("Два каталога старой версии; требуется проверка.", "Two directories contain the previous version; inspection required."));
@@ -414,7 +431,7 @@ namespace AppShelf
         // Stage and validate before replacing the installed code. Runtime reservation
         // is obtained after confirmation, before the atomic directory swap.
         internal PluginManifest Install(string package, Func<PluginManifest, bool> confirm, string expectedId = null,
-            Func<string, IDisposable> beforeCommit = null, string previousBackupRoot = null, bool requirePreviousBackup = false, string expectedSha256 = null)
+            Func<string, IDisposable> beforeCommit = null, string previousBackupRoot = null, bool requirePreviousBackup = false, string expectedSha256 = null, bool allowReinstall = false)
         {
             if (confirm == null) throw new ArgumentNullException("confirm");
             EnsureInstalledRoot();
@@ -432,7 +449,7 @@ namespace AppShelf
                 lock (CommitGate)
                 {
                     RecoverOrThrow(manifest.Id);
-                    CheckReplacement(target, manifest);
+                    CheckReplacement(target, manifest, allowReinstall);
                 }
                 using (IDisposable reservation = ConfirmCommit(manifest, confirm, beforeCommit))
                 {
@@ -440,7 +457,7 @@ namespace AppShelf
                     lock (CommitGate)
                     {
                         RecoverOrThrow(manifest.Id);
-                        CheckReplacement(target, manifest);
+                        CheckReplacement(target, manifest, allowReinstall);
                         WriteApproval(stage, manifest.Version);
                         if (!Directory.Exists(target))
                         {
@@ -450,7 +467,7 @@ namespace AppShelf
                         PluginManifest previous = ReadManifest(target);
                         if (requirePreviousBackup) BackupPreviousPackage(manifest.Id, previous.Version, previousBackupRoot);
                         UpdateJournal journal = new UpdateJournal { Id = manifest.Id, Token = token,
-                            OldVersion = previous.Version, NewVersion = manifest.Version };
+                            OldVersion = previous.Version, NewVersion = manifest.Version, Reinstall = previous.Version == manifest.Version };
                         WriteJournal(journal);
                         pendingId = manifest.Id;
                         try
@@ -488,13 +505,14 @@ namespace AppShelf
             return beforeCommit == null ? new EmptyReservation() : beforeCommit(manifest.Id);
         }
 
-        private static void CheckReplacement(string target, PluginManifest manifest)
+        private static void CheckReplacement(string target, PluginManifest manifest, bool allowReinstall)
         {
             if (!Directory.Exists(target)) return;
             CheckPlainTree(target);
             PluginManifest previous = ReadManifest(target);
             if (previous.Id != manifest.Id) Reject(LocalizeText("Идентификатор установленного плагина не совпадает.", "Installed plugin ID does not match."));
-            if (new Version(manifest.Version).CompareTo(new Version(previous.Version)) <= 0)
+            int comparison = new Version(manifest.Version).CompareTo(new Version(previous.Version));
+            if (comparison < 0 || (comparison == 0 && !allowReinstall))
                 Reject(LocalizeText("Для обновления требуется более новая версия плагина.", "A newer plugin version is required to update."));
         }
 
@@ -674,6 +692,11 @@ namespace AppShelf
 
         internal static void ValidateArchivedPackage(string filename, string expectedId)
         {
+            ReadArchivedManifest(filename, expectedId);
+        }
+
+        internal static PluginManifest ReadArchivedManifest(string filename, string expectedId)
+        {
             ValidateId(expectedId);
             string stage = Path.Combine(Path.GetTempPath(), "AppShelfPkg-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(stage);
@@ -682,6 +705,7 @@ namespace AppShelf
                 ExtractPackage(filename, stage);
                 PluginManifest manifest = ReadManifest(stage);
                 if (manifest.Id != expectedId) Reject(LocalizeText("Идентификатор пакета не совпадает с архивом.", "Package identifier does not match the archive."));
+                return manifest;
             }
             finally { TryRemoveStage(stage); }
         }

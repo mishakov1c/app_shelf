@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+## [2.26.2-beta.1] — 2026-12-01
+
+### Русский
+- Ручная проверка обновлений без автоматического кеша, проверенные кешированные результаты с датой и предупреждением при недоступном GitHub.
+- Отдельное/повторное скачивание ядра и плагинов без установки; защита от параллельных операций, реальные лимиты GitHub, HTTPS/размер/SHA-256 и защита от отката сохранены.
+- Явно подтверждённая переустановка той же версии плагина с сохранением данных и прежней резервной копии.
+- Версии плагинов остаются числовыми `X.Y.Z`; предварительные выпуски определяются флагом GitHub Pre-release. Для следующего предварительного выпуска увеличивается числовая версия.
+- Полная регрессия и публикация предварительного релиза выполняются GitHub Actions только после релизного коммита и push пользователя. Реальные сетевые ограничения и пользовательская приёмка не считаются пройденными.
+
+### English
+- Manual fresh update checks with dated, verified cached metadata as an offline fallback.
+- Separate/repeat downloads without installation; single-flight operations, real GitHub rate limits, HTTPS/size/SHA-256 checks and downgrade protection retained.
+- Explicitly confirmed same-version plugin reinstall preserving data and existing backups.
+- Plugin versions remain numeric X.Y.Z; GitHub's prerelease flag identifies previews. Subsequent plugin previews increment the numeric version.
+- Full regression and prerelease publication run in GitHub Actions only for an explicit release commit pushed by the user. Live network and desktop acceptance remain unverified.
+
 ## [2.26.0] — 2026-11-29
 
 ### Русский

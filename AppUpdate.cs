@@ -12,6 +12,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 
 namespace AppShelf
@@ -32,6 +33,80 @@ namespace AppShelf
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "AppShelf", "UpdateCache");
         private static readonly object CacheGate = new object();
+        private static readonly object FlightGate = new object();
+        private static readonly Dictionary<string, Task<object>> Flights = new Dictionary<string, Task<object>>(StringComparer.Ordinal);
+        private static readonly HashSet<string> Downloads = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, DateTime> DownloadLimits = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+
+        // A concurrent identical manual request joins the in-flight result, not a stale timed cache.
+        internal static T SingleFlight<T>(string key, Func<T> action)
+        {
+            Task<object> task;
+            TaskCompletionSource<object> source = null;
+            lock (FlightGate)
+            {
+                if (!Flights.TryGetValue(key, out task))
+                {
+                    source = new TaskCompletionSource<object>();
+                    task = source.Task; Flights.Add(key, task);
+                }
+            }
+            if (source != null)
+            {
+                try { source.SetResult(action()); }
+                catch (Exception error) { source.SetException(error); }
+                finally { lock (FlightGate) Flights.Remove(key); }
+            }
+            return (T)task.GetAwaiter().GetResult();
+        }
+
+        private sealed class DownloadLease : IDisposable
+        {
+            private readonly string key;
+            internal DownloadLease(string value)
+            {
+                key = value;
+                lock (FlightGate)
+                {
+                    DateTime retry;
+                    if (DownloadLimits.TryGetValue(key, out retry) && retry > DateTime.UtcNow)
+                        throw new GithubRateLimitException(retry);
+                    if (!Downloads.Add(key)) throw new IOException(LocalizeText("Этот файл уже скачивается.", "This file is already downloading."));
+                }
+            }
+            public void Dispose() { lock (FlightGate) Downloads.Remove(key); }
+        }
+
+        internal static T DownloadOnce<T>(string key, Func<T> action)
+        {
+            using (new DownloadLease(key))
+            {
+                try { return action(); }
+                catch (GithubRateLimitException error)
+                {
+                    // Only this asset is blocked. Do not poison the shared API cooldown.
+                    lock (FlightGate) DownloadLimits[key] = error.RetryUtc;
+                    throw;
+                }
+            }
+        }
+
+        private static HttpWebResponse AssetResponse(HttpWebRequest request)
+        {
+            try { return (HttpWebResponse)request.GetResponse(); }
+            catch (WebException error)
+            {
+                using (HttpWebResponse response = error.Response as HttpWebResponse)
+                {
+                    if (response != null)
+                    {
+                        DateTime? retry = RateLimitUntil((int)response.StatusCode, null, null, response.Headers["Retry-After"], DateTime.UtcNow);
+                        if (retry.HasValue) throw new GithubRateLimitException(retry.Value);
+                    }
+                    throw;
+                }
+            }
+        }
 
         [DataContract]
         private sealed class CachedFeed
@@ -309,7 +384,7 @@ namespace AppShelf
         }
 
         internal static CheckResult CheckWithCache(bool includeBeta, string root,
-            Func<bool, string> fetch, DateTime now)
+            Func<bool, string> fetch, DateTime now, bool force = false, string installed = null)
         {
             lock (CacheGate)
             {
@@ -320,7 +395,7 @@ namespace AppShelf
                 Release[] cached = null;
                 if (checkedUtc.HasValue && checkedUtc.Value <= now)
                 {
-                    try { cached = SelectAvailableFromJson(saved.Json, includeBeta); }
+                    try { cached = SelectCheckedCore(saved.Json, includeBeta, installed); }
                     catch (Exception error) { ConfigStore.Log(error); checkedUtc = null; }
                 }
                 else checkedUtc = null;
@@ -328,14 +403,14 @@ namespace AppShelf
                 if (retry.HasValue && retry.Value > now)
                     return new CheckResult { Releases = cached, CheckedUtc = checkedUtc,
                         RetryUtc = retry, FromCache = true };
-                if (cached != null && checkedUtc.HasValue &&
+                if (!force && cached != null && checkedUtc.HasValue &&
                     now - checkedUtc.Value < TimeSpan.FromSeconds(60))
                     return new CheckResult { Releases = cached, CheckedUtc = checkedUtc,
                         FromCache = true };
                 try
                 {
                     string json = fetch(includeBeta);
-                    Release[] fresh = SelectAvailableFromJson(json, includeBeta);
+                    Release[] fresh = SelectCheckedCore(json, includeBeta, installed);
                     SaveCache(channel, new CachedFeed { CheckedUtcTicks = now.Ticks, Json = json });
                     return new CheckResult { Releases = fresh, CheckedUtc = now };
                 }
@@ -357,6 +432,41 @@ namespace AppShelf
         internal static CheckResult CheckWithDetails(bool includeBeta)
         {
             return CheckWithCache(includeBeta, CacheRoot, ReadReleaseFeed, DateTime.UtcNow);
+        }
+
+        internal static CheckResult CheckManually(bool includeBeta)
+        {
+            string installed = InstalledVersionText();
+            return SingleFlight("core:" + includeBeta + ":" + installed, delegate
+            {
+                // The bounded list also contains the installed release for repeat downloads.
+                return CheckWithCache(includeBeta, CacheRoot, delegate(bool beta) { return ReadReleaseFeed(true); },
+                    DateTime.UtcNow, true, installed);
+            });
+        }
+
+        internal static Release[] SelectCheckedCore(string json, bool includeBeta, string installed)
+        {
+            Release[] latest = SelectAvailableFromJson(json, includeBeta);
+            if (installed == null) return latest;
+            foreach (Release release in latest) if (release.VersionText == installed) return latest;
+            List<GithubRelease> entries;
+            using (MemoryStream input = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                entries = (List<GithubRelease>)new DataContractJsonSerializer(typeof(List<GithubRelease>)).ReadObject(input);
+            if (entries != null) foreach (GithubRelease entry in entries)
+            {
+                if (entry == null || entry.Draft) continue;
+                string version;
+                try { version = NormalizeReleaseVersion(entry.Tag); } catch (InvalidDataException) { continue; }
+                if (version != installed) continue;
+                try
+                {
+                    Release current = SelectRelease(new List<GithubRelease> { entry }, true);
+                    List<Release> result = new List<Release>(latest); result.Add(current); return result.ToArray();
+                }
+                catch (InvalidDataException error) { ConfigStore.Log(error); }
+            }
+            return latest;
         }
 
         internal static Release Check()
@@ -522,17 +632,17 @@ namespace AppShelf
                 String.Equals(uri.AbsolutePath, "/" + repository + "/releases/download/" + tag + "/" + asset, StringComparison.Ordinal);
         }
 
-        private static PluginRelease[] SelectPluginReleases(List<GithubRelease> entries, string repository, string installed)
+        private static PluginRelease[] SelectPluginReleases(List<GithubRelease> entries, string repository, string installed, bool includeInstalled = false)
         {
             if (!ValidPluginRepository(repository) || PluginVersion(installed) != installed || installed == null)
                 throw new InvalidDataException(LocalizeText("Некорректный источник или установленная версия плагина.", "Invalid plugin update source or installed version."));
             if (entries == null) throw new InvalidDataException(LocalizeText("Некорректный список релизов.", "Invalid release list."));
-            PluginRelease stable = null, preview = null;
+            PluginRelease stable = null, preview = null, current = null;
             foreach (GithubRelease entry in entries)
             {
                 if (entry == null || entry.Draft) continue;
                 string version = PluginVersion(entry.Tag);
-                if (version == null || new Version(version).CompareTo(new Version(installed)) <= 0) continue;
+                if (version == null || new Version(version).CompareTo(new Version(installed)) < (includeInstalled ? 0 : 1)) continue;
                 GithubAsset selected = null;
                 int count = 0;
                 if (entry.Assets != null)
@@ -546,6 +656,7 @@ namespace AppShelf
                     Tag = entry.Tag, Asset = selected.Name, DownloadUrl = selected.DownloadUrl, Sha256 = hash,
                     Size = selected.Size, Preview = entry.Prerelease,
                     Notes = String.IsNullOrWhiteSpace(entry.Body) ? LocalizeText("Описание отсутствует.", "No description provided.") : entry.Body };
+                if (version == installed) { current = release; continue; }
                 PluginRelease previous = entry.Prerelease ? preview : stable;
                 if (previous != null && new Version(previous.Version).CompareTo(new Version(version)) >= 0) continue;
                 if (entry.Prerelease) preview = release; else stable = release;
@@ -553,6 +664,7 @@ namespace AppShelf
             List<PluginRelease> result = new List<PluginRelease>();
             if (stable != null) result.Add(stable);
             if (preview != null && (stable == null || new Version(preview.Version).CompareTo(new Version(stable.Version)) > 0)) result.Add(preview);
+            if (current != null) result.Add(current);
             return result.ToArray();
         }
 
@@ -622,6 +734,85 @@ namespace AppShelf
         internal static PluginRelease[] CheckPluginReleases(string repository, string installed)
         {
             return CheckPluginReleasesWithCache(repository, installed, CacheRoot, ReadPluginFeed, DateTime.UtcNow);
+        }
+
+        internal sealed class PluginCheckResult
+        {
+            internal PluginRelease[] Releases;
+            internal DateTime? CheckedUtc, RetryUtc;
+            internal bool FromCache;
+            internal string Error;
+        }
+
+        internal static PluginRelease[] SelectManualPluginFeed(string json, string repository, string installed)
+        {
+            using (MemoryStream input = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                return SelectPluginReleases((List<GithubRelease>)new DataContractJsonSerializer(typeof(List<GithubRelease>)).ReadObject(input), repository, installed, true);
+        }
+
+        internal static PluginCheckResult CheckPluginManuallyWithCache(string repository, string installed, string root, Func<string, string> fetch, DateTime now)
+        {
+            if (!ValidPluginRepository(repository) || installed == null || PluginVersion(installed) != installed)
+                throw new InvalidDataException(LocalizeText("Некорректный источник или версия плагина.", "Invalid plugin source or version."));
+            return SingleFlight("plugin:" + Path.GetFullPath(root) + ":" + repository + ":" + installed, delegate
+            {
+                lock (CacheGate)
+                {
+                    string path = Path.Combine(root, "plugin-" + repository.Replace("/", "__") + ".json");
+                    CachedFeed saved = LoadCache(path); DateTime? checkedUtc = CacheTime(saved);
+                    PluginRelease[] cached = null;
+                    if (checkedUtc.HasValue && checkedUtc.Value <= now)
+                    {
+                        try { cached = SelectManualPluginFeed(saved.Json, repository, installed); }
+                        catch (Exception error) { ConfigStore.Log(error); checkedUtc = null; }
+                    }
+                    else checkedUtc = null;
+                    DateTime? retry = CacheTime(LoadCache(Path.Combine(root, "cooldown.json")));
+                    if (retry.HasValue && retry.Value > now)
+                        return new PluginCheckResult { Releases = cached, CheckedUtc = checkedUtc, RetryUtc = retry, FromCache = cached != null };
+                    try
+                    {
+                        string json = fetch(repository);
+                        PluginRelease[] releases = SelectManualPluginFeed(json, repository, installed);
+                        SaveCache(path, new CachedFeed { Json = json, CheckedUtcTicks = now.Ticks });
+                        return new PluginCheckResult { Releases = releases, CheckedUtc = now };
+                    }
+                    catch (GithubRateLimitException error)
+                    {
+                        SaveCache(Path.Combine(root, "cooldown.json"), new CachedFeed { CheckedUtcTicks = error.RetryUtc.Ticks });
+                        return new PluginCheckResult { Releases = cached, CheckedUtc = checkedUtc, RetryUtc = error.RetryUtc, FromCache = cached != null };
+                    }
+                    catch (Exception error)
+                    {
+                        return new PluginCheckResult { Releases = cached, CheckedUtc = checkedUtc, FromCache = cached != null, Error = error.Message };
+                    }
+                }
+            });
+        }
+
+        internal static PluginCheckResult CheckPluginManually(string repository, string installed)
+        {
+            return CheckPluginManuallyWithCache(repository, installed, CacheRoot, ReadPluginFeed, DateTime.UtcNow);
+        }
+
+        internal static PluginRelease[] CheckPluginManualReleases(string repository, string installed)
+        {
+            PluginCheckResult result = CheckPluginManually(repository, installed);
+            if (result.RetryUtc.HasValue) throw new GithubRateLimitException(result.RetryUtc.Value);
+            if (result.Error != null) throw new IOException(result.Error);
+            return result.Releases ?? new PluginRelease[0];
+        }
+
+        internal static bool CanInstallCore(string candidate, string installed)
+        {
+            return CompareReleaseVersions(candidate, installed) >= 0;
+        }
+
+        internal static bool CanInstallPlugin(string candidate, string installed)
+        {
+            if (PluginVersion(candidate) != candidate || PluginVersion(installed) != installed ||
+                candidate == null || installed == null) return false;
+            return new Version(candidate).CompareTo(new Version(installed)) >= 0;
         }
 
         internal sealed class AutoTarget
@@ -824,6 +1015,14 @@ namespace AppShelf
 
         internal static void DownloadPluginRelease(PluginRelease release, string path)
         {
+            DownloadOnce("plugin:" + (release == null ? "" : release.DownloadUrl), delegate
+            {
+                DownloadPluginCore(release, path); return true;
+            });
+        }
+
+        private static void DownloadPluginCore(PluginRelease release, string path)
+        {
             if (release == null || !ValidPluginDownload(release.DownloadUrl, release.Repository, release.Tag, release.Asset) ||
                 release.Version != PluginVersion(release.Tag) || release.Size <= 0 || release.Size > MaxPluginDownload ||
                 ExtractSha256("sha256:" + release.Sha256) == null)
@@ -837,7 +1036,7 @@ namespace AppShelf
                     HttpWebRequest request = (HttpWebRequest)WebRequest.Create(address);
                     request.UserAgent = "AppShelf-plugin-update";
                     request.Timeout = 25000; request.ReadWriteTimeout = 25000; request.AllowAutoRedirect = false;
-                    using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                    using (HttpWebResponse response = AssetResponse(request))
                     {
                         int status = (int)response.StatusCode;
                         if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
@@ -882,6 +1081,36 @@ namespace AppShelf
 
         internal static PreparedUpdate Download(Release release, Action<long, long> progress)
         {
+            return DownloadOnce("core:" + (release == null ? "" : release.DownloadUrl), delegate { return DownloadCore(release, progress); });
+        }
+
+        internal static void SavePreparedUpdate(PreparedUpdate update, string path)
+        {
+            if (update == null) throw new ArgumentNullException("update");
+            SaveVerifiedFile(update.Payload, update.Sha256, path);
+        }
+
+        internal static void SaveVerifiedFile(string source, string expectedHash, string path)
+        {
+            if (ExtractSha256("sha256:" + expectedHash) == null || !String.Equals(FileHash(source), expectedHash, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException(LocalizeText("Файл обновления изменён.", "Update file changed."));
+            bool created = false, success = false;
+            try
+            {
+                using (FileStream input = File.OpenRead(source))
+                using (FileStream output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    created = true; input.CopyTo(output); output.Flush(true);
+                }
+                if (!String.Equals(FileHash(path), expectedHash, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException(LocalizeText("SHA-256 сохранённого EXE не совпадает.", "Saved EXE SHA-256 mismatch."));
+                success = true;
+            }
+            finally { if (created && !success) try { File.Delete(path); } catch (Exception error) { ConfigStore.Log(error); } }
+        }
+
+        private static PreparedUpdate DownloadCore(Release release, Action<long, long> progress)
+        {
             if (release == null || release.Size < 10000 ||
                 release.Size > MaximumDownloadBytes ||
                 ExtractSha256("sha256:" + release.Sha256) == null)
@@ -899,7 +1128,7 @@ namespace AppShelf
                 request.Timeout = 25000;
                 request.ReadWriteTimeout = 25000;
                 request.AllowAutoRedirect = true;
-                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                using (HttpWebResponse response = AssetResponse(request))
                 using (Stream source = response.GetResponseStream())
                 using (FileStream output = new FileStream(temporary,
                     FileMode.CreateNew, FileAccess.Write, FileShare.None))

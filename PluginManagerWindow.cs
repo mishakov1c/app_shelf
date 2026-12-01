@@ -438,7 +438,7 @@ namespace AppShelf
             if (picker.ShowDialog(this) == true) Install(picker.FileName, expectedId);
         }
 
-        private AppUpdate.PluginRelease ChooseOnlineRelease(PluginManifest installed, AppUpdate.PluginRelease[] releases)
+        private AppUpdate.PluginRelease ChooseOnlineRelease(PluginManifest installed, AppUpdate.PluginRelease[] releases, string metadataNotice, out bool downloadOnly)
         {
             Window dialog = new Window { Owner = this, Title = UiLanguage.T("AppShelf — Обновление плагина", "AppShelf — Plugin update"),
                 Width = 540, Height = 450, MinWidth = 360, MinHeight = 280,
@@ -449,33 +449,40 @@ namespace AppShelf
             StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             DockPanel.SetDock(buttons, Dock.Bottom); layout.Children.Add(buttons);
             Button installRelease = ButtonFor(UiLanguage.T("Скачать и установить…", "Download and install…"), true);
+            Button download = ButtonFor(UiLanguage.T("Скачать файл…", "Download file…"), false);
             Button cancel = ButtonFor(UiLanguage.T("Отмена", "Cancel"), false);
-            buttons.Children.Add(installRelease); buttons.Children.Add(cancel);
+            buttons.Children.Add(installRelease); buttons.Children.Add(download); buttons.Children.Add(cancel);
             StackPanel header = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
             DockPanel.SetDock(header, Dock.Top); layout.Children.Add(header);
             header.Children.Add(Label(installed.Name + UiLanguage.T(" · установлена ", " · installed version ") + installed.Version, 18, FluentUi.Foreground));
             header.Children.Add(Label(UiLanguage.T("Источник: ", "Source: ") + installed.Update.Repository, 12, FluentUi.Secondary));
+            if (!String.IsNullOrWhiteSpace(metadataNotice))
+                header.Children.Add(Label(metadataNotice, 12, FluentUi.Secondary));
             ComboBox choices = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 8, 0, 0) };
             FluentUi.StyleComboBox(choices);
             foreach (AppUpdate.PluginRelease item in releases)
-                choices.Items.Add(new ComboBoxItem { Content = item.Version + (item.Preview ? UiLanguage.T(" (предварительный выпуск)", " (pre-release)") : UiLanguage.T(" (стабильный)", " (stable)")), Tag = item });
+                choices.Items.Add(new ComboBoxItem { Content = item.Version + (item.Version == installed.Version ? UiLanguage.T(" — установлена, повторное скачивание", " — installed, repeat download") : "") + (item.Preview ? UiLanguage.T(" (предварительный выпуск)", " (pre-release)") : UiLanguage.T(" (стабильный)", " (stable)")), Tag = item });
             header.Children.Add(choices);
             StackPanel notes = new StackPanel();
             ScrollViewer scroll = new ScrollViewer { Content = notes, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             FluentUi.StyleSettingsScroll(scroll); layout.Children.Add(scroll);
             AppUpdate.PluginRelease selected = null, result = null;
+            bool saveOnly = false;
             choices.SelectionChanged += delegate
             {
                 ComboBoxItem item = choices.SelectedItem as ComboBoxItem;
                 selected = item == null ? null : (AppUpdate.PluginRelease)item.Tag;
-                installRelease.IsEnabled = selected != null;
+                installRelease.IsEnabled = selected != null && AppUpdate.CanInstallPlugin(selected.Version, installed.Version);
+                download.IsEnabled = selected != null;
                 notes.Children.Clear();
                 if (selected != null) ReleaseNotesView.Render(notes, selected.Notes, FluentUi.Foreground, FluentUi.Accent, false);
             };
             installRelease.Click += delegate { if (selected != null) { result = selected; dialog.DialogResult = true; } };
+            download.Click += delegate { if (selected != null) { result = selected; saveOnly = true; dialog.DialogResult = true; } };
             cancel.Click += delegate { dialog.DialogResult = false; };
             choices.SelectedIndex = 0;
             dialog.ShowDialog();
+            downloadOnly = saveOnly;
             return result;
         }
 
@@ -487,18 +494,47 @@ namespace AppShelf
             try
             {
                 status.Text = UiLanguage.T("Проверка GitHub Releases…", "Checking GitHub Releases…");
-                AppUpdate.PluginRelease[] releases = await Task.Run(delegate {
-                    return AppUpdate.CheckPluginReleases(plugin.Manifest.Update.Repository, plugin.Manifest.Version);
+                AppUpdate.PluginCheckResult check = await Task.Run(delegate {
+                    return AppUpdate.CheckPluginManually(plugin.Manifest.Update.Repository, plugin.Manifest.Version);
                 });
-                if (releases.Length == 0) { status.Text = UiLanguage.T("Нет подходящего проверяемого обновления.", "No suitable verifiable update found."); return; }
-                AppUpdate.PluginRelease chosen = ChooseOnlineRelease(plugin.Manifest, releases);
+                string metadataNotice = check.CheckedUtc.HasValue
+                    ? UiLanguage.T("Метаданные проверены: ", "Metadata verified: ") + check.CheckedUtc.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") : "";
+                if (check.FromCache) metadataNotice += UiLanguage.T("\nИспользуется сохранённый результат; файл будет проверен по SHA-256.", "\nUsing cached metadata; the file will be verified against SHA-256.");
+                if (check.RetryUtc.HasValue) metadataNotice += UiLanguage.T("\nAPI GitHub ограничен до ", "\nGitHub API is limited until ") + check.RetryUtc.Value.ToLocalTime().ToString("g");
+                if (check.Error != null) metadataNotice += UiLanguage.T("\nAPI недоступен: ", "\nAPI unavailable: ") + check.Error;
+                AppUpdate.PluginRelease[] releases = check.Releases;
+                if (releases == null || releases.Length == 0) { status.Text = UiLanguage.T("Нет проверенных метаданных для скачивания. ", "No verified metadata for downloading. ") + metadataNotice; return; }
+                bool downloadOnly;
+                AppUpdate.PluginRelease chosen = ChooseOnlineRelease(plugin.Manifest, releases, metadataNotice, out downloadOnly);
                 if (chosen == null) { status.Text = UiLanguage.T("Обновление отменено.", "Update canceled."); return; }
+                string destination = null;
+                if (downloadOnly)
+                {
+                    Microsoft.Win32.SaveFileDialog picker = new Microsoft.Win32.SaveFileDialog {
+                        Filter = UiLanguage.T("Пакеты AppShelf (*.asplugin)|*.asplugin", "AppShelf packages (*.asplugin)|*.asplugin"),
+                        FileName = Path.GetFileNameWithoutExtension(chosen.Asset) + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".asplugin",
+                        OverwritePrompt = false };
+                    if (picker.ShowDialog(this) != true) return;
+                    destination = picker.FileName;
+                }
+                else if (!AppUpdate.CanInstallPlugin(chosen.Version, plugin.Manifest.Version))
+                    throw new InvalidDataException(UiLanguage.T("Установка более старой версии запрещена.", "Installing an older version is blocked."));
                 folder = Path.Combine(Path.GetTempPath(), "AppShelf-PluginUpdate-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(folder);
                 string path = Path.Combine(folder, chosen.Asset);
                 status.Text = UiLanguage.T("Загрузка и проверка SHA-256…", "Downloading and verifying SHA-256…");
                 await Task.Run(delegate { AppUpdate.DownloadPluginRelease(chosen, path); });
                 status.Text = UiLanguage.T("Проверка пакета…", "Validating package…");
+                if (downloadOnly)
+                {
+                    await Task.Run(delegate {
+                        PluginManifest candidate = PluginPackageStore.ReadArchivedManifest(path, plugin.Id);
+                        ValidateReleaseManifest(candidate, chosen);
+                        AppUpdate.SaveVerifiedFile(path, chosen.Sha256, destination);
+                    });
+                    status.Text = UiLanguage.T("Пакет скачан и проверен, без установки: ", "Package downloaded and verified, without installation: ") + destination;
+                    return;
+                }
                 PluginManifest manifest = await InstallCoreAsync(path, plugin.Id, chosen);
                 status.Text = InstallStatus(manifest);
             }
@@ -517,15 +553,20 @@ namespace AppShelf
         }
 
         // Confirmation applies to the validated staged bytes, not to a second read.
+        private static void ValidateReleaseManifest(PluginManifest candidate, AppUpdate.PluginRelease release)
+        {
+            if (release != null && (candidate.Version != release.Version || candidate.Update == null ||
+                candidate.Update.Provider != "github" || !String.Equals(candidate.Update.Repository, release.Repository, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException(UiLanguage.T("Версия или источник пакета не соответствует выбранному релизу.", "The package version or source does not match the selected release."));
+        }
+
         private Task<PluginManifest> InstallCoreAsync(string path, string expectedId, AppUpdate.PluginRelease release)
         {
             return Task.Run(delegate
             {
                 return store.Install(path, delegate(PluginManifest candidate)
                 {
-                    if (release != null && (candidate.Version != release.Version || candidate.Update == null ||
-                        candidate.Update.Provider != "github" || !String.Equals(candidate.Update.Repository, release.Repository, StringComparison.OrdinalIgnoreCase)))
-                        throw new InvalidDataException(UiLanguage.T("Версия или источник пакета не соответствует выбранному релизу.", "The package version or source does not match the selected release."));
+                    ValidateReleaseManifest(candidate, release);
                     return Dispatcher.Invoke(new Func<bool>(delegate
                     {
                         return AppDialog.Show(this, candidate.Name + " " + candidate.Version +
@@ -542,7 +583,7 @@ namespace AppShelf
                     }));
                 }, expectedId, runtime.BeforePackageCommit,
                     !backupBeforeUpdate || String.IsNullOrWhiteSpace(backupRoot) ? null : BackupAutomation.ValidateRoot(backupRoot),
-                    backupBeforeUpdate, release == null ? null : release.Sha256);
+                    backupBeforeUpdate, release == null ? null : release.Sha256, true);
             });
         }
 

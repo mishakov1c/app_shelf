@@ -11,6 +11,7 @@ try {
     $harness = @'
 using System;
 using System.IO;
+using System.Text;
 using System.Runtime.Serialization.Json;
 
 namespace AppShelf
@@ -120,6 +121,115 @@ namespace AppShelf
                 "primary limit reset");
             Assert(AppUpdate.RateLimitUntil(429, null, null, null, now) == now.AddMinutes(1),
                 "429 fallback cooldown");
+        }
+
+        private static void ManualChecks()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "AppShelf-ManualUpdate-" + Guid.NewGuid().ToString("N"));
+            DateTime now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+            string core = "[" + Entry("2.26.0", false, false) + "," + Entry("2.25.0", false, false) + "]";
+            string repo = "example/plugin", hash = "sha256:" + new string('a', 64);
+            string plugin = "[" + PluginEntry("v1.2.0", true, repo, hash) + "," + PluginEntry("v1.1.0", false, repo, hash) + "]";
+            int calls = 0;
+            try
+            {
+                Func<bool, string> fetch = delegate(bool beta) { calls++; return core; };
+                AppUpdate.CheckWithCache(false, root, fetch, now);
+                AppUpdate.CheckWithCache(false, root, fetch, now.AddSeconds(1));
+                Assert(calls == 1, "automatic core cache preserved");
+                AppUpdate.CheckResult manual = AppUpdate.CheckWithCache(false, root, fetch, now.AddSeconds(2), true, "2.25.0");
+                Assert(calls == 2 && !manual.FromCache && manual.Releases.Length == 2 &&
+                    manual.Releases[1].VersionText == "2.25.0", "manual core bypasses cache and includes installed");
+                var stale = AppUpdate.CheckWithCache(false, root, delegate(bool beta) { throw new IOException("offline"); }, now.AddSeconds(3), true, "2.25.0");
+                Assert(stale.FromCache && stale.CheckedUtc == now.AddSeconds(2) && stale.Error == "offline" &&
+                    stale.Releases.Length == 2, "core offline retains validated timestamp and repeat choice");
+                var blocked = AppUpdate.CheckWithCache(false, root, delegate(bool beta) {
+                    throw new AppUpdate.GithubRateLimitException(now.AddMinutes(5));
+                }, now.AddSeconds(4), true, "2.25.0");
+                Assert(blocked.RetryUtc == now.AddMinutes(5) && blocked.Releases.Length == 2, "core API limit retains download metadata");
+                int blockedCalls = calls;
+                AppUpdate.CheckWithCache(false, root, fetch, now.AddSeconds(5), true, "2.25.0");
+                Assert(calls == blockedCalls, "force does not bypass real API limit");
+                File.Delete(Path.Combine(root, "cooldown.json"));
+                int pluginCalls = 0;
+                Func<string, string> fetchPlugin = delegate(string repository) { pluginCalls++; return plugin; };
+                var first = AppUpdate.CheckPluginManuallyWithCache(repo, "1.1.0", root, fetchPlugin, now);
+                var again = AppUpdate.CheckPluginManuallyWithCache(repo, "1.1.0", root, fetchPlugin, now.AddSeconds(1));
+                Assert(pluginCalls == 2 && !again.FromCache && first.Releases.Length == 2 &&
+                    first.Releases[1].Version == "1.1.0", "manual plugin bypasses cache and includes installed");
+                AppUpdate.CheckPluginReleasesWithCache(repo, "1.1.0", root, fetchPlugin, now.AddSeconds(2));
+                Assert(pluginCalls == 2, "automatic plugin cache preserved after manual check");
+                var old = AppUpdate.CheckPluginManuallyWithCache(repo, "1.1.0", root, delegate(string r) {
+                    throw new IOException("offline");
+                }, now.AddSeconds(3));
+                Assert(old.FromCache && old.CheckedUtc == now.AddSeconds(1) && old.Error == "offline" &&
+                    old.Releases.Length == 2, "plugin offline retains verified metadata");
+                var limited = AppUpdate.CheckPluginManuallyWithCache(repo, "1.1.0", root, delegate(string r) {
+                    throw new AppUpdate.GithubRateLimitException(now.AddMinutes(5));
+                }, now.AddSeconds(4));
+                Assert(limited.RetryUtc == now.AddMinutes(5) && limited.Releases.Length == 2, "plugin API limit retains metadata");
+                AppUpdate.CheckPluginManuallyWithCache(repo, "1.1.0", root, fetchPlugin, now.AddSeconds(5));
+                Assert(pluginCalls == 2, "manual plugin respects real cooldown");
+                File.WriteAllText(Path.Combine(root, "plugin-example__plugin.json"), "broken");
+                var invalid = AppUpdate.CheckPluginManuallyWithCache(repo, "1.1.0", root, fetchPlugin, now.AddSeconds(6));
+                Assert(invalid.Releases == null && !invalid.CheckedUtc.HasValue, "corrupt cached metadata never enables downloading");
+                Assert(AppUpdate.CanInstallCore("2.26.0", "2.26.0") && !AppUpdate.CanInstallCore("2.25.0", "2.26.0"), "core repeat allowed and downgrade blocked");
+                Assert(AppUpdate.CanInstallPlugin("1.1.0", "1.1.0") && !AppUpdate.CanInstallPlugin("1.0.0", "1.1.0"), "plugin repeat allowed and downgrade blocked");
+                byte[] bytes = Encoding.UTF8.GetBytes("synthetic-only");
+                string source = Path.Combine(root, "synthetic.bin"); File.WriteAllBytes(source, bytes);
+                string digest;
+                using (var sha = System.Security.Cryptography.SHA256.Create()) digest = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+                string saved = Path.Combine(root, "saved.bin");
+                AppUpdate.SaveVerifiedFile(source, digest, saved);
+                Assert(File.ReadAllText(saved) == "synthetic-only", "verified export does not install");
+                try { AppUpdate.SaveVerifiedFile(source, digest, saved); throw new Exception("overwritten"); }
+                catch (IOException) { Assert(File.ReadAllText(saved) == "synthetic-only", "existing destination preserved"); }
+                File.WriteAllText(source, "changed");
+                Reject(delegate { AppUpdate.SaveVerifiedFile(source, digest, Path.Combine(root, "bad.bin")); }, "tampered source export");
+                Assert(!File.Exists(Path.Combine(root, "bad.bin")), "tampered source creates no output");
+                // API cooldown does not affect an independent asset operation.
+                Assert(AppUpdate.DownloadOnce("test-asset-" + root, delegate { return 17; }) == 17, "asset path independent of API cooldown");
+                string key = "limited-asset-" + root;
+                try { AppUpdate.DownloadOnce<int>(key, delegate { throw new AppUpdate.GithubRateLimitException(DateTime.UtcNow.AddMinutes(1)); }); }
+                catch (AppUpdate.GithubRateLimitException) { }
+                bool attempted = false;
+                try { AppUpdate.DownloadOnce(key, delegate { attempted = true; return 1; }); }
+                catch (AppUpdate.GithubRateLimitException) { }
+                Assert(!attempted && AppUpdate.DownloadOnce("other-" + key, delegate { return 2; }) == 2, "asset Retry-After blocks only that file");
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+            ConcurrentManualChecks();
+        }
+
+        private static void ConcurrentManualChecks()
+        {
+            int calls = 0, result = 0;
+            string key = "flight-" + Guid.NewGuid().ToString("N");
+            using (var entered = new System.Threading.ManualResetEventSlim())
+            using (var release = new System.Threading.ManualResetEventSlim())
+            using (var started = new System.Threading.ManualResetEventSlim())
+            {
+                Func<int> work = delegate { System.Threading.Interlocked.Increment(ref calls); entered.Set(); if (!release.Wait(5000)) throw new Exception("flight timeout"); return 42; };
+                var owner = System.Threading.Tasks.Task.Factory.StartNew(delegate { return AppUpdate.SingleFlight(key, work); });
+                Assert(entered.Wait(5000), "single flight owner entered");
+                var follower = System.Threading.Tasks.Task.Factory.StartNew(delegate { started.Set(); return AppUpdate.SingleFlight(key, work); });
+                Assert(started.Wait(5000), "single flight follower started");
+                System.Threading.Thread.Sleep(100);
+                release.Set();
+                Assert(owner.Wait(5000) && follower.Wait(5000) && owner.Result == 42 && follower.Result == 42 && calls == 1, "concurrent identical checks share one fetch");
+            }
+            using (var entered = new System.Threading.ManualResetEventSlim())
+            using (var release = new System.Threading.ManualResetEventSlim())
+            {
+                var owner = System.Threading.Tasks.Task.Factory.StartNew(delegate {
+                    return AppUpdate.DownloadOnce(key, delegate { entered.Set(); if (!release.Wait(5000)) throw new Exception("download timeout"); return 3; });
+                });
+                Assert(entered.Wait(5000), "download owner entered");
+                try { AppUpdate.DownloadOnce(key, delegate { result++; return 4; }); throw new Exception("parallel download allowed"); }
+                catch (IOException) { Assert(result == 0, "parallel same asset rejected"); }
+                release.Set(); Assert(owner.Wait(5000) && owner.Result == 3, "download completes");
+                Assert(AppUpdate.DownloadOnce(key, delegate { return 4; }) == 4, "explicit repeat allowed after completion");
+            }
         }
 
         private static void AutomaticChecks()
@@ -245,8 +355,10 @@ namespace AppShelf
         {
             PluginReleaseChecks();
             CacheChecks();
+            ManualChecks();
             AutomaticChecks();
             RenamedExecutableChecks();
+            Assert(!AppUpdate.CanInstallPlugin("1.1.0-beta.1","1.0.0"),"plugin versions remain numeric; prerelease uses GitHub flag");
             Assert(AppUpdate.CompareReleaseVersions("2.24.0-beta.10", "2.24.0-beta.2") > 0, "numeric beta order");
             Assert(AppUpdate.CompareReleaseVersions("2.24.0", "2.24.0-beta.999") > 0, "final beats beta");
             Assert(AppUpdate.CompareReleaseVersions("2.25.0-beta.1", "2.24.0") > 0, "next beta beats previous stable");

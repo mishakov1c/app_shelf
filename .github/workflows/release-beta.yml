@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - 'feature/**'
+      - 'fix/**'
 
 permissions:
   contents: read
@@ -17,6 +18,9 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+    concurrency:
+      group: appshelf-beta-publication
+      cancel-in-progress: false
     steps:
       - name: Check out designated beta commit
         uses: actions/checkout@v5

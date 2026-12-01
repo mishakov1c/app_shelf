@@ -38,6 +38,9 @@ public static class PluginPackageTests {
     }
     static PluginManifest Install(PluginPackageStore store, string package) { return store.Install(package, delegate { return true; }); }
     static void Recovery(string root, string scenario) {
+        bool reinstall=scenario.StartsWith("reinstall-",StringComparison.Ordinal);
+        string state=reinstall?scenario.Substring("reinstall-".Length):scenario;
+        string newVersion=reinstall?"1.0.0":"1.1.0";
         string profile=Path.Combine(root,scenario);
         Directory.CreateDirectory(profile);
         PluginPackageStore store=new PluginPackageStore(profile);
@@ -53,25 +56,27 @@ public static class PluginPackageTests {
         File.WriteAllText(data,"keep");
         // Create valid new package using an independent profile, then stage its code.
         PluginPackageStore other=new PluginPackageStore(Path.Combine(profile,"other"));
-        Install(other,Package(root,Manifest("1.1.0",id,1),null,true));
+        Install(other,Package(root,Manifest(newVersion,id,1),"bin/new-marker.txt",true));
         Directory.Move(Path.Combine(profile,"other","Plugins","Installed",id),stage);
         File.WriteAllText(journal,"{\"id\":\""+id+"\",\"token\":\""+token+
-            "\",\"oldVersion\":\"1.0.0\",\"newVersion\":\"1.1.0\"}",new UTF8Encoding(false));
-        if(scenario!="before") Directory.Move(target,previous);
-        if(scenario=="after" || scenario=="cleanup") Directory.Move(stage,target);
-        if(scenario=="cleanup") File.Delete(Path.Combine(previous,"plugin.json")); // interrupted old tree deletion
-        if(scenario=="missing") Directory.Delete(previous,true);
-        if(scenario=="badjournal") File.WriteAllText(journal,"{\"id\":\""+id+"\",\"token\":\"../escape\"}");
+            "\",\"oldVersion\":\"1.0.0\",\"newVersion\":\""+newVersion+"\""+(reinstall?",\"reinstall\":true":"")+"}",new UTF8Encoding(false));
+        if(state!="before") Directory.Move(target,previous);
+        if(state=="after" || state=="cleanup" || state=="cleaned") Directory.Move(stage,target);
+        if(state=="cleanup") File.Delete(Path.Combine(previous,"plugin.json")); // interrupted old tree deletion
+        if(state=="cleaned") Directory.Delete(previous,true); // crash after cleanup but before journal deletion
+        if(state=="missing") Directory.Delete(previous,true);
+        if(state=="badjournal") File.WriteAllText(journal,"{\"id\":\""+id+"\",\"token\":\"../escape\"}");
         var rows=new PluginPackageStore(profile).List();
         Assert(rows.Count==1,"recovery list count "+scenario);
-        if(scenario=="missing" || scenario=="badjournal") {
+        if(state=="missing" || state=="badjournal") {
             Assert(rows[0].Error!=null && !rows[0].Enabled,"unresolved recovery disabled "+scenario);
             Assert(File.Exists(journal)&&Directory.Exists(stage),"unresolved files preserved "+scenario);
             Reject(delegate { string exe; store.ReadEnabled(id,out exe); },"unresolved cannot execute "+scenario);
             Reject(delegate { store.Remove(id); },"unresolved cannot remove "+scenario);
         } else {
-            bool committed=scenario=="after" || scenario=="cleanup";
-            Assert(rows[0].Error==null && rows[0].Manifest.Version==(committed?"1.1.0":"1.0.0"),"recovered version "+scenario);
+            bool committed=state=="after" || state=="cleanup" || state=="cleaned";
+            Assert(rows[0].Error==null && rows[0].Manifest.Version==(committed?newVersion:"1.0.0"),"recovered version "+scenario);
+            Assert(File.Exists(Path.Combine(target,"bin","new-marker.txt"))==committed,"correct old/new content "+scenario);
             Assert(rows[0].Enabled==!committed,"recovered enabled state "+scenario);
             Assert(!File.Exists(journal)&&!Directory.Exists(stage)&&!Directory.Exists(previous),"cleaned transaction "+scenario);
             Assert(new PluginPackageStore(profile).List()[0].Manifest.Version==rows[0].Manifest.Version,"idempotent recovery "+scenario);
@@ -196,7 +201,9 @@ public static class PluginPackageTests {
             Assert(!Directory.Exists(Path.Combine(root, "Plugins", "Installed", "example.hello")), "code removed");
             Assert(Directory.GetDirectories(Path.Combine(root, "Plugins", "Installed")).Length == 0, "no staging leftovers");
             foreach(string scenario in new[]{"before","between","after","cleanup","missing","badjournal"}) Recovery(root,scenario);
+            foreach(string scenario in new[]{"before","between","after","cleanup","cleaned","missing","badjournal"}) Recovery(root,"reinstall-"+scenario);
             BackupChecks(root);
+            Reject(delegate { Install(store,Package(root,Manifest("1.1.0-beta.1","example.numeric",1),null,true)); },"plugin manifest versions stay numeric");
             Console.WriteLine("PASS: " + count + " package checks");
         } finally { Directory.Delete(root, true); }
     }
