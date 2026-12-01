@@ -19,7 +19,7 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: appshelf-beta-publication
+      group: appshelf-release-publication
       cancel-in-progress: false
     steps:
       - name: Check out designated beta commit
@@ -111,6 +111,13 @@ jobs:
           & $exe -NoProfile -STA -ExecutionPolicy Bypass -File .network-compat/tests/NetworkRuntime.Tests.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE"
           if ($LASTEXITCODE -ne 0) { throw "Independent NetworkPlugin compatibility failed" }
 
+      - name: Verify public update feeds and real downloads independently of REST cooldown
+        shell: pwsh
+        run: |
+          $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/ManualReleaseNetwork.Tests.ps1 -Run
+          if ($LASTEXITCODE -ne 0) { throw "Public update feed network acceptance failed" }
+
       - name: Verify release executable
         shell: pwsh
         run: |
@@ -142,3 +149,11 @@ jobs:
             --notes-file "release-notes.md" `
             --target "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { throw "Beta release publication failed" }
+
+      - name: Refresh and verify public update manifest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/publish_update_feed.py --expected-tag "$env:APP_RELEASE_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "Public update manifest publication failed" }

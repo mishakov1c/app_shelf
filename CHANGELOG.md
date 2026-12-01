@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [2.26.2-beta.2] — 2026-12-01
+
+### Русский
+- Ядро, ClipboardPlugin и NetworkPlugin получают метаданные из публичных JSON-манифестов без REST API, токенов и общего API cooldown. Сторонние GitHub-плагины сохраняют REST API.
+- Раздельные кеши/ограничения источников; ошибки одного публичного источника не блокируют остальные. Стабильный/предварительный каналы, повторное скачивание, SHA-256, HTTPS, размер и защита от отката сохранены.
+- Автоматическая публикация метаданных при релизе; проверка на рабочем ПК после CI.
+
+### English
+- Core, ClipboardPlugin and NetworkPlugin read public JSON release manifests without REST API calls or user tokens. Third-party GitHub plugins retain REST API support.
+- Per-source public caches/cooldowns, independent checks, unchanged channel selection, repeat downloads and integrity/downgrade safeguards.
+- Release workflows refresh public metadata; desktop acceptance remains pending.
+
 ## [2.26.2-beta.1] — 2026-12-01
 
 ### Русский

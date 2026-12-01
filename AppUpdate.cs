@@ -1,5 +1,5 @@
-// Update from official AppShelf releases. The source repository must be public
-// before anonymous GitHub requests will work.
+// Official updates use static public release metadata. Third-party GitHub plugins
+// retain their existing REST API transport and isolated API cooldown.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -134,6 +134,14 @@ namespace AppShelf
         // DataContractJsonSerializer assigns these fields via reflection.
         // The test harness treats compiler warnings as errors (CS0649).
 #pragma warning disable 0649
+        [DataContract]
+        private sealed class PublicReleaseFeed
+        {
+            [DataMember(Name = "schema")] public int Schema;
+            [DataMember(Name = "repository")] public string Repository;
+            [DataMember(Name = "releases")] public List<GithubRelease> Releases;
+        }
+
         [DataContract]
         private sealed class GithubRelease
         {
@@ -279,7 +287,8 @@ namespace AppShelf
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create(address);
             request.Method = "GET";
             request.UserAgent = "AppShelf-update-check";
-            request.Accept = "application/vnd.github+json";
+            request.Accept = address.StartsWith("https://raw.githubusercontent.com/", StringComparison.Ordinal)
+                ? "application/json" : "application/vnd.github+json";
             request.AllowAutoRedirect = allowRedirect;
             request.Timeout = 15000;
             request.ReadWriteTimeout = 15000;
@@ -319,31 +328,62 @@ namespace AppShelf
             }
         }
 
-        private static string ReadReleaseFeed(bool includeBeta)
+        internal static bool UsesPublicFeed(string repository)
         {
-            string address = "https://api.github.com/repos/" + Owner + "/" +
-                Repository + "/releases";
-            List<GithubRelease> releases = new List<GithubRelease>();
-            if (!includeBeta)
-                releases.Add(ReadGithub<GithubRelease>(address + "/latest"));
-            else
-            {
-                bool complete = false;
-                for (int page = 1; page <= 10; page++)
-                {
-                    List<GithubRelease> part = ReadGithub<List<GithubRelease>>(
-                        address + "?per_page=100&page=" + page);
-                    if (part == null) throw new InvalidDataException(LocalizeText("Некорректный ответ GitHub.", "Invalid GitHub response."));
-                    releases.AddRange(part);
-                    if (part.Count < 100) { complete = true; break; }
-                }
-                if (!complete) throw new InvalidDataException(LocalizeText("Слишком много релизов GitHub.", "Too many GitHub releases."));
-            }
+            return repository == Owner + "/" + Repository ||
+                repository == Owner + "/app_shelf_clipboard" ||
+                repository == Owner + "/app_shelf_network";
+        }
+
+        internal static string PublicFeedAddress(string repository)
+        {
+            if (!UsesPublicFeed(repository)) throw new InvalidDataException("Unknown official update repository.");
+            return "https://raw.githubusercontent.com/" + repository + "/update-feed/releases.json";
+        }
+
+        internal static string SourceCacheRoot(string root, string repository)
+        {
+            return UsesPublicFeed(repository)
+                ? Path.Combine(root, "public-v1", repository.Replace("/", "__"))
+                : root;
+        }
+
+        private static string ValidatePublicFeed(PublicReleaseFeed feed, string repository)
+        {
+            if (!UsesPublicFeed(repository) || feed == null || feed.Schema != 1 ||
+                !String.Equals(feed.Repository, repository, StringComparison.Ordinal) ||
+                feed.Releases == null || feed.Releases.Count > 1000)
+                throw new InvalidDataException(LocalizeText("Некорректный публичный манифест обновлений.", "Invalid public update manifest."));
+            HashSet<string> tags = new HashSet<string>(StringComparer.Ordinal);
+            foreach (GithubRelease release in feed.Releases)
+                if (release == null || release.Draft || String.IsNullOrWhiteSpace(release.Tag) ||
+                    !tags.Add(release.Tag))
+                    throw new InvalidDataException(LocalizeText("Некорректные или повторяющиеся релизы в манифесте.", "Invalid or duplicate releases in manifest."));
+            // Keep all existing version, channel, asset URL, size and digest validation.
             using (MemoryStream buffer = new MemoryStream())
             {
-                new DataContractJsonSerializer(typeof(List<GithubRelease>)).WriteObject(buffer, releases);
+                new DataContractJsonSerializer(typeof(List<GithubRelease>)).WriteObject(buffer, feed.Releases);
                 return Encoding.UTF8.GetString(buffer.ToArray());
             }
+        }
+
+        internal static string ValidatePublicFeedJson(string json, string repository)
+        {
+            using (MemoryStream input = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                return ValidatePublicFeed((PublicReleaseFeed)new DataContractJsonSerializer(typeof(PublicReleaseFeed)).ReadObject(input), repository);
+        }
+
+        private static string ReadPublicFeed(string repository)
+        {
+            // Exact allowlist and no redirects. No REST fallback for official repositories,
+            // including during API cooldown or an unavailable/malformed static manifest.
+            return ValidatePublicFeed(ReadGithub<PublicReleaseFeed>(PublicFeedAddress(repository), false), repository);
+        }
+
+        private static string ReadReleaseFeed(bool includeBeta)
+        {
+            // One manifest contains both channels and historical versions for repeat downloads.
+            return ReadPublicFeed(Owner + "/" + Repository);
         }
 
         private static CachedFeed LoadCache(string path)
@@ -431,7 +471,7 @@ namespace AppShelf
 
         internal static CheckResult CheckWithDetails(bool includeBeta)
         {
-            return CheckWithCache(includeBeta, CacheRoot, ReadReleaseFeed, DateTime.UtcNow);
+            return CheckWithCache(includeBeta, SourceCacheRoot(CacheRoot, Owner + "/" + Repository), ReadReleaseFeed, DateTime.UtcNow);
         }
 
         internal static CheckResult CheckManually(bool includeBeta)
@@ -440,7 +480,7 @@ namespace AppShelf
             return SingleFlight("core:" + includeBeta + ":" + installed, delegate
             {
                 // The bounded list also contains the installed release for repeat downloads.
-                return CheckWithCache(includeBeta, CacheRoot, delegate(bool beta) { return ReadReleaseFeed(true); },
+                return CheckWithCache(includeBeta, SourceCacheRoot(CacheRoot, Owner + "/" + Repository), delegate(bool beta) { return ReadReleaseFeed(true); },
                     DateTime.UtcNow, true, installed);
             });
         }
@@ -676,6 +716,7 @@ namespace AppShelf
 
         private static string ReadPluginFeed(string repository)
         {
+            if (UsesPublicFeed(repository)) return ReadPublicFeed(repository);
             List<GithubRelease> all = new List<GithubRelease>();
             bool complete = false;
             for (int page = 1; page <= 5; page++)
@@ -733,7 +774,7 @@ namespace AppShelf
 
         internal static PluginRelease[] CheckPluginReleases(string repository, string installed)
         {
-            return CheckPluginReleasesWithCache(repository, installed, CacheRoot, ReadPluginFeed, DateTime.UtcNow);
+            return CheckPluginReleasesWithCache(repository, installed, SourceCacheRoot(CacheRoot, repository), ReadPluginFeed, DateTime.UtcNow);
         }
 
         internal sealed class PluginCheckResult
@@ -792,7 +833,7 @@ namespace AppShelf
 
         internal static PluginCheckResult CheckPluginManually(string repository, string installed)
         {
-            return CheckPluginManuallyWithCache(repository, installed, CacheRoot, ReadPluginFeed, DateTime.UtcNow);
+            return CheckPluginManuallyWithCache(repository, installed, SourceCacheRoot(CacheRoot, repository), ReadPluginFeed, DateTime.UtcNow);
         }
 
         internal static PluginRelease[] CheckPluginManualReleases(string repository, string installed)
@@ -849,8 +890,8 @@ namespace AppShelf
                 try
                 {
                     CheckResult result = checkCore(beta);
-                    if (result.RetryUtc.HasValue) { batch.RetryUtc = result.RetryUtc; batch.Failed++; return batch; }
-                    if (result.Error != null || result.Releases == null) batch.Failed++;
+                    if (result.RetryUtc.HasValue) { batch.RetryUtc = result.RetryUtc; batch.Failed++; }
+                    else if (result.Error != null || result.Releases == null) batch.Failed++;
                     else
                     {
                         batch.Checked++;
@@ -863,10 +904,18 @@ namespace AppShelf
                             Installed = installedCore, Version = newest.VersionText, Preview = newest.IsBeta });
                     }
                 }
-                catch (GithubRateLimitException error) { batch.RetryUtc = error.RetryUtc; batch.Failed++; return batch; }
+                catch (GithubRateLimitException error) { batch.RetryUtc = error.RetryUtc; batch.Failed++; }
                 catch (Exception error) { ConfigStore.Log(error); batch.Failed++; }
             }
+            // Check public sources before third-party REST sources. A rate limit at
+            // one public repository does not suppress checks of the others.
+            List<AutoTarget> ordered = new List<AutoTarget>();
+            List<AutoTarget> rest = new List<AutoTarget>();
             foreach (AutoTarget target in targets)
+                if (target != null && UsesPublicFeed(target.Repository)) ordered.Add(target);
+                else rest.Add(target);
+            ordered.AddRange(rest);
+            foreach (AutoTarget target in ordered)
             {
                 cancel.ThrowIfCancellationRequested();
                 if (target == null || !ValidPluginRepository(target.Repository)) continue;
@@ -881,7 +930,12 @@ namespace AppShelf
                     if (newest != null) batch.Available.Add(new UpdateNotice { Key = target.Key, Name = target.Name,
                         Installed = target.Installed, Version = newest.Version, Preview = newest.Preview });
                 }
-                catch (GithubRateLimitException error) { batch.RetryUtc = error.RetryUtc; batch.Failed++; break; }
+                catch (GithubRateLimitException error)
+                {
+                    if (!batch.RetryUtc.HasValue || error.RetryUtc > batch.RetryUtc.Value) batch.RetryUtc = error.RetryUtc;
+                    batch.Failed++;
+                    if (!UsesPublicFeed(target.Repository)) break;
+                }
                 catch (Exception error) { ConfigStore.Log(error); batch.Failed++; }
             }
             cancel.ThrowIfCancellationRequested();

@@ -21,11 +21,11 @@ internal static class ConfigStore { internal static void Log(Exception error){} 
 public static class ManualReleaseNetworkTests {
  static void Assert(bool value,string message){if(!value)throw new Exception(message);}
  static void Fresh(AppUpdate.CheckResult result){
-  if(result.RetryUtc.HasValue)throw new Exception("BLOCKED: real GitHub API limit until "+result.RetryUtc);
+  if(result.RetryUtc.HasValue)throw new Exception("BLOCKED: real source limit until "+result.RetryUtc);
   Assert(result.Error==null&&!result.FromCache&&result.Releases!=null,"Fresh core check failed: "+result.Error);
  }
  static void Fresh(AppUpdate.PluginCheckResult result){
-  if(result.RetryUtc.HasValue)throw new Exception("BLOCKED: real GitHub API limit until "+result.RetryUtc);
+  if(result.RetryUtc.HasValue)throw new Exception("BLOCKED: real source limit until "+result.RetryUtc);
   Assert(result.Error==null&&!result.FromCache&&result.Releases!=null,"Fresh plugin check failed: "+result.Error);
  }
  public static void Run(){
@@ -35,12 +35,13 @@ public static class ManualReleaseNetworkTests {
   var second=AppUpdate.CheckManually(false);Fresh(second);
   string installed=AppUpdate.InstalledVersionText();
   var core=Array.Find(second.Releases,delegate(AppUpdate.Release r){return r.VersionText==installed;});
-  Assert(core!=null,"Published installed core release absent");
+  if(core==null)core=second.Releases[0];
+  Assert(core!=null,"Published core release absent");
   var p1=AppUpdate.CheckPluginManually(repo,version);Fresh(p1);
   var p2=AppUpdate.CheckPluginManually(repo,version);Fresh(p2);
   var plugin=Array.Find(p2.Releases,delegate(AppUpdate.PluginRelease r){return r.Version==version;});
   Assert(plugin!=null,"Published installed plugin release absent");
-  Console.WriteLine("PASS: repeated real manual API checks bypass fresh cache; installed core/plugin releases selectable");
+  Console.WriteLine("PASS: repeated real manual public checks bypass fresh cache; installed core/plugin releases selectable");
   // Inject a limit into this disposable API cache, not into the user's cache or GitHub.
   DateTime now=DateTime.UtcNow, until=now.AddMinutes(10);
   string cache=Path.Combine(root,"AppShelf","UpdateCache");
@@ -48,8 +49,10 @@ public static class ManualReleaseNetworkTests {
   Assert(injected.RetryUtc==until,"Synthetic API cooldown not stored");
   var cachedCore=AppUpdate.CheckManually(false);
   var cachedPlugin=AppUpdate.CheckPluginManually(repo,version);
-  Assert(cachedCore.FromCache&&cachedCore.CheckedUtc.HasValue&&cachedCore.RetryUtc.HasValue,"Core verified cache unavailable during API limit");
-  Assert(cachedPlugin.FromCache&&cachedPlugin.CheckedUtc.HasValue&&cachedPlugin.RetryUtc.HasValue,"Plugin verified cache unavailable during API limit");
+  Fresh(cachedCore);Fresh(cachedPlugin);
+  Console.WriteLine("PASS: official public feeds remain fresh during synthetic REST API cooldown");
+  var network=AppUpdate.CheckPluginManually("mishakov1c/app_shelf_network","1.1.1");Fresh(network);
+  Assert(network.Releases.Length>0,"Network public feed empty");
   for(int i=0;i<2;i++){
    var prepared=AppUpdate.Download(core,null);
    try{

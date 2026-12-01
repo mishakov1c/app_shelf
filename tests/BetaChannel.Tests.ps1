@@ -56,6 +56,48 @@ namespace AppShelf
                 "\",\"browser_download_url\":\"https://github.com/" + repository + "/releases/download/" + tag + "/Sample.asplugin\"}]}";
         }
 
+        private static void PublicFeedChecks()
+        {
+            const string core = "mishakov1c/app_shelf", clip = "mishakov1c/app_shelf_clipboard", net = "mishakov1c/app_shelf_network";
+            string entries = "[" + Entry("2.25.0", false, false) + "," + Entry("2.26.0-beta.1", true, false) + "]";
+            string manifest = "{\"schema\":1,\"repository\":\"" + core + "\",\"releases\":" + entries + "}";
+            Assert(AppUpdate.PublicFeedAddress(core) == "https://raw.githubusercontent.com/" + core + "/update-feed/releases.json", "official static URL");
+            Assert(AppUpdate.UsesPublicFeed(clip) && AppUpdate.UsesPublicFeed(net) && !AppUpdate.UsesPublicFeed("example/plugin"), "exact official allowlist");
+            Reject(delegate { AppUpdate.PublicFeedAddress("example/plugin"); }, "no untrusted public URL");
+            string parsed = AppUpdate.ValidatePublicFeedJson(manifest, core);
+            Assert(AppUpdate.SelectAvailableFromJson(parsed, true)[0].VersionText == "2.26.0-beta.1", "manifest preview selection");
+            Assert(AppUpdate.SelectAvailableFromJson(parsed, false)[0].VersionText == "2.25.0", "manifest stable selection");
+            Reject(delegate { AppUpdate.ValidatePublicFeedJson(manifest, clip); }, "wrong repository");
+            Reject(delegate { AppUpdate.ValidatePublicFeedJson(manifest.Replace("\"schema\":1", "\"schema\":2"), core); }, "unknown schema");
+            Reject(delegate { AppUpdate.ValidatePublicFeedJson(manifest.Replace("\"draft\":false", "\"draft\":true"), core); }, "draft in manifest");
+            Reject(delegate { AppUpdate.ValidatePublicFeedJson(manifest.Replace("2.26.0-beta.1", "2.25.0"), core); }, "duplicate tags");
+            string root = Path.Combine(Path.GetTempPath(), "AppShelf-PublicFeed-" + Guid.NewGuid().ToString("N"));
+            DateTime now = DateTime.UtcNow;
+            try
+            {
+                AppUpdate.CheckWithCache(false, root, delegate(bool b) { throw new AppUpdate.GithubRateLimitException(now.AddHours(1)); }, now);
+                int calls = 0;
+                var coreRoot = AppUpdate.SourceCacheRoot(root, core);
+                var result = AppUpdate.CheckWithCache(true, coreRoot, delegate(bool b) { calls++; return parsed; }, now);
+                Assert(calls == 1 && !result.RetryUtc.HasValue && !result.FromCache, "API cooldown does not block official core");
+                Assert(AppUpdate.SourceCacheRoot(root, clip) != coreRoot && AppUpdate.SourceCacheRoot(root, clip) != AppUpdate.SourceCacheRoot(root, net), "public caches independent");
+                Assert(AppUpdate.SourceCacheRoot(root, "example/plugin") == root, "legacy API cache unchanged");
+                var targets = new[] {
+                    new AppUpdate.AutoTarget { Id = "third", Name = "Third", Repository = "example/plugin", Installed = "1.0.0" },
+                    new AppUpdate.AutoTarget { Id = "clip", Name = "Clipboard", Repository = clip, Installed = "1.0.0" },
+                    new AppUpdate.AutoTarget { Id = "net", Name = "Network", Repository = net, Installed = "1.0.0" }
+                };
+                var batch = AppUpdate.CollectAutomatic("2.25.0", true, true, true, targets,
+                    delegate(bool b) { return new AppUpdate.CheckResult { RetryUtc = now.AddMinutes(1) }; },
+                    delegate(string r, string v) {
+                        if (r != net) throw new AppUpdate.GithubRateLimitException(now.AddMinutes(2));
+                        return AppUpdate.SelectPluginReleasesFromJson("[" + PluginEntry("v1.1.0", true, net, "sha256:" + new string('a',64)) + "]", net, v);
+                    }, System.Threading.CancellationToken.None);
+                Assert(batch.Checked == 1 && batch.Failed == 3 && batch.Available.Count == 1 && batch.Available[0].Version == "1.1.0", "public failures and REST limit do not block other public feeds");
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
         private static void PluginReleaseChecks()
         {
             const string repository = "example/plugin";
@@ -353,6 +395,7 @@ namespace AppShelf
 
         public static int Run()
         {
+            PublicFeedChecks();
             PluginReleaseChecks();
             CacheChecks();
             ManualChecks();
