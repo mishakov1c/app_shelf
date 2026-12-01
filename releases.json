@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.27.0",
+      "body": "### Русский\r\n- Единый центр обновлений AppShelf и плагинов с разделами AppShelf, Плагины и Автопроверка. Компактные карточки, состояния отдельных источников, список изменений и согласованные действия проверки, скачивания и установки.\r\n- Карточки состояния, автоматической проверки, уведомлений и предварительных версий; переключатели и компактный выбор периодичности.\r\n- Публичные JSON-манифесты ядра, ClipboardPlugin и NetworkPlugin без GitHub REST API, независимые кеши и ограничения источников; сторонние GitHub-плагины сохраняют REST API.\r\n- Ручная проверка, отдельное и повторное скачивание, подтверждённая переустановка той же версии плагина, проверка HTTPS, размера и SHA-256, защита от отката и сохранение резервных копий.\r\n- Локализованные названия плагинов RU/EN, совместимость старых пакетов, необязательные поля nameRu/nameEn без изменения ID и API v1.\r\n- Прямой пункт менеджера плагинов, «Обновления» выше «О программе», независимая настройка видимости строки состояния и подсказок.\r\n- Ручная приёмка всех четырёх бет: 64/64; автоматическая регрессия beta.4 прошла. Стабильный выпуск использует тот же функциональный код, что и принятая beta.4.\r\n\r\n### English\r\n- Unified AppShelf and plugin update center with core, plugins and automatic checks tabs. Compact cards, per-source status, release notes and consistent check, download and install actions.\r\n- Status, automatic checks, notifications and pre-release cards with compact switches and interval selector.\r\n- Public JSON manifests for AppShelf, ClipboardPlugin and NetworkPlugin without GitHub REST API requests; independent source caches and cooldowns. Third-party GitHub plugins retain REST API support.\r\n- Manual fresh checks, separate and repeat downloads, confirmed same-version plugin reinstall, HTTPS/size/SHA-256 verification, downgrade protection and existing backup safeguards.\r\n- RU/EN plugin display names, legacy package compatibility and optional nameRu/nameEn fields without changing IDs or API v1.\r\n- Direct Plugin manager entry, Updates above About, and optional status and hints row.\r\n- All four beta desktop acceptance checklists passed (64/64); full beta.4 CI regression passed. The stable release uses the accepted beta.4 functional code.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 945664,
+          "digest": "sha256:894fc5f8d02b257f2c6ae29a9b99d10771613472de3007d914c4866d825f929e",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.0/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15102,
+          "digest": "sha256:c29df6927e795f5f06ab3e9bc32f8e407695cc50a7400af1a9343a5e9c49ffe7",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.0/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12619,
+          "digest": "sha256:b4308c24671c68fdb376cd943a20e9b583f2bf4bec83eb2660499f61350733b4",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.0/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.27.0-beta.4",
       "body": "### Русский\r\n- Вкладка «Автопроверка» оформлена в едином стиле центра обновлений: отдельная карточка состояния, три смысловые группы, переключатели справа, компактный выбор периодичности.\r\n- Состояние последней проверки, ошибки, отложенные уведомления и доступные обновления показаны без ложного статуса актуальности; технические пояснения перенесены в подсказки.\r\n- Сохранены значения настроек, ручное сохранение, расписание, каналы и все защитные механизмы. Визуальная приёмка ожидается.\r\n\r\n### English\r\n- Automatic checks uses the same update center design: a status card, three settings groups, right-aligned switches and a compact interval selector.\r\n- Accurate check status, errors, snoozed notifications and available updates; technical details in tooltips.\r\n- Existing settings, explicit save, schedules, channels and safeguards are unchanged. Desktop visual acceptance pending.",
       "draft": false,
