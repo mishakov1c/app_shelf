@@ -16,7 +16,9 @@ AppShelf is a native Windows desktop launcher and productivity workspace, writte
 2. Add applications, folders or websites with the Add menu or by dragging shortcuts into the window.
 3. Organize tiles into groups. Use the search box or Ctrl+F to find a shortcut.
 
-The 2.26 series adds Russian and English interface languages. Open **Settings → Language**, choose English, Russian or the Windows language, save, then exit AppShelf completely and restart it. Existing profiles default to Russian. User-created names, reminder text and collection data are not translated. Independently installed plugins provide their own translations.
+The 2.26 series adds Russian and English interface languages. Open **Settings → Language**, choose English, Russian or the Windows language, save, then exit AppShelf completely and restart it. Existing profiles default to Russian. User-created names, reminder text and collection data are not translated. The host localizes plugin display names; independently installed plugins provide their own window and command translations.
+
+To update, open **⋯ → Updates** (AppShelf, Plugins, Automatic checks). The About window displays installed version and license details. Official AppShelf, Clipboard and Network update metadata uses public JSON feeds without GitHub REST API requests. Installation is always manual.
 
 ## Features
 
@@ -35,10 +37,22 @@ The 2.26 series adds Russian and English interface languages. Open **Settings �
 | Plugin | Purpose | Status |
 | --- | --- | --- |
 | [NetworkPlugin](https://github.com/mishakov1c/app_shelf_network) | Network checks and diagnostics | [Download](https://github.com/mishakov1c/app_shelf_network/releases) |
-| [ClipboardPlugin](https://github.com/mishakov1c/app_shelf_clipboard) | Clipboard history | In development, not released |
+| [ClipboardPlugin](https://github.com/mishakov1c/app_shelf_clipboard) | Clipboard history | [Pre-releases available](https://github.com/mishakov1c/app_shelf_clipboard/releases); no stable release yet |
 | Notes / Stocks | API examples, simulated stock quotes | [Demo packages](https://github.com/mishakov1c/app_shelf/releases/latest) |
 
+Open **⋯ → Plugin manager** to install and explicitly enable a trusted package. Clipboard history is local and unencrypted in the current pre-release. Avoid recording secrets.
+
 [Plugin directory and installation](docs/plugins.md)
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+O | Add an application |
+| Ctrl+F | Search |
+| Ctrl+Alt+Space | Show or hide AppShelf |
+
+Use Exit in the system tray to quit completely.
 
 ## Data and safety
 

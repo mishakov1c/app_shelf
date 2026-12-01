@@ -1,4 +1,6 @@
-# AppShelf plugin architecture — package layer (2.24.0, work in progress)
+# AppShelf plugin architecture — API v1 (2.27.0)
+
+Current contract and historical implementation stages. Stages 1–18 describe incremental development, not missing features. See [plugin directory](plugins.md) and [updates](github-updates.md) for current user-facing behavior.
 
 Approved 24.11.2026: separate processes, language-independent protocol; existing tools remain built in. The host owns its UI; future tiles/widgets are described by data and actions, not arbitrary native controls. Do not load plugin DLLs into the host.
 
@@ -23,11 +25,11 @@ Approved 24.11.2026: separate processes, language-independent protocol; existing
 
 IDs are stable, lowercase ASCII, reverse-domain-like; plugin versions remain numeric X.Y.Z. Previews use GitHub's Pre-release flag, not version suffixes; subsequent previews increment the numeric version. The installer rejects unsupported schema/API, unsafe paths, links, duplicate paths, oversized packages, missing entry points and unknown capabilities. Extraction is staged; replacing an installed version requires a greater version, or explicit same-version reinstall consent, and a failed directory replacement attempts rollback. Installed code and user data are separate under the existing profile root: `Plugins/Installed/<id>` and `Plugins/Data/<id>`. Uninstall removes code only. No arbitrary plugin code is loaded into the AppShelf process. Only install trusted packages; an independent process is not a security sandbox.
 
-### Localized display names (AppShelf 2.27.0-beta.2)
+### Localized display names (AppShelf 2.27.0)
 
 The required legacy `name` remains unchanged and serves as the default English display name for new packages. Optional `nameRu` and `nameEn` are nonblank strings of at most 100 UTF-16 code units. The host chooses the current UI language without launching the plugin, falls back to the English display name if a translation is missing, and omits a trailing technical `Plugin` suffix from display only. Known legacy package IDs have host-provided RU/EN aliases, so existing packages need no reinstall. The package ID and declared name are not rewritten; technical IDs remain visible in trust/manager details. Backup inventory retains its original name and uses legacy aliases when displaying missing packages. Plugin-owned windows and commands remain localized by the plugin via the existing hello locale. API/schema versions, binary names and user data paths are unchanged.
 
-## Next stages (not implemented by this change)
+## Historical Stage 1 plan (subsequently implemented in stages below)
 
 - Manager UI: list packages, inspect publisher/source and capabilities, explicit trust confirmation, installation disabled until enabled; update/uninstall must first stop the plugin, recover interrupted updates and preserve data.
 - Host protocol: versioned, bounded messages over authenticated local IPC with process lifetime and cancellation; separate foreground commands/windows and background lifecycle; settings and notifications. Define handshake and errors before enabling execution. Never expose arbitrary process-launch or file-access APIs via IPC.
@@ -38,7 +40,7 @@ Stage 1 intentionally does not start any plugin, change user settings, or modify
 
 ## Stage 2: package manager
 
-The window is accessible through the main tools menu and Settings → Plugins. File picker and single-file drag/drop use the same staged installation. Trust is requested after validating the exact staged bytes; the declared publisher is not verified. New installations and updates are disabled by default. Approval and enabled state are host-created marker files in the installed directory; they cannot be supplied in a package. Update-by-row requires matching plugin ID. Uninstall preserves data. Invalid installed entries show errors and can be removed only if the path is a valid non-linked tree. Window size uses the existing window-size service. No process starts, including for enabled packages. Markers are application state, not a security boundary against code running as the same user. Interrupted-update recovery and full runtime integration remain future work.
+The window is accessible directly via ⋯ → Plugin manager and Settings → Plugins. File picker and single-file drag/drop use the same staged installation. Trust is requested after validating the exact staged bytes; the declared publisher is not verified. New installations and updates are disabled by default. Approval and enabled state are host-created marker files in the installed directory; they cannot be supplied in a package. Update-by-row requires matching plugin ID. Uninstall preserves data. Invalid installed entries show errors and can be removed only if the path is a valid non-linked tree. Window size uses the existing window-size service. At this historical stage the storage-only manager did not start processes. Later stages add runtime and interrupted-update recovery. Markers are application state, not a security boundary against code running as the same user.
 
 ## Stage 3: process protocol (API 1)
 
@@ -225,7 +227,7 @@ Regressions cover independent column overflow, compact widget group height, coll
 
 ## Independent production plugins
 
-Production plugins live in their own repositories with independent versions, builds and releases. [NetworkPlugin](https://github.com/mishakov1c/app_shelf_network) is the public network diagnostics package. Happ integration lives separately and is not built or distributed by this repository. Notes and Stocks remain here as demonstration/test packages, not separately maintained products. The host's normal build and example build have no dependency on production plugin sources. Public CI checks out a pinned NetworkPlugin revision only for offline compatibility tests; the plugin package is not included in the host release. Installation and enablement remain explicit. The legacy network settings transfer is handled by the host on first approved NetworkPlugin enablement.
+Production plugins live in their own repositories with independent versions, builds and releases. [NetworkPlugin](https://github.com/mishakov1c/app_shelf_network) is the public network diagnostics package. Optional VPN/TUN support is developed in NetworkPlugin pre-releases; the older standalone private integration is not distributed by this repository. [ClipboardPlugin](https://github.com/mishakov1c/app_shelf_clipboard) is an independent Rust/Iced pre-release. Notes and Stocks remain here as demonstration/test packages, not separately maintained products. The host's normal build and example build have no dependency on production plugin sources. Public CI checks out a pinned NetworkPlugin revision only for offline compatibility tests; the plugin package is not included in the host release. Installation and enablement remain explicit. The legacy network settings transfer is handled by the host on first approved NetworkPlugin enablement.
 
 ### Network migration and removal of the legacy monitor
 
@@ -235,4 +237,4 @@ Compatibility CI uses NetworkPlugin commit `989d970f7d5637bb8ddf8906620d07e21d34
 
 ## Independent online plugin updates
 
-Optional manifest field: `"update": {"provider":"github","repository":"owner/repository"}`. Manual installation explicitly displays the declared source. The manager checks that public GitHub repository on request, shows stable and eligible preview candidates separately, requires a numeric newer package version, a single `.asplugin` asset, size and SHA-256, exact GitHub asset URL and approved HTTPS redirect hosts. The validated staged package must match the installed ID, selected version and source; trust and backup/transaction checks remain in the existing installer. No background checks or private GitHub credentials. Existing manifests without the field retain file-based updates. GitHub digest checks integrity, not publisher identity. Independent plugin repositories adopt the optional field in their own releases.
+Optional manifest field: `"update": {"provider":"github","repository":"owner/repository"}`. Manual installation explicitly displays the declared source. The manager checks that public GitHub repository on request, shows stable and eligible preview candidates separately, requires a numeric package version (newer for ordinary updates; explicit same-version reinstall is supported, downgrade is blocked), a single `.asplugin` asset, size and SHA-256, exact GitHub asset URL and approved HTTPS redirect hosts. The validated staged package must match the installed ID, selected version and source; trust and backup/transaction checks remain in the existing installer. Background checks are supported since 2.25.0; installation remains explicit. Official core, Clipboard and Network use independent public JSON feeds in 2.27.0; third-party GitHub plugins retain REST API. No private GitHub credentials. Existing manifests without the field retain file-based updates. GitHub digest checks integrity, not publisher identity. Independent plugin repositories adopt the optional field in their own releases.

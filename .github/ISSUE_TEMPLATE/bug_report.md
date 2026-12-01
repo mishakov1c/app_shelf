@@ -8,6 +8,8 @@ assignees: ''
 
 **AppShelf version / Версия:**
 
+**Plugin name and version, if applicable / Плагин и версия, если применимо:**
+
 **Windows version, display scaling / Windows и масштаб:**
 
 **Steps to reproduce / Шаги воспроизведения:**

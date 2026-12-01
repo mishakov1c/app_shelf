@@ -13,7 +13,7 @@
 
 - Погода: [The Norwegian Meteorological Institute (MET Norway)](https://api.met.no/).
 - Данные предоставляются согласно [политике лицензирования MET Norway](https://api.met.no/doc/License) под CC BY 4.0 / NLOD 2.0 (если не указано иное). [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-- При использовании API соблюдать [Terms of Service](https://api.met.no/doc/TermsOfService), включая идентифицирующий User-Agent и контактный URL. AppShelf указывает канонический адрес проекта с GitHub Issues: `https://github.com/mishakov1c/app_shelf/issues`. Репозиторий уже переименован; открытая доступность адреса ожидается после перевода в Public.
+- При использовании API соблюдать [Terms of Service](https://api.met.no/doc/TermsOfService), включая идентифицирующий User-Agent и контактный URL. AppShelf указывает канонический адрес проекта с GitHub Issues: `https://github.com/mishakov1c/app_shelf/issues`. Основной репозиторий публичный; анонимная доступность всех внешних ссылок не проверялась в текущей ревизии.
 - Приложение не использует и не распространяет чужие погодные пиктограммы Yr.
 
 ## Как AppShelf обрабатывает данные
@@ -24,7 +24,7 @@ AppShelf извлекает прогнозы, форматирует значе�
 
 Права на локальные пользовательские изображения и favicon сайтов определяются их правообладателями. Они не включены в распространяемые исходники AppShelf.
 
-## Перед публичной публикацией
+## История подготовки к публикации и дальнейшие проверки
 
 Переименование `app_shelf_clean` в `app_shelf` завершено; перед Public остаётся проверить доступность ссылок для анонимного пользователя.
 
