@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.26.2-beta.2",
+      "body": "### Русский\r\n- Ядро, ClipboardPlugin и NetworkPlugin получают метаданные из публичных JSON-манифестов без REST API, токенов и общего API cooldown. Сторонние GitHub-плагины сохраняют REST API.\r\n- Раздельные кеши/ограничения источников; ошибки одного публичного источника не блокируют остальные. Стабильный/предварительный каналы, повторное скачивание, SHA-256, HTTPS, размер и защита от отката сохранены.\r\n- Автоматическая публикация метаданных при релизе; проверка на рабочем ПК после CI.\r\n\r\n### English\r\n- Core, ClipboardPlugin and NetworkPlugin read public JSON release manifests without REST API calls or user tokens. Third-party GitHub plugins retain REST API support.\r\n- Per-source public caches/cooldowns, independent checks, unchanged channel selection, repeat downloads and integrity/downgrade safeguards.\r\n- Release workflows refresh public metadata; desktop acceptance remains pending.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 927744,
+          "digest": "sha256:77e3bf12e887bd41cb570ffc0572a02d88d298306bdf4e6d253e671c9247fa14",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.2-beta.2/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15101,
+          "digest": "sha256:d05ba6e03d264d0ac576054750115ef8a67712e8148973b3f59b58218209f231",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.2-beta.2/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12619,
+          "digest": "sha256:35d7334ef9e386830169e432041090374f3e3563c120b61955b19b3bf7f10299",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.2-beta.2/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.26.2-beta.1",
       "body": "### Русский\r\n- Ручная проверка обновлений без автоматического кеша, проверенные кешированные результаты с датой и предупреждением при недоступном GitHub.\r\n- Отдельное/повторное скачивание ядра и плагинов без установки; защита от параллельных операций, реальные лимиты GitHub, HTTPS/размер/SHA-256 и защита от отката сохранены.\r\n- Явно подтверждённая переустановка той же версии плагина с сохранением данных и прежней резервной копии.\r\n- Версии плагинов остаются числовыми `X.Y.Z`; предварительные выпуски определяются флагом GitHub Pre-release. Для следующего предварительного выпуска увеличивается числовая версия.\r\n- Полная регрессия и публикация предварительного релиза выполняются GitHub Actions только после релизного коммита и push пользователя. Реальные сетевые ограничения и пользовательская приёмка не считаются пройденными.\r\n\r\n### English\r\n- Manual fresh update checks with dated, verified cached metadata as an offline fallback.\r\n- Separate/repeat downloads without installation; single-flight operations, real GitHub rate limits, HTTPS/size/SHA-256 checks and downgrade protection retained.\r\n- Explicitly confirmed same-version plugin reinstall preserving data and existing backups.\r\n- Plugin versions remain numeric X.Y.Z; GitHub's prerelease flag identifies previews. Subsequent plugin previews increment the numeric version.\r\n- Full regression and prerelease publication run in GitHub Actions only for an explicit release commit pushed by the user. Live network and desktop acceptance remain unverified.",
       "draft": false,
