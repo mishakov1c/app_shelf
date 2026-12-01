@@ -304,7 +304,7 @@ namespace AppShelf
             _automaticPluginGeneration++;
             _automaticInventoryChanged = true;
             if (_automaticUpdateBatch != null)
-                _automaticUpdateBatch.Available.RemoveAll(delegate(AppUpdate.UpdateNotice n) { return n.Key != "core"; });
+                _automaticUpdateBatch.InvalidatePluginResults();
             RefreshAutomaticUpdateWindow();
         }
 
@@ -380,7 +380,7 @@ namespace AppShelf
                 _automaticInventoryChanged = inventory != _automaticPluginGeneration || _automaticPluginManagerOpen;
                 if (_automaticInventoryChanged)
                 {
-                    batch.Available.RemoveAll(delegate(AppUpdate.UpdateNotice n) { return n.Key != "core"; });
+                    batch.InvalidatePluginResults();
                     batch.Failed++;
                 }
                 _automaticUpdateBatch = batch;
@@ -427,6 +427,77 @@ namespace AppShelf
             ShowUpdateCenter(owner, "core");
         }
 
+        // Compact update cards use the same palette in both languages.
+        private static readonly Brush UpdateCardBrush = FluentUi.Brush("#1C2839");
+        private static readonly Brush UpdateCardBorder = FluentUi.Brush("#29374B");
+        private static readonly Brush UpdateSelectedBrush = FluentUi.Brush("#34465E");
+        private static readonly Brush UpdateSuccessBrush = FluentUi.Brush("#80C9A2");
+
+        private static Border UpdateCard(UIElement content)
+        {
+            return new Border { Child = content, Background = UpdateCardBrush,
+                BorderBrush = UpdateCardBorder, BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9), Padding = new Thickness(12),
+                Margin = new Thickness(0, 0, 0, 10) };
+        }
+
+        private static FrameworkElement UpdateGlyph(string id)
+        {
+            string geometry;
+            switch (id)
+            {
+                case "core": geometry = "M3,4 H21 V16 H3 Z M9,20 H15 M12,16 V20"; break;
+                case "mishakov1c.clipboard":
+                case "mishakov1c.clipboard.rustpreview":
+                    geometry = "M8,5 H5 V21 H19 V5 H16 M8,3 H16 V7 H8 Z M8,11 H16 M8,15 H16"; break;
+                case "appshelf.network":
+                    geometry = "M12,2 A10,10 0 1 1 12,22 A10,10 0 1 1 12,2 M2,12 H22 M12,2 C6,7 6,17 12,22 M12,2 C18,7 18,17 12,22"; break;
+                default: geometry = "M4,4 H10 V10 H4 Z M14,4 H20 V10 H14 Z M4,14 H10 V20 H4 Z M14,14 H20 V20 H14 Z"; break;
+            }
+            return new System.Windows.Shapes.Path { Data = Geometry.Parse(geometry),
+                Stroke = FluentUi.Brush("#A6C1E4"), StrokeThickness = 1.5, Stretch = Stretch.Uniform,
+                Width = 24, Height = 24, Margin = new Thickness(0, 0, 12, 0),
+                VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        }
+
+        private static Button UpdateCenterButton(string caption, bool selected)
+        {
+            Button button = ActionButton(caption, false);
+            button.MinHeight = 34;
+            button.Margin = new Thickness(0, 0, 8, 0);
+            button.Background = selected ? UpdateSelectedBrush : FluentUi.SurfaceRaised;
+            button.BorderBrush = UpdateCardBorder;
+            button.Foreground = WhiteBrush;
+            return button;
+        }
+
+        private static void UpdateTargetStatus(TextBlock label, AppUpdate.AutoBatch batch, string key,
+            string installed, bool checking, bool invalidated)
+        {
+            label.Foreground = MutedBrush;
+            if (checking) { label.Text = UiLanguage.T("Проверка…", "Checking…"); return; }
+            if (batch == null || invalidated) { label.Text = UiLanguage.T("Не проверено", "Not checked"); return; }
+            AppUpdate.UpdateNotice available = batch.Available.Find(delegate(AppUpdate.UpdateNotice n)
+                { return n.Key == key && n.Installed == installed; });
+            if (available != null)
+            {
+                label.Text = UiLanguage.T("Доступно обновление: ", "Update available: ") + available.Version;
+                label.Foreground = FluentUi.Accent;
+            }
+            else if (batch.FailedTargets.Contains(key))
+            {
+                label.Text = UiLanguage.T("Ошибка проверки", "Check failed");
+                label.Foreground = FluentUi.Amber;
+            }
+            else if (batch.WasChecked(key, installed))
+            {
+                label.Text = key == "core" ? UiLanguage.T("Установлена актуальная версия", "Up to date") :
+                    UiLanguage.T("Нет обновлений", "No updates");
+                label.Foreground = UpdateSuccessBrush;
+            }
+            else label.Text = UiLanguage.T("Не проверено", "Not checked");
+        }
+
         private void ShowUpdateCenter(Window owner, string initialSection)
         {
             if (_automaticUpdateWindow != null) { _automaticUpdateWindow.Activate(); return; }
@@ -435,13 +506,21 @@ namespace AppShelf
                 Width = 650, Height = 700, MinWidth = 420, MinHeight = 360,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner };
             FluentUi.PrepareWindow(dialog);
+            dialog.Background = FluentUi.Brush("#101722");
             DockPanel root = new DockPanel { Margin = new Thickness(18) };
             dialog.Content = root;
+            DockPanel footer = new DockPanel { Margin = new Thickness(0, 10, 0, 0), LastChildFill = true };
+            DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
             WrapPanel actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-            DockPanel.SetDock(actions, Dock.Bottom); root.Children.Add(actions);
-            Button save = ActionButton(UiLanguage.T("Сохранить настройки", "Save settings"), true);
-            Button check = ActionButton(UiLanguage.T("Проверить сейчас", "Check now"), false);
-            Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
+            DockPanel.SetDock(actions, Dock.Right); footer.Children.Add(actions);
+            TextBlock footerStatus = Text("", 12, MutedBrush);
+            footerStatus.TextWrapping = TextWrapping.Wrap;
+            footerStatus.Margin = new Thickness(0, 0, 8, 0);
+            footer.Children.Add(footerStatus);
+            Button save = UpdateCenterButton(UiLanguage.T("Сохранить настройки", "Save settings"), true);
+            Button check = UpdateCenterButton(UiLanguage.T("Проверить сейчас", "Check now"), true);
+            Button close = UpdateCenterButton(UiLanguage.T("Закрыть", "Close"), false);
+            close.Margin = new Thickness(0);
             actions.Children.Add(save); actions.Children.Add(check); actions.Children.Add(close);
             close.Click += delegate { dialog.Close(); };
             StackPanel layout = new StackPanel();
@@ -452,19 +531,22 @@ namespace AppShelf
             bool coreBusy = false, pluginBusy = false;
             Action refresh = null;
             Action resetCoreChannel;
+            Action<AppUpdate.AutoBatch, bool> refreshCoreStatus;
             StackPanel corePanel = BuildCoreUpdatePanel(dialog, delegate(bool value) {
                 coreBusy = value; if (refresh != null) refresh();
-            }, out resetCoreChannel);
+            }, out resetCoreChannel, out refreshCoreStatus);
+            string currentSection = initialSection;
             StackPanel pluginPanel = new StackPanel { Tag = "UpdateCenterPlugins" };
             StackPanel settingsPanel = new StackPanel { Tag = "UpdateCenterSettings" };
             WrapPanel tabs = new WrapPanel { Margin = new Thickness(0, 8, 0, 6) };
             layout.Children.Add(tabs);
-            Button coreTab = ActionButton("AppShelf", false);
-            Button pluginsTab = ActionButton(UiLanguage.T("Плагины", "Plugins"), false);
-            Button settingsTab = ActionButton(UiLanguage.T("Автопроверка", "Automatic checks"), false);
+            Button coreTab = UpdateCenterButton("AppShelf", false);
+            Button pluginsTab = UpdateCenterButton(UiLanguage.T("Плагины", "Plugins"), false);
+            Button settingsTab = UpdateCenterButton(UiLanguage.T("Автопроверка", "Automatic checks"), false);
             tabs.Children.Add(coreTab); tabs.Children.Add(pluginsTab); tabs.Children.Add(settingsTab);
             Action<string> selectSection = delegate(string section)
             {
+                currentSection = section;
                 corePanel.Visibility = section == "core" ? Visibility.Visible : Visibility.Collapsed;
                 pluginPanel.Visibility = section == "plugins" ? Visibility.Visible : Visibility.Collapsed;
                 settingsPanel.Visibility = section == "settings" ? Visibility.Visible : Visibility.Collapsed;
@@ -472,12 +554,22 @@ namespace AppShelf
                 coreTab.FontWeight = section == "core" ? FontWeights.Bold : FontWeights.Normal;
                 pluginsTab.FontWeight = section == "plugins" ? FontWeights.Bold : FontWeights.Normal;
                 settingsTab.FontWeight = section == "settings" ? FontWeights.Bold : FontWeights.Normal;
+                coreTab.Background = section == "core" ? UpdateSelectedBrush : FluentUi.SurfaceRaised;
+                pluginsTab.Background = section == "plugins" ? UpdateSelectedBrush : FluentUi.SurfaceRaised;
+                settingsTab.Background = section == "settings" ? UpdateSelectedBrush : FluentUi.SurfaceRaised;
+                check.Visibility = section == "core" ? Visibility.Collapsed : Visibility.Visible;
+                check.Content = section == "plugins" ? UiLanguage.T("Проверить все", "Check all") :
+                    UiLanguage.T("Проверить сейчас", "Check now");
+                check.ToolTip = UiLanguage.T("Проверить AppShelf и все плагины", "Check AppShelf and all plugins");
+                if (refresh != null) refresh();
             };
             coreTab.Click += delegate { if (!coreBusy && !pluginBusy) selectSection("core"); };
             pluginsTab.Click += delegate { if (!coreBusy && !pluginBusy) selectSection("plugins"); };
             settingsTab.Click += delegate { if (!coreBusy && !pluginBusy) selectSection("settings"); };
-            StackPanel pluginRows = new StackPanel();
+            StackPanel pluginRows = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+            List<Action> pluginStatusRefreshers = new List<Action>();
             TextBlock pluginStatus = Text("", 12, MutedBrush); pluginStatus.TextWrapping = TextWrapping.Wrap;
+            pluginStatus.Margin = new Thickness(0, 0, 0, 4);
             pluginPanel.Children.Add(pluginStatus);
             pluginPanel.Children.Add(pluginRows);
             dialog.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e) { if (pluginBusy) e.Cancel = true; };
@@ -485,6 +577,7 @@ namespace AppShelf
             refreshPlugins = delegate
             {
                 pluginRows.Children.Clear();
+                pluginStatusRefreshers.Clear();
                 try
                 {
                     PluginPackageStore store = new PluginPackageStore(ConfigStore.DirectoryPath);
@@ -492,11 +585,26 @@ namespace AppShelf
                     {
                         InstalledPlugin plugin = entry;
                         if (plugin.Manifest == null || plugin.Error != null) continue;
-                        StackPanel row = new StackPanel { Margin = new Thickness(0, 6, 0, 8) };
-                        row.Children.Add(Text(plugin.Manifest.DisplayName + " · " + plugin.Manifest.Version, 15, WhiteBrush));
+                        DockPanel row = new DockPanel { LastChildFill = true };
+                        StackPanel info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                        TextBlock name = Text(plugin.Manifest.DisplayName, 15, WhiteBrush);
+                        name.FontWeight = FontWeights.SemiBold; name.TextWrapping = TextWrapping.Wrap;
+                        info.Children.Add(name);
+                        TextBlock version = Text(UiLanguage.T("Версия ", "Version ") + plugin.Manifest.Version, 12, MutedBrush);
+                        version.Margin = new Thickness(0, 3, 0, 3);
+                        info.Children.Add(version);
+                        TextBlock targetState = Text("", 12, MutedBrush);
+                        targetState.TextWrapping = TextWrapping.Wrap;
+                        info.Children.Add(targetState);
                         if (plugin.Manifest.Update != null && plugin.Manifest.Update.Provider == "github")
                         {
-                            Button update = ActionButton(UiLanguage.T("Проверить / скачать / установить…", "Check / download / install…"), false);
+                            string key = "plugin:" + plugin.Id + "@" + plugin.Manifest.Update.Repository.ToLowerInvariant();
+                            pluginStatusRefreshers.Add(delegate { UpdateTargetStatus(targetState, _automaticUpdateBatch,
+                                key, plugin.Manifest.Version, _automaticUpdateBusy, _automaticInventoryChanged); });
+                            Button update = UpdateCenterButton(UiLanguage.T("Подробнее", "Details"), true);
+                            update.Margin = new Thickness(10, 0, 0, 0);
+                            update.VerticalAlignment = VerticalAlignment.Center;
+                            update.ToolTip = UiLanguage.T("Проверить, скачать или установить обновление", "Check, download or install an update");
                             update.Tag = "CenterPluginUpdate:" + plugin.Id;
                             update.Click += async delegate
                             {
@@ -517,10 +625,15 @@ namespace AppShelf
                                     refreshPlugins(); refresh();
                                 }
                             };
-                            row.Children.Add(update);
+                            DockPanel.SetDock(update, Dock.Right); row.Children.Add(update);
                         }
-                        else row.Children.Add(Text(UiLanguage.T("Обновление из файла — в менеджере плагинов.", "Update from a file in the plugin manager."), 12, MutedBrush));
-                        pluginRows.Children.Add(row);
+                        else targetState.Text = UiLanguage.T("Обновление из файла — в менеджере плагинов.", "Update from a file in the plugin manager.");
+                        FrameworkElement glyph = UpdateGlyph(plugin.Id);
+                        DockPanel.SetDock(glyph, Dock.Left); row.Children.Add(glyph);
+                        row.Children.Add(info);
+                        Border card = UpdateCard(row);
+                        card.Tag = "UpdateCenterPluginCard:" + plugin.Id;
+                        pluginRows.Children.Add(card);
                     }
                     if (pluginRows.Children.Count == 0) pluginRows.Children.Add(Text(UiLanguage.T("Нет установленных плагинов.", "No installed plugins."), 13, MutedBrush));
                 }
@@ -552,11 +665,14 @@ namespace AppShelf
             help.TextWrapping = TextWrapping.Wrap; help.Margin = new Thickness(0, 12, 0, 12);
             settingsPanel.Children.Add(help);
             TextBlock status = Text("", 12, MutedBrush); status.TextWrapping = TextWrapping.Wrap; status.Tag = "AutoUpdateStatus";
+            status.Margin = new Thickness(0, 4, 0, 8);
             layout.Children.Add(status);
             StackPanel results = new StackPanel { Tag = "AutoUpdateResults", Margin = new Thickness(0, 8, 0, 8) };
             layout.Children.Add(results);
             WrapPanel details = new WrapPanel();
-            Button snooze = ActionButton(UiLanguage.T("Напомнить через 6 часов", "Remind me in 6 hours"), false);
+            Button snooze = UpdateCenterButton(UiLanguage.T("Напомнить через 6 часов", "Remind me in 6 hours"), false);
+            snooze.Tag = "UpdateCenterSnooze";
+            details.Margin = new Thickness(0, 0, 0, 8);
             details.Children.Add(snooze);
             layout.Children.Add(details);
             layout.Children.Add(corePanel); layout.Children.Add(pluginPanel); layout.Children.Add(settingsPanel);
@@ -578,10 +694,14 @@ namespace AppShelf
                 bool enabled = core.IsChecked == true || plugins.IsChecked == true;
                 interval.IsEnabled = startup.IsEnabled = notify.IsEnabled = enabled;
                 DateTime? last = AppUpdate.AutoState.Time(_automaticUpdateState.LastSuccessTicks);
-                status.Text = UiLanguage.T("Последняя успешная проверка: ", "Last successful check: ") + (last.HasValue ? last.Value.ToLocalTime().ToString("g") : UiLanguage.T("ещё не было", "not yet"));
+                string checkedAt = UiLanguage.T("Последняя успешная проверка: ", "Last successful check: ") + (last.HasValue ? last.Value.ToLocalTime().ToString("g") : UiLanguage.T("ещё не было", "not yet"));
+                status.Text = checkedAt;
+                footerStatus.Text = checkedAt;
+                footerStatus.Visibility = currentSection == "core" ? Visibility.Visible : Visibility.Collapsed;
+                status.Visibility = currentSection == "core" ? Visibility.Collapsed : Visibility.Visible;
                 if (_automaticUpdateBusy) status.Text += UiLanguage.T("\nПроверка выполняется…", "\nChecking…");
-                else if (_automaticInventoryChanged)
-                    status.Text += UiLanguage.T("\nСписок плагинов мог измениться. Для актуального результата нажмите «Проверить сейчас».", "\nThe plugin list may have changed. Select Check now to refresh.");
+                else if (_automaticInventoryChanged && currentSection != "core")
+                    status.Text += UiLanguage.T("\nПроверьте плагины для обновления статусов.", "\nCheck plugins to refresh their status.");
                 else if (_automaticUpdateBatch != null)
                     status.Text += _automaticUpdateBatch.Failed > 0 ? UiLanguage.T("\nЧасть источников недоступна. Следующая фоновая попытка не ранее чем через 30 минут.", "\nSome sources are unavailable. The next background attempt is in at least 30 minutes.") :
                         _automaticUpdateBatch.Available.Count == 0 ? UiLanguage.T("\nБолее новых версий в проверенных каналах нет.", "\nNo newer versions in the checked channels.") : UiLanguage.T("\nДоступны обновления: ", "\nUpdates available: ") + _automaticUpdateBatch.Available.Count;
@@ -590,6 +710,9 @@ namespace AppShelf
                 DateTime? later = AppUpdate.AutoState.Time(_automaticUpdateState.SnoozeTicks);
                 if (later.HasValue && later.Value > DateTime.UtcNow) status.Text += UiLanguage.T("\nУведомления отложены до ", "\nNotifications postponed until ") + later.Value.ToLocalTime().ToString("g");
                 results.Children.Clear();
+                results.Visibility = currentSection == "settings" ? Visibility.Visible : Visibility.Collapsed;
+                refreshCoreStatus(_automaticUpdateBatch, _automaticUpdateBusy);
+                foreach (Action updateStatus in pluginStatusRefreshers) updateStatus();
                 if (_automaticUpdateBatch != null)
                     foreach (AppUpdate.UpdateNotice notice in _automaticUpdateBatch.Available)
                     {
@@ -597,8 +720,9 @@ namespace AppShelf
                         line.TextWrapping = TextWrapping.Wrap; line.Margin = new Thickness(0, 3, 0, 3);
                         results.Children.Add(line);
                     }
-                snooze.IsEnabled = _canSave && enabled && notify.IsChecked == true && !_automaticUpdateBusy &&
-                    _automaticUpdateBatch != null && _automaticUpdateBatch.Available.Count > 0;
+                bool hasUpdates = _automaticUpdateBatch != null && _automaticUpdateBatch.Available.Count > 0;
+                details.Visibility = hasUpdates ? Visibility.Visible : Visibility.Collapsed;
+                snooze.IsEnabled = _canSave && enabled && notify.IsChecked == true && !_automaticUpdateBusy && hasUpdates;
             };
             RoutedEventHandler changed = delegate { refresh(); };
             core.Checked += changed; core.Unchecked += changed; plugins.Checked += changed; plugins.Unchecked += changed;
@@ -625,28 +749,44 @@ namespace AppShelf
             finally { _refreshAutomaticUpdateWindow = null; _automaticUpdateWindow = null; }
         }
 
-        private StackPanel BuildCoreUpdatePanel(Window dialog, Action<bool> onBusy, out Action resetChannel)
+        private StackPanel BuildCoreUpdatePanel(Window dialog, Action<bool> onBusy, out Action resetChannel,
+            out Action<AppUpdate.AutoBatch, bool> refreshSummary)
         {
             StackPanel root = new StackPanel { Tag = "UpdateCenterCore", Margin = new Thickness(0, 8, 0, 0) };
-            StackPanel top = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
-            root.Children.Add(top);
+            StackPanel top = new StackPanel();
+            Border card = UpdateCard(top);
+            card.Tag = "UpdateCenterCoreCard";
+            root.Children.Add(card);
+            DockPanel heading = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 12) };
+            FrameworkElement glyph = UpdateGlyph("core");
+            DockPanel.SetDock(glyph, Dock.Left); heading.Children.Add(glyph);
+            StackPanel info = new StackPanel();
+            TextBlock name = Text("AppShelf", 15, WhiteBrush);
+            name.FontWeight = FontWeights.SemiBold; info.Children.Add(name);
             TextBlock installed = Text(UiLanguage.T("Установлена версия ", "Installed version ") +
                 AppUpdate.InstalledVersionText(), 12, MutedBrush);
-            installed.Margin = new Thickness(0, 4, 0, 14);
-            top.Children.Add(installed);
+            installed.Margin = new Thickness(0, 3, 0, 0);
+            info.Children.Add(installed);
+            heading.Children.Add(info);
+            top.Children.Add(heading);
 
             TextBlock help = Text(UiLanguage.T("Источник: github.com/", "Source: github.com/") + AppUpdate.Owner + "/" +
                 AppUpdate.Repository + UiLanguage.T(". Проверяются опубликованные релизы.", ". Published releases are checked."),
                 12, MutedBrush);
             help.TextWrapping = TextWrapping.Wrap;
-            top.Children.Add(help);
+            card.ToolTip = help.Text;
 
             ComboBox versions = new ComboBox { Visibility = Visibility.Collapsed,
                 Margin = new Thickness(0, 0, 0, 8), MinHeight = 28 };
             top.Children.Add(versions);
 
-            TextBlock state = Text(UiLanguage.T("Нажми «Проверить», чтобы узнать о новой версии.", "Click Check to look for a new version."),
-                12, MutedBrush);
+            TextBlock state = Text(UiLanguage.T("Не проверено", "Not checked"), 13, MutedBrush);
+            state.Tag = "UpdateCenterCoreState";
+            bool manualResult = false;
+            refreshSummary = delegate(AppUpdate.AutoBatch batch, bool checking)
+            {
+                if (!manualResult) UpdateTargetStatus(state, batch, "core", AppUpdate.InstalledVersionText(), checking, false);
+            };
             state.TextWrapping = TextWrapping.Wrap;
             state.Margin = new Thickness(0, 0, 0, 10);
             top.Children.Add(state);
@@ -654,22 +794,26 @@ namespace AppShelf
             lastCheck.TextWrapping = TextWrapping.Wrap;
             lastCheck.Margin = new Thickness(0, 0, 0, 8);
             top.Children.Add(lastCheck);
+            top.Children.Add(new Border { Height = 1, Background = UpdateCardBorder, Margin = new Thickness(0, 2, 0, 10) });
 
             WrapPanel actions = new WrapPanel
             {
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 12, 0, 0)
+                HorizontalAlignment = HorizontalAlignment.Left
             };
-            root.Children.Add(actions);
-            Button check = ActionButton(UiLanguage.T("Проверить AppShelf", "Check AppShelf"), false);
+            top.Children.Add(actions);
+            Button check = UpdateCenterButton(UiLanguage.T("Проверить", "Check"), true);
             check.Tag = "CenterCoreCheck";
-            Button install = ActionButton(UiLanguage.T("Скачать и установить", "Download and install"), true);
-            Button downloadOnly = ActionButton(UiLanguage.T("Скачать файл…", "Download file…"), false);
+            Button install = UpdateCenterButton(UiLanguage.T("Установить", "Install"), true);
+            install.ToolTip = UiLanguage.T("Скачать, проверить и установить", "Download, verify and install");
+            Button downloadOnly = UpdateCenterButton(UiLanguage.T("Скачать", "Download"), false);
+            downloadOnly.ToolTip = UiLanguage.T("Скачать файл без установки", "Download the file without installing");
             install.IsEnabled = false;
             downloadOnly.IsEnabled = false;
             actions.Children.Add(check);
-            actions.Children.Add(install);
             actions.Children.Add(downloadOnly);
+            actions.Children.Add(install);
+            foreach (Button button in new[] { check, downloadOnly, install })
+                button.Margin = new Thickness(0, 0, 8, 4);
 
             ScrollViewer notesScroll = new ScrollViewer
             {
@@ -678,7 +822,14 @@ namespace AppShelf
                 MaxHeight = 250
             };
             FluentUi.StyleSettingsScroll(notesScroll);
-            root.Children.Add(notesScroll);
+            TextBlock notesTitle = Text(UiLanguage.T("Список изменений", "Release notes"), 15, WhiteBrush);
+            notesTitle.FontWeight = FontWeights.SemiBold;
+            notesTitle.Margin = new Thickness(0, 4, 0, 8);
+            root.Children.Add(notesTitle);
+            Border notesBorder = new Border { Child = notesScroll, BorderBrush = UpdateCardBorder,
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12),
+                MinHeight = 100, Tag = "UpdateCenterNotes" };
+            root.Children.Add(notesBorder);
             StackPanel notes = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
             notesScroll.VerticalContentAlignment = VerticalAlignment.Top;
             notesScroll.Content = notes;
@@ -692,7 +843,7 @@ namespace AppShelf
                 ReleaseNotesView.Render(notes, value, WhiteBrush, AccentBrush, true);
                 notesScroll.ScrollToHome();
             };
-            plainNotes(UiLanguage.T("Здесь появится список изменений новой версии.", "Release notes will appear here."));
+            plainNotes(UiLanguage.T("Здесь появится описание доступного обновления.", "Release notes will appear here."));
 
             bool busy = false;
             bool installing = false;
@@ -717,10 +868,14 @@ namespace AppShelf
                 selected = latest;
                 if (latest == null) { install.IsEnabled = false; downloadOnly.IsEnabled = false; return; }
                 int relation = AppUpdate.CompareReleaseVersions(latest.VersionText, AppUpdate.InstalledVersionText());
+                state.Foreground = metadataNotice.Length > 0 ? FluentUi.Amber : relation > 0 ? FluentUi.Accent :
+                    relation == 0 ? UpdateSuccessBrush : MutedBrush;
                 state.Text = (relation <= 0 ? UiLanguage.T("Доступна для скачивания версия ", "Version available for download: ") :
                     latest.IsBeta ? UiLanguage.T("Доступна бета-версия ", "Pre-release available: ") : UiLanguage.T("Доступно обновление до ", "Update available: ")) + latest.VersionText +
                     " (" + (latest.Size / 1024) + UiLanguage.T(" КБ).", " KB).") + metadataNotice +
-                    (latest.VersionText == AppUpdate.InstalledVersionText() ? UiLanguage.T("\nУстановленная версия: доступно повторное скачивание.", "\nInstalled version: repeat download available.") : "") +
+                    (latest.VersionText == AppUpdate.InstalledVersionText() && metadataNotice.Length == 0 ?
+                        UiLanguage.T("\nУстановлена актуальная версия. Доступно повторное скачивание.", "\nUp to date. Repeat download available.") :
+                        latest.VersionText == AppUpdate.InstalledVersionText() ? UiLanguage.T("\nУстановленная версия: доступно повторное скачивание.", "\nInstalled version: repeat download available.") : "") +
                     (AppUpdate.CanInstallCore(latest.VersionText, AppUpdate.InstalledVersionText()) ? "" : UiLanguage.T("\nВерсия старее установленной: доступно только скачивание файла.", "\nOlder than installed: file download only."));
                 releaseNotes(UiLanguage.T("### Изменения версии ", "### Changes in version ") + latest.VersionText + "\n\n" + latest.Notes);
                 install.IsEnabled = !busy && AppUpdate.CanInstallCore(latest.VersionText, AppUpdate.InstalledVersionText());
@@ -742,15 +897,19 @@ namespace AppShelf
             resetChannel = delegate
             {
                 clearVersions();
+                manualResult = false;
                 setBusy(false);
                 lastCheck.Text = "";
-                state.Text = UiLanguage.T("Канал обновлений изменён. Нажмите «Проверить AppShelf».", "Update channel changed. Click Check AppShelf.");
+                state.Foreground = MutedBrush;
+                state.Text = UiLanguage.T("Канал обновлений изменён. Нажмите «Проверить».", "Update channel changed. Click Check.");
                 plainNotes("");
             };
 
             check.Click += async delegate
             {
                 if (busy) return;
+                manualResult = true;
+                state.Foreground = MutedBrush;
                 clearVersions();
                 setBusy(true);
                 bool includeBeta = _config.CheckBetaUpdates;
@@ -783,6 +942,7 @@ namespace AppShelf
                     AppUpdate.Release[] releases = result.Releases;
                     if (releases == null || releases.Length == 0)
                     {
+                        state.Foreground = FluentUi.Amber;
                         state.Text = UiLanguage.T("Нет проверенных метаданных для скачивания.", "No verified metadata for downloading.") + metadataNotice;
                         return;
                     }
@@ -812,6 +972,7 @@ namespace AppShelf
                     ConfigStore.Log(error);
                     if (dialog.IsVisible)
                     {
+                        state.Foreground = FluentUi.Amber;
                         state.Text = UiLanguage.T("Не удалось проверить обновления: ", "Could not check for updates: ") + error.Message;
                         plainNotes(UiLanguage.T("Проверьте доступ к GitHub и наличие опубликованного ", "Check access to GitHub and make sure there is a published ") +
                             UiLanguage.T("Release с AppShelf.exe. Установленная версия не изменена.", "release containing AppShelf.exe. The installed version has not changed."));

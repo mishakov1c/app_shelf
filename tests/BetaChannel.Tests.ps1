@@ -303,6 +303,8 @@ namespace AppShelf
             var batch = AppUpdate.CollectAutomatic("2.25.0", true, false, false, targets, checkCore, checkPlugin, System.Threading.CancellationToken.None);
             Assert(batch.Checked == 2 && batch.Failed == 0 && batch.Available.Count == 2 &&
                 batch.Available[0].Version == "2.25.1" && batch.Available[1].Version == "1.1.0", "stable aggregation");
+            Assert(batch.WasChecked("core", "2.25.0") && batch.WasChecked(target.Key, "1.0.0") &&
+                !batch.WasChecked(target.Key, "1.1.0") && batch.FailedTargets.Count == 0, "per-target success and installed version");
             Assert(state.Pending(batch, now).Count == 2, "first notification");
             state.MarkNotified(batch.Available);
             Assert(state.Pending(batch, now).Count == 0, "same releases deduplicated");
@@ -332,6 +334,10 @@ namespace AppShelf
                 delegate(bool b) { return new AppUpdate.CheckResult { Error = "offline", Releases = new[] { Select(false, Entry("9.0.0", false, false)) } }; },
                 delegate(string r, string v) { throw new AppUpdate.GithubRateLimitException(now.AddHours(2)); }, System.Threading.CancellationToken.None);
             Assert(failed.Available.Count == 0 && failed.Failed == 2 && failed.RetryUtc == now.AddHours(2), "no stale notification, rate limit stops batch");
+            Assert(failed.FailedTargets.Contains("core") && failed.FailedTargets.Contains(target.Key) &&
+                !failed.WasChecked(target.Key, "1.0.0"), "per-target failures never reported current");
+            failed.InvalidatePluginResults();
+            Assert(failed.FailedTargets.Contains("core") && !failed.FailedTargets.Contains(target.Key), "plugin invalidation keeps core result");
             state.Complete(failed, now.AddMinutes(1));
             Assert(!state.Due(now.AddHours(1), 1, true, true, true) && state.Due(now.AddHours(2), 24, false, false, true) &&
                 state.LastSuccessTicks == now.Ticks, "retry cooldown and last success");

@@ -875,6 +875,21 @@ namespace AppShelf
             internal readonly List<UpdateNotice> Available = new List<UpdateNotice>();
             internal int Checked, Failed;
             internal DateTime? RetryUtc;
+            // Per-source results are transient UI metadata; scheduling and release selection are unchanged.
+            internal readonly Dictionary<string, string> CheckedTargets = new Dictionary<string, string>(StringComparer.Ordinal);
+            internal readonly HashSet<string> FailedTargets = new HashSet<string>(StringComparer.Ordinal);
+            internal void InvalidatePluginResults()
+            {
+                Available.RemoveAll(delegate(UpdateNotice n) { return n.Key != "core"; });
+                var keys = new List<string>(CheckedTargets.Keys);
+                foreach (string key in keys) if (key != "core") CheckedTargets.Remove(key);
+                FailedTargets.RemoveWhere(delegate(string key) { return key != "core"; });
+            }
+            internal bool WasChecked(string key, string installed)
+            {
+                string version;
+                return CheckedTargets.TryGetValue(key, out version) && version == installed;
+            }
         }
 
         // No downloads, installation or plugin process operations here. All
@@ -890,11 +905,12 @@ namespace AppShelf
                 try
                 {
                     CheckResult result = checkCore(beta);
-                    if (result.RetryUtc.HasValue) { batch.RetryUtc = result.RetryUtc; batch.Failed++; }
-                    else if (result.Error != null || result.Releases == null) batch.Failed++;
+                    if (result.RetryUtc.HasValue) { batch.RetryUtc = result.RetryUtc; batch.Failed++; batch.FailedTargets.Add("core"); }
+                    else if (result.Error != null || result.Releases == null) { batch.Failed++; batch.FailedTargets.Add("core"); }
                     else
                     {
                         batch.Checked++;
+                        batch.CheckedTargets["core"] = installedCore;
                         Release newest = null;
                         foreach (Release candidate in result.Releases)
                             if ((!candidate.IsBeta || beta) && CompareReleaseVersions(candidate.VersionText, installedCore) > 0 &&
@@ -904,8 +920,8 @@ namespace AppShelf
                             Installed = installedCore, Version = newest.VersionText, Preview = newest.IsBeta });
                     }
                 }
-                catch (GithubRateLimitException error) { batch.RetryUtc = error.RetryUtc; batch.Failed++; }
-                catch (Exception error) { ConfigStore.Log(error); batch.Failed++; }
+                catch (GithubRateLimitException error) { batch.RetryUtc = error.RetryUtc; batch.Failed++; batch.FailedTargets.Add("core"); }
+                catch (Exception error) { ConfigStore.Log(error); batch.Failed++; batch.FailedTargets.Add("core"); }
             }
             // Check public sources before third-party REST sources. A rate limit at
             // one public repository does not suppress checks of the others.
@@ -927,6 +943,7 @@ namespace AppShelf
                             (newest == null || new Version(candidate.Version) > new Version(newest.Version)))
                             newest = candidate;
                     batch.Checked++;
+                    batch.CheckedTargets[target.Key] = target.Installed;
                     if (newest != null) batch.Available.Add(new UpdateNotice { Key = target.Key, Name = target.Name,
                         Installed = target.Installed, Version = newest.Version, Preview = newest.Preview });
                 }
@@ -934,9 +951,10 @@ namespace AppShelf
                 {
                     if (!batch.RetryUtc.HasValue || error.RetryUtc > batch.RetryUtc.Value) batch.RetryUtc = error.RetryUtc;
                     batch.Failed++;
+                    batch.FailedTargets.Add(target.Key);
                     if (!UsesPublicFeed(target.Repository)) break;
                 }
-                catch (Exception error) { ConfigStore.Log(error); batch.Failed++; }
+                catch (Exception error) { ConfigStore.Log(error); batch.Failed++; batch.FailedTargets.Add(target.Key); }
             }
             cancel.ThrowIfCancellationRequested();
             return batch;

@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.27.0-beta.3] — 2026-12-01
+
+### Русский
+- Центр обновлений: компактная карточка AppShelf, отдельный блок списка изменений, единый стиль вкладок и кнопок.
+- Карточки плагинов с иконками, версией, состоянием и компактной кнопкой «Подробнее» вместо растянутых кнопок.
+- Статусы проверки отдельных источников; отсутствие проверки и ошибки не выдаются за актуальную версию. Напоминание показывается только при доступных обновлениях.
+- Сохранены прежние проверка, скачивание, установка, выбор каналов и защитные механизмы. Ручная визуальная приёмка ожидается.
+
+### English
+- Update center: compact AppShelf card, separate release notes panel and consistent tabs and buttons.
+- Plugin cards with icons, installed version, status and compact Details action.
+- Per-source check status; unchecked and failed sources are not shown as up to date. Snooze appears only when updates are available.
+- Existing checking, downloading, installation, channels and safeguards remain unchanged. Desktop visual acceptance pending.
+
 ## [2.27.0-beta.2] — 2026-12-01
 
 ### Русский

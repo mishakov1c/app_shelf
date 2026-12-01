@@ -1767,6 +1767,13 @@ public static class Package6Tests
                 automaticUpdates = delegate(Window d) {
                     Assert(Controls<StackPanel>(d).Exists(x => Object.Equals(x.Tag, "UpdateCenterCore")) &&
                         Controls<Button>(d).Exists(x => Object.Equals(x.Tag, "CenterCoreCheck")), "Core check still outside update center");
+                    Assert(Controls<Border>(d).Exists(x => Object.Equals(x.Tag, "UpdateCenterCoreCard")) &&
+                        Controls<Border>(d).Exists(x => Object.Equals(x.Tag, "UpdateCenterNotes")), "Compact update cards missing");
+                    Assert(Controls<Button>(d).Find(x => Object.Equals(x.Tag, "UpdateCenterSnooze")).Visibility == Visibility.Visible &&
+                        Controls<Button>(d).Find(x => Object.Equals(x.Tag, "UpdateCenterSnooze")).Parent is WrapPanel &&
+                        ((WrapPanel)Controls<Button>(d).Find(x => Object.Equals(x.Tag, "UpdateCenterSnooze")).Parent).Visibility == Visibility.Collapsed,
+                        "Snooze occupies space without updates");
+                    Assert(!Controls<Button>(d).Find(x => Object.Equals(x.Content, "Проверить сейчас")).IsVisible, "Duplicate core check visible");
                     Click(ButtonNamed(d, "Автопроверка"));
                     CheckBox core = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdateCore"));
                     CheckBox plugins = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdatePlugins"));
