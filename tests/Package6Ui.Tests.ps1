@@ -1984,7 +1984,11 @@ public static class Package6Tests
                 int calls = AddDialogCalls; Click(ButtonNamed(w, "+  Добавить")); Assert(AddMenu.IsOpen, "Add menu did not open"); Click(Menu(AddMenu, "Приложение или ярлык…")); AddMenu.IsOpen = false; Assert(AddDialogCalls == calls + 1, "Add menu did not reach file dialog");
                 Assert(Menu(AddMenu, "Виджет плагина…") != null, "Widget add menu missing");
                 Click(ToolsButton(w)); Assert(Tools(w).IsOpen, "Overflow did not open"); Tools(w).IsOpen = false;
-                ContextMenu menu = Tools(w); Assert(menu.Items.IndexOf(Menu(menu, "О программе")) == menu.Items.IndexOf(Menu(menu, "Настройки…")) + 1, "About menu order wrong");
+                ContextMenu menu = Tools(w);
+                MenuItem updates = Menu(menu, "Обновления…");
+                Assert(menu.Items.IndexOf(updates) == menu.Items.IndexOf(Menu(menu, "Настройки…")) + 1 &&
+                    menu.Items.IndexOf(Menu(menu, "О программе")) == menu.Items.IndexOf(updates) + 1 && updates.Icon != null,
+                    "Updates/About menu order or update glyph wrong");
             } finally { w.Close(); }
         });
         foreach (double scale in new double[] { 1, 1.25, 1.5 }) { double s = scale; Case("header at minimum DIP width, content scale=" + s, delegate {
