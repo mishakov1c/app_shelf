@@ -1,0 +1,634 @@
+{
+  "schema": 1,
+  "repository": "mishakov1c/app_shelf",
+  "releases": [
+    {
+      "tag_name": "2.26.2-beta.1",
+      "body": "### Русский\r\n- Ручная проверка обновлений без автоматического кеша, проверенные кешированные результаты с датой и предупреждением при недоступном GitHub.\r\n- Отдельное/повторное скачивание ядра и плагинов без установки; защита от параллельных операций, реальные лимиты GitHub, HTTPS/размер/SHA-256 и защита от отката сохранены.\r\n- Явно подтверждённая переустановка той же версии плагина с сохранением данных и прежней резервной копии.\r\n- Версии плагинов остаются числовыми `X.Y.Z`; предварительные выпуски определяются флагом GitHub Pre-release. Для следующего предварительного выпуска увеличивается числовая версия.\r\n- Полная регрессия и публикация предварительного релиза выполняются GitHub Actions только после релизного коммита и push пользователя. Реальные сетевые ограничения и пользовательская приёмка не считаются пройденными.\r\n\r\n### English\r\n- Manual fresh update checks with dated, verified cached metadata as an offline fallback.\r\n- Separate/repeat downloads without installation; single-flight operations, real GitHub rate limits, HTTPS/size/SHA-256 checks and downgrade protection retained.\r\n- Explicitly confirmed same-version plugin reinstall preserving data and existing backups.\r\n- Plugin versions remain numeric X.Y.Z; GitHub's prerelease flag identifies previews. Subsequent plugin previews increment the numeric version.\r\n- Full regression and prerelease publication run in GitHub Actions only for an explicit release commit pushed by the user. Live network and desktop acceptance remain unverified.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 926208,
+          "digest": "sha256:0d6424227ef21a05573d7a2a0e446860cc230642d9e853dd5dddc0772b6dbf13",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.2-beta.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15100,
+          "digest": "sha256:40f1e5d9a541161f9a1109e24788006168f5831fb5963f51dae2518c3a11f342",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.2-beta.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12619,
+          "digest": "sha256:17bd3dc6a7b7e23010bebab6bfaa641616205eec5a97ac0cf58c8fe2cfba925a",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.2-beta.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.26.1",
+      "body": "### Русский\r\n\r\n- Простые индикаторы плагинов: название и значение в одной строке с переносом при необходимости, точные повторы заголовка удалены из отображения. Подсказка сохраняет исходную информацию и действие.\r\n- Погода без названия города в строке; город и источник доступны в подсказке и прогнозе. Состояние сохранённых данных и ошибки остаются видимыми.\r\n- API v1, сложные виджеты, команды и настройки размещения сохранены. Скрытие строки подсказок — отдельная будущая задача.\r\n\r\n### English\r\n\r\n- Simple plugin indicators place title and value in a wrapping row and remove exact repeated title prefixes. Tooltips preserve original information and action.\r\n- Weather displays temperature, feels-like and condition; city and provider remain in details. Cached status and errors remain visible.\r\n- API v1, complex widgets, actions and placements unchanged. Hiding the hints bar is separate.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 913408,
+          "digest": "sha256:c69779539178b7ac4c8c25911ca4c0ba2bbdf6bbeff83c895ef3cafc608c1941",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15101,
+          "digest": "sha256:857a38e2174ca3e301e51b23bc21378392661172ed5cdba70c9fce0b6c7907b2",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12621,
+          "digest": "sha256:1f10b26870fc69a94b9c47476096c861938c4a458ca3d0357b6720df04592ff6",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.26.0",
+      "body": "### Русский\r\n\r\n- RU/EN: выбор языка в настройках (русский, английский, язык Windows). Применяется после полного выхода и повторного запуска; для существующих профилей сохраняется русский по умолчанию.\r\n- Переведены интерфейс, настройки, меню и трей, нижняя панель, таймеры, напоминания, погода, подборки, резервные копии, обновления, менеджер плагинов и виджеты.\r\n- Форматы пользовательских данных, ключи размеров окон и контракт API v1 сохранены. Эффективный язык передаётся плагинам через hello.locale; независимые плагины переводятся отдельно.\r\n- Английский README, двуязычные встроенные заметки и автоматический аудит переводов. Бета прошла 27/27 тестовых скриптов; стабильный выпуск согласован пользователем. Отдельная ручная приёмка всех окон не подтверждена.\r\n\r\n### English\r\n\r\n- Russian and English interface with a Windows-language option. Select the language in Settings and restart AppShelf completely. Existing profiles default to Russian.\r\n- Localized menus, settings, tray, bottom panel, timers, reminders, weather, collections, backups, updates, plugin manager and host widgets.\r\n- User data formats, window-size identities and API v1 remain compatible. Plugins receive the effective locale via hello.locale and provide their own translations.\r\n- English documentation, bilingual embedded release notes and automated translation auditing. The beta passed all 27 regression scripts; stable promotion was approved. Separate manual acceptance of all windows has not been confirmed.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 912384,
+          "digest": "sha256:8bcd4af76e4bff3f8c7115556e023d4f00fbe901af35055fe980acff7d7f3823",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.0/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15100,
+          "digest": "sha256:60e1a61ad47f4ffa4654c96be099f864bbeeaf816e7ca9afdae18b7277f4a845",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.0/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12618,
+          "digest": "sha256:4be3f17f3fce2e5d6093e97c394b3fcc92c7f814a3f36134265f69dae911f5c6",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.0/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.26.0-beta.1",
+      "body": "### Русский\r\n\r\n- RU/EN: выбор языка в настройках (русский, английский, язык Windows). Применяется после полного выхода и повторного запуска; для существующих профилей сохраняется русский по умолчанию.\r\n- Переведены интерфейс, настройки, меню и трей, нижняя панель, таймеры, напоминания, погода, подборки, резервные копии, обновления, менеджер плагинов и виджеты.\r\n- Форматы пользовательских данных, ключи размеров окон и контракт API v1 сохранены. Эффективный язык передаётся плагинам через hello.locale; независимые плагины переводятся отдельно.\r\n- Английский README, двуязычные встроенные заметки и автоматический аудит переводов. Это предварительный выпуск; требуется проверка на реальном рабочем ПК.\r\n\r\n### English\r\n\r\n- Russian and English interface with a Windows-language option. Select the language in Settings and restart AppShelf completely. Existing profiles default to Russian.\r\n- Localized menus, settings, tray, bottom panel, timers, reminders, weather, collections, backups, updates, plugin manager and host widgets.\r\n- User data formats, window-size identities and API v1 remain compatible. Plugins receive the effective locale via hello.locale and provide their own translations.\r\n- English documentation, bilingual embedded release notes and automated translation auditing. This is a pre-release; manual validation on a real Windows desktop is still required.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 912384,
+          "digest": "sha256:016842406967514efa97772e0985852e7ed4da1ad7f4bcdf109285fa901ee381",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.0-beta.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15102,
+          "digest": "sha256:51467a3dd5560ccfe8a6e81edec8961a410ab5dbbb7b8520d71bf832d16e8596",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.0-beta.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12618,
+          "digest": "sha256:6f1d385531a7f574bda98f99b90b42ececcae8d3996de264a87ac20b57d63c1b",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.26.0-beta.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.25.1",
+      "body": "- Индикатор «Обновления (N)» в нижней панели, только при наличии доступных обновлений; общий центр по нажатию, подсказка с версиями, компактный, подробный и категорийный режимы. После изменения состава плагинов выполняется повторная фоновая проверка при включённой настройке и с учётом паузы GitHub API.\r\n- Windows CI и дополнительная регрессия PR #56 успешны: Package6Ui 92/92, BetaChannel 57/57, StartupSound 39/39; совместимость независимого сетевого плагина подтверждена. Ручная приёмка на рабочем ПК не проводилась. Список обновлений между запусками не сохраняется.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 809472,
+          "digest": "sha256:0e21fc0afe4b95546d98dcd40a79a5fcadd819106d78a645686993e7811b459a",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.25.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15099,
+          "digest": "sha256:9f1dc88d3e90f8bd9642559358a514ca003e4eecee2a6dc15df20463cbd5af9b",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.25.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12617,
+          "digest": "sha256:fd2cd46e399450355373bfa33267562b95893868e08cce3e666bb5be5725dcee",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.25.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.25.0",
+      "body": "- Автоматическая проверка обновлений AppShelf и установленных плагинов (#54): раздельное включение, периодичность, проверка после запуска, стабильные/предварительные каналы, общее уведомление и отложенное напоминание. Общий кэш и ограничение частоты GitHub API; скачивание и установка остаются ручными.\r\n- Исправлена регрессия теста меню трея: команды имеют постоянные имена, тест выхода не зависит от порядка пунктов. Windows CI и дополнительная регрессия PR #55 успешны; BetaChannel 57/57, Package6Ui 91/91, StartupSound 39/39. Реальное отображение уведомлений на рабочем ПК отдельно не принималось.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 807424,
+          "digest": "sha256:4050700e61738a2dacdc2e1a789f97b9c5125d65fd6b3af1198057b3772ddfa6",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.25.0/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15100,
+          "digest": "sha256:d96e7f0c46cdb4c48f7223e5623a350fa0efd47cdbec7dc89028052376c0570f",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.25.0/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12620,
+          "digest": "sha256:0b75384a88208e4ecc61ed96439e34d3c32baec9d4131a6171cf9c6e8d4e59c0",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.25.0/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.24.4",
+      "body": "- Резервное копирование добровольное (#52): новые и ненастроенные профили выключены, действующие настройки сохранены. Отдельно управляются копии перед обновлением ядра и плагинов; ручной экспорт и восстановление доступны без выбранной общей папки. Внутренние страховочные механизмы не отключаются.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 786432,
+          "digest": "sha256:058a4840d386fde817c07663d1c591c6e076eae6783456cb7b8dec5b4b185ca6",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.4/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15098,
+          "digest": "sha256:2b9e3fbc4b9c647d3a2fccf81504af7f7344e096c74c42806059c7bd66e1e3d5",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.4/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12618,
+          "digest": "sha256:8365e57ccb81b3a82dafb226db870983d7efdbae973a592572f14523c355f078",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.4/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.24.3",
+      "body": "- Исправлены лишние полосы прокрутки свободного полотна (#49). Каждая полоса появляется при фактическом переполнении, включая изменение размеров окна и перемещение групп. Пустая видимая область доступна для размещения; сохранённые координаты и индивидуальные раскладки не меняются.\r\n- Встроенные и подключаемые индикаторы в одной строке нижней панели выровнены по высоте; ширина зависит от содержимого (#51). Общее меню доступно по правому клику на панели и по кнопке «⋯»; у индикаторов свои меню. Контракт плагинов API v1 не изменился.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 784384,
+          "digest": "sha256:09e4487d5adbb498539e843662d8f533c78e9aeacb691e47116554aaa708c1a4",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.3/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15099,
+          "digest": "sha256:d8859e0e3266772901f3efd711492d97ed94ec105d5ed0d992b882d4baea0925",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.3/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12619,
+          "digest": "sha256:5939301c7fc935187df0e9df3f696e072e0f6fef1231800ec75273d69c2fb98e",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.3/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.24.2",
+      "body": "- Индивидуальные раскладки экранов (#47): «Быстрые настройки → Настроить раскладку для этого экрана» сохраняет текущую композицию отдельно по имени дисплея Windows, разрешению и эффективному DPI приложения. Переключение при переносе окна автоматическое, новые экраны используют общую раскладку до явной настройки.\r\n- Индивидуальные раскладки позволяют перемещать группы приложений/виджетов и менять их размеры даже при уменьшении окна (с прокруткой). Сброс индивидуальной раскладки не меняет другие; общая раскладка остаётся fallback.\r\n- Резервирование, выборочное восстановление геометрии приложений и виджетов, изменение шага сетки, переименование/удаление групп учитывают все сохранённые раскладки.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 780800,
+          "digest": "sha256:c588332a4e1f5dfda8cfd32d923f3319f08769345d4a44ada22a6a0358cd7ec3",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.2/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15101,
+          "digest": "sha256:b5928ce689b568c4717317322eb6b946cfb27e942f3503eb60c5cdb219ff1f8f",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.2/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12619,
+          "digest": "sha256:666772bf7be99a8e064a6edaee7f0105cc3b21a41c050e73bb2ebded9304b241",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.2/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.24.1",
+      "body": "- Исправлена слишком агрессивная адаптивная расстановка свободного полотна (#45). При горизонтальном переполнении сохраняются группы, которые помещаются в видимой области; остальные перемещаются в ближайшие свободные позиции без изменения размеров. Только если размещение не удалось, применяется прежняя вертикальная раскладка.\r\n- Временные координаты не сохраняются и не редактируются; возврат к большому окну восстанавливает исходную композицию. Вертикальная прокрутка сама по себе не запускает адаптацию. Остальные три стратегии и самостоятельные плагины не изменены.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 773632,
+          "digest": "sha256:6eded489abd48e95a192e65e39b054d987b3274954aec8317de2cee2ce9e9c64",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15099,
+          "digest": "sha256:80faaf9ae24c6f2519b879d3e4e1107295d9f50a00d50a6bf0247306929f05a0",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12618,
+          "digest": "sha256:f12c9d1954dfdac6ea2b779ae787c94a98c2a4327f3071a95ef6f6256b0ea796",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.24.0",
+      "body": "Первый стабильный выпуск архитектуры плагинов и свободного полотна. Объединяет изменения четырёх бет 2.24.0. Пользовательская приёмка beta.4: 17/17, без замечаний. После приёмки исправлен дефект #44; новые функции не добавлены.\r\n\r\n### Плагины\r\n- Независимые пакеты .asplugin (API v1): установка, явное доверие, включение, отключение, отдельные процессы, команды, окна, настройки, уведомления и фоновая работа. Плагины не изолированы песочницей.\r\n- Группы виджетов и индикаторы нижней панели; размещение через менеджер плагинов, единый клик по индикатору с одним действием.\r\n- Ручное обновление пакетов из файла или GitHub Releases для манифестов с объявленным источником. Проверки размера, SHA-256, ID, версии, источника, совместимости и доверия; страховочная копия прежнего пакета. Автоматического каталога, фонового обновления и авторизации приватных репозиториев нет.\r\n- NotesPlugin 1.0.1 и StocksPlugin 1.0.0 — демонстрационные пакеты, не встроены в EXE. Котировки имитируются.\r\n- Встроенная диагностика сети заменена независимым [NetworkPlugin 1.0.0 Preview](https://github.com/mishakov1c/app_shelf_network/releases/tag/v1.0.0); при первом включении предлагается перенос прежних настроек. Happ выделен отдельно и не входит в публичную поставку. RDP остаётся в ядре.\r\n\r\n### Свободное полотно\r\n- Единственная раскладка групп приложений и виджетов: шаг сетки, перетаскивание, изменение размеров, проверка пересечений и сохранение геометрии.\r\n- Четыре стратегии при уменьшении окна, без перезаписи исходной раскладки. Сохранены масштаб плиток и группировка. Старые раскладки мигрируют автоматически; доступен подтверждаемый сброс расположения.\r\n- Исправлены свёрнутые группы, границы перемещения между мониторами и перестройка при перетаскивании за край.\r\n\r\n### Резервирование и интерфейс\r\n- Выбор состава ZIP: данные, напоминания, подборки, фоны, виджеты, EXE, пакеты и разрешённые данные плагинов. Выборочное восстановление; исполняемые файлы извлекаются отдельно без запуска и установки.\r\n- Сохранены страховочные копии перед обновлением и восстановлением, восстановление прерванной замены пакета. Раздельные настройки плагинов в `plugins-settings.json`.\r\n- Тёмное оформление выпадающих списков и прокрутки; раскрытие компактной нижней панели без повторных кнопок.\r\n- Исправление #44 после приёмки beta.4: индикаторы плагинов используют свободное место общей строки подробной и компактной панели и переносятся при недостатке ширины. В режиме категорий остаётся отдельная область.\r\n\r\n### Проверки и переход\r\n- Beta.4: локальная приёмка агента, полный Windows CI, пользовательская приёмка 17/17. Проверена совместимость опубликованного NetworkPlugin и переход между реальными EXE 2.23.0 и beta.4. Проверка обновления опубликованного самостоятельного плагина через GitHub остаётся открытой; механизм проверен на тестовых пакетах. Реальный антипростой RDP и системное восстановление Happ не проверены.\r\n- Перед обновлением сохраните полную резервную копию профиля. При возврате к 2.23.0 сохраните отдельную копию данных новой версии; старая версия не поддерживает плагины и свободное полотно.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 771072,
+          "digest": "sha256:31fac625b399bb0b3abfb42174c7cebc335d68c89b836f48606d6ed519c16fb9",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15100,
+          "digest": "sha256:dec8e0dcadf9b7f045875bca5055ee123aacc53bc0e9bd4a950642e84a9860c3",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12615,
+          "digest": "sha256:997d9e1475383c143a0838bb18e57a12647647c583c1bc5ed8cc82f30ac54fcb",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.24.0-beta.4",
+      "body": "Четвёртая бета 2.24.0: стабилизация ядра, без изменения стабильного канала и без новых версий самостоятельных плагинов.\r\n\r\n### Свободное полотно\r\n- Единственный режим размещения групп и виджетов. Старые профили и ZIP переносятся на полотно; сохранённая геометрия имеет приоритет. Старые поля сохранены для совместимости.\r\n- Удалены переключатели прежних режимов и пять команд авторасстановки. В быстрых настройках оставлен сброс расположения групп с подтверждением.\r\n- Исправлены лишняя высота свёрнутых групп, доступная область полотна при изменении размеров окна и перестройка групп при перетаскивании за край. Сохранены шаг сетки, масштаб плиток и четыре стратегии адаптации.\r\n\r\n### Интерфейс\r\n- Тёмные выпадающие списки автоматического резервирования.\r\n- Подробная нижняя панель заменяет компактную без дублирования кнопок.\r\n- Индикатор плагина с единственным действием открывает его обычным кликом по всей поверхности; многокомандные индикаторы сохраняют отдельные действия.\r\n\r\n### Менеджер плагинов\r\n- Добавление индикаторов и виджетов из менеджера.\r\n- Ручная проверка GitHub Releases, выбор стабильного или предварительного выпуска, просмотр изменений, скачивание и проверка SHA-256 пакета. Проверяются ID, версия, источник и совместимость API; сохраняется прежний пакет и требуется подтверждение доверия.\r\n- Для онлайн-обновления плагин должен объявлять источник в манифесте. Старые пакеты обновляются из файла. Фоновая проверка, автоматическая установка и приватная авторизация не включены. NetworkPlugin и HappPlugin выпускаются независимо.\r\n\r\n### Приёмка\r\n- Функциональный коммит `746c3300053508ea23e387dc101adb119dad27c0`: локальная приёмка и Windows CI успешны; проверен переход stable → beta → stable → beta на реальных EXE. Ручное перемещение между физическими мониторами с различным DPI и сквозное обновление опубликованного самостоятельного плагина остаются отдельными проверками.\r\n- Перед обновлением сохраните резервную копию профиля. После beta.4 — только исправления подтверждённых дефектов до стабильного 2.24.0.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 770560,
+          "digest": "sha256:8fde78fed4d3fd8cee79df04b9604c1f3a91b71a30183324d46f2ce965df0983",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0-beta.4/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15102,
+          "digest": "sha256:a01642cde7c721aa4f4ef46b625c80e3507b8aa58077dc9a443d4a4565166ced",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0-beta.4/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12617,
+          "digest": "sha256:1795aad05e24d1085f363ad24dbcaed9e83c2856d7af67e302fc18b16275447c",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0-beta.4/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.24.0-beta.3",
+      "body": "Третья бета 2.24.0. Стабильный канал не изменён.\r\n\r\n### Независимые плагины\r\n- [NetworkPlugin 1.0.0 Preview](https://github.com/mishakov1c/app_shelf_network/releases/tag/v1.0.0) устанавливается отдельно через менеджер плагинов. Встроенный сетевой монитор и диагностика удалены; сетевые индикаторы теперь размещаются в панели плагинов.\r\n- При первом явном включении NetworkPlugin предлагается перенос прежних настроек и индикаторов. Существующие настройки плагина не перезаписываются; при отказе или ошибке исходные данные сохраняются.\r\n- Happ вынесен в отдельный приватный плагин, не входит в публичные пакеты. RDP остаётся в ядре; прежняя категория «Сеть» называется RDP. Погода и таймеры не изменены.\r\n- NotesPlugin и StocksPlugin остаются демонстрационными пакетами. Перед установкой доверяйте только известным источникам.\r\n\r\n### Свободное полотно\r\n- Исправлены перенос длинных заголовков, изменение размеров карточек по абсолютному перемещению указателя и захват мыши.\r\n\r\n### Приёмка\r\n- На предыдущем функционально идентичном коммите пройдены локальные проверки свободного полотна, релизного NetworkPlugin, восьми сценариев миграции, независимой сборки Happ и резервирования обоих пакетов. Реальный антипростой RDP и восстановление Happ с изменением сетевых настроек Windows не проверены.\r\n- Перед обновлением сохраните резервную копию профиля. Для этой беты NetworkPlugin устанавливается отдельно; автоматического каталога плагинов пока нет.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 764416,
+          "digest": "sha256:13b01c1aef9f06778448a8da009ad4667e5c2c3a9e37b3bde93d3b34c8d887b0",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0-beta.3/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15100,
+          "digest": "sha256:c3775527a05e2fdc293b37f44254caa87dbabf298b0588cc9b858ba31e7898bd",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0-beta.3/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12618,
+          "digest": "sha256:99af3bedf8cc64f027e9b601040d46b7ff04d073cbc858c349f28deecb973ae0",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0-beta.3/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.24.0-beta.2",
+      "body": "Вторая бета 2.24.0. Прежние режимы размещения и стабильный канал остаются доступны.\r\n\r\n### Свободное полотно\r\n- Четвёртый режим размещения: общая сетка групп приложений и виджетов. Шаг 10, 20, 30 или 40 DIP, перемещение и изменение размеров групп с предпросмотром, проверкой пересечений и сохранением геометрии.\r\n- При уменьшении окна: адаптивная расстановка (по умолчанию), масштабирование не ниже 75%, временное сворачивание групп с раскрытием по запросу или прокрутка. Временное отображение не меняет исходные координаты; редактировать геометрию можно в основной раскладке.\r\n- Быстрые настройки → Расставить группы: вертикально, рядами, уплотнить, по левому/правому краю, сбросить расположение. После расстановки группы можно перемещать вручную.\r\n- При первом переходе переносится доступная геометрия прежнего режима; при пересечениях группы получают свободные места. Три старых режима и их настройки сохраняются. Длинные заголовки групп на полотне переносятся на следующую строку.\r\n\r\n### Данные и оформление\r\n- Координаты полотна хранятся в `plugins-settings.json` отдельно от общих настроек. ZIP сохраняет геометрию; выборочное восстановление настроек приложений и виджетов не должно заменять невыбранную часть раскладки.\r\n- Тёмные кнопки выбора состава резервной копии. Исправлен внешний вид окон NotesPlugin, новый пакет **NotesPlugin-1.0.1.asplugin** доступен отдельно; StocksPlugin остаётся 1.0.0.\r\n- Сеть и Happ не изменены. API плагинов предварительный. Перед откатом сохраняйте копию профиля, включая расширенные настройки.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 811520,
+          "digest": "sha256:3a489ff526b402a73039f18052257b81766177ff7fd7b56c068c3b130f101cd7",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0-beta.2/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15099,
+          "digest": "sha256:824cac66ae2adf00140b053c866da16caac0bb2bf24c8a6ce147d817b187db94",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0-beta.2/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12619,
+          "digest": "sha256:b6c24aa4ed99b5cc2f51002683e8ab4edceb0b683cb5e6f382148a6856e20058",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0-beta.2/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.24.0-beta.1",
+      "body": "Первая публичная бета архитектуры плагинов. Стабильная версия 2.23.0 остаётся доступной. API плагинов предварительный, совместимость между бетами не гарантируется.\r\n\r\n### Плагины\r\n- Локальные пакеты `.asplugin` с проверкой структуры и версии API, явным подтверждением доверия и запуском в отдельных процессах. Плагины не изолированы песочницей: устанавливайте только доверенные пакеты.\r\n- Менеджер плагинов: установка, включение, отключение, запуск, перезапуск, обновление и удаление с сохранением данных. Восстановление после прерванного обновления пакета.\r\n- Команды, собственные окна, настройки, уведомления и фоновая работа плагинов.\r\n- Демонстрационные пакеты **NotesPlugin-1.0.0.asplugin** («Заметки») и **StocksPlugin-1.0.0.asplugin** (виджеты с имитацией котировок, без реальных биржевых данных) доступны отдельно от AppShelf.exe. Онлайн-каталога пока нет.\r\n\r\n### Виджеты и оформление\r\n- Группы виджетов в свободной раскладке, четыре размера виджетов, перемещение мышью, сворачивание и автоматическое обновление видимых виджетов.\r\n- Индикаторы плагинов в нижней панели, независимо от режима размещения групп.\r\n- Независимая высота колонок свободной раскладки, компактные группы виджетов и единое тёмное оформление списков, выпадающих списков и полос прокрутки.\r\n\r\n### Резервное копирование и совместимость\r\n- Отдельный файл `plugins-settings.json` для раскладки виджетов, индикаторов и новых параметров резервирования. Общие настройки остаются в `apps.json`; прежние тестовые настройки переносятся при загрузке.\r\n- Выбор состава ручных и автоматических ZIP-копий с оценкой размера: напоминания, подборки, обложки, пользовательские фоны, виджеты, EXE, пакеты и разрешённые данные плагинов.\r\n- Выборочное восстановление данных; отсутствующие и невыбранные компоненты не заменяются. Программы и пакеты извлекаются отдельно, без автоматической установки или запуска.\r\n- Полные страховочные копии перед обновлением и восстановлением читаемых данных. Для повреждённого профиля сохраняются доступные исходные файлы. Резервирование данных плагинов по-прежнему требует отдельного согласия.\r\n- Предыдущий пакет сохраняется в `BeforePluginUpdate`; автоматической очистки этих пакетов пока нет.\r\n\r\n### Установка и ограничения\r\n- В версии 2.23.0 включите «О программе → Проверить обновления → Проверять бета-версии» и выберите бету. Стабильный канал по умолчанию её не предлагает.\r\n- Перед ручным возвратом к 2.23.0 полностью закройте приложение и сохраните копию всего профиля. Стабильная версия не поддерживает плагины; архивы нового формата предназначены для беты.\r\n- Публикация выполняется только после сборки и автоматической регрессии Windows. Полная ручная приёмка новой системы резервирования остаётся частью бета-тестирования.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 787456,
+          "digest": "sha256:d15aba7cb0b1f453f011939cd74c0816607f84c499cdce709b004c6e52d186e9",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0-beta.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.0.asplugin",
+          "size": 14639,
+          "digest": "sha256:e2f1a139d75a1898af42b9ad78583ba259cf2c14fb8a196155d92f3c67bd0143",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0-beta.1/NotesPlugin-1.0.0.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12617,
+          "digest": "sha256:adca1bc0057ade2eed28c613b987dc23af480f7de53e0708eec15f91d0c20d9f",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.24.0-beta.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.23.0",
+      "body": "### Резервное копирование и восстановление\r\n- Автоматические полные ZIP-копии пользовательских данных раз в сутки или раз в неделю, без повторного архивирования неизменных данных. Настраиваются количество архивов и ограничение занимаемого места.\r\n- Единая выбираемая папка резервных копий, в том числе Dropbox и OneDrive. Ручной экспорт предлагает подпапку `Manual`.\r\n- Перед обновлением сохраняются проверенный ZIP данных и предыдущий EXE в `BeforeUpdate`. Постоянный файл .previous рядом с приложением больше не создаётся новым обновлятором; предусмотрен перенос старого .previous.\r\n- При изменении данных во время предобновительного копирования выполняется до трёх попыток. Комплекты копий в облачной папке публикуются без переименования каталога, с маркером завершённости.\r\n- Перед восстановлением создаётся страховочная копия в `BeforeRestore`. После успешного импорта приложение полностью завершает работу, даже если включено закрытие в трей. Локальные настройки резервного копирования сохраняются.\r\n\r\n### Обновления\r\n- Необязательный бета-канал (по умолчанию выключен). Стабильные выпуски доступны независимо от его настройки; финальная версия новее своих бет.\r\n- Обновление переименованного EXE с сохранением его имени и расположения. Проверки источника, целостности и версии скачанного файла сохранены.\r\n- Кэш результатов GitHub API на 60 секунд с сохранением между запусками, отдельными каналами и отображением времени последней успешной проверки.\r\n- Обработка подтверждённых ограничений API 403/429 с учётом заголовков ограничения и времени следующего запроса.\r\n- Список изменений отображается с оформлением Markdown: заголовки, списки, жирный текст, курсив, код и безопасные HTTP(S)-ссылки.\r\n\r\n### Настройки\r\n- Три сворачиваемые группы в окне резервных копий. Папка и статус остаются видимыми.\r\n- «Подборки» выделены в отдельный раздел настроек; справка о закрытии окна находится в «Поведении Windows».\r\n\r\n### Проверка\r\n- Бета.8 прошла полную Windows-регрессию: 20/20 изолированных тестовых скриптов, в том числе 82/82 сценария Package6 и 34 проверки бета-канала.\r\n- Пользователь подтвердил обновление переименованного EXE, Markdown, резервное копирование в Dropbox и финальную приёмку 25/25, включая восстановление ZIP и сохранение локальных настроек.\r\n- Отдельные ручные проверки аварийного отката и принудительного исчерпания лимита GitHub не выполнялись. Переход beta.8 → стабильная 2.23.0 проверяется после публикации.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 591360,
+          "digest": "sha256:41926b91cd8403228be112c7ed8544228006f2c76589adc487c7fc40fa6a7642",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.23.0/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.23.0-beta.8",
+      "body": "### Оформление обновлений\r\n- Список изменений отображается с форматированием Markdown: заголовки, маркированные и нумерованные списки, **жирный текст**, *курсив*, встроенный код и безопасные HTTP(S)-ссылки.\r\n- Описание располагается сверху области прокрутки, сразу после результата проверки, без вертикального центрирования.\r\n- HTML и XAML не исполняются. Системные сообщения остаются обычным текстом.\r\n- Добавлены тесты оформления, безопасных ссылок и прокрутки длинного описания.\r\n\r\n### Проверка\r\n- Бета предназначена также для проверки обновления переименованного EXE с 2.23.0-beta.7. Логика установки и резервирования не изменена.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 591872,
+          "digest": "sha256:90054b056be955e0a20c13d4507c8878c7e9f174d2a75c5952b5b3f955f36c4c",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.23.0-beta.8/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.23.0-beta.7",
+      "body": "### Надёжность обновлений\r\n- Установщик сохраняет имя и расположение переименованного EXE. Проверяются расширение, идентичность сборки AppShelf, совпадение хеша с исходным EXE и путь родительского процесса; проверки скачанного файла сохранены.\r\n- При изменении исходных данных предобновительный бэкап выполняет до трёх попыток с задержками 1 и 2 секунды без повторного скачивания; прочие ошибки не маскируются.\r\n- Результаты успешной проверки GitHub сохраняются в локальном кэше на 60 секунд отдельно для стабильного и бета-каналов, с временем последней проверки.\r\n- Подтверждённые ограничения 403/429 учитывают Retry-After, X-RateLimit-Remaining и X-RateLimit-Reset. Срок ограничения сохраняется между запусками и применяется к обоим каналам; устаревшие результаты показываются только информационно.\r\n- Добавлены тесты переименованного файла, повторов бэкапа, сохранения кэша и ограничений API. Ручная проверка ожидается.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 588288,
+          "digest": "sha256:791cc07ae4f40df7ab1ef21b388d4fe199b8a66adf38e094c56ba35db3d0a2b6",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.23.0-beta.7/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.23.0-beta.6",
+      "body": "Техническая бета для проверки исправленного предобновительного резервного копирования beta.5 → beta.6 в Dropbox. Функциональность идентична beta.5.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 583168,
+          "digest": "sha256:06240b3ef81220f67572e5c9788d8252254c50f570ffc85f25c8d54917080003",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.23.0-beta.6/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.23.0-beta.5",
+      "body": "### Резервные копии\r\n- Исправлена ошибка Directory.Move при создании предобновительного комплекта в Dropbox: проверенные ZIP и EXE сохраняются сразу в уникальный каталог, завершённость подтверждается маркером .complete без переименования каталога.\r\n- Тот же механизм применяется при переносе старого .previous. Существующие комплекты прежнего формата сохраняют совместимость.\r\n- Незавершённые комплекты исключаются из ротации; заблокированные остатки могут быть очищены после 24 часов. Проверки содержимого и SHA-256 сохранены.\r\n- Добавлены регрессионные сценарии с открытым на чтение EXE без разрешения удаления и очисткой незавершённого комплекта. Реальная проверка Dropbox ожидается.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 583168,
+          "digest": "sha256:a5ffabfd36434b4ea91eaf91b27a5b21ced0d60d5e5118a80a86cee805245c41",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.23.0-beta.5/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.23.0-beta.4",
+      "body": "### Настройки\r\n- Переключатель модуля «Подборки» перенесён в отдельный раздел «Подборки».\r\n- «Данные и резервные копии» переименованы в «Резервные копии». Сохранена совместимость старого ключа навигации data.\r\n- Справка о Ctrl+Alt+Space, крестике, Alt+F4 и полном выходе из трея перенесена в «Поведение Windows» и соответствует текущей логике закрытия.\r\n- Сохранены все существующие настройки и действия. Обновлены тесты навигации и сворачиваемых разделов.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 582144,
+          "digest": "sha256:4df2287f7c19dce89507dc0b19d1605522c2ef29598e46a0d57cf528fd522296",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.23.0-beta.4/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.23.0-beta.3",
+      "body": "### Интерфейс резервного копирования\r\n- Окно «Резервные копии» разделено на три сворачиваемые группы: «Автоматические копии», «Экспорт и восстановление», «Только напоминания». Используется оформление разделов «Внешний вид».\r\n- При открытии все группы свёрнуты. Раскрытие одной сворачивает предыдущую; повторное нажатие сворачивает открытую группу. Несохранённые значения остаются при переключении групп.\r\n- Выбранная папка, дата последней копии, ошибки и сведения о свободном месте остаются видимыми вне групп. Кнопка открытия папки данных также остаётся доступной.\r\n- Логика резервирования, импорта, экспорта и обновления не изменена. Добавлены сценарии проверки нового интерфейса.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 581632,
+          "digest": "sha256:93aea424dca8316191f4458fbeb403b39b7d85d3ebf5a94844dd04fa3ab9df0f",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.23.0-beta.3/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.23.0-beta.2",
+      "body": "Техническая бета для проверки настоящего обновления 2.23.0-beta.1 → 2.23.0-beta.2 и создания предобновительного ZIP и копии EXE. Функциональность совпадает с beta.1; изменён только номер версии и запись в CHANGELOG. Стабильный выпуск не заменяется.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 580608,
+          "digest": "sha256:106af079588af52af318369972e0eec618d8f7f64934db56a033688cd41cd9f6",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.23.0-beta.2/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.23.0-beta.1",
+      "body": "Предварительный выпуск для ручной проверки. Не заменяет стабильную 2.22.0.\r\n\r\n### Резервное копирование\r\n- Выбираемая папка для автоматических копий, копий перед обновлением и восстановлением, включая каталоги облачных клиентов.\r\n- Ежедневное или еженедельное резервирование с пропуском одинаковых данных, ограничением числа копий и объёма.\r\n- Перед обновлением сохраняются полный ZIP и прежний EXE; постоянный .previous рядом с приложением больше не создаётся новым обновлятором.\r\n- Страховочная копия перед восстановлением; сохранение выбранной локальной папки при импорте.\r\n\r\n### Бета-канал\r\n- «О программе → Проверить обновления → Проверять бета-версии», по умолчанию выключено.\r\n- Стабильные релизы остаются доступны при включённом флажке. Если доступны обе новые версии, можно выбрать любую.\r\n- Поддержаны числовое сравнение beta.N, переход на финальную версию и проверка полной версии скачанного EXE.\r\n- При отключении бета-канала автоматическое понижение версии не выполняется.\r\n- Публикация prerelease из отдельной ветки только после Windows-сборки и полного набора автоматических тестов GitHub Actions.\r\n\r\n### Приёмка\r\n- Ручную проверку резервных копий, настроек канала и реального обновления beta.1 → beta.2 ещё предстоит провести. Отдельная проверка аварийного отката не заявлена.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 580608,
+          "digest": "sha256:905da41d5cfc1895b6854e39b5bb8feecdd6b2e7ffc801483ca368f286927dc9",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.23.0-beta.1/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.22.0",
+      "body": "### Поведение окна и системного трея\r\n- Кнопка «—» всегда сворачивает главное окно на панель задач Windows, не скрывая его в трей.\r\n- Новая настройка **«При закрытии окна сворачивать в трей»** определяет поведение крестика и `Alt+F4`: при включённом флажке главное окно скрывается в трей и AppShelf продолжает работать, при выключенном приложение завершается.\r\n- Команда **«Выход»** в трее всегда завершает приложение, включая фоновые таймеры. При недоступном значке трея закрытие окна завершает приложение, не оставляя пользователя без способа вернуть его на экран.\r\n- Автозапуск скрытым в трее и горячая клавиша `Ctrl+Alt+Space` сохраняют независимую работу; завершение сеанса Windows не перехватывается.\r\n- Настройка `closeToTray` необязательна. Для существующих `apps.json` до первого изменения используется прежнее значение `minimizeToTray`; старое поле сохраняется для совместимости.\r\n\r\n### Контекстные переходы к настройкам\r\n- «Изменить город» в меню погоды, окно прогноза и отсутствие выбранного города открывают сразу раздел **«Погода»**.\r\n- Индикатор RDP ведёт в **«Поведение Windows»**, а «Настроить нижнюю панель…» — во вложенный раздел **«Нижняя панель»**.\r\n- Обычная команда «Настройки…» по-прежнему восстанавливает последний выбранный раздел.\r\n\r\n### Проверка\r\n- Пользователь подтвердил работу изменений на своём ПК 24.11.2026.\r\n- На Windows runner успешно выполнены сборка .NET Framework и полная регрессия **19/19** изолированных скриптов в Windows PowerShell 5.1 STA. `Package6Ui.Tests.ps1` — **80/80**, `StartupSound.Tests.ps1` — **39/39**, `CountdownTimer.Tests.ps1` — **39/39**.\r\n- Добавлены сценарии сворачивания, закрытия, выхода из трея, миграции настройки и контекстных переходов. Старые тесты с моделированием настоящего завершения приложения адаптированы к новому поведению `Close()`; код таймера не менялся.\r\n- Перед публикацией штатный релизный workflow повторно проверяет версию EXE и все тесты.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 556544,
+          "digest": "sha256:f325f69efaf7b443c5377fc6c7663d3cbaca2c5a9f7f30bba8ca72d85f75d2a6",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.22.0/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.21.1",
+      "body": "### Исправление свободного размещения\r\n- Устранена лишняя вертикальная прокрутка в режиме **«Свободное размещение»**, когда большая группа снизу смещалась за пределы небольшого экрана из-за заранее зарезервированной высоты верхних полос.\r\n- Верхние и нижние зоны теперь занимают фактическую высоту содержимого. Минимальная высота средней зоны рассчитывается по оставшемуся месту рабочего поля, без ненадёжного растягивания `*` внутри вертикального `ScrollViewer`.\r\n- При увеличении окна лишняя прокрутка исчезает; если группы действительно не помещаются, сохраняется вертикальная прокрутка и доступ ко всем плиткам.\r\n- Сохранено размещение в девяти зонах, узкий вертикальный режим, перетаскивание групп, размеры плиток и прежний формат `apps.json`. Новых настроек нет.\r\n\r\n### Проверка\r\n- Пользователь подтвердил исправление на небольшом мониторе.\r\n- На GitHub Actions Windows runner пройдены штатная сборка и полная регрессия **19/19** скриптов в Windows PowerShell 5.1 STA, включая **79/79** сценариев `Package6Ui.Tests.ps1`.\r\n- Добавлен регрессионный сценарий на отсутствие лишней прокрутки, реальное переполнение, изменение высоты окна и переключение между узким и широким размещением. Временный тестовый шаг из CI удалён после проверки; исходный процесс сборки сохранён.\r\n- Финальная сборка из релизного коммита и проверка номера версии выполняются штатным конвейером публикации.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 555520,
+          "digest": "sha256:5de550b400f9573c78d830ee2495a8b8ecce8052af61fdd942f2655cf5ce7680",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.21.1/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.21.0",
+      "body": "### Компоновка групп\r\n- Добавлены три режима размещения групп: **«Список»**, **«Автоматическая сетка»** и **«Свободное размещение»** (девять зон). Прежняя вертикальная компоновка остаётся стандартным режимом для старых настроек.\r\n- В режиме «Список» группы можно растягивать на всю доступную ширину или ограничивать шириной содержимого. Для компактной ширины доступны выравнивание по левому краю, по центру, по правому краю и чередование слева/справа; отдельная группа может переопределять выравнивание через меню заголовка.\r\n- «Автоматическая сетка» располагает группы рядом с переносом на следующую строку по доступной ширине. Ширина компактных, пустых и свёрнутых групп учитывает фактически видимое содержимое.\r\n- В свободном режиме группы распределяются по девяти зонам; зону можно задать для конкретной группы через заголовок или изменить перетаскиванием. Для общего правила предусмотрен визуальный выбор позиции сеткой 3×3.\r\n- В настройках режимы выбираются радиокнопками. Отображаются только относящиеся к выбранному режиму параметры; при переключении скрытые настройки не сбрасываются. В **«⋯ → Быстрые настройки → Размещение групп»** можно сразу переключить режим, сохранить его и перестроить расположение.\r\n- Старые `apps.json` не требуют миграции; новые поля компоновки необязательны. Индивидуальные настройки групп сохраняются при смене режимов, переименовании и удалении согласно действующим правилам.\r\n\r\n### Проверка\r\n- На функциональной ветке выполнена успешная штатная сборка .NET Framework и полный локальный прогон **19/19** изолированных тестовых скриптов в Windows PowerShell 5.1 STA. `Package6Ui.Tests.ps1` прошёл **78/78** сценариев, включая компоновку, drag/drop, параметры групп, быстрые переключатели и откат при ошибках сохранения.\r\n- Пользователь вручную проверил три режима компоновки, изменение размеров окна, сохранение настроек и быстрый переключатель. Ошибок не обнаружено.\r\n- При проверке скорректированы устаревшие ожидания видимости в UI-тесте; само приложение для исправления тестов не изменялось. GitHub Actions подтвердил сборку итогового функционального коммита.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 555520,
+          "digest": "sha256:d3cb6331bc891fc3c70910ed508e60de75081ee3949958b70048190972fdee46",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.21.0/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.20.0",
+      "body": "### Настройки и внешний вид\r\n- Объединены основные разделы «Внешний вид» и «Нижняя панель»: теперь **шесть основных разделов**. Внутри «Внешнего вида» — сворачиваемые подразделы «Плитки и группы», «Фон главного окна» и «Нижняя панель».\r\n- Настройки режима и непрозрачности нижней панели находятся вместе. Редактирование избранного показывается только в компактном режиме, выбор категорий — только в режиме «Категории»; значения скрытых параметров сохраняются.\r\n- Сохранены отмена и предпросмотр изменений, быстрые настройки и навигация. Старое `SettingsLastSection = \"panel\"` открывает соответствующий вложенный подраздел; новые предпочтения навигации записываются в существующее поле без изменения схемы `apps.json`.\r\n\r\n### Напоминания\r\n- При нескольких одновременно сработавших напоминаниях каждое получает собственные действия «Готово» и отложить — быстрыми кнопками или через «Ещё…» с произвольным интервалом. Обработка одной карточки не меняет остальные.\r\n- Закрытие общего окна больше не подтверждает оставшиеся напоминания: они сохраняются и показываются при следующем запуске. Уже подтверждённые не восстанавливаются.\r\n- Для повторяющихся напоминаний сохраняется исходное расписание при отдельном отложении срабатывания; учитываются действующие тихие часы. Новых обязательных полей конфигурации не добавлено.\r\n\r\n### Проверка\r\n- Перед объединением обоих PR выполнены успешные локальные сборки и все **19 из 19** существующих тестовых скриптов для каждого набора изменений.\r\n- Пользователь подтвердил **7 из 7** ручных сценариев настроек (PR #17) и **6 из 6** сценариев независимой обработки напоминаний (PR #15).\r\n- Исправлен устаревший UI-тест, определявший режим панели по порядковому номеру `ComboBox`. Проверка метаданных версии 2.20.0 и итоговая сборка релизного кандидата — отдельный этап подготовки; на момент создания этих записей публикация не выполнена.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 536064,
+          "digest": "sha256:7da4f1f46267a5b0e83284bd1027d5f2cb9da69a23de41dc54145cf96fcbaee9",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.20.0/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.19.3",
+      "body": "### Интерфейс\r\n- Обычные системные окна подтверждения, предупреждения, сообщения об ошибках и результатах действий заменены на единый тёмный диалог в стиле AppShelf; охвачены ярлыки, группы, настройки, таймер, напоминания, подборки, диагностика сети и подтверждение обновления.\r\n- Сохранены тексты и смысл кнопок («Да/Нет», «ОК/Отмена»), клавиши Enter/Esc и безопасная отмена при закрытии окна. Для длинного текста предусмотрена прокрутка.\r\n- Системные окна при невозможности запуска, ошибках установщика-помощника и критических сбоях WPF намеренно оставлены стандартными.\r\n- Механизм проверки, загрузки и установки обновлений не менялся; форматы пользовательских данных и настройки не менялись.\r\n\r\n### Проверка\r\n- На сборке PR #14 пользователь вручную проверил четыре сценария: удаление группы, удаление ярлыка, предупреждение о некорректном времени таймера, операции с подборками — все прошли.\r\n- Отдельный тест тёмного диалога подтверждения обновления не проводится по решению пользователя; успешный штатный переход 2.19.1 → 2.19.2 был подтверждён ранее. Аварийный откат отдельно не проверен.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 531968,
+          "digest": "sha256:896b4dbd4527366c4148f96b2b669ebceb9180d44d0a34bfd40292d0833100b9",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.19.3/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.19.2",
+      "body": "### Технический выпуск\r\n- Обновлён номер версии и встроенные заметки о выпуске; функциональность AppShelf осталась такой же, как в 2.19.1.\r\n- Этот выпуск предназначен для проверки настоящего обновления с **2.19.1 до 2.19.2** через встроенный механизм «О программе → Проверить обновления». Успешность обновления и отката не утверждается до отдельной проверки.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 528896,
+          "digest": "sha256:edd313e8075608611b41eb9b17bb3e0754e91333a4822e7daa1c116c05fafb46",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.19.2/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.19.1",
+      "body": "### Обновления\r\n- Добавлена ручная проверка стабильных выпусков GitHub Releases через «О программе → Проверить обновления», без токена доступа и автоматических проверок в фоне.\r\n- Обновление скачивается из официального публичного репозитория; перед установкой проверяются размер файла, SHA-256 из GitHub API и версия сборки.\r\n- Установка через отдельный процесс после закрытия AppShelf; предыдущий EXE сохраняется в `AppShelf.exe.previous`. Реальный переход между двумя опубликованными версиями и откат будут отдельно проверены на 2.19.1 → 2.19.2.\r\n- Исторический EXE 2.19.0 не изменялся и обновлятора не содержит.\r\n\r\n### Права и погодные сервисы\r\n- Исходный код опубликован под GPL-3.0-only, добавлены сведения о лицензии и отказе от гарантий в «О программе».\r\n- Добавлена атрибуция погодных данных и ссылки на условия их использования.\r\n- Для MET Norway добавлены поддержка сжатия и HTTPS-перенаправлений, отдельное HTTP-кеширование и условные запросы с обработкой 304; работа Open-Meteo сохранена.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 529408,
+          "digest": "sha256:15b1b3349667e0f64a3937faf4e4fe26b707ae5f91dc05cc38a736d830e3d235",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.19.1/AppShelf.exe"
+        }
+      ]
+    },
+    {
+      "tag_name": "2.19.0",
+      "body": "> **Перенос из прежнего приватного репозитория.** Этот Release перенесён из [`mishakov1c/app_shelf`](https://github.com/mishakov1c/app_shelf). Вложен оригинальный `AppShelf.exe` из Release `2.19.0`; при переносе файл не пересобирался.\n>\n> Тег `2.19.0` в `mishakov1c/app_shelf_clean` указывает на импортированный снимок исходников `51905ea94d39fc46e9f000da912955d3eda5eca0`. Это не означает, что EXE был собран из нового коммита. Сведения о сборке, PR и проверках ниже сохранены как исторические сведения о прежнем репозитории.\n\n## AppShelf 2.19.0\n\n### Нижняя панель\n\n- Фон главного окна продолжается под нижней панелью.\n- Отдельная настройка непрозрачности подложки 0–100% в «Настройки → Внешний вид»: предпросмотр, отмена и сохранение. Старые настройки сохраняют прежний вид.\n- Строка состояния имеет собственную тёмную подложку; временные сообщения через пять секунд возвращаются к подсказкам, не исчезая преждевременно при поиске и перерисовке.\n- «Подробнее» и «Свернуть» выравниваются по высоте самой высокой компактной карточки, включая длинные подписи погоды и напоминаний.\n\n### Приёмка и проверки в прежнем репозитории\n\n- Оставшиеся обязательные сценарии выполнены в настоящем опубликованном EXE через Windows-автоматизацию и мышиный ввод: перетаскивание плиток/групп с сохранением после перезапуска, сохранение непрозрачности, три режима панели, 30 сочетаний фонов и непрозрачности, длинные подписи на четырёх ширинах окна, временные сообщения и обычная работа.\n- Подтверждённых дефектов не обнаружено. Рабочий профиль возвращён с проверкой SHA-256 всех 67 файлов; автозапуск Windows не изменён.\n- Стабильная Windows-сборка успешна; перед объединением [PR #48](https://github.com/mishakov1c/app_shelf/pull/48) повторно прошли все 19 регрессионных скриптов Windows PowerShell 5.1 STA, каждый с кодом 0. Package6 — 66 сценариев, UI 2.19 — 10 сценариев без необработанных исключений.\n- Системный DPI и разные мониторы остаются отдельно отложенными проверками, как и ранее.\n\nТег `2.19.0-rc.1` в прежнем репозитории сохранён без изменений. В Release входит только готовый Windows EXE, без пользовательских настроек и данных.\n\n### Финальная сборка в прежнем репозитории\n\n- [PR #48](https://github.com/mishakov1c/app_shelf/pull/48) объединён с сохранением истории.\n- Коммит `main` и целевой коммит тега `2.19.0` в прежнем репозитории: [`615fad8fbcf792e3590cd208c5bc952a47663be6`](https://github.com/mishakov1c/app_shelf/commit/615fad8fbcf792e3590cd208c5bc952a47663be6).\n- EXE был заново собран именно из этого исторического коммита прежнего репозитория; исходники приложения и тестов совпадали с прошедшей полный прогон стабильной веткой.\n- Контрольный запуск финального EXE успешен: поиск, сохранение 37% с полным перезапуском, «О программе» 2.19.0, отображение окна; журнал ошибок не создан. Все 67 файлов рабочего профиля снова сверены после возврата.\n- `ProductVersion`: `2.19.0`; `FileVersion`: `2.19.0.0`; размер: `507904` байта.\n- SHA-256 `AppShelf.exe`:\n\n  ```text\n  2A8BE86F86154980DF3D1FEA31223ABB111EBBBE7D38BD5C126F621E52F38EE5\n  ```\n\n[Полный исторический релизный отчёт](https://github.com/mishakov1c/app_shelf/blob/615fad8fbcf792e3590cd208c5bc952a47663be6/docs/RELEASE-2.19.0.md) · [Исторический PR #48](https://github.com/mishakov1c/app_shelf/pull/48).\n\n### Проверка опубликованного файла в прежнем репозитории\n\n`AppShelf.exe` был скачан обратно через авторизованный GitHub CLI. SHA-256 скачанного файла совпал с финальной локальной сборкой и `digest` GitHub; размер и обе версии совпали. Тег `2.19.0` прежнего репозитория указывал на указанный выше исторический коммит `main`. Release прежнего репозитория был опубликован как стабильный (`isPrerelease=false`, `isDraft=false`) и отмечен Latest.\n\n### Проверка оригинала перед переносом\n\nОригинальный `AppShelf.exe` скачан из Release `2.19.0` прежнего репозитория через авторизованный GitHub CLI. Размер `507904` байта, SHA-256 `2A8BE86F86154980DF3D1FEA31223ABB111EBBBE7D38BD5C126F621E52F38EE5`, `ProductVersion` `2.19.0` и `FileVersion` `2.19.0.0` совпали с заданными значениями. При переносе сборка и тестирование не выполнялись.\n",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 507904,
+          "digest": "sha256:2a8be86f86154980df3d1fea31223abb111ebbbe7d38bd5c126f621e52f38ee5",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.19.0/AppShelf.exe"
+        }
+      ]
+    }
+  ]
+}
