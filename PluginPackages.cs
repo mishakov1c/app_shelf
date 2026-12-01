@@ -80,20 +80,20 @@ namespace AppShelf
         // Keep old packages readable; built-in aliases apply only to known legacy IDs.
         internal static string GetDisplayName(string id, string name, string nameRu = null, string nameEn = null)
         {
-            string legacyRu = null, legacyEn = null;
+            string legacyDisplay = null;
             switch (id)
             {
-                case "mishakov1c.clipboard": legacyRu = "Буфер обмена"; legacyEn = "Clipboard"; break;
-                case "mishakov1c.clipboard.rustpreview": legacyRu = "Буфер обмена (экспериментальный)"; legacyEn = "Clipboard (experimental)"; break;
-                case "appshelf.network": legacyRu = "Сеть"; legacyEn = "Network"; break;
-                case "appshelf.happ": legacyRu = legacyEn = "Happ"; break;
-                case "example.notes": legacyRu = "Заметки (демо)"; legacyEn = "Notes (demo)"; break;
-                case "example.stocks": legacyRu = "Курсы акций (демо)"; legacyEn = "Stock quotes (demo)"; break;
+                case "mishakov1c.clipboard": legacyDisplay = LocalizeText("Буфер обмена", "Clipboard"); break;
+                case "mishakov1c.clipboard.rustpreview": legacyDisplay = LocalizeText("Буфер обмена (экспериментальный)", "Clipboard (experimental)"); break;
+                case "appshelf.network": legacyDisplay = LocalizeText("Сеть", "Network"); break;
+                case "appshelf.happ": legacyDisplay = "Happ"; break;
+                case "example.notes": legacyDisplay = LocalizeText("Заметки (демо)", "Notes (demo)"); break;
+                case "example.stocks": legacyDisplay = LocalizeText("Курсы акций (демо)", "Stock quotes (demo)"); break;
             }
-            string english = String.IsNullOrWhiteSpace(nameEn) ? (legacyEn ?? name ?? id) : nameEn;
-            string russian = String.IsNullOrWhiteSpace(nameRu)
-                ? (String.IsNullOrWhiteSpace(nameEn) ? (legacyRu ?? english) : english) : nameRu;
-            return LocalizeText(WithoutTechnicalSuffix(russian), WithoutTechnicalSuffix(english));
+            // The legacy fallback is already in the current UI language.
+            string fallback = String.IsNullOrWhiteSpace(nameEn) ? (legacyDisplay ?? name ?? id) : nameEn;
+            return LocalizeText(WithoutTechnicalSuffix(String.IsNullOrWhiteSpace(nameRu) ? fallback : nameRu),
+                WithoutTechnicalSuffix(fallback));
         }
 
         private static string WithoutTechnicalSuffix(string value)
