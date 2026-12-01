@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+## [2.27.0-beta.1] — 2026-12-01
+
+### Русский
+- Единый центр обновлений: AppShelf, плагины и автоматические проверки в одном окне; действия проверки, скачивания и установки сохраняют прежние защитные механизмы.
+- В главном меню «Обновления» с иконкой выше «О программе»; отдельное окно обновления ядра удалено.
+- Прямой пункт «Менеджер плагинов» вместо автоматически создаваемых каскадных команд. Команды доступны в менеджере.
+- Настройка видимости строки состояния и подсказок в «Внешний вид → Нижняя панель», по умолчанию видима.
+- Локализованные имена плагинов и ручная приёмка — следующие этапы 2.27.0.
+
+### English
+- Unified core, plugin and automatic update sections in a single window, preserving existing download/install safeguards.
+- Updates with a glyph above About; separate core update window removed.
+- Direct Plugin manager entry replaces automatic cascading commands; commands remain available in the manager.
+- Optional status and hints row in Appearance → Bottom panel, visible by default.
+- Localized plugin names and desktop acceptance remain follow-up work.
+
 ## [2.26.2-beta.2] — 2026-12-01
 
 ### Русский

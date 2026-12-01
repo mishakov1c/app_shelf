@@ -438,9 +438,9 @@ namespace AppShelf
             if (picker.ShowDialog(this) == true) Install(picker.FileName, expectedId);
         }
 
-        private AppUpdate.PluginRelease ChooseOnlineRelease(PluginManifest installed, AppUpdate.PluginRelease[] releases, string metadataNotice, out bool downloadOnly)
+        private static AppUpdate.PluginRelease ChooseOnlineRelease(Window owner, PluginManifest installed, AppUpdate.PluginRelease[] releases, string metadataNotice, out bool downloadOnly)
         {
-            Window dialog = new Window { Owner = this, Title = UiLanguage.T("AppShelf — Обновление плагина", "AppShelf — Plugin update"),
+            Window dialog = new Window { Owner = owner, Title = UiLanguage.T("AppShelf — Обновление плагина", "AppShelf — Plugin update"),
                 Width = 540, Height = 450, MinWidth = 360, MinHeight = 280,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner };
             FluentUi.PrepareWindow(dialog);
@@ -490,23 +490,34 @@ namespace AppShelf
         {
             if (busy || plugin.Manifest == null || plugin.Manifest.Update == null) return;
             busy = true; install.IsEnabled = false; rows.IsEnabled = false;
+            try
+            {
+                status.Text = await RunOnlineUpdate(this, store, runtime, backupRoot, backupBeforeUpdate, plugin,
+                    delegate(string message) { status.Text = message; });
+            }
+            finally { busy = false; install.IsEnabled = true; rows.IsEnabled = true; Refresh(); }
+        }
+
+        internal static async Task<string> RunOnlineUpdate(Window owner, PluginPackageStore store, PluginRuntime runtime,
+            string backupRoot, bool backupBeforeUpdate, InstalledPlugin plugin, Action<string> report)
+        {
             string folder = null;
             try
             {
-                status.Text = UiLanguage.T("Проверка GitHub Releases…", "Checking GitHub Releases…");
+                report(UiLanguage.T("Проверка источника обновлений…", "Checking update source…"));
                 AppUpdate.PluginCheckResult check = await Task.Run(delegate {
                     return AppUpdate.CheckPluginManually(plugin.Manifest.Update.Repository, plugin.Manifest.Version);
                 });
                 string metadataNotice = check.CheckedUtc.HasValue
                     ? UiLanguage.T("Метаданные проверены: ", "Metadata verified: ") + check.CheckedUtc.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") : "";
                 if (check.FromCache) metadataNotice += UiLanguage.T("\nИспользуется сохранённый результат; файл будет проверен по SHA-256.", "\nUsing cached metadata; the file will be verified against SHA-256.");
-                if (check.RetryUtc.HasValue) metadataNotice += UiLanguage.T("\nAPI GitHub ограничен до ", "\nGitHub API is limited until ") + check.RetryUtc.Value.ToLocalTime().ToString("g");
-                if (check.Error != null) metadataNotice += UiLanguage.T("\nAPI недоступен: ", "\nAPI unavailable: ") + check.Error;
+                if (check.RetryUtc.HasValue) metadataNotice += UiLanguage.T("\nИсточник ограничил запросы до ", "\nSource limited requests until ") + check.RetryUtc.Value.ToLocalTime().ToString("g");
+                if (check.Error != null) metadataNotice += UiLanguage.T("\nИсточник недоступен: ", "\nSource unavailable: ") + check.Error;
                 AppUpdate.PluginRelease[] releases = check.Releases;
-                if (releases == null || releases.Length == 0) { status.Text = UiLanguage.T("Нет проверенных метаданных для скачивания. ", "No verified metadata for downloading. ") + metadataNotice; return; }
+                if (releases == null || releases.Length == 0) { return UiLanguage.T("Нет проверенных метаданных для скачивания. ", "No verified metadata for downloading. ") + metadataNotice; }
                 bool downloadOnly;
-                AppUpdate.PluginRelease chosen = ChooseOnlineRelease(plugin.Manifest, releases, metadataNotice, out downloadOnly);
-                if (chosen == null) { status.Text = UiLanguage.T("Обновление отменено.", "Update canceled."); return; }
+                AppUpdate.PluginRelease chosen = ChooseOnlineRelease(owner, plugin.Manifest, releases, metadataNotice, out downloadOnly);
+                if (chosen == null) { return UiLanguage.T("Обновление отменено.", "Update canceled."); }
                 string destination = null;
                 if (downloadOnly)
                 {
@@ -514,7 +525,7 @@ namespace AppShelf
                         Filter = UiLanguage.T("Пакеты AppShelf (*.asplugin)|*.asplugin", "AppShelf packages (*.asplugin)|*.asplugin"),
                         FileName = Path.GetFileNameWithoutExtension(chosen.Asset) + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".asplugin",
                         OverwritePrompt = false };
-                    if (picker.ShowDialog(this) != true) return;
+                    if (picker.ShowDialog(owner) != true) return UiLanguage.T("Скачивание отменено.", "Download canceled.");
                     destination = picker.FileName;
                 }
                 else if (!AppUpdate.CanInstallPlugin(chosen.Version, plugin.Manifest.Version))
@@ -522,9 +533,9 @@ namespace AppShelf
                 folder = Path.Combine(Path.GetTempPath(), "AppShelf-PluginUpdate-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(folder);
                 string path = Path.Combine(folder, chosen.Asset);
-                status.Text = UiLanguage.T("Загрузка и проверка SHA-256…", "Downloading and verifying SHA-256…");
+                report(UiLanguage.T("Загрузка и проверка SHA-256…", "Downloading and verifying SHA-256…"));
                 await Task.Run(delegate { AppUpdate.DownloadPluginRelease(chosen, path); });
-                status.Text = UiLanguage.T("Проверка пакета…", "Validating package…");
+                report(UiLanguage.T("Проверка пакета…", "Validating package…"));
                 if (downloadOnly)
                 {
                     await Task.Run(delegate {
@@ -532,18 +543,16 @@ namespace AppShelf
                         ValidateReleaseManifest(candidate, chosen);
                         AppUpdate.SaveVerifiedFile(path, chosen.Sha256, destination);
                     });
-                    status.Text = UiLanguage.T("Пакет скачан и проверен, без установки: ", "Package downloaded and verified, without installation: ") + destination;
-                    return;
+                    return UiLanguage.T("Пакет скачан и проверен, без установки: ", "Package downloaded and verified, without installation: ") + destination;
                 }
-                PluginManifest manifest = await InstallCoreAsync(path, plugin.Id, chosen);
-                status.Text = InstallStatus(manifest);
+                PluginManifest manifest = await InstallPackageAsync(owner, store, runtime, backupRoot, backupBeforeUpdate, path, plugin.Id, chosen);
+                return InstallStatus(manifest);
             }
-            catch (AppUpdate.GithubRateLimitException error) { status.Text = UiLanguage.T("GitHub временно ограничил запросы. Повторите после ", "GitHub temporarily limited requests. Try again after ") + error.RetryUtc.ToLocalTime().ToString("g") + "."; }
-            catch (Exception error) { status.Text = UiLanguage.T("Не удалось обновить плагин: ", "Could not update plugin: ") + error.Message; }
+            catch (AppUpdate.GithubRateLimitException error) { return UiLanguage.T("GitHub временно ограничил запросы. Повторите после ", "GitHub temporarily limited requests. Try again after ") + error.RetryUtc.ToLocalTime().ToString("g") + "."; }
+            catch (Exception error) { return UiLanguage.T("Не удалось обновить плагин: ", "Could not update plugin: ") + error.Message; }
             finally
             {
                 if (folder != null) try { Directory.Delete(folder, true); } catch (Exception error) { ConfigStore.Log(error); }
-                busy = false; install.IsEnabled = true; rows.IsEnabled = true; Refresh();
             }
         }
 
@@ -562,14 +571,20 @@ namespace AppShelf
 
         private Task<PluginManifest> InstallCoreAsync(string path, string expectedId, AppUpdate.PluginRelease release)
         {
+            return InstallPackageAsync(this, store, runtime, backupRoot, backupBeforeUpdate, path, expectedId, release);
+        }
+
+        private static Task<PluginManifest> InstallPackageAsync(Window owner, PluginPackageStore store, PluginRuntime runtime,
+            string backupRoot, bool backupBeforeUpdate, string path, string expectedId, AppUpdate.PluginRelease release)
+        {
             return Task.Run(delegate
             {
                 return store.Install(path, delegate(PluginManifest candidate)
                 {
                     ValidateReleaseManifest(candidate, release);
-                    return Dispatcher.Invoke(new Func<bool>(delegate
+                    return owner.Dispatcher.Invoke(new Func<bool>(delegate
                     {
-                        return AppDialog.Show(this, candidate.Name + " " + candidate.Version +
+                        return AppDialog.Show(owner, candidate.Name + " " + candidate.Version +
                             "\nID: " + candidate.Id +
                             UiLanguage.T("\nИздатель (не проверен): ", "\nPublisher (unverified): ") + (String.IsNullOrWhiteSpace(candidate.Publisher) ? UiLanguage.T("не указан", "not specified") : candidate.Publisher) +
                             UiLanguage.T("\nФайл: ", "\nFile: ") + Path.GetFileName(path) +
@@ -713,7 +728,6 @@ namespace AppShelf
         private DispatcherTimer _pluginHealthTimer;
         private DispatcherTimer _pluginNoticeTimer;
         private readonly Queue<PluginDelivery> _pluginNotices = new Queue<PluginDelivery>();
-        private bool _pluginMenuBusy;
         private bool _pluginRuntimeStopping;
 
         private Func<Task> PrepareNetworkPluginEnable(Window owner, InstalledPlugin plugin)
@@ -860,107 +874,6 @@ namespace AppShelf
                 return;
             }
             if (_pluginNoticeTimer != null) _pluginNoticeTimer.Stop();
-        }
-
-        private MenuItem CreatePluginToolsMenu(ContextMenu owner)
-        {
-            MenuItem menu = new MenuItem { Header = UiLanguage.T("Плагины", "Plugins"), Icon = FluentUi.MenuGlyph("puzzle"),
-                Visibility = Visibility.Collapsed };
-            int revision = 0;
-            // Refresh from storage each time the main menu opens. Do not launch a
-            // plugin to discover its commands just because the user opens a menu.
-            owner.Closed += delegate { revision++; };
-            owner.Opened += async delegate
-            {
-                int current = ++revision;
-                menu.Items.Clear(); menu.Visibility = Visibility.Collapsed;
-                try
-                {
-                    List<InstalledPlugin> installed = await Task.Run(delegate
-                    {
-                        PluginPackageStore store = new PluginPackageStore(ConfigStore.DirectoryPath);
-                        return store.HasInstalledDirectory ? store.List() : new List<InstalledPlugin>();
-                    });
-                    if (current != revision || !owner.IsOpen || _pluginRuntimeStopping) return;
-                    PopulatePluginTools(menu, installed);
-                }
-                catch (Exception error)
-                {
-                    if (current != revision) return;
-                    ConfigStore.Log(error);
-                }
-            };
-            return menu;
-        }
-
-        private MenuItem CreatePluginMenuItem(InstalledPlugin plugin, PluginRuntimeState state)
-        {
-            if (!plugin.Enabled || plugin.Error != null || plugin.Manifest == null) return null;
-            string id = plugin.Id, version = plugin.Manifest.Version;
-            bool commands = Array.IndexOf(plugin.Manifest.Capabilities, "command") >= 0 ||
-                Array.IndexOf(plugin.Manifest.Capabilities, "window") >= 0;
-            bool settings = Array.IndexOf(plugin.Manifest.Capabilities, "settings") >= 0;
-            if (!commands && !settings) return null;
-            MenuItem group = new MenuItem { Header = PluginUiActions.LiteralMenuText(plugin.Manifest.Name), ToolTip = id };
-            if (!commands)
-            {
-                group.Click += delegate { RunPluginMenuAction(delegate { return GetPluginRuntime().OpenSettingsAsync(id, version); }); };
-                return group;
-            }
-
-            bool known = state.Status == "running" && state.Version == version && state.Commands != null;
-            if (known && state.Commands.Length == 1)
-            {
-                string commandId = state.Commands[0].Id;
-                group.Click += delegate { RunPluginMenuAction(delegate { return GetPluginRuntime().InvokeAsync(id, version, commandId); }); };
-            }
-            else if (known && state.Commands.Length > 1)
-            {
-                foreach (PluginCommand command in state.Commands)
-                {
-                    string commandId = command.Id;
-                    MenuItem item = new MenuItem { Header = PluginUiActions.LiteralMenuText(command.Label) };
-                    item.Click += delegate { RunPluginMenuAction(delegate { return GetPluginRuntime().InvokeAsync(id, version, commandId); }); };
-                    group.Items.Add(item);
-                }
-            }
-            else if (known && settings)
-            {
-                group.Click += delegate { RunPluginMenuAction(delegate { return GetPluginRuntime().OpenSettingsAsync(id, version); }); };
-            }
-            else
-            {
-                // An idle plugin has no known command list until its first explicit
-                // activation. ChooseAsync opens one command or presents a chooser.
-                group.Click += delegate { RunPluginMenuAction(delegate { return PluginUiActions.ChooseAsync(this, GetPluginRuntime(), id, version); }); };
-            }
-            return group;
-        }
-
-        private void PopulatePluginTools(MenuItem menu, List<InstalledPlugin> installed)
-        {
-            menu.Items.Clear();
-            PluginRuntime runtime = GetPluginRuntime();
-            foreach (InstalledPlugin plugin in installed)
-            {
-                if (!plugin.Enabled || plugin.Error != null || plugin.Manifest == null) continue;
-                MenuItem item = CreatePluginMenuItem(plugin, runtime.State(plugin.Id));
-                if (item != null) menu.Items.Add(item);
-            }
-            menu.Visibility = menu.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        }
-
-        private async void RunPluginMenuAction(Func<Task> action)
-        {
-            if (_pluginMenuBusy || _pluginRuntimeStopping) return;
-            _pluginMenuBusy = true;
-            try { await action(); }
-            catch (Exception error)
-            {
-                if (!_pluginRuntimeStopping)
-                    AppDialog.Show(this, error.Message, UiLanguage.T("AppShelf — Плагины", "AppShelf — Plugins"), MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-            finally { _pluginMenuBusy = false; }
         }
 
         private void ShowPluginManager(Window owner)

@@ -1396,8 +1396,9 @@ public static class Package6Tests
             PluginRuntime runtime = new PluginRuntime(store);
             try {
                 ContextMenu tools = Tools(w);
-                MenuItem pluginMenu = Menu(tools, "Плагины");
-                Assert(pluginMenu.Visibility == Visibility.Collapsed, "Empty plugins menu should be hidden");
+                MenuItem pluginMenu = Menu(tools, "Менеджер плагинов");
+                Assert(pluginMenu.Visibility == Visibility.Visible && pluginMenu.Items.Count == 0 && pluginMenu.Icon != null,
+                    "Direct plugin manager must be available even with no installed packages");
                 Assert(!Controls<MenuItem>(tools).Exists(delegate(MenuItem m) {
                     return Convert.ToString(m.Header) == "Инструменты плагинов";
                 }), "Duplicate plugin menu still present");
@@ -1481,33 +1482,11 @@ public static class Package6Tests
                         return Object.Equals(block.Tag, "PluginState:example.hello");
                     });
                     Assert(process != null && process.Text == "Состояние процесса: Остановлен", "Enabled idle process state conflated with switch");
-                    MenuItem actionMenu = new MenuItem();
-                    Call(w, "PopulatePluginTools", actionMenu, store.List());
-                    Assert(actionMenu.Visibility == Visibility.Visible && actionMenu.Items.Count == 1 &&
-                        Convert.ToString(((MenuItem)actionMenu.Items[0]).Header) == "Hello",
-                        "Enabled plugin menu or broken package exclusion failed");
-                    MenuItem actionGroup = (MenuItem)actionMenu.Items[0];
-                    Assert(actionGroup.Items.Count == 0, "Idle plugin should offer direct activation, not an extra submenu");
-                    InstalledPlugin active = store.List().Find(delegate(InstalledPlugin p) { return p.Id == "example.hello"; });
-                    // Known commands: a single command is a leaf; multiple commands are nested.
-                    PluginRuntimeState known = new PluginRuntimeState { Status = "running", Version = active.Manifest.Version,
-                        Commands = new[] { new PluginCommand { Id = "open", Label = "Open" } } };
-                    MenuItem single = (MenuItem)Call(w, "CreatePluginMenuItem", active, known);
-                    Assert(single.Items.Count == 0, "Single command has an unnecessary submenu");
-                    known.Commands = new[] { new PluginCommand { Id = "open", Label = "Open" },
-                        new PluginCommand { Id = "other", Label = "Other" } };
-                    MenuItem multiple = (MenuItem)Call(w, "CreatePluginMenuItem", active, known);
-                    Assert(multiple.Items.Count == 2 && Convert.ToString(((MenuItem)multiple.Items[0]).Header) == "Open" &&
-                        Convert.ToString(((MenuItem)multiple.Items[1]).Header) == "Other", "Multiple commands not nested");
-                    // Exercise the real overflow-open event and its asynchronous refresh.
-                    Click(ToolsButton(w));
-                    limit.Restart();
-                    while (pluginMenu.Visibility != Visibility.Visible && limit.ElapsedMilliseconds < 5000)
-                    { System.Threading.Thread.Sleep(10); Drain(); }
-                    Assert(tools.IsOpen && pluginMenu.Visibility == Visibility.Visible && pluginMenu.Items.Count == 1 &&
-                        Convert.ToString(((MenuItem)pluginMenu.Items[0]).Header) == "Hello", "Real menu did not refresh enabled plugins");
+                    Click(ToolsButton(w)); Drain();
+                    Assert(tools.IsOpen && pluginMenu.Visibility == Visibility.Visible && pluginMenu.Items.Count == 0,
+                        "Main menu must not enumerate commands or open a cascade");
                     tools.IsOpen = false; Drain();
-                    Assert(runtime.State("example.hello").Status == "idle", "Menu discovery started plugin");
+                    Assert(runtime.State("example.hello").Status == "idle", "Opening main menu started a plugin");
                     Assert(((PluginRuntime)Call(w, "GetPluginRuntime")).State("example.hello").Status == "idle",
                         "Opening the main menu launched a plugin");
                     refreshed.IsChecked = false;
@@ -1530,11 +1509,9 @@ public static class Package6Tests
                         commandButton != null && !commandButton.IsEnabled &&
                         !store.List().Find(delegate(InstalledPlugin p) { return p.Id == "example.hello"; }).Enabled,
                         "UI switch failed to disable the plugin");
-                    Call(w, "PopulatePluginTools", actionMenu, store.List());
-                    Assert(actionMenu.Items.Count == 0 && actionMenu.Visibility == Visibility.Collapsed,
-                        "Disabled plugin still in actions menu");
                     Click(ToolsButton(w));
-                    Assert(tools.IsOpen && pluginMenu.Visibility == Visibility.Collapsed, "Previously enabled plugin menu not hidden on reopen");
+                    Assert(tools.IsOpen && pluginMenu.Visibility == Visibility.Visible && pluginMenu.Items.Count == 0,
+                        "Direct manager disappeared with disabled plugins");
                     tools.IsOpen = false; Drain();
                     Picture(manager, "plugin-manager");
                 } finally { manager.Close(); }
@@ -1639,7 +1616,11 @@ public static class Package6Tests
                     "Standalone diagnostics did not receive the selected language");
                 automaticUpdates = delegate(Window dialog) {
                     Assert(dialog.Title == "AppShelf — Updates" && ButtonNamed(dialog, "Check now") != null &&
-                        Controls<TextBlock>(dialog).Exists(x => x.Text == "Updates"), "English update center missing");
+                        Controls<TextBlock>(dialog).Exists(x => x.Text == "Updates") &&
+                        Controls<StackPanel>(dialog).Exists(x => Object.Equals(x.Tag, "UpdateCenterCore")) &&
+                        Controls<StackPanel>(dialog).Exists(x => Object.Equals(x.Tag, "UpdateCenterPlugins")) &&
+                        Controls<StackPanel>(dialog).Exists(x => Object.Equals(x.Tag, "UpdateCenterSettings")),
+                        "Unified English update center missing sections");
                 };
                 Call(w, "ShowAutomaticUpdateWindow", w);
                 settings = delegate(Window dialog) {
@@ -1753,9 +1734,40 @@ public static class Package6Tests
                 Call(w, "ShowSettings");
             } finally { w.Close(); }
         });
+        Case("status hints row can be hidden independently", delegate {
+            Seed("normal", 1); MainWindow w = Open();
+            try {
+                DockPanel row = (DockPanel)Get(w, "_statusHintsRow");
+                Assert(row.Visibility == Visibility.Visible, "Existing profiles must keep status row");
+                settings = delegate(Window d) {
+                    CheckBox show = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "ShowStatusHintsBar"));
+                    Assert(show != null && show.IsChecked == true, "Status row setting absent or wrong default");
+                    show.IsChecked = false;
+                    Click(ButtonNamed(d, "Сохранить"));
+                };
+                Call(w, "ShowSettingsSection", "appearance-panel"); Drain();
+                Assert(Load().ShowStatusHintsBar == false && row.Visibility == Visibility.Collapsed,
+                    "Status row not hidden or setting not persisted");
+                foreach (string mode in new[] { "compact", "categories", "detailed" }) {
+                    Live(w).BottomPanelMode = mode; Call(w, "ApplyBottomPanelMode"); Drain();
+                    Assert(row.Visibility == Visibility.Collapsed && ((Border)Get(w, "_footerBorder")).ContextMenu != null,
+                        "Mode changed status row or lost footer menu");
+                }
+                settings = delegate(Window d) {
+                    CheckBox show = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "ShowStatusHintsBar"));
+                    Assert(show != null && show.IsChecked == false, "Hidden status setting not restored");
+                    show.IsChecked = true; Click(ButtonNamed(d, "Сохранить"));
+                };
+                Call(w, "ShowSettingsSection", "appearance-panel"); Drain();
+                Assert(Load().ShowStatusHintsBar != false && row.Visibility == Visibility.Visible, "Status row cannot be restored");
+            } finally { w.Close(); }
+        });
         Case("automatic update center settings, defaults and persistence", delegate {
             Seed("normal", 1); MainWindow w = Open(); try {
                 automaticUpdates = delegate(Window d) {
+                    Assert(Controls<StackPanel>(d).Exists(x => Object.Equals(x.Tag, "UpdateCenterCore")) &&
+                        Controls<Button>(d).Exists(x => Object.Equals(x.Tag, "CenterCoreCheck")), "Core check still outside update center");
+                    Click(ButtonNamed(d, "Автопроверка"));
                     CheckBox core = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdateCore"));
                     CheckBox plugins = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdatePlugins"));
                     CheckBox startup = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdateStartup"));

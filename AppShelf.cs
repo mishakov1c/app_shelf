@@ -1121,6 +1121,10 @@ namespace AppShelf
         [DataMember(Name = "bottomPanelMode", EmitDefaultValue = false)]
         public string BottomPanelMode;
 
+        // Missing in existing profiles means the status and hints row stays visible.
+        [DataMember(Name = "showStatusHintsBar", EmitDefaultValue = false)]
+        public bool? ShowStatusHintsBar;
+
         // IDs in display order; disabled modules are not rendered.
         [DataMember(Name = "bottomPanelFavorites", EmitDefaultValue = false)]
         public List<string> BottomPanelFavorites;
@@ -2724,6 +2728,7 @@ namespace AppShelf
         private Border _footerBorder;
         private TextBlock _empty;
         private TextBlock _status;
+        private DockPanel _statusHintsRow;
         private DispatcherTimer _statusMessageTimer;
         private string _defaultStatusText = "";
         private bool _statusMessageVisible;
@@ -3259,7 +3264,9 @@ namespace AppShelf
             };
             _collectionsMenuItem.Click += delegate { ShowCollectionsWindow(); };
             tools.Items.Add(_collectionsMenuItem);
-            tools.Items.Add(CreatePluginToolsMenu(tools));
+            MenuItem pluginManager = new MenuItem { Header = UiLanguage.T("Менеджер плагинов", "Plugin manager"), Icon = FluentUi.MenuGlyph("puzzle") };
+            pluginManager.Click += delegate { ShowPluginManager(this); };
+            tools.Items.Add(pluginManager);
             _newGroupMenuItem = new MenuItem
             {
                 Header = UiLanguage.T("Создать группу", "Create group"), Icon = FluentUi.MenuGlyph("folder"),
@@ -3375,10 +3382,10 @@ namespace AppShelf
             tools.Items.Add(settings);
             MenuItem about = new MenuItem { Header = UiLanguage.T("О программе", "About"), Icon = FluentUi.MenuGlyph("info") };
             about.Click += delegate { ShowAboutWindow(); };
-            tools.Items.Add(about);
-            MenuItem updateCenter = new MenuItem { Header = UiLanguage.T("Обновления…", "Updates…") };
+            MenuItem updateCenter = new MenuItem { Header = UiLanguage.T("Обновления…", "Updates…"), Icon = FluentUi.MenuGlyph("updates") };
             updateCenter.Click += delegate { ShowAutomaticUpdateWindow(this); };
             tools.Items.Add(updateCenter);
+            tools.Items.Add(about);
             more.Click += delegate
             {
                 tools.PlacementTarget = more;
@@ -3487,7 +3494,8 @@ namespace AppShelf
                 Margin = new Thickness(0, 2, 0, 0),
                 Child = _status
             };
-            DockPanel statusRow = new DockPanel();
+            DockPanel statusRow = new DockPanel { Tag = "StatusHintsRow" };
+            _statusHintsRow = statusRow;
             Button footerMenu = ActionButton("⋯", false);
             footerMenu.Tag = "BottomPanelMenu";
             footerMenu.ToolTip = UiLanguage.T("Меню нижней панели", "Bottom panel menu");
@@ -3506,6 +3514,7 @@ namespace AppShelf
             statusRow.Children.Add(footerMenu);
             statusRow.Children.Add(statusBackdrop);
             footerStack.Children.Add(statusRow);
+            statusRow.Visibility = _config.ShowStatusHintsBar != false ? Visibility.Visible : Visibility.Collapsed;
             _statusMessageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             _statusMessageTimer.Tick += delegate
             {
@@ -4215,6 +4224,8 @@ namespace AppShelf
         {
             if (_bottomPanelLayout == null || _config == null) return;
             string mode = NormalizeBottomPanelMode(_config.BottomPanelMode);
+            if (_statusHintsRow != null)
+                _statusHintsRow.Visibility = _config.ShowStatusHintsBar != false ? Visibility.Visible : Visibility.Collapsed;
             _bottomCategoryTabs.Tag = _config;
             List<string> categories = BottomPanelCategories(_config);
             _bottomCategoryTabs.Columns = categories.Count;
@@ -6722,9 +6733,6 @@ namespace AppShelf
                 catch (Exception ex) { ShowError(UiLanguage.T("Не удалось открыть репозиторий.", "Could not open repository."), ex); }
             };
             actions.Children.Add(repository);
-            Button updates = ActionButton(UiLanguage.T("Проверить обновления", "Check for updates"), false);
-            updates.Click += delegate { ShowUpdateWindow(dialog); };
-            actions.Children.Add(updates);
             Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), true);
             close.Click += delegate { dialog.Close(); };
             actions.Children.Add(close);
@@ -7733,6 +7741,9 @@ namespace AppShelf
             panelTitle.FontWeight = FontWeights.SemiBold;
             panelTitle.Margin = new Thickness(0, 0, 0, 12);
             layout.Children.Add(panelTitle);
+            CheckBox statusHints = new CheckBox { Content = new TextBlock { Text = UiLanguage.T("Показывать строку состояния и подсказок", "Show status and hints bar"), TextWrapping = TextWrapping.Wrap },
+                IsChecked = _config.ShowStatusHintsBar != false, Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 10), Tag = "ShowStatusHintsBar" };
+            layout.Children.Add(statusHints);
             layout.Children.Add(Text(UiLanguage.T("Режим отображения:", "Display mode:"), 12, MutedBrush));
             ComboBox panelMode = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 5, 0, 9) };
             panelMode.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Компактный — избранные показатели", "Compact — favorite indicators"), Tag = "compact" });
@@ -8554,7 +8565,7 @@ namespace AppShelf
             AddSettingsSection(accordionRows, "plugins", UiLanguage.T("Плагины", "Plugins"),
                 new List<UIElement> { pluginSettings, pluginHint }, sections, arrows, headers, toggleSection);
             Button updateSettings = ActionButton(UiLanguage.T("Настройки проверки обновлений…", "Update check settings…"), false);
-            updateSettings.Click += delegate { ShowAutomaticUpdateWindow(dialog); };
+            updateSettings.Click += delegate { ShowUpdateCenter(dialog, "settings"); };
             TextBlock updateHint = Text(UiLanguage.T("Фоновые проверки AppShelf и плагинов, периодичность, каналы и уведомления. Установка только вручную.", "Background checks for AppShelf and plugins, intervals, channels and notifications. Installation is manual only."), 12, MutedBrush);
             updateHint.TextWrapping = TextWrapping.Wrap;
             AddSettingsSection(accordionRows, "updates", UiLanguage.T("Обновления", "Updates"),
@@ -8624,6 +8635,7 @@ namespace AppShelf
                 AppConfig pending = _config.Copy();
                 pending.WeatherProvider = selectedProvider;
                 pending.BottomPanelMode = (string)((ComboBoxItem)panelMode.SelectedItem).Tag;
+                pending.ShowStatusHintsBar = statusHints.IsChecked == true ? (bool?)null : false;
                 pending.BottomPanelCategories = new List<string>();
                 foreach (string category in new string[] { "network", "weather", "time" })
                     if (categoryOptions[category].IsChecked == true)
