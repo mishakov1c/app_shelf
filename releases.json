@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.27.0-beta.2",
+      "body": "### Русский\r\n- Локализованные отображаемые имена плагинов в менеджере, центре обновлений, подтверждениях установки и удаления, выборе виджетов и уведомлениях.\r\n- Необязательные поля манифеста nameRu и nameEn; старые пакеты AppShelf, Clipboard, Network и демонстрационные плагины получают отображаемые имена без переустановки.\r\n- При отсутствии перевода используется английское имя; технический суффикс Plugin скрывается в отображаемом имени. ID, API v1, версии, файлы, источники обновлений и пользовательские данные не меняются.\r\n- Окна и содержимое самих плагинов остаются ответственностью их процессов. Ручная приёмка второй беты ожидается.\r\n\r\n### English\r\n- Localized plugin display names in the manager, update center, install/remove confirmations, widget picker and notifications.\r\n- Optional manifest nameRu and nameEn fields; existing Clipboard, Network and demo packages receive friendly names without reinstalling.\r\n- English fallback for missing translations and technical Plugin suffix removal; package IDs, API v1, versions, files, update sources and user data are unchanged.\r\n- Plugin-owned windows and content remain the responsibility of plugin processes. Desktop acceptance is pending.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 931840,
+          "digest": "sha256:a41e34e87f2748de7dc42a94475760979c9c1affbfcc0848e76678056cb509c4",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.0-beta.2/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15101,
+          "digest": "sha256:63ad89f664b766d4b22e149df6d2627bf641b7a1636c54f5d187300474dc0ca2",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.0-beta.2/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12619,
+          "digest": "sha256:8a3d5e9e1eb732c6e30327507eab70485d0b0c258cae9369c871c82831913350",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.0-beta.2/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.27.0-beta.1",
       "body": "### Русский\r\n- Единый центр обновлений: AppShelf, плагины и автоматические проверки в одном окне; действия проверки, скачивания и установки сохраняют прежние защитные механизмы.\r\n- В главном меню «Обновления» с иконкой выше «О программе»; отдельное окно обновления ядра удалено.\r\n- Прямой пункт «Менеджер плагинов» вместо автоматически создаваемых каскадных команд. Команды доступны в менеджере.\r\n- Настройка видимости строки состояния и подсказок в «Внешний вид → Нижняя панель», по умолчанию видима.\r\n- Локализованные имена плагинов и ручная приёмка — следующие этапы 2.27.0.\r\n\r\n### English\r\n- Unified core, plugin and automatic update sections in a single window, preserving existing download/install safeguards.\r\n- Updates with a glyph above About; separate core update window removed.\r\n- Direct Plugin manager entry replaces automatic cascading commands; commands remain available in the manager.\r\n- Optional status and hints row in Appearance → Bottom panel, visible by default.\r\n- Localized plugin names and desktop acceptance remain follow-up work.",
       "draft": false,
