@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.28.0-beta.2",
+      "body": "### Русский\r\n- Исправлена проверка обновлений официального плагина «Мой день»: публичный JSON-манифест, независимый кеш и отсутствие зависимости от ограничений GitHub REST API.\r\n- Добавлены регрессионные проверки выбора предварительных версий и реального скачивания проверенного пакета.\r\n\r\n### English\r\n- Fix update discovery for the official My Day plugin: public JSON feed, independent cache and no dependency on GitHub REST API limits.\r\n- Add regression coverage for preview selection and real verified package downloads.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 979456,
+          "digest": "sha256:afa898646537cde7f6649e11a4997a9e37846de39fd0c71d866c5caff4339b35",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0-beta.2/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 19231,
+          "digest": "sha256:ad7b40ef73364b420e322aa0eaf275f6716e9b40451aa5f74a9e43fb1c4f5419",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0-beta.2/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 16685,
+          "digest": "sha256:4d52be44ef0cb61dec9b8d98e2db81eda75c7842a9a858a17672e02bfc19a589",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0-beta.2/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.28.0-beta.1",
       "body": "### Русский\n- Расширен API плагинов: добавлены функции чтения и изменения напоминаний с проверкой ревизий и постраничной синхронизацией.\n- Добавлены операции создания, выполнения, восстановления, редактирования и переноса дел, а также редактирования расписания повторов.\n- Добавлена поддержка всех срабатываний текущего дня и переноса отдельного срабатывания без изменения серии.\n- Реализована двусторонняя синхронизация напоминаний между ядром и плагинами.\n- Предварительный выпуск: ручная приёмка и длительные замеры ресурсов ещё не завершены.\n\n### English\n- Extended the plugin API with reminder read/write capabilities, revision validation and paginated synchronization.\n- Added task creation, completion, restoration, editing and rescheduling, as well as recurrence schedule editing.\n- Added support for all occurrences for today and rescheduling an individual occurrence without changing its series.\n- Implemented two-way reminder synchronization between the host and plugins.\n- Preview: desktop acceptance and extended resource measurements remain pending.\n",
       "draft": false,
