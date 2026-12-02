@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.28.0",
+      "body": "### Русский\r\n- Расширен API напоминаний: двусторонняя синхронизация, постраничное чтение, проверка ревизий, создание, выполнение, восстановление, редактирование, перенос и настройка повторов.\r\n- Добавлено отдельное состояние «Пропущено», не равное выполнению; пропуск одного срабатывания или оставшихся срабатываний серии до конца дня. Следующее расписание сохраняется; второй вариант предлагается только при наличии других незавершённых срабатываний.\r\n- После успешного обновления плагина доступна кнопка «Включить». Автоматического включения нет.\r\n- Для официального плагина «Мой день» исправлена проверка обновлений через публичный JSON-манифест.\r\n- Ручная приёмка ядра 6/6 и совместимого MyDayPlugin 0.1.3 — 7/7; полная регрессия beta.5 пройдена. Длительные замеры ресурсов и отдельная проверка стабильного EXE остаются открытыми.\r\n\r\n### English\r\n- Extended reminder API with two-way synchronization, paginated reads, revision checks, creation, completion, restoration, editing, rescheduling and recurrence editing.\r\n- Separate skipped state; skip one occurrence or remaining occurrences for today without altering future schedules. Offer the second action only when other unfinished occurrences exist.\r\n- Explicit Enable button after a successful plugin update; no automatic activation.\r\n- Fixed update discovery for the official My Day plugin via its public JSON manifest.\r\n- Core desktop acceptance 6/6 and compatible MyDayPlugin 0.1.3 acceptance 7/7; beta.5 full regression passed. Extended resource measurements and separate stable EXE desktop testing remain open.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 987136,
+          "digest": "sha256:378e706fadd888a6d249cef1a64d5c7c81795f1e3206acb036055aa6b1c0ec02",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 19429,
+          "digest": "sha256:7408d23206ad39095ea298116e8a097802cf7a167a218bf0ed5b5ab3c3292b59",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 16889,
+          "digest": "sha256:fad68a6777578f0f84caf5964d397691963bc86ffdf2305cd51b1116c65fc825",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.28.0-beta.5",
       "body": "### Русский\r\n- Уведомления: «Пропустить до конца дня» только при наличии других незавершённых срабатываний серии в текущий день; иначе одна кнопка «Пропустить». Состояние обновляется при изменении дел в других окнах.\r\n\r\n### English\r\n- Notifications: show Skip for rest of today only when other unfinished occurrences of the same series exist today. Otherwise show a single Skip button. Refresh options after task mutations.",
       "draft": false,
