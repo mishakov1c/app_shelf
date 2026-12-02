@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.28.0-beta.1] — 2026-12-02
+
+### Русский
+- API чтения и записи напоминаний для плагина «Мой день» с проверкой ревизий и постраничной синхронизацией.
+- Создание, выполнение, восстановление, редактирование и перенос дел; редактирование расписания повторов.
+- Отображение всех срабатываний текущего дня, перенос отдельного срабатывания без изменения серии.
+- Предварительный выпуск ядра для совместимости с MyDayPlugin; ручная приёмка и длительные замеры ресурсов ещё не завершены.
+
+### English
+- Reminder read/write API for My Day with revision validation and paginated synchronization.
+- Create, complete, restore, edit and reschedule tasks; edit recurrence schedules.
+- Project all occurrences for today and reschedule individual occurrences without changing the series.
+- Host preview for MyDayPlugin compatibility; desktop acceptance and extended resource measurements remain pending.
+
 ## [2.27.1] — 2026-12-02
 
 ### Русский
