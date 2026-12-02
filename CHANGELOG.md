@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+## [2.28.0-beta.5] — 2026-12-02
+
+### Русский
+- Уведомления: «Пропустить до конца дня» только при наличии других незавершённых срабатываний серии в текущий день; иначе одна кнопка «Пропустить». Состояние обновляется при изменении дел в других окнах.
+
+### English
+- Notifications: show Skip for rest of today only when other unfinished occurrences of the same series exist today. Otherwise show a single Skip button. Refresh options after task mutations.
+
 ## [2.28.0-beta.4] — 2026-12-02
 
 ### Русский

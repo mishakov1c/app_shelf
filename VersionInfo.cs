@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.28.0.0")]
 [assembly: AssemblyFileVersion("2.28.0.0")]
-[assembly: AssemblyInformationalVersion("2.28.0-beta.4")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.28.0-beta.4")]
+[assembly: AssemblyInformationalVersion("2.28.0-beta.5")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.28.0-beta.5")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Добавлено отдельное состояние «Пропущено» для напоминаний, пропуск срабатывания или оставшихся дел серии на сегодня и восстановление. Расширен API напоминаний.")]
+    "Вариант «Пропустить до конца дня» отображается только при наличии других незавершённых срабатываний серии. Для одиночного дела — одна кнопка «Пропустить».")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Added a distinct skipped reminder state, skip occurrence or remaining series tasks today, restoration and reminder API support.")]
+    "Show Skip for rest of today only when other unfinished occurrences exist in the series; otherwise show a single Skip button.")]

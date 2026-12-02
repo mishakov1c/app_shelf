@@ -789,6 +789,8 @@ public static class DueReminderTests
             Assert(act("complete","skip-once")=="rejected","skip counted complete without restore");
             Assert(act("restore","skip-once")=="ok","restore skip failed");
             Assert(!Load().Reminders.Find(x=>x.Id=="skip-once").TaskSkipped,"restore left skipped");
+            Assert(!MainWindow.HasOtherSeriesTasksToday(snap(),"skip-once"),"one-time skip shows whole day");
+            Assert(MainWindow.HasOtherSeriesTasksToday(snap(),firstId),"hourly series missing whole day option");
             Assert(act("complete",firstId)=="ok","complete projected first");
             using(FileStream locked=new FileStream(ReminderStore.FilePath,FileMode.Open,FileAccess.Read,FileShare.Read))
             {
@@ -801,6 +803,10 @@ public static class DueReminderTests
                 "skip day altered completed or missed slots");
             Assert(Load().Reminders[0].DueLocal==ReminderStore.ToValue(first.AddDays(1)),"next day cadence changed");
             Assert(act("restore",nextId)=="ok" && !Array.Find(snap().Rows,x=>x.Id==nextId).Skipped,"restore detached skip failed");
+            Assert(!MainWindow.HasOtherSeriesTasksToday(snap(),nextId),"last unfinished occurrence shows whole day");
+            string anotherId=ReminderStore.OccurrenceId(root,first.AddHours(2));
+            Assert(act("restore",anotherId)=="ok","restore second slot failed");
+            Assert(MainWindow.HasOtherSeriesTasksToday(snap(),nextId),"whole day did not return after restoring another occurrence");
         }
         finally {w.Close();}
         Console.WriteLine("PASS: skip/restore, atomic full-day skip, next-day cadence and separate completed state");

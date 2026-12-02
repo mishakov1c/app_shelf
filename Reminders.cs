@@ -1474,6 +1474,13 @@ namespace AppShelf
             return result;
         }
 
+        internal static bool HasOtherSeriesTasksToday(PluginReminderSnapshot snapshot, string id)
+        {
+            if (snapshot == null || !snapshot.Available || snapshot.Rows == null) return false;
+            PluginReminderRow selected = Array.Find(snapshot.Rows, delegate(PluginReminderRow row) { return row.Id == id; });
+            return RemainingSeriesToday(snapshot, selected).Count > 1;
+        }
+
         private bool SkipReminderFromAlert(string id, bool wholeDay)
         {
             if (_reminderDocument == null) return false;
@@ -1805,14 +1812,24 @@ namespace AppShelf
 
             Dictionary<string, Border> alertCards = new Dictionary<string, Border>(StringComparer.Ordinal);
             Dictionary<string, TextBlock> alertTitles = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
+            Dictionary<string, Button> skipButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
+            Dictionary<string, Button> skipDayButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
+            Action<string, PluginReminderSnapshot> updateSkipOptions = delegate(string id, PluginReminderSnapshot snapshot)
+            {
+                bool other = HasOtherSeriesTasksToday(snapshot, id);
+                skipButtons[id].Content = other ? UiLanguage.T("Пропустить срабатывание", "Skip occurrence") : UiLanguage.T("Пропустить", "Skip");
+                skipDayButtons[id].Visibility = other ? Visibility.Visible : Visibility.Collapsed;
+            };
+            PluginReminderSnapshot initialSkipSnapshot = CreatePluginReminderSnapshot(DateTime.Now);
             _refreshOpenReminderAlert = delegate
             {
+                PluginReminderSnapshot snapshot = CreatePluginReminderSnapshot(DateTime.Now);
                 foreach (string id in ids.ToArray())
                 {
                     ReminderItem item = _reminderDocument.Reminders.Find(delegate(ReminderItem row) { return row.Id == id; });
                     if (item == null || !item.PendingAlert || ReminderStore.IsTaskCompleted(item))
                         completed(id, alertCards[id]);
-                    else alertTitles[id].Text = item.Title;
+                    else { alertTitles[id].Text = item.Title; updateSkipOptions(id, snapshot); }
                 }
             };
             for (int i = 0; i < ids.Count; i++)
@@ -1855,12 +1872,7 @@ namespace AppShelf
                 };
                 buttons.Children.Add(done);
 
-                ReminderItem alertItem = _reminderDocument.Reminders.Find(delegate(ReminderItem row) { return row.Id == occurrenceId; });
-                DateTime alertDue;
-                bool todaySeries = alertItem != null && !String.IsNullOrEmpty(alertItem.ParentId) &&
-                    ReminderStore.TryParse(alertItem.DueLocal, out alertDue) && alertDue.Date == DateTime.Today;
-                Button skip = ActionButton(todaySeries ? UiLanguage.T("Пропустить срабатывание", "Skip occurrence") :
-                    UiLanguage.T("Пропустить", "Skip"), false);
+                Button skip = ActionButton(UiLanguage.T("Пропустить", "Skip"), false);
                 skip.Margin = new Thickness(0, 0, 9, 7);
                 skip.Click += delegate
                 {
@@ -1869,18 +1881,18 @@ namespace AppShelf
                         MessageBox.Show(dialog, UiLanguage.T("Не удалось пропустить дело.", "Could not skip task."), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                 };
                 buttons.Children.Add(skip);
-                if (todaySeries)
+                skipButtons.Add(occurrenceId, skip);
+                Button skipDay = ActionButton(UiLanguage.T("Пропустить до конца дня", "Skip for rest of today"), false);
+                skipDay.Margin = new Thickness(0, 0, 9, 7);
+                skipDay.Click += delegate
                 {
-                    Button skipDay = ActionButton(UiLanguage.T("Пропустить сегодня", "Skip today"), false);
-                    skipDay.Margin = new Thickness(0, 0, 9, 7);
-                    skipDay.Click += delegate
-                    {
-                        if (!ids.Contains(occurrenceId)) return;
-                        if (!SkipReminderFromAlert(occurrenceId, true))
-                            MessageBox.Show(dialog, UiLanguage.T("Не удалось пропустить дела на сегодня.", "Could not skip today's tasks."), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    };
-                    buttons.Children.Add(skipDay);
-                }
+                    if (!ids.Contains(occurrenceId)) return;
+                    if (!SkipReminderFromAlert(occurrenceId, true))
+                        MessageBox.Show(dialog, UiLanguage.T("Не удалось пропустить дела на сегодня.", "Could not skip today's tasks."), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
+                };
+                buttons.Children.Add(skipDay);
+                skipDayButtons.Add(occurrenceId, skipDay);
+                updateSkipOptions(occurrenceId, initialSkipSnapshot);
 
                 Action<int> snoozeFor = delegate(int minutes)
                 {
