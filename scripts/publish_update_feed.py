@@ -68,6 +68,16 @@ def main():
         # cannot overwrite newer metadata with a stale snapshot.
         old = gh(endpoint + "?ref=update-feed")
         pages = gh("--paginate", "--slurp", f"repos/{repository}/releases?per_page=100")
+        # A freshly published release can be absent from the list endpoint.
+        # Verify its exact tag independently, preserving asset validation.
+        if not any(not release["draft"] and release["tag_name"] == args.expected_tag
+                   for page in pages for release in page):
+            from urllib.parse import quote
+            exact = gh(f"repos/{repository}/releases/tags/{quote(args.expected_tag, safe='')}")
+            if exact["draft"] or exact["tag_name"] != args.expected_tag:
+                raise ValueError("expected tag is not a published release")
+            pages = [[exact]] + [[release for release in page
+                                 if release["tag_name"] != args.expected_tag] for page in pages]
         feed = build_feed(repository, pages, args.expected_tag)
         raw = (json.dumps(feed, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         if len(raw) > 8 * 1024 * 1024:
