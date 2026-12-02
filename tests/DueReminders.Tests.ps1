@@ -506,6 +506,59 @@ public static class DueReminderTests
         Console.WriteLine("PASS: plugin writes, stale replay, day scope, atomic reject, silent failure and persistence");
     }
 
+    private static void PluginSchedules()
+    {
+        DateTime now=DateTime.Now;
+        ReminderDocument doc=new ReminderDocument();
+        doc.Reminders.Add(new ReminderItem { Id="series",Title="Original",Repeat="daily",Active=true,
+            DueLocal=ReminderStore.ToValue(now.Date.AddHours(23).AddMinutes(59)) });
+        doc.Reminders.Add(new ReminderItem { Id="child",ParentId="series",Title="Detached",Repeat="once",Active=true,
+            DueLocal=ReminderStore.ToValue(now.Date.AddHours(23).AddMinutes(59)) });
+        ReminderStore.Save(doc);
+        MainWindow w=Open();
+        try
+        {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            MethodInfo apply=typeof(MainWindow).GetMethod("ApplyPluginReminderAction",Private);
+            Func<PluginReminderSnapshot> snap=delegate { return (PluginReminderSnapshot)capture.Invoke(w,new object[]{DateTime.Now}); };
+            Func<PluginReminderAction,PluginReminderResult> write=delegate(PluginReminderAction action) {
+                action.Revision=snap().Revision;
+                return (PluginReminderResult)apply.Invoke(w,new object[]{action});
+            };
+            PluginReminderSnapshot initial=snap();
+            Assert(initial.Rows.Length==2 && initial.Rows[0].Id=="child" && initial.Rows[0].Schedule==null &&
+                initial.Rows[1].Schedule.Repeat=="daily","editable schedule scope");
+            DateTime future=now.Date.AddDays(3).AddHours(23);
+            PluginReminderAction edit=new PluginReminderAction{Sequence=1,Action="editSchedule",Ids=new[]{"child"},Title="Bad",
+                DueLocal=ReminderStore.ToValue(future),Schedule=new PluginReminderSchedule{Repeat="daily"}};
+            Assert(write(edit).Status=="invalid","detached occurrence became series");
+            edit.Ids=new[]{"series"};edit.Title="Edited";edit.Schedule=new PluginReminderSchedule{Repeat="hourly",
+                RepeatHours=24,QuietStartHour=22,QuietEndHour=7};
+            Assert(write(edit).Status=="invalid" && Load().Reminders[0].Repeat=="daily","unsatisfiable quiet schedule saved");
+            edit.Schedule.RepeatHours=3;
+            Assert(write(edit).Status=="ok","valid schedule edit failed");
+            ReminderDocument saved=Load();
+            DateTime editedDue;
+            Assert(saved.Reminders[0].Repeat=="hourly" && saved.Reminders[0].RepeatHours==3 &&
+                ReminderStore.TryParse(saved.Reminders[0].DueLocal,out editedDue) &&
+                !ReminderStore.IsQuietHour(saved.Reminders[0],editedDue) &&
+                saved.Reminders[1].Title=="Detached" && saved.Reminders[1].ParentId=="series","series edit damaged child or quiet hours");
+            foreach(string mode in new[]{"once","daily","weekly","monthly","yearly","weekdays","weekends","custom_weekdays","hourly"})
+            {
+                PluginReminderAction create=new PluginReminderAction {Sequence=2,Action="create",Title=mode,
+                    DueLocal=ReminderStore.ToValue(future),Schedule=new PluginReminderSchedule{Repeat=mode,
+                    RepeatHours=mode=="hourly"?(int?)2:null, RepeatWeekdays=mode=="custom_weekdays"?(int?)5:null}};
+                PluginReminderResult result=write(create);
+                Assert(result.Status=="ok" && result.CreatedId!=null,"create "+mode);
+                ReminderItem row=Load().Reminders.Find(delegate(ReminderItem candidate){return candidate.Id==result.CreatedId;});
+                Assert(row!=null && row.Repeat==mode && ReminderStore.IsValid(row),"invalid durable "+mode);
+                if(mode=="monthly" || mode=="yearly") Assert(row.RepeatDay==future.Day,"missing calendar anchor");
+            }
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: all repeat modes, explicit series edit, detached scope, anchors and quiet hours");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -526,6 +579,7 @@ public static class DueReminderTests
         FutureTaskActions();
         ReminderSnapshot();
         PluginWrites();
+        PluginSchedules();
     }
 }
 '@

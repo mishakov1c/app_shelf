@@ -74,8 +74,18 @@ namespace AppShelf
         [DataMember(Name = "commandId", EmitDefaultValue = false)] public string CommandId { get; set; }
     }
 
-    // Bounded, read-only snapshot of stored occurrences for the current local day.
-    // No file paths or recurrence mutation state cross the process boundary.
+    [DataContract]
+    internal sealed class PluginReminderSchedule
+    {
+        [DataMember(Name = "repeat", IsRequired = true)] public string Repeat { get; set; }
+        [DataMember(Name = "repeatHours", EmitDefaultValue = false)] public int? RepeatHours { get; set; }
+        [DataMember(Name = "repeatWeekdays", EmitDefaultValue = false)] public int? RepeatWeekdays { get; set; }
+        [DataMember(Name = "quietStartHour", EmitDefaultValue = false)] public int? QuietStartHour { get; set; }
+        [DataMember(Name = "quietEndHour", EmitDefaultValue = false)] public int? QuietEndHour { get; set; }
+    }
+
+    // Bounded snapshot of stored occurrences for the current local day.
+    // Series editing is explicit; detached occurrences have no editable schedule.
     [DataContract]
     internal sealed class PluginReminderRow
     {
@@ -85,6 +95,7 @@ namespace AppShelf
         [DataMember(Name = "repeat", IsRequired = true)] public string Repeat { get; set; }
         [DataMember(Name = "completed", IsRequired = true)] public bool Completed { get; set; }
         [DataMember(Name = "scheduled", IsRequired = true)] public bool Scheduled { get; set; }
+        [DataMember(Name = "schedule", EmitDefaultValue = false)] public PluginReminderSchedule Schedule { get; set; }
     }
 
     [DataContract]
@@ -126,6 +137,7 @@ namespace AppShelf
         [DataMember(Name = "ids", EmitDefaultValue = false)] public string[] Ids { get; set; }
         [DataMember(Name = "title", EmitDefaultValue = false)] public string Title { get; set; }
         [DataMember(Name = "dueLocal", EmitDefaultValue = false)] public string DueLocal { get; set; }
+        [DataMember(Name = "schedule", EmitDefaultValue = false)] public PluginReminderSchedule Schedule { get; set; }
     }
 
     [DataContract]
@@ -480,7 +492,9 @@ namespace AppShelf
                     !TextWithin(item.Title, 200) || !TextWithin(item.Repeat, 32) ||
                     !DateTime.TryParseExact(item.DueLocal, "yyyy-MM-dd'T'HH:mm:ss",
                         System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out due) ||
-                    due.Date != date.Date || (item.Completed && item.Scheduled))
+                    due.Date != date.Date || (item.Completed && item.Scheduled) ||
+                    (item.Schedule != null && (!item.Scheduled || item.Schedule.Repeat != item.Repeat ||
+                        !IsValidReminderSchedule(item.Schedule))))
                     throw new InvalidOperationException("Invalid reminder row.");
             }
         }
@@ -490,22 +504,52 @@ namespace AppShelf
             return Exchange(new PluginRequest { Method = "syncReminders", ReminderPage = page }, timeoutMs, cancel);
         }
 
+        internal static bool IsValidReminderSchedule(PluginReminderSchedule schedule)
+        {
+            if (schedule == null) return false;
+            string mode = schedule.Repeat;
+            if (mode != "once" && mode != "hourly" && mode != "daily" && mode != "weekly" &&
+                mode != "monthly" && mode != "yearly" && mode != "weekdays" &&
+                mode != "weekends" && mode != "custom_weekdays") return false;
+            if (mode == "hourly")
+            {
+                if (!schedule.RepeatHours.HasValue || schedule.RepeatHours.Value < 1 || schedule.RepeatHours.Value > 24)
+                    return false;
+            }
+            else if (schedule.RepeatHours.HasValue) return false;
+            if (mode == "custom_weekdays")
+            {
+                if (!schedule.RepeatWeekdays.HasValue || schedule.RepeatWeekdays.Value < 1 ||
+                    schedule.RepeatWeekdays.Value > 127) return false;
+            }
+            else if (schedule.RepeatWeekdays.HasValue) return false;
+            if (schedule.QuietStartHour.HasValue != schedule.QuietEndHour.HasValue) return false;
+            if (schedule.QuietStartHour.HasValue &&
+                (mode != "hourly" || schedule.QuietStartHour.Value < 0 || schedule.QuietStartHour.Value > 23 ||
+                 schedule.QuietEndHour.Value < 0 || schedule.QuietEndHour.Value > 23 ||
+                 schedule.QuietStartHour.Value == schedule.QuietEndHour.Value)) return false;
+            return true;
+        }
+
         internal static bool IsValidReminderAction(PluginReminderAction action)
         {
             if (action == null || action.Sequence <= 0 || !TextWithin(action.Revision, 128)) return false;
             bool create = action.Action == "create";
             bool rename = action.Action == "rename";
             bool move = action.Action == "reschedule";
-            if (!create && !rename && !move && action.Action != "complete" && action.Action != "restore") return false;
+            bool edit = action.Action == "editSchedule";
+            if (!create && !rename && !move && !edit && action.Action != "complete" && action.Action != "restore") return false;
+            if (action.Schedule != null && ((!create && !edit) || !IsValidReminderSchedule(action.Schedule))) return false;
+            if (edit && action.Schedule == null) return false;
             if (create ? action.Ids != null : (action.Ids == null || action.Ids.Length < 1 || action.Ids.Length > 16)) return false;
-            if (rename && action.Ids.Length != 1) return false;
-            if (create || rename)
+            if ((rename || edit) && action.Ids.Length != 1) return false;
+            if (create || rename || edit)
             {
                 if (!TextWithin(action.Title, 200)) return false;
             }
             else if (action.Title != null) return false;
             DateTime parsed;
-            if (create || move)
+            if (create || move || edit)
             {
                 if (!DateTime.TryParseExact(action.DueLocal, "yyyy-MM-dd'T'HH:mm:ss",
                     System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out parsed)) return false;

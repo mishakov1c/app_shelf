@@ -1085,6 +1085,44 @@ namespace AppShelf
             catch (Exception error) { ConfigStore.Log(error); return false; }
         }
 
+        // Build an editable root schedule using the same calendar/quiet-hour rules
+        // as the existing reminder editor. Detached history is never a series.
+        private static ReminderItem BuildPluginReminderSchedule(PluginReminderAction request, ReminderItem existing, DateTime chosen)
+        {
+            PluginReminderSchedule rule = request.Schedule ?? new PluginReminderSchedule { Repeat = "once" };
+            if (!PluginProtocolSession.IsValidReminderSchedule(rule)) return null;
+            try
+            {
+                if (ReminderStore.IsWeekdayRepeat(rule.Repeat))
+                    chosen = ReminderStore.FirstSelectedWeekday(chosen, ReminderStore.WeekdayMask(rule.Repeat, rule.RepeatWeekdays));
+                ReminderItem edited = new ReminderItem
+                {
+                    Id = existing == null ? Guid.NewGuid().ToString("N") : existing.Id,
+                    Title = request.Title.Trim(), Repeat = rule.Repeat, Active = true, TaskCompleted = false,
+                    DueLocal = ReminderStore.ToValue(chosen), RepeatHours = rule.RepeatHours,
+                    RepeatWeekdays = rule.RepeatWeekdays, QuietHoursEnabled = rule.QuietStartHour.HasValue,
+                    QuietStartHour = rule.QuietStartHour, QuietEndHour = rule.QuietEndHour
+                };
+                if (rule.Repeat == "hourly" && edited.QuietHoursEnabled)
+                {
+                    chosen = ReminderStore.FirstAllowedHourly(edited, chosen);
+                    edited.DueLocal = ReminderStore.ToValue(chosen);
+                }
+                if (rule.Repeat == "monthly" || rule.Repeat == "yearly")
+                {
+                    DateTime prior;
+                    bool keepAnchor = existing != null && existing.Repeat == rule.Repeat &&
+                        ReminderStore.TryParse(existing.DueLocal, out prior) && prior.Date == chosen.Date;
+                    edited.RepeatDay = keepAnchor ? existing.RepeatDay ?? chosen.Day : chosen.Day;
+                    if (rule.Repeat == "yearly")
+                        edited.RepeatMonth = keepAnchor ? existing.RepeatMonth ?? chosen.Month : chosen.Month;
+                }
+                return ReminderStore.IsValid(edited) ? edited : null;
+            }
+            catch (ArgumentOutOfRangeException) { return null; }
+            catch (InvalidOperationException) { return null; }
+        }
+
         // All plugin requests are executed on the UI dispatcher. The host rechecks
         // the live revision after IPC roundtrip, and never accepts arbitrary IDs
         // outside the current day's snapshot. No modal error dialog from a plugin.
@@ -1116,7 +1154,7 @@ namespace AppShelf
                     targets.Add(target.Copy());
                 }
             }
-            if (request.Action == "create" || request.Action == "rename")
+            if (request.Action == "create" || request.Action == "rename" || request.Action == "editSchedule")
             {
                 ReminderDocument pending = new ReminderDocument
                 {
@@ -1127,21 +1165,28 @@ namespace AppShelf
                 int index = -1;
                 if (request.Action == "create")
                 {
-                    edited = new ReminderItem { Id = Guid.NewGuid().ToString("N"),
-                        Title = request.Title.Trim(), Repeat = "once", Active = true,
-                        DueLocal = ReminderStore.ToValue(when), TaskCompleted = false };
+                    edited = BuildPluginReminderSchedule(request, null, when);
+                    if (edited == null) return result;
                     pending.Reminders.Add(edited);
                 }
                 else
                 {
                     ReminderItem target = targets[0];
-                    // Rename only a stored one-time occurrence. Editing a series
-                    // requires an explicit separate API rather than silently changing it.
-                    if (target.Repeat != "once") return result;
                     index = pending.Reminders.FindIndex(delegate(ReminderItem candidate) { return candidate.Id == target.Id; });
                     if (index < 0) return result;
-                    edited = target.Copy();
-                    edited.Title = request.Title.Trim();
+                    if (request.Action == "editSchedule")
+                    {
+                        if (!target.Active || !String.IsNullOrEmpty(target.ParentId) || target.PendingAlert) return result;
+                        edited = BuildPluginReminderSchedule(request, target, when);
+                        if (edited == null) return result;
+                    }
+                    else
+                    {
+                        // Rename a one-time occurrence, never implicitly rename a series.
+                        if (target.Repeat != "once") return result;
+                        edited = target.Copy();
+                        edited.Title = request.Title.Trim();
+                    }
                     pending.Reminders[index] = edited;
                 }
                 if (!ReminderStore.IsValid(edited)) return result;
@@ -1201,8 +1246,24 @@ namespace AppShelf
             });
             List<PluginReminderRow> rows = new List<PluginReminderRow>();
             foreach (ReminderItem item in selected)
+            {
+                PluginReminderSchedule schedule = null;
+                if (item.Active && String.IsNullOrEmpty(item.ParentId) && !item.PendingAlert)
+                {
+                    PluginReminderSchedule candidate = new PluginReminderSchedule
+                    {
+                        Repeat = item.Repeat,
+                        RepeatHours = item.Repeat == "hourly" ? (int?)ReminderStore.HourlyInterval(item) : null,
+                        RepeatWeekdays = item.Repeat == "custom_weekdays" ? item.RepeatWeekdays : null,
+                        QuietStartHour = item.QuietHoursEnabled ? item.QuietStartHour : null,
+                        QuietEndHour = item.QuietHoursEnabled ? item.QuietEndHour : null
+                    };
+                    if (PluginProtocolSession.IsValidReminderSchedule(candidate)) schedule = candidate;
+                }
                 rows.Add(new PluginReminderRow { Id = item.Id, Title = item.Title, DueLocal = item.DueLocal,
-                    Repeat = item.Repeat, Scheduled = item.Active, Completed = ReminderStore.IsTaskCompleted(item) });
+                    Repeat = item.Repeat, Scheduled = item.Active, Completed = ReminderStore.IsTaskCompleted(item),
+                    Schedule = schedule });
+            }
             // Include all stored states in the revision, even a newly created future
             // reminder or a changed parent outside today's view. No raw rows outside
             // the requested date are sent, and no hash/text is persisted or logged.

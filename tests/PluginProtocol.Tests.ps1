@@ -206,10 +206,37 @@ public static class PluginProtocolTests {
             Assert(invalid.Failed && abort==1,"invalid write abort "+reason);
         }
     }
+    static void ReminderScheduleChecks() {
+        PluginReminderAction create=new PluginReminderAction {Sequence=1,Revision="rev",Action="create",
+            Title="Repeat",DueLocal="2026-12-02T12:00:00"};
+        Assert(PluginProtocolSession.IsValidReminderAction(create),"legacy once create");
+        foreach(string mode in new[]{"once","daily","weekly","monthly","yearly","weekdays","weekends","custom_weekdays","hourly"}) {
+            create.Schedule=new PluginReminderSchedule {Repeat=mode,
+                RepeatWeekdays=mode=="custom_weekdays"?(int?)5:null,
+                RepeatHours=mode=="hourly"?(int?)3:null,
+                QuietStartHour=mode=="hourly"?(int?)22:null, QuietEndHour=mode=="hourly"?(int?)7:null};
+            Assert(PluginProtocolSession.IsValidReminderAction(create),"valid schedule "+mode);
+        }
+        create.Schedule.RepeatHours=25;
+        Assert(!PluginProtocolSession.IsValidReminderAction(create),"invalid hourly period");
+        create.Schedule.RepeatHours=3;create.Schedule.QuietEndHour=22;
+        Assert(!PluginProtocolSession.IsValidReminderAction(create),"invalid quiet span");
+        create.Schedule.QuietEndHour=7;
+        create.Action="editSchedule";create.Ids=new[]{"series"};
+        Assert(PluginProtocolSession.IsValidReminderAction(create),"explicit schedule edit");
+        create.Schedule=null;
+        Assert(!PluginProtocolSession.IsValidReminderAction(create),"missing edit schedule");
+        create.Schedule=new PluginReminderSchedule{Repeat="daily"};
+        create.Ids=new[]{"a","b"};
+        Assert(!PluginProtocolSession.IsValidReminderAction(create),"multi-series edit rejected");
+        create.Action="reschedule";create.Ids=new[]{"a"};create.Title=null;
+        Assert(!PluginProtocolSession.IsValidReminderAction(create),"unexpected series mutation");
+    }
     public static void Run() {
         WidgetChecks();
         ReminderChecks();
         ReminderWriteChecks();
+        ReminderScheduleChecks();
         CancellationToken none=CancellationToken.None;
         using (MemoryStream s=Frames(Hello())) {
             Assert(s.ReadByte()>0 && s.Length<65540,"little endian header");
