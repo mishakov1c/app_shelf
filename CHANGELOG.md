@@ -5,19 +5,33 @@
 
 ## [Unreleased]
 
+## [2.27.1] — 2026-12-02
+
+### Русский
+- Убраны встроенные фоны «Классический» и «Полночь» из галереи и настроек; сохранённые старые значения безопасно заменяются стандартными «Синими дугами».
+- Удаление пользовательского фона через единственный пункт контекстного меню галереи с подтверждением; оригинал не удаляется. При удалении активного фона сначала сохраняется и применяется стандартный фон, при ошибке сохранения файл не удаляется.
+- Галерея открывается со встроенными фонами без ожидания перечисления и декодирования пользовательских изображений. Миниатюры до 320 пикселей загружаются последовательно в фоне, результат отменённой загрузки отбрасывается. Без предварительной загрузки при старте AppShelf и без постоянного кеша миниатюр.
+- Добавлены проверки удаления, отмены, ошибки сохранения, отзывчивости окна при заблокированном декодере, повторного открытия и замеры. CI и ручная приёмка беты 02.12.2026 пройдены. Стабильная версия содержит тот же функциональный код; отдельная ручная приёмка стабильного EXE не проводилась.
+
+### English
+- Retire Classic and Midnight from the gallery and settings; legacy selections safely fall back to Blue arcs.
+- Delete custom backgrounds using the gallery's single context-menu action with confirmation. Original files are untouched. An active background is replaced by the saved default before deletion; a failed save leaves the file intact.
+- Show built-in backgrounds immediately, enumerate and decode custom thumbnails sequentially in the background after first render. Cancel remaining work on close; no startup preload or persistent thumbnail cache.
+- Added deletion, cancellation, failed save, blocked-decoder responsiveness, reopen and timing regressions. Beta CI and desktop acceptance passed on 2026-12-02. Stable contains the same functional code; the stable EXE has not been separately desktop-tested.
+
 ## [2.27.1-beta.1] — 2026-12-02
 
 ### Русский
 - Убраны встроенные фоны «Классический» и «Полночь» из галереи и настроек; сохранённые старые значения безопасно заменяются стандартными «Синими дугами».
 - Удаление пользовательского фона через единственный пункт контекстного меню галереи с подтверждением; оригинал не удаляется. При удалении активного фона сначала сохраняется и применяется стандартный фон, при ошибке сохранения файл не удаляется.
 - Галерея открывается со встроенными фонами без ожидания перечисления и декодирования пользовательских изображений. Миниатюры до 320 пикселей загружаются последовательно в фоне, результат отменённой загрузки отбрасывается. Без предварительной загрузки при старте AppShelf и без постоянного кеша миниатюр.
-- Добавлены проверки удаления, отмены, ошибки сохранения, отзывчивости окна при заблокированном декодере, повторного открытия и замеры. CI и ручная приёмка ожидаются.
+- Добавлены проверки удаления, отмены, ошибки сохранения, отзывчивости окна при заблокированном декодере, повторного открытия и замеры. CI и ручная приёмка 02.12.2026 пройдены.
 
 ### English
 - Retire Classic and Midnight from the gallery and settings; legacy selections safely fall back to Blue arcs.
 - Delete custom backgrounds using the gallery's single context-menu action with confirmation. Original files are untouched. An active background is replaced by the saved default before deletion; a failed save leaves the file intact.
 - Show built-in backgrounds immediately, enumerate and decode custom thumbnails sequentially in the background after first render. Cancel remaining work on close; no startup preload or persistent thumbnail cache.
-- Added deletion, cancellation, failed save, blocked-decoder responsiveness, reopen and timing regressions. CI and desktop acceptance pending.
+- Added deletion, cancellation, failed save, blocked-decoder responsiveness, reopen and timing regressions. CI and desktop acceptance passed on 2026-12-02.
 
 ## [2.27.0] — 2026-12-01
 

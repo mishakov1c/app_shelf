@@ -2,8 +2,8 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.27.1.0")]
 [assembly: AssemblyFileVersion("2.27.1.0")]
-[assembly: AssemblyInformationalVersion("2.27.1-beta.1")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.27.1-beta.1")]
+[assembly: AssemblyInformationalVersion("2.27.1")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.27.1")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
     "Встроенные фоны: Синие дуги и Графит. Старые Классический и Полночь заменяются Синими дугами.\n" +
     "Удаление пользовательских фонов из галереи с подтверждением и безопасной заменой активного фона стандартным.\n" +
