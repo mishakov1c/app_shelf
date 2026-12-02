@@ -959,7 +959,7 @@ namespace AppShelf
                 foreach (ReminderItem target in expected)
                 {
                     if (target == null || !seen.Add(target.Id)) return false;
-                    int index = _reminderDocument.Reminders.FindIndex(delegate(ReminderItem row) { return row.Id == target.Id; });
+                    int index = _reminderDocument.Reminders.FindIndex(delegate(ReminderItem candidate) { return candidate.Id == target.Id; });
                     if (index < 0) return false;
                     ReminderItem original = _reminderDocument.Reminders[index];
                     if (!original.SameState(target) || !ReminderStore.IsValid(original)) return false;
