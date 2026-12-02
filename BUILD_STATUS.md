@@ -14,7 +14,7 @@
 | Буфер обмена — публикация stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46901617418) · release: ClipboardPlugin 0.5.6 stable · 2026-12-02 14:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf_clipboard/actions) |
 | Буфер обмена — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46901617781) · release: ClipboardPlugin 0.5.6 stable · 2026-12-02 14:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf_clipboard/actions) |
 | Сеть — релиз | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf_network/actions/runs/46923958393) · release-preview: NetworkPlugin 1.2.1 · 2026-12-02 16:16 UTC | [Actions](https://github.com/mishakov1c/app_shelf_network/actions) |
-| Сеть — CI | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf_network/actions/runs/46925222580) · fix: resolve freshly published tag when release listing lags · 2026-12-02 16:24 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf_network/actions/runs/46923958393) · release-preview: NetworkPlugin 1.2.1 · 2026-12-02 16:16 UTC | [Actions](https://github.com/mishakov1c/app_shelf_network/actions) |
+| Сеть — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_network/actions/runs/46925222580) · fix: resolve freshly published tag when release listing lags · 2026-12-02 16:24 UTC | [Actions](https://github.com/mishakov1c/app_shelf_network/actions) |
 
 Источник: последние 100 запусков каждого публичного репозитория. «—» означает отсутствие подходящего запуска в этом окне, а не успех. Статус релизного workflow не заменяет проверку опубликованного файла.
 
