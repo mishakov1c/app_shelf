@@ -559,6 +559,56 @@ public static class DueReminderTests
         Console.WriteLine("PASS: all repeat modes, explicit series edit, detached scope, anchors and quiet hours");
     }
 
+    private static void FutureSlotExclusions()
+    {
+        DateTime first = new DateTime(2030,1,1,8,0,0);
+        ReminderItem root = new ReminderItem { Id="hourly-root",Title="Hourly",Repeat="hourly",RepeatHours=1,
+            Active=true,DueLocal=ReminderStore.ToValue(first) };
+        ReminderItem changed;
+        ReminderItem detached=MainWindow.DetachFutureSlot(root,first.AddHours(2),"complete",DateTime.MinValue,out changed);
+        Assert(detached!=null && detached.TaskCompleted==true && detached.Id==ReminderStore.OccurrenceId(root,first.AddHours(2)),
+            "later slot identity/completion");
+        Assert(changed.DueLocal==root.DueLocal && root.ExcludedSlots==null && changed.ExcludedSlots.Length==1,
+            "later slot moved cursor or mutated original");
+        ReminderItem next=ReminderStore.AfterOccurrence(changed,first);
+        Assert(next.DueLocal==ReminderStore.ToValue(first.AddHours(1)) && next.ExcludedSlots.Length==1,
+            "earlier slot skipped");
+        ReminderItem after=ReminderStore.AfterOccurrence(next,first.AddHours(1));
+        Assert(after.DueLocal==ReminderStore.ToValue(first.AddHours(3)) && after.ExcludedSlots==null,
+            "excluded slot not skipped/pruned");
+        ReminderItem ignored;
+        Assert(MainWindow.DetachFutureSlot(changed,first.AddHours(2),"complete",DateTime.MinValue,out ignored)==null,"duplicate detachment");
+        Assert(MainWindow.DetachFutureSlot(root,first.AddMinutes(30),"complete",DateTime.MinValue,out ignored)==null,"non-slot accepted");
+        ReminderItem moved=MainWindow.DetachFutureSlot(changed,first.AddHours(1),"reschedule",first.AddDays(1),out changed);
+        Assert(moved!=null && moved.Active && moved.DueLocal==ReminderStore.ToValue(first.AddDays(1)) &&
+            moved.Id==ReminderStore.OccurrenceId(root,first.AddHours(1)),"reschedule identity changed");
+        ReminderDocument doc=new ReminderDocument();
+        doc.Reminders.Add(changed);
+        doc.Reminders.Add(detached);
+        doc.Reminders.Add(moved);
+        ReminderStore.Save(doc);
+        ReminderDocument saved=Load();
+        Assert(saved.Reminders[0].ExcludedSlots.Length==2 && saved.Reminders[1].Id==detached.Id,"exclusion not durable");
+        // Simulate history deletion: the series itself must retain exclusions.
+        saved.Reminders.RemoveAt(1); ReminderStore.Save(saved);
+        Assert(ReminderStore.AfterOccurrence(Load().Reminders[0],first).DueLocal==ReminderStore.ToValue(first.AddHours(3)),
+            "history deletion resurrected excluded slot");
+        // Real timer: use a due hourly root and suppress its current slot without a history row.
+        DateTime due=DateTime.Now.AddMinutes(-1);
+        ReminderItem suppress=new ReminderItem { Id="suppress",Title="Suppress",Repeat="hourly",RepeatHours=1,
+            Active=true,DueLocal=ReminderStore.ToValue(due),ExcludedSlots=new[]{ReminderStore.ToValue(due)} };
+        ReminderDocument only=new ReminderDocument();only.Reminders.Add(suppress);ReminderStore.Save(only);
+        MainWindow w=Open();
+        try
+        {
+            Check(w);
+            Assert(Pending(w).Count==0 && Load().Reminders.Count==1 &&
+                Load().Reminders[0].DueLocal==ReminderStore.ToValue(due.AddHours(1)),"excluded timer slot replayed");
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: durable future-slot exclusions, stable identity, preserved earlier slots, cleanup and timer");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -580,6 +630,7 @@ public static class DueReminderTests
         ReminderSnapshot();
         PluginWrites();
         PluginSchedules();
+        FutureSlotExclusions();
     }
 }
 '@
