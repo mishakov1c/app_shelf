@@ -501,7 +501,7 @@ namespace AppShelf
         }
 
         internal static async Task<string> RunOnlineUpdate(Window owner, PluginPackageStore store, PluginRuntime runtime,
-            string backupRoot, bool backupBeforeUpdate, InstalledPlugin plugin, Action<string> report)
+            string backupRoot, bool backupBeforeUpdate, InstalledPlugin plugin, Action<string> report, Action<PluginManifest> installed = null)
         {
             string folder = null;
             try
@@ -548,6 +548,12 @@ namespace AppShelf
                     return UiLanguage.T("Пакет скачан и проверен, без установки: ", "Package downloaded and verified, without installation: ") + destination;
                 }
                 PluginManifest manifest = await InstallPackageAsync(owner, store, runtime, backupRoot, backupBeforeUpdate, path, plugin.Id, chosen);
+                if (manifest != null && installed != null)
+                {
+                    installed(manifest);
+                    return UiLanguage.T("Установлен ", "Installed ") + manifest.DisplayName + " " + manifest.Version +
+                        UiLanguage.T(". Плагин отключён после обновления.", ". Plugin disabled after update.");
+                }
                 return InstallStatus(manifest);
             }
             catch (AppUpdate.GithubRateLimitException error) { return UiLanguage.T("GitHub временно ограничил запросы. Повторите после ", "GitHub temporarily limited requests. Try again after ") + error.RetryUtc.ToLocalTime().ToString("g") + "."; }
