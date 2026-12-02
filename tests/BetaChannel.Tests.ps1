@@ -58,11 +58,11 @@ namespace AppShelf
 
         private static void PublicFeedChecks()
         {
-            const string core = "mishakov1c/app_shelf", clip = "mishakov1c/app_shelf_clipboard", net = "mishakov1c/app_shelf_network";
+            const string core = "mishakov1c/app_shelf", clip = "mishakov1c/app_shelf_clipboard", net = "mishakov1c/app_shelf_network", myday = "mishakov1c/app_shelf_myday";
             string entries = "[" + Entry("2.25.0", false, false) + "," + Entry("2.26.0-beta.1", true, false) + "]";
             string manifest = "{\"schema\":1,\"repository\":\"" + core + "\",\"releases\":" + entries + "}";
             Assert(AppUpdate.PublicFeedAddress(core) == "https://raw.githubusercontent.com/" + core + "/update-feed/releases.json", "official static URL");
-            Assert(AppUpdate.UsesPublicFeed(clip) && AppUpdate.UsesPublicFeed(net) && !AppUpdate.UsesPublicFeed("example/plugin"), "exact official allowlist");
+            Assert(AppUpdate.UsesPublicFeed(clip) && AppUpdate.UsesPublicFeed(net) && AppUpdate.UsesPublicFeed(myday) && !AppUpdate.UsesPublicFeed("example/plugin") && !AppUpdate.UsesPublicFeed("mishakov1c/app_shelf_myday-other"), "exact official allowlist");
             Reject(delegate { AppUpdate.PublicFeedAddress("example/plugin"); }, "no untrusted public URL");
             string parsed = AppUpdate.ValidatePublicFeedJson(manifest, core);
             Assert(AppUpdate.SelectAvailableFromJson(parsed, true)[0].VersionText == "2.26.0-beta.1", "manifest preview selection");
@@ -82,6 +82,22 @@ namespace AppShelf
                 Assert(calls == 1 && !result.RetryUtc.HasValue && !result.FromCache, "API cooldown does not block official core");
                 Assert(AppUpdate.SourceCacheRoot(root, clip) != coreRoot && AppUpdate.SourceCacheRoot(root, clip) != AppUpdate.SourceCacheRoot(root, net), "public caches independent");
                 Assert(AppUpdate.SourceCacheRoot(root, "example/plugin") == root, "legacy API cache unchanged");
+                Assert(AppUpdate.PublicFeedAddress(myday) == "https://raw.githubusercontent.com/" + myday + "/update-feed/releases.json", "MyDay static source URL");
+                string mydayRoot = AppUpdate.SourceCacheRoot(root, myday);
+                Assert(mydayRoot != root && mydayRoot != coreRoot && mydayRoot != AppUpdate.SourceCacheRoot(root, net) &&
+                    mydayRoot != AppUpdate.SourceCacheRoot(root, clip), "MyDay independent cache");
+                string mydayEntries = "[" + PluginEntry("v0.1.0", true, myday, "sha256:" + new string('a',64)) + "," +
+                    PluginEntry("v0.1.1", true, myday, "sha256:" + new string('b',64)) + "]";
+                string mydayManifest = "{\"schema\":1,\"repository\":\"" + myday + "\",\"releases\":" + mydayEntries + "}";
+                string mydayParsed = AppUpdate.ValidatePublicFeedJson(mydayManifest, myday);
+                var mydayCheck = AppUpdate.CheckPluginManuallyWithCache(myday, "0.1.0", mydayRoot,
+                    delegate(string r) { Assert(r == myday, "MyDay repository identity"); return mydayParsed; }, now);
+                Assert(!mydayCheck.RetryUtc.HasValue && mydayCheck.Error == null && !mydayCheck.FromCache &&
+                    Array.Exists(mydayCheck.Releases, delegate(AppUpdate.PluginRelease r) { return r.Version == "0.1.1" && r.Preview; }),
+                    "MyDay update remains available during REST cooldown");
+                var mydayAuto = AppUpdate.CheckPluginReleasesWithCache(myday, "0.1.0", mydayRoot,
+                    delegate(string r) { return mydayParsed; }, now);
+                Assert(mydayAuto.Length == 1 && mydayAuto[0].Version == "0.1.1" && mydayAuto[0].Preview, "MyDay automatic update selection");
                 var targets = new[] {
                     new AppUpdate.AutoTarget { Id = "third", Name = "Third", Repository = "example/plugin", Installed = "1.0.0" },
                     new AppUpdate.AutoTarget { Id = "clip", Name = "Clipboard", Repository = clip, Installed = "1.0.0" },

@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [2.28.0-beta.2] — 2026-12-02
+
+### Русский
+- Исправлена проверка обновлений официального плагина «Мой день»: публичный JSON-манифест, независимый кеш и отсутствие зависимости от ограничений GitHub REST API.
+- Добавлены регрессионные проверки выбора предварительных версий и реального скачивания проверенного пакета.
+
+### English
+- Fix update discovery for the official My Day plugin: public JSON feed, independent cache and no dependency on GitHub REST API limits.
+- Add regression coverage for preview selection and real verified package downloads.
+
 ## [2.28.0-beta.1] — 2026-12-02
 
 ### Русский
