@@ -464,6 +464,48 @@ public static class DueReminderTests
         Console.WriteLine("PASS: bounded current-day snapshot, states, revision, isolation and rollover");
     }
 
+    private static void PluginWrites()
+    {
+        DateTime now=DateTime.Now;
+        ReminderDocument doc=new ReminderDocument();
+        doc.Reminders.Add(new ReminderItem { Id="today",Title="Today",Repeat="once",Active=true,DueLocal=ReminderStore.ToValue(now.Date.AddHours(23)) });
+        doc.Reminders.Add(new ReminderItem { Id="outside",Title="Outside",Repeat="once",Active=true,DueLocal=ReminderStore.ToValue(now.AddDays(2)) });
+        ReminderStore.Save(doc);
+        MainWindow w=Open();
+        try
+        {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            MethodInfo apply=typeof(MainWindow).GetMethod("ApplyPluginReminderAction",Private);
+            Func<string> rev=delegate { return ((PluginReminderSnapshot)capture.Invoke(w,new object[]{DateTime.Now})).Revision; };
+            Func<PluginReminderAction,PluginReminderResult> write=delegate(PluginReminderAction action) {
+                return (PluginReminderResult)apply.Invoke(w,new object[]{action});
+            };
+            PluginReminderAction create=new PluginReminderAction {Sequence=1,Revision=rev(),Action="create",
+                Title="Created",DueLocal=ReminderStore.ToValue(now.AddDays(3))};
+            int beforeErrors=errorDialogs;
+            using(FileStream locked=new FileStream(ReminderStore.FilePath,FileMode.Open,FileAccess.Read,FileShare.Read))
+                Assert(write(create).Status=="rejected" && errorDialogs==beforeErrors,"plugin save failure opened dialog");
+            Assert(Load().Reminders.Count==2,"failed create persisted");
+            PluginReminderResult made=write(create);
+            Assert(made.Status=="ok" && made.CreatedId!=null && Load().Reminders.Count==3,"create not persisted");
+            Assert(write(create).Status=="stale" && Load().Reminders.Count==3,"future create replay accepted");
+            PluginReminderAction action2=new PluginReminderAction {Sequence=2,Revision=rev(),Action="complete",Ids=new[]{"outside"}};
+            Assert(write(action2).Status=="invalid","outside day write accepted");
+            action2.Ids=new[]{"today","outside"};
+            Assert(write(action2).Status=="invalid" && Load().Reminders[0].Active,"partial batch persisted");
+            action2.Ids=new[]{"today"}; action2.Action="rename"; action2.Title="Renamed";
+            Assert(write(action2).Status=="ok" && Load().Reminders[0].Title=="Renamed","rename failed");
+            action2.Revision=rev(); action2.Action="complete"; action2.Title=null;
+            Assert(write(action2).Status=="ok" && ReminderStore.IsTaskCompleted(Load().Reminders[0]),"complete failed");
+            action2.Revision=rev(); action2.Action="restore";
+            Assert(write(action2).Status=="ok" && !ReminderStore.IsTaskCompleted(Load().Reminders[0]),"restore failed");
+            action2.Revision=rev(); action2.Action="reschedule"; action2.DueLocal=ReminderStore.ToValue(now.AddDays(4));
+            Assert(write(action2).Status=="ok" && Load().Reminders[0].DueLocal==action2.DueLocal,"reschedule failed");
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: plugin writes, stale replay, day scope, atomic reject, silent failure and persistence");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -483,6 +525,7 @@ public static class DueReminderTests
         TaskCompletion();
         FutureTaskActions();
         ReminderSnapshot();
+        PluginWrites();
     }
 }
 '@

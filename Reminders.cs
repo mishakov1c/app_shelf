@@ -940,6 +940,11 @@ namespace AppShelf
         // new date or current time: rescheduling one occurrence cannot shift the series.
         private bool ApplyReminderTaskActions(IList<ReminderItem> expected, string action, DateTime when)
         {
+            return ApplyReminderTaskActionsCore(expected, action, when, true);
+        }
+
+        private bool ApplyReminderTaskActionsCore(IList<ReminderItem> expected, string action, DateTime when, bool interactive)
+        {
             if (!Dispatcher.CheckAccess() || !_remindersCanSave || _reminderDocument == null ||
                 expected == null || expected.Count == 0 ||
                 (action != "complete" && action != "restore" && action != "reschedule")) return false;
@@ -1027,7 +1032,7 @@ namespace AppShelf
             }
             catch (ArgumentOutOfRangeException) { return false; }
             catch (InvalidOperationException) { return false; }
-            if (!SaveReminders(pending)) return false;
+            if (!(interactive ? SaveReminders(pending) : SavePluginReminders(pending))) return false;
             foreach (KeyValuePair<ReminderItem, ReminderItem> change in updates)
             {
                 change.Key.ApplyFrom(change.Value);
@@ -1073,6 +1078,88 @@ namespace AppShelf
             return true;
         }
 
+        private bool SavePluginReminders(ReminderDocument pending)
+        {
+            if (!_remindersCanSave) return false;
+            try { ReminderStore.Save(pending); return true; }
+            catch (Exception error) { ConfigStore.Log(error); return false; }
+        }
+
+        // All plugin requests are executed on the UI dispatcher. The host rechecks
+        // the live revision after IPC roundtrip, and never accepts arbitrary IDs
+        // outside the current day's snapshot. No modal error dialog from a plugin.
+        private PluginReminderResult ApplyPluginReminderAction(PluginReminderAction request)
+        {
+            Dispatcher.VerifyAccess();
+            PluginReminderResult result = new PluginReminderResult
+            {
+                Sequence = request == null ? 0 : request.Sequence, Status = "invalid"
+            };
+            if (!PluginProtocolSession.IsValidReminderAction(request)) return result;
+            DateTime now = DateTime.Now;
+            PluginReminderSnapshot snapshot = CreatePluginReminderSnapshot(now);
+            if (!snapshot.Available) { result.Status = "unavailable"; return result; }
+            if (snapshot.Revision != request.Revision) { result.Status = "stale"; return result; }
+            DateTime when = DateTime.MinValue;
+            if (request.DueLocal != null && (!ReminderStore.TryParse(request.DueLocal, out when) || when <= now))
+                return result;
+            List<ReminderItem> targets = new List<ReminderItem>();
+            if (request.Ids != null)
+            {
+                HashSet<string> allowed = new HashSet<string>(StringComparer.Ordinal);
+                foreach (PluginReminderRow item in snapshot.Rows) allowed.Add(item.Id);
+                foreach (string id in request.Ids)
+                {
+                    if (!allowed.Contains(id)) return result;
+                    ReminderItem target = _reminderDocument.Reminders.Find(delegate(ReminderItem candidate) { return candidate.Id == id; });
+                    if (target == null) return result;
+                    targets.Add(target.Copy());
+                }
+            }
+            if (request.Action == "create" || request.Action == "rename")
+            {
+                ReminderDocument pending = new ReminderDocument
+                {
+                    Version = _reminderDocument.Version,
+                    Reminders = new List<ReminderItem>(_reminderDocument.Reminders)
+                };
+                ReminderItem edited;
+                int index = -1;
+                if (request.Action == "create")
+                {
+                    edited = new ReminderItem { Id = Guid.NewGuid().ToString("N"),
+                        Title = request.Title.Trim(), Repeat = "once", Active = true,
+                        DueLocal = ReminderStore.ToValue(when), TaskCompleted = false };
+                    pending.Reminders.Add(edited);
+                }
+                else
+                {
+                    ReminderItem target = targets[0];
+                    // Rename only a stored one-time occurrence. Editing a series
+                    // requires an explicit separate API rather than silently changing it.
+                    if (target.Repeat != "once") return result;
+                    index = pending.Reminders.FindIndex(delegate(ReminderItem candidate) { return candidate.Id == target.Id; });
+                    if (index < 0) return result;
+                    edited = target.Copy();
+                    edited.Title = request.Title.Trim();
+                    pending.Reminders[index] = edited;
+                }
+                if (!ReminderStore.IsValid(edited)) return result;
+                if (!SavePluginReminders(pending)) { result.Status = "rejected"; return result; }
+                if (index < 0)
+                {
+                    _reminderDocument.Reminders.Add(edited);
+                    result.CreatedId = edited.Id;
+                }
+                else _reminderDocument.Reminders[index].ApplyFrom(edited);
+                RefreshReminderViewsAfterMutation();
+                result.Status = "ok";
+                return result;
+            }
+            result.Status = ApplyReminderTaskActionsCore(targets, request.Action, when, false) ? "ok" : "rejected";
+            return result;
+        }
+
         // Capture on the dispatcher; the plugin worker receives only immutable DTOs.
         // Include acknowledged unfinished rows and completed rows for this day.
         // Past-day overdue policy and projection of future recurrence slots are separate.
@@ -1091,12 +1178,16 @@ namespace AppShelf
             foreach (ReminderItem item in _reminderDocument.Reminders)
             {
                 DateTime due;
-                if (item == null || !ReminderStore.TryParse(item.DueLocal, out due) || due.Date != now.Date) continue;
-                // Legacy files may contain oversized/duplicate identifiers. Fail the snapshot
-                // explicitly rather than truncate identifiers or expose ambiguous targets.
-                if (String.IsNullOrWhiteSpace(item.Id) || item.Id.Length > 128 || item.Id.IndexOf('\0') >= 0 ||
-                    String.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 200 || item.Title.IndexOf('\0') >= 0 ||
-                    !ids.Add(item.Id))
+                // Duplicate identifiers anywhere in the document would make a
+                // current-day write ambiguous, even if the duplicate is not visible.
+                if (item == null || String.IsNullOrWhiteSpace(item.Id) || !ids.Add(item.Id))
+                {
+                    snapshot.Available = false;
+                    return snapshot;
+                }
+                if (!ReminderStore.TryParse(item.DueLocal, out due) || due.Date != now.Date) continue;
+                if (item.Id.Length > 128 || item.Id.IndexOf('\0') >= 0 ||
+                    String.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 200 || item.Title.IndexOf('\0') >= 0)
                 {
                     snapshot.Available = false;
                     return snapshot;
@@ -1112,12 +1203,13 @@ namespace AppShelf
             foreach (ReminderItem item in selected)
                 rows.Add(new PluginReminderRow { Id = item.Id, Title = item.Title, DueLocal = item.DueLocal,
                     Repeat = item.Repeat, Scheduled = item.Active, Completed = ReminderStore.IsTaskCompleted(item) });
-            // Hash the actual selected states, including fields not exposed to the plugin.
-            // No hash or reminder text is persisted or logged.
+            // Include all stored states in the revision, even a newly created future
+            // reminder or a changed parent outside today's view. No raw rows outside
+            // the requested date are sent, and no hash/text is persisted or logged.
             using (MemoryStream stream = new MemoryStream())
             using (System.Security.Cryptography.SHA256 hash = System.Security.Cryptography.SHA256.Create())
             {
-                new DataContractJsonSerializer(typeof(ReminderItem[])).WriteObject(stream, selected.ToArray());
+                new DataContractJsonSerializer(typeof(ReminderItem[])).WriteObject(stream, _reminderDocument.Reminders.ToArray());
                 snapshot.Revision = date + ":" + Convert.ToBase64String(hash.ComputeHash(stream.ToArray()));
             }
             snapshot.Rows = rows.ToArray();
@@ -1132,7 +1224,11 @@ namespace AppShelf
             {
                 string id = _pendingReminderIds[i];
                 ReminderItem item = _reminderDocument.Reminders.Find(delegate(ReminderItem row) { return row.Id == id; });
-                if (item != null && item.PendingAlert && !ReminderStore.IsTaskCompleted(item)) continue;
+                if (item != null && item.PendingAlert && !ReminderStore.IsTaskCompleted(item))
+                {
+                    _pendingReminderNames[i] = item.Title;
+                    continue;
+                }
                 _pendingReminderIds.RemoveAt(i);
                 _pendingReminderNames.RemoveAt(i);
             }
@@ -1346,6 +1442,7 @@ namespace AppShelf
             };
 
             Dictionary<string, Border> alertCards = new Dictionary<string, Border>(StringComparer.Ordinal);
+            Dictionary<string, TextBlock> alertTitles = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
             _refreshOpenReminderAlert = delegate
             {
                 foreach (string id in ids.ToArray())
@@ -1353,6 +1450,7 @@ namespace AppShelf
                     ReminderItem item = _reminderDocument.Reminders.Find(delegate(ReminderItem row) { return row.Id == id; });
                     if (item == null || !item.PendingAlert || ReminderStore.IsTaskCompleted(item))
                         completed(id, alertCards[id]);
+                    else alertTitles[id].Text = item.Title;
                 }
             };
             for (int i = 0; i < ids.Count; i++)
@@ -1376,6 +1474,7 @@ namespace AppShelf
                 message.FontWeight = FontWeights.SemiBold;
                 message.TextWrapping = TextWrapping.Wrap;
                 panel.Children.Add(message);
+                alertTitles.Add(occurrenceId, message);
 
                 WrapPanel buttons = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
                 panel.Children.Add(buttons);

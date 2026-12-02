@@ -111,6 +111,7 @@ namespace AppShelf
                     case "background": return UiLanguage.T("фоновая работа", "background operation");
                     case "widget": return UiLanguage.T("виджеты", "widgets");
                     case "reminders.read": return UiLanguage.T("чтение напоминаний за сегодня", "read today's reminders");
+                    case "reminders.write": return UiLanguage.T("создание и изменение напоминаний", "create and modify reminders");
                     default: return capability;
                 }
             }));
@@ -840,7 +841,16 @@ namespace AppShelf
                 try
                 {
                     PluginReminderSnapshot snapshot = CreatePluginReminderSnapshot(DateTime.Now);
-                    await runtime.SyncReminderReadersAsync(snapshot);
+                    await runtime.SyncReminderReadersAsync(snapshot, delegate(PluginReminderAction action, System.Threading.CancellationToken cancel)
+                    {
+                        return Dispatcher.InvokeAsync(new Func<PluginReminderResult>(delegate
+                        {
+                            cancel.ThrowIfCancellationRequested();
+                            if (_pluginRuntimeStopping)
+                                return new PluginReminderResult { Sequence = action.Sequence, Status = "unavailable" };
+                            return ApplyPluginReminderAction(action);
+                        }), DispatcherPriority.Normal, cancel).Task.GetAwaiter().GetResult();
+                    });
                 }
                 catch (Exception error) { ConfigStore.Log(error); }
                 finally { _pluginReminderSyncBusy = false; }
