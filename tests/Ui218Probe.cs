@@ -56,7 +56,7 @@ public static class Ui218Probe
     {
         ConfigStore.Save(new AppConfig { ShowNetwork = false, ShowWeather = false, ShowPomodoro = true,
             ShowCountdownTimer = true, RdpKeepAwake = false, MinimizeToTray = false,
-            BottomPanelMode = "categories", MainBackgroundPreset = "classic", SettingsLastSection = "appearance" });
+            BottomPanelMode = "categories", MainBackgroundPreset = "blue-arcs", SettingsLastSection = "appearance" });
     }
     private static MainWindow Open()
     {
@@ -403,7 +403,11 @@ public static class Ui218Probe
             MainWindow w = Open();
             try {
                 Gallery(w, delegate(Window d) {
-                    List<Button> choices = Choices(d); Assert(choices.Count == 6, "Library incomplete");
+                    List<Button> choices = Choices(d); Assert(choices.Count == 4, "Library incomplete");
+                    Assert(choices.Exists(b => Object.Equals(b.Tag, "blue-arcs")) &&
+                        choices.Exists(b => Object.Equals(b.Tag, "graphite")) &&
+                        !choices.Exists(b => Object.Equals(b.Tag, "classic") || Object.Equals(b.Tag, "midnight")),
+                        "Retired backgrounds still selectable");
                     foreach (Button b in choices) {
                         Border picture = Controls<Border>(b)[0]; Assert(picture.Background != null && b.IsEnabled, "Missing thumbnail");
                         if (Convert.ToString(b.ToolTip).EndsWith(".png") || Convert.ToString(b.ToolTip).EndsWith(".jpg")) {
@@ -421,6 +425,9 @@ public static class Ui218Probe
                 });
                 Settings(w, delegate(Window d) {
                     Assert(Object.Equals(((ComboBoxItem)Presets(d).SelectedItem).Tag, p), "Settings disagree with gallery");
+                    Assert(Presets(d).Items.Count == 4, "Retired backgrounds still listed in settings");
+                    foreach (ComboBoxItem option in Presets(d).Items)
+                        Assert(!Object.Equals(option.Tag, "classic") && !Object.Equals(option.Tag, "midnight"), "Retired preset still listed");
                     foreach (ComboBoxItem item in Presets(d).Items) if (Object.Equals(item.Tag, j)) { Presets(d).SelectedItem = item; break; }
                     Click(d, "Сохранить");
                 });
@@ -486,9 +493,9 @@ public static class Ui218Probe
             blockGalleryDecode = true; decodeEntered.Reset(); decodeAllowed.Reset();
             try {
                 Gallery(w, delegate(Window d) {
-                    Assert(d.IsVisible && Choices(d).Count == 4, "Custom decode preceded first window display");
+                    Assert(d.IsVisible && Choices(d).Count == 2, "Custom decode preceded first window display");
                     WaitUntil(delegate { return decodeEntered.IsSet; }, "Background decode never started");
-                    Assert(Choices(d).Count == 4 && d.IsVisible, "Blocked decoder did not leave built-ins usable");
+                    Assert(Choices(d).Count == 2 && d.IsVisible, "Blocked decoder did not leave built-ins usable");
                     Console.WriteLine("Gallery first visible with decoder held: " + time.ElapsedMilliseconds + " ms");
                     // Close while worker is deliberately blocked. Modal must return before release.
                     d.Close();
@@ -525,7 +532,7 @@ public static class Ui218Probe
                     WaitGallery(d);
                     Console.WriteLine("Gallery thumbnails ready: " + clock.ElapsedMilliseconds + " ms");
                     List<Button> choices = Choices(d);
-                    Assert(choices.Count == 4 + CustomBackgroundStore.ListPresets().Count, "Large library omitted items");
+                    Assert(choices.Count == 2 + CustomBackgroundStore.ListPresets().Count, "Large library omitted items");
                     Assert(!choices.Find(b => Convert.ToString(b.ToolTip) == "broken.png").IsEnabled, "Broken image selectable");
                     ScrollViewer scroll = Controls<ScrollViewer>(d)[0];
                     Assert(scroll.ScrollableHeight > 0, "Large gallery not scrollable");

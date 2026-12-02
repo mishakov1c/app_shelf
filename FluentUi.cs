@@ -645,8 +645,8 @@ namespace AppShelf
         // Vector drawings scale with the window; no raster files, network calls or animations.
         public static string NormalizeMainBackground(string preset)
         {
-            if (preset == "classic" || preset == "blue-arcs" ||
-                preset == "midnight" || preset == "graphite" ||
+            // Retired classic/midnight values safely fall back, including old backups.
+            if (preset == "blue-arcs" || preset == "graphite" ||
                 CustomBackgroundStore.IsCustomPreset(preset)) return preset;
             return "blue-arcs";
         }
@@ -654,25 +654,13 @@ namespace AppShelf
         public static Brush MainWindowBackground(string preset)
         {
             preset = NormalizeMainBackground(preset);
-            if (preset == "classic") return Background;
             if (preset == "blue-arcs") return BlueArcBackground(850, 440);
             if (CustomBackgroundStore.IsCustomPreset(preset)) return UserBackground(preset);
 
-            string baseStart = "#09142C";
-            string baseEnd = "#142850";
-            string glowColor = "#223C6AB0";
-            if (preset == "midnight")
-            {
-                baseStart = "#090F1E";
-                baseEnd = "#14263D";
-                glowColor = "#1B3E709A";
-            }
-            else if (preset == "graphite")
-            {
-                baseStart = "#131921";
-                baseEnd = "#1E2A39";
-                glowColor = "#18375977";
-            }
+            // The only remaining non-arc built-in is graphite.
+            string baseStart = "#131921";
+            string baseEnd = "#1E2A39";
+            string glowColor = "#18375977";
 
             Geometry rectangle = new RectangleGeometry(new Rect(0, 0, 1000, 700));
             LinearGradientBrush baseGradient = new LinearGradientBrush();
@@ -733,7 +721,7 @@ namespace AppShelf
             if (_cachedCustomPreset == preset && _cachedCustomBrush != null)
                 return _cachedCustomBrush;
             string path = CustomBackgroundStore.FilePath(preset);
-            if (path == null || !File.Exists(path)) return MainWindowBackground("midnight");
+            if (path == null || !File.Exists(path)) return MainWindowBackground("graphite");
             try
             {
                 using (FileStream stream = File.OpenRead(path))
@@ -757,7 +745,7 @@ namespace AppShelf
             catch (Exception ex)
             {
                 ConfigStore.Log(ex);
-                return MainWindowBackground("midnight");
+                return MainWindowBackground("graphite");
             }
         }
 
@@ -890,24 +878,9 @@ namespace AppShelf
         {
             preset = NormalizeMainBackground(preset);
             opacity = NormalizeGroupOpacity(opacity);
-            if (preset == "classic")
-            {
-                if (opacity == DefaultGroupOpacity) return Surface;
-                SolidColorBrush surface = Surface as SolidColorBrush;
-                if (surface == null) return Surface;
-                SolidColorBrush adjusted = new SolidColorBrush(GroupColor(
-                    surface.Color.ToString(), opacity));
-                adjusted.Freeze();
-                return adjusted;
-            }
             string from = "#E11B2C49";
             string to = "#D3182943";
-            if (preset == "midnight")
-            {
-                from = "#E2172B45";
-                to = "#DB17243B";
-            }
-            else if (preset == "graphite")
+            if (preset == "graphite")
             {
                 from = "#E223303E";
                 to = "#D91C2938";
@@ -924,7 +897,6 @@ namespace AppShelf
         public static Brush MainGroupBorder(string preset)
         {
             preset = NormalizeMainBackground(preset);
-            if (preset == "classic") return BorderColor;
             return Brush(preset == "graphite" ? "#63798B9E" : "#56738FAF");
         }
 

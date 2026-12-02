@@ -189,12 +189,12 @@ public static class BackgroundTests
                 foreach (double size in new double[] { 0, -1, Double.NaN, Double.PositiveInfinity, 1, 510, 850, 3840 })
                     Assert(FluentUi.MainWindowBackground(preset, size, size).IsFrozen, "Unfrozen brush");
         });
-        string[] presets = new string[] { "blue-arcs", "midnight", "graphite", "classic" };
+        string[] presets = new string[] { "blue-arcs", "graphite" };
         for (int index = 0; index < presets.Length; index++) { string preset = presets[index]; int selected = index;
             Case("native window, resize, groups, save and process restart " + preset, delegate {
-                Seed("classic"); MainWindow w = Open(); try {
+                Seed("blue-arcs"); MainWindow w = Open(); try {
                     settings = delegate(Window d) {
-                        ComboBox combo = Presets(d); Assert(combo.Items.Count == 4, "Preset choices missing");
+                        ComboBox combo = Presets(d); Assert(combo.Items.Count == 2, "Preset choices missing");
                         combo.SelectedIndex = selected; Click(d, "Сохранить");
                     };
                     Call(w, "ShowSettings");
@@ -213,10 +213,10 @@ public static class BackgroundTests
                     search.Text = ""; Drain(); Background(w, preset);
                     settings = delegate(Window d) {
                         Assert(Presets(d).SelectedIndex == selected, "Settings reopened with wrong selection");
-                        Presets(d).SelectedIndex = (selected + 1) % 4; Click(d, "Отмена");
+                        Presets(d).SelectedIndex = (selected + 1) % 2; Click(d, "Отмена");
                     };
                     Call(w, "ShowSettings"); Assert(Load().MainBackgroundPreset == preset, "Cancelled preset saved"); Background(w, preset);
-                    settings = delegate(Window d) { Presets(d).SelectedIndex = (selected + 1) % 4; Click(d, "Сохранить"); };
+                    settings = delegate(Window d) { Presets(d).SelectedIndex = (selected + 1) % 2; Click(d, "Сохранить"); };
                     int errors = SaveErrors;
                     using (FileStream locked = new FileStream(ConfigStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
                         Call(w, "ShowSettings");
@@ -227,7 +227,7 @@ public static class BackgroundTests
             });
         }
         Case("legacy JSON without preset and unknown preset remain readable without load-time writes", delegate {
-            Seed("classic");
+            Seed("blue-arcs");
             foreach (string extra in new string[] { "", ",\"mainBackgroundPreset\":\"unknown\"", ",\"mainBackgroundPreset\":null" }) {
                 string json = "{\"version\":5,\"items\":[],\"groups\":[]" + extra + "}";
                 File.WriteAllText(ConfigStore.FilePath, json);
@@ -235,11 +235,29 @@ public static class BackgroundTests
                 Assert(File.ReadAllText(ConfigStore.FilePath) == json, "Loading rewrote legacy JSON");
             }
         });
+        Case("retired backgrounds migrate to blue arcs without rewriting stored JSON", delegate {
+            foreach (string retired in new string[] { "classic", "midnight" }) {
+                Seed(retired);
+                string before = File.ReadAllText(ConfigStore.FilePath);
+                Assert(Load().MainBackgroundPreset == "blue-arcs", "Retired preset did not normalize");
+                Assert(File.ReadAllText(ConfigStore.FilePath) == before, "Load rewrote config");
+                MainWindow w = Open(); try {
+                    Background(w, "blue-arcs");
+                    settings = delegate(Window d) {
+                        ComboBox combo = Presets(d);
+                        Assert(combo.Items.Count == 2 && Object.Equals(((ComboBoxItem)combo.SelectedItem).Tag, "blue-arcs"), "Retired selection not migrated");
+                        Click(d, "Сохранить");
+                    };
+                    Call(w, "ShowSettings");
+                    Assert(Load().MainBackgroundPreset == "blue-arcs", "Fallback was not persisted");
+                } finally { w.Close(); }
+            }
+        });
         Case("group opacity alpha, normalization, and unchanged legacy default", delegate {
             Assert(FluentUi.NormalizeGroupOpacity(null) == 88 &&
                 FluentUi.NormalizeGroupOpacity(-1) == 88 &&
                 FluentUi.NormalizeGroupOpacity(105) == 88, "Invalid opacity default");
-            foreach (string preset in new string[] { "blue-arcs", "midnight", "graphite" }) {
+            foreach (string preset in new string[] { "blue-arcs", "graphite" }) {
                 Brush standard = FluentUi.MainGroupBackground(preset);
                 LinearGradientBrush defaultBrush = (LinearGradientBrush)standard;
                 LinearGradientBrush restored = (LinearGradientBrush)FluentUi.MainGroupBackground(preset, 88);
@@ -312,7 +330,7 @@ public static class BackgroundTests
                     // The background selection is also preview-only until Save.
                     Presets(d).SelectedIndex = 1; Drain();
                     preview = (LinearGradientBrush)group.Background;
-                    expected = (LinearGradientBrush)FluentUi.MainGroupBackground("midnight", 50);
+                    expected = (LinearGradientBrush)FluentUi.MainGroupBackground("graphite", 50);
                     Assert(preview.GradientStops[0].Color == expected.GradientStops[0].Color,
                         "Preset change did not refresh real group preview");
                     Click(d, "Отмена");

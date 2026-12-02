@@ -128,7 +128,7 @@ public static class Ui219Probe
                 Assert(File.ReadAllText(ConfigStore.FilePath) == json, "Load rewrote legacy data");
             }
         });
-        List<string> presets = new List<string> { "blue-arcs", "midnight", "graphite", "classic" };
+        List<string> presets = new List<string> { "blue-arcs", "graphite" };
         string photo = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"Web\Wallpaper\Windows\img0.jpg");
         if (File.Exists(photo)) presets.Add(CustomBackgroundStore.Import(photo));
         else Console.WriteLine("SKIP optional Windows wallpaper fixture unavailable: " + photo);
@@ -174,7 +174,7 @@ public static class Ui219Probe
             });
         }
         Case("five-second status lifetime, search/repaint protection and timer restart", delegate {
-            Seed("classic"); MainWindow w = Open();
+            Seed("blue-arcs"); MainWindow w = Open();
             try {
                 TextBlock status = (TextBlock)Get(w, "_status");
                 Call(w, "ShowStatusMessage", "first", false);

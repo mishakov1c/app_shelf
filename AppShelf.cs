@@ -7602,7 +7602,7 @@ namespace AppShelf
                 UiLanguage.T("Удалить пользовательский фон «", "Delete custom background «") + CustomBackgroundStore.DisplayName(preset) +
                 UiLanguage.T("»? Исходное изображение не будет удалено.", "»? The original image will not be deleted."),
                 UiLanguage.T("AppShelf — удалить фон", "AppShelf — Delete background"), MessageBoxButton.YesNo,
-                MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+                MessageBoxImage.Question) == MessageBoxResult.Yes;
         }
 
         private bool DeleteGalleryBackground(string preset, Func<string, bool> select)
@@ -7704,9 +7704,7 @@ namespace AppShelf
             {
                 string selectedPreset = preset;
                 string label = preset == "blue-arcs" ? UiLanguage.T("Синие дуги", "Blue arcs") :
-                    preset == "midnight" ? UiLanguage.T("Полночь", "Midnight") :
                     preset == "graphite" ? UiLanguage.T("Графит", "Graphite") :
-                    preset == "classic" ? UiLanguage.T("Классический", "Classic") :
                     CustomBackgroundStore.DisplayName(preset);
                 Button choice = ActionButton("", false);
                 choice.Width = 210;
@@ -7720,7 +7718,7 @@ namespace AppShelf
                 Border picture = new Border
                 {
                     Width = 190, Height = 108,
-                    Background = thumbnail ?? FluentUi.MainWindowBackground("midnight"),
+                    Background = thumbnail ?? FluentUi.MainWindowBackground("graphite"),
                     CornerRadius = new CornerRadius(6)
                 };
                 content.Children.Add(picture);
@@ -7763,9 +7761,9 @@ namespace AppShelf
                 }
             };
 
-            // The four built-ins are cheap vector brushes. No file enumeration or
+            // The two built-ins are cheap vector brushes. No file enumeration or
             // custom decoding takes place on the UI thread before the first render.
-            foreach (string preset in new string[] { "blue-arcs", "midnight", "graphite", "classic" })
+            foreach (string preset in new string[] { "blue-arcs", "graphite" })
                 addChoice(preset, BackgroundGalleryThumbnail(preset));
 
             CancellationTokenSource cancellation = new CancellationTokenSource();
@@ -8182,9 +8180,7 @@ namespace AppShelf
             TextBlock backgroundSettingLabel = Text(UiLanguage.T("Фон главного окна:", "Main window background:"), 12, MutedBrush);
             ComboBox backgroundSetting = new ComboBox { MinHeight = 33, Margin = new Thickness(0, 4, 0, 10) };
             backgroundSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Синие дуги", "Blue arcs"), Tag = "blue-arcs" });
-            backgroundSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Тёмная ночь", "Dark night"), Tag = "midnight" });
             backgroundSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Графит", "Graphite"), Tag = "graphite" });
-            backgroundSetting.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Классический", "Classic"), Tag = "classic" });
             foreach (string customPreset in CustomBackgroundStore.ListPresets())
                 backgroundSetting.Items.Add(new ComboBoxItem
                 {
