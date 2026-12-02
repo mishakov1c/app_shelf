@@ -7,7 +7,8 @@ permissions:
   contents: write
 jobs:
   notes:
-    if: ${{ github.event.head_commit.message == 'docs: correct AppShelf 2.28.0-beta.1 release notes' }}
+    if: >-
+      ${{ github.event.head_commit.message == 'docs: correct AppShelf 2.28.0-beta.1 release notes' }}
     runs-on: ubuntu-latest
     concurrency:
       group: appshelf-release-publication
