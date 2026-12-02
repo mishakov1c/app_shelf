@@ -216,10 +216,13 @@ public static class ReminderEditingTests
         try
         {
             ReminderDocument live = Live(window);
+            // Seed durable pending alerts exactly as CheckDueReminders does.
             live.Reminders.Add(new ReminderItem { Id = "occ-a", ParentId = "original", Title = "Due-A",
-                Active = false, Repeat = "once", DueLocal = ReminderStore.ToValue(DateTime.Now) });
+                Active = false, Repeat = "once", DueLocal = ReminderStore.ToValue(DateTime.Now),
+                PendingAlert = true, TaskCompleted = false });
             live.Reminders.Add(new ReminderItem { Id = "occ-b", ParentId = "other", Title = "Due-B",
-                Active = false, Repeat = "once", DueLocal = ReminderStore.ToValue(DateTime.Now) });
+                Active = false, Repeat = "once", DueLocal = ReminderStore.ToValue(DateTime.Now),
+                PendingAlert = true, TaskCompleted = false });
             ReminderStore.Save(live);
             List<string> names = (List<string>)Get(window, "_pendingReminderNames");
             List<string> ids = (List<string>)Get(window, "_pendingReminderIds");
@@ -256,6 +259,8 @@ public static class ReminderEditingTests
             {
                 DateTime due;
                 Assert(occurrence.Active && occurrence.Repeat == "once" &&
+                    !occurrence.PendingAlert && occurrence.TaskCompleted == false &&
+                    !ReminderStore.IsTaskCompleted(occurrence) &&
                     ReminderStore.TryParse(occurrence.DueLocal, out due) &&
                     Math.Abs((due - DateTime.Now.AddMinutes(10)).TotalSeconds) < 5,
                     "Snooze failed to update the same occurrence");
