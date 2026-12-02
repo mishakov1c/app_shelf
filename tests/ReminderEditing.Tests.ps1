@@ -279,7 +279,7 @@ public static class ReminderEditingTests
             ReminderDocument live = Live(window);
             ReminderItem occurrence = new ReminderItem { Id = "today", ParentId = "other",
                 Title = "Training", Repeat = "once", Active = false,
-                DueLocal = ReminderStore.ToValue(DateTime.Now) };
+                DueLocal = ReminderStore.ToValue(DateTime.Now), PendingAlert = true, TaskCompleted = false };
             live.Reminders.Add(occurrence);
             ReminderStore.Save(live);
             string originalSchedule = live.Reminders[1].DueLocal;

@@ -371,6 +371,61 @@ public static class DueReminderTests
         Console.WriteLine("PASS: delivery and explicit completion independent; legacy, persistence, failure and recurring schedule");
     }
 
+    private static bool ApplyTasks(MainWindow w, string action, DateTime when, params ReminderItem[] expected)
+    {
+        return (bool)typeof(MainWindow).GetMethod("ApplyReminderTaskActions", Private)
+            .Invoke(w, new object[] { expected, action, when });
+    }
+
+    private static void FutureTaskActions()
+    {
+        DateTime future = DateTime.Now.AddHours(2);
+        ReminderDocument doc = new ReminderDocument();
+        doc.Reminders.Add(new ReminderItem { Id = "future", Title = "Future", Active = true, Repeat = "once", DueLocal = ReminderStore.ToValue(future) });
+        doc.Reminders.Add(new ReminderItem { Id = "series", Title = "Series", Active = true, Repeat = "daily", DueLocal = ReminderStore.ToValue(future) });
+        doc.Reminders.Add(new ReminderItem { Id = "move", Title = "Move", Active = true, Repeat = "weekly", DueLocal = ReminderStore.ToValue(future) });
+        ReminderStore.Save(doc);
+        MainWindow w = Open();
+        try
+        {
+            ReminderDocument live = (ReminderDocument)Get(w, "_reminderDocument");
+            ReminderItem one = live.Reminders[0], series = live.Reminders[1], move = live.Reminders[2];
+            ReminderItem stale = series.Copy();
+            string before = File.ReadAllText(ReminderStore.FilePath);
+            Assert(!ApplyTasks(w, "reschedule", DateTime.Now.AddMinutes(-1), one.Copy()), "Past move accepted");
+            Assert(!ApplyTasks(w, "complete", DateTime.MinValue, one.Copy(), one.Copy()), "Duplicate batch accepted");
+            ReminderItem missing = one.Copy(); missing.Id = "missing";
+            Assert(!ApplyTasks(w, "complete", DateTime.MinValue, one.Copy(), missing), "Partial invalid batch committed");
+            Assert(File.ReadAllText(ReminderStore.FilePath) == before && one.Active, "Invalid batch modified state");
+            using (FileStream locked = new FileStream(ReminderStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Assert(!ApplyTasks(w, "complete", DateTime.MinValue, one.Copy(), series.Copy()), "Locked batch succeeded");
+                Assert(one.Active && live.Reminders.Count == 3 && series.DueLocal == stale.DueLocal, "Locked batch mutated live state");
+            }
+            Assert(ApplyTasks(w, "complete", DateTime.MinValue, one.Copy(), series.Copy()), "Future completion batch failed");
+            Assert(ReminderStore.IsTaskCompleted(one) && !one.PendingAlert && !one.Active, "Future once not cancelled/completed");
+            ReminderItem child = live.Reminders[3];
+            Assert(child.ParentId == series.Id && ReminderStore.IsTaskCompleted(child) && child.DueLocal == stale.DueLocal &&
+                series.Active && series.DueLocal == ReminderStore.ToValue(future.AddDays(1)), "Early recurring completion shifted series");
+            Assert(!ApplyTasks(w, "complete", DateTime.MinValue, stale), "Stale recurring target completed next slot");
+            Assert(ApplyTasks(w, "restore", DateTime.MinValue, one.Copy(), child.Copy()), "Restore batch failed");
+            Assert(one.Active && child.Active && !ReminderStore.IsTaskCompleted(one) && !ReminderStore.IsTaskCompleted(child) &&
+                series.DueLocal == ReminderStore.ToValue(future.AddDays(1)), "Future restore altered series");
+            DateTime newDate = future.AddDays(3);
+            Assert(ApplyTasks(w, "reschedule", newDate, move.Copy()), "Recurring move failed");
+            ReminderItem moved = live.Reminders[4];
+            Assert(moved.ParentId == move.Id && moved.Active && moved.DueLocal == ReminderStore.ToValue(newDate) &&
+                move.DueLocal == ReminderStore.ToValue(future.AddDays(7)), "Move shifted future recurrence");
+            Assert(ApplyTasks(w, "reschedule", newDate.AddHours(1), moved.Copy()), "Child second move failed");
+            Assert(live.Reminders.Count == 5 && moved.DueLocal == ReminderStore.ToValue(newDate.AddHours(1)), "Child move duplicated row");
+            Assert(Load().Reminders[4].DueLocal == moved.DueLocal && Load().Reminders[2].DueLocal == move.DueLocal, "Move not durable");
+            Check(w);
+            Assert(Pending(w).Count == 0, "Early task action produced notification");
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: future completion, restore, individual recurring move, stale and atomic batch checks");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -388,6 +443,7 @@ public static class DueReminderTests
         HiddenStartupAfterDueShowsAlert();
         ReopenUnacknowledgedAlertAfterShutdown();
         TaskCompletion();
+        FutureTaskActions();
     }
 }
 '@
