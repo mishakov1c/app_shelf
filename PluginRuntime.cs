@@ -265,6 +265,8 @@ namespace AppShelf
         private readonly object stopGate = new object();
         private bool stopped;
         private volatile bool ready;
+        private string reminderRevision;
+        private int reminderOffset;
         internal PluginCommand[] Commands { get; private set; }
         internal int ProcessId { get; private set; }
         internal PluginManifest Manifest { get; private set; }
@@ -332,6 +334,20 @@ namespace AppShelf
         internal PluginWidget[] GetWidgets(CancellationToken cancel)
         {
             return session.GetWidgetsAsync(timeout, cancel).GetAwaiter().GetResult().Widgets;
+        }
+
+        internal void SyncReminderSnapshot(PluginReminderSnapshot snapshot, CancellationToken cancel)
+        {
+            if (reminderRevision != snapshot.Revision)
+            {
+                reminderRevision = snapshot.Revision;
+                reminderOffset = 0;
+            }
+            if (reminderOffset < 0) return;
+            PluginReminderPage page = snapshot.Page(reminderOffset);
+            session.SyncRemindersAsync(page, timeout, cancel).GetAwaiter().GetResult();
+            reminderOffset += page.Rows.Length;
+            if (reminderOffset == page.Total) reminderOffset = -1;
         }
 
         internal PluginNotice[] Poll(CancellationToken cancel)
@@ -731,6 +747,46 @@ namespace AppShelf
                 catch (OperationCanceledException) { return; }
                 catch (Exception) { /* Per-plugin error, not a host startup failure. */ }
             }
+        }
+
+        internal bool HasReminderReaders()
+        {
+            lock (sync)
+            {
+                if (closing) return false;
+                foreach (Slot slot in slots.Values)
+                    if (slot.Status == "running" && slot.Child != null &&
+                        Array.IndexOf(slot.Child.Manifest.Capabilities, "reminders.read") >= 0) return true;
+                return false;
+            }
+        }
+
+        internal Task SyncReminderReadersAsync(PluginReminderSnapshot snapshot)
+        {
+            return Task.Run(delegate
+            {
+                if (!operations.Wait(0)) return;
+                try
+                {
+                    CheckOpen();
+                    List<Slot> running;
+                    lock (sync) running = new List<Slot>(slots.Values);
+                    foreach (Slot slot in running)
+                    {
+                        PluginChild child = slot.Child;
+                        if (child == null || slot.Status != "running" ||
+                            Array.IndexOf(child.Manifest.Capabilities, "reminders.read") < 0) continue;
+                        try
+                        {
+                            if (child.HasExited) throw new IOException("Plugin process exited.");
+                            child.SyncReminderSnapshot(snapshot, lifetime.Token);
+                        }
+                        catch (Exception error) { FailSlot(slot, error); }
+                    }
+                }
+                catch (OperationCanceledException) { }
+                finally { operations.Release(); }
+            });
         }
 
         internal Task<List<PluginDelivery>> CheckHealthAsync()

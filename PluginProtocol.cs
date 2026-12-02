@@ -74,6 +74,49 @@ namespace AppShelf
         [DataMember(Name = "commandId", EmitDefaultValue = false)] public string CommandId { get; set; }
     }
 
+    // Bounded, read-only snapshot of stored occurrences for the current local day.
+    // No file paths or recurrence mutation state cross the process boundary.
+    [DataContract]
+    internal sealed class PluginReminderRow
+    {
+        [DataMember(Name = "id", IsRequired = true)] public string Id { get; set; }
+        [DataMember(Name = "title", IsRequired = true)] public string Title { get; set; }
+        [DataMember(Name = "dueLocal", IsRequired = true)] public string DueLocal { get; set; }
+        [DataMember(Name = "repeat", IsRequired = true)] public string Repeat { get; set; }
+        [DataMember(Name = "completed", IsRequired = true)] public bool Completed { get; set; }
+        [DataMember(Name = "scheduled", IsRequired = true)] public bool Scheduled { get; set; }
+    }
+
+    [DataContract]
+    internal sealed class PluginReminderPage
+    {
+        internal const int PageSize = 16;
+        [DataMember(Name = "revision", IsRequired = true)] public string Revision { get; set; }
+        [DataMember(Name = "date", IsRequired = true)] public string Date { get; set; }
+        [DataMember(Name = "available", IsRequired = true)] public bool Available { get; set; }
+        [DataMember(Name = "offset", IsRequired = true)] public int Offset { get; set; }
+        [DataMember(Name = "total", IsRequired = true)] public int Total { get; set; }
+        [DataMember(Name = "rows", IsRequired = true)] public PluginReminderRow[] Rows { get; set; }
+    }
+
+    internal sealed class PluginReminderSnapshot
+    {
+        internal string Revision;
+        internal string Date;
+        internal bool Available;
+        internal PluginReminderRow[] Rows;
+
+        internal PluginReminderPage Page(int offset)
+        {
+            if (offset < 0 || offset > Rows.Length) throw new ArgumentOutOfRangeException("offset");
+            int count = Math.Min(PluginReminderPage.PageSize, Rows.Length - offset);
+            PluginReminderRow[] page = new PluginReminderRow[count];
+            Array.Copy(Rows, offset, page, 0, count);
+            return new PluginReminderPage { Revision = Revision, Date = Date, Available = Available,
+                Offset = offset, Total = Rows.Length, Rows = page };
+        }
+    }
+
     [DataContract]
     internal sealed class PluginRequest
     {
@@ -85,6 +128,7 @@ namespace AppShelf
         [DataMember(Name = "locale", EmitDefaultValue = false)] public string Locale { get; set; }
         [DataMember(Name = "dataDirectory", EmitDefaultValue = false)] public string DataDirectory { get; set; }
         [DataMember(Name = "commandId", EmitDefaultValue = false)] public string CommandId { get; set; }
+        [DataMember(Name = "reminderPage", EmitDefaultValue = false)] public PluginReminderPage ReminderPage { get; set; }
     }
 
     [DataContract]
@@ -99,6 +143,7 @@ namespace AppShelf
         [DataMember(Name = "notifications", EmitDefaultValue = false)] public PluginNotice[] Notifications { get; set; }
         [DataMember(Name = "widgets", EmitDefaultValue = false)] public PluginWidget[] Widgets { get; set; }
         [DataMember(Name = "error", EmitDefaultValue = false)] public string Error { get; set; }
+        [DataMember(Name = "reminderRevision", EmitDefaultValue = false)] public string ReminderRevision { get; set; }
     }
 
     internal static class PluginFrame
@@ -294,11 +339,19 @@ namespace AppShelf
             if (!reply.Ok)
             {
                 if (!TextWithin(reply.Error, 1000) || reply.Commands != null ||
-                    reply.Notifications != null || reply.Widgets != null || reply.PluginId != null || reply.PluginVersion != null)
+                    reply.Notifications != null || reply.Widgets != null || reply.PluginId != null || reply.PluginVersion != null ||
+                    reply.ReminderRevision != null)
                     throw new InvalidDataException("Invalid plugin error response.");
                 return;
             }
             if (reply.Error != null) throw new InvalidDataException("Unexpected plugin error.");
+            if (request.Method == "syncReminders")
+            {
+                if (reply.ReminderRevision != request.ReminderPage.Revision)
+                    throw new InvalidDataException("Reminder revision acknowledgement mismatch.");
+            }
+            else if (reply.ReminderRevision != null)
+                throw new InvalidDataException("Unexpected reminder acknowledgement.");
             if (request.Method == "getWidgets") ValidateWidgets(reply.Widgets);
             else if (reply.Widgets != null) throw new InvalidDataException("Unexpected plugin widgets.");
             if (request.Method == "hello")
@@ -364,10 +417,43 @@ namespace AppShelf
                 case "getWidgets":
                     if (!capabilities.Contains("widget")) throw new InvalidOperationException("Plugin has no widgets.");
                     break;
+                case "syncReminders":
+                    if (!capabilities.Contains("reminders.read"))
+                        throw new InvalidOperationException("Plugin has no reminder read capability.");
+                    ValidateReminderPage(request.ReminderPage);
+                    break;
                 case "ping":
                 case "shutdown": break;
                 default: throw new InvalidOperationException("Unknown plugin method.");
             }
+        }
+
+        private static void ValidateReminderPage(PluginReminderPage page)
+        {
+            DateTime date;
+            if (page == null || !TextWithin(page.Revision, 128) ||
+                !DateTime.TryParseExact(page.Date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out date) ||
+                page.Offset < 0 || page.Total < page.Offset || page.Rows == null ||
+                page.Rows.Length != Math.Min(PluginReminderPage.PageSize, page.Total - page.Offset) ||
+                (!page.Available && page.Total != 0))
+                throw new InvalidOperationException("Invalid reminder page.");
+            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (PluginReminderRow item in page.Rows)
+            {
+                DateTime due;
+                if (item == null || !TextWithin(item.Id, 128) || !ids.Add(item.Id) ||
+                    !TextWithin(item.Title, 200) || !TextWithin(item.Repeat, 32) ||
+                    !DateTime.TryParseExact(item.DueLocal, "yyyy-MM-dd'T'HH:mm:ss",
+                        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out due) ||
+                    due.Date != date.Date || (item.Completed && item.Scheduled))
+                    throw new InvalidOperationException("Invalid reminder row.");
+            }
+        }
+
+        internal Task<PluginResponse> SyncRemindersAsync(PluginReminderPage page, int timeoutMs, CancellationToken cancel)
+        {
+            return Exchange(new PluginRequest { Method = "syncReminders", ReminderPage = page }, timeoutMs, cancel);
         }
 
         private static void ObserveFault(Task<PluginResponse> io)

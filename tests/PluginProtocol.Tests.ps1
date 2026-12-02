@@ -128,8 +128,52 @@ public static class PluginProtocolTests {
         noneAvailable.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
         Assert(noneAvailable.GetWidgetsAsync(1000,none).GetAwaiter().GetResult().Widgets.Length==0,"empty snapshot");
     }
+    static void ReminderChecks() {
+        CancellationToken none = CancellationToken.None;
+        PluginReminderSnapshot source = new PluginReminderSnapshot { Revision="2026-12-02:test",
+            Date="2026-12-02", Available=true, Rows=new PluginReminderRow[17] };
+        for(int i=0;i<source.Rows.Length;i++) source.Rows[i]=new PluginReminderRow { Id="row"+i,
+            Title="Дело", DueLocal="2026-12-02T12:00:00", Repeat="once", Scheduled=true };
+        PluginResponse first=Ok(2); first.ReminderRevision=source.Revision;
+        PluginResponse last=Ok(3); last.ReminderRevision=source.Revision;
+        MemoryStream send=new MemoryStream();
+        PluginProtocolSession session=Session(send,Frames(Hello(),first,last),delegate {},"window","reminders.read");
+        session.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+        session.SyncRemindersAsync(source.Page(0),1000,none).GetAwaiter().GetResult();
+        session.SyncRemindersAsync(source.Page(16),1000,none).GetAwaiter().GetResult();
+        send.Position=0; PluginFrame.Read<PluginRequest>(send);
+        PluginRequest page=PluginFrame.Read<PluginRequest>(send);
+        Assert(page.Method=="syncReminders" && page.ReminderPage.Rows.Length==16 &&
+            page.ReminderPage.Rows[0].Title=="Дело" && page.ReminderPage.Total==17,"reminder first page");
+        Assert(PluginFrame.Read<PluginRequest>(send).ReminderPage.Rows.Length==1,"reminder final page");
+        PluginProtocolSession old=Session(new MemoryStream(),Frames(Hello(),Ok(2)),delegate {},"window");
+        old.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+        Reject<InvalidOperationException>(delegate { old.SyncRemindersAsync(source.Page(0),1000,none).GetAwaiter().GetResult(); },"undeclared reminder read");
+        old.PingAsync(1000,none).GetAwaiter().GetResult();
+        Assert(!old.Failed,"old plugin unchanged");
+        foreach(string reason in new[]{"missing","wrong","unexpected","error"}) {
+            PluginResponse bad=Ok(2);
+            if(reason!="missing") bad.ReminderRevision="wrong";
+            if(reason=="error") { bad.Ok=false; bad.Error="no"; }
+            int abort=0;
+            PluginProtocolSession invalid=Session(new MemoryStream(),Frames(Hello(),bad),delegate { abort++; },"window","reminders.read");
+            invalid.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+            Reject<InvalidDataException>(delegate {
+                if(reason=="unexpected") invalid.PingAsync(1000,none).GetAwaiter().GetResult();
+                else invalid.SyncRemindersAsync(source.Page(0),1000,none).GetAwaiter().GetResult();
+            },"reminder "+reason);
+            Assert(invalid.Failed && abort==1,"reminder invalid abort "+reason);
+        }
+        PluginProtocolSession bounded=Session(new MemoryStream(),Frames(Hello(),Ok(2)),delegate {},"window","reminders.read");
+        bounded.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+        source.Rows[0].Title=new string('x',201);
+        Reject<InvalidOperationException>(delegate { bounded.SyncRemindersAsync(source.Page(0),1000,none).GetAwaiter().GetResult(); },"oversized row");
+        bounded.PingAsync(1000,none).GetAwaiter().GetResult();
+        Assert(!bounded.Failed,"local page rejection not fatal");
+    }
     public static void Run() {
         WidgetChecks();
+        ReminderChecks();
         CancellationToken none=CancellationToken.None;
         using (MemoryStream s=Frames(Hello())) {
             Assert(s.ReadByte()>0 && s.Length<65540,"little endian header");

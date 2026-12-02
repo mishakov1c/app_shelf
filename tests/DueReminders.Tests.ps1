@@ -426,6 +426,44 @@ public static class DueReminderTests
         Console.WriteLine("PASS: future completion, restore, individual recurring move, stale and atomic batch checks");
     }
 
+    private static void ReminderSnapshot()
+    {
+        DateTime now = DateTime.Now;
+        ReminderDocument doc = new ReminderDocument();
+        doc.Reminders.Add(new ReminderItem { Id="later", Title="Later", Repeat="once", Active=true,
+            DueLocal=ReminderStore.ToValue(now.Date.AddHours(20)) });
+        doc.Reminders.Add(new ReminderItem { Id="done", Title="Done", Repeat="once", Active=false, TaskCompleted=true,
+            DueLocal=ReminderStore.ToValue(now.Date.AddHours(8)) });
+        doc.Reminders.Add(new ReminderItem { Id="fired", Title="Fired", Repeat="once", Active=false, TaskCompleted=false,
+            DueLocal=ReminderStore.ToValue(now.Date.AddHours(10)) });
+        doc.Reminders.Add(new ReminderItem { Id="past", Title="Past", Repeat="once", Active=true,
+            DueLocal=ReminderStore.ToValue(now.Date.AddDays(-1)) });
+        doc.Reminders.Add(new ReminderItem { Id="tomorrow", Title="Tomorrow", Repeat="daily", Active=true,
+            DueLocal=ReminderStore.ToValue(now.Date.AddDays(1)) });
+        ReminderStore.Save(doc);
+        MainWindow w=Open();
+        try
+        {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            PluginReminderSnapshot first=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now});
+            Assert(first.Available && first.Rows.Length==3 && first.Rows[0].Id=="done" && first.Rows[0].Completed &&
+                !first.Rows[1].Completed && !first.Rows[1].Scheduled && first.Rows[2].Scheduled,"incorrect day snapshot");
+            PluginReminderSnapshot same=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now});
+            Assert(same.Revision==first.Revision,"unchanged snapshot revision changed");
+            ReminderDocument live=(ReminderDocument)Get(w,"_reminderDocument");
+            live.Reminders[0].Title="Changed";
+            PluginReminderSnapshot changed=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now});
+            Assert(changed.Revision!=first.Revision && first.Rows[2].Title=="Later","revision or immutable snapshot failed");
+            PluginReminderSnapshot tomorrow=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now.AddDays(1)});
+            Assert(tomorrow.Rows.Length==1 && tomorrow.Rows[0].Id=="tomorrow" && tomorrow.Revision!=changed.Revision,"day rollover");
+            live.Reminders[0].Title=new string('x',201);
+            PluginReminderSnapshot invalid=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now});
+            Assert(!invalid.Available && invalid.Rows.Length==0,"oversize snapshot not rejected");
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: bounded current-day snapshot, states, revision, isolation and rollover");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -444,6 +482,7 @@ public static class DueReminderTests
         ReopenUnacknowledgedAlertAfterShutdown();
         TaskCompletion();
         FutureTaskActions();
+        ReminderSnapshot();
     }
 }
 '@

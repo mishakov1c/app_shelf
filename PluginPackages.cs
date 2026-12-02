@@ -134,7 +134,7 @@ namespace AppShelf
             @"\A(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\z",
             RegexOptions.CultureInvariant);
         private static readonly HashSet<string> Capabilities = new HashSet<string>(
-            new[] { "command", "window", "background", "settings", "notification", "widget" },
+            new[] { "command", "window", "background", "settings", "notification", "widget", "reminders.read" },
             StringComparer.Ordinal);
 
         internal PluginPackageStore(string profileRoot)

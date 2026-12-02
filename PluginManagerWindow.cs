@@ -110,6 +110,7 @@ namespace AppShelf
                     case "notification": return UiLanguage.T("уведомления", "notifications");
                     case "background": return UiLanguage.T("фоновая работа", "background operation");
                     case "widget": return UiLanguage.T("виджеты", "widgets");
+                    case "reminders.read": return UiLanguage.T("чтение напоминаний за сегодня", "read today's reminders");
                     default: return capability;
                 }
             }));
@@ -726,6 +727,8 @@ namespace AppShelf
     {
         private PluginRuntime _pluginRuntime;
         private DispatcherTimer _pluginHealthTimer;
+        private DispatcherTimer _pluginReminderTimer;
+        private bool _pluginReminderSyncBusy;
         private DispatcherTimer _pluginNoticeTimer;
         private readonly Queue<PluginDelivery> _pluginNotices = new Queue<PluginDelivery>();
         private bool _pluginRuntimeStopping;
@@ -829,6 +832,20 @@ namespace AppShelf
             _pluginNoticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
             _pluginNoticeTimer.Tick += delegate { DeliverPluginNotice(); };
             _pluginHealthTimer.Start();
+            _pluginReminderTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _pluginReminderTimer.Tick += async delegate
+            {
+                if (_pluginRuntimeStopping || _pluginReminderSyncBusy || !runtime.HasReminderReaders()) return;
+                _pluginReminderSyncBusy = true;
+                try
+                {
+                    PluginReminderSnapshot snapshot = CreatePluginReminderSnapshot(DateTime.Now);
+                    await runtime.SyncReminderReadersAsync(snapshot);
+                }
+                catch (Exception error) { ConfigStore.Log(error); }
+                finally { _pluginReminderSyncBusy = false; }
+            };
+            _pluginReminderTimer.Start();
             try
             {
                 await runtime.StartBackgroundsAsync();
@@ -844,6 +861,7 @@ namespace AppShelf
             _pluginRuntimeStopping = true;
             if (_pluginWidgets != null) _pluginWidgets.Clear();
             if (_pluginHealthTimer != null) _pluginHealthTimer.Stop();
+            if (_pluginReminderTimer != null) _pluginReminderTimer.Stop();
             if (_pluginNoticeTimer != null) _pluginNoticeTimer.Stop();
             _pluginNotices.Clear();
             if (_pluginRuntime != null) _pluginRuntime.Dispose();

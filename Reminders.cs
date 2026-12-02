@@ -1073,6 +1073,57 @@ namespace AppShelf
             return true;
         }
 
+        // Capture on the dispatcher; the plugin worker receives only immutable DTOs.
+        // Include acknowledged unfinished rows and completed rows for this day.
+        // Past-day overdue policy and projection of future recurrence slots are separate.
+        private PluginReminderSnapshot CreatePluginReminderSnapshot(DateTime now)
+        {
+            Dispatcher.VerifyAccess();
+            string date = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            PluginReminderSnapshot snapshot = new PluginReminderSnapshot
+            {
+                Date = date, Available = _remindersCanSave && _reminderDocument != null,
+                Revision = date + ":unavailable", Rows = new PluginReminderRow[0]
+            };
+            if (!snapshot.Available) return snapshot;
+            List<ReminderItem> selected = new List<ReminderItem>();
+            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ReminderItem item in _reminderDocument.Reminders)
+            {
+                DateTime due;
+                if (item == null || !ReminderStore.TryParse(item.DueLocal, out due) || due.Date != now.Date) continue;
+                // Legacy files may contain oversized/duplicate identifiers. Fail the snapshot
+                // explicitly rather than truncate identifiers or expose ambiguous targets.
+                if (String.IsNullOrWhiteSpace(item.Id) || item.Id.Length > 128 || item.Id.IndexOf('\0') >= 0 ||
+                    String.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 200 || item.Title.IndexOf('\0') >= 0 ||
+                    !ids.Add(item.Id))
+                {
+                    snapshot.Available = false;
+                    return snapshot;
+                }
+                selected.Add(item);
+            }
+            selected.Sort(delegate(ReminderItem x, ReminderItem y)
+            {
+                int order = String.CompareOrdinal(x.DueLocal, y.DueLocal);
+                return order != 0 ? order : String.CompareOrdinal(x.Id, y.Id);
+            });
+            List<PluginReminderRow> rows = new List<PluginReminderRow>();
+            foreach (ReminderItem item in selected)
+                rows.Add(new PluginReminderRow { Id = item.Id, Title = item.Title, DueLocal = item.DueLocal,
+                    Repeat = item.Repeat, Scheduled = item.Active, Completed = ReminderStore.IsTaskCompleted(item) });
+            // Hash the actual selected states, including fields not exposed to the plugin.
+            // No hash or reminder text is persisted or logged.
+            using (MemoryStream stream = new MemoryStream())
+            using (System.Security.Cryptography.SHA256 hash = System.Security.Cryptography.SHA256.Create())
+            {
+                new DataContractJsonSerializer(typeof(ReminderItem[])).WriteObject(stream, selected.ToArray());
+                snapshot.Revision = date + ":" + Convert.ToBase64String(hash.ComputeHash(stream.ToArray()));
+            }
+            snapshot.Rows = rows.ToArray();
+            return snapshot;
+        }
+
         private void RefreshReminderViewsAfterMutation()
         {
             // Keep the parallel pending queues aligned; never display an obsolete
