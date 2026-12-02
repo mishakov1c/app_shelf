@@ -132,7 +132,8 @@ public static class DeliveryProcessCheck {
                     Button done = Buttons(alert).Find(b => Convert.ToString(b.Content) == "\u0413\u043e\u0442\u043e\u0432\u043e");
                     Assert(done != null, "Done button missing");
                     done.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    Assert(!Load().Reminders[1].PendingAlert, "Done did not acknowledge on disk");
+                    Assert(!Load().Reminders[1].PendingAlert && Load().Reminders[1].TaskCompleted == true &&
+                        ReminderStore.IsTaskCompleted(Load().Reminders[1]), "Done did not explicitly complete on disk");
                 } else if (stage == "snooze") {
                     Button button = Buttons(alert).Find(b => b.ToolTip != null);
                     Assert(button != null, "Quick snooze missing");

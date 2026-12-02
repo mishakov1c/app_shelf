@@ -106,7 +106,8 @@ public static class DueReminderTests
         for (int i = 0; i < oldDates.Length; i++)
         {
             ReminderItem item = document.Reminders[i];
-            if (item.Repeat == "once") Assert(!item.Active && item.DueLocal == oldDates[i], "Once transition is incorrect");
+            if (item.Repeat == "once") Assert(!item.Active && item.DueLocal == oldDates[i] &&
+                item.TaskCompleted == false && !ReminderStore.IsTaskCompleted(item), "Once delivery incorrectly completed task");
             else
             {
                 DateTime next, old;
@@ -128,7 +129,8 @@ public static class DueReminderTests
             bool recognized = false;
             for (int j = 0; j < oldDates.Length; j++)
                 if (document.Reminders[j].Id == history.ParentId && history.DueLocal == oldDates[j]) recognized = true;
-            Assert(!history.Active && history.Repeat == "once" && recognized && parents.Add(history.ParentId),
+            Assert(!history.Active && history.Repeat == "once" && history.TaskCompleted == false &&
+                !ReminderStore.IsTaskCompleted(history) && recognized && parents.Add(history.ParentId),
                 "Unexpected historical reminder or duplicate");
         }
     }
@@ -173,6 +175,10 @@ public static class DueReminderTests
             // Test's placeholder alert never opens; simulate user acknowledgement
             // of the queued batch instead of merely throwing its in-memory names away.
             Acknowledge(window, new List<string>(PendingIds(window)));
+            foreach (ReminderItem row in Load().Reminders)
+                if (!row.Active && row.Repeat == "once")
+                    Assert(!row.PendingAlert && row.TaskCompleted == false && !ReminderStore.IsTaskCompleted(row),
+                        "Delivery acknowledgement incorrectly completed task");
             Pending(window).Clear();
             PendingIds(window).Clear();
             Check(window);
@@ -329,6 +335,42 @@ public static class DueReminderTests
         Console.WriteLine("PASS: closing a reminder preserves it until explicit acknowledgement");
     }
 
+    private static void TaskCompletion()
+    {
+        ReminderItem legacy = new ReminderItem { Id = "legacy", Title = "Legacy", Repeat = "once",
+            DueLocal = ReminderStore.ToValue(DateTime.Now.AddDays(-1)), Active = false };
+        Assert(ReminderStore.IsTaskCompleted(legacy), "Legacy history no longer completed");
+        legacy.PendingAlert = true;
+        Assert(!ReminderStore.IsTaskCompleted(legacy), "Unacknowledged legacy reminder became completed");
+        legacy.PendingAlert = false;
+        Seed("once", "daily");
+        MainWindow window = Open();
+        try
+        {
+            Check(window);
+            ReminderDocument live = (ReminderDocument)Get(window, "_reminderDocument");
+            ReminderItem row = live.Reminders[0];
+            string next = live.Reminders[1].DueLocal;
+            MethodInfo complete = typeof(MainWindow).GetMethod("CompleteReminderTask", Private);
+            Acknowledge(window, new List<string> { row.Id });
+            Assert(!ReminderStore.IsTaskCompleted(row) && !row.PendingAlert, "Acknowledgement completed task");
+            using (FileStream locked = new FileStream(ReminderStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Assert(!(bool)complete.Invoke(window, new object[] { row.Id }), "Locked completion succeeded");
+                Assert(!ReminderStore.IsTaskCompleted(row), "Failed save changed live task");
+            }
+            Assert((bool)complete.Invoke(window, new object[] { row.Id }), "Explicit completion failed");
+            Assert(ReminderStore.IsTaskCompleted(row) && ReminderStore.IsTaskCompleted(Load().Reminders[0]),
+                "Completion not persisted");
+            Assert((bool)complete.Invoke(window, new object[] { live.Reminders[2].Id }), "Recurring occurrence completion failed");
+            Assert(live.Reminders[1].Active && live.Reminders[1].DueLocal == next &&
+                Load().Reminders[1].DueLocal == next, "Completing child changed recurring schedule");
+            Assert(!(bool)complete.Invoke(window, new object[] { "daily" }), "Parent accidentally completed");
+        }
+        finally { window.Close(); }
+        Console.WriteLine("PASS: delivery and explicit completion independent; legacy, persistence, failure and recurring schedule");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -345,6 +387,7 @@ public static class DueReminderTests
         RestartBeforeRecovery();
         HiddenStartupAfterDueShowsAlert();
         ReopenUnacknowledgedAlertAfterShutdown();
+        TaskCompletion();
     }
 }
 '@

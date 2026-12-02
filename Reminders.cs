@@ -74,6 +74,16 @@ namespace AppShelf
         // Distinguishes an intentional snooze from a stale hourly notification.
         [DataMember(Name = "snoozed", EmitDefaultValue = false)]
         public bool Snoozed;
+
+        // Delivery and task completion are independent. Missing values are legacy:
+        // active or unacknowledged rows are unfinished; acknowledged history stays completed.
+        [DataMember(Name = "taskCompleted", EmitDefaultValue = false)]
+        public bool? TaskCompleted;
+
+        internal ReminderItem Copy()
+        {
+            return (ReminderItem)MemberwiseClone();
+        }
     }
 
     [DataContract]
@@ -277,6 +287,12 @@ namespace AppShelf
                 DateTime.DaysInMonth(2000, item.RepeatMonth ?? date.Month);
         }
 
+        internal static bool IsTaskCompleted(ReminderItem item)
+        {
+            return item != null && !item.Active && item.Repeat == "once" &&
+                (item.TaskCompleted ?? !item.PendingAlert);
+        }
+
         internal static ReminderItem AfterOccurrence(ReminderItem item, DateTime now)
         {
             if (!IsValid(item)) throw new InvalidDataException(UiLanguage.T("Некорректное напоминание.", "Invalid reminder."));
@@ -290,13 +306,18 @@ namespace AppShelf
                 QuietHoursEnabled = item.QuietHoursEnabled,
                 QuietStartHour = item.QuietStartHour, QuietEndHour = item.QuietEndHour,
                 ParentId = item.ParentId, PendingAlert = item.PendingAlert,
+                TaskCompleted = item.TaskCompleted,
                 // Older saved snoozes have no marker, but active child occurrences
                 // only arise from user rescheduling/snoozing.
                 Snoozed = item.Snoozed || (item.Repeat == "once" && item.Active &&
                     !String.IsNullOrWhiteSpace(item.ParentId))
             };
             if (date > now || !item.Active) return next;
-            if (item.Repeat == "once") next.Active = false;
+            if (item.Repeat == "once")
+            {
+                next.Active = false;
+                next.TaskCompleted = false;
+            }
             else if (item.Repeat == "hourly")
             {
                 int interval = HourlyInterval(item);
@@ -733,7 +754,7 @@ namespace AppShelf
                                     QuietHoursEnabled = quietRule.QuietHoursEnabled,
                                     QuietStartHour = quietRule.QuietStartHour,
                                     QuietEndHour = quietRule.QuietEndHour,
-                                    PendingAlert = false, Snoozed = item.Snoozed
+                                    PendingAlert = false, Snoozed = item.Snoozed, TaskCompleted = false
                                 };
                                 pending.Reminders[i] = postponed;
                                 skipped.Add(new KeyValuePair<ReminderItem, ReminderItem>(item, postponed));
@@ -768,7 +789,7 @@ namespace AppShelf
                         {
                             Id = Guid.NewGuid().ToString("N"), ParentId = item.Id,
                             Title = item.Title, DueLocal = ReminderStore.ToValue(firedAt),
-                            Repeat = "once", Active = false, PendingAlert = true,
+                            Repeat = "once", Active = false, PendingAlert = true, TaskCompleted = false,
                             QuietHoursEnabled = item.Repeat == "hourly" && item.QuietHoursEnabled,
                             QuietStartHour = item.Repeat == "hourly" ? item.QuietStartHour : null,
                             QuietEndHour = item.Repeat == "hourly" ? item.QuietEndHour : null
@@ -800,6 +821,7 @@ namespace AppShelf
                     change.Key.QuietStartHour = change.Value.QuietStartHour;
                     change.Key.QuietEndHour = change.Value.QuietEndHour;
                     change.Key.Snoozed = change.Value.Snoozed;
+                    change.Key.TaskCompleted = change.Value.TaskCompleted;
                 }
                 int occurrenceIndex = 0;
                 foreach (KeyValuePair<ReminderItem, ReminderItem> change in due)
@@ -813,6 +835,7 @@ namespace AppShelf
                     change.Key.RepeatMonth = change.Value.RepeatMonth;
                     change.Key.RepeatWeekdays = change.Value.RepeatWeekdays;
                     change.Key.Snoozed = change.Value.Snoozed;
+                    change.Key.TaskCompleted = change.Value.TaskCompleted;
                     ReminderItem alertItem = change.Key.Repeat == "once"
                         ? change.Key : newOccurrences[occurrenceIndex++];
                     _pendingReminderNames.Add(alertItem.Title);
@@ -868,7 +891,9 @@ namespace AppShelf
                     RepeatHours = item.RepeatHours, ParentId = item.ParentId,
                     QuietHoursEnabled = item.QuietHoursEnabled,
                     QuietStartHour = item.QuietStartHour, QuietEndHour = item.QuietEndHour,
-                    PendingAlert = false, Snoozed = item.Snoozed
+                    PendingAlert = false, Snoozed = item.Snoozed,
+                    // Acknowledgement alone cannot promote a legacy pending row to done.
+                    TaskCompleted = item.TaskCompleted ?? false
                 };
                 pending.Reminders[i] = copy;
                 changed.Add(item);
@@ -876,7 +901,40 @@ namespace AppShelf
             if (changed.Count == 0) return false;
             try { ReminderStore.Save(pending); }
             catch (Exception error) { ConfigStore.Log(error); return false; }
-            foreach (ReminderItem item in changed) item.PendingAlert = false;
+            foreach (ReminderItem item in changed)
+            {
+                item.PendingAlert = false;
+                item.TaskCompleted = item.TaskCompleted ?? false;
+            }
+            UpdateReminderList();
+            return true;
+        }
+
+        // First-stage task action: explicitly finish a delivered one-time occurrence.
+        // Future/recurring occurrences and undo will use the shared task action service.
+        private bool CompleteReminderTask(string id)
+        {
+            if (!_remindersCanSave || _reminderDocument == null || String.IsNullOrEmpty(id)) return false;
+            int index = _reminderDocument.Reminders.FindIndex(delegate(ReminderItem item) { return item.Id == id; });
+            if (index < 0) return false;
+            ReminderItem original = _reminderDocument.Reminders[index];
+            if (original.Active || original.Repeat != "once") return false;
+            if (ReminderStore.IsTaskCompleted(original) && !original.PendingAlert) return true;
+            ReminderItem completed = original.Copy();
+            completed.TaskCompleted = true;
+            completed.PendingAlert = false;
+            ReminderDocument pending = new ReminderDocument
+            {
+                Version = _reminderDocument.Version,
+                Reminders = new List<ReminderItem>(_reminderDocument.Reminders)
+            };
+            pending.Reminders[index] = completed;
+            if (!SaveReminders(pending)) return false;
+            original.TaskCompleted = true;
+            original.PendingAlert = false;
+            _dismissedReminderAlertIds.Remove(id);
+            UpdateReminderChip();
+            UpdateReminderList();
             return true;
         }
 
@@ -902,7 +960,7 @@ namespace AppShelf
                 int index = pending.Reminders.FindIndex(delegate(ReminderItem item) { return item.Id == id; });
                 if (index < 0) return false;
                 ReminderItem original = pending.Reminders[index];
-                if (original.Repeat != "once" || original.Active) return false;
+                if (original.Repeat != "once" || original.Active || original.TaskCompleted == true) return false;
                 ReminderItem quietRule = QuietRuleForOccurrence(original);
                 DateTime snoozedUntil = quietRule == null ? when :
                     ReminderStore.FirstNonQuietHour(quietRule, when);
@@ -916,7 +974,7 @@ namespace AppShelf
                     QuietHoursEnabled = quietRule != null && quietRule.QuietHoursEnabled,
                     QuietStartHour = quietRule == null ? null : quietRule.QuietStartHour,
                     QuietEndHour = quietRule == null ? null : quietRule.QuietEndHour,
-                    PendingAlert = false, Snoozed = true
+                    PendingAlert = false, Snoozed = true, TaskCompleted = false
                 };
                 pending.Reminders[index] = updated;
                 updates.Add(new KeyValuePair<ReminderItem, ReminderItem>(original, updated));
@@ -931,6 +989,7 @@ namespace AppShelf
                 change.Key.QuietStartHour = change.Value.QuietStartHour;
                 change.Key.QuietEndHour = change.Value.QuietEndHour;
                 change.Key.Snoozed = change.Value.Snoozed;
+                change.Key.TaskCompleted = change.Value.TaskCompleted;
             }
             UpdateReminderChip();
             UpdateReminderList();
@@ -1075,6 +1134,7 @@ namespace AppShelf
                     delegate(ReminderItem item) { return item != null && item.Id == id; });
                 if (_dismissedReminderAlertIds.Contains(id)) continue;
                 if (SnoozedAlertInQuietHours(occurrence, now)) continue;
+                if (occurrence == null || !occurrence.PendingAlert || ReminderStore.IsTaskCompleted(occurrence)) continue;
                 if (SuppressHourlyAlert(occurrence, now)) suppressed.Add(id);
                 else
                 {
@@ -1174,7 +1234,7 @@ namespace AppShelf
                 done.Click += delegate
                 {
                     if (!ids.Contains(occurrenceId)) return;
-                    if (!AcknowledgeReminderAlert(new string[] { occurrenceId }))
+                    if (!CompleteReminderTask(occurrenceId))
                     {
                         MessageBox.Show(dialog,
                             UiLanguage.T("Не удалось сохранить подтверждение напоминания. Повтори действие.", "Could not save reminder acknowledgment. Try again."),
@@ -1302,7 +1362,7 @@ namespace AppShelf
 
         private static bool IsCompletedReminder(ReminderItem item)
         {
-            return item != null && !item.Active && item.Repeat == "once";
+            return ReminderStore.IsTaskCompleted(item);
         }
 
         private bool CanRemoveCompletedReminder(ReminderItem item)
@@ -1495,6 +1555,8 @@ namespace AppShelf
             List<ReminderItem> reminders = new List<ReminderItem>(_reminderDocument.Reminders);
             reminders.Sort(delegate(ReminderItem x, ReminderItem y)
             {
+                bool xDone = ReminderStore.IsTaskCompleted(x), yDone = ReminderStore.IsTaskCompleted(y);
+                if (xDone != yDone) return xDone ? 1 : -1;
                 if (x.Active != y.Active) return x.Active ? -1 : 1;
                 return String.CompareOrdinal(x.DueLocal, y.DueLocal);
             });
@@ -1519,6 +1581,14 @@ namespace AppShelf
                     VerticalAlignment = VerticalAlignment.Center };
                 DockPanel.SetDock(commands, Dock.Right);
                 body.Children.Add(commands);
+                if (!item.Active && item.Repeat == "once" && !ReminderStore.IsTaskCompleted(item) &&
+                    !_openReminderAlertIds.Contains(item.Id) && !_pendingReminderIds.Contains(item.Id))
+                {
+                    Button finish = ActionButton(UiLanguage.T("Выполнить", "Complete"), false);
+                    finish.IsEnabled = _remindersCanSave;
+                    finish.Click += delegate { CompleteReminderTask(item.Id); };
+                    commands.Children.Add(finish);
+                }
                 Button edit = ActionButton(UiLanguage.T("Изменить", "Edit"), false);
                 edit.IsEnabled = _remindersCanSave;
                 edit.Margin = new Thickness(8, 0, 3, 0);
@@ -1556,14 +1626,16 @@ namespace AppShelf
                     select.Unchecked += delegate { _selectedReminderIds.Remove(item.Id); UpdateRemoveSelectedButton(); };
                     info.Children.Add(select);
                 }
-                TextBlock title = Text(item.Title, 14, item.Active ? WhiteBrush : MutedBrush);
+                TextBlock title = Text(item.Title, 14, ReminderStore.IsTaskCompleted(item) ? MutedBrush : WhiteBrush);
                 title.FontWeight = FontWeights.SemiBold;
                 title.TextTrimming = TextTrimming.CharacterEllipsis;
                 info.Children.Add(title);
                 DateTime due;
                 ReminderStore.TryParse(item.DueLocal, out due);
                 string repeat = ReminderStore.RepeatLabel(item);
-                string status = item.Active ? "" : UiLanguage.T(" · выполнено", " · completed");
+                string status = item.Active ? "" : ReminderStore.IsTaskCompleted(item)
+                    ? UiLanguage.T(" · выполнено", " · completed")
+                    : UiLanguage.T(" · сработало, не выполнено", " · fired, not completed");
                 TextBlock summary = Text(due.ToString("dd.MM.yyyy HH:mm", CultureInfo.CurrentCulture) +
                     " · " + repeat + status, 11.5, MutedBrush);
                 info.Children.Add(summary);
@@ -1861,7 +1933,7 @@ namespace AppShelf
                 {
                     Id = existing == null ? Guid.NewGuid().ToString("N") : existing.Id,
                     Title = title.Text.Trim(), DueLocal = ReminderStore.ToValue(chosen),
-                    Repeat = recurrence, Active = true,
+                    Repeat = recurrence, Active = true, TaskCompleted = false,
                     RepeatWeekdays = recurrence == "custom_weekdays" ? (int?)selectedWeekdays : null,
                     RepeatHours = recurrence == "hourly" && repeatHours.SelectedIndex > 0
                         ? (int?)(repeatHours.SelectedIndex + 1) : null,
@@ -1924,6 +1996,9 @@ namespace AppShelf
                     existing.QuietHoursEnabled = edited.QuietHoursEnabled;
                     existing.QuietStartHour = edited.QuietStartHour;
                     existing.QuietEndHour = edited.QuietEndHour;
+                    existing.TaskCompleted = edited.TaskCompleted;
+                    existing.PendingAlert = edited.PendingAlert;
+                    existing.Snoozed = edited.Snoozed;
                 }
                 UpdateReminderChip();
                 UpdateReminderList();
