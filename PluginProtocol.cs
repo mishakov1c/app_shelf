@@ -108,6 +108,7 @@ namespace AppShelf
         [DataMember(Name = "revision", IsRequired = true)] public string Revision { get; set; }
         [DataMember(Name = "date", IsRequired = true)] public string Date { get; set; }
         [DataMember(Name = "available", IsRequired = true)] public bool Available { get; set; }
+        [DataMember(Name = "supportsSkip", EmitDefaultValue = false)] public bool SupportsSkip { get; set; }
         [DataMember(Name = "offset", IsRequired = true)] public int Offset { get; set; }
         [DataMember(Name = "total", IsRequired = true)] public int Total { get; set; }
         [DataMember(Name = "rows", IsRequired = true)] public PluginReminderRow[] Rows { get; set; }
@@ -127,7 +128,7 @@ namespace AppShelf
             PluginReminderRow[] page = new PluginReminderRow[count];
             Array.Copy(Rows, offset, page, 0, count);
             return new PluginReminderPage { Revision = Revision, Date = Date, Available = Available,
-                Offset = offset, Total = Rows.Length, Rows = page };
+                Offset = offset, Total = Rows.Length, Rows = page, SupportsSkip = true };
         }
     }
 
