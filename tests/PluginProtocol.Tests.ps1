@@ -166,6 +166,9 @@ public static class PluginProtocolTests {
         }
         PluginProtocolSession bounded=Session(new MemoryStream(),Frames(Hello(),Ok(2)),delegate {},"window","reminders.read");
         bounded.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+        source.Rows[0].Projected=true;
+        Reject<InvalidOperationException>(delegate { bounded.SyncRemindersAsync(source.Page(0),1000,none).GetAwaiter().GetResult(); },"invalid projection");
+        source.Rows[0].Projected=false;
         source.Rows[0].Title=new string('x',201);
         Reject<InvalidOperationException>(delegate { bounded.SyncRemindersAsync(source.Page(0),1000,none).GetAwaiter().GetResult(); },"oversized row");
         bounded.PingAsync(1000,none).GetAwaiter().GetResult();

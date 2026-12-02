@@ -96,6 +96,8 @@ namespace AppShelf
         [DataMember(Name = "completed", IsRequired = true)] public bool Completed { get; set; }
         [DataMember(Name = "scheduled", IsRequired = true)] public bool Scheduled { get; set; }
         [DataMember(Name = "schedule", EmitDefaultValue = false)] public PluginReminderSchedule Schedule { get; set; }
+        [DataMember(Name = "seriesId", EmitDefaultValue = false)] public string SeriesId { get; set; }
+        [DataMember(Name = "projected", EmitDefaultValue = false)] public bool Projected { get; set; }
     }
 
     [DataContract]
@@ -493,6 +495,9 @@ namespace AppShelf
                     !DateTime.TryParseExact(item.DueLocal, "yyyy-MM-dd'T'HH:mm:ss",
                         System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out due) ||
                     due.Date != date.Date || (item.Completed && item.Scheduled) ||
+                    (item.SeriesId != null && !TextWithin(item.SeriesId, 128)) ||
+                    (item.Projected && (!item.Scheduled || item.Completed ||
+                        item.Repeat == "once" || !TextWithin(item.SeriesId, 128))) ||
                     (item.Schedule != null && (!item.Scheduled || item.Schedule.Repeat != item.Repeat ||
                         !IsValidReminderSchedule(item.Schedule))))
                     throw new InvalidOperationException("Invalid reminder row.");

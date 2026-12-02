@@ -1171,22 +1171,13 @@ namespace AppShelf
             DateTime cursor;
             if (!ReminderStore.IsValid(series) || !series.Active || series.Repeat == "once" ||
                 !ReminderStore.TryParse(series.DueLocal, out cursor) || slot < cursor ||
-                slot.Date != cursor.Date || ReminderStore.IsExcludedSlot(series, slot) ||
+                ReminderStore.IsExcludedSlot(series, slot) ||
                 (action != "complete" && action != "reschedule")) return null;
-            // Walk no more than 24 hourly slots in a single local day. Use the
-            // recurrence implementation itself rather than a second scheduler.
-            ReminderItem projected = series.Copy();
-            DateTime current = cursor;
+            // Use the same projection as the snapshot, including a cursor
+            // left overdue on a previous day. Do not advance that live cursor.
             try
             {
-                for (int count = 0; current < slot && count < 24; count++)
-                {
-                    projected = ReminderStore.AfterOccurrence(projected, current);
-                    DateTime next;
-                    if (!ReminderStore.TryParse(projected.DueLocal, out next) || next <= current) return null;
-                    current = next;
-                }
-                if (current != slot || ReminderStore.IsQuietHour(series, slot)) return null;
+                if (!ProjectReminderSlots(series, slot.Date).Contains(slot)) return null;
                 ReminderItem detached = new ReminderItem
                 {
                     Id = ReminderStore.OccurrenceId(series, slot), ParentId = series.Id, Title = series.Title,
@@ -1215,6 +1206,111 @@ namespace AppShelf
             }
             catch (ArgumentOutOfRangeException) { return null; }
             catch (InvalidOperationException) { return null; }
+        }
+
+        // At most 24 hourly slots (other repeat modes at most one per day).
+        // Jump over earlier days on a copy; never write or deliver here.
+        private static List<DateTime> ProjectReminderSlots(ReminderItem series, DateTime day)
+        {
+            List<DateTime> slots = new List<DateTime>();
+            DateTime due;
+            if (!ReminderStore.IsValid(series) || !series.Active || series.Repeat == "once" ||
+                !ReminderStore.TryParse(series.DueLocal, out due)) return slots;
+            day = day.Date;
+            ReminderItem cursor = series.Copy();
+            try
+            {
+                if (due.Date < day)
+                {
+                    cursor = ReminderStore.AfterOccurrence(cursor, day.AddSeconds(-1));
+                    if (!ReminderStore.TryParse(cursor.DueLocal, out due)) return slots;
+                }
+                for (int count = 0; count < 24 && due.Date == day; count++)
+                {
+                    if (!ReminderStore.IsExcludedSlot(series, due) && !ReminderStore.IsQuietHour(series, due))
+                        slots.Add(due);
+                    ReminderItem next = ReminderStore.AfterOccurrence(cursor, due);
+                    DateTime later;
+                    if (!ReminderStore.TryParse(next.DueLocal, out later) || later <= due) break;
+                    cursor = next;
+                    due = later;
+                }
+            }
+            catch (ArgumentOutOfRangeException) { }
+            catch (InvalidOperationException) { }
+            return slots;
+        }
+
+        // One transaction for stored rows and arbitrary projected slots, including
+        // multiple slots of the same series. Work exclusively on staged copies.
+        private bool ApplyPluginOccurrenceActions(List<PluginReminderRow> targets, string action, DateTime when, DateTime now)
+        {
+            ReminderDocument pending = new ReminderDocument
+            {
+                Version = _reminderDocument.Version,
+                Reminders = new List<ReminderItem>(_reminderDocument.Reminders)
+            };
+            foreach (PluginReminderRow target in targets)
+            {
+                if (target.Projected)
+                {
+                    if (action == "restore") return false;
+                    int index = pending.Reminders.FindIndex(delegate(ReminderItem candidate) { return candidate.Id == target.SeriesId; });
+                    DateTime slot;
+                    if (index < 0 || !ReminderStore.TryParse(target.DueLocal, out slot) ||
+                        pending.Reminders.Exists(delegate(ReminderItem candidate) { return candidate.Id == target.Id; }))
+                        return false;
+                    ReminderItem updated;
+                    ReminderItem detached = DetachFutureSlot(pending.Reminders[index], slot, action, when, out updated);
+                    if (detached == null || detached.Id != target.Id) return false;
+                    pending.Reminders[index] = updated;
+                    pending.Reminders.Add(detached);
+                }
+                else
+                {
+                    int index = pending.Reminders.FindIndex(delegate(ReminderItem candidate) { return candidate.Id == target.Id; });
+                    if (index < 0) return false;
+                    ReminderItem original = pending.Reminders[index];
+                    if (original.Repeat != "once" || !ReminderStore.IsValid(original) ||
+                        (action == "restore" ? !ReminderStore.IsTaskCompleted(original) : ReminderStore.IsTaskCompleted(original)))
+                        return false;
+                    ReminderItem row = original.Copy();
+                    DateTime due;
+                    if (!ReminderStore.TryParse(row.DueLocal, out due)) return false;
+                    row.PendingAlert = false;
+                    if (action == "complete") { row.Active = false; row.TaskCompleted = true; }
+                    else if (action == "restore") { row.Active = due > now; row.TaskCompleted = false; }
+                    else
+                    {
+                        ReminderItem rule = QuietRuleForOccurrence(original);
+                        DateTime scheduled;
+                        try { scheduled = ReminderStore.FirstNonQuietHour(rule, when); }
+                        catch (ArgumentOutOfRangeException) { return false; }
+                        row.DueLocal = ReminderStore.ToValue(scheduled);
+                        row.Active = true; row.TaskCompleted = false; row.Snoozed = true;
+                        row.QuietHoursEnabled = rule != null && rule.QuietHoursEnabled;
+                        row.QuietStartHour = row.QuietHoursEnabled ? rule.QuietStartHour : null;
+                        row.QuietEndHour = row.QuietHoursEnabled ? rule.QuietEndHour : null;
+                    }
+                    if (!ReminderStore.IsValid(row)) return false;
+                    pending.Reminders[index] = row;
+                }
+            }
+            if (!SavePluginReminders(pending)) return false;
+            // Retain identities held by an open editor/notification. No live write
+            // before the file transaction succeeded.
+            int originalCount = _reminderDocument.Reminders.Count;
+            for (int i = 0; i < originalCount; i++)
+            {
+                ReminderItem original = _reminderDocument.Reminders[i];
+                if (Object.ReferenceEquals(original, pending.Reminders[i])) continue;
+                original.ApplyFrom(pending.Reminders[i]);
+                _dismissedReminderAlertIds.Remove(original.Id);
+            }
+            for (int i = originalCount; i < pending.Reminders.Count; i++)
+                _reminderDocument.Reminders.Add(pending.Reminders[i]);
+            RefreshReminderViewsAfterMutation();
+            return true;
         }
 
         private bool SavePluginReminders(ReminderDocument pending)
@@ -1281,17 +1377,16 @@ namespace AppShelf
             DateTime when = DateTime.MinValue;
             if (request.DueLocal != null && (!ReminderStore.TryParse(request.DueLocal, out when) || when <= now))
                 return result;
-            List<ReminderItem> targets = new List<ReminderItem>();
+            List<PluginReminderRow> targets = new List<PluginReminderRow>();
             if (request.Ids != null)
             {
-                HashSet<string> allowed = new HashSet<string>(StringComparer.Ordinal);
-                foreach (PluginReminderRow item in snapshot.Rows) allowed.Add(item.Id);
+                Dictionary<string, PluginReminderRow> allowed = new Dictionary<string, PluginReminderRow>(StringComparer.Ordinal);
+                foreach (PluginReminderRow item in snapshot.Rows) allowed.Add(item.Id, item);
                 foreach (string id in request.Ids)
                 {
-                    if (!allowed.Contains(id)) return result;
-                    ReminderItem target = _reminderDocument.Reminders.Find(delegate(ReminderItem candidate) { return candidate.Id == id; });
-                    if (target == null) return result;
-                    targets.Add(target.Copy());
+                    PluginReminderRow target;
+                    if (!allowed.TryGetValue(id, out target)) return result;
+                    targets.Add(target);
                 }
             }
             if (request.Action == "create" || request.Action == "rename" || request.Action == "editSchedule")
@@ -1311,9 +1406,13 @@ namespace AppShelf
                 }
                 else
                 {
-                    ReminderItem target = targets[0];
-                    index = pending.Reminders.FindIndex(delegate(ReminderItem candidate) { return candidate.Id == target.Id; });
+                    PluginReminderRow selected = targets[0];
+                    if (request.Action == "editSchedule" && selected.Schedule == null) return result;
+                    if (request.Action == "rename" && selected.Projected) return result;
+                    string targetId = selected.Projected ? selected.SeriesId : selected.Id;
+                    index = pending.Reminders.FindIndex(delegate(ReminderItem candidate) { return candidate.Id == targetId; });
                     if (index < 0) return result;
+                    ReminderItem target = pending.Reminders[index];
                     if (request.Action == "editSchedule")
                     {
                         if (!target.Active || !String.IsNullOrEmpty(target.ParentId) || target.PendingAlert) return result;
@@ -1341,13 +1440,13 @@ namespace AppShelf
                 result.Status = "ok";
                 return result;
             }
-            result.Status = ApplyReminderTaskActionsCore(targets, request.Action, when, false) ? "ok" : "rejected";
+            result.Status = ApplyPluginOccurrenceActions(targets, request.Action, when, now) ? "ok" : "rejected";
             return result;
         }
 
         // Capture on the dispatcher; the plugin worker receives only immutable DTOs.
         // Include acknowledged unfinished rows and completed rows for this day.
-        // Past-day overdue policy and projection of future recurrence slots are separate.
+        // Past-day overdue policy remains separate; project today's recurrence slots without writing.
         private PluginReminderSnapshot CreatePluginReminderSnapshot(DateTime now)
         {
             Dispatcher.VerifyAccess();
@@ -1358,35 +1457,31 @@ namespace AppShelf
                 Revision = date + ":unavailable", Rows = new PluginReminderRow[0]
             };
             if (!snapshot.Available) return snapshot;
-            List<ReminderItem> selected = new List<ReminderItem>();
-            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> storedIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ReminderItem item in _reminderDocument.Reminders)
+            {
+                if (item == null || String.IsNullOrWhiteSpace(item.Id) || !storedIds.Add(item.Id))
+                {
+                    snapshot.Available = false;
+                    return snapshot;
+                }
+            }
+            List<PluginReminderRow> rows = new List<PluginReminderRow>();
+            HashSet<string> visibleIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (ReminderItem item in _reminderDocument.Reminders)
             {
                 DateTime due;
-                // Duplicate identifiers anywhere in the document would make a
-                // current-day write ambiguous, even if the duplicate is not visible.
-                if (item == null || String.IsNullOrWhiteSpace(item.Id) || !ids.Add(item.Id))
-                {
-                    snapshot.Available = false;
-                    return snapshot;
-                }
-                if (!ReminderStore.TryParse(item.DueLocal, out due) || due.Date != now.Date) continue;
+                if (!ReminderStore.TryParse(item.DueLocal, out due)) continue;
+                bool recurring = item.Repeat != "once";
+                if (!recurring && due.Date != now.Date) continue;
+                if (recurring && (!item.Active || due.Date > now.Date)) continue;
                 if (item.Id.Length > 128 || item.Id.IndexOf('\0') >= 0 ||
-                    String.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 200 || item.Title.IndexOf('\0') >= 0)
+                    String.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 200 || item.Title.IndexOf('\0') >= 0 ||
+                    (item.ParentId != null && (String.IsNullOrWhiteSpace(item.ParentId) || item.ParentId.Length > 128 || item.ParentId.IndexOf('\0') >= 0)))
                 {
                     snapshot.Available = false;
                     return snapshot;
                 }
-                selected.Add(item);
-            }
-            selected.Sort(delegate(ReminderItem x, ReminderItem y)
-            {
-                int order = String.CompareOrdinal(x.DueLocal, y.DueLocal);
-                return order != 0 ? order : String.CompareOrdinal(x.Id, y.Id);
-            });
-            List<PluginReminderRow> rows = new List<PluginReminderRow>();
-            foreach (ReminderItem item in selected)
-            {
                 PluginReminderSchedule schedule = null;
                 if (item.Active && String.IsNullOrEmpty(item.ParentId) && !item.PendingAlert)
                 {
@@ -1400,10 +1495,32 @@ namespace AppShelf
                     };
                     if (PluginProtocolSession.IsValidReminderSchedule(candidate)) schedule = candidate;
                 }
-                rows.Add(new PluginReminderRow { Id = item.Id, Title = item.Title, DueLocal = item.DueLocal,
-                    Repeat = item.Repeat, Scheduled = item.Active, Completed = ReminderStore.IsTaskCompleted(item),
-                    Schedule = schedule });
+                if (!recurring)
+                {
+                    if (!visibleIds.Add(item.Id)) { snapshot.Available = false; return snapshot; }
+                    rows.Add(new PluginReminderRow { Id = item.Id, Title = item.Title, DueLocal = item.DueLocal,
+                        Repeat = item.Repeat, Scheduled = item.Active, Completed = ReminderStore.IsTaskCompleted(item),
+                        SeriesId = item.ParentId, Schedule = schedule });
+                    continue;
+                }
+                foreach (DateTime slot in ProjectReminderSlots(item, now.Date))
+                {
+                    string id = ReminderStore.OccurrenceId(item, slot);
+                    // A detached/fired row owns this identity regardless of its moved date.
+                    if (storedIds.Contains(id)) continue;
+                    if (!visibleIds.Add(id)) { snapshot.Available = false; return snapshot; }
+                    rows.Add(new PluginReminderRow { Id = id, Title = item.Title, DueLocal = ReminderStore.ToValue(slot),
+                        Repeat = item.Repeat, Scheduled = true, Projected = true, SeriesId = item.Id,
+                        Schedule = schedule });
+                    // Only the first visible projected slot offers explicit series editing.
+                    schedule = null;
+                }
             }
+            rows.Sort(delegate(PluginReminderRow left, PluginReminderRow right)
+            {
+                int order = String.CompareOrdinal(left.DueLocal, right.DueLocal);
+                return order != 0 ? order : String.CompareOrdinal(left.Id, right.Id);
+            });
             // Include all stored states in the revision, even a newly created future
             // reminder or a changed parent outside today's view. No raw rows outside
             // the requested date are sent, and no hash/text is persisted or logged.
