@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.27.1-beta.1",
+      "body": "### Русский\r\n- Убраны встроенные фоны «Классический» и «Полночь» из галереи и настроек; сохранённые старые значения безопасно заменяются стандартными «Синими дугами».\r\n- Удаление пользовательского фона через единственный пункт контекстного меню галереи с подтверждением; оригинал не удаляется. При удалении активного фона сначала сохраняется и применяется стандартный фон, при ошибке сохранения файл не удаляется.\r\n- Галерея открывается со встроенными фонами без ожидания перечисления и декодирования пользовательских изображений. Миниатюры до 320 пикселей загружаются последовательно в фоне, результат отменённой загрузки отбрасывается. Без предварительной загрузки при старте AppShelf и без постоянного кеша миниатюр.\r\n- Добавлены проверки удаления, отмены, ошибки сохранения, отзывчивости окна при заблокированном декодере, повторного открытия и замеры. CI и ручная приёмка ожидаются.\r\n\r\n### English\r\n- Retire Classic and Midnight from the gallery and settings; legacy selections safely fall back to Blue arcs.\r\n- Delete custom backgrounds using the gallery's single context-menu action with confirmation. Original files are untouched. An active background is replaced by the saved default before deletion; a failed save leaves the file intact.\r\n- Show built-in backgrounds immediately, enumerate and decode custom thumbnails sequentially in the background after first render. Cancel remaining work on close; no startup preload or persistent thumbnail cache.\r\n- Added deletion, cancellation, failed save, blocked-decoder responsiveness, reopen and timing regressions. CI and desktop acceptance pending.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 948736,
+          "digest": "sha256:5779f3c5a0a45b117ca958b234d4d92b15dd0ad74b2592162b0579a2c8300989",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.1-beta.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 15102,
+          "digest": "sha256:37c9449557bea016f2a5e0609e944804b23a5519e1c08f77a39737b16d0246fa",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.1-beta.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 12619,
+          "digest": "sha256:1b124d60de7e646026c22ce8a528be134d1b62f283e5af6f8dff65cd723159ec",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.27.1-beta.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.27.0",
       "body": "### Русский\r\n- Единый центр обновлений AppShelf и плагинов с разделами AppShelf, Плагины и Автопроверка. Компактные карточки, состояния отдельных источников, список изменений и согласованные действия проверки, скачивания и установки.\r\n- Карточки состояния, автоматической проверки, уведомлений и предварительных версий; переключатели и компактный выбор периодичности.\r\n- Публичные JSON-манифесты ядра, ClipboardPlugin и NetworkPlugin без GitHub REST API, независимые кеши и ограничения источников; сторонние GitHub-плагины сохраняют REST API.\r\n- Ручная проверка, отдельное и повторное скачивание, подтверждённая переустановка той же версии плагина, проверка HTTPS, размера и SHA-256, защита от отката и сохранение резервных копий.\r\n- Локализованные названия плагинов RU/EN, совместимость старых пакетов, необязательные поля nameRu/nameEn без изменения ID и API v1.\r\n- Прямой пункт менеджера плагинов, «Обновления» выше «О программе», независимая настройка видимости строки состояния и подсказок.\r\n- Ручная приёмка всех четырёх бет: 64/64; автоматическая регрессия beta.4 прошла. Стабильный выпуск использует тот же функциональный код, что и принятая beta.4.\r\n\r\n### English\r\n- Unified AppShelf and plugin update center with core, plugins and automatic checks tabs. Compact cards, per-source status, release notes and consistent check, download and install actions.\r\n- Status, automatic checks, notifications and pre-release cards with compact switches and interval selector.\r\n- Public JSON manifests for AppShelf, ClipboardPlugin and NetworkPlugin without GitHub REST API requests; independent source caches and cooldowns. Third-party GitHub plugins retain REST API support.\r\n- Manual fresh checks, separate and repeat downloads, confirmed same-version plugin reinstall, HTTPS/size/SHA-256 verification, downgrade protection and existing backup safeguards.\r\n- RU/EN plugin display names, legacy package compatibility and optional nameRu/nameEn fields without changing IDs or API v1.\r\n- Direct Plugin manager entry, Updates above About, and optional status and hints row.\r\n- All four beta desktop acceptance checklists passed (64/64); full beta.4 CI regression passed. The stable release uses the accepted beta.4 functional code.",
       "draft": false,
