@@ -5,10 +5,10 @@ using System.Reflection;
 [assembly: AssemblyInformationalVersion("2.28.0-beta.1")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.28.0-beta.1")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Поддержка плагина «Мой день»: двусторонний обмен напоминаниями, создание, выполнение, восстановление, редактирование и перенос дел.\n" +
+    "Расширен API плагинов: чтение и изменение напоминаний, двусторонняя синхронизация, создание, выполнение, восстановление, редактирование и перенос дел.\n" +
     "Все срабатывания повторяющихся напоминаний текущего дня; перенос отдельного срабатывания без изменения серии.\n" +
     "Предварительный выпуск для проверки совместимости и ручной приёмки.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "My Day plugin support: two-way reminder synchronization, creation, completion, restoration, editing and rescheduling.\n" +
+    "Extended plugin API: reminder read/write, two-way synchronization, creation, completion, restoration, editing and rescheduling.\n" +
     "Today's recurring occurrences; reschedule individual occurrences without changing their series.\n" +
     "Preview for compatibility and desktop acceptance.")]
