@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [2.28.0-beta.3] — 2026-12-02
+
+### Русский
+- После успешного обновления плагина в центре обновлений появляется кнопка «Включить» и состояние установленной версии. После ручного включения кнопка исчезает.
+- Автоматического включения нет. При отмене или скачивании без установки кнопка не появляется. При ошибке включения предусмотрен возврат в отключённое состояние.
+- Добавлены проверки ручного включения, отмены и скачивания без установки; полная регрессия пройдена на коммите 7d02532.
+
+### English
+- The update center offers an Enable button and updated status after successful plugin installation. The button disappears after explicit enablement.
+- No automatic enablement. Canceled and download-only operations do not grant the shortcut. Activation failure attempts to restore the disabled state.
+- Added tests for manual enablement, cancel and download-only operations; full regression passed on commit 7d02532.
+
 ## [2.28.0-beta.2] — 2026-12-02
 
 ### Русский
