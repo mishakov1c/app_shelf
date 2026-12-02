@@ -332,7 +332,8 @@ namespace AppShelf
         {
             return repository == Owner + "/" + Repository ||
                 repository == Owner + "/app_shelf_clipboard" ||
-                repository == Owner + "/app_shelf_network";
+                repository == Owner + "/app_shelf_network" ||
+                repository == Owner + "/app_shelf_myday";
         }
 
         internal static string PublicFeedAddress(string repository)

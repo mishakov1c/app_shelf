@@ -110,6 +110,8 @@ namespace AppShelf
                     case "notification": return UiLanguage.T("уведомления", "notifications");
                     case "background": return UiLanguage.T("фоновая работа", "background operation");
                     case "widget": return UiLanguage.T("виджеты", "widgets");
+                    case "reminders.read": return UiLanguage.T("чтение напоминаний за сегодня", "read today's reminders");
+                    case "reminders.write": return UiLanguage.T("создание и изменение напоминаний", "create and modify reminders");
                     default: return capability;
                 }
             }));
@@ -499,7 +501,7 @@ namespace AppShelf
         }
 
         internal static async Task<string> RunOnlineUpdate(Window owner, PluginPackageStore store, PluginRuntime runtime,
-            string backupRoot, bool backupBeforeUpdate, InstalledPlugin plugin, Action<string> report)
+            string backupRoot, bool backupBeforeUpdate, InstalledPlugin plugin, Action<string> report, Action<PluginManifest> installed = null)
         {
             string folder = null;
             try
@@ -546,6 +548,12 @@ namespace AppShelf
                     return UiLanguage.T("Пакет скачан и проверен, без установки: ", "Package downloaded and verified, without installation: ") + destination;
                 }
                 PluginManifest manifest = await InstallPackageAsync(owner, store, runtime, backupRoot, backupBeforeUpdate, path, plugin.Id, chosen);
+                if (manifest != null && installed != null)
+                {
+                    installed(manifest);
+                    return UiLanguage.T("Установлен ", "Installed ") + manifest.DisplayName + " " + manifest.Version +
+                        UiLanguage.T(". Плагин отключён после обновления.", ". Plugin disabled after update.");
+                }
                 return InstallStatus(manifest);
             }
             catch (AppUpdate.GithubRateLimitException error) { return UiLanguage.T("GitHub временно ограничил запросы. Повторите после ", "GitHub temporarily limited requests. Try again after ") + error.RetryUtc.ToLocalTime().ToString("g") + "."; }
@@ -726,6 +734,8 @@ namespace AppShelf
     {
         private PluginRuntime _pluginRuntime;
         private DispatcherTimer _pluginHealthTimer;
+        private DispatcherTimer _pluginReminderTimer;
+        private bool _pluginReminderSyncBusy;
         private DispatcherTimer _pluginNoticeTimer;
         private readonly Queue<PluginDelivery> _pluginNotices = new Queue<PluginDelivery>();
         private bool _pluginRuntimeStopping;
@@ -829,6 +839,29 @@ namespace AppShelf
             _pluginNoticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
             _pluginNoticeTimer.Tick += delegate { DeliverPluginNotice(); };
             _pluginHealthTimer.Start();
+            _pluginReminderTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _pluginReminderTimer.Tick += async delegate
+            {
+                if (_pluginRuntimeStopping || _pluginReminderSyncBusy || !runtime.HasReminderReaders()) return;
+                _pluginReminderSyncBusy = true;
+                try
+                {
+                    PluginReminderSnapshot snapshot = CreatePluginReminderSnapshot(DateTime.Now);
+                    await runtime.SyncReminderReadersAsync(snapshot, delegate(PluginReminderAction action, System.Threading.CancellationToken cancel)
+                    {
+                        return Dispatcher.InvokeAsync(new Func<PluginReminderResult>(delegate
+                        {
+                            cancel.ThrowIfCancellationRequested();
+                            if (_pluginRuntimeStopping)
+                                return new PluginReminderResult { Sequence = action.Sequence, Status = "unavailable" };
+                            return ApplyPluginReminderAction(action);
+                        }), DispatcherPriority.Normal, cancel).Task.GetAwaiter().GetResult();
+                    });
+                }
+                catch (Exception error) { ConfigStore.Log(error); }
+                finally { _pluginReminderSyncBusy = false; }
+            };
+            _pluginReminderTimer.Start();
             try
             {
                 await runtime.StartBackgroundsAsync();
@@ -844,6 +877,7 @@ namespace AppShelf
             _pluginRuntimeStopping = true;
             if (_pluginWidgets != null) _pluginWidgets.Clear();
             if (_pluginHealthTimer != null) _pluginHealthTimer.Stop();
+            if (_pluginReminderTimer != null) _pluginReminderTimer.Stop();
             if (_pluginNoticeTimer != null) _pluginNoticeTimer.Stop();
             _pluginNotices.Clear();
             if (_pluginRuntime != null) _pluginRuntime.Dispose();

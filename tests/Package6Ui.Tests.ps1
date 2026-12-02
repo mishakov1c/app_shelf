@@ -42,6 +42,7 @@ try {
             $text = [regex]::Replace($text, $rdpConfirm, 'Package6Tests.ConfirmRdp()', 'Singleline')
         }
         if ($file -eq 'AppUpdateWindow.cs') {
+            $text = $text.Replace('await PluginManagerWindow.RunOnlineUpdate(dialog, store, GetPluginRuntime(),', 'await Package6Tests.RunTestOnlineUpdate(dialog, store, GetPluginRuntime(),')
             $target = 'try { dialog.ShowDialog(); } // Automatic update center boundary.'
             if ($text.Split(@($target), [StringSplitOptions]::None).Length -ne 2) { throw 'Automatic update window boundary missing.' }
             $text = $text.Replace($target, 'try { Package6Tests.AutomaticUpdates(dialog); }')
@@ -89,6 +90,28 @@ public static class Package6Tests
     private static Action<Window> about;
     private static Action<Window> settings;
     private static Action<Window> backup, automaticUpdates;
+    private static int onlineUpdateOutcome;
+    private static string MakeUpdateFixture(string id, string version)
+    {
+        string path = Path.Combine(ConfigStore.DirectoryPath, id + "-" + version + ".asplugin");
+        using (FileStream stream = File.Create(path))
+        using (System.IO.Compression.ZipArchive zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            using (StreamWriter writer = new StreamWriter(zip.CreateEntry("plugin.json").Open()))
+                writer.Write("{\"schemaVersion\":1,\"apiVersion\":1,\"id\":\"" + id + "\",\"name\":\"Update fixture\",\"version\":\"" + version + "\",\"entryPoint\":\"bin/Fixture.exe\",\"capabilities\":[\"window\"],\"update\":{\"provider\":\"github\",\"repository\":\"example/fixture\"}}");
+            using (StreamWriter writer = new StreamWriter(zip.CreateEntry("bin/Fixture.exe").Open())) writer.Write("not executed");
+        }
+        return path;
+    }
+    internal static Task<string> RunTestOnlineUpdate(Window owner, PluginPackageStore store, PluginRuntime runtime,
+        string backupRoot, bool backupBeforeUpdate, InstalledPlugin plugin, Action<string> report, Action<PluginManifest> installed)
+    {
+        if (onlineUpdateOutcome != 1) return Task.FromResult(onlineUpdateOutcome == 2 ? "Downloaded only" : "Canceled");
+        PluginManifest result = store.Install(MakeUpdateFixture(plugin.Id, "1.1.0"), delegate { return true; },
+            plugin.Id, runtime.BeforePackageCommit);
+        installed(result);
+        return Task.FromResult("Installed");
+    }
     private static int automaticCoreCalls, manualCoreCalls;
     private static System.Threading.ManualResetEvent automaticCheckGate;
     internal static AppUpdate.CheckResult CheckAutomaticCore(bool beta)
@@ -1830,6 +1853,35 @@ public static class Package6Tests
                 };
                 typeof(MainWindow).GetMethod("ShowAutomaticUpdateWindow", Private).Invoke(w, new object[] { w });
             } finally { w.Close(); }
+        });
+        Case("update center offers explicit enable only after successful installation", delegate {
+            Seed("normal", 1); MainWindow w = Open();
+            const string id = "example.updatecenter";
+            PluginPackageStore store = new PluginPackageStore(ConfigStore.DirectoryPath);
+            try {
+                store.Install(MakeUpdateFixture(id, "1.0.0"), delegate { return true; });
+                store.SetEnabled(id, true);
+                automaticUpdates = delegate(Window d) {
+                    Click(ButtonNamed(d, "Плагины"));
+                    Func<Button> enable = delegate { return Controls<Button>(d).Find(x => Object.Equals(x.Tag, "CenterPluginEnable:" + id)); };
+                    Func<Button> details = delegate { return Controls<Button>(d).Find(x => Object.Equals(x.Tag, "CenterPluginUpdate:" + id)); };
+                    Assert(enable() == null && details() != null, "Enable shortcut before update");
+                    onlineUpdateOutcome = 0; Click(details());
+                    Assert(enable() == null && store.List().Find(x => x.Id == id).Enabled, "Cancel changed state");
+                    onlineUpdateOutcome = 2; Click(details());
+                    Assert(enable() == null && store.List().Find(x => x.Id == id).Enabled, "Download-only changed state");
+                    onlineUpdateOutcome = 1; Click(details());
+                    Assert(enable() != null && !store.List().Find(x => x.Id == id).Enabled &&
+                        store.List().Find(x => x.Id == id).Manifest.Version == "1.1.0", "Updated plugin was not disabled or enable shortcut absent");
+                    Click(enable());
+                    Stopwatch wait = Stopwatch.StartNew();
+                    while (enable() != null && wait.ElapsedMilliseconds < 5000) { Drain(); System.Threading.Thread.Sleep(10); }
+                    Assert(enable() == null && store.List().Find(x => x.Id == id).Enabled, "Manual enable did not persist");
+                    Assert(Controls<TextBlock>(d).Exists(x => Object.Equals(x.Tag, "CenterPluginActivationState:" + id) &&
+                        x.Text.Contains("Включён")), "Enabled result missing");
+                };
+                Call(w, "ShowAutomaticUpdateWindow", w);
+            } finally { onlineUpdateOutcome = 0; w.Close(); store.Remove(id); }
         });
         Case("collections and backup settings preserve navigation", delegate {
             Seed("normal", 1);

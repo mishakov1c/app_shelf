@@ -642,6 +642,8 @@ namespace AppShelf
             settingsTab.Click += delegate { if (!coreBusy && !pluginBusy) selectSection("settings"); };
             StackPanel pluginRows = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
             List<Action> pluginStatusRefreshers = new List<Action>();
+            // Only a successfully committed update in this window grants the shortcut.
+            Dictionary<string, string> updatedPlugins = new Dictionary<string, string>(StringComparer.Ordinal);
             TextBlock pluginStatus = Text("", 12, MutedBrush); pluginStatus.TextWrapping = TextWrapping.Wrap;
             pluginStatus.Margin = new Thickness(0, 0, 0, 4);
             pluginPanel.Children.Add(pluginStatus);
@@ -670,13 +672,79 @@ namespace AppShelf
                         TextBlock targetState = Text("", 12, MutedBrush);
                         targetState.TextWrapping = TextWrapping.Wrap;
                         info.Children.Add(targetState);
+                        string updatedVersion;
+                        bool justUpdated = updatedPlugins.TryGetValue(plugin.Id, out updatedVersion) &&
+                            updatedVersion == plugin.Manifest.Version;
+                        StackPanel cardActions = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+                        DockPanel.SetDock(cardActions, Dock.Right); row.Children.Add(cardActions);
+                        if (justUpdated)
+                        {
+                            TextBlock updatedState = Text(plugin.Enabled ?
+                                UiLanguage.T("Обновлён · Включён", "Updated · Enabled") :
+                                UiLanguage.T("Обновлён · Отключён", "Updated · Disabled"), 12,
+                                plugin.Enabled ? FluentUi.Green : FluentUi.Amber);
+                            updatedState.Tag = "CenterPluginActivationState:" + plugin.Id;
+                            updatedState.TextWrapping = TextWrapping.Wrap;
+                            info.Children.Add(updatedState);
+                            if (!plugin.Enabled)
+                            {
+                                Button enable = UpdateCenterButton(UiLanguage.T("Включить", "Enable"), true);
+                                enable.Tag = "CenterPluginEnable:" + plugin.Id;
+                                enable.ToolTip = UiLanguage.T("Включить обновлённый плагин", "Enable the updated plugin");
+                                enable.Margin = new Thickness(0, 0, 0, 5);
+                                enable.Click += async delegate
+                                {
+                                    if (coreBusy || pluginBusy || _automaticUpdateBusy) return;
+                                    InstalledPlugin current = store.List().Find(delegate(InstalledPlugin item) { return item.Id == plugin.Id; });
+                                    if (current == null || current.Error != null || current.Manifest == null ||
+                                        current.Manifest.Version != updatedVersion || current.Enabled)
+                                    {
+                                        refreshPlugins(); refresh(); return;
+                                    }
+                                    pluginBusy = true; _automaticPluginManagerOpen = true; refresh();
+                                    try
+                                    {
+                                        bool attempted = false, failed = false;
+                                        try
+                                        {
+                                            // Use the same explicit enable path as the manager, including migration consent.
+                                            Func<Task> action = PrepareNetworkPluginEnable(dialog, current);
+                                            if (action == null) return;
+                                            attempted = true;
+                                            await action();
+                                            pluginStatus.Text = UiLanguage.T("Плагин включён: ", "Plugin enabled: ") + current.Manifest.DisplayName;
+                                        }
+                                        catch (Exception error)
+                                        {
+                                            failed = true;
+                                            ConfigStore.Log(error);
+                                            pluginStatus.Text = UiLanguage.T("Не удалось включить плагин: ", "Could not enable plugin: ") + error.Message;
+                                        }
+                                        // SetEnabledAsync can persist enabled before a background handshake fails.
+                                        // C# 5 permits await here, not inside catch/finally.
+                                        if (attempted && failed)
+                                        {
+                                            try { await GetPluginRuntime().SetEnabledAsync(plugin.Id, false); }
+                                            catch (Exception rollback) { ConfigStore.Log(rollback); pluginStatus.Text += "\n" + rollback.Message; }
+                                        }
+                                    }
+                                    finally
+                                    {
+                                        pluginBusy = false; _automaticPluginManagerOpen = false;
+                                        if (_pluginWidgets != null) _pluginWidgets.InvalidateStopped();
+                                        refreshPlugins(); refresh();
+                                    }
+                                };
+                                cardActions.Children.Add(enable);
+                            }
+                        }
                         if (plugin.Manifest.Update != null && plugin.Manifest.Update.Provider == "github")
                         {
                             string key = "plugin:" + plugin.Id + "@" + plugin.Manifest.Update.Repository.ToLowerInvariant();
                             pluginStatusRefreshers.Add(delegate { UpdateTargetStatus(targetState, _automaticUpdateBatch,
                                 key, plugin.Manifest.Version, _automaticUpdateBusy, _automaticInventoryChanged); });
                             Button update = UpdateCenterButton(UiLanguage.T("Подробнее", "Details"), true);
-                            update.Margin = new Thickness(10, 0, 0, 0);
+                            update.Margin = new Thickness(0);
                             update.VerticalAlignment = VerticalAlignment.Center;
                             update.ToolTip = UiLanguage.T("Проверить, скачать или установить обновление", "Check, download or install an update");
                             update.Tag = "CenterPluginUpdate:" + plugin.Id;
@@ -688,7 +756,8 @@ namespace AppShelf
                                 {
                                     pluginStatus.Text = await PluginManagerWindow.RunOnlineUpdate(dialog, store, GetPluginRuntime(),
                                         _config.BackupDirectory, BackupAutomation.BeforeUpdateEnabled(_config), plugin,
-                                        delegate(string message) { pluginStatus.Text = message; });
+                                        delegate(string message) { pluginStatus.Text = message; },
+                                        delegate(PluginManifest installed) { updatedPlugins[installed.Id] = installed.Version; });
                                 }
                                 catch (Exception error) { ConfigStore.Log(error); pluginStatus.Text = error.Message; }
                                 finally
@@ -699,7 +768,7 @@ namespace AppShelf
                                     refreshPlugins(); refresh();
                                 }
                             };
-                            DockPanel.SetDock(update, Dock.Right); row.Children.Add(update);
+                            cardActions.Children.Add(update);
                         }
                         else targetState.Text = UiLanguage.T("Обновление из файла — в менеджере плагинов.", "Update from a file in the plugin manager.");
                         FrameworkElement glyph = UpdateGlyph(plugin.Id);

@@ -41,6 +41,14 @@ public static class FakePlugin {
             } else if(method=="invoke") {
                 if(request.CommandId=="decline") { reply.Ok=false; reply.Error="declined"; }
                 else File.WriteAllText(Path.Combine(data,"invoked"),request.CommandId);
+            } else if(method=="syncReminders") {
+                File.WriteAllText(Path.Combine(data,"reminder-page"),request.ReminderPage.Total.ToString());
+                reply.ReminderRevision=request.ReminderPage.Revision;
+            } else if(method=="pollReminderActions") {
+                if(request.ReminderResult!=null)
+                    File.WriteAllText(Path.Combine(data,"reminder-result"),request.ReminderResult.Status);
+                reply.ReminderAction=new PluginReminderAction {Sequence=1,Revision=request.ReminderRevision,
+                    Action="complete",Ids=new[]{"test-row"}};
             } else if(method=="getWidgets") {
                 string mode=File.Exists(Path.Combine(data,"mode")) ? File.ReadAllText(Path.Combine(data,"mode")) : "";
                 reply.Widgets=new[] { new PluginWidget { Id="quotes", Title="Stocks", Kind="card",
@@ -91,7 +99,7 @@ public static class PluginRuntimeTests {
         using(ZipArchive zip=new ZipArchive(s,ZipArchiveMode.Create)) {
             using(StreamWriter w=new StreamWriter(zip.CreateEntry("plugin.json").Open()))
                 w.Write("{\"schemaVersion\":1,\"apiVersion\":1,\"id\":\""+id+"\",\"name\":\"Test\",\"version\":\""+version+
-                    "\",\"entryPoint\":\"bin/FakePlugin.exe\",\"capabilities\":["+(background?"\"background\",\"notification\"":"\"window\",\"settings\",\"widget\"")+"]}");
+                    "\",\"entryPoint\":\"bin/FakePlugin.exe\",\"capabilities\":["+(id=="test.reminders"?"\"window\",\"reminders.read\",\"reminders.write\"":background?"\"background\",\"notification\"":"\"window\",\"settings\",\"widget\"")+"]}");
             using(Stream target=zip.CreateEntry("bin/FakePlugin.exe").Open())
             using(FileStream source=File.OpenRead(exe)) source.CopyTo(target);
         }
@@ -225,6 +233,26 @@ public static class PluginRuntimeTests {
             english.StartAsync(fg).GetAwaiter().GetResult();
             State(english,fg,"running");
             Assert(File.ReadAllText(Path.Combine(fgData,"locale"))=="en-US","selected handshake locale");
+        }
+        string writerId="test.reminders";
+        store.Install(Package(root,exe,writerId,"1.0.0",false),delegate{return true;});
+        store.SetEnabled(writerId,true);
+        using(PluginRuntime writer=new PluginRuntime(store,1500)) {
+            writer.StartAsync(writerId).GetAwaiter().GetResult();
+            string writerData=store.GetDataDirectory(writerId);
+            PluginReminderSnapshot snap=new PluginReminderSnapshot { Revision="rev1",Date="2026-12-02",Available=true,
+                Rows=new[]{new PluginReminderRow{Id="test-row",Title="Task",DueLocal="2026-12-02T12:00:00",Repeat="once",Scheduled=true}} };
+            int applied=0;
+            Func<PluginReminderAction,CancellationToken,PluginReminderResult> apply=delegate(PluginReminderAction action,CancellationToken cancel){
+                applied++;return new PluginReminderResult{Sequence=action.Sequence,Status="ok"};
+            };
+            writer.SyncReminderReadersAsync(snap,apply).GetAwaiter().GetResult();
+            Assert(applied==1 && File.ReadAllText(Path.Combine(writerData,"reminder-page"))=="1","real IPC read/write");
+            writer.SyncReminderReadersAsync(snap,apply).GetAwaiter().GetResult();
+            Assert(applied==1 && File.ReadAllText(Path.Combine(writerData,"reminder-result"))=="ok","real IPC result and replay suppression");
+            writer.SetEnabledAsync(writerId,false).GetAwaiter().GetResult();
+            writer.SyncReminderReadersAsync(snap,apply).GetAwaiter().GetResult();
+            Assert(applied==1 && !writer.HasReminderReaders(),"disabled writer not polled");
         }
         Console.WriteLine("PASS: "+count+" real plugin lifecycle checks");
     }

@@ -170,7 +170,10 @@ public static class IndependentAudit
             Window list = (Window)Get(w, "_remindersWindow");
             Click(Button(list, "Выбрать"));
             Controls<CheckBox>(list)[0].IsChecked = true;
-            Assert((bool)Call(w, "SnoozeReminderOccurrences", new List<string> { item.Id }, 10), "Snooze failed");
+            Assert((bool)Call(w, "ApplyReminderTaskActions", new ReminderItem[] { item.Copy() }, "restore", DateTime.MinValue),
+                "Restore failed");
+            Assert((bool)Call(w, "ApplyReminderTaskActions", new ReminderItem[] { item.Copy() }, "reschedule", DateTime.Now.AddMinutes(10)),
+                "Reschedule failed");
             Button delete = (Button)Get(w, "_removeSelectedRemindersButton");
             Assert(!delete.IsEnabled, "Reactivated occurrence remains selected for bulk deletion");
             Assert(Live(w).Reminders.Contains(item) && item.Active, "Active occurrence lost");

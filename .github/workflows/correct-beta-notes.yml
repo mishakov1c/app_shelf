@@ -1,0 +1,36 @@
+name: Correct AppShelf beta release notes
+on:
+  push:
+    branches: [feature/myday-reminder-core]
+    paths: ['.github/workflows/correct-beta-notes.yml']
+permissions:
+  contents: write
+jobs:
+  notes:
+    if: >-
+      ${{ github.event.head_commit.message == 'docs: correct AppShelf 2.28.0-beta.1 release notes' }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: appshelf-release-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - name: Update existing release notes only
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python - <<'PY'
+          import pathlib, re
+          text = pathlib.Path('CHANGELOG.md').read_text(encoding='utf-8')
+          match = re.search(r'^## \[2\.28\.0-beta\.1\][^\n]*\n(.*?)(?=^## \[|\Z)', text, re.M | re.S)
+          if not match:
+              raise SystemExit('Release notes not found')
+          pathlib.Path('release-notes.md').write_text(match.group(1).strip()+'\n', encoding='utf-8')
+          PY
+          gh release edit 2.28.0-beta.1 --notes-file release-notes.md
+          gh release view 2.28.0-beta.1 --json body --jq .body > verified-notes.md
+          python - <<'PY'
+          import pathlib
+          assert pathlib.Path('release-notes.md').read_text().strip() == pathlib.Path('verified-notes.md').read_text().strip()
+          PY
+          python scripts/publish_update_feed.py --expected-tag 2.28.0-beta.1

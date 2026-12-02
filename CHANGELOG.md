@@ -5,6 +5,82 @@
 
 ## [Unreleased]
 
+## [2.28.0] — 2026-12-02
+
+### Русский
+- Расширен API напоминаний: двусторонняя синхронизация, постраничное чтение, проверка ревизий, создание, выполнение, восстановление, редактирование, перенос и настройка повторов.
+- Добавлено отдельное состояние «Пропущено», не равное выполнению; пропуск одного срабатывания или оставшихся срабатываний серии до конца дня. Следующее расписание сохраняется; второй вариант предлагается только при наличии других незавершённых срабатываний.
+- После успешного обновления плагина доступна кнопка «Включить». Автоматического включения нет.
+- Для официального плагина «Мой день» исправлена проверка обновлений через публичный JSON-манифест.
+- Ручная приёмка ядра 6/6 и совместимого MyDayPlugin 0.1.3 — 7/7; полная регрессия beta.5 пройдена. Длительные замеры ресурсов и отдельная проверка стабильного EXE остаются открытыми.
+
+### English
+- Extended reminder API with two-way synchronization, paginated reads, revision checks, creation, completion, restoration, editing, rescheduling and recurrence editing.
+- Separate skipped state; skip one occurrence or remaining occurrences for today without altering future schedules. Offer the second action only when other unfinished occurrences exist.
+- Explicit Enable button after a successful plugin update; no automatic activation.
+- Fixed update discovery for the official My Day plugin via its public JSON manifest.
+- Core desktop acceptance 6/6 and compatible MyDayPlugin 0.1.3 acceptance 7/7; beta.5 full regression passed. Extended resource measurements and separate stable EXE desktop testing remain open.
+
+## [2.28.0-beta.5] — 2026-12-02
+
+### Русский
+- Уведомления: «Пропустить до конца дня» только при наличии других незавершённых срабатываний серии в текущий день; иначе одна кнопка «Пропустить». Состояние обновляется при изменении дел в других окнах.
+
+### English
+- Notifications: show Skip for rest of today only when other unfinished occurrences of the same series exist today. Otherwise show a single Skip button. Refresh options after task mutations.
+
+## [2.28.0-beta.4] — 2026-12-02
+
+### Русский
+- Отдельное состояние «Пропущено»: пропуск не считается выполнением; можно восстановить дело.
+- В существующем уведомлении можно пропустить срабатывание или незавершённые срабатывания серии текущего дня без изменения следующих дней.
+- Расширен API напоминаний: отдельное поле skipped, необязательное объявление supportsSkip, атомарные операции skip и skipDay. Для корректного отображения пропущенных в «Моём дне» требуется MyDayPlugin 0.1.2 или новее.
+- Предварительный выпуск, ручная приёмка ещё требуется.
+
+### English
+- Separate skipped reminder state and restoration; skipped tasks are not completed.
+- Skip one occurrence or today's remaining occurrences of a recurring series in the existing notification, without changing future days.
+- Reminder API adds skipped, optional supportsSkip and atomic skip/skipDay. MyDayPlugin 0.1.2 or newer is required to display skipped tasks correctly.
+- Preview; desktop acceptance pending.
+
+## [2.28.0-beta.3] — 2026-12-02
+
+### Русский
+- После успешного обновления плагина в центре обновлений появляется кнопка «Включить» и состояние установленной версии. После ручного включения кнопка исчезает.
+- Автоматического включения нет. При отмене или скачивании без установки кнопка не появляется. При ошибке включения предусмотрен возврат в отключённое состояние.
+- Добавлены проверки ручного включения, отмены и скачивания без установки; полная регрессия пройдена на коммите 7d02532.
+
+### English
+- The update center offers an Enable button and updated status after successful plugin installation. The button disappears after explicit enablement.
+- No automatic enablement. Canceled and download-only operations do not grant the shortcut. Activation failure attempts to restore the disabled state.
+- Added tests for manual enablement, cancel and download-only operations; full regression passed on commit 7d02532.
+
+## [2.28.0-beta.2] — 2026-12-02
+
+### Русский
+- Исправлена проверка обновлений официального плагина «Мой день»: публичный JSON-манифест, независимый кеш и отсутствие зависимости от ограничений GitHub REST API.
+- Добавлены регрессионные проверки выбора предварительных версий и реального скачивания проверенного пакета.
+
+### English
+- Fix update discovery for the official My Day plugin: public JSON feed, independent cache and no dependency on GitHub REST API limits.
+- Add regression coverage for preview selection and real verified package downloads.
+
+## [2.28.0-beta.1] — 2026-12-02
+
+### Русский
+- Расширен API плагинов: добавлены функции чтения и изменения напоминаний с проверкой ревизий и постраничной синхронизацией.
+- Добавлены операции создания, выполнения, восстановления, редактирования и переноса дел, а также редактирования расписания повторов.
+- Добавлена поддержка всех срабатываний текущего дня и переноса отдельного срабатывания без изменения серии.
+- Реализована двусторонняя синхронизация напоминаний между ядром и плагинами.
+- Предварительный выпуск: ручная приёмка и длительные замеры ресурсов ещё не завершены.
+
+### English
+- Extended the plugin API with reminder read/write capabilities, revision validation and paginated synchronization.
+- Added task creation, completion, restoration, editing and rescheduling, as well as recurrence schedule editing.
+- Added support for all occurrences for today and rescheduling an individual occurrence without changing its series.
+- Implemented two-way reminder synchronization between the host and plugins.
+- Preview: desktop acceptance and extended resource measurements remain pending.
+
 ## [2.27.1] — 2026-12-02
 
 ### Русский

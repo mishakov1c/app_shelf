@@ -106,7 +106,8 @@ public static class DueReminderTests
         for (int i = 0; i < oldDates.Length; i++)
         {
             ReminderItem item = document.Reminders[i];
-            if (item.Repeat == "once") Assert(!item.Active && item.DueLocal == oldDates[i], "Once transition is incorrect");
+            if (item.Repeat == "once") Assert(!item.Active && item.DueLocal == oldDates[i] &&
+                item.TaskCompleted == false && !ReminderStore.IsTaskCompleted(item), "Once delivery incorrectly completed task");
             else
             {
                 DateTime next, old;
@@ -128,7 +129,8 @@ public static class DueReminderTests
             bool recognized = false;
             for (int j = 0; j < oldDates.Length; j++)
                 if (document.Reminders[j].Id == history.ParentId && history.DueLocal == oldDates[j]) recognized = true;
-            Assert(!history.Active && history.Repeat == "once" && recognized && parents.Add(history.ParentId),
+            Assert(!history.Active && history.Repeat == "once" && history.TaskCompleted == false &&
+                !ReminderStore.IsTaskCompleted(history) && recognized && parents.Add(history.ParentId),
                 "Unexpected historical reminder or duplicate");
         }
     }
@@ -173,6 +175,10 @@ public static class DueReminderTests
             // Test's placeholder alert never opens; simulate user acknowledgement
             // of the queued batch instead of merely throwing its in-memory names away.
             Acknowledge(window, new List<string>(PendingIds(window)));
+            foreach (ReminderItem row in Load().Reminders)
+                if (!row.Active && row.Repeat == "once")
+                    Assert(!row.PendingAlert && row.TaskCompleted == false && !ReminderStore.IsTaskCompleted(row),
+                        "Delivery acknowledgement incorrectly completed task");
             Pending(window).Clear();
             PendingIds(window).Clear();
             Check(window);
@@ -329,6 +335,483 @@ public static class DueReminderTests
         Console.WriteLine("PASS: closing a reminder preserves it until explicit acknowledgement");
     }
 
+    private static void TaskCompletion()
+    {
+        ReminderItem legacy = new ReminderItem { Id = "legacy", Title = "Legacy", Repeat = "once",
+            DueLocal = ReminderStore.ToValue(DateTime.Now.AddDays(-1)), Active = false };
+        Assert(ReminderStore.IsTaskCompleted(legacy), "Legacy history no longer completed");
+        legacy.PendingAlert = true;
+        Assert(!ReminderStore.IsTaskCompleted(legacy), "Unacknowledged legacy reminder became completed");
+        legacy.PendingAlert = false;
+        Seed("once", "daily");
+        MainWindow window = Open();
+        try
+        {
+            Check(window);
+            ReminderDocument live = (ReminderDocument)Get(window, "_reminderDocument");
+            ReminderItem row = live.Reminders[0];
+            string next = live.Reminders[1].DueLocal;
+            MethodInfo complete = typeof(MainWindow).GetMethod("CompleteReminderTask", Private);
+            Acknowledge(window, new List<string> { row.Id });
+            Assert(!ReminderStore.IsTaskCompleted(row) && !row.PendingAlert, "Acknowledgement completed task");
+            using (FileStream locked = new FileStream(ReminderStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Assert(!(bool)complete.Invoke(window, new object[] { row.Id }), "Locked completion succeeded");
+                Assert(!ReminderStore.IsTaskCompleted(row), "Failed save changed live task");
+            }
+            Assert((bool)complete.Invoke(window, new object[] { row.Id }), "Explicit completion failed");
+            Assert(ReminderStore.IsTaskCompleted(row) && ReminderStore.IsTaskCompleted(Load().Reminders[0]),
+                "Completion not persisted");
+            Assert((bool)complete.Invoke(window, new object[] { live.Reminders[2].Id }), "Recurring occurrence completion failed");
+            Assert(live.Reminders[1].Active && live.Reminders[1].DueLocal == next &&
+                Load().Reminders[1].DueLocal == next, "Completing child changed recurring schedule");
+            Assert(!(bool)complete.Invoke(window, new object[] { "daily" }), "Parent accidentally completed");
+        }
+        finally { window.Close(); }
+        Console.WriteLine("PASS: delivery and explicit completion independent; legacy, persistence, failure and recurring schedule");
+    }
+
+    private static bool ApplyTasks(MainWindow w, string action, DateTime when, params ReminderItem[] expected)
+    {
+        return (bool)typeof(MainWindow).GetMethod("ApplyReminderTaskActions", Private)
+            .Invoke(w, new object[] { expected, action, when });
+    }
+
+    private static void FutureTaskActions()
+    {
+        DateTime future = DateTime.Now.AddHours(2);
+        ReminderDocument doc = new ReminderDocument();
+        doc.Reminders.Add(new ReminderItem { Id = "future", Title = "Future", Active = true, Repeat = "once", DueLocal = ReminderStore.ToValue(future) });
+        doc.Reminders.Add(new ReminderItem { Id = "series", Title = "Series", Active = true, Repeat = "daily", DueLocal = ReminderStore.ToValue(future) });
+        doc.Reminders.Add(new ReminderItem { Id = "move", Title = "Move", Active = true, Repeat = "weekly", DueLocal = ReminderStore.ToValue(future) });
+        ReminderStore.Save(doc);
+        MainWindow w = Open();
+        try
+        {
+            ReminderDocument live = (ReminderDocument)Get(w, "_reminderDocument");
+            ReminderItem one = live.Reminders[0], series = live.Reminders[1], move = live.Reminders[2];
+            ReminderItem stale = series.Copy();
+            string before = File.ReadAllText(ReminderStore.FilePath);
+            Assert(!ApplyTasks(w, "reschedule", DateTime.Now.AddMinutes(-1), one.Copy()), "Past move accepted");
+            Assert(!ApplyTasks(w, "complete", DateTime.MinValue, one.Copy(), one.Copy()), "Duplicate batch accepted");
+            ReminderItem missing = one.Copy(); missing.Id = "missing";
+            Assert(!ApplyTasks(w, "complete", DateTime.MinValue, one.Copy(), missing), "Partial invalid batch committed");
+            Assert(File.ReadAllText(ReminderStore.FilePath) == before && one.Active, "Invalid batch modified state");
+            using (FileStream locked = new FileStream(ReminderStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Assert(!ApplyTasks(w, "complete", DateTime.MinValue, one.Copy(), series.Copy()), "Locked batch succeeded");
+                Assert(one.Active && live.Reminders.Count == 3 && series.DueLocal == stale.DueLocal, "Locked batch mutated live state");
+            }
+            Assert(ApplyTasks(w, "complete", DateTime.MinValue, one.Copy(), series.Copy()), "Future completion batch failed");
+            Assert(ReminderStore.IsTaskCompleted(one) && !one.PendingAlert && !one.Active, "Future once not cancelled/completed");
+            ReminderItem child = live.Reminders[3];
+            Assert(child.ParentId == series.Id && ReminderStore.IsTaskCompleted(child) && child.DueLocal == stale.DueLocal &&
+                series.Active && series.DueLocal == ReminderStore.ToValue(future.AddDays(1)), "Early recurring completion shifted series");
+            Assert(!ApplyTasks(w, "complete", DateTime.MinValue, stale), "Stale recurring target completed next slot");
+            Assert(ApplyTasks(w, "restore", DateTime.MinValue, one.Copy(), child.Copy()), "Restore batch failed");
+            Assert(one.Active && child.Active && !ReminderStore.IsTaskCompleted(one) && !ReminderStore.IsTaskCompleted(child) &&
+                series.DueLocal == ReminderStore.ToValue(future.AddDays(1)), "Future restore altered series");
+            DateTime newDate = future.AddDays(3);
+            Assert(ApplyTasks(w, "reschedule", newDate, move.Copy()), "Recurring move failed");
+            ReminderItem moved = live.Reminders[4];
+            Assert(moved.ParentId == move.Id && moved.Active && moved.DueLocal == ReminderStore.ToValue(newDate) &&
+                move.DueLocal == ReminderStore.ToValue(future.AddDays(7)), "Move shifted future recurrence");
+            Assert(ApplyTasks(w, "reschedule", newDate.AddHours(1), moved.Copy()), "Child second move failed");
+            Assert(live.Reminders.Count == 5 && moved.DueLocal == ReminderStore.ToValue(newDate.AddHours(1)), "Child move duplicated row");
+            Assert(Load().Reminders[4].DueLocal == moved.DueLocal && Load().Reminders[2].DueLocal == move.DueLocal, "Move not durable");
+            Check(w);
+            Assert(Pending(w).Count == 0, "Early task action produced notification");
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: future completion, restore, individual recurring move, stale and atomic batch checks");
+    }
+
+    private static void ReminderSnapshot()
+    {
+        DateTime now = DateTime.Now;
+        ReminderDocument doc = new ReminderDocument();
+        doc.Reminders.Add(new ReminderItem { Id="later", Title="Later", Repeat="once", Active=true,
+            DueLocal=ReminderStore.ToValue(now.Date.AddHours(20)) });
+        doc.Reminders.Add(new ReminderItem { Id="done", Title="Done", Repeat="once", Active=false, TaskCompleted=true,
+            DueLocal=ReminderStore.ToValue(now.Date.AddHours(8)) });
+        doc.Reminders.Add(new ReminderItem { Id="fired", Title="Fired", Repeat="once", Active=false, TaskCompleted=false,
+            DueLocal=ReminderStore.ToValue(now.Date.AddHours(10)) });
+        doc.Reminders.Add(new ReminderItem { Id="past", Title="Past", Repeat="once", Active=true,
+            DueLocal=ReminderStore.ToValue(now.Date.AddDays(-1)) });
+        doc.Reminders.Add(new ReminderItem { Id="tomorrow", Title="Tomorrow", Repeat="daily", Active=true,
+            DueLocal=ReminderStore.ToValue(now.Date.AddDays(1)) });
+        ReminderStore.Save(doc);
+        MainWindow w=Open();
+        try
+        {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            PluginReminderSnapshot first=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now});
+            Assert(first.Available && first.Rows.Length==3 && first.Rows[0].Id=="done" && first.Rows[0].Completed &&
+                !first.Rows[1].Completed && !first.Rows[1].Scheduled && first.Rows[2].Scheduled,"incorrect day snapshot");
+            PluginReminderSnapshot same=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now});
+            Assert(same.Revision==first.Revision,"unchanged snapshot revision changed");
+            ReminderDocument live=(ReminderDocument)Get(w,"_reminderDocument");
+            live.Reminders[0].Title="Changed";
+            PluginReminderSnapshot changed=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now});
+            Assert(changed.Revision!=first.Revision && first.Rows[2].Title=="Later","revision or immutable snapshot failed");
+            PluginReminderSnapshot tomorrow=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now.AddDays(1)});
+            Assert(tomorrow.Rows.Length==1 && tomorrow.Rows[0].SeriesId=="tomorrow" && tomorrow.Rows[0].Projected &&
+                tomorrow.Revision!=changed.Revision,"day rollover");
+            live.Reminders[0].Title=new string('x',201);
+            PluginReminderSnapshot invalid=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now});
+            Assert(!invalid.Available && invalid.Rows.Length==0,"oversize snapshot not rejected");
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: bounded current-day snapshot, states, revision, isolation and rollover");
+    }
+
+    private static void PluginWrites()
+    {
+        DateTime now=DateTime.Now;
+        ReminderDocument doc=new ReminderDocument();
+        doc.Reminders.Add(new ReminderItem { Id="today",Title="Today",Repeat="once",Active=true,DueLocal=ReminderStore.ToValue(now.Date.AddHours(23)) });
+        doc.Reminders.Add(new ReminderItem { Id="outside",Title="Outside",Repeat="once",Active=true,DueLocal=ReminderStore.ToValue(now.AddDays(2)) });
+        ReminderStore.Save(doc);
+        MainWindow w=Open();
+        try
+        {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            MethodInfo apply=typeof(MainWindow).GetMethod("ApplyPluginReminderAction",Private);
+            Func<string> rev=delegate { return ((PluginReminderSnapshot)capture.Invoke(w,new object[]{DateTime.Now})).Revision; };
+            Func<PluginReminderAction,PluginReminderResult> write=delegate(PluginReminderAction action) {
+                return (PluginReminderResult)apply.Invoke(w,new object[]{action});
+            };
+            PluginReminderAction create=new PluginReminderAction {Sequence=1,Revision=rev(),Action="create",
+                Title="Created",DueLocal=ReminderStore.ToValue(now.AddDays(3))};
+            int beforeErrors=errorDialogs;
+            using(FileStream locked=new FileStream(ReminderStore.FilePath,FileMode.Open,FileAccess.Read,FileShare.Read))
+                Assert(write(create).Status=="rejected" && errorDialogs==beforeErrors,"plugin save failure opened dialog");
+            Assert(Load().Reminders.Count==2,"failed create persisted");
+            PluginReminderResult made=write(create);
+            Assert(made.Status=="ok" && made.CreatedId!=null && Load().Reminders.Count==3,"create not persisted");
+            Assert(write(create).Status=="stale" && Load().Reminders.Count==3,"future create replay accepted");
+            PluginReminderAction action2=new PluginReminderAction {Sequence=2,Revision=rev(),Action="complete",Ids=new[]{"outside"}};
+            Assert(write(action2).Status=="invalid","outside day write accepted");
+            action2.Ids=new[]{"today","outside"};
+            Assert(write(action2).Status=="invalid" && Load().Reminders[0].Active,"partial batch persisted");
+            action2.Ids=new[]{"today"}; action2.Action="rename"; action2.Title="Renamed";
+            Assert(write(action2).Status=="ok" && Load().Reminders[0].Title=="Renamed","rename failed");
+            action2.Revision=rev(); action2.Action="complete"; action2.Title=null;
+            Assert(write(action2).Status=="ok" && ReminderStore.IsTaskCompleted(Load().Reminders[0]),"complete failed");
+            action2.Revision=rev(); action2.Action="restore";
+            Assert(write(action2).Status=="ok" && !ReminderStore.IsTaskCompleted(Load().Reminders[0]),"restore failed");
+            action2.Revision=rev(); action2.Action="reschedule"; action2.DueLocal=ReminderStore.ToValue(now.AddDays(4));
+            Assert(write(action2).Status=="ok" && Load().Reminders[0].DueLocal==action2.DueLocal,"reschedule failed");
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: plugin writes, stale replay, day scope, atomic reject, silent failure and persistence");
+    }
+
+    private static void PluginSchedules()
+    {
+        DateTime now=DateTime.Now;
+        ReminderDocument doc=new ReminderDocument();
+        doc.Reminders.Add(new ReminderItem { Id="series",Title="Original",Repeat="daily",Active=true,
+            DueLocal=ReminderStore.ToValue(now.Date.AddHours(23).AddMinutes(59)) });
+        doc.Reminders.Add(new ReminderItem { Id="child",ParentId="series",Title="Detached",Repeat="once",Active=true,
+            DueLocal=ReminderStore.ToValue(now.Date.AddHours(23).AddMinutes(59)) });
+        ReminderStore.Save(doc);
+        MainWindow w=Open();
+        try
+        {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            MethodInfo apply=typeof(MainWindow).GetMethod("ApplyPluginReminderAction",Private);
+            Func<PluginReminderSnapshot> snap=delegate { return (PluginReminderSnapshot)capture.Invoke(w,new object[]{DateTime.Now}); };
+            Func<PluginReminderAction,PluginReminderResult> write=delegate(PluginReminderAction action) {
+                action.Revision=snap().Revision;
+                return (PluginReminderResult)apply.Invoke(w,new object[]{action});
+            };
+            PluginReminderSnapshot initial=snap();
+            Assert(initial.Rows.Length==2 && initial.Rows[0].Id=="child" && initial.Rows[0].Schedule==null &&
+                initial.Rows[1].SeriesId=="series" && initial.Rows[1].Projected &&
+                initial.Rows[1].Schedule.Repeat=="daily","editable schedule scope");
+            DateTime future=now.Date.AddDays(3).AddHours(23);
+            PluginReminderAction edit=new PluginReminderAction{Sequence=1,Action="editSchedule",Ids=new[]{"child"},Title="Bad",
+                DueLocal=ReminderStore.ToValue(future),Schedule=new PluginReminderSchedule{Repeat="daily"}};
+            Assert(write(edit).Status=="invalid","detached occurrence became series");
+            edit.Ids=new[]{initial.Rows[1].Id};edit.Title="Edited";edit.Schedule=new PluginReminderSchedule{Repeat="hourly",
+                RepeatHours=24,QuietStartHour=22,QuietEndHour=7};
+            Assert(write(edit).Status=="invalid" && Load().Reminders[0].Repeat=="daily","unsatisfiable quiet schedule saved");
+            edit.Schedule.RepeatHours=3;
+            Assert(write(edit).Status=="ok","valid schedule edit failed");
+            ReminderDocument saved=Load();
+            DateTime editedDue;
+            Assert(saved.Reminders[0].Repeat=="hourly" && saved.Reminders[0].RepeatHours==3 &&
+                ReminderStore.TryParse(saved.Reminders[0].DueLocal,out editedDue) &&
+                !ReminderStore.IsQuietHour(saved.Reminders[0],editedDue) &&
+                saved.Reminders[1].Title=="Detached" && saved.Reminders[1].ParentId=="series","series edit damaged child or quiet hours");
+            foreach(string mode in new[]{"once","daily","weekly","monthly","yearly","weekdays","weekends","custom_weekdays","hourly"})
+            {
+                PluginReminderAction create=new PluginReminderAction {Sequence=2,Action="create",Title=mode,
+                    DueLocal=ReminderStore.ToValue(future),Schedule=new PluginReminderSchedule{Repeat=mode,
+                    RepeatHours=mode=="hourly"?(int?)2:null, RepeatWeekdays=mode=="custom_weekdays"?(int?)5:null}};
+                PluginReminderResult result=write(create);
+                Assert(result.Status=="ok" && result.CreatedId!=null,"create "+mode);
+                ReminderItem row=Load().Reminders.Find(delegate(ReminderItem candidate){return candidate.Id==result.CreatedId;});
+                Assert(row!=null && row.Repeat==mode && ReminderStore.IsValid(row),"invalid durable "+mode);
+                if(mode=="monthly" || mode=="yearly") Assert(row.RepeatDay==future.Day,"missing calendar anchor");
+            }
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: all repeat modes, explicit series edit, detached scope, anchors and quiet hours");
+    }
+
+    private static void FutureSlotExclusions()
+    {
+        DateTime first = new DateTime(2030,1,1,8,0,0);
+        ReminderItem root = new ReminderItem { Id="hourly-root",Title="Hourly",Repeat="hourly",RepeatHours=1,
+            Active=true,DueLocal=ReminderStore.ToValue(first) };
+        ReminderItem changed;
+        ReminderItem detached=MainWindow.DetachFutureSlot(root,first.AddHours(2),"complete",DateTime.MinValue,out changed);
+        Assert(detached!=null && detached.TaskCompleted==true && detached.Id==ReminderStore.OccurrenceId(root,first.AddHours(2)),
+            "later slot identity/completion");
+        Assert(changed.DueLocal==root.DueLocal && root.ExcludedSlots==null && changed.ExcludedSlots.Length==1,
+            "later slot moved cursor or mutated original");
+        ReminderItem next=ReminderStore.AfterOccurrence(changed,first);
+        Assert(next.DueLocal==ReminderStore.ToValue(first.AddHours(1)) && next.ExcludedSlots.Length==1,
+            "earlier slot skipped");
+        ReminderItem after=ReminderStore.AfterOccurrence(next,first.AddHours(1));
+        Assert(after.DueLocal==ReminderStore.ToValue(first.AddHours(3)) && after.ExcludedSlots==null,
+            "excluded slot not skipped/pruned");
+        ReminderItem ignored;
+        Assert(MainWindow.DetachFutureSlot(changed,first.AddHours(2),"complete",DateTime.MinValue,out ignored)==null,"duplicate detachment");
+        Assert(MainWindow.DetachFutureSlot(root,first.AddMinutes(30),"complete",DateTime.MinValue,out ignored)==null,"non-slot accepted");
+        ReminderItem moved=MainWindow.DetachFutureSlot(changed,first.AddHours(1),"reschedule",first.AddDays(1),out changed);
+        Assert(moved!=null && moved.Active && moved.DueLocal==ReminderStore.ToValue(first.AddDays(1)) &&
+            moved.Id==ReminderStore.OccurrenceId(root,first.AddHours(1)),"reschedule identity changed");
+        ReminderDocument doc=new ReminderDocument();
+        doc.Reminders.Add(changed);
+        doc.Reminders.Add(detached);
+        doc.Reminders.Add(moved);
+        ReminderStore.Save(doc);
+        ReminderDocument saved=Load();
+        Assert(saved.Reminders[0].ExcludedSlots.Length==2 && saved.Reminders[1].Id==detached.Id,"exclusion not durable");
+        // Simulate history deletion: the series itself must retain exclusions.
+        saved.Reminders.RemoveAt(1); ReminderStore.Save(saved);
+        Assert(ReminderStore.AfterOccurrence(Load().Reminders[0],first).DueLocal==ReminderStore.ToValue(first.AddHours(3)),
+            "history deletion resurrected excluded slot");
+        // Real timer: use a due hourly root and suppress its current slot without a history row.
+        DateTime due=DateTime.Now.AddMinutes(-1);
+        ReminderItem suppress=new ReminderItem { Id="suppress",Title="Suppress",Repeat="hourly",RepeatHours=1,
+            Active=true,DueLocal=ReminderStore.ToValue(due),ExcludedSlots=new[]{ReminderStore.ToValue(due)} };
+        ReminderDocument only=new ReminderDocument();only.Reminders.Add(suppress);ReminderStore.Save(only);
+        MainWindow w=Open();
+        try
+        {
+            Check(w);
+            Assert(Pending(w).Count==0 && Load().Reminders.Count==1 &&
+                Load().Reminders[0].DueLocal==ReminderStore.ToValue(due.AddHours(1)),"excluded timer slot replayed");
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: durable future-slot exclusions, stable identity, preserved earlier slots, cleanup and timer");
+    }
+
+    private static void ProjectedPluginActions()
+    {
+        DateTime now=DateTime.Now, first=now.Date.AddHours(8);
+        ReminderDocument doc=new ReminderDocument();
+        ReminderItem root=new ReminderItem { Id="root",Title="Hourly",Repeat="hourly",RepeatHours=1,Active=true,
+            DueLocal=ReminderStore.ToValue(first),QuietHoursEnabled=true,QuietStartHour=22,QuietEndHour=7 };
+        doc.Reminders.Add(root);
+        doc.Reminders.Add(new ReminderItem { Id="once",Title="Once",Repeat="once",Active=true,DueLocal=ReminderStore.ToValue(first) });
+        ReminderStore.Save(doc);
+        MainWindow w=Open();
+        try
+        {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            MethodInfo apply=typeof(MainWindow).GetMethod("ApplyPluginReminderAction",Private);
+            Func<PluginReminderSnapshot> snap=delegate { return (PluginReminderSnapshot)capture.Invoke(w,new object[]{DateTime.Now}); };
+            PluginReminderSnapshot before=snap();
+            // 08 through 21 inclusive, plus one standalone.
+            Assert(before.Available && before.Rows.Length==15,"projected slot count/quiet hours");
+            string id8=ReminderStore.OccurrenceId(root,first), id9=ReminderStore.OccurrenceId(root,first.AddHours(1)),
+                id10=ReminderStore.OccurrenceId(root,first.AddHours(2));
+            Assert(Array.Exists(before.Rows,delegate(PluginReminderRow item){return item.Id==id10 && item.Projected;}),
+                "missing future occurrence");
+            PluginReminderAction batch=new PluginReminderAction{Sequence=1,Revision=before.Revision,Action="complete",
+                Ids=new[]{id10,"once",id9}};
+            using(FileStream locked=new FileStream(ReminderStore.FilePath,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                Assert(((PluginReminderResult)apply.Invoke(w,new object[]{batch})).Status=="rejected","locked projected batch succeeded");
+                Assert(snap().Revision==before.Revision,"locked projected batch mutated state");
+            }
+            Assert(((PluginReminderResult)apply.Invoke(w,new object[]{batch})).Status=="ok","mixed projected batch failed");
+            ReminderDocument saved=Load();
+            Assert(saved.Reminders.Count==4 && saved.Reminders[0].DueLocal==root.DueLocal &&
+                saved.Reminders[0].ExcludedSlots.Length==2 && ReminderStore.IsTaskCompleted(saved.Reminders[1]),
+                "mixed batch shifted series or lost completion");
+            PluginReminderSnapshot after=snap();
+            Assert(after.Rows.Length==15 &&
+                Array.Exists(after.Rows,delegate(PluginReminderRow item){return item.Id==id10 && !item.Projected && item.Completed;}) &&
+                Array.Exists(after.Rows,delegate(PluginReminderRow item){return item.Id==id8 && item.Projected;}),
+                "stable identity after detach");
+            Assert(((PluginReminderResult)apply.Invoke(w,new object[]{batch})).Status=="stale","old projection replay accepted");
+            DateTime later=now.AddDays(1);
+            PluginReminderAction move=new PluginReminderAction{Sequence=2,Revision=after.Revision,Action="reschedule",
+                Ids=new[]{id8},DueLocal=ReminderStore.ToValue(later)};
+            Assert(((PluginReminderResult)apply.Invoke(w,new object[]{move})).Status=="ok","nearest projected move failed");
+            saved=Load();
+            Assert(saved.Reminders[0].DueLocal==ReminderStore.ToValue(first.AddHours(3)) &&
+                saved.Reminders[0].ExcludedSlots==null && saved.Reminders[4].Id==id8 &&
+                saved.Reminders[4].Active,"earlier moved slot or cursor identity");
+            Assert(!Array.Exists(snap().Rows,delegate(PluginReminderRow item){return item.Id==id8;}),
+                "moved slot still in today");
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: projected day, quiet hours, mixed atomic batch, stable IDs and recurrence cursor");
+    }
+
+    private static void ProjectedDeliveryAndRestart()
+    {
+        DateTime due = DateTime.Now.AddMinutes(-1);
+        ReminderDocument doc = new ReminderDocument();
+        ReminderItem root = new ReminderItem { Id="delivery-root", Title="Delivery", Repeat="hourly",
+            RepeatHours=1, Active=true, DueLocal=ReminderStore.ToValue(due) };
+        doc.Reminders.Add(root);
+        ReminderStore.Save(new ReminderDocument());
+        string id = ReminderStore.OccurrenceId(root, due);
+        MethodInfo capture = typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot", Private);
+        MainWindow w = Open();
+        try
+        {
+            ReminderStore.Save(doc);
+            Set(w, "_reminderDocument", doc);
+            PluginReminderSnapshot before = (PluginReminderSnapshot)capture.Invoke(w,new object[]{due});
+            Assert(Array.Exists(before.Rows,delegate(PluginReminderRow row){return row.Id==id && row.Projected;}),
+                "delivery slot missing before timer");
+            Check(w);
+            PluginReminderSnapshot after = (PluginReminderSnapshot)capture.Invoke(w,new object[]{due});
+            Assert(Array.Exists(after.Rows,delegate(PluginReminderRow row){return row.Id==id && !row.Projected && !row.Completed;}),
+                "timer delivery changed projected identity");
+            Assert(before.Revision!=after.Revision,"delivery did not invalidate snapshot revision");
+            Check(w);
+            Assert(Load().Reminders.FindAll(delegate(ReminderItem row){return row.Id==id;}).Count==1,
+                "timer delivered occurrence twice");
+        }
+        finally { w.Close(); }
+        w=Open();
+        try
+        {
+            PluginReminderSnapshot reopened=(PluginReminderSnapshot)capture.Invoke(w,new object[]{due});
+            Assert(Array.Exists(reopened.Rows,delegate(PluginReminderRow row){return row.Id==id && !row.Projected;}),
+                "restart changed delivered identity");
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: projected identity across delivery, repeated timer and persisted reopen");
+    }
+
+    private static void ProjectedSnapshotLoad()
+    {
+        DateTime day=DateTime.Now.Date.AddDays(2);
+        ReminderDocument doc=new ReminderDocument();
+        for(int i=0;i<100;i++)
+            doc.Reminders.Add(new ReminderItem { Id="load-root-"+i,Title="Hourly",Repeat="hourly",
+                RepeatHours=1,Active=true,DueLocal=ReminderStore.ToValue(day) });
+        for(int i=0;i<1000;i++)
+            doc.Reminders.Add(new ReminderItem { Id="load-once-"+i,Title="Other day",Repeat="once",
+                Active=true,DueLocal=ReminderStore.ToValue(day.AddDays(1)) });
+        ReminderStore.Save(doc);
+        MainWindow w=Open();
+        try
+        {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            Func<PluginReminderSnapshot> snap=delegate {return (PluginReminderSnapshot)capture.Invoke(w,new object[]{day});};
+            byte[] original=File.ReadAllBytes(ReminderStore.FilePath);
+            PluginReminderSnapshot baseline=snap();
+            Assert(baseline.Available && baseline.Rows.Length==2400,"load snapshot count");
+            HashSet<string> ids=new HashSet<string>(StringComparer.Ordinal);
+            for(int offset=0;offset<baseline.Rows.Length;offset+=PluginReminderPage.PageSize)
+            {
+                PluginReminderPage page=baseline.Page(offset);
+                Assert(page.Revision==baseline.Revision && page.Total==2400 && page.Offset==offset,"load page metadata");
+                foreach(PluginReminderRow row in page.Rows)
+                    Assert(ids.Add(row.Id) && row.Projected,"duplicate or invalid paged identity");
+            }
+            Assert(ids.Count==2400,"pagination lost rows");
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            using(System.Diagnostics.Process process=System.Diagnostics.Process.GetCurrentProcess())
+            {
+                process.Refresh();
+                long heapBefore=GC.GetTotalMemory(false), workingBefore=process.WorkingSet64;
+                TimeSpan cpuBefore=process.TotalProcessorTime;
+                List<double> samples=new List<double>();
+                for(int i=0;i<20;i++)
+                {
+                    System.Diagnostics.Stopwatch watch=System.Diagnostics.Stopwatch.StartNew();
+                    PluginReminderSnapshot current=snap();
+                    watch.Stop(); samples.Add(watch.Elapsed.TotalMilliseconds);
+                    Assert(current.Revision==baseline.Revision && current.Rows.Length==baseline.Rows.Length,
+                        "unstable revision or count under repeated capture");
+                    for(int n=0;n<current.Rows.Length;n++)
+                        Assert(current.Rows[n].Id==baseline.Rows[n].Id,"unstable load ordering");
+                }
+                samples.Sort();
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); process.Refresh();
+                Console.WriteLine("MYDAY LOAD: roots=100 otherRows=1000 projected=2400 captures=20 medianMs="+
+                    samples[10].ToString("F1")+" p95Ms="+samples[18].ToString("F1")+" maxMs="+samples[19].ToString("F1")+
+                    " cpuMs="+(process.TotalProcessorTime-cpuBefore).TotalMilliseconds.ToString("F1")+
+                    " managedHeapDeltaBytes="+(GC.GetTotalMemory(false)-heapBefore)+
+                    " workingSetDeltaBytes="+(process.WorkingSet64-workingBefore));
+            }
+            Assert(Convert.ToBase64String(original)==Convert.ToBase64String(File.ReadAllBytes(ReminderStore.FilePath)),
+                "read-only load modified reminder storage");
+        }
+        finally {w.Close();}
+        Console.WriteLine("PASS: large projected snapshot, pagination, revision/order stability and read-only storage");
+    }
+
+    private static void SkipTasks()
+    {
+        DateTime now=DateTime.Now, first=now.Date.AddHours(0);
+        ReminderDocument doc=new ReminderDocument();
+        ReminderItem root=new ReminderItem { Id="skip-root",Title="Hourly",Repeat="hourly",RepeatHours=1,Active=true,DueLocal=ReminderStore.ToValue(first) };
+        doc.Reminders.Add(root);
+        doc.Reminders.Add(new ReminderItem { Id="skip-once",Title="Once",Repeat="once",Active=true,DueLocal=ReminderStore.ToValue(first) });
+        ReminderStore.Save(doc);
+        MainWindow w=Open();
+        try
+        {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            MethodInfo apply=typeof(MainWindow).GetMethod("ApplyPluginReminderAction",Private);
+            Func<PluginReminderSnapshot> snap=delegate { return (PluginReminderSnapshot)capture.Invoke(w,new object[]{DateTime.Now}); };
+            Func<string,string,string> act=delegate(string action,string id) {
+                return ((PluginReminderResult)apply.Invoke(w,new object[]{new PluginReminderAction {Sequence=1,Revision=snap().Revision,Action=action,Ids=new[]{id}}})).Status;
+            };
+            string firstId=ReminderStore.OccurrenceId(root,first), nextId=ReminderStore.OccurrenceId(root,first.AddHours(1));
+            Assert(act("skip","skip-once")=="ok","skip once rejected");
+            ReminderItem once=Load().Reminders.Find(x=>x.Id=="skip-once");
+            Assert(once.TaskSkipped && !ReminderStore.IsTaskCompleted(once) && !once.Active && !once.PendingAlert,"skip once not distinct");
+            Assert(act("complete","skip-once")=="rejected","skip counted complete without restore");
+            Assert(act("restore","skip-once")=="ok","restore skip failed");
+            Assert(!Load().Reminders.Find(x=>x.Id=="skip-once").TaskSkipped,"restore left skipped");
+            Assert(!MainWindow.HasOtherSeriesTasksToday(snap(),"skip-once"),"one-time skip shows whole day");
+            Assert(MainWindow.HasOtherSeriesTasksToday(snap(),firstId),"hourly series missing whole day option");
+            Assert(act("complete",firstId)=="ok","complete projected first");
+            using(FileStream locked=new FileStream(ReminderStore.FilePath,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                string rev=snap().Revision;
+                Assert(act("skipDay",nextId)=="rejected" && snap().Revision==rev,"failed skip day not atomic");
+            }
+            Assert(act("skipDay",nextId)=="ok","skip 23 remaining slots failed");
+            PluginReminderSnapshot after=snap();
+            Assert(Array.FindAll(after.Rows,x=>x.Skipped).Length==23 && Array.FindAll(after.Rows,x=>x.Completed).Length==1,
+                "skip day altered completed or missed slots");
+            Assert(Load().Reminders[0].DueLocal==ReminderStore.ToValue(first.AddDays(1)),"next day cadence changed");
+            Assert(act("restore",nextId)=="ok" && !Array.Find(snap().Rows,x=>x.Id==nextId).Skipped,"restore detached skip failed");
+            Assert(!MainWindow.HasOtherSeriesTasksToday(snap(),nextId),"last unfinished occurrence shows whole day");
+            string anotherId=ReminderStore.OccurrenceId(root,first.AddHours(2));
+            Assert(act("restore",anotherId)=="ok","restore second slot failed");
+            Assert(MainWindow.HasOtherSeriesTasksToday(snap(),nextId),"whole day did not return after restoring another occurrence");
+        }
+        finally {w.Close();}
+        Console.WriteLine("PASS: skip/restore, atomic full-day skip, next-day cadence and separate completed state");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -345,6 +828,16 @@ public static class DueReminderTests
         RestartBeforeRecovery();
         HiddenStartupAfterDueShowsAlert();
         ReopenUnacknowledgedAlertAfterShutdown();
+        TaskCompletion();
+        FutureTaskActions();
+        ReminderSnapshot();
+        PluginWrites();
+        PluginSchedules();
+        FutureSlotExclusions();
+        ProjectedPluginActions();
+        SkipTasks();
+        ProjectedDeliveryAndRestart();
+        ProjectedSnapshotLoad();
     }
 }
 '@

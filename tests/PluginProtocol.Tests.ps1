@@ -128,8 +128,118 @@ public static class PluginProtocolTests {
         noneAvailable.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
         Assert(noneAvailable.GetWidgetsAsync(1000,none).GetAwaiter().GetResult().Widgets.Length==0,"empty snapshot");
     }
+    static void ReminderChecks() {
+        CancellationToken none = CancellationToken.None;
+        PluginReminderSnapshot source = new PluginReminderSnapshot { Revision="2026-12-02:test",
+            Date="2026-12-02", Available=true, Rows=new PluginReminderRow[17] };
+        for(int i=0;i<source.Rows.Length;i++) source.Rows[i]=new PluginReminderRow { Id="row"+i,
+            Title="Дело", DueLocal="2026-12-02T12:00:00", Repeat="once", Scheduled=true };
+        PluginResponse first=Ok(2); first.ReminderRevision=source.Revision;
+        PluginResponse last=Ok(3); last.ReminderRevision=source.Revision;
+        MemoryStream send=new MemoryStream();
+        PluginProtocolSession session=Session(send,Frames(Hello(),first,last),delegate {},"window","reminders.read");
+        session.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+        session.SyncRemindersAsync(source.Page(0),1000,none).GetAwaiter().GetResult();
+        session.SyncRemindersAsync(source.Page(16),1000,none).GetAwaiter().GetResult();
+        send.Position=0; PluginFrame.Read<PluginRequest>(send);
+        PluginRequest page=PluginFrame.Read<PluginRequest>(send);
+        Assert(page.Method=="syncReminders" && page.ReminderPage.Rows.Length==16 &&
+            page.ReminderPage.Rows[0].Title=="Дело" && page.ReminderPage.Total==17,"reminder first page");
+        Assert(PluginFrame.Read<PluginRequest>(send).ReminderPage.Rows.Length==1,"reminder final page");
+        PluginProtocolSession old=Session(new MemoryStream(),Frames(Hello(),Ok(2)),delegate {},"window");
+        old.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+        Reject<InvalidOperationException>(delegate { old.SyncRemindersAsync(source.Page(0),1000,none).GetAwaiter().GetResult(); },"undeclared reminder read");
+        old.PingAsync(1000,none).GetAwaiter().GetResult();
+        Assert(!old.Failed,"old plugin unchanged");
+        foreach(string reason in new[]{"missing","wrong","unexpected","error"}) {
+            PluginResponse bad=Ok(2);
+            if(reason!="missing") bad.ReminderRevision="wrong";
+            if(reason=="error") { bad.Ok=false; bad.Error="no"; }
+            int abort=0;
+            PluginProtocolSession invalid=Session(new MemoryStream(),Frames(Hello(),bad),delegate { abort++; },"window","reminders.read");
+            invalid.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+            Reject<InvalidDataException>(delegate {
+                if(reason=="unexpected") invalid.PingAsync(1000,none).GetAwaiter().GetResult();
+                else invalid.SyncRemindersAsync(source.Page(0),1000,none).GetAwaiter().GetResult();
+            },"reminder "+reason);
+            Assert(invalid.Failed && abort==1,"reminder invalid abort "+reason);
+        }
+        PluginProtocolSession bounded=Session(new MemoryStream(),Frames(Hello(),Ok(2)),delegate {},"window","reminders.read");
+        bounded.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+        source.Rows[0].Projected=true;
+        Reject<InvalidOperationException>(delegate { bounded.SyncRemindersAsync(source.Page(0),1000,none).GetAwaiter().GetResult(); },"invalid projection");
+        source.Rows[0].Projected=false;
+        source.Rows[0].Title=new string('x',201);
+        Reject<InvalidOperationException>(delegate { bounded.SyncRemindersAsync(source.Page(0),1000,none).GetAwaiter().GetResult(); },"oversized row");
+        bounded.PingAsync(1000,none).GetAwaiter().GetResult();
+        Assert(!bounded.Failed,"local page rejection not fatal");
+    }
+    static void ReminderWriteChecks() {
+        CancellationToken none=CancellationToken.None;
+        PluginResponse reply=Ok(2);
+        reply.ReminderAction=new PluginReminderAction { Sequence=1, Revision="rev", Action="complete", Ids=new[]{"a"} };
+        MemoryStream send=new MemoryStream();
+        PluginProtocolSession writer=Session(send,Frames(Hello(),reply,Ok(3)),delegate {},"window","reminders.read","reminders.write");
+        writer.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+        Assert(writer.PollReminderActionsAsync("rev",null,1000,none).GetAwaiter().GetResult().ReminderAction.Ids[0]=="a","action response");
+        writer.PollReminderActionsAsync("rev2",new PluginReminderResult{Sequence=1,Status="ok"},1000,none).GetAwaiter().GetResult();
+        send.Position=0; PluginFrame.Read<PluginRequest>(send); PluginFrame.Read<PluginRequest>(send);
+        Assert(PluginFrame.Read<PluginRequest>(send).ReminderResult.Status=="ok","action result");
+        PluginProtocolSession reader=Session(new MemoryStream(),Frames(Hello(),Ok(2)),delegate {},"window","reminders.read");
+        reader.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+        Reject<InvalidOperationException>(delegate{reader.PollReminderActionsAsync("rev",null,1000,none).GetAwaiter().GetResult();},"read-only mutation");
+        reader.PingAsync(1000,none).GetAwaiter().GetResult();
+        foreach(string reason in new[]{"duplicate","unknown","count","title","sequence","unexpected","date"}) {
+            PluginResponse bad=Ok(2);
+            PluginReminderAction action=new PluginReminderAction{Sequence=1,Revision="rev",Action="complete",Ids=new[]{"a"}};
+            bad.ReminderAction=action;
+            if(reason=="duplicate") action.Ids=new[]{"a","a"};
+            if(reason=="unknown") action.Action="delete";
+            if(reason=="count") action.Ids=new string[17];
+            if(reason=="title") action.Title="unexpected";
+            if(reason=="sequence") action.Sequence=0;
+            if(reason=="date"){action.Action="reschedule";action.DueLocal="bad";}
+            int abort=0;
+            PluginProtocolSession invalid=Session(new MemoryStream(),Frames(Hello(),bad),delegate{abort++;},"window","reminders.read","reminders.write");
+            invalid.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+            Reject<InvalidDataException>(delegate{
+                if(reason=="unexpected") invalid.PingAsync(1000,none).GetAwaiter().GetResult();
+                else invalid.PollReminderActionsAsync("rev",null,1000,none).GetAwaiter().GetResult();
+            },"invalid reminder write "+reason);
+            Assert(invalid.Failed && abort==1,"invalid write abort "+reason);
+        }
+    }
+    static void ReminderScheduleChecks() {
+        PluginReminderAction create=new PluginReminderAction {Sequence=1,Revision="rev",Action="create",
+            Title="Repeat",DueLocal="2026-12-02T12:00:00"};
+        Assert(PluginProtocolSession.IsValidReminderAction(create),"legacy once create");
+        foreach(string mode in new[]{"once","daily","weekly","monthly","yearly","weekdays","weekends","custom_weekdays","hourly"}) {
+            create.Schedule=new PluginReminderSchedule {Repeat=mode,
+                RepeatWeekdays=mode=="custom_weekdays"?(int?)5:null,
+                RepeatHours=mode=="hourly"?(int?)3:null,
+                QuietStartHour=mode=="hourly"?(int?)22:null, QuietEndHour=mode=="hourly"?(int?)7:null};
+            Assert(PluginProtocolSession.IsValidReminderAction(create),"valid schedule "+mode);
+        }
+        create.Schedule.RepeatHours=25;
+        Assert(!PluginProtocolSession.IsValidReminderAction(create),"invalid hourly period");
+        create.Schedule.RepeatHours=3;create.Schedule.QuietEndHour=22;
+        Assert(!PluginProtocolSession.IsValidReminderAction(create),"invalid quiet span");
+        create.Schedule.QuietEndHour=7;
+        create.Action="editSchedule";create.Ids=new[]{"series"};
+        Assert(PluginProtocolSession.IsValidReminderAction(create),"explicit schedule edit");
+        create.Schedule=null;
+        Assert(!PluginProtocolSession.IsValidReminderAction(create),"missing edit schedule");
+        create.Schedule=new PluginReminderSchedule{Repeat="daily"};
+        create.Ids=new[]{"a","b"};
+        Assert(!PluginProtocolSession.IsValidReminderAction(create),"multi-series edit rejected");
+        create.Action="reschedule";create.Ids=new[]{"a"};create.Title=null;
+        Assert(!PluginProtocolSession.IsValidReminderAction(create),"unexpected series mutation");
+    }
     public static void Run() {
         WidgetChecks();
+        ReminderChecks();
+        ReminderWriteChecks();
+        ReminderScheduleChecks();
         CancellationToken none=CancellationToken.None;
         using (MemoryStream s=Frames(Hello())) {
             Assert(s.ReadByte()>0 && s.Length<65540,"little endian header");
