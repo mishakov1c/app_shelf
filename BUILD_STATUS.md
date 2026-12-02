@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/46918085701) · release-beta: AppShelf 2.28.0-beta.5 · 2026-12-02 15:43 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/46916002790) · release-beta: AppShelf 2.28.0-beta.5 · 2026-12-02 15:33 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/46918085701) · release-beta: AppShelf 2.28.0-beta.5 · 2026-12-02 15:43 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/46827653113) · release: AppShelf 2.27.1 · 2026-12-02 06:49 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/46918320464) · docs: show actual release outcomes in unified CI monitoring · 2026-12-02 15:44 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/46916396435) · docs: record workout and health journal plugin ideas and roadmap owne… · 2026-12-02 15:35 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
