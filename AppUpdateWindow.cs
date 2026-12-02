@@ -184,6 +184,7 @@ namespace AppShelf
             {
                 Button card = ActionButton("", false);
                 card.Tag = "AutomaticUpdateIndicator";
+                SetBottomOrderKey(card, "updates");
                 card.Margin = new Thickness(0, 0, 8, 8);
                 card.MinHeight = 32;
                 card.Padding = new Thickness(11, 6, 11, 6);
@@ -211,6 +212,7 @@ namespace AppShelf
             // built-in indicator is not a plugin placement and is never saved.
             if (mode == "categories" && _pluginWidgets != null)
                 _pluginWidgets.AttachIndicatorPanel(null);
+            SortBottomIndicatorPanel(target, mode == "compact" && !expanded);
         }
 
         private static string AutomaticNoticeCaption(AppUpdate.UpdateNotice notice)

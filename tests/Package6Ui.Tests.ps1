@@ -2277,6 +2277,52 @@ public static class Package6Tests
                     full.Children.Contains(reminder) && full.Children.Count == 5, "Removal touched built-in indicators");
             } finally { w.Close(); }
         });
+        Case("footer reorder draft persists across layouts, hidden cards and restart", delegate {
+            Seed("normal", 1);
+            AppConfig data = Load();
+            data.BottomPanelMode = "detailed";
+            data.ShowCountdownTimer = true;
+            data.BottomPanelFavorites = new List<string> { "countdown", "reminders" };
+            data.WidgetIndicators = new List<PluginWidgetPlacementConfig> { new PluginWidgetPlacementConfig {
+                PluginId = "example.test", WidgetId = "route", Version = "1.0.0", Title = "Network", Size = "indicator" } };
+            ConfigStore.Save(data);
+            string plugin = MainWindow.PluginBottomOrderKey("example.test","route");
+            MainWindow w = Open(); try {
+                WrapPanel full = (WrapPanel)Get(w, "_bottomFullMonitors");
+                Call(w, "BeginBottomOrderEdit");
+                Assert((bool)Call(w, "MoveBottomOrderDraft", plugin, "weather", false), "Could not move plugin before built-in");
+                Assert(Load().BottomIndicatorOrder == null, "Draft persisted before Done");
+                Call(w, "EndBottomOrderEdit");
+                Assert(Load().BottomIndicatorOrder == null && MainWindow.GetBottomOrderKey(full.Children[0])=="weather", "Cancel changed the saved layout");
+                Call(w, "BeginBottomOrderEdit");
+                Assert((bool)Call(w, "MoveBottomOrderDraft", plugin, "weather", false), "Second draft move failed");
+                Assert((bool)Call(w, "SaveBottomOrderDraft"), "Save failed");
+                Assert(Load().BottomIndicatorOrder[0]==plugin && MainWindow.GetBottomOrderKey(full.Children[0])==plugin, "Interleaved order not saved");
+                Assert(Live(w).Copy().BottomIndicatorOrder != Live(w).BottomIndicatorOrder, "Order list shared across config copies");
+                Live(w).BottomPanelMode = "compact";
+                Call(w, "ApplyBottomPanelMode");
+                WrapPanel compact = (WrapPanel)Get(w, "_bottomCompactItems");
+                Assert(MainWindow.GetBottomOrderKey(compact.Children[0])==plugin, "Compact lost mixed order");
+                Live(w).BottomPanelMode = "categories";
+                Call(w, "ApplyBottomPanelMode");
+                PluginWidgetWorkspace workspace = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Assert(MainWindow.GetBottomOrderKey(workspace.IndicatorHost.Children[0])==plugin, "Category mode lost plugin");
+                Live(w).BottomPanelMode = "detailed";
+                Call(w, "ApplyBottomPanelMode");
+                Call(w, "BeginBottomOrderEdit");
+                Set(w, "_bottomOrderReset", true);
+                Assert((bool)Call(w, "SaveBottomOrderDraft") && Load().BottomIndicatorOrder==null &&
+                    MainWindow.GetBottomOrderKey(full.Children[0])=="weather", "Reset did not restore legacy order");
+                Call(w, "BeginBottomOrderEdit");
+                Assert((bool)Call(w, "MoveBottomOrderDraft", plugin, "weather", false) && (bool)Call(w, "SaveBottomOrderDraft"), "Could not save again");
+            } finally { w.Close(); }
+            w=Open(); try {
+                WrapPanel full=(WrapPanel)Get(w,"_bottomFullMonitors");
+                Assert(MainWindow.GetBottomOrderKey(full.Children[0])==plugin && Load().BottomIndicatorOrder[0]==plugin,"Order lost after reopen");
+                Assert(MainWindow.MergeBottomOrder(new List<string>{"reminders",plugin},new List<string>{"weather","reminders",plugin,"new"})[3]=="new","New IDs not appended");
+                Assert(MainWindow.NormalizeBottomIndicatorOrder(new List<string>{"weather","weather",null,"invalid",plugin}).Count==2,"Malformed order not normalized");
+            } finally { w.Close(); }
+        });
         Case("legacy configuration retains detailed bottom panel", delegate
         {
             Seed("normal", 1);

@@ -1014,6 +1014,7 @@ namespace AppShelf
             copy.WidgetIndicators = WidgetIndicators == null ? null : WidgetIndicators.ConvertAll(delegate(PluginWidgetPlacementConfig p) { return p == null ? null : p.Copy(); });
             copy.SnoozeQuickMinutes = SnoozeQuickMinutes == null ? null : (int[])SnoozeQuickMinutes.Clone();
             copy.BottomPanelFavorites = BottomPanelFavorites == null ? null : new List<string>(BottomPanelFavorites);
+            copy.BottomIndicatorOrder = BottomIndicatorOrder == null ? null : new List<string>(BottomIndicatorOrder);
             copy.BottomPanelCategories = BottomPanelCategories == null ? null : new List<string>(BottomPanelCategories);
             copy.Items = Items.ConvertAll(delegate(AppItem item) { return item == null ? null : item.Copy(); });
             return copy;
@@ -1128,6 +1129,10 @@ namespace AppShelf
         // IDs in display order; disabled modules are not rendered.
         [DataMember(Name = "bottomPanelFavorites", EmitDefaultValue = false)]
         public List<string> BottomPanelFavorites;
+
+        // Independent of panel mode and of plugin versions. Null preserves legacy order.
+        [DataMember(Name = "bottomIndicatorOrder", EmitDefaultValue = false)]
+        public List<string> BottomIndicatorOrder;
 
         // Only used by categories mode. Null preserves all three in old configs.
         [DataMember(Name = "bottomPanelCategories", EmitDefaultValue = false)]
@@ -1468,6 +1473,7 @@ namespace AppShelf
                 data.MainBackgroundPreset = FluentUi.NormalizeMainBackground(data.MainBackgroundPreset);
                 data.GroupOpacity = FluentUi.NormalizeGroupOpacity(data.GroupOpacity);
                 data.BottomPanelOpacity = MainWindow.NormalizeBottomPanelOpacity(data.BottomPanelOpacity);
+                data.BottomIndicatorOrder = MainWindow.NormalizeBottomIndicatorOrder(data.BottomIndicatorOrder);
                 data.TileScalePercent = FluentUi.NormalizeTileScale(data.TileScalePercent);
                 // Ignore damaged, non-finite or unreasonable geometry values.
                 if (data.WindowPlacementSaved &&
@@ -3467,6 +3473,11 @@ namespace AppShelf
                 TargetNullValue = UiLanguage.T("Нажми для прогноза на 7 дней. Правая кнопка — параметры.", "Click for a 7-day forecast. Right-click for settings.")
             });
             _weatherChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("weather"); };
+            SetBottomOrderKey(_weatherChip, "weather");
+            SetBottomOrderKey(_pomodoroChip, "pomodoro");
+            SetBottomOrderKey(_countdownChip, "countdown");
+            SetBottomOrderKey(_rdpChip, "rdp");
+            SetBottomOrderKey(_remindersChip, "reminders");
             AttachBottomIndicatorMenu(_weatherChip, "weather", false);
             AttachBottomIndicatorMenu(_pomodoroChip, "pomodoro", false);
             AttachBottomIndicatorMenu(_countdownChip, "countdown", false);
@@ -3897,6 +3908,289 @@ namespace AppShelf
             "network1", "network2", "route", "weather", "pomodoro", "countdown", "rdp", "reminders"
         };
 
+        // The order editor is hosted in the footer itself. It uses a draft so
+        // dragging never invokes an indicator or writes partial settings.
+        private static readonly DependencyProperty BottomOrderKeyProperty =
+            DependencyProperty.RegisterAttached("BottomOrderKey", typeof(string), typeof(MainWindow),
+                new PropertyMetadata(null));
+        private static readonly string[] DefaultBottomOrder = { "weather", "pomodoro", "countdown", "rdp", "reminders" };
+        private const string BottomOrderDragFormat = "AppShelf.BottomOrder";
+        private StackPanel _bottomOrderEditor;
+        private WrapPanel _bottomOrderCards;
+        private List<string> _bottomOrderDraft;
+        private string _bottomOrderSelected;
+        private bool _bottomOrderReset;
+        private Button _bottomOrderLeft, _bottomOrderRight;
+
+        internal static void SetBottomOrderKey(DependencyObject element, string key)
+        { element.SetValue(BottomOrderKeyProperty, key); }
+
+        internal static string GetBottomOrderKey(DependencyObject element)
+        { return (string)element.GetValue(BottomOrderKeyProperty); }
+
+        internal static string PluginBottomOrderKey(string pluginId, string widgetId)
+        { return "plugin:" + pluginId + "/" + widgetId; }
+
+        internal static List<string> NormalizeBottomIndicatorOrder(List<string> keys)
+        {
+            if (keys == null) return null;
+            List<string> result = new List<string>();
+            foreach (string key in keys)
+            {
+                if (result.Count >= 128) break;
+                if (String.IsNullOrEmpty(key) || key.Length > 512 || result.Contains(key)) continue;
+                if (Array.IndexOf(DefaultBottomOrder, key) >= 0 || key == "updates" ||
+                    (key.StartsWith("plugin:", StringComparison.Ordinal) && key.IndexOf('/') > 7))
+                    result.Add(key);
+            }
+            return result.Count == 0 ? null : result;
+        }
+
+        private List<string> KnownBottomOrder(bool compact)
+        {
+            List<string> keys = new List<string>();
+            if (compact)
+                foreach (string key in BottomPanelFavorites(_config))
+                    if (!IsLegacyNetworkKey(key) && !keys.Contains(key)) keys.Add(key);
+            foreach (string key in DefaultBottomOrder)
+                if (!keys.Contains(key)) keys.Add(key);
+            if (_config.WidgetIndicators != null)
+                foreach (PluginWidgetPlacementConfig p in _config.WidgetIndicators)
+                    if (p != null)
+                    {
+                        string key = PluginBottomOrderKey(p.PluginId, p.WidgetId);
+                        if (!keys.Contains(key)) keys.Add(key);
+                    }
+            keys.Add("updates");
+            return keys;
+        }
+
+        // Keep positions of temporarily hidden elements, append newly known IDs,
+        // and discard obsolete placements when an order is explicitly saved.
+        internal static List<string> MergeBottomOrder(IList<string> saved, IList<string> known)
+        {
+            List<string> result = new List<string>();
+            if (saved != null)
+                foreach (string key in saved)
+                    if (known.Contains(key) && !result.Contains(key)) result.Add(key);
+            foreach (string key in known)
+                if (!result.Contains(key)) result.Add(key);
+            return result;
+        }
+
+        private void SortBottomIndicatorPanel(WrapPanel panel, bool compact)
+        {
+            if (panel == null || _config == null || panel.Children.Count < 2) return;
+            List<string> order = MergeBottomOrder(_config.BottomIndicatorOrder, KnownBottomOrder(compact));
+            // Do not use the expanded built-in order to change legacy compact favorites.
+            List<UIElement> cards = new List<UIElement>();
+            foreach (UIElement child in panel.Children)
+                if (GetBottomOrderKey(child) != null) cards.Add(child);
+            // Stable sort by known position; unknown IDs retain their original order.
+            for (int i = 1; i < cards.Count; i++)
+            {
+                UIElement card = cards[i];
+                int rank = order.IndexOf(GetBottomOrderKey(card));
+                if (rank < 0) rank = Int32.MaxValue;
+                int j = i;
+                while (j > 0)
+                {
+                    int previous = order.IndexOf(GetBottomOrderKey(cards[j-1]));
+                    if (previous < 0) previous = Int32.MaxValue;
+                    if (previous <= rank) break;
+                    cards[j] = cards[j-1]; j--;
+                }
+                cards[j] = card;
+            }
+            // Avoid reparenting if the order has not changed, preserving focus.
+            for (int i = 0; i < cards.Count; i++)
+            {
+                if (panel.Children[i] == cards[i]) continue;
+                panel.Children.Remove(cards[i]);
+                panel.Children.Insert(i, cards[i]);
+            }
+        }
+
+        private string BottomOrderCaption(string key)
+        {
+            if (key == "updates") return UiLanguage.T("Обновления", "Updates");
+            if (_config.WidgetIndicators != null)
+                foreach (PluginWidgetPlacementConfig p in _config.WidgetIndicators)
+                    if (p != null && PluginBottomOrderKey(p.PluginId, p.WidgetId) == key)
+                        return String.IsNullOrWhiteSpace(p.Title) ? p.WidgetId : p.Title;
+            return BottomIndicatorName(key);
+        }
+
+        private bool BottomOrderHidden(string key)
+        {
+            if (key == "updates") return AutomaticUpdateCount == 0;
+            if (key.StartsWith("plugin:", StringComparison.Ordinal)) return false;
+            return !BottomIndicatorEnabled(key) ||
+                (NormalizeBottomPanelMode(_config.BottomPanelMode) == "compact" && !_bottomCompactExpanded &&
+                 !BottomPanelFavorites(_config).Contains(key));
+        }
+
+        private void BeginBottomOrderEdit()
+        {
+            if (!_canSave || _bottomOrderDraft != null || _monitorBorder == null) return;
+            bool compact = NormalizeBottomPanelMode(_config.BottomPanelMode) == "compact" && !_bottomCompactExpanded;
+            _bottomOrderDraft = MergeBottomOrder(_config.BottomIndicatorOrder, KnownBottomOrder(compact));
+            _bottomOrderSelected = _bottomOrderDraft.Count == 0 ? null : _bottomOrderDraft[0];
+            _bottomOrderReset = false;
+            _bottomOrderEditor = new StackPanel { Tag = "BottomOrderEditor" };
+            _bottomOrderEditor.Children.Add(Text(UiLanguage.T("Порядок индикаторов · перетащите карточку или используйте стрелки",
+                "Indicator order · drag a card or use the arrow buttons"), 12, WhiteBrush));
+            _bottomOrderEditor.Children.Add(Text(UiLanguage.T("Скрытые показатели сохраняют место. Режим категорий сохраняет группы.",
+                "Hidden indicators retain their positions. Category mode keeps its groups."), 11, MutedBrush));
+            _bottomOrderCards = new WrapPanel { Margin = new Thickness(0, 7, 0, 4) };
+            _bottomOrderEditor.Children.Add(_bottomOrderCards);
+            WrapPanel actions = new WrapPanel();
+            _bottomOrderLeft = ActionButton("←", false);
+            _bottomOrderRight = ActionButton("→", false);
+            _bottomOrderLeft.ToolTip = UiLanguage.T("Переместить влево", "Move left");
+            _bottomOrderRight.ToolTip = UiLanguage.T("Переместить вправо", "Move right");
+            System.Windows.Automation.AutomationProperties.SetName(_bottomOrderLeft, (string)_bottomOrderLeft.ToolTip);
+            System.Windows.Automation.AutomationProperties.SetName(_bottomOrderRight, (string)_bottomOrderRight.ToolTip);
+            _bottomOrderLeft.Click += delegate { ShiftBottomOrder(-1); };
+            _bottomOrderRight.Click += delegate { ShiftBottomOrder(1); };
+            Button reset = ActionButton(UiLanguage.T("Сбросить", "Reset"), false);
+            reset.Click += delegate
+            {
+                _bottomOrderReset = true;
+                _bottomOrderDraft = KnownBottomOrder(compact);
+                _bottomOrderSelected = _bottomOrderDraft[0];
+                RenderBottomOrderDraft();
+            };
+            Button save = ActionButton(UiLanguage.T("Готово", "Done"), true);
+            save.Tag = "BottomOrderSave";
+            save.Click += delegate { SaveBottomOrderDraft(); };
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
+            cancel.Tag = "BottomOrderCancel";
+            cancel.Click += delegate { EndBottomOrderEdit(); };
+            foreach (Button button in new Button[] { _bottomOrderLeft, _bottomOrderRight, reset, save, cancel })
+            { button.Margin = new Thickness(0, 0, 8, 4); actions.Children.Add(button); }
+            _bottomOrderEditor.Children.Add(actions);
+            _monitorBorder.Child = _bottomOrderEditor;
+            RenderBottomOrderDraft();
+        }
+
+        private void RenderBottomOrderDraft()
+        {
+            if (_bottomOrderCards == null || _bottomOrderDraft == null) return;
+            _bottomOrderCards.Children.Clear();
+            foreach (string id in _bottomOrderDraft)
+            {
+                string key = id;
+                bool hidden = BottomOrderHidden(key);
+                Button card = ActionButton("⠿  " + BottomOrderCaption(key) +
+                    (hidden ? UiLanguage.T(" (скрыт)", " (hidden)") : ""), false);
+                card.Tag = key;
+                card.Margin = new Thickness(0, 0, 5, 5);
+                card.ToolTip = UiLanguage.T("Перетащить для изменения порядка", "Drag to reorder");
+                if (key == _bottomOrderSelected) card.BorderBrush = AccentBrush;
+                if (hidden) card.Foreground = MutedBrush;
+                Border target = new Border { Child = card, AllowDrop = true,
+                    BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(3, 0, 3, 0) };
+                Point start = new Point();
+                bool armed = false;
+                card.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+                { armed = true; start = e.GetPosition(card); };
+                card.PreviewMouseLeftButtonUp += delegate { armed = false; };
+                card.PreviewMouseMove += delegate(object sender, MouseEventArgs e)
+                {
+                    if (!armed || e.LeftButton != MouseButtonState.Pressed) { armed = false; return; }
+                    Point point = e.GetPosition(card);
+                    if (Math.Abs(point.X-start.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                        Math.Abs(point.Y-start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                    armed = false;
+                    DragDrop.DoDragDrop(card, new DataObject(BottomOrderDragFormat, key), DragDropEffects.Move);
+                };
+                card.Click += delegate { _bottomOrderSelected = key; UpdateBottomOrderSelection(); };
+                card.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+                {
+                    if (e.Key != Key.Left && e.Key != Key.Right) return;
+                    e.Handled = true; _bottomOrderSelected = key;
+                    ShiftBottomOrder(e.Key == Key.Left ? -1 : 1);
+                    foreach (Border item in _bottomOrderCards.Children)
+                    {
+                        Button child = item.Child as Button;
+                        if (child != null && Object.Equals(child.Tag, key)) { child.Focus(); break; }
+                    }
+                };
+                target.DragOver += delegate(object sender, DragEventArgs e)
+                {
+                    string source = e.Data.GetDataPresent(BottomOrderDragFormat) ? e.Data.GetData(BottomOrderDragFormat) as string : null;
+                    bool valid = _bottomOrderDraft != null && source != null && source != key && _bottomOrderDraft.Contains(source);
+                    bool after = e.GetPosition(target).X >= target.ActualWidth / 2;
+                    target.BorderBrush = valid ? AccentBrush : Brushes.Transparent;
+                    target.BorderThickness = after ? new Thickness(0,0,3,0) : new Thickness(3,0,0,0);
+                    e.Effects = valid ? DragDropEffects.Move : DragDropEffects.None; e.Handled = true;
+                };
+                target.DragLeave += delegate { target.BorderBrush = Brushes.Transparent; target.BorderThickness = new Thickness(3,0,3,0); };
+                target.Drop += delegate(object sender, DragEventArgs e)
+                {
+                    string source = e.Data.GetDataPresent(BottomOrderDragFormat) ? e.Data.GetData(BottomOrderDragFormat) as string : null;
+                    bool after = e.GetPosition(target).X >= target.ActualWidth / 2;
+                    e.Effects = MoveBottomOrderDraft(source, key, after) ? DragDropEffects.Move : DragDropEffects.None;
+                    e.Handled = true;
+                };
+                _bottomOrderCards.Children.Add(target);
+            }
+            UpdateBottomOrderSelection();
+        }
+
+        private void UpdateBottomOrderSelection()
+        {
+            if (_bottomOrderDraft == null || _bottomOrderCards == null) return;
+            int index = _bottomOrderDraft.IndexOf(_bottomOrderSelected);
+            _bottomOrderLeft.IsEnabled = index > 0;
+            _bottomOrderRight.IsEnabled = index >= 0 && index < _bottomOrderDraft.Count-1;
+            foreach (Border item in _bottomOrderCards.Children)
+            {
+                Button card = (Button)item.Child;
+                card.BorderBrush = Object.Equals(card.Tag, _bottomOrderSelected) ? AccentBrush : StrokeBrush;
+            }
+        }
+
+        private bool MoveBottomOrderDraft(string source, string target, bool after)
+        {
+            if (_bottomOrderDraft == null || source == null || target == null || source == target ||
+                !_bottomOrderDraft.Contains(source) || !_bottomOrderDraft.Contains(target)) return false;
+            _bottomOrderDraft.Remove(source);
+            _bottomOrderDraft.Insert(_bottomOrderDraft.IndexOf(target) + (after ? 1 : 0), source);
+            _bottomOrderSelected = source; _bottomOrderReset = false;
+            RenderBottomOrderDraft(); return true;
+        }
+
+        private void ShiftBottomOrder(int delta)
+        {
+            if (_bottomOrderDraft == null) return;
+            int index = _bottomOrderDraft.IndexOf(_bottomOrderSelected);
+            int next = index + delta;
+            if (index < 0 || next < 0 || next >= _bottomOrderDraft.Count) return;
+            MoveBottomOrderDraft(_bottomOrderSelected, _bottomOrderDraft[next], delta > 0);
+        }
+
+        private bool SaveBottomOrderDraft()
+        {
+            if (_bottomOrderDraft == null || !_canSave) return false;
+            AppConfig pending = _config.Copy();
+            pending.BottomIndicatorOrder = _bottomOrderReset ? null :
+                MergeBottomOrder(_bottomOrderDraft, KnownBottomOrder(false));
+            if (!SaveConfigChanges(pending)) return false;
+            EndBottomOrderEdit();
+            return true;
+        }
+
+        private void EndBottomOrderEdit()
+        {
+            if (_bottomOrderDraft == null) return;
+            _monitorBorder.Child = _bottomPanelLayout;
+            _bottomOrderDraft = null; _bottomOrderEditor = null; _bottomOrderCards = null;
+            _bottomOrderLeft = null; _bottomOrderRight = null;
+            ApplyBottomPanelMode();
+        }
+
         private string BottomIndicatorName(string key)
         {
             switch (key)
@@ -4023,6 +4317,7 @@ namespace AppShelf
             {
                 ToggleBottomModuleWindow(key);
             };
+            SetBottomOrderKey(button, key);
             AttachBottomIndicatorMenu(button, key, compact);
             if (compact)
                 button.SizeChanged += delegate { AlignCompactExpandButton(); };
@@ -4154,10 +4449,13 @@ namespace AppShelf
             MenuItem configure = new MenuItem { Header = UiLanguage.T("Состав, порядок и настройки панели…", "Panel contents, order and settings…") };
             configure.Click += delegate { ShowSettingsSection("appearance-panel"); };
             menu.Items.Add(configure);
+            MenuItem reorder = new MenuItem { Header = UiLanguage.T("Изменить порядок индикаторов…", "Reorder indicators…") };
+            reorder.Click += delegate { BeginBottomOrderEdit(); };
+            menu.Items.Add(reorder);
             MenuItem indicator = new MenuItem { Header = UiLanguage.T("Добавить индикатор плагина…", "Add plugin indicator…") };
             indicator.Click += delegate { ShowAddPluginIndicator(); };
             menu.Items.Add(indicator);
-            menu.Opened += delegate { indicator.IsEnabled = _canSave; };
+            menu.Opened += delegate { indicator.IsEnabled = _canSave; reorder.IsEnabled = _canSave && _bottomOrderDraft == null; };
             _footerBorder.ContextMenu = menu;
             menu.Closed += delegate
             {
@@ -4216,6 +4514,7 @@ namespace AppShelf
                 if (categoryMatch && BottomIndicatorEnabled(key))
                     _bottomCategoryDetails.Children.Add(BottomIndicatorButton(key, false));
             }
+            SortBottomIndicatorPanel(_bottomCategoryDetails, false);
             _bottomCategoryDetails.Visibility = _bottomCategoryDetails.Children.Count == 0
                 ? Visibility.Collapsed : Visibility.Visible;
         }
@@ -4274,6 +4573,9 @@ namespace AppShelf
                 _pluginWidgets.AttachIndicatorPanel(mode == "categories" ? null :
                     mode == "compact" && !expanded ? _bottomCompactItems : _bottomFullMonitors);
             PlaceAutomaticUpdateIndicator(mode, expanded);
+            SortBottomIndicatorPanel(_bottomFullMonitors, false);
+            SortBottomIndicatorPanel(_bottomCompactItems, true);
+            if (_pluginWidgets != null) SortBottomIndicatorPanel(_pluginWidgets.IndicatorHost, false);
             if (mode == "compact") AlignCompactExpandButton();
             if (mode != "categories") _bottomCategoryDetails.Visibility = Visibility.Collapsed;
             else RefreshBottomCategoryDetails();

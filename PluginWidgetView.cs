@@ -858,6 +858,7 @@ namespace AppShelf
                 Focusable = true, HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 VerticalContentAlignment = VerticalAlignment.Stretch };
             AutomationProperties.SetName(entry.Host, entry.Title);
+            MainWindow.SetBottomOrderKey(entry.Host, MainWindow.PluginBottomOrderKey(entry.PluginId, entry.WidgetId));
             ContextMenu menu = new ContextMenu();
             MenuItem refresh = new MenuItem { Header = UiLanguage.T("Обновить индикатор", "Refresh indicator") };
             refresh.Click += async delegate { await Refresh(entry); };
