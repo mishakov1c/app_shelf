@@ -702,30 +702,34 @@ namespace AppShelf
                                         refreshPlugins(); refresh(); return;
                                     }
                                     pluginBusy = true; _automaticPluginManagerOpen = true; refresh();
-                                    bool attempted = false;
                                     try
                                     {
-                                        // Use the same explicit enable path as the manager, including migration consent.
-                                        Func<Task> action = PrepareNetworkPluginEnable(dialog, current);
-                                        if (action == null) return;
-                                        attempted = true;
-                                        await action();
-                                        pluginStatus.Text = UiLanguage.T("Плагин включён: ", "Plugin enabled: ") + current.Manifest.DisplayName;
-                                    }
-                                    catch (Exception error)
-                                    {
-                                        ConfigStore.Log(error);
-                                        pluginStatus.Text = UiLanguage.T("Не удалось включить плагин: ", "Could not enable plugin: ") + error.Message;
-                                    }
-                                    finally
-                                    {
+                                        bool attempted = false, failed = false;
+                                        try
+                                        {
+                                            // Use the same explicit enable path as the manager, including migration consent.
+                                            Func<Task> action = PrepareNetworkPluginEnable(dialog, current);
+                                            if (action == null) return;
+                                            attempted = true;
+                                            await action();
+                                            pluginStatus.Text = UiLanguage.T("Плагин включён: ", "Plugin enabled: ") + current.Manifest.DisplayName;
+                                        }
+                                        catch (Exception error)
+                                        {
+                                            failed = true;
+                                            ConfigStore.Log(error);
+                                            pluginStatus.Text = UiLanguage.T("Не удалось включить плагин: ", "Could not enable plugin: ") + error.Message;
+                                        }
                                         // SetEnabledAsync can persist enabled before a background handshake fails.
-                                        // On failure return to disabled; never auto-enable or retry.
-                                        if (attempted && GetPluginRuntime().State(plugin.Id).Status == "error")
+                                        // C# 5 permits await here, not inside catch/finally.
+                                        if (attempted && failed)
                                         {
                                             try { await GetPluginRuntime().SetEnabledAsync(plugin.Id, false); }
                                             catch (Exception rollback) { ConfigStore.Log(rollback); pluginStatus.Text += "\n" + rollback.Message; }
                                         }
+                                    }
+                                    finally
+                                    {
                                         pluginBusy = false; _automaticPluginManagerOpen = false;
                                         if (_pluginWidgets != null) _pluginWidgets.InvalidateStopped();
                                         refreshPlugins(); refresh();
