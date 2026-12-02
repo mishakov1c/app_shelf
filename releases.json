@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.28.0-beta.3",
+      "body": "### Русский\r\n- После успешного обновления плагина в центре обновлений появляется кнопка «Включить» и состояние установленной версии. После ручного включения кнопка исчезает.\r\n- Автоматического включения нет. При отмене или скачивании без установки кнопка не появляется. При ошибке включения предусмотрен возврат в отключённое состояние.\r\n- Добавлены проверки ручного включения, отмены и скачивания без установки; полная регрессия пройдена на коммите 7d02532.\r\n\r\n### English\r\n- The update center offers an Enable button and updated status after successful plugin installation. The button disappears after explicit enablement.\r\n- No automatic enablement. Canceled and download-only operations do not grant the shortcut. Activation failure attempts to restore the disabled state.\r\n- Added tests for manual enablement, cancel and download-only operations; full regression passed on commit 7d02532.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 983040,
+          "digest": "sha256:f8e3853cea1ac72a45db77c321e095cce107c4871f1a58b3eba800abbc28f0aa",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0-beta.3/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 19233,
+          "digest": "sha256:d1ad932f065f3d8216839e82edc559f47b128603d6ab328c2a0387eb74bf3842",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0-beta.3/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 16688,
+          "digest": "sha256:20065954fabecd5f3ea1e9dc417345e58f214ca61a2023b6c3360566e2630e38",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0-beta.3/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.28.0-beta.2",
       "body": "### Русский\r\n- Исправлена проверка обновлений официального плагина «Мой день»: публичный JSON-манифест, независимый кеш и отсутствие зависимости от ограничений GitHub REST API.\r\n- Добавлены регрессионные проверки выбора предварительных версий и реального скачивания проверенного пакета.\r\n\r\n### English\r\n- Fix update discovery for the official My Day plugin: public JSON feed, independent cache and no dependency on GitHub REST API limits.\r\n- Add regression coverage for preview selection and real verified package downloads.",
       "draft": false,
