@@ -19,6 +19,16 @@ try {
             $text = $text.Replace('startupState = WindowsStartup.Read();', 'startupState = new WindowsStartup.State();')
             $text = $text.Replace('            ContextMenu tools = new ContextMenu();',
                 '            ContextMenu tools = new ContextMenu(); Ui218Probe.Tools = tools;')
+            $confirm = '!ConfirmGalleryBackgroundDeletion(dialog, selectedPreset)'
+            if ($text.Split(@($confirm), [StringSplitOptions]::None).Length -ne 2) { throw 'Gallery confirmation boundary missing.' }
+            $text = $text.Replace($confirm, '!Ui218Probe.ConfirmBackgroundDeletion(dialog, selectedPreset)')
+            $decode = 'private static Brush BackgroundGalleryThumbnail(string preset)'
+            if ($text.Split(@($decode), [StringSplitOptions]::None).Length -ne 2) { throw 'Gallery decoder boundary missing.' }
+            $text = $text.Replace($decode + [Environment]::NewLine + '        {', $decode + [Environment]::NewLine + '        { if (CustomBackgroundStore.IsCustomPreset(preset)) Ui218Probe.BeforeGalleryDecode();')
+            if (-not $text.Contains('Ui218Probe.BeforeGalleryDecode();')) {
+                $text = $text.Replace($decode + "`n        {", $decode + "`n        { if (CustomBackgroundStore.IsCustomPreset(preset)) Ui218Probe.BeforeGalleryDecode();")
+            }
+            if (-not $text.Contains('Ui218Probe.BeforeGalleryDecode();')) { throw 'Gallery decoder hook missing.' }
             $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\) \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $errorDialog).Count -ne 1) { throw 'Error boundary missing.' }
             $text = [regex]::Replace($text, $errorDialog, 'Ui218Probe.SaveErrors++;')

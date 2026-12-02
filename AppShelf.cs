@@ -7554,8 +7554,10 @@ namespace AppShelf
             layout.Children.Add(section);
         }
 
-        // The gallery only selects an existing wallpaper. Import and deletion remain
-        // in Settings, so the two entry points share one library and saved preset.
+        // Limit decoding across gallery instances, including a quickly closed/reopened
+        // dialog. Only frozen WPF brushes cross the worker/UI thread boundary.
+        private static readonly SemaphoreSlim BackgroundGalleryDecodeGate = new SemaphoreSlim(1, 1);
+
         private static Brush BackgroundGalleryThumbnail(string preset)
         {
             if (!CustomBackgroundStore.IsCustomPreset(preset))
@@ -7565,7 +7567,7 @@ namespace AppShelf
             try
             {
                 BitmapImage image = new BitmapImage();
-                using (FileStream input = File.OpenRead(path))
+                using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
                 {
                     BitmapDecoder decoder = BitmapDecoder.Create(input,
                         BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
@@ -7594,6 +7596,44 @@ namespace AppShelf
             }
         }
 
+        private static bool ConfirmGalleryBackgroundDeletion(Window dialog, string preset)
+        {
+            return MessageBox.Show(dialog,
+                UiLanguage.T("Удалить пользовательский фон «", "Delete custom background «") + CustomBackgroundStore.DisplayName(preset) +
+                UiLanguage.T("»? Исходное изображение не будет удалено.", "»? The original image will not be deleted."),
+                UiLanguage.T("AppShelf — удалить фон", "AppShelf — Delete background"), MessageBoxButton.YesNo,
+                MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        }
+
+        private bool DeleteGalleryBackground(string preset, Func<string, bool> select)
+        {
+            if (!_canSave || !CustomBackgroundStore.IsCustomPreset(preset)) return false;
+            string path = CustomBackgroundStore.FilePath(preset);
+            try
+            {
+                // Never follow a redirected gallery directory or a file reparse point.
+                // File.Delete itself tolerates a file already removed outside AppShelf.
+                if (Directory.Exists(CustomBackgroundStore.DirectoryPath) &&
+                    (File.GetAttributes(CustomBackgroundStore.DirectoryPath) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException(UiLanguage.T("Папка фонов перенаправлена.", "Background directory is redirected."));
+                if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException(UiLanguage.T("Файл фона является ссылкой.", "Background file is a link."));
+                // Commit a valid fallback before deleting an active image. If saving
+                // fails, do not touch the file. If deletion fails, keep the safe fallback
+                // and keep the gallery tile so the user can retry.
+                if (String.Equals(_config.MainBackgroundPreset, preset, StringComparison.Ordinal) &&
+                    !select("blue-arcs")) return false;
+                if (Directory.Exists(CustomBackgroundStore.DirectoryPath)) File.Delete(path);
+                FluentUi.ForgetCustomBackground(preset);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ShowError(UiLanguage.T("Не удалось удалить фон.", "Could not delete background."), ex);
+                return false;
+            }
+        }
+
         private void ShowBackgroundGallery()
         {
             if (!_canSave) { ShowSaveDisabled(); return; }
@@ -7614,11 +7654,15 @@ namespace AppShelf
             heading.FontWeight = FontWeights.Bold;
             header.Children.Add(heading);
             TextBlock explanation = Text(
-                UiLanguage.T("Нажми на изображение, чтобы сразу применить его. Добавлять и удалять фоны можно в настройках.", "Click an image to apply it immediately. Add or remove backgrounds in Settings."),
+                UiLanguage.T("Нажми на изображение, чтобы сразу применить его. Правый клик — удалить пользовательский фон. Добавление — в настройках.", "Click an image to apply it immediately. Right-click a custom background to delete it. Add backgrounds in Settings."),
                 12, MutedBrush);
             explanation.TextWrapping = TextWrapping.Wrap;
             explanation.Margin = new Thickness(0, 5, 0, 0);
             header.Children.Add(explanation);
+            TextBlock loading = Text(UiLanguage.T("Загрузка пользовательских фонов…", "Loading custom backgrounds…"), 12, MutedBrush);
+            loading.Tag = "BackgroundGalleryLoading";
+            loading.Margin = new Thickness(0, 5, 0, 0);
+            header.Children.Add(loading);
 
             Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
             close.HorizontalAlignment = HorizontalAlignment.Right;
@@ -7639,12 +7683,24 @@ namespace AppShelf
             Dictionary<string, Button> choices =
                 new Dictionary<string, Button>(StringComparer.Ordinal);
 
-            List<string> presets = new List<string>
+            Action refreshSelection = delegate
             {
-                "blue-arcs", "midnight", "graphite", "classic"
+                foreach (KeyValuePair<string, Button> item in choices)
+                    item.Value.BorderBrush = item.Key == _config.MainBackgroundPreset ? AccentBrush : StrokeBrush;
             };
-            presets.AddRange(CustomBackgroundStore.ListPresets());
-            foreach (string preset in presets)
+            Func<string, bool> select = delegate(string selectedPreset)
+            {
+                if (String.Equals(_config.MainBackgroundPreset, selectedPreset, StringComparison.Ordinal)) return true;
+                AppConfig pending = _config.Copy();
+                pending.MainBackgroundPreset = selectedPreset;
+                if (!SaveConfigChanges(pending)) return false;
+                ApplyMainBackground(selectedPreset);
+                ApplyGroupAppearancePreview(selectedPreset, FluentUi.NormalizeGroupOpacity(_config.GroupOpacity));
+                RenderTiles();
+                refreshSelection();
+                return true;
+            };
+            Action<string, Brush> addChoice = delegate(string preset, Brush thumbnail)
             {
                 string selectedPreset = preset;
                 string label = preset == "blue-arcs" ? UiLanguage.T("Синие дуги", "Blue arcs") :
@@ -7652,13 +7708,13 @@ namespace AppShelf
                     preset == "graphite" ? UiLanguage.T("Графит", "Graphite") :
                     preset == "classic" ? UiLanguage.T("Классический", "Classic") :
                     CustomBackgroundStore.DisplayName(preset);
-                Brush thumbnail = BackgroundGalleryThumbnail(preset);
                 Button choice = ActionButton("", false);
                 choice.Width = 210;
                 choice.Height = 153;
                 choice.Padding = new Thickness(6);
                 choice.Margin = new Thickness(0, 0, 12, 12);
                 choice.ToolTip = label;
+                choice.Tag = preset;
                 choice.IsEnabled = thumbnail != null;
                 StackPanel content = new StackPanel();
                 Border picture = new Border
@@ -7677,25 +7733,88 @@ namespace AppShelf
                 choice.Content = content;
                 choices.Add(preset, choice);
                 tiles.Children.Add(choice);
+                choice.BorderBrush = selectedPreset == _config.MainBackgroundPreset ? AccentBrush : StrokeBrush;
                 choice.Click += delegate
                 {
-                    if (String.Equals(_config.MainBackgroundPreset, selectedPreset,
-                        StringComparison.Ordinal)) return;
-                    AppConfig pending = _config.Copy();
-                    pending.MainBackgroundPreset = selectedPreset;
-                    if (!SaveConfigChanges(pending)) return;
-                    ApplyMainBackground(selectedPreset);
-                    ApplyGroupAppearancePreview(selectedPreset,
-                        FluentUi.NormalizeGroupOpacity(_config.GroupOpacity));
-                    RenderTiles();
-                    foreach (KeyValuePair<string, Button> item in choices)
-                        item.Value.BorderBrush = item.Key == selectedPreset
-                            ? AccentBrush : StrokeBrush;
+                    if (!choice.IsEnabled || !choices.ContainsKey(selectedPreset)) return;
+                    if (CustomBackgroundStore.IsCustomPreset(selectedPreset) &&
+                        !File.Exists(CustomBackgroundStore.FilePath(selectedPreset)))
+                    {
+                        choice.IsEnabled = false;
+                        caption.Text = label + UiLanguage.T(" (не удалось прочитать)", " (could not read image)");
+                        return;
+                    }
+                    select(selectedPreset);
                 };
-            }
-            foreach (KeyValuePair<string, Button> item in choices)
-                item.Value.BorderBrush = item.Key == _config.MainBackgroundPreset
-                    ? AccentBrush : StrokeBrush;
+                if (CustomBackgroundStore.IsCustomPreset(selectedPreset))
+                {
+                    ContextMenu menu = new ContextMenu();
+                    menu.Items.Add(MenuAction(UiLanguage.T("Удалить фон…", "Delete background…"), delegate
+                    {
+                        if (!choices.ContainsKey(selectedPreset) ||
+                            !ConfirmGalleryBackgroundDeletion(dialog, selectedPreset)) return;
+                        if (!DeleteGalleryBackground(selectedPreset, select)) return;
+                        choices.Remove(selectedPreset);
+                        tiles.Children.Remove(choice);
+                        refreshSelection();
+                    }));
+                    choice.ContextMenu = menu;
+                    ContextMenuService.SetShowOnDisabled(choice, true);
+                }
+            };
+
+            // The four built-ins are cheap vector brushes. No file enumeration or
+            // custom decoding takes place on the UI thread before the first render.
+            foreach (string preset in new string[] { "blue-arcs", "midnight", "graphite", "classic" })
+                addChoice(preset, BackgroundGalleryThumbnail(preset));
+
+            CancellationTokenSource cancellation = new CancellationTokenSource();
+            CancellationToken token = cancellation.Token;
+            bool started = false, finished = false;
+            dialog.Closed += delegate { cancellation.Cancel(); if (!started || finished) cancellation.Dispose(); };
+            dialog.ContentRendered += async delegate
+            {
+                if (started || token.IsCancellationRequested) return;
+                started = true;
+                try
+                {
+                    List<string> presets = await Task.Run(delegate { return CustomBackgroundStore.ListPresets(); }, token);
+                    foreach (string preset in presets)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Brush thumbnail;
+                        await BackgroundGalleryDecodeGate.WaitAsync(token);
+                        try
+                        {
+                            thumbnail = await Task.Run(delegate { return BackgroundGalleryThumbnail(preset); }, token);
+                        }
+                        finally { BackgroundGalleryDecodeGate.Release(); }
+                        token.ThrowIfCancellationRequested();
+                        addChoice(preset, thumbnail);
+                        // Let input and rendering run between tiles even if a task
+                        // completed synchronously before the dispatcher resumed.
+                        await dialog.Dispatcher.InvokeAsync(new Action(delegate { }), DispatcherPriority.Background);
+                    }
+                    loading.Visibility = Visibility.Collapsed;
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    ConfigStore.Log(ex);
+                    if (!token.IsCancellationRequested)
+                    {
+                        loading.Text = UiLanguage.T("Не удалось загрузить все фоны.", "Could not load all backgrounds.");
+                        loading.Tag = "BackgroundGalleryLoadFailed";
+                    }
+                }
+                finally
+                {
+                    // Closed cancels the next step; the current decode may complete,
+                    // but its result is discarded and no more controls are created.
+                    finished = true;
+                    if (token.IsCancellationRequested) cancellation.Dispose();
+                }
+            };
             dialog.ShowDialog();
         }
 

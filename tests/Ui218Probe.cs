@@ -19,6 +19,22 @@ public static class Ui218Probe
     public static int SaveErrors;
     public static ContextMenu Tools;
     private static Action<Window> modal;
+    private static bool confirmDelete = true;
+    private static int deletePrompts;
+    private static volatile bool blockGalleryDecode;
+    private static readonly System.Threading.ManualResetEventSlim decodeEntered = new System.Threading.ManualResetEventSlim(false);
+    private static readonly System.Threading.ManualResetEventSlim decodeAllowed = new System.Threading.ManualResetEventSlim(true);
+    public static void BeforeGalleryDecode()
+    {
+        if (!blockGalleryDecode) return;
+        decodeEntered.Set();
+        if (!decodeAllowed.Wait(10000)) throw new Exception("Gallery decoder gate timed out");
+    }
+    public static bool ConfirmBackgroundDeletion(Window dialog, string preset)
+    {
+        Assert(CustomBackgroundStore.IsCustomPreset(preset), "Prompt for built-in");
+        deletePrompts++; return confirmDelete;
+    }
     private static readonly string[] Categories = { "network", "weather", "time" };
     private static string SizeFile { get { return Path.Combine(ConfigStore.DirectoryPath, "window-sizes.json"); } }
     private static void Assert(bool value, string message) { if (!value) throw new Exception(message); }
@@ -170,9 +186,28 @@ public static class Ui218Probe
         using (Stream output = File.Create(path)) encoder.Save(output);
         return path;
     }
-    private static void Gallery(MainWindow w, Action<Window> inspect)
+    private static void WaitUntil(Func<bool> ready, string message)
     {
-        modal = inspect;
+        Stopwatch time = Stopwatch.StartNew();
+        while (!ready() && time.ElapsedMilliseconds < 30000) {
+            Drain();
+            System.Threading.Thread.Sleep(5);
+        }
+        Assert(ready(), message);
+    }
+    private static void WaitGallery(Window d)
+    {
+        TextBlock status = Controls<TextBlock>(d).Find(t => Object.Equals(t.Tag, "BackgroundGalleryLoading") ||
+            Object.Equals(t.Tag, "BackgroundGalleryLoadFailed"));
+        Assert(status != null, "Gallery loading state missing");
+        WaitUntil(delegate { return status.Visibility == Visibility.Collapsed || Object.Equals(status.Tag, "BackgroundGalleryLoadFailed"); },
+            "Gallery thumbnails did not finish");
+        Assert(status.Visibility == Visibility.Collapsed, "Gallery loading failed");
+        Drain();
+    }
+    private static void Gallery(MainWindow w, Action<Window> inspect, bool waitForLoad = true)
+    {
+        modal = delegate(Window d) { if (waitForLoad) WaitGallery(d); inspect(d); };
         foreach (object entry in Tools.Items) {
             MenuItem item = entry as MenuItem;
             if (item != null && Convert.ToString(item.Header) == "Выбрать фон…") {
@@ -397,6 +432,76 @@ public static class Ui218Probe
             Restart("background", j);
             Assert(Convert.ToBase64String(File.ReadAllBytes(png)) == pngBefore && Convert.ToBase64String(File.ReadAllBytes(jpg)) == jpgBefore, "Original modified");
         });
+        Case("gallery deletion confirms, preserves originals, refuses built-ins and safely replaces active background", delegate {
+            Seed();
+            string original = Image("delete-source.png", false);
+            string bytes = Convert.ToBase64String(File.ReadAllBytes(original));
+            string active = CustomBackgroundStore.Import(original), inactive = CustomBackgroundStore.Import(original);
+            MainWindow w = Open();
+            try {
+                Gallery(w, delegate(Window d) {
+                    List<Button> choices = Choices(d);
+                    foreach (Button b in choices) {
+                        if (!CustomBackgroundStore.IsCustomPreset(b.Tag as string)) Assert(b.ContextMenu == null, "Built-in has delete menu");
+                        else Assert(b.ContextMenu != null && b.ContextMenu.Items.Count == 1, "Custom menu must contain only delete");
+                    }
+                    Button a = choices.Find(b => Object.Equals(b.Tag, active));
+                    Button i = choices.Find(b => Object.Equals(b.Tag, inactive));
+                    Assert(a != null && i != null, "Imported backgrounds missing");
+                    Click(a);
+                    MenuItem removeActive = (MenuItem)a.ContextMenu.Items[0];
+                    MenuItem removeInactive = (MenuItem)i.ContextMenu.Items[0];
+                    Assert(Convert.ToString(removeActive.Header) == "Удалить фон…", "Wrong delete label");
+                    int prompts = deletePrompts;
+                    confirmDelete = false;
+                    removeActive.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    Assert(deletePrompts == prompts+1 && File.Exists(CustomBackgroundStore.FilePath(active)) &&
+                        Load().MainBackgroundPreset == active && Choices(d).Contains(a), "Cancelled delete changed state");
+                    confirmDelete = true;
+                    removeInactive.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
+                    Assert(!File.Exists(CustomBackgroundStore.FilePath(inactive)) && !Choices(d).Contains(i) &&
+                        Load().MainBackgroundPreset == active, "Inactive delete changed active background or tile remained");
+                    int errors = SaveErrors;
+                    using (FileStream locked = new FileStream(ConfigStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        removeActive.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    Assert(SaveErrors == errors+1 && File.Exists(CustomBackgroundStore.FilePath(active)) &&
+                        Load().MainBackgroundPreset == active && Choices(d).Contains(a), "Failed fallback save removed active file");
+                    removeActive.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
+                    Assert(!File.Exists(CustomBackgroundStore.FilePath(active)) && !Choices(d).Contains(a) &&
+                        Live(w).MainBackgroundPreset == "blue-arcs" && Load().MainBackgroundPreset == "blue-arcs", "Active deletion did not persist fallback");
+                    Button fallback = Choices(d).Find(b => Object.Equals(b.Tag, "blue-arcs"));
+                    Assert(Object.ReferenceEquals(fallback.BorderBrush, FluentUi.Accent), "Fallback selection not highlighted");
+                    Assert(((DockPanel)Get(w, "_mainBackgroundHost")).Background is DrawingBrush, "Fallback not applied live");
+                });
+                Assert(Convert.ToBase64String(File.ReadAllBytes(original)) == bytes, "Original file was modified");
+                Gallery(w, delegate(Window d) {
+                    Assert(!Choices(d).Exists(b => Object.Equals(b.Tag, active) || Object.Equals(b.Tag, inactive)), "Deleted tile returned");
+                });
+            } finally { confirmDelete = true; w.Close(); }
+        });
+        Case("gallery renders before blocked custom decoder, remains responsive and cancels closed load", delegate {
+            Seed(); string preset = CustomBackgroundStore.Import(Image("slow-decode.png", false));
+            MainWindow w = Open();
+            Stopwatch time = Stopwatch.StartNew();
+            blockGalleryDecode = true; decodeEntered.Reset(); decodeAllowed.Reset();
+            try {
+                Gallery(w, delegate(Window d) {
+                    Assert(d.IsVisible && Choices(d).Count == 4, "Custom decode preceded first window display");
+                    WaitUntil(delegate { return decodeEntered.IsSet; }, "Background decode never started");
+                    Assert(Choices(d).Count == 4 && d.IsVisible, "Blocked decoder did not leave built-ins usable");
+                    Console.WriteLine("Gallery first visible with decoder held: " + time.ElapsedMilliseconds + " ms");
+                    // Close while worker is deliberately blocked. Modal must return before release.
+                    d.Close();
+                }, false);
+            } finally { blockGalleryDecode = false; decodeAllowed.Set(); }
+            try {
+                time.Restart();
+                Gallery(w, delegate(Window d) {
+                    Assert(Choices(d).Exists(b => Object.Equals(b.Tag, preset)), "Reopened gallery lost image");
+                    Console.WriteLine("Gallery reopen and thumbnails ready: " + time.ElapsedMilliseconds + " ms");
+                });
+            } finally { w.Close(); }
+        });
         Case("large gallery scrolls and damaged or missing images are safe", delegate {
             Seed(); string original = Image("many.png", false);
             Directory.CreateDirectory(CustomBackgroundStore.DirectoryPath);
@@ -409,8 +514,16 @@ public static class Ui218Probe
             Assert(thumbnail.Invoke(null, new object[] { missing }) == null, "Missing thumbnail not safe");
             MainWindow w = Open();
             try {
+                // Compare the old synchronous decoding work with the new first-frame
+                // and fully-ready timings on the same fixtures (no absolute CI threshold).
+                Stopwatch baseline = Stopwatch.StartNew();
+                foreach (string item in CustomBackgroundStore.ListPresets()) thumbnail.Invoke(null, new object[] { item });
+                Console.WriteLine("Gallery synchronous decode baseline: " + baseline.ElapsedMilliseconds + " ms");
                 Stopwatch clock = Stopwatch.StartNew();
                 Gallery(w, delegate(Window d) {
+                    Console.WriteLine("Gallery first inspection: " + clock.ElapsedMilliseconds + " ms");
+                    WaitGallery(d);
+                    Console.WriteLine("Gallery thumbnails ready: " + clock.ElapsedMilliseconds + " ms");
                     List<Button> choices = Choices(d);
                     Assert(choices.Count == 4 + CustomBackgroundStore.ListPresets().Count, "Large library omitted items");
                     Assert(!choices.Find(b => Convert.ToString(b.ToolTip) == "broken.png").IsEnabled, "Broken image selectable");
@@ -420,7 +533,7 @@ public static class Ui218Probe
                     string preset = CustomBackgroundStore.ListPresets().Find(x => x.EndsWith("_sample-0.png"));
                     File.Delete(CustomBackgroundStore.FilePath(preset));
                     Assert(thumbnail.Invoke(null, new object[] { preset }) == null, "Removed file thumbnail not safe");
-                });
+                }, false);
                 Console.WriteLine("Gallery 180 files open/scroll: " + clock.ElapsedMilliseconds + " ms");
             } finally { w.Close(); }
         });

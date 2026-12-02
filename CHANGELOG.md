@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [2.27.1-beta.1] — 2026-12-02
+
+### Русский
+- Удаление пользовательского фона через единственный пункт контекстного меню галереи с подтверждением; оригинал не удаляется. При удалении активного фона сначала сохраняется и применяется стандартный фон, при ошибке сохранения файл не удаляется.
+- Галерея открывается со встроенными фонами без ожидания перечисления и декодирования пользовательских изображений. Миниатюры до 320 пикселей загружаются последовательно в фоне, результат отменённой загрузки отбрасывается. Без предварительной загрузки при старте AppShelf и без постоянного кеша миниатюр.
+- Добавлены проверки удаления, отмены, ошибки сохранения, отзывчивости окна при заблокированном декодере, повторного открытия и замеры. CI и ручная приёмка ожидаются.
+
+### English
+- Delete custom backgrounds using the gallery's single context-menu action with confirmation. Original files are untouched. An active background is replaced by the saved default before deletion; a failed save leaves the file intact.
+- Show built-in backgrounds immediately, enumerate and decode custom thumbnails sequentially in the background after first render. Cancel remaining work on close; no startup preload or persistent thumbnail cache.
+- Added deletion, cancellation, failed save, blocked-decoder responsiveness, reopen and timing regressions. CI and desktop acceptance pending.
+
 ## [2.27.0] — 2026-12-01
 
 ### Русский
