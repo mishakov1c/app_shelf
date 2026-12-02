@@ -55,13 +55,13 @@ public static class ManualReleaseNetworkTests {
   Assert(network.Releases.Length>0,"Network public feed empty");
   const string mydayRepo="mishakov1c/app_shelf_myday";
   var myday=AppUpdate.CheckPluginManually(mydayRepo,"0.1.0");Fresh(myday);
-  var mydayPreview=Array.Find(myday.Releases,delegate(AppUpdate.PluginRelease r){return r.Version=="0.1.1"&&r.Preview;});
-  Assert(mydayPreview!=null,"MyDay 0.1.1 preview absent");
-  string mydayPackage=Path.Combine(root,"MyDay-0.1.1.asplugin");
+  var mydayPreview=Array.Find(myday.Releases,delegate(AppUpdate.PluginRelease r){return r.Preview && new Version(r.Version).CompareTo(new Version("0.1.1"))>=0;});
+  Assert(mydayPreview!=null,"MyDay compatible preview absent");
+  string mydayPackage=Path.Combine(root,"MyDay-"+mydayPreview.Version+".asplugin");
   AppUpdate.DownloadPluginRelease(mydayPreview,mydayPackage);
   var mydayManifest=PluginPackageStore.ReadArchivedManifest(mydayPackage,"appshelf.myday");
-  Assert(mydayManifest.Version=="0.1.1"&&mydayManifest.Update!=null&&mydayManifest.Update.Repository==mydayRepo,"Downloaded MyDay manifest identity");
-  Console.WriteLine("PASS: MyDay static feed and actual 0.1.1 package verified during REST cooldown");
+  Assert(mydayManifest.Version==mydayPreview.Version&&mydayManifest.Update!=null&&mydayManifest.Update.Repository==mydayRepo,"Downloaded MyDay manifest identity");
+  Console.WriteLine("PASS: MyDay static feed and actual "+mydayPreview.Version+" package verified during REST cooldown");
   for(int i=0;i<2;i++){
    var prepared=AppUpdate.Download(core,null);
    try{
