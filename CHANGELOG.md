@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.28.0-beta.4] — 2026-12-02
+
+### Русский
+- Отдельное состояние «Пропущено»: пропуск не считается выполнением; можно восстановить дело.
+- В существующем уведомлении можно пропустить срабатывание или незавершённые срабатывания серии текущего дня без изменения следующих дней.
+- Расширен API напоминаний: отдельное поле skipped, необязательное объявление supportsSkip, атомарные операции skip и skipDay. Для корректного отображения пропущенных в «Моём дне» требуется MyDayPlugin 0.1.2 или новее.
+- Предварительный выпуск, ручная приёмка ещё требуется.
+
+### English
+- Separate skipped reminder state and restoration; skipped tasks are not completed.
+- Skip one occurrence or today's remaining occurrences of a recurring series in the existing notification, without changing future days.
+- Reminder API adds skipped, optional supportsSkip and atomic skip/skipDay. MyDayPlugin 0.1.2 or newer is required to display skipped tasks correctly.
+- Preview; desktop acceptance pending.
+
 ## [2.28.0-beta.3] — 2026-12-02
 
 ### Русский
