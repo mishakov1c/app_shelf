@@ -94,6 +94,7 @@ namespace AppShelf
         [DataMember(Name = "dueLocal", IsRequired = true)] public string DueLocal { get; set; }
         [DataMember(Name = "repeat", IsRequired = true)] public string Repeat { get; set; }
         [DataMember(Name = "completed", IsRequired = true)] public bool Completed { get; set; }
+        [DataMember(Name = "skipped", EmitDefaultValue = false)] public bool Skipped { get; set; }
         [DataMember(Name = "scheduled", IsRequired = true)] public bool Scheduled { get; set; }
         [DataMember(Name = "schedule", EmitDefaultValue = false)] public PluginReminderSchedule Schedule { get; set; }
         [DataMember(Name = "seriesId", EmitDefaultValue = false)] public string SeriesId { get; set; }
@@ -494,7 +495,7 @@ namespace AppShelf
                     !TextWithin(item.Title, 200) || !TextWithin(item.Repeat, 32) ||
                     !DateTime.TryParseExact(item.DueLocal, "yyyy-MM-dd'T'HH:mm:ss",
                         System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out due) ||
-                    due.Date != date.Date || (item.Completed && item.Scheduled) ||
+                    due.Date != date.Date || (item.Completed && item.Scheduled) || (item.Skipped && (item.Completed || item.Scheduled || item.Projected)) ||
                     (item.SeriesId != null && !TextWithin(item.SeriesId, 128)) ||
                     (item.Projected && (!item.Scheduled || item.Completed ||
                         item.Repeat == "once" || !TextWithin(item.SeriesId, 128))) ||
@@ -543,11 +544,11 @@ namespace AppShelf
             bool rename = action.Action == "rename";
             bool move = action.Action == "reschedule";
             bool edit = action.Action == "editSchedule";
-            if (!create && !rename && !move && !edit && action.Action != "complete" && action.Action != "restore") return false;
+            if (!create && !rename && !move && !edit && action.Action != "complete" && action.Action != "restore" && action.Action != "skip" && action.Action != "skipDay") return false;
             if (action.Schedule != null && ((!create && !edit) || !IsValidReminderSchedule(action.Schedule))) return false;
             if (edit && action.Schedule == null) return false;
             if (create ? action.Ids != null : (action.Ids == null || action.Ids.Length < 1 || action.Ids.Length > 16)) return false;
-            if ((rename || edit) && action.Ids.Length != 1) return false;
+            if ((rename || edit || action.Action == "skipDay") && action.Ids.Length != 1) return false;
             if (create || rename || edit)
             {
                 if (!TextWithin(action.Title, 200)) return false;

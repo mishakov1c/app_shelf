@@ -765,6 +765,47 @@ public static class DueReminderTests
         Console.WriteLine("PASS: large projected snapshot, pagination, revision/order stability and read-only storage");
     }
 
+    private static void SkipTasks()
+    {
+        DateTime now=DateTime.Now, first=now.Date.AddHours(0);
+        ReminderDocument doc=new ReminderDocument();
+        ReminderItem root=new ReminderItem { Id="skip-root",Title="Hourly",Repeat="hourly",RepeatHours=1,Active=true,DueLocal=ReminderStore.ToValue(first) };
+        doc.Reminders.Add(root);
+        doc.Reminders.Add(new ReminderItem { Id="skip-once",Title="Once",Repeat="once",Active=true,DueLocal=ReminderStore.ToValue(first) });
+        ReminderStore.Save(doc);
+        MainWindow w=Open();
+        try
+        {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            MethodInfo apply=typeof(MainWindow).GetMethod("ApplyPluginReminderAction",Private);
+            Func<PluginReminderSnapshot> snap=delegate { return (PluginReminderSnapshot)capture.Invoke(w,new object[]{DateTime.Now}); };
+            Func<string,string,string> act=delegate(string action,string id) {
+                return ((PluginReminderResult)apply.Invoke(w,new object[]{new PluginReminderAction {Sequence=1,Revision=snap().Revision,Action=action,Ids=new[]{id}}})).Status;
+            };
+            string firstId=ReminderStore.OccurrenceId(root,first), nextId=ReminderStore.OccurrenceId(root,first.AddHours(1));
+            Assert(act("skip","skip-once")=="ok","skip once rejected");
+            ReminderItem once=Load().Reminders.Find(x=>x.Id=="skip-once");
+            Assert(once.TaskSkipped && !ReminderStore.IsTaskCompleted(once) && !once.Active && !once.PendingAlert,"skip once not distinct");
+            Assert(act("complete","skip-once")=="rejected","skip counted complete without restore");
+            Assert(act("restore","skip-once")=="ok","restore skip failed");
+            Assert(!Load().Reminders.Find(x=>x.Id=="skip-once").TaskSkipped,"restore left skipped");
+            Assert(act("complete",firstId)=="ok","complete projected first");
+            using(FileStream locked=new FileStream(ReminderStore.FilePath,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                string rev=snap().Revision;
+                Assert(act("skipDay",nextId)=="rejected" && snap().Revision==rev,"failed skip day not atomic");
+            }
+            Assert(act("skipDay",nextId)=="ok","skip 23 remaining slots failed");
+            PluginReminderSnapshot after=snap();
+            Assert(Array.FindAll(after.Rows,x=>x.Skipped).Length==23 && Array.FindAll(after.Rows,x=>x.Completed).Length==1,
+                "skip day altered completed or missed slots");
+            Assert(Load().Reminders[0].DueLocal==ReminderStore.ToValue(first.AddDays(1)),"next day cadence changed");
+            Assert(act("restore",nextId)=="ok" && !Array.Find(snap().Rows,x=>x.Id==nextId).Skipped,"restore detached skip failed");
+        }
+        finally {w.Close();}
+        Console.WriteLine("PASS: skip/restore, atomic full-day skip, next-day cadence and separate completed state");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -788,6 +829,7 @@ public static class DueReminderTests
         PluginSchedules();
         FutureSlotExclusions();
         ProjectedPluginActions();
+        SkipTasks();
         ProjectedDeliveryAndRestart();
         ProjectedSnapshotLoad();
     }
