@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.28.0-beta.5",
+      "body": "### Русский\r\n- Уведомления: «Пропустить до конца дня» только при наличии других незавершённых срабатываний серии в текущий день; иначе одна кнопка «Пропустить». Состояние обновляется при изменении дел в других окнах.\r\n\r\n### English\r\n- Notifications: show Skip for rest of today only when other unfinished occurrences of the same series exist today. Otherwise show a single Skip button. Refresh options after task mutations.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 987136,
+          "digest": "sha256:1133cb7f5cb7bcded8f57ec68557dadc8fcdc6db67bff8e8e48665dfcdeaafb9",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0-beta.5/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 19426,
+          "digest": "sha256:cd6a8583d4e93a3a95cb0eb4e5bb6bd9126e93b425c34adb99daac671f4d803f",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0-beta.5/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 16886,
+          "digest": "sha256:08d2a38262ac72baf9abc97d100d11632dc7e5cde0da38b58ea395b357e5e81c",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0-beta.5/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.28.0-beta.4",
       "body": "### Русский\r\n- Отдельное состояние «Пропущено»: пропуск не считается выполнением; можно восстановить дело.\r\n- В существующем уведомлении можно пропустить срабатывание или незавершённые срабатывания серии текущего дня без изменения следующих дней.\r\n- Расширен API напоминаний: отдельное поле skipped, необязательное объявление supportsSkip, атомарные операции skip и skipDay. Для корректного отображения пропущенных в «Моём дне» требуется MyDayPlugin 0.1.2 или новее.\r\n- Предварительный выпуск, ручная приёмка ещё требуется.\r\n\r\n### English\r\n- Separate skipped reminder state and restoration; skipped tasks are not completed.\r\n- Skip one occurrence or today's remaining occurrences of a recurring series in the existing notification, without changing future days.\r\n- Reminder API adds skipped, optional supportsSkip and atomic skip/skipDay. MyDayPlugin 0.1.2 or newer is required to display skipped tasks correctly.\r\n- Preview; desktop acceptance pending.",
       "draft": false,
