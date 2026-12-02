@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   build:
-    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'release-beta: AppShelf ') }}
+    if: >-
+      ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'release-beta: AppShelf ') }}
     runs-on: windows-latest
 
     steps:
