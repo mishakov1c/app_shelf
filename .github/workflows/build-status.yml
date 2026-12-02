@@ -1,0 +1,48 @@
+name: Refresh unified build status
+on:
+  schedule:
+    - cron: '3,13,23,33,43,53 * * * *'
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Build Windows application, Publish AppShelf beta, Publish approved AppShelf release]
+    types: [completed]
+  push:
+    branches: [main]
+    paths:
+      - scripts/refresh_build_status.py
+      - .github/workflows/build-status.yml
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: unified-build-status
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: Verify selection and fetch public workflow runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/refresh_build_status.py --self-test
+          python3 scripts/refresh_build_status.py --output "$RUNNER_TEMP/BUILD_STATUS.md"
+      - name: Update isolated status branch only if results changed
+        run: |
+          git fetch origin build-status
+          git worktree add --detach "$RUNNER_TEMP/build-status" FETCH_HEAD
+          cd "$RUNNER_TEMP/build-status"
+          cp "$RUNNER_TEMP/BUILD_STATUS.md" BUILD_STATUS.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add BUILD_STATUS.md
+          if git diff --cached --quiet; then
+            echo "Status unchanged"
+            exit 0
+          fi
+          git commit -m "docs: refresh public CI status"
+          git push origin HEAD:refs/heads/build-status
