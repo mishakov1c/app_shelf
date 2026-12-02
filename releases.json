@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.28.0-beta.1",
+      "body": "### Русский\r\n- API чтения и записи напоминаний для плагина «Мой день» с проверкой ревизий и постраничной синхронизацией.\r\n- Создание, выполнение, восстановление, редактирование и перенос дел; редактирование расписания повторов.\r\n- Отображение всех срабатываний текущего дня, перенос отдельного срабатывания без изменения серии.\r\n- Предварительный выпуск ядра для совместимости с MyDayPlugin; ручная приёмка и длительные замеры ресурсов ещё не завершены.\r\n\r\n### English\r\n- Reminder read/write API for My Day with revision validation and paginated synchronization.\r\n- Create, complete, restore, edit and reschedule tasks; edit recurrence schedules.\r\n- Project all occurrences for today and reschedule individual occurrences without changing the series.\r\n- Host preview for MyDayPlugin compatibility; desktop acceptance and extended resource measurements remain pending.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 979968,
+          "digest": "sha256:70504a1cd2372539e4d8bb5456e7fad6e6e4650416d75965c689aa96d507f64d",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0-beta.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 19232,
+          "digest": "sha256:7c8844b6b6935f69164d8aaf9017bd110daf2185a99edfd01d7d70a581546afc",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0-beta.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 16685,
+          "digest": "sha256:ad1bfbe45920704b65d94a50b3f52b46531ba18aa86596a17bf52d1e09b60fb8",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.28.0-beta.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.27.1",
       "body": "### Русский\r\n- Убраны встроенные фоны «Классический» и «Полночь» из галереи и настроек; сохранённые старые значения безопасно заменяются стандартными «Синими дугами».\r\n- Удаление пользовательского фона через единственный пункт контекстного меню галереи с подтверждением; оригинал не удаляется. При удалении активного фона сначала сохраняется и применяется стандартный фон, при ошибке сохранения файл не удаляется.\r\n- Галерея открывается со встроенными фонами без ожидания перечисления и декодирования пользовательских изображений. Миниатюры до 320 пикселей загружаются последовательно в фоне, результат отменённой загрузки отбрасывается. Без предварительной загрузки при старте AppShelf и без постоянного кеша миниатюр.\r\n- Добавлены проверки удаления, отмены, ошибки сохранения, отзывчивости окна при заблокированном декодере, повторного открытия и замеры. CI и ручная приёмка беты 02.12.2026 пройдены. Стабильная версия содержит тот же функциональный код; отдельная ручная приёмка стабильного EXE не проводилась.\r\n\r\n### English\r\n- Retire Classic and Midnight from the gallery and settings; legacy selections safely fall back to Blue arcs.\r\n- Delete custom backgrounds using the gallery's single context-menu action with confirmation. Original files are untouched. An active background is replaced by the saved default before deletion; a failed save leaves the file intact.\r\n- Show built-in backgrounds immediately, enumerate and decode custom thumbnails sequentially in the background after first render. Cancel remaining work on close; no startup preload or persistent thumbnail cache.\r\n- Added deletion, cancellation, failed save, blocked-decoder responsiveness, reopen and timing regressions. Beta CI and desktop acceptance passed on 2026-12-02. Stable contains the same functional code; the stable EXE has not been separately desktop-tested.",
       "draft": false,
