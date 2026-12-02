@@ -666,6 +666,105 @@ public static class DueReminderTests
         Console.WriteLine("PASS: projected day, quiet hours, mixed atomic batch, stable IDs and recurrence cursor");
     }
 
+    private static void ProjectedDeliveryAndRestart()
+    {
+        DateTime due = DateTime.Now.AddMinutes(-1);
+        ReminderDocument doc = new ReminderDocument();
+        ReminderItem root = new ReminderItem { Id="delivery-root", Title="Delivery", Repeat="hourly",
+            RepeatHours=1, Active=true, DueLocal=ReminderStore.ToValue(due) };
+        doc.Reminders.Add(root);
+        ReminderStore.Save(new ReminderDocument());
+        string id = ReminderStore.OccurrenceId(root, due);
+        MethodInfo capture = typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot", Private);
+        MainWindow w = Open();
+        try
+        {
+            ReminderStore.Save(doc);
+            Set(w, "_reminderDocument", doc);
+            PluginReminderSnapshot before = (PluginReminderSnapshot)capture.Invoke(w,new object[]{due});
+            Assert(Array.Exists(before.Rows,delegate(PluginReminderRow row){return row.Id==id && row.Projected;}),
+                "delivery slot missing before timer");
+            Check(w);
+            PluginReminderSnapshot after = (PluginReminderSnapshot)capture.Invoke(w,new object[]{due});
+            Assert(Array.Exists(after.Rows,delegate(PluginReminderRow row){return row.Id==id && !row.Projected && !row.Completed;}),
+                "timer delivery changed projected identity");
+            Assert(before.Revision!=after.Revision,"delivery did not invalidate snapshot revision");
+            Check(w);
+            Assert(Load().Reminders.FindAll(delegate(ReminderItem row){return row.Id==id;}).Count==1,
+                "timer delivered occurrence twice");
+        }
+        finally { w.Close(); }
+        w=Open();
+        try
+        {
+            PluginReminderSnapshot reopened=(PluginReminderSnapshot)capture.Invoke(w,new object[]{due});
+            Assert(Array.Exists(reopened.Rows,delegate(PluginReminderRow row){return row.Id==id && !row.Projected;}),
+                "restart changed delivered identity");
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: projected identity across delivery, repeated timer and persisted reopen");
+    }
+
+    private static void ProjectedSnapshotLoad()
+    {
+        DateTime day=DateTime.Now.Date.AddDays(2);
+        ReminderDocument doc=new ReminderDocument();
+        for(int i=0;i<100;i++)
+            doc.Reminders.Add(new ReminderItem { Id="load-root-"+i,Title="Hourly",Repeat="hourly",
+                RepeatHours=1,Active=true,DueLocal=ReminderStore.ToValue(day) });
+        for(int i=0;i<1000;i++)
+            doc.Reminders.Add(new ReminderItem { Id="load-once-"+i,Title="Other day",Repeat="once",
+                Active=true,DueLocal=ReminderStore.ToValue(day.AddDays(1)) });
+        ReminderStore.Save(doc);
+        MainWindow w=Open();
+        try
+        {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            Func<PluginReminderSnapshot> snap=delegate {return (PluginReminderSnapshot)capture.Invoke(w,new object[]{day});};
+            byte[] original=File.ReadAllBytes(ReminderStore.FilePath);
+            PluginReminderSnapshot baseline=snap();
+            Assert(baseline.Available && baseline.Rows.Length==2400,"load snapshot count");
+            HashSet<string> ids=new HashSet<string>(StringComparer.Ordinal);
+            for(int offset=0;offset<baseline.Rows.Length;offset+=PluginReminderPage.PageSize)
+            {
+                PluginReminderPage page=baseline.Page(offset);
+                Assert(page.Revision==baseline.Revision && page.Total==2400 && page.Offset==offset,"load page metadata");
+                foreach(PluginReminderRow row in page.Rows)
+                    Assert(ids.Add(row.Id) && row.Projected,"duplicate or invalid paged identity");
+            }
+            Assert(ids.Count==2400,"pagination lost rows");
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            using(System.Diagnostics.Process process=System.Diagnostics.Process.GetCurrentProcess())
+            {
+                process.Refresh();
+                long heapBefore=GC.GetTotalMemory(false), workingBefore=process.WorkingSet64;
+                TimeSpan cpuBefore=process.TotalProcessorTime;
+                List<double> samples=new List<double>();
+                for(int i=0;i<20;i++)
+                {
+                    System.Diagnostics.Stopwatch watch=System.Diagnostics.Stopwatch.StartNew();
+                    PluginReminderSnapshot current=snap();
+                    watch.Stop(); samples.Add(watch.Elapsed.TotalMilliseconds);
+                    Assert(current.Revision==baseline.Revision && current.Rows.Length==baseline.Rows.Length,
+                        "unstable revision or count under repeated capture");
+                    for(int n=0;n<current.Rows.Length;n++)
+                        Assert(current.Rows[n].Id==baseline.Rows[n].Id,"unstable load ordering");
+                }
+                samples.Sort();
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); process.Refresh();
+                Console.WriteLine("MYDAY LOAD: roots=100 otherRows=1000 projected=2400 captures=20 medianMs="+
+                    samples[10].ToString("F1")+" p95Ms="+samples[18].ToString("F1")+" maxMs="+samples[19].ToString("F1")+
+                    " cpuMs="+(process.TotalProcessorTime-cpuBefore).TotalMilliseconds.ToString("F1")+
+                    " managedHeapDeltaBytes="+(GC.GetTotalMemory(false)-heapBefore)+
+                    " workingSetDeltaBytes="+(process.WorkingSet64-workingBefore));
+            }
+            Assert(Convert.ToBase64String(original)==Convert.ToBase64String(File.ReadAllBytes(ReminderStore.FilePath)),
+                "read-only load modified reminder storage");
+        }
+        finally {w.Close();}
+        Console.WriteLine("PASS: large projected snapshot, pagination, revision/order stability and read-only storage");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -689,6 +788,8 @@ public static class DueReminderTests
         PluginSchedules();
         FutureSlotExclusions();
         ProjectedPluginActions();
+        ProjectedDeliveryAndRestart();
+        ProjectedSnapshotLoad();
     }
 }
 '@
