@@ -101,10 +101,10 @@ namespace AppShelf
 
     internal sealed class PluginReminderSnapshot
     {
-        internal string Revision;
-        internal string Date;
-        internal bool Available;
-        internal PluginReminderRow[] Rows;
+        internal string Revision { get; set; }
+        internal string Date { get; set; }
+        internal bool Available { get; set; }
+        internal PluginReminderRow[] Rows { get; set; }
 
         internal PluginReminderPage Page(int offset)
         {
