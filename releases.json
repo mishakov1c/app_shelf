@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.29.0-beta.2",
+      "body": "### Русский\r\n- Исправлена маршрутизация Drag & Drop индикаторов нижней панели: главное окно обрабатывает их отдельно от плиток, групп и внешних файлов. Встроенные и плагинные карточки можно перемещать до или после другой карточки; отображается место вставки.\r\n- В центре обновлений поменяны местами «Скачать» и «Установить», кнопка «Установить» переименована в «Обновить».\r\n- Добавлен тест маршрутизируемых WPF-событий. Реальное перетаскивание мышью требует повторной ручной приёмки.\r\n\r\n### English\r\n- Fix footer indicator drag and drop by routing it separately from tiles, groups and external files; support before/after insertion and show an insertion marker.\r\n- Swap the Download and Install buttons in the update center and rename Install to Update.\r\n- Add a routed WPF event regression test. Native mouse drag still requires desktop acceptance.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1004544,
+          "digest": "sha256:dcb1d0dd24a24a47903192c94e94b5da71c9a710d91876ca384ee964d1d06c19",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.29.0-beta.2/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 19428,
+          "digest": "sha256:f5d4d25d2892a3cecedf1f0dbca2dbf401fb79fb62eea98c09b5e640ef1b5e35",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.29.0-beta.2/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 16887,
+          "digest": "sha256:36989adfbeb3d135ea2055ba24f745829b1d99e8ae335183d7c5328dcddf5754",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.29.0-beta.2/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.29.0-beta.1",
       "body": "### Русский\r\n- Порядок встроенных и плагинных индикаторов нижней панели: перетаскивание и стрелки, сохранение по ID, отмена и сброс. Режим категорий сохраняет группировку.\r\n- TimePicker напоминаний ядра: колесо мыши, вставка ЧЧ:ММ, быстрые часы и относительные интервалы с переходом суток.\r\n- Недельный прогноз: сводка значимых дней и причины акцентов — температурные изменения, ощущаемая температура, вероятность осадков, возможная гололедица и порывы при наличии данных. Опция отключения в настройках погоды. Это эвристики, не официальные предупреждения.\r\n- Одна общая предварительная версия; ручная приёмка требуется. Редактор MyDayPlugin обновляется отдельно.\r\n\r\n### English\r\n- Reorder built-in and plugin footer indicators using drag and drop or arrows, with persistent IDs, cancel and reset. Category layout retains grouping.\r\n- Core reminder time picker: mouse wheel, HH:mm paste, clock presets and relative intervals with date rollover.\r\n- Weekly forecast: notable day summary and explanations for temperature changes, apparent temperature, precipitation chance, possible icing and available gust values. Optional highlights; forecast heuristics, not official warnings.\r\n- Combined preview; desktop acceptance pending. MyDayPlugin editor is updated separately.",
       "draft": false,
