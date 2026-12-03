@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.29.0",
+      "body": "### Русский\r\n- Перестановка встроенных и плагинных индикаторов нижней панели мышью и стрелками с подсветкой места вставки, сохранением порядка, отменой и сбросом; режим категорий сохраняет группировку.\r\n- Удобный TimePicker напоминаний ядра: ввод и вставка ЧЧ:ММ, стрелки, колесо, быстрый выбор времени и относительные интервалы с переходом суток.\r\n- Выделение значимых изменений недельного прогноза у обоих поставщиков: сводка, причины акцентов и отключаемая подсветка. Это эвристики, не официальные предупреждения.\r\n- Центр обновлений: порядок «Проверить» → «Обновить» → «Скачать»; скачивание без установки сохранено.\r\n- Ручная приёмка beta.2 подтверждена 03.12.2026; CI beta.2: 29/29 наборов, Package6Ui 97/97. Функциональный код сохранён без изменений; отдельная ручная проверка стабильного EXE ещё не проводилась. TimePicker MyDayPlugin — отдельный выпуск.\r\n\r\n### English\r\n- Reorder built-in and plugin footer indicators by mouse or arrows, with insertion preview, persistence, cancel and reset. Category layout retains grouping.\r\n- Improved core reminder time picker: HH:mm entry and paste, arrows, mouse wheel, clock presets and relative intervals with date rollover.\r\n- Highlight notable weekly forecast changes for both providers, with a summary, explanations and optional highlights. Forecast heuristics, not official warnings.\r\n- Update center actions ordered Check → Update → Download; standalone downloads remain available.\r\n- Beta.2 desktop acceptance confirmed on 2026-12-03; beta.2 CI passed 29/29 suites and 97/97 Package6Ui cases. No functional changes from the accepted beta; separate stable EXE desktop acceptance is pending. MyDayPlugin time picker is a separate release.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1004544,
+          "digest": "sha256:280cdc9129e6338420f3e93e21e5340438dc246be27bc57b0a45c860cb272eb2",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.29.0/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 19429,
+          "digest": "sha256:fbbd7bd6c1906ed7db8ada93df1a006cca9450ace48038cb95a75096d220355a",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.29.0/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 16888,
+          "digest": "sha256:3af9f830909660e06f98eea3724606c4e5b357255cf5dc6c7eaa3a67e2e51aef",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.29.0/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.29.0-beta.2",
       "body": "### Русский\r\n- Исправлена маршрутизация Drag & Drop индикаторов нижней панели: главное окно обрабатывает их отдельно от плиток, групп и внешних файлов. Встроенные и плагинные карточки можно перемещать до или после другой карточки; отображается место вставки.\r\n- В центре обновлений поменяны местами «Скачать» и «Установить», кнопка «Установить» переименована в «Обновить».\r\n- Добавлен тест маршрутизируемых WPF-событий. Реальное перетаскивание мышью требует повторной ручной приёмки.\r\n\r\n### English\r\n- Fix footer indicator drag and drop by routing it separately from tiles, groups and external files; support before/after insertion and show an insertion marker.\r\n- Swap the Download and Install buttons in the update center and rename Install to Update.\r\n- Add a routed WPF event regression test. Native mouse drag still requires desktop acceptance.",
       "draft": false,
