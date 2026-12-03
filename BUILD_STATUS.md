@@ -7,7 +7,7 @@
 |---|---|---|---|
 | AppShelf — beta | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/47144525433) · release-beta: AppShelf 2.30.0-beta.2 · 2026-12-03 15:56 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — сборка main | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47152421883) · docs: plan adaptive single-row footer for AppShelf 2.31.0 · 2026-12-03 16:35 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47091463176) · docs: plan workspace widgets and consider RDP plugin · 2026-12-03 10:59 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47152421883) · docs: plan adaptive single-row footer for AppShelf 2.31.0 · 2026-12-03 16:35 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47116543993) · test: run full regression for SQLite reminder history before beta · 2026-12-03 13:31 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | Мой день — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47035491280) · release: MyDayPlugin 0.1.5 · 2026-12-03 04:28 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Мой день — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47091522835) · docs: plan workspace widgets · 2026-12-03 10:59 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
