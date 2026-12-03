@@ -27,7 +27,7 @@ try {
             $source = [regex]::Replace($source, $modalPattern, '            ReminderEditingTests.DriveEditor(dialog);')
             $source = $source.Replace('            dialog.Show();', '            ReminderEditingTests.HideAlert(dialog);')
             $first = $source.IndexOf('        private bool ConfirmReminderAction(')
-            $last = $source.IndexOf('        private void ShowRemindersWindow()', $first)
+            $last = $source.IndexOf('        private static Button ReminderNavigationTab(', $first)
             if ($first -lt 0 -or $last -le $first) { throw 'Cannot isolate styled confirmation.' }
             $source = $source.Substring(0, $first) +
                 '        private bool ConfirmReminderAction(Window owner, string message, string buttonText) { return ReminderEditingTests.ConfirmDelete(); }' + "`n" +
