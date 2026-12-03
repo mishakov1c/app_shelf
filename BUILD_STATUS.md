@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47119098843) · release-beta: AppShelf 2.30.0-beta.1 · 2026-12-03 13:45 UTC | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/47119098843) · release-beta: AppShelf 2.30.0-beta.1 · 2026-12-03 13:45 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47091463176) · docs: plan workspace widgets and consider RDP plugin · 2026-12-03 10:59 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47116543993) · test: run full regression for SQLite reminder history before beta · 2026-12-03 13:31 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
