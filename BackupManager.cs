@@ -918,6 +918,12 @@ namespace AppShelf
                         }
                     }
                 }
+                // Preflight explicit repair BEFORE opening the live database
+                // for any safety ZIP. Even a read-only SQLite connection can
+                // initialize a shared-memory sidecar if an unresolved WAL exists.
+                bool databaseBackend=ReminderStore.UsesProfileDatabase;
+                bool repairDatabase=databaseBackend&&reminders!=null&&ReminderStore.CanRecoverProfile();
+
                 // Save the current state before touching it. Never delete prior backups.
                 Directory.CreateDirectory(ConfigStore.DirectoryPath);
                 // Current releases use the user-selected location. The no-argument
@@ -931,7 +937,7 @@ namespace AppShelf
                 // Keep the complete valid profile even for a selective restore.
                 // If a damaged document is the reason for restoring, the raw safety
                 // copies below are still made; do not require a valid portable ZIP.
-                if (currentSafe)
+                if (currentSafe&&!repairDatabase)
                 {
                     string reminderWarning; bool reminderSafe;
                     ReminderDocument currentReminders = ReminderStore.ReadPersisted(out reminderWarning, out reminderSafe);
@@ -976,20 +982,14 @@ namespace AppShelf
                     "reminders.json.bak", "Collections/collections.json",
                     "Collections/collections.json.bak", ConfigStore.PluginSettingsName,
                     ConfigStore.PluginSettingsName + ".bak" };
-                bool databaseBackend=ReminderStore.UsesProfileDatabase;
                 string reminderSnapshot=null;
-                bool repairDatabase=false;
                 if(databaseBackend)
                 {
                     documents.Remove("reminders.json"); documents.Remove("reminders.json.bak");
-                    if(reminders!=null)
+                    if(reminders!=null&&!repairDatabase)
                     {
-                        repairDatabase=ReminderStore.CanRecoverProfile();
-                        if(!repairDatabase)
-                        {
-                            reminderSnapshot=Path.Combine(backupDir,"reminders.sqlite");
-                            ReminderStore.CreateProfileSnapshot(reminderSnapshot);
-                        }
+                        reminderSnapshot=Path.Combine(backupDir,"reminders.sqlite");
+                        ReminderStore.CreateProfileSnapshot(reminderSnapshot);
                     }
                 }
                 string recovered = Path.Combine(stage, "plugin-recovery.json");

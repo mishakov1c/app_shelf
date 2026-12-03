@@ -578,7 +578,7 @@ namespace AppShelf
             if(!File.Exists(markerPath)||ReadMarker()!=SourceToken(source))
                 throw new InvalidDataException("Recovery requires a valid activation marker and unchanged legacy JSON.");
             foreach(string suffix in new[]{"-journal","-wal","-shm"})
-                if(File.Exists(databasePath+suffix)) throw new IOException("Unresolved SQLite sidecar; preserve database and sidecars for manual recovery.");
+                if(File.Exists(databasePath+suffix)) throw new IOException("Unresolved SQLite sidecar ("+suffix+"); preserve database and sidecars for manual recovery.");
         }
         private bool NeedsRecovery()
         {

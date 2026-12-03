@@ -1313,9 +1313,13 @@ public static class BackupTests
             Assert(missing?!File.Exists(db):File.ReadAllText(db)=="corrupted DB","Premature recovery committed");
             Assert(Loaded().WeatherCity=="B","Other components not rolled back");
             // Sidecars are never removed automatically.
+            Assert(!File.Exists(db+"-journal")&&!File.Exists(db+"-shm")&&!File.Exists(db+"-wal"),
+                "Unexpected sidecar before repair preflight");
             File.WriteAllText(db+"-wal","unresolved");
-            Throws(delegate { BackupStore.RestoreAll(zip); });
+            Exception sidecarError=Throws(delegate { BackupStore.RestoreAll(zip); });
+            Assert(sidecarError.Message.Contains("Unresolved SQLite sidecar (-wal)"),"Wrong repair preflight failure: "+sidecarError.Message);
             Assert(File.ReadAllText(db+"-wal")=="unresolved","Sidecar removed");
+            Assert(!File.Exists(db+"-shm")&&!File.Exists(db+"-journal"),"Preflight opened database and created extra sidecars");
             File.Delete(db+"-wal");
             string safety=BackupStore.RestoreAll(zip);
             Assert(File.Exists(Path.Combine(safety,"reminders.sqlite.active")),"Recovery marker not preserved");
