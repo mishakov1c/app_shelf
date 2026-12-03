@@ -10,7 +10,7 @@ $env:APPSHELF_TEST_DATA = $testRoot
 $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
 try {
     $sources = @()
-    foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','WeatherProviders.cs','BackupManager.cs','SiteLinks.cs','WindowsIntegration.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
+    foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','SqliteReminderStore.cs','WeatherProviders.cs','BackupManager.cs','SiteLinks.cs','WindowsIntegration.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
         $source = [IO.File]::ReadAllText((Join-Path $root $file))
         if ($file -eq 'AppShelf.cs') {
             $original = 'Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppShelf"'
@@ -1024,6 +1024,85 @@ public static class DueReminderTests
         finally { if(Directory.Exists(directory)) Directory.Delete(directory,true); }
     }
 
+    private static void SqliteStorage()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"sqlite-test");
+        Directory.CreateDirectory(folder);
+        string json=Path.Combine(folder,"reminders.json"), db=Path.Combine(folder,"История.sqlite");
+        DateTime start=new DateTime(2020,1,1,8,0,0);
+        var document=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(start)};
+        for(int i=0;i<100000;i++)
+        {
+            DateTime due=start.AddMinutes(30L*i);
+            var item=HistoryItem("sqlite-"+i,"once",due);
+            item.Title="История 'тест' "+i;
+            item.ParentId="series-"+(i%100); item.OccurrenceRepeat="daily";
+            item.OriginalDueLocal=item.DueLocal; item.Active=false;
+            item.TaskSkipped=i%3==0; item.TaskCompleted=!item.TaskSkipped;
+            item.SkipReason=item.TaskSkipped?"dayEnded":null;
+            item.CompletedLocal=item.TaskSkipped?null:ReminderStore.ToValue(due.AddMinutes(10));
+            document.Reminders.Add(item);
+        }
+        // Include a live recurring cursor with optional fields/exclusion.
+        var cursor=HistoryItem("series-0","hourly",start.AddYears(10));
+        cursor.RepeatHours=2; cursor.QuietHoursEnabled=true; cursor.QuietStartHour=23; cursor.QuietEndHour=7;
+        cursor.ExcludedSlots=new[]{ReminderStore.ToValue(start.AddYears(10).AddHours(2))};
+        document.Reminders.Add(cursor);
+        var jsonStore=new JsonReminderStore(json); jsonStore.Save(document);
+        string originalHash;
+        using(var sha=System.Security.Cryptography.SHA256.Create())
+        using(var f=File.OpenRead(json)) originalHash=Convert.ToBase64String(sha.ComputeHash(f));
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        SqliteReminderStore.CreateFromJson(json,db); watch.Stop();
+        long migration=watch.ElapsedMilliseconds;
+        var storage=new SqliteReminderStore(db);
+        string warning; bool safe;
+        watch.Restart(); ReminderDocument loaded=storage.Load(out warning,out safe); watch.Stop(); long read=watch.ElapsedMilliseconds;
+        Assert(safe&&warning==null&&loaded.Reminders.Count==document.Reminders.Count&&loaded.HistoryStartedLocal==document.HistoryStartedLocal,"SQLite migration mismatch");
+        for(int i=0;i<loaded.Reminders.Count;i++) Assert(loaded.Reminders[i].SameState(document.Reminders[i]),"SQLite row mismatch "+i);
+        var stale=new SqliteReminderStore(db); var staleDoc=stale.Load(out warning,out safe); Assert(safe,"Stale test load");
+        loaded.Reminders[50000].Title="Изменено";
+        watch.Restart(); storage.Save(loaded); watch.Stop(); long save=watch.ElapsedMilliseconds;
+        bool refused=false; try { stale.Save(staleDoc); } catch(IOException) { refused=true; }
+        Assert(refused,"Stale writer accepted");
+        // Transaction cannot acquire a write lock; retry after release must work.
+        loaded.Reminders[50001].Title="Повтор";
+        using(var blocked=new ReminderSqlConnection(db,2))
+        {
+            blocked.Exec("BEGIN IMMEDIATE;");
+            refused=false; try { storage.Save(loaded); } catch(IOException) { refused=true; }
+            Assert(refused,"Competing writer accepted");
+            blocked.Exec("ROLLBACK;");
+        }
+        var check=new SqliteReminderStore(db); var persisted=check.Load(out warning,out safe);
+        Assert(safe&&persisted.Reminders[50001].SameState(document.Reminders[50001]),"Failed save changed stored row");
+        storage.Save(loaded);
+        loaded.Reminders.RemoveAt(loaded.Reminders.Count-1);
+        loaded.Reminders.Add(HistoryItem("replacement","once",start.AddYears(10)));
+        storage.Save(loaded);
+        persisted=check.Load(out warning,out safe);
+        Assert(safe&&persisted.Reminders.Count==loaded.Reminders.Count&&persisted.Reminders[50000].Title=="Изменено"&&
+            persisted.Reminders[50001].Title=="Повтор"&&persisted.Reminders[persisted.Reminders.Count-1].Id=="replacement","SQLite reopen mismatch");
+        // Invalid or duplicate source must never replace/create a database.
+        refused=false; try { SqliteReminderStore.CreateFromJson(json,db); } catch(IOException) { refused=true; }
+        Assert(refused,"Existing database overwritten");
+        string bad=Path.Combine(folder,"bad.json"), target=Path.Combine(folder,"bad.sqlite");
+        File.WriteAllText(bad,"{invalid"); refused=false;
+        try { SqliteReminderStore.CreateFromJson(bad,target); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&!File.Exists(target),"Corrupt source migrated");
+        var duplicate=new ReminderDocument(); duplicate.Reminders.Add(HistoryItem("same","once",start)); duplicate.Reminders.Add(HistoryItem("same","once",start));
+        refused=false; try { SqliteReminderStore.Create(target,duplicate); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&!File.Exists(target),"Duplicate ID silently dropped");
+        File.WriteAllText(target,"broken"); var corrupt=new SqliteReminderStore(target);
+        corrupt.Load(out warning,out safe); Assert(!safe&&warning!=null,"Corrupt DB accepted");
+        refused=false; try { corrupt.Save(document); } catch(InvalidOperationException) { refused=true; }
+        Assert(refused&&File.ReadAllText(target)=="broken","Corrupt DB overwritten");
+        using(var sha=System.Security.Cryptography.SHA256.Create())
+        using(var f=File.OpenRead(json)) Assert(Convert.ToBase64String(sha.ComputeHash(f))==originalHash,"Migration modified source JSON");
+        Console.WriteLine("SQLITE HISTORY BENCHMARK rows="+document.Reminders.Count+" bytes="+new FileInfo(db).Length+" migrationMs="+migration+" loadMs="+read+" updateMs="+save);
+        Console.WriteLine("PASS: SQLite migration, all row fields, incremental write, stale writer, busy retry, add/delete, invalid source/duplicate/corruption and intact JSON");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -1053,6 +1132,7 @@ public static class DueReminderTests
         HistoryRollover();
         IntegratedHistoryRollover();
         StorageScale();
+        SqliteStorage();
     }
 }
 '@

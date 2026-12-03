@@ -1,0 +1,313 @@
+// Isolated SQLite backend. Do not activate it for production profiles until
+// migration, restore and the complete AppShelf lifecycle are accepted.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.Serialization.Json;
+using System.Text;
+
+namespace AppShelf
+{
+    internal sealed class ReminderSqlConnection : IDisposable
+    {
+        private const string Dll = "winsqlite3.dll";
+        private IntPtr handle;
+        internal IntPtr Handle { get { return handle; } }
+        internal const int Row=100, Done=101;
+
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int sqlite3_open_v2(byte[] path,out IntPtr db,int flags,IntPtr vfs);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int sqlite3_close(IntPtr db);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern IntPtr sqlite3_errmsg(IntPtr db);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int sqlite3_exec(IntPtr db,byte[] sql,IntPtr callback,IntPtr arg,IntPtr error);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_prepare_v2(IntPtr db,byte[] sql,int bytes,out IntPtr stmt,IntPtr tail);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_finalize(IntPtr stmt);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_step(IntPtr stmt);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_reset(IntPtr stmt);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_bind_text(IntPtr stmt,int index,byte[] text,int bytes,IntPtr destroy);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_bind_int64(IntPtr stmt,int index,long value);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_bind_null(IntPtr stmt,int index);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_bind_blob(IntPtr stmt,int index,byte[] value,int bytes,IntPtr destroy);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern long sqlite3_column_int64(IntPtr stmt,int column);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern IntPtr sqlite3_column_text(IntPtr stmt,int column);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern IntPtr sqlite3_column_blob(IntPtr stmt,int column);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_column_bytes(IntPtr stmt,int column);
+        internal static byte[] Utf8(string s) { return Encoding.UTF8.GetBytes(s+"\0"); }
+        internal static string Text(IntPtr p,int length)
+        {
+            if(p==IntPtr.Zero) return null;
+            if(length<0) { length=0; while(Marshal.ReadByte(p,length)!=0) length++; }
+            byte[] bytes=new byte[length]; Marshal.Copy(p,bytes,0,length);
+            return Encoding.UTF8.GetString(bytes);
+        }
+        internal void Check(int rc,int expected=0)
+        {
+            if(rc!=expected) throw new IOException("SQLite "+rc+": "+(handle==IntPtr.Zero?"":Text(sqlite3_errmsg(handle),-1)));
+        }
+        internal ReminderSqlConnection(string path,int flags)
+        {
+            int rc=sqlite3_open_v2(Utf8(path),out handle,flags,IntPtr.Zero);
+            if(rc!=0) { try { Check(rc); } finally { Dispose(); } }
+            try { Exec("PRAGMA busy_timeout=1000;"); }
+            catch { Dispose(); throw; }
+        }
+        internal void Exec(string sql) { Check(sqlite3_exec(handle,Utf8(sql),IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)); }
+        internal ReminderSqlStatement Prepare(string sql) { return new ReminderSqlStatement(this,sql); }
+        public void Dispose()
+        {
+            if(handle!=IntPtr.Zero) { int rc=sqlite3_close(handle); Check(rc); handle=IntPtr.Zero; }
+        }
+    }
+
+    internal sealed class ReminderSqlStatement : IDisposable
+    {
+        private readonly ReminderSqlConnection db;
+        private IntPtr stmt;
+        private static readonly IntPtr Transient=new IntPtr(-1);
+        internal ReminderSqlStatement(ReminderSqlConnection db,string sql)
+        {
+            this.db=db;
+            db.Check(ReminderSqlConnection.sqlite3_prepare_v2(db.Handle,ReminderSqlConnection.Utf8(sql),-1,out stmt,IntPtr.Zero));
+        }
+        internal void Bind(int i,string s)
+        {
+            if(s==null) db.Check(ReminderSqlConnection.sqlite3_bind_null(stmt,i));
+            else { byte[] b=ReminderSqlConnection.Utf8(s); db.Check(ReminderSqlConnection.sqlite3_bind_text(stmt,i,b,b.Length-1,Transient)); }
+        }
+        internal void Bind(int i,long n) { db.Check(ReminderSqlConnection.sqlite3_bind_int64(stmt,i,n)); }
+        internal void Bind(int i,byte[] b) { db.Check(ReminderSqlConnection.sqlite3_bind_blob(stmt,i,b,b.Length,Transient)); }
+        internal bool Next()
+        {
+            int rc=ReminderSqlConnection.sqlite3_step(stmt);
+            if(rc==ReminderSqlConnection.Row) return true;
+            db.Check(rc,ReminderSqlConnection.Done); return false;
+        }
+        internal void Run()
+        {
+            db.Check(ReminderSqlConnection.sqlite3_step(stmt),ReminderSqlConnection.Done);
+            db.Check(ReminderSqlConnection.sqlite3_reset(stmt));
+        }
+        internal long Number(int i) { return ReminderSqlConnection.sqlite3_column_int64(stmt,i); }
+        internal string StringValue(int i)
+        {
+            IntPtr p=ReminderSqlConnection.sqlite3_column_text(stmt,i);
+            return ReminderSqlConnection.Text(p,ReminderSqlConnection.sqlite3_column_bytes(stmt,i));
+        }
+        internal byte[] Blob(int i)
+        {
+            IntPtr p=ReminderSqlConnection.sqlite3_column_blob(stmt,i);
+            int n=ReminderSqlConnection.sqlite3_column_bytes(stmt,i);
+            if(p==IntPtr.Zero||n<=0) throw new InvalidDataException("Empty reminder payload.");
+            byte[] b=new byte[n]; Marshal.Copy(p,b,0,n); return b;
+        }
+        public void Dispose() { if(stmt!=IntPtr.Zero) { ReminderSqlConnection.sqlite3_finalize(stmt); stmt=IntPtr.Zero; } }
+    }
+
+    internal sealed class SqliteReminderStore : IReminderStore
+    {
+        private const string Schema="CREATE TABLE metadata(id INTEGER PRIMARY KEY CHECK(id=1),schema_version INTEGER NOT NULL,revision INTEGER NOT NULL,document_version INTEGER NOT NULL,history_started TEXT);"+
+            "CREATE TABLE reminders(id TEXT PRIMARY KEY NOT NULL,ordinal INTEGER NOT NULL,due TEXT NOT NULL,status INTEGER NOT NULL,series TEXT,payload BLOB NOT NULL);"+
+            "CREATE INDEX reminders_due ON reminders(due,status); CREATE INDEX reminders_series ON reminders(series,due);";
+        private readonly string path;
+        private readonly object gate=new object();
+        private Dictionary<string,Entry> snapshot;
+        private long revision;
+        private int version;
+        private string boundary;
+        private sealed class Entry
+        {
+            internal readonly ReminderItem Item;
+            internal readonly int Ordinal;
+            internal Entry(ReminderItem item,int ordinal) { Item=item.Copy(); Ordinal=ordinal; }
+        }
+        internal SqliteReminderStore(string path) { this.path=Path.GetFullPath(path); }
+
+        private static int Status(ReminderItem item) { return item.TaskSkipped?2:ReminderStore.IsTaskCompleted(item)?1:0; }
+        private static string Series(ReminderItem item) { return !String.IsNullOrEmpty(item.ParentId)?item.ParentId:item.Repeat=="once"?null:item.Id; }
+        private static Dictionary<string,Entry> Capture(ReminderDocument document,Dictionary<string,Entry> previous)
+        {
+            if(document==null||document.Reminders==null||document.Version!=1||!ReminderStore.ValidHistoryBoundary(document))
+                throw new InvalidDataException("Unsupported reminder document.");
+            var entries=new Dictionary<string,Entry>(document.Reminders.Count,StringComparer.Ordinal);
+            for(int i=0;i<document.Reminders.Count;i++)
+            {
+                ReminderItem item=document.Reminders[i];
+                if(!ReminderStore.IsValid(item)||entries.ContainsKey(item.Id))
+                    throw new InvalidDataException("Invalid or duplicate reminder ID.");
+                Entry old;
+                entries.Add(item.Id,previous!=null&&previous.TryGetValue(item.Id,out old)&&old.Ordinal==i&&old.Item.SameState(item)
+                    ?old:new Entry(item,i));
+            }
+            return entries;
+        }
+        private static byte[] Serialize(ReminderItem item,DataContractJsonSerializer serializer)
+        {
+            using(var stream=new MemoryStream()) { serializer.WriteObject(stream,item); return stream.ToArray(); }
+        }
+        private static ReminderItem Deserialize(byte[] bytes,DataContractJsonSerializer serializer)
+        {
+            using(var stream=new MemoryStream(bytes,false)) return (ReminderItem)serializer.ReadObject(stream);
+        }
+        private static void WriteChanges(ReminderSqlConnection db,Dictionary<string,Entry> previous,Dictionary<string,Entry> next)
+        {
+            if(previous!=null)
+            using(var delete=db.Prepare("DELETE FROM reminders WHERE id=?1"))
+            foreach(var pair in previous)
+            {
+                if(next.ContainsKey(pair.Key)) continue;
+                delete.Bind(1,pair.Key); delete.Run();
+            }
+            var serializer=new DataContractJsonSerializer(typeof(ReminderItem));
+            // INSERT OR REPLACE is supported by old Windows SQLite versions.
+            using(var write=db.Prepare("INSERT OR REPLACE INTO reminders(id,ordinal,due,status,series,payload) VALUES(?1,?2,?3,?4,?5,?6)"))
+            foreach(var pair in next)
+            {
+                Entry old;
+                if(previous!=null&&previous.TryGetValue(pair.Key,out old)&&Object.ReferenceEquals(old,pair.Value)) continue;
+                var item=pair.Value.Item;
+                write.Bind(1,item.Id); write.Bind(2,pair.Value.Ordinal); write.Bind(3,item.DueLocal);
+                write.Bind(4,Status(item)); write.Bind(5,Series(item)); write.Bind(6,Serialize(item,serializer)); write.Run();
+            }
+        }
+        private static long Metadata(ReminderSqlConnection db,out int documentVersion,out string history)
+        {
+            using(var read=db.Prepare("SELECT schema_version,revision,document_version,history_started FROM metadata WHERE id=1"))
+            {
+                if(!read.Next()||read.Number(0)!=1||read.Number(1)<1||read.Number(2)!=1)
+                    throw new InvalidDataException("Unsupported reminder database schema.");
+                long rev=read.Number(1); documentVersion=(int)read.Number(2); history=read.StringValue(3);
+                return rev;
+            }
+        }
+        private static ReminderDocument ReadDocument(ReminderSqlConnection db,out long rev)
+        {
+            int v; string h; rev=Metadata(db,out v,out h);
+            var document=new ReminderDocument { Version=v,HistoryStartedLocal=h };
+            var serializer=new DataContractJsonSerializer(typeof(ReminderItem));
+            using(var read=db.Prepare("SELECT id,ordinal,due,status,series,payload FROM reminders ORDER BY ordinal"))
+            while(read.Next())
+            {
+                ReminderItem item=Deserialize(read.Blob(5),serializer);
+                if(!ReminderStore.IsValid(item)||item.Id!=read.StringValue(0)||read.Number(1)!=document.Reminders.Count||
+                    item.DueLocal!=read.StringValue(2)||Status(item)!=read.Number(3)||Series(item)!=read.StringValue(4))
+                    throw new InvalidDataException("Reminder database row is inconsistent.");
+                document.Reminders.Add(item);
+            }
+            return document;
+        }
+
+        // Explicit preparation only. No implicit creation, deletion or fallback
+        // when a database already exists or a JSON source cannot be read safely.
+        internal static void CreateFromJson(string jsonPath,string dbPath)
+        {
+            string warning; bool safe;
+            if(!File.Exists(jsonPath)) throw new FileNotFoundException("Migration source missing.",jsonPath);
+            ReminderDocument document=new JsonReminderStore(jsonPath).Load(out warning,out safe);
+            if(!safe) throw new InvalidDataException(warning);
+            Create(dbPath,document);
+        }
+        internal static void Create(string dbPath,ReminderDocument document)
+        {
+            var entries=Capture(document,null);
+            dbPath=Path.GetFullPath(dbPath);
+            if(File.Exists(dbPath)) throw new IOException("Reminder database already exists.");
+            Directory.CreateDirectory(Path.GetDirectoryName(dbPath));
+            string temp=dbPath+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try
+            {
+                using(var db=new ReminderSqlConnection(temp,6))
+                {
+                    db.Exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                    db.Exec(Schema);
+                    using(var write=db.Prepare("INSERT INTO metadata VALUES(1,1,1,?1,?2)"))
+                    { write.Bind(1,document.Version); write.Bind(2,document.HistoryStartedLocal); write.Run(); }
+                    WriteChanges(db,null,entries); db.Exec("COMMIT;");
+                }
+                using(var verify=new ReminderSqlConnection(temp,1))
+                {
+                    long rev; var loaded=ReadDocument(verify,out rev);
+                    Capture(loaded,null);
+                    if(rev!=1||loaded.Version!=document.Version||loaded.HistoryStartedLocal!=document.HistoryStartedLocal||
+                        loaded.Reminders.Count!=document.Reminders.Count) throw new InvalidDataException("Migration verification failed.");
+                    for(int i=0;i<loaded.Reminders.Count;i++)
+                        if(!loaded.Reminders[i].SameState(document.Reminders[i])) throw new InvalidDataException("Migration row differs.");
+                    using(var integrity=verify.Prepare("PRAGMA integrity_check"))
+                        if(!integrity.Next()||integrity.StringValue(0)!="ok"||integrity.Next()) throw new InvalidDataException("Migration integrity check failed.");
+                }
+                // No overwrite even if another process created the destination.
+                File.Move(temp,dbPath);
+            }
+            finally
+            {
+                foreach(string suffix in new[]{"","-journal","-wal","-shm"})
+                    try { if(File.Exists(temp+suffix)) File.Delete(temp+suffix); } catch(Exception e) { ConfigStore.Log(e); }
+            }
+        }
+        public ReminderDocument Load(out string warning,out bool safeToSave)
+        {
+            lock(gate)
+            {
+                snapshot=null; warning=null; safeToSave=false;
+                try
+                {
+                    using(var db=new ReminderSqlConnection(path,1))
+                    {
+                        db.Exec("BEGIN;");
+                        long rev; var document=ReadDocument(db,out rev);
+                        var loaded=Capture(document,null);
+                        db.Exec("COMMIT;");
+                        revision=rev; version=document.Version; boundary=document.HistoryStartedLocal;
+                        snapshot=loaded; safeToSave=true; return document;
+                    }
+                }
+                catch(Exception e)
+                {
+                    snapshot=null; safeToSave=false; ConfigStore.Log(e);
+                    warning=UiLanguage.T("Не удалось прочитать SQLite. Запись запрещена. ","Could not read SQLite. Saving is disabled. ")+e.Message;
+                    return new ReminderDocument();
+                }
+            }
+        }
+        public void Save(ReminderDocument document)
+        {
+            lock(gate)
+            {
+                if(snapshot==null) throw new InvalidOperationException("Load a valid reminder database before saving.");
+                var next=Capture(document,snapshot);
+                using(var db=new ReminderSqlConnection(path,2))
+                {
+                    db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                    int actualVersion; string actualBoundary;
+                    long actualRevision=Metadata(db,out actualVersion,out actualBoundary);
+                    if(actualRevision!=revision||actualVersion!=version||actualBoundary!=boundary)
+                        throw new IOException("Reminder database changed. Reload required.");
+                    WriteChanges(db,snapshot,next);
+                    long newRevision=checked(revision+1);
+                    using(var write=db.Prepare("UPDATE metadata SET revision=?1,document_version=?2,history_started=?3 WHERE id=1"))
+                    {
+                        write.Bind(1,newRevision); write.Bind(2,document.Version); write.Bind(3,document.HistoryStartedLocal); write.Run();
+                    }
+                    db.Exec("COMMIT;");
+                    snapshot=next; revision=newRevision; version=document.Version; boundary=document.HistoryStartedLocal;
+                }
+            }
+        }
+    }
+}
