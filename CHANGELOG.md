@@ -10,11 +10,13 @@
 ### Русский
 - Компактная верхняя панель напоминаний: вкладки «Активные» и «История» с подчёркиванием выбранного раздела вместо заблокированной кнопки, действия справа, компактная кнопка обновления с подсказкой.
 - При узком окне действия переносятся ниже вкладок. Уменьшены лишние отступы; фильтр истории и все прежние операции сохранены.
+- Удалён устаревший раздел «Сеть — плагин» из настроек ядра; управление через «Плагины». Старое направление навигации перенаправляется в «Плагины», миграция сетевых настроек сохранена.
 - Хранилище SQLite, исторический API и правила напоминаний не изменены. Ручная визуальная приёмка требуется.
 
 ### English
 - Compact reminders toolbar: underlined Active and History navigation instead of a disabled selected button, right-aligned actions and an icon refresh button with tooltip.
 - Actions move below tabs in narrow windows. Reduced spacing, with existing history filters and operations preserved.
+- Removed the redundant Network plugin section from core settings; manage it via Plugins. Legacy navigation redirects to Plugins; settings migration is preserved.
 - SQLite storage, historical API and reminder rules unchanged. Desktop visual acceptance pending.
 
 ## [2.30.0-beta.1] — 2026-12-03

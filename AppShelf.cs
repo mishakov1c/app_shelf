@@ -8954,7 +8954,10 @@ namespace AppShelf
                 savedSection == "appearance-panel" ||
                 savedSection == "appearance-background" || savedSection == "appearance-tiles"
                 ? "appearance" : savedSection;
-            if (lastSection != "network" && lastSection != "weather" &&
+            // Preserve navigation from profiles and callers that used the retired Network section.
+            if (lastSection == "network") lastSection = "plugins";
+            if (requestedSection == "network") requestedSection = "plugins";
+            if (lastSection != "weather" &&
                 lastSection != "time" && lastSection != "windows" &&
                 lastSection != "appearance" && lastSection != "data" && lastSection != "collections" && lastSection != "plugins" && lastSection != "updates" && lastSection != "language")
                 lastSection = "appearance";
@@ -8963,7 +8966,7 @@ namespace AppShelf
                 lastSection = "appearance";
                 lastAppearance = "appearance-panel";
             }
-            else if (requestedSection == "network" || requestedSection == "weather" ||
+            else if (requestedSection == "weather" ||
                 requestedSection == "time" || requestedSection == "windows" ||
                 requestedSection == "appearance" || requestedSection == "data" || requestedSection == "collections" || requestedSection == "plugins" || requestedSection == "updates" || requestedSection == "language")
                 lastSection = requestedSection;
@@ -9094,15 +9097,6 @@ namespace AppShelf
             // Appearance replaces the former first-level Bottom panel entry.
             AddSettingsSection(accordionRows, "appearance", UiLanguage.T("Внешний вид", "Appearance"),
                 new List<UIElement> { appearanceFrame },
-                sections, arrows, headers, toggleSection);
-            TextBlock networkPluginHint = Text(UiLanguage.T("Сетевые проверки и диагностика теперь доступны в отдельном плагине «Сеть». ", "Network checks and diagnostics are now available in the separate Network plugin. ") +
-                UiLanguage.T("При первом включении прежние настройки будут предложены к переносу.", "Migration of previous settings will be offered on first activation."), 12, MutedBrush);
-            networkPluginHint.TextWrapping = TextWrapping.Wrap;
-            Button networkPluginButton = ActionButton(UiLanguage.T("Открыть менеджер плагинов…", "Open plugin manager…"), false);
-            networkPluginButton.Tag = "NetworkPluginSettings";
-            networkPluginButton.Click += delegate { ShowPluginManager(dialog); };
-            AddSettingsSection(accordionRows, "network", UiLanguage.T("Сеть — плагин", "Network — plugin"),
-                new List<UIElement> { networkPluginHint, networkPluginButton },
                 sections, arrows, headers, toggleSection);
             List<UIElement> weatherItems = new List<UIElement> { weather };
             weatherItems.AddRange(SettingsRange(originalSettings, weatherTitle, providerNote));
