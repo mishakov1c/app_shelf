@@ -1893,6 +1893,53 @@ namespace AppShelf
         // Capture on the dispatcher; the plugin worker receives only immutable DTOs.
         // Include acknowledged unfinished rows and completed rows for this day.
         // Past-day overdue policy remains separate; project today's recurrence slots without writing.
+        private PluginHistoryResult CreatePluginHistoryResult(PluginHistoryQuery query,DateTime now)
+        {
+            Dispatcher.VerifyAccess();
+            var failure=new PluginHistoryResult {Sequence=query.Sequence,Status="unavailable"};
+            if(_pluginRuntimeStopping || !_remindersCanSave || _reminderDocument==null ||
+                !ReminderStore.SupportsHistoryQueries ||
+                !Object.ReferenceEquals(_historyReconciledDocument,_reminderDocument) ||
+                _historyReconciledDate!=now.Date) return failure;
+            DateTime from,until;
+            if(!PluginProtocolSession.IsValidHistoryQuery(query) ||
+                !PluginProtocolSession.TryHistoryDate(query.From,out from) ||
+                !PluginProtocolSession.TryHistoryDate(query.Until,out until)) return failure;
+            try
+            {
+                long? revision=query.Revision==null?(long?)null:Int64.Parse(query.Revision,CultureInfo.InvariantCulture);
+                var page=ReminderStore.QueryHistory(from,until,query.SeriesId,query.RowOffset,query.SeriesOffset,
+                    PluginHistoryQuery.PageSize,revision);
+                var result=new PluginHistoryResult {Sequence=query.Sequence,Status="ok",
+                    Revision=page.Revision.ToString(CultureInfo.InvariantCulture),HistoryStartedLocal=page.HistoryStartedLocal,
+                    ReconciledUntil=now.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),
+                    Completed=page.Completed,Skipped=page.Skipped,MoreRows=page.MoreRows,MoreSeries=page.MoreSeries,
+                    Days=page.Days.ConvertAll(delegate(ReminderHistoryCount item) {
+                        return new PluginHistoryCount {Key=item.Key,Completed=item.Completed,Skipped=item.Skipped};
+                    }).ToArray(),
+                    Series=page.Series.ConvertAll(delegate(ReminderHistoryCount item) {
+                        if(!PluginProtocolSession.HistoryTextWithin(item.Key,128)) throw new InvalidDataException("Invalid series ID.");
+                        return new PluginHistoryCount {Key=item.Key,Completed=item.Completed,Skipped=item.Skipped};
+                    }).ToArray(),
+                    Rows=page.Rows.ConvertAll(delegate(ReminderItem item) {
+                        if(!PluginProtocolSession.HistoryTextWithin(item.Id,128) ||
+                            !PluginProtocolSession.HistoryTextWithin(item.Title,200) ||
+                            (item.ParentId!=null&&!PluginProtocolSession.HistoryTextWithin(item.ParentId,128)))
+                            throw new InvalidDataException("Invalid history row.");
+                        return new PluginHistoryRow {Id=item.Id,Title=item.Title,DueLocal=item.DueLocal,
+                            OriginalDueLocal=item.OriginalDueLocal,CompletedLocal=item.CompletedLocal,
+                            SkipReason=item.SkipReason,SeriesId=item.ParentId,OccurrenceRepeat=item.OccurrenceRepeat,
+                            Skipped=item.TaskSkipped};
+                    }).ToArray()};
+                using(var buffer=new MemoryStream())
+                    PluginFrame.Write(buffer,new PluginRequest {ApiVersion=1,Id=Int32.MaxValue,
+                        Method="deliverReminderHistory",HistoryResult=result});
+                return result;
+            }
+            catch(ReminderHistoryRevisionException) {failure.Status="stale"; return failure;}
+            catch(Exception error) {ConfigStore.Log(error); return failure;}
+        }
+
         private PluginReminderSnapshot CreatePluginReminderSnapshot(DateTime now)
         {
             Dispatcher.VerifyAccess();

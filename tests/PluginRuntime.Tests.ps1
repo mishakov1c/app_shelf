@@ -49,6 +49,10 @@ public static class FakePlugin {
                     File.WriteAllText(Path.Combine(data,"reminder-result"),request.ReminderResult.Status);
                 reply.ReminderAction=new PluginReminderAction {Sequence=1,Revision=request.ReminderRevision,
                     Action="complete",Ids=new[]{"test-row"}};
+            } else if(method=="pollReminderHistory") {
+                reply.HistoryQuery=new PluginHistoryQuery {Sequence=1,From="2026-12-01",Until="2026-12-03"};
+            } else if(method=="deliverReminderHistory") {
+                File.WriteAllText(Path.Combine(data,"history-result"),request.HistoryResult.Status);
             } else if(method=="getWidgets") {
                 string mode=File.Exists(Path.Combine(data,"mode")) ? File.ReadAllText(Path.Combine(data,"mode")) : "";
                 reply.Widgets=new[] { new PluginWidget { Id="quotes", Title="Stocks", Kind="card",
@@ -99,7 +103,7 @@ public static class PluginRuntimeTests {
         using(ZipArchive zip=new ZipArchive(s,ZipArchiveMode.Create)) {
             using(StreamWriter w=new StreamWriter(zip.CreateEntry("plugin.json").Open()))
                 w.Write("{\"schemaVersion\":1,\"apiVersion\":1,\"id\":\""+id+"\",\"name\":\"Test\",\"version\":\""+version+
-                    "\",\"entryPoint\":\"bin/FakePlugin.exe\",\"capabilities\":["+(id=="test.reminders"?"\"window\",\"reminders.read\",\"reminders.write\"":background?"\"background\",\"notification\"":"\"window\",\"settings\",\"widget\"")+"]}");
+                    "\",\"entryPoint\":\"bin/FakePlugin.exe\",\"capabilities\":["+((id=="test.reminders"||id=="test.history")?"\"window\",\"reminders.read\",\"reminders.write\""+(id=="test.history"?",\"reminders.history\"":""):background?"\"background\",\"notification\"":"\"window\",\"settings\",\"widget\"")+"]}");
             using(Stream target=zip.CreateEntry("bin/FakePlugin.exe").Open())
             using(FileStream source=File.OpenRead(exe)) source.CopyTo(target);
         }
@@ -253,6 +257,23 @@ public static class PluginRuntimeTests {
             writer.SetEnabledAsync(writerId,false).GetAwaiter().GetResult();
             writer.SyncReminderReadersAsync(snap,apply).GetAwaiter().GetResult();
             Assert(applied==1 && !writer.HasReminderReaders(),"disabled writer not polled");
+        }
+        string historyId="test.history";
+        store.Install(Package(root,exe,historyId,"1.0.0",false),delegate{return true;});
+        store.SetEnabled(historyId,true);
+        using(var runtime=new PluginRuntime(store,1500)) {
+            runtime.StartAsync(historyId).GetAwaiter().GetResult();
+            var snap=new PluginReminderSnapshot {Revision="history",Date="2026-12-02",Available=true,Rows=new PluginReminderRow[0]};
+            int queries=0;
+            Func<PluginHistoryQuery,CancellationToken,PluginHistoryResult> history=delegate(PluginHistoryQuery q,CancellationToken cancel) {
+                queries++; Assert(q.From=="2026-12-01","history request period");
+                return new PluginHistoryResult {Sequence=q.Sequence,Status="ok"};
+            };
+            runtime.SyncReminderReadersAsync(snap,null,history).GetAwaiter().GetResult();
+            Assert(queries==1 && File.ReadAllText(Path.Combine(store.GetDataDirectory(historyId),"history-result"))=="ok","real history IPC");
+            runtime.SetEnabledAsync(historyId,false).GetAwaiter().GetResult();
+            runtime.SyncReminderReadersAsync(snap,null,history).GetAwaiter().GetResult();
+            Assert(queries==1,"disabled history reader not polled");
         }
         Console.WriteLine("PASS: "+count+" real plugin lifecycle checks");
     }

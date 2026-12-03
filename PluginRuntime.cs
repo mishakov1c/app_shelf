@@ -376,6 +376,18 @@ namespace AppShelf
             lastReminderResult = result;
         }
 
+        internal void ProcessReminderHistory(Func<PluginHistoryQuery,CancellationToken,PluginHistoryResult> query,CancellationToken cancel)
+        {
+            if (query==null || Array.IndexOf(Manifest.Capabilities,"reminders.history")<0) return;
+            PluginHistoryQuery request=session.PollReminderHistoryAsync(timeout,cancel).GetAwaiter().GetResult().HistoryQuery;
+            if(request==null) return;
+            cancel.ThrowIfCancellationRequested();
+            PluginHistoryResult result=query(request,cancel);
+            if(result==null || result.Sequence!=request.Sequence)
+                throw new InvalidOperationException("Invalid host history result.");
+            session.DeliverReminderHistoryAsync(result,timeout,cancel).GetAwaiter().GetResult();
+        }
+
         internal PluginNotice[] Poll(CancellationToken cancel)
         {
             return session.PollAsync(timeout, cancel).GetAwaiter().GetResult().Notifications ?? new PluginNotice[0];
@@ -788,7 +800,8 @@ namespace AppShelf
         }
 
         internal Task SyncReminderReadersAsync(PluginReminderSnapshot snapshot,
-            Func<PluginReminderAction, CancellationToken, PluginReminderResult> apply = null)
+            Func<PluginReminderAction, CancellationToken, PluginReminderResult> apply = null,
+            Func<PluginHistoryQuery,CancellationToken,PluginHistoryResult> history = null)
         {
             return Task.Run(delegate
             {
@@ -812,6 +825,8 @@ namespace AppShelf
                                 Array.IndexOf(current.Capabilities, "reminders.read") < 0)
                                 throw new InvalidOperationException("Reminder read access changed.");
                             bool synchronized = child.SyncReminderSnapshot(snapshot, lifetime.Token);
+                            if (synchronized && Array.IndexOf(current.Capabilities,"reminders.history")>=0)
+                                child.ProcessReminderHistory(history,lifetime.Token);
                             if (synchronized && Array.IndexOf(current.Capabilities, "reminders.write") >= 0)
                                 child.ProcessReminderAction(snapshot, apply, lifetime.Token);
                         }

@@ -153,6 +153,58 @@ namespace AppShelf
     }
 
     [DataContract]
+    internal sealed class PluginHistoryQuery
+    {
+        internal const int PageSize=8;
+        [DataMember(Name="sequence",IsRequired=true)] public int Sequence { get; set; }
+        [DataMember(Name="from",IsRequired=true)] public string From { get; set; }
+        [DataMember(Name="until",IsRequired=true)] public string Until { get; set; }
+        [DataMember(Name="seriesId",EmitDefaultValue=false)] public string SeriesId { get; set; }
+        [DataMember(Name="rowOffset",EmitDefaultValue=false)] public int RowOffset { get; set; }
+        [DataMember(Name="seriesOffset",EmitDefaultValue=false)] public int SeriesOffset { get; set; }
+        [DataMember(Name="revision",EmitDefaultValue=false)] public string Revision { get; set; }
+    }
+
+    [DataContract]
+    internal sealed class PluginHistoryCount
+    {
+        [DataMember(Name="key")] public string Key { get; set; }
+        [DataMember(Name="completed")] public long Completed { get; set; }
+        [DataMember(Name="skipped")] public long Skipped { get; set; }
+    }
+
+    [DataContract]
+    internal sealed class PluginHistoryRow
+    {
+        [DataMember(Name="id")] public string Id { get; set; }
+        [DataMember(Name="title")] public string Title { get; set; }
+        [DataMember(Name="dueLocal")] public string DueLocal { get; set; }
+        [DataMember(Name="originalDueLocal",EmitDefaultValue=false)] public string OriginalDueLocal { get; set; }
+        [DataMember(Name="completedLocal",EmitDefaultValue=false)] public string CompletedLocal { get; set; }
+        [DataMember(Name="skipReason",EmitDefaultValue=false)] public string SkipReason { get; set; }
+        [DataMember(Name="seriesId",EmitDefaultValue=false)] public string SeriesId { get; set; }
+        [DataMember(Name="occurrenceRepeat",EmitDefaultValue=false)] public string OccurrenceRepeat { get; set; }
+        [DataMember(Name="skipped")] public bool Skipped { get; set; }
+    }
+
+    [DataContract]
+    internal sealed class PluginHistoryResult
+    {
+        [DataMember(Name="sequence")] public int Sequence { get; set; }
+        [DataMember(Name="status")] public string Status { get; set; }
+        [DataMember(Name="revision",EmitDefaultValue=false)] public string Revision { get; set; }
+        [DataMember(Name="historyStartedLocal",EmitDefaultValue=false)] public string HistoryStartedLocal { get; set; }
+        [DataMember(Name="reconciledUntil",EmitDefaultValue=false)] public string ReconciledUntil { get; set; }
+        [DataMember(Name="completed")] public long Completed { get; set; }
+        [DataMember(Name="skipped")] public long Skipped { get; set; }
+        [DataMember(Name="days",EmitDefaultValue=false)] public PluginHistoryCount[] Days { get; set; }
+        [DataMember(Name="series",EmitDefaultValue=false)] public PluginHistoryCount[] Series { get; set; }
+        [DataMember(Name="rows",EmitDefaultValue=false)] public PluginHistoryRow[] Rows { get; set; }
+        [DataMember(Name="moreRows")] public bool MoreRows { get; set; }
+        [DataMember(Name="moreSeries")] public bool MoreSeries { get; set; }
+    }
+
+    [DataContract]
     internal sealed class PluginRequest
     {
         [DataMember(Name = "apiVersion", IsRequired = true)] public int ApiVersion { get; set; }
@@ -165,6 +217,7 @@ namespace AppShelf
         [DataMember(Name = "commandId", EmitDefaultValue = false)] public string CommandId { get; set; }
         [DataMember(Name = "reminderPage", EmitDefaultValue = false)] public PluginReminderPage ReminderPage { get; set; }
         [DataMember(Name = "reminderRevision", EmitDefaultValue = false)] public string ReminderRevision { get; set; }
+        [DataMember(Name="historyResult",EmitDefaultValue=false)] public PluginHistoryResult HistoryResult { get; set; }
         [DataMember(Name = "reminderResult", EmitDefaultValue = false)] public PluginReminderResult ReminderResult { get; set; }
     }
 
@@ -181,6 +234,7 @@ namespace AppShelf
         [DataMember(Name = "widgets", EmitDefaultValue = false)] public PluginWidget[] Widgets { get; set; }
         [DataMember(Name = "error", EmitDefaultValue = false)] public string Error { get; set; }
         [DataMember(Name = "reminderRevision", EmitDefaultValue = false)] public string ReminderRevision { get; set; }
+        [DataMember(Name="historyQuery",EmitDefaultValue=false)] public PluginHistoryQuery HistoryQuery { get; set; }
         [DataMember(Name = "reminderAction", EmitDefaultValue = false)] public PluginReminderAction ReminderAction { get; set; }
     }
 
@@ -378,7 +432,7 @@ namespace AppShelf
             {
                 if (!TextWithin(reply.Error, 1000) || reply.Commands != null ||
                     reply.Notifications != null || reply.Widgets != null || reply.PluginId != null || reply.PluginVersion != null ||
-                    reply.ReminderRevision != null || reply.ReminderAction != null)
+                    reply.ReminderRevision != null || reply.ReminderAction != null || reply.HistoryQuery != null)
                     throw new InvalidDataException("Invalid plugin error response.");
                 return;
             }
@@ -397,6 +451,13 @@ namespace AppShelf
             }
             else if (reply.ReminderAction != null)
                 throw new InvalidDataException("Unexpected reminder action.");
+            if (request.Method == "pollReminderHistory")
+            {
+                if (reply.HistoryQuery != null && !IsValidHistoryQuery(reply.HistoryQuery))
+                    throw new InvalidDataException("Invalid reminder history query.");
+            }
+            else if (reply.HistoryQuery != null)
+                throw new InvalidDataException("Unexpected reminder history query.");
             if (request.Method == "getWidgets") ValidateWidgets(reply.Widgets);
             else if (reply.Widgets != null) throw new InvalidDataException("Unexpected plugin widgets.");
             if (request.Method == "hello")
@@ -472,10 +533,49 @@ namespace AppShelf
                         !TextWithin(request.ReminderRevision, 128))
                         throw new InvalidOperationException("Plugin has no reminder write capability or revision.");
                     break;
+                case "pollReminderHistory":
+                    if (!capabilities.Contains("reminders.read") || !capabilities.Contains("reminders.history"))
+                        throw new InvalidOperationException("Plugin has no reminder history capability.");
+                    break;
+                case "deliverReminderHistory":
+                    if (!capabilities.Contains("reminders.read") || !capabilities.Contains("reminders.history") ||
+                        request.HistoryResult == null || request.HistoryResult.Sequence < 1)
+                        throw new InvalidOperationException("Invalid reminder history result or capability.");
+                    break;
                 case "ping":
                 case "shutdown": break;
                 default: throw new InvalidOperationException("Unknown plugin method.");
             }
+        }
+
+        internal static bool TryHistoryDate(string value,out DateTime date)
+        {
+            return DateTime.TryParseExact(value,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None,out date);
+        }
+        internal static bool IsValidHistoryQuery(PluginHistoryQuery query)
+        {
+            DateTime from, until; long revision;
+            return query!=null && query.Sequence>0 && TryHistoryDate(query.From,out from) &&
+                TryHistoryDate(query.Until,out until) && until>from && (until-from).TotalDays<=366 &&
+                query.RowOffset>=0 && query.SeriesOffset>=0 &&
+                (query.SeriesId==null || TextWithin(query.SeriesId,128)) &&
+                (query.Revision==null ? query.RowOffset==0 && query.SeriesOffset==0 :
+                    Int64.TryParse(query.Revision,System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture,out revision) && revision>0 &&
+                        revision.ToString(System.Globalization.CultureInfo.InvariantCulture)==query.Revision);
+        }
+        internal static bool HistoryTextWithin(string value,int max)
+        {
+            return TextWithin(value,max);
+        }
+        internal Task<PluginResponse> PollReminderHistoryAsync(int timeoutMs,CancellationToken cancel)
+        {
+            return Exchange(new PluginRequest {Method="pollReminderHistory"},timeoutMs,cancel);
+        }
+        internal Task<PluginResponse> DeliverReminderHistoryAsync(PluginHistoryResult result,int timeoutMs,CancellationToken cancel)
+        {
+            return Exchange(new PluginRequest {Method="deliverReminderHistory",HistoryResult=result},timeoutMs,cancel);
         }
 
         private static void ValidateReminderPage(PluginReminderPage page)

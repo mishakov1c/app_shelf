@@ -10,6 +10,11 @@ using System.Text;
 
 namespace AppShelf
 {
+    internal sealed class ReminderHistoryRevisionException : IOException
+    {
+        internal ReminderHistoryRevisionException() : base("Reminder history revision changed.") { }
+    }
+
     internal sealed class ReminderSqlException : IOException
     {
         internal readonly int ResultCode;
@@ -372,7 +377,7 @@ namespace AppShelf
                 db.Exec("BEGIN;");
                 int v; string h; long rev=Metadata(db,out v,out h);
                 if(expectedRevision.HasValue&&expectedRevision.Value!=rev)
-                    throw new IOException("Reminder history revision changed.");
+                    throw new ReminderHistoryRevisionException();
                 if((rowOffset!=0||seriesOffset!=0)&&!expectedRevision.HasValue)
                     throw new ArgumentException("A continuation requires a revision.");
                 if(!ReminderStore.ValidHistoryBoundary(new ReminderDocument {HistoryStartedLocal=h}))

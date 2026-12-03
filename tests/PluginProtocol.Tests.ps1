@@ -235,10 +235,40 @@ public static class PluginProtocolTests {
         create.Action="reschedule";create.Ids=new[]{"a"};create.Title=null;
         Assert(!PluginProtocolSession.IsValidReminderAction(create),"unexpected series mutation");
     }
+    static void HistoryChecks() {
+        var query=new PluginHistoryQuery {Sequence=1,From="2026-01-01",Until="2027-01-01"};
+        Assert(PluginProtocolSession.IsValidHistoryQuery(query),"valid history year");
+        query.RowOffset=8;
+        Assert(!PluginProtocolSession.IsValidHistoryQuery(query),"history continuation needs revision");
+        query.Revision="123";
+        Assert(PluginProtocolSession.IsValidHistoryQuery(query),"valid continuation");
+        query.Until="2027-01-03";
+        Assert(!PluginProtocolSession.IsValidHistoryQuery(query),"history period limit");
+        query.Until="2027-01-01";
+        var answer=Ok(2); answer.HistoryQuery=query;
+        var none=CancellationToken.None;
+        using(var send=new MemoryStream()) {
+            var session=Session(send,Frames(Hello(),answer,Ok(3)),delegate{},"window","reminders.read","reminders.history");
+            session.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+            Assert(session.PollReminderHistoryAsync(1000,none).GetAwaiter().GetResult().HistoryQuery.RowOffset==8,"history query IPC");
+            session.DeliverReminderHistoryAsync(new PluginHistoryResult {Sequence=1,Status="stale"},1000,none).GetAwaiter().GetResult();
+            send.Position=0;PluginFrame.Read<PluginRequest>(send);
+            Assert(PluginFrame.Read<PluginRequest>(send).Method=="pollReminderHistory","history poll");
+            Assert(PluginFrame.Read<PluginRequest>(send).HistoryResult.Status=="stale","history result");
+        }
+        var reader=Session(new MemoryStream(),Frames(Hello()),delegate{},"window","reminders.read");
+        reader.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+        Reject<InvalidOperationException>(delegate{reader.PollReminderHistoryAsync(1000,none).GetAwaiter().GetResult();},"old reader history denied");
+        Reject<InvalidOperationException>(delegate{reader.DeliverReminderHistoryAsync(new PluginHistoryResult {Sequence=1,Status="ok"},1000,none).GetAwaiter().GetResult();},"old reader history delivery denied");
+        var bad=Session(new MemoryStream(),Frames(Hello(),answer),delegate{},"window","reminders.read");
+        bad.HelloAsync("ru-RU","data",1000,none).GetAwaiter().GetResult();
+        Reject<InvalidDataException>(delegate{bad.PingAsync(1000,none).GetAwaiter().GetResult();},"unsolicited history query");
+    }
     public static void Run() {
         WidgetChecks();
         ReminderChecks();
         ReminderWriteChecks();
+        HistoryChecks();
         ReminderScheduleChecks();
         CancellationToken none=CancellationToken.None;
         using (MemoryStream s=Frames(Hello())) {
