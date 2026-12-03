@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/47144525433) · release-beta: AppShelf 2.30.0-beta.2 · 2026-12-03 15:56 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47153095961) · release-beta: AppShelf 2.30.0-beta.2 · 2026-12-03 16:39 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/47144525433) · release-beta: AppShelf 2.30.0-beta.2 · 2026-12-03 15:56 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47152421883) · docs: plan adaptive single-row footer for AppShelf 2.31.0 · 2026-12-03 16:35 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47116543993) · test: run full regression for SQLite reminder history before beta · 2026-12-03 13:31 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
