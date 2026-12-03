@@ -616,24 +616,57 @@ namespace AppShelf
             return changed;
         }
 
+        // Existing callers keep a stable facade. The persistence contract is
+        // independent of recurrence, history calculations and WPF.
+        private static readonly IReminderStore Storage = new JsonReminderStore(FilePath);
+
+        public static ReminderDocument Load(out string warning, out bool safeToSave)
+        {
+            return Storage.Load(out warning, out safeToSave);
+        }
+
+        public static void Save(ReminderDocument document)
+        {
+            Storage.Save(document);
+        }
+    }
+
+    // Whole-document transaction boundary for the current JSON backend.
+    // A future indexed implementation can provide the same durable contract;
+    // query capabilities will be designed separately from the UI.
+    internal interface IReminderStore
+    {
+        ReminderDocument Load(out string warning, out bool safeToSave);
+        void Save(ReminderDocument document);
+    }
+
+    internal sealed class JsonReminderStore : IReminderStore
+    {
+        private readonly string FilePath;
+
+        internal JsonReminderStore(string path)
+        {
+            FilePath = Path.GetFullPath(path);
+        }
+
         private static ReminderDocument Read(string path)
         {
             using (FileStream stream = File.OpenRead(path))
             {
                 ReminderDocument data = (ReminderDocument)new DataContractJsonSerializer(
                     typeof(ReminderDocument)).ReadObject(stream);
-                if (data == null || data.Reminders == null || !ValidHistoryBoundary(data))
+                if (data == null || data.Reminders == null || !ReminderStore.ValidHistoryBoundary(data))
                     throw new InvalidDataException(UiLanguage.T("Повреждён список напоминаний.", "Reminder list is corrupt."));
                 foreach (ReminderItem item in data.Reminders)
                 {
-                    if (!IsValid(item))
+                    if (!ReminderStore.IsValid(item))
                         throw new InvalidDataException(UiLanguage.T("В файле напоминаний есть некорректная запись.", "The reminder file contains an invalid entry."));
                 }
                 return data;
             }
         }
 
-        public static ReminderDocument Load(out string warning, out bool safeToSave)
+        public ReminderDocument Load(out string warning, out bool safeToSave)
         {
             warning = null;
             safeToSave = true;
@@ -654,9 +687,9 @@ namespace AppShelf
             }
         }
 
-        public static void Save(ReminderDocument document)
+        public void Save(ReminderDocument document)
         {
-            Directory.CreateDirectory(ConfigStore.DirectoryPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
             string temp = FilePath + ".tmp";
             try
             {

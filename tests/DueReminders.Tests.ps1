@@ -969,6 +969,61 @@ public static class DueReminderTests
         Console.WriteLine("PASS: live history reconciliation, save failure/retry, restored task grace day and startup without stale alerts");
     }
 
+    private static void StorageScale()
+    {
+        string directory=Path.Combine(ConfigStore.DirectoryPath,"history-scale");
+        string path=Path.Combine(directory,"reminders.json");
+        IReminderStore storage=new JsonReminderStore(path);
+        try
+        {
+            string warning; bool safe;
+            Assert(storage.Load(out warning,out safe).Reminders.Count==0&&safe&&warning==null,
+                "Empty isolated JSON store failed");
+            DateTime start=new DateTime(2020,1,1,8,0,0);
+            foreach(int count in new[]{50000,100000})
+            {
+                ReminderDocument doc=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(start)};
+                for(int i=0;i<count;i++)
+                {
+                    DateTime due=start.AddMinutes(30L*i);
+                    ReminderItem row=HistoryItem("scale-"+i,"once",due);
+                    row.Title="Синтетическое дело для измерения производительности "+(i%100);
+                    row.Active=false;
+                    row.ParentId="series-"+(i%100);
+                    row.OccurrenceRepeat="daily";
+                    row.OriginalDueLocal=ReminderStore.ToValue(due);
+                    row.TaskCompleted=i%3!=0;
+                    row.TaskSkipped=i%3==0;
+                    row.CompletedLocal=row.TaskCompleted==true?ReminderStore.ToValue(due.AddMinutes(15)):null;
+                    row.SkipReason=row.TaskSkipped?"dayEnded":null;
+                    doc.Reminders.Add(row);
+                }
+                var watch=System.Diagnostics.Stopwatch.StartNew();
+                storage.Save(doc); watch.Stop(); long save=watch.ElapsedMilliseconds;
+                long bytes=new FileInfo(path).Length;
+                watch.Restart();
+                ReminderDocument loaded=storage.Load(out warning,out safe); watch.Stop(); long load=watch.ElapsedMilliseconds;
+                Assert(safe&&warning==null&&loaded.Reminders.Count==count&&loaded.HistoryStartedLocal==doc.HistoryStartedLocal,
+                    "Large history roundtrip count or metadata mismatch");
+                for(int i=0;i<count;i++) Assert(loaded.Reminders[i].SameState(doc.Reminders[i]),"Large history row mismatch "+i);
+                // Measure normal whole-document replacement, not only first creation.
+                loaded.Reminders[count-1].Title="Изменение последней записи";
+                watch.Restart(); storage.Save(loaded); watch.Stop(); long replace=watch.ElapsedMilliseconds;
+                Assert(File.Exists(path+".bak")&&!File.Exists(path+".tmp"),"Large atomic replacement lost backup or temp cleanup");
+                ReminderDocument updated=storage.Load(out warning,out safe);
+                Assert(safe&&updated.Reminders[count-1].SameState(loaded.Reminders[count-1]),"Large replacement not durable");
+                Console.WriteLine("HISTORY BENCHMARK rows="+count+" bytes="+bytes+" saveMs="+save+" loadMs="+load+" replaceMs="+replace);
+            }
+            // Verify corrupt-file fallback remains read-only and does not touch the real profile.
+            File.WriteAllText(path,"{invalid");
+            ReminderDocument fallback=storage.Load(out warning,out safe);
+            Assert(!safe&&!String.IsNullOrEmpty(warning)&&fallback.Reminders.Count==100000&&File.ReadAllText(path)=="{invalid",
+                "Corrupt large history fallback silently overwrote data");
+            Console.WriteLine("PASS: isolated IReminderStore JSON implementation; 50k/100k history roundtrip and atomic replacement");
+        }
+        finally { if(Directory.Exists(directory)) Directory.Delete(directory,true); }
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -997,6 +1052,7 @@ public static class DueReminderTests
         ProjectedSnapshotLoad();
         HistoryRollover();
         IntegratedHistoryRollover();
+        StorageScale();
     }
 }
 '@
