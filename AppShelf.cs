@@ -4177,12 +4177,14 @@ namespace AppShelf
                 Button card = ActionButton("⠿  " + BottomOrderCaption(key) +
                     (hidden ? UiLanguage.T(" (скрыт)", " (hidden)") : ""), false);
                 card.Tag = key;
+                card.AllowDrop = true;
+                card.Cursor = Cursors.SizeAll;
                 card.Margin = new Thickness(0, 0, 5, 5);
                 card.ToolTip = UiLanguage.T("Перетащить для изменения порядка", "Drag to reorder");
                 if (key == _bottomOrderSelected) card.BorderBrush = AccentBrush;
                 if (hidden) card.Foreground = MutedBrush;
-                Border target = new Border { Child = card, AllowDrop = true,
-                    BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(3, 0, 3, 0) };
+                Border target = new Border { Child = card, AllowDrop = true, Background = Brushes.Transparent,
+                    BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(3, 0, 0, 0) };
                 Point start = new Point();
                 bool armed = false;
                 card.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
@@ -4195,7 +4197,17 @@ namespace AppShelf
                     if (Math.Abs(point.X-start.X) < SystemParameters.MinimumHorizontalDragDistance &&
                         Math.Abs(point.Y-start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
                     armed = false;
-                    DragDrop.DoDragDrop(card, new DataObject(BottomOrderDragFormat, key), DragDropEffects.Move);
+                    e.Handled = true;
+                    if (card.IsMouseCaptured) card.ReleaseMouseCapture();
+                    try
+                    {
+                        DragDrop.DoDragDrop(card, new DataObject(BottomOrderDragFormat, key), DragDropEffects.Move);
+                    }
+                    catch (Exception ex)
+                    {
+                        ShowError(UiLanguage.T("Не удалось переместить индикатор перетаскиванием.", "Could not move the indicator by dragging."), ex);
+                    }
+                    finally { ClearBottomOrderDragPreview(); }
                 };
                 card.Click += delegate { _bottomOrderSelected = key; UpdateBottomOrderSelection(); };
                 card.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
@@ -4209,26 +4221,56 @@ namespace AppShelf
                         if (child != null && Object.Equals(child.Tag, key)) { child.Focus(); break; }
                     }
                 };
-                target.DragOver += delegate(object sender, DragEventArgs e)
-                {
-                    string source = e.Data.GetDataPresent(BottomOrderDragFormat) ? e.Data.GetData(BottomOrderDragFormat) as string : null;
-                    bool valid = _bottomOrderDraft != null && source != null && source != key && _bottomOrderDraft.Contains(source);
-                    bool after = e.GetPosition(target).X >= target.ActualWidth / 2;
-                    target.BorderBrush = valid ? AccentBrush : Brushes.Transparent;
-                    target.BorderThickness = after ? new Thickness(0,0,3,0) : new Thickness(3,0,0,0);
-                    e.Effects = valid ? DragDropEffects.Move : DragDropEffects.None; e.Handled = true;
-                };
-                target.DragLeave += delegate { target.BorderBrush = Brushes.Transparent; target.BorderThickness = new Thickness(3,0,3,0); };
-                target.Drop += delegate(object sender, DragEventArgs e)
-                {
-                    string source = e.Data.GetDataPresent(BottomOrderDragFormat) ? e.Data.GetData(BottomOrderDragFormat) as string : null;
-                    bool after = e.GetPosition(target).X >= target.ActualWidth / 2;
-                    e.Effects = MoveBottomOrderDraft(source, key, after) ? DragDropEffects.Move : DragDropEffects.None;
-                    e.Handled = true;
-                };
                 _bottomOrderCards.Children.Add(target);
             }
             UpdateBottomOrderSelection();
+        }
+
+        private void ClearBottomOrderDragPreview()
+        {
+            if (_bottomOrderCards == null) return;
+            foreach (Border item in _bottomOrderCards.Children)
+                item.BorderBrush = Brushes.Transparent;
+        }
+
+        // The window owns the tunneling drag events. Dispatch footer drags here,
+        // before tile/group/file handlers consume PreviewDragOver and PreviewDrop.
+        private bool HandleBottomOrderDrag(DragEventArgs e, bool drop)
+        {
+            if (!e.Data.GetDataPresent(BottomOrderDragFormat, false)) return false;
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            ClearBottomOrderDragPreview();
+            if (!_canSave || _bottomOrderDraft == null || _bottomOrderCards == null ||
+                (e.AllowedEffects & DragDropEffects.Move) == 0) return true;
+
+            string source = e.Data.GetData(BottomOrderDragFormat, false) as string;
+            if (source == null || !_bottomOrderDraft.Contains(source)) return true;
+            DependencyObject current = e.OriginalSource as DependencyObject;
+            while (current != null && !Object.ReferenceEquals(current, this))
+            {
+                Border target = current as Border;
+                if (target != null && Object.ReferenceEquals(target.Parent, _bottomOrderCards))
+                {
+                    Button card = target.Child as Button;
+                    string key = card == null ? null : card.Tag as string;
+                    if (key == null || key == source || !_bottomOrderDraft.Contains(key)) return true;
+                    bool after = e.GetPosition(target).X >= target.ActualWidth / 2;
+                    if (drop)
+                    {
+                        if (MoveBottomOrderDraft(source, key, after)) e.Effects = DragDropEffects.Move;
+                    }
+                    else
+                    {
+                        target.BorderThickness = after ? new Thickness(0, 0, 3, 0) : new Thickness(3, 0, 0, 0);
+                        target.BorderBrush = AccentBrush;
+                        e.Effects = DragDropEffects.Move;
+                    }
+                    return true;
+                }
+                current = FindVisualAncestor(current);
+            }
+            return true; // Footer payloads must never reach the generic drop handlers.
         }
 
         private void UpdateBottomOrderSelection()
@@ -5349,6 +5391,7 @@ namespace AppShelf
 
         private void OnDragOver(object sender, DragEventArgs e)
         {
+            if (HandleBottomOrderDrag(e, false)) return;
             e.Effects = DragDropEffects.None;
             if (HandleCanvasGroupDrag(e, false)) return;
             if (_pluginWidgets != null && _pluginWidgets.IsWidgetDrag(e.Data))
@@ -5397,6 +5440,12 @@ namespace AppShelf
 
         private void OnDragLeave(object sender, DragEventArgs e)
         {
+            if (e.Data.GetDataPresent(BottomOrderDragFormat, false))
+            {
+                ClearBottomOrderDragPreview();
+                e.Handled = true;
+                return;
+            }
             if (_canvasBoard != null) _canvasBoard.ShowGrid(false);
             if (_pluginWidgets != null) _pluginWidgets.ClearWidgetDropPreview();
             ClearDropHighlight();
@@ -5404,6 +5453,7 @@ namespace AppShelf
 
         private void OnDropData(object sender, DragEventArgs e)
         {
+            if (HandleBottomOrderDrag(e, true)) return;
             ClearDropHighlight();
             e.Effects = DragDropEffects.None;
             if (!_canSave) { ShowSaveDisabled(); e.Handled = true; return; }

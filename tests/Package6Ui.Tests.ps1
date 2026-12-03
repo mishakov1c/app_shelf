@@ -290,10 +290,14 @@ public static class Package6Tests
     private static Expander Group(MainWindow w, int index) { return Controls<Expander>((DependencyObject)Get(w, "_tileHost"))[index]; }
     private static DragEventArgs Drag(FrameworkElement target, DataObject data, RoutedEvent routedEvent)
     {
+        return Drag(target, data, routedEvent, new Point(0, 0));
+    }
+    private static DragEventArgs Drag(FrameworkElement target, DataObject data, RoutedEvent routedEvent, Point position)
+    {
         ConstructorInfo constructor = typeof(DragEventArgs).GetConstructor(Private, null,
             new Type[] { typeof(IDataObject), typeof(DragDropKeyStates), typeof(DragDropEffects), typeof(DependencyObject), typeof(Point) }, null);
         Assert(constructor != null, "DragEventArgs constructor unavailable");
-        DragEventArgs e = (DragEventArgs)constructor.Invoke(new object[] { data, DragDropKeyStates.LeftMouseButton, DragDropEffects.Move, target, new Point(0, 0) });
+        DragEventArgs e = (DragEventArgs)constructor.Invoke(new object[] { data, DragDropKeyStates.LeftMouseButton, DragDropEffects.Move, target, position });
         e.RoutedEvent = routedEvent; target.RaiseEvent(e); Drain(); return e;
     }
     private static void Case(string name, Action test)
@@ -2285,6 +2289,55 @@ public static class Package6Tests
                 Click((MenuItem)indicator.ContextMenu.Items[1]);
                 Assert(workspace.IndicatorCount == 0 && workspace.CaptureIndicators() == null &&
                     full.Children.Contains(reminder) && full.Children.Count == 5, "Removal touched built-in indicators");
+            } finally { w.Close(); }
+        });
+        Case("routed footer drag/drop through the main window preview handlers", delegate {
+            Seed("normal", 1);
+            AppConfig config = Load();
+            config.BottomPanelMode = "detailed";
+            config.WidgetIndicators = new List<PluginWidgetPlacementConfig> { new PluginWidgetPlacementConfig {
+                PluginId = "example.test", WidgetId = "route", Version = "1.0.0", Title = "Network", Size = "indicator" } };
+            ConfigStore.Save(config);
+            string plugin = MainWindow.PluginBottomOrderKey("example.test", "route");
+            MainWindow w = Open(); try {
+                Call(w, "BeginBottomOrderEdit"); w.UpdateLayout(); Drain();
+                WrapPanel cards = (WrapPanel)Get(w, "_bottomOrderCards");
+                Func<string, Border> find = delegate(string key) {
+                    foreach (Border border in cards.Children)
+                        if (Object.Equals(((Button)border.Child).Tag, key)) return border;
+                    throw new Exception("Footer card missing: " + key);
+                };
+                DataObject movePlugin = new DataObject("AppShelf.BottomOrder", plugin);
+                Border weather = find("weather");
+                Button weatherCard = (Button)weather.Child;
+                Assert(Drag(weatherCard, movePlugin, DragDrop.PreviewDragEnterEvent).Effects == DragDropEffects.Move,
+                    "Window rejected footer DragEnter");
+                Assert(Drag(weatherCard, movePlugin, DragDrop.PreviewDragOverEvent).Effects == DragDropEffects.Move &&
+                    weather.BorderBrush != Brushes.Transparent && weather.BorderThickness.Left == 3,
+                    "Window rejected footer DragOver or omitted insertion marker");
+                Assert(Drag(weatherCard, movePlugin, DragDrop.PreviewDropEvent).Effects == DragDropEffects.Move,
+                    "Window swallowed footer drop");
+                List<string> draft = (List<string>)Get(w, "_bottomOrderDraft");
+                Assert(draft.IndexOf(plugin) + 1 == draft.IndexOf("weather"), "Plugin not inserted before built-in");
+                w.UpdateLayout(); Drain();
+                Border countdown = find("countdown");
+                Button countdownCard = (Button)countdown.Child;
+                DataObject moveWeather = new DataObject("AppShelf.BottomOrder", "weather");
+                Point right = new Point(countdownCard.ActualWidth - 1, 1);
+                Assert(countdownCard.ActualWidth > 10, "Footer card has no usable drop surface");
+                Assert(Drag(countdownCard, moveWeather, DragDrop.PreviewDragOverEvent, right).Effects == DragDropEffects.Move &&
+                    countdown.BorderThickness.Right == 3, "Right-side insertion preview missing");
+                Drag(countdownCard, moveWeather, DragDrop.PreviewDragLeaveEvent);
+                Assert(countdown.BorderBrush == Brushes.Transparent, "Insertion preview remained after leave");
+                Assert(Drag(countdownCard, moveWeather, DragDrop.PreviewDropEvent, right).Effects == DragDropEffects.Move &&
+                    draft.IndexOf("weather") == draft.IndexOf("countdown") + 1, "Built-in not inserted after built-in");
+                Assert(Drag(w, moveWeather, DragDrop.PreviewDropEvent).Effects == DragDropEffects.None,
+                    "Footer payload accepted outside the editor");
+                Assert(Drag((Button)find("weather").Child, moveWeather, DragDrop.PreviewDragOverEvent).Effects == DragDropEffects.None,
+                    "Self-drop accepted");
+                Assert(Load().BottomIndicatorOrder == null, "Drag persisted without Done");
+                Assert((bool)Call(w, "SaveBottomOrderDraft") && Load().BottomIndicatorOrder.IndexOf("weather") ==
+                    Load().BottomIndicatorOrder.IndexOf("countdown") + 1, "Routed drag order not saved");
             } finally { w.Close(); }
         });
         Case("footer reorder draft persists across layouts, hidden cards and restart", delegate {

@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [2.29.0-beta.2] — 2026-12-03
+
+### Русский
+- Исправлена маршрутизация Drag & Drop индикаторов нижней панели: главное окно обрабатывает их отдельно от плиток, групп и внешних файлов. Встроенные и плагинные карточки можно перемещать до или после другой карточки; отображается место вставки.
+- В центре обновлений поменяны местами «Скачать» и «Установить», кнопка «Установить» переименована в «Обновить».
+- Добавлен тест маршрутизируемых WPF-событий. Реальное перетаскивание мышью требует повторной ручной приёмки.
+
+### English
+- Fix footer indicator drag and drop by routing it separately from tiles, groups and external files; support before/after insertion and show an insertion marker.
+- Swap the Download and Install buttons in the update center and rename Install to Update.
+- Add a routed WPF event regression test. Native mouse drag still requires desktop acceptance.
+
 ## [2.29.0-beta.1] — 2026-12-03
 
 ### Русский
