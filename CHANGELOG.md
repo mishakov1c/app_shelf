@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.29.0-beta.1] — 2026-12-03
+
+### Русский
+- Порядок встроенных и плагинных индикаторов нижней панели: перетаскивание и стрелки, сохранение по ID, отмена и сброс. Режим категорий сохраняет группировку.
+- TimePicker напоминаний ядра: колесо мыши, вставка ЧЧ:ММ, быстрые часы и относительные интервалы с переходом суток.
+- Недельный прогноз: сводка значимых дней и причины акцентов — температурные изменения, ощущаемая температура, вероятность осадков, возможная гололедица и порывы при наличии данных. Опция отключения в настройках погоды. Это эвристики, не официальные предупреждения.
+- Одна общая предварительная версия; ручная приёмка требуется. Редактор MyDayPlugin обновляется отдельно.
+
+### English
+- Reorder built-in and plugin footer indicators using drag and drop or arrows, with persistent IDs, cancel and reset. Category layout retains grouping.
+- Core reminder time picker: mouse wheel, HH:mm paste, clock presets and relative intervals with date rollover.
+- Weekly forecast: notable day summary and explanations for temperature changes, apparent temperature, precipitation chance, possible icing and available gust values. Optional highlights; forecast heuristics, not official warnings.
+- Combined preview; desktop acceptance pending. MyDayPlugin editor is updated separately.
+
 ## [2.28.0] — 2026-12-02
 
 ### Русский

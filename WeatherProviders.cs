@@ -46,6 +46,7 @@ namespace AppShelf
     {
         [DataMember(Name = "air_temperature")] public double? Temperature;
         [DataMember(Name = "apparent_air_temperature")] public double? FeelsLike;
+        [DataMember(Name = "wind_speed_of_gust")] public double? WindGust;
     }
     [DataContract]
     public sealed class MetNext
@@ -473,6 +474,8 @@ namespace AppShelf
                 day.Max = day.Max.HasValue && details.Temperature.HasValue ? (double?)Math.Max(day.Max.Value, details.Temperature.Value) : null;
                 day.ApparentMin = day.ApparentMin.HasValue && details.FeelsLike.HasValue ? (double?)Math.Min(day.ApparentMin.Value, details.FeelsLike.Value) : null;
                 day.ApparentMax = day.ApparentMax.HasValue && details.FeelsLike.HasValue ? (double?)Math.Max(day.ApparentMax.Value, details.FeelsLike.Value) : null;
+                if (details.WindGust.HasValue && !Double.IsNaN(details.WindGust.Value) && !Double.IsInfinity(details.WindGust.Value) && details.WindGust.Value >= 0)
+                    day.WindGustMax = Math.Max(day.WindGustMax ?? 0, details.WindGust.Value);
                 if (localTime.Hour >= 11 && localTime.Hour <= 14 && !String.IsNullOrEmpty(symbol))
                     day.Condition = DescribeMet(symbol);
                 if (next != null && next.Details != null && next.Details.Probability.HasValue)

@@ -1,10 +1,10 @@
 // Shared assembly metadata for .NET Framework and .NET 8 build paths.
 using System.Reflection;
-[assembly: AssemblyVersion("2.28.0.0")]
-[assembly: AssemblyFileVersion("2.28.0.0")]
-[assembly: AssemblyInformationalVersion("2.28.0")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.28.0")]
+[assembly: AssemblyVersion("2.29.0.0")]
+[assembly: AssemblyFileVersion("2.29.0.0")]
+[assembly: AssemblyInformationalVersion("2.29.0-beta.1")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.29.0-beta.1")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Расширен API напоминаний: создание, выполнение, пропуск, восстановление, перенос и редактирование расписания. Синхронизация с плагинами. Явное включение плагина после обновления; исправлена проверка обновлений «Моего дня».")]
+    "Перестановка индикаторов нижней панели, быстрый ввод времени напоминаний и выделение значимых изменений недельного прогноза.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Extended reminder API: create, complete, skip, restore, reschedule and edit recurrence. Plugin synchronization. Explicit plugin enable after update; fixed My Day update discovery.")]
+    "Reorder footer indicators, enter reminder times faster and highlight notable changes in the weekly weather forecast.")]

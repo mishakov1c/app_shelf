@@ -497,6 +497,36 @@ public static class WeatherTests
                 Assert(((TextBlock)row.Children[0]).Text != "Сегодня", "A future date is shown as today");
             } finally { w.Close(); }
         });
+        Case("notable weather thresholds, missing data and adjacent dates", delegate {
+            DateTime date = new DateTime(2030, 1, 1);
+            WeatherDay before = new WeatherDay { Date=date, Min=-10, Max=-2, PrecipitationProbability=30 };
+            WeatherDay after = new WeatherDay { Date=date.AddDays(1), Min=-17, Max=5, ApparentMin=-30, ApparentMax=30,
+                PrecipitationProbability=70, WindGustMax=15 };
+            List<string> notes = WeatherHighlights.Describe(after,before);
+            Assert(notes.Count==8,"Expected cooling, warming, both feels-like limits, precip, change, ice and gust: "+String.Join("; ",notes));
+            Assert(String.Join(";",notes).Contains("40"),"Missing percentage-point change");
+            after.Date=date.AddDays(2);
+            Assert(WeatherHighlights.Describe(after,before).Count==5,"Compared non-adjacent days");
+            WeatherDay missing = new WeatherDay { Date=date.AddDays(1), Min=Double.NaN, ApparentMin=Double.PositiveInfinity, PrecipitationProbability=101 };
+            Assert(WeatherHighlights.Describe(missing,before).Count==0,"Invalid or missing values highlighted");
+            WeatherDay calm = new WeatherDay { Date=date.AddDays(1), Min=-16.9, Max=4.9, ApparentMin=-29.9, ApparentMax=29.9, PrecipitationProbability=69, WindGustMax=14.9 };
+            Assert(WeatherHighlights.Describe(calm,before).Count==0,"Below-threshold data highlighted");
+        });
+        Case("forecast highlights render and can be disabled", delegate {
+            WeatherSnapshot s = Snapshot("A","test");
+            s.Days.Add(new WeatherDay { Date=DateTime.Today, Min=-10, Max=-2 });
+            s.Days.Add(new WeatherDay { Date=DateTime.Today.AddDays(1), Min=-20, Max=-12, ApparentMin=-31 });
+            WeatherForecastWindow w = new WeatherForecastWindow(delegate {}, delegate {});
+            try {
+                w.UpdateForecast(s,"A",null,false);
+                StackPanel details=(StackPanel)typeof(WeatherForecastWindow).GetField("_details",Private).GetValue(w);
+                Assert(details.Children.Count==4 && Object.Equals(((TextBlock)details.Children[1]).Tag,"WeatherHighlightSummary"),"Summary missing");
+                Grid marked=(Grid)((Border)details.Children[3]).Child;
+                Assert(marked.Children.Count==6 && Object.Equals(((TextBlock)marked.Children[5]).Tag,"WeatherHighlight"),"Day explanation missing");
+                w.UpdateForecast(s,"A",null,false,true,false);
+                Assert(details.Children.Count==3 && ((Grid)((Border)details.Children[2]).Child).Children.Count==5,"Disabling highlights changed normal forecast");
+            } finally { w.Close(); }
+        });
         Case("missing geocoding coordinates are not zero", delegate { geo = geo.Replace("\"latitude\":40.7,", ""); Invalid(delegate { Forecast("openmeteo"); }); });
         Case("disk cache restores current and daily forecast without internet", delegate {
             WeatherSnapshot original = Snapshot("A", "MET Norway");

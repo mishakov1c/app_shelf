@@ -1169,6 +1169,9 @@ namespace AppShelf
         [DataMember(Name = "weatherProvider", EmitDefaultValue = false)]
         public string WeatherProvider = "metno";
 
+        [DataMember(Name = "weatherHighlights", EmitDefaultValue = false)]
+        public bool? WeatherHighlights;
+
         // Legacy preference: old releases used this flag for minimizing.
         // When closeToTray is absent, keep that user's previous preference.
         [DataMember(Name = "minimizeToTray")]
@@ -2041,6 +2044,8 @@ namespace AppShelf
         public List<double?> ApparentMin;
         [DataMember(Name = "precipitation_probability_max")]
         public List<int?> PrecipitationProbability;
+        [DataMember(Name = "wind_gusts_10m_max")]
+        public List<double?> WindGustMax;
     }
 
     [DataContract]
@@ -2053,6 +2058,7 @@ namespace AppShelf
         [DataMember(Name = "apparentMin")] public double? ApparentMin;
         [DataMember(Name = "apparentMax")] public double? ApparentMax;
         [DataMember(Name = "precipitationProbability")] public int? PrecipitationProbability;
+        [DataMember(Name = "windGustMax", EmitDefaultValue = false)] public double? WindGustMax;
     }
 
     [DataContract]
@@ -2388,8 +2394,8 @@ namespace AppShelf
                 "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
                 "&current=temperature_2m,apparent_temperature,weather_code" +
                 "&daily=weather_code,temperature_2m_max,temperature_2m_min," +
-                "apparent_temperature_max,apparent_temperature_min,precipitation_probability_max" +
-                "&timezone=auto&forecast_days=7", UiLanguage.T("Прогноз погоды", "Weather forecast"));
+                "apparent_temperature_max,apparent_temperature_min,precipitation_probability_max,wind_gusts_10m_max" +
+                "&wind_speed_unit=ms&timezone=auto&forecast_days=7", UiLanguage.T("Прогноз погоды", "Weather forecast"));
             if (forecast == null || forecast.Current == null || !forecast.Current.Temperature.HasValue || forecast.Daily == null)
                 throw new InvalidDataException(UiLanguage.T("Прогноз погоды: сервер вернул неполные данные.", "Weather forecast: incomplete server response."));
             DailyWeather daily = forecast.Daily;
@@ -2421,6 +2427,7 @@ namespace AppShelf
                     Condition = Describe(DailyValue(daily.Codes, i)),
                     Min = DailyValue(daily.Min, i), Max = DailyValue(daily.Max, i),
                     ApparentMin = DailyValue(daily.ApparentMin, i), ApparentMax = DailyValue(daily.ApparentMax, i),
+                    WindGustMax = DailyValue(daily.WindGustMax, i),
                     PrecipitationProbability = daily.PrecipitationProbability != null &&
                         daily.PrecipitationProbability.Count > i ? daily.PrecipitationProbability[i] : null
                 });
@@ -2445,6 +2452,62 @@ namespace AppShelf
             if (code == 71 || code == 73 || code == 75 || code == 77 || code == 85 || code == 86) return "снег";
             if (code >= 95) return "гроза";
             return "переменная погода";
+        }
+    }
+
+    // Forecast-only heuristics, not official weather warnings. Compare like
+    // extrema only on adjacent local dates; never substitute missing data.
+    internal static class WeatherHighlights
+    {
+        private static bool Finite(double? value)
+        { return value.HasValue && !Double.IsNaN(value.Value) && !Double.IsInfinity(value.Value); }
+
+        private static bool Probability(int? value)
+        { return value.HasValue && value.Value >= 0 && value.Value <= 100; }
+
+        private static string Number(double value)
+        { return value.ToString("0.#", CultureInfo.CurrentCulture); }
+
+        internal static List<string> Describe(WeatherDay day, WeatherDay previous)
+        {
+            List<string> result = new List<string>();
+            if (day == null) return result;
+            bool adjacent = previous != null && (day.Date.Date - previous.Date.Date).TotalDays == 1;
+            if (adjacent)
+            {
+                double? low = Finite(day.Min) && Finite(previous.Min) ? day.Min.Value - previous.Min.Value : (double?)null;
+                double? high = Finite(day.Max) && Finite(previous.Max) ? day.Max.Value - previous.Max.Value : (double?)null;
+                // Distinguish warming/cooling in the minimum and maximum, including
+                // a day on which the two extrema move in opposite directions.
+                double cooling = Math.Max(low.HasValue ? -low.Value : 0, high.HasValue ? -high.Value : 0);
+                double warming = Math.Max(low ?? 0, high ?? 0);
+                if (cooling >= 7) result.Add(UiLanguage.T("Похолодание до −", "Cooling up to −") + Number(cooling) + " °C");
+                if (warming >= 7) result.Add(UiLanguage.T("Потепление до +", "Warming up to +") + Number(warming) + " °C");
+            }
+            if (Finite(day.ApparentMin) && day.ApparentMin.Value <= -30)
+                result.Add(UiLanguage.T("Ощущается до ", "Feels as low as ") + Number(day.ApparentMin.Value) + " °C");
+            if (Finite(day.ApparentMax) && day.ApparentMax.Value >= 30)
+                result.Add(UiLanguage.T("Ощущается до +", "Feels as high as +") + Number(day.ApparentMax.Value) + " °C");
+            if (Probability(day.PrecipitationProbability))
+            {
+                int probability = day.PrecipitationProbability.Value;
+                if (probability >= 70) result.Add(UiLanguage.T("Вероятность осадков ", "Precipitation chance ") + probability + "%");
+                if (adjacent && Probability(previous.PrecipitationProbability))
+                {
+                    int delta = probability - previous.PrecipitationProbability.Value;
+                    if (Math.Abs(delta) >= 40)
+                        result.Add(UiLanguage.T("Шанс осадков ", "Precipitation chance ") + (delta > 0 ? "+" : "−") +
+                            Math.Abs(delta) + UiLanguage.T(" п.п.", " pp"));
+                }
+                // Chance of precipitation is not amount, surface temperature,
+                // or evidence of ice. Only identify a possible risk.
+                if (probability >= 70 && Finite(day.Min) && Finite(day.Max) &&
+                    day.Min.Value < 0 && day.Max.Value > 0)
+                    result.Add(UiLanguage.T("Возможна гололедица", "Possible icy conditions"));
+            }
+            if (Finite(day.WindGustMax) && day.WindGustMax.Value >= 15)
+                result.Add(UiLanguage.T("Порывы до ", "Gusts up to ") + Number(day.WindGustMax.Value) + UiLanguage.T(" м/с", " m/s"));
+            return result;
         }
     }
 
@@ -2547,7 +2610,7 @@ namespace AppShelf
             row.Children.Add(cell);
         }
 
-        public void UpdateForecast(WeatherSnapshot snapshot, string city, string error, bool pending, bool saved = false)
+        public void UpdateForecast(WeatherSnapshot snapshot, string city, string error, bool pending, bool saved = false, bool highlights = true)
         {
             _details.Children.Clear();
             _credits.Inlines.Clear();
@@ -2595,6 +2658,23 @@ namespace AppShelf
             current.Margin = new Thickness(7, 9, 4, 15);
             _details.Children.Add(current);
 
+            List<List<string>> marks = new List<List<string>>();
+            int significant = 0;
+            for (int i = 0; i < snapshot.Days.Count; i++)
+            {
+                List<string> items = highlights ? WeatherHighlights.Describe(snapshot.Days[i], i > 0 ? snapshot.Days[i-1] : null) : new List<string>();
+                marks.Add(items);
+                if (items.Count > 0) significant++;
+            }
+            if (significant > 0)
+            {
+                TextBlock summary = Label(UiLanguage.T("Значимые изменения · дней: ", "Notable conditions · days: ") + significant +
+                    UiLanguage.T("\nПо прогнозу; не официальные предупреждения.", "\nForecast estimates; not official warnings."), 12, FluentUi.Amber);
+                summary.Tag = "WeatherHighlightSummary";
+                summary.Margin = new Thickness(7, 0, 4, 12);
+                _details.Children.Add(summary);
+            }
+
             for (int i = 0; i < snapshot.Days.Count; i++)
             {
                 WeatherDay day = snapshot.Days[i];
@@ -2618,6 +2698,18 @@ namespace AppShelf
                     "…" + WeatherSnapshot.TemperatureText(day.ApparentMax), Muted, false);
                 AddCell(row, 4, day.PrecipitationProbability.HasValue ?
                     UiLanguage.T("осадки ", "precip. ") + day.PrecipitationProbability.Value + "%" : UiLanguage.T("осадки —", "precip. —"), Muted, false);
+                if (marks[i].Count > 0)
+                {
+                    row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    TextBlock note = Label(String.Join(" · ", marks[i]), 12, FluentUi.Amber);
+                    note.Tag = "WeatherHighlight";
+                    note.Margin = new Thickness(5, 8, 5, 0);
+                    Grid.SetRow(note, 1); Grid.SetColumnSpan(note, 5);
+                    row.Children.Add(note);
+                    area.BorderBrush = FluentUi.Amber;
+                    area.BorderThickness = new Thickness(2, 1, 1, 1);
+                }
                 area.Child = row;
                 _details.Children.Add(area);
             }
@@ -4669,7 +4761,7 @@ namespace AppShelf
             WeatherSnapshot relevant = matches ? _lastWeather : null;
             _forecastWindow.UpdateForecast(relevant, city,
                 matches ? _lastWeatherError : null, _weatherPending && _config.ShowWeather,
-                matches && _lastWeatherIsCached);
+                matches && _lastWeatherIsCached, _config.WeatherHighlights != false);
         }
 
         private void ShowForecastWindow()
@@ -8325,6 +8417,10 @@ namespace AppShelf
             }
             if (weatherProvider.SelectedIndex < 0) weatherProvider.SelectedIndex = 0;
             layout.Children.Add(weatherProvider);
+            CheckBox weatherHighlights = new CheckBox { Content = UiLanguage.T("Выделять значимые изменения погоды", "Highlight notable weather changes"),
+                IsChecked = _config.WeatherHighlights != false, Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 10) };
+            weatherHighlights.Tag = "WeatherHighlights";
+            layout.Children.Add(weatherHighlights);
             TextBlock providerNote = Text(UiLanguage.T("MET Norway и Open-Meteo не требуют API-ключа для личного некоммерческого использования. Данные имеют отдельную лицензию CC BY 4.0; источники и ссылки на лицензии указаны в окне прогноза. Для коммерческого использования Open-Meteo нужен соответствующий тариф.", "MET Norway and Open-Meteo do not require an API key for personal non-commercial use. Data is separately licensed under CC BY 4.0; sources and license links are in the forecast window. Commercial use of Open-Meteo requires an appropriate plan."), 11, MutedBrush);
             providerNote.TextWrapping = TextWrapping.Wrap;
             providerNote.Margin = new Thickness(0, 0, 0, 12);
@@ -9051,6 +9147,7 @@ namespace AppShelf
                 }
                 AppConfig pending = _config.Copy();
                 pending.WeatherProvider = selectedProvider;
+                pending.WeatherHighlights = weatherHighlights.IsChecked == true ? (bool?)null : false;
                 pending.BottomPanelMode = (string)((ComboBoxItem)panelMode.SelectedItem).Tag;
                 pending.ShowStatusHintsBar = statusHints.IsChecked == true ? (bool?)null : false;
                 pending.BottomPanelCategories = new List<string>();
@@ -9157,6 +9254,7 @@ namespace AppShelf
                 UpdateCountdownUi();
                 UpdateRdpStatus();
                 if (changedCity || changedProvider) ResetWeatherSnapshot();
+                UpdateForecastWindow();
                 if (changedCity || changedProvider || _config.ShowWeather != _weatherSettingsVisible || _config.ShowWeather)
                     RefreshWeather();
             }
