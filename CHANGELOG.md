@@ -5,6 +5,24 @@
 
 ## [Unreleased]
 
+## [2.30.0-beta.1] — 2026-12-03
+
+### Русский
+- Напоминания и история разделены на вкладки; выполненные и пропущенные дела остаются в истории, без автоматического удаления. Фильтры и порционное отображение.
+- Автоматический учёт незавершённых дел за прошедшие сутки и допустимых пропущенных срабатываний за время выключенного ПК. Сохраняются идентификаторы, известные сроки, причины пропуска и время выполнения; неполная старая история не выдаётся за достоверную.
+- При штатном запуске используется системная SQLite без дополнительных DLL в поставке. Миграция сохраняет исходный JSON, действующая база становится источником истины. Переносимые JSON/ZIP, резервирование и транзакционное восстановление поддерживаются.
+- Исторический API с отдельным разрешением плагина: статистика по дням, периодам и сериям, постраничное чтение, контроль ревизии и границы учёта. Интерфейс статистики MyDay 0.2.0 будет отдельным выпуском.
+- **Перед обновлением сделайте резервную копию.** Не запускайте старый EXE на уже мигрировавшем профиле для обычной работы: прежний JSON не содержит новых изменений. Для возврата используйте подготовленный комплект передачи актуальных напоминаний старой версии и инструкцию из этого комплекта; сохраняйте копию профиля.
+- Предрелизная полная регрессия 29/29, резервирование 70/70; 100 тыс. синтетических строк: запрос годовой статистики 16 мс, полная загрузка 1,61 с. Реальная пользовательская приёмка Windows 10/11, длительная нагрузка и проверка перехода на собственном профиле ещё не выполнены. Это бета, не стабильный выпуск.
+
+### English
+- Separate active reminders and history tabs; retain completed and skipped tasks without automatic deletion, with filters and incremental display.
+- Account for unfinished tasks from past local days and eligible missed recurrence slots while the PC was offline. Preserve identities and known timestamps and reasons; incomplete legacy history is not represented as complete.
+- Use system SQLite at normal startup without shipping additional DLLs. Preserve original JSON during migration; the activated database is authoritative. Portable JSON/ZIP backups and transactional restoration remain supported.
+- Opt-in plugin history API with period, day and series statistics, paging, revisions and coverage boundaries. The MyDay 0.2.0 statistics UI is a separate release.
+- **Back up before updating.** Do not resume normal work in an older EXE against a migrated profile: the original JSON lacks subsequent changes. For downgrade, export the current reminder handoff bundle and follow its instructions, retaining a profile backup.
+- Pre-release full regression 29/29, backup 70/70; synthetic 100k rows: annual query 16 ms, full load 1.61 s. Real Windows 10/11 desktop acceptance, extended load and personal-profile transition testing remain pending. This is a beta, not a stable release.
+
 ## [2.29.0] — 2026-12-03
 
 ### Русский
