@@ -542,7 +542,18 @@ namespace AppShelf
 
         public static void SaveImportedReminders(ReminderDocument document)
         {
-            // ReminderStore.Save creates an automatic .bak file of existing reminders.
+            // Preserve a complete pre-import snapshot when SQLite is active.
+            if(ReminderStore.UsesProfileDatabase)
+            {
+                string warning; bool safe;
+                AppConfig config=ConfigStore.Load(out warning,out safe);
+                if(!safe) throw new InvalidDataException(warning);
+                string root=String.IsNullOrWhiteSpace(config.BackupDirectory)
+                    ? Path.Combine(ConfigStore.DirectoryPath,"Backups")
+                    : Path.Combine(BackupAutomation.ValidateRoot(config.BackupDirectory),"BeforeRestore");
+                string directory=Path.Combine(root,"before-reminder-import-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,6));
+                ReminderStore.CreateProfileSnapshot(Path.Combine(directory,"reminders.sqlite"));
+            }
             ReminderStore.Save(document);
         }
 
@@ -923,7 +934,7 @@ namespace AppShelf
                 if (currentSafe)
                 {
                     string reminderWarning; bool reminderSafe;
-                    ReminderDocument currentReminders = ReminderStore.Load(out reminderWarning, out reminderSafe);
+                    ReminderDocument currentReminders = ReminderStore.ReadPersisted(out reminderWarning, out reminderSafe);
                     string collectionWarning; bool collectionSafe;
                     CollectionDocument localCollections = CollectionStore.Load(out collectionWarning, out collectionSafe);
                     if (reminderSafe && collectionSafe)
@@ -965,6 +976,17 @@ namespace AppShelf
                     "reminders.json.bak", "Collections/collections.json",
                     "Collections/collections.json.bak", ConfigStore.PluginSettingsName,
                     ConfigStore.PluginSettingsName + ".bak" };
+                bool databaseBackend=ReminderStore.UsesProfileDatabase;
+                string reminderSnapshot=null;
+                if(databaseBackend)
+                {
+                    documents.Remove("reminders.json"); documents.Remove("reminders.json.bak");
+                    if(reminders!=null)
+                    {
+                        reminderSnapshot=Path.Combine(backupDir,"reminders.sqlite");
+                        ReminderStore.CreateProfileSnapshot(reminderSnapshot);
+                    }
+                }
                 string recovered = Path.Combine(stage, "plugin-recovery.json");
                 string recoveredPath = null;
                 if (File.Exists(recovered))
@@ -1005,6 +1027,7 @@ namespace AppShelf
                 Directory.CreateDirectory(ConfigStore.ShortcutsDirectory);
                 List<string> retiredShortcuts = ConfigStore.RetiredShortcutCandidates();
                 List<string> newImages = new List<string>();
+                bool remindersCommitted=false;
                 try
                 {
                     if (collections != null)
@@ -1064,7 +1087,11 @@ namespace AppShelf
                         restored.AutomaticBackupQuotaMb = current.AutomaticBackupQuotaMb;
                     }
                     if (restoreConfig) ConfigStore.Save(restored, false);
-                    if (reminders != null) ReminderStore.Save(reminders);
+                    if (reminders != null)
+                    {
+                        ReminderStore.Save(reminders);
+                        remindersCommitted=true;
+                    }
                     if (collections != null) CollectionStore.Save(collections);
                     if (recoveredPath != null)
                     {
@@ -1098,6 +1125,11 @@ namespace AppShelf
                         try { if (File.Exists(image)) File.Delete(image); }
                         catch (Exception error) { rollbackErrors.Add(
                             new IOException(UiLanguage.T("Не удалось удалить новый файл изображения: ", "Could not delete new image file: ") + image, error)); }
+                    }
+                    if(databaseBackend&&remindersCommitted)
+                    {
+                        try { ReminderStore.RestoreProfileSnapshot(reminderSnapshot); }
+                        catch(Exception error) { rollbackErrors.Add(new IOException("Reminder database rollback failed: "+error.Message,error)); }
                     }
                     foreach (Exception error in rollbackErrors) ConfigStore.Log(error);
                     throw new BackupRestoreException(importError, rollbackErrors, backupDir);
@@ -1184,7 +1216,7 @@ namespace AppShelf
             string settingsWarning, reminderWarning;
             bool settingsSafe, remindersSafe;
             config = ConfigStore.Load(out settingsWarning, out settingsSafe);
-            reminders = ReminderStore.Load(out reminderWarning, out remindersSafe);
+            reminders = ReminderStore.ReadPersisted(out reminderWarning, out remindersSafe);
             if (!settingsSafe || (!remindersSafe && (full || config.BackupReminders != false)))
                 throw new InvalidDataException(UiLanguage.T("Нельзя создавать копию из повреждённых данных: ", "Cannot back up corrupt data: ") +
                     (settingsWarning ?? "") + " " + (reminderWarning ?? ""));
@@ -1216,7 +1248,8 @@ namespace AppShelf
             List<string> files = new List<string>();
             files.Add(Path.Combine(root, "apps.json"));
             files.Add(ConfigStore.PluginSettingsPath);
-            if (BackupStore.Includes(selected, BackupComponents.Reminders)) files.Add(Path.Combine(root, "reminders.json"));
+            bool includeReminders=BackupStore.Includes(selected, BackupComponents.Reminders);
+            if(includeReminders&&!ReminderStore.UsesProfileDatabase) files.Add(Path.Combine(root,"reminders.json"));
             if (BackupStore.Includes(selected, BackupComponents.Collections)) files.Add(Path.Combine(root, "Collections", "collections.json"));
             AddSignatureFiles(files, ConfigStore.ShortcutsDirectory);
             if (BackupStore.Includes(selected, BackupComponents.Covers)) AddSignatureFiles(files, CollectionStore.ImagesPath);
@@ -1246,6 +1279,8 @@ namespace AppShelf
             }
             PluginPackageStore pluginStore = new PluginPackageStore(root);
             byte[] pluginBackup = BackupStore.Includes(selected, BackupComponents.PluginData) ? pluginStore.CaptureBackup() : null;
+            if(includeReminders&&ReminderStore.UsesProfileDatabase)
+                info.Append("reminders|").Append(ReminderStore.ProfileSignature()).Append('\n');
             info.Append("components|").Append((int)selected).Append('\n');
             if (BackupStore.Includes(selected, BackupComponents.Packages)) info.Append(pluginStore.PackageSignature());
             string executable = BackupStore.CurrentExecutable();
@@ -2236,7 +2271,9 @@ namespace AppShelf
                     _reminderDocument = imported;
                     UpdateReminderChip();
                     UpdateReminderList();
-                    MessageBox.Show(dialog, UiLanguage.T("Напоминания импортированы. Старый файл сохранён рядом как reminders.json.bak.", "Reminders imported. Previous file saved alongside as reminders.json.bak."),
+                    MessageBox.Show(dialog, ReminderStore.UsesProfileDatabase
+                        ? UiLanguage.T("Напоминания импортированы. Предыдущая база сохранена в резервных копиях.", "Reminders imported. The previous database was saved in backups.")
+                        : UiLanguage.T("Напоминания импортированы. Старый файл сохранён рядом как reminders.json.bak.", "Reminders imported. Previous file saved alongside as reminders.json.bak."),
                         "AppShelf", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
                 catch (Exception ex) { ShowError(UiLanguage.T("Не удалось импортировать напоминания.", "Could not import reminders."), ex); }

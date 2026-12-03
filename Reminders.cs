@@ -618,7 +618,37 @@ namespace AppShelf
 
         // Existing callers keep a stable facade. The persistence contract is
         // independent of recurrence, history calculations and WPF.
-        private static readonly IReminderStore Storage = new JsonReminderStore(FilePath);
+        // Change the backend only before opening the main window, or in an
+        // isolated integration test. Production selection follows recovery tests.
+        private static IReminderStore Storage = new JsonReminderStore(FilePath);
+        internal static IReminderStore SelectBackend(IReminderStore storage)
+        {
+            if(storage==null) throw new ArgumentNullException("storage");
+            IReminderStore previous=Storage; Storage=storage; return previous;
+        }
+        internal static bool UsesProfileDatabase { get { return Storage is IProfileReminderStore; } }
+        internal static ReminderDocument ReadPersisted(out string warning,out bool safeToSave)
+        {
+            var profile=Storage as IProfileReminderStore;
+            return profile==null?Storage.Load(out warning,out safeToSave):profile.ReadPersisted(out warning,out safeToSave);
+        }
+        internal static string ProfileSignature()
+        {
+            var profile=Storage as IProfileReminderStore;
+            return profile==null?null:profile.Signature();
+        }
+        internal static void CreateProfileSnapshot(string destination)
+        {
+            var profile=Storage as IProfileReminderStore;
+            if(profile==null) throw new InvalidOperationException("No active database backend.");
+            profile.CreateSnapshot(destination);
+        }
+        internal static void RestoreProfileSnapshot(string filename)
+        {
+            var profile=Storage as IProfileReminderStore;
+            if(profile==null) throw new InvalidOperationException("No active database backend.");
+            profile.RestoreSnapshot(filename);
+        }
 
         public static ReminderDocument Load(out string warning, out bool safeToSave)
         {
@@ -638,6 +668,14 @@ namespace AppShelf
     {
         ReminderDocument Load(out string warning, out bool safeToSave);
         void Save(ReminderDocument document);
+    }
+
+    internal interface IProfileReminderStore : IReminderStore
+    {
+        ReminderDocument ReadPersisted(out string warning,out bool safeToSave);
+        string Signature();
+        void CreateSnapshot(string destination);
+        void RestoreSnapshot(string filename);
     }
 
     internal sealed class JsonReminderStore : IReminderStore
@@ -1052,7 +1090,7 @@ namespace AppShelf
         {
             if (!_remindersCanSave)
             {
-                MessageBox.Show(this, UiLanguage.T("Сохранение напоминаний заблокировано из-за ошибки файла reminders.json.", "Saving reminders is disabled due to an error in reminders.json."),
+                MessageBox.Show(this, UiLanguage.T("Сохранение напоминаний заблокировано из-за ошибки хранилища.", "Saving reminders is disabled due to a storage error."),
                     "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }

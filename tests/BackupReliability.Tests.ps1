@@ -15,7 +15,7 @@ try {
         if (-not (Test-Path -LiteralPath $samplePackage -PathType Leaf)) { throw 'Missing sample package.' }
     }
     $sources = @()
-    foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','WeatherProviders.cs','BackupManager.cs','SiteLinks.cs','WindowsIntegration.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
+    foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','SqliteReminderStore.cs','WeatherProviders.cs','BackupManager.cs','SiteLinks.cs','WindowsIntegration.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
         if ($Baseline -and $file -in @('PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) { continue }
         if ($Baseline -and $file -in @('AppUpdate.cs','AppUpdateWindow.cs')) { continue }
         $source = [IO.File]::ReadAllText((Join-Path $root $file))
@@ -57,6 +57,7 @@ try {
             $source = $source.Replace('File.Replace(temp, filename, null);', 'BackupTests.Replace(temp, filename);')
             $source = $source.Replace('File.Copy(', 'BackupTests.Copy(')
             $source = $source.Replace('ReminderStore.Save(reminders);', 'BackupTests.SaveImported(reminders);')
+            $source = $source.Replace('CollectionStore.Save(collections);', 'BackupTests.SaveCollections(collections);')
         }
         if (-not $Baseline -and $file -eq 'FluentUi.cs') {
             $anchor = 'input.CopyTo(output);'
@@ -86,7 +87,7 @@ public static class BackupTests
 {
     private const long MiB = 1024 * 1024;
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static bool failCommit, failImport;
+    private static bool failCommit, failImport, failCollections;
     private static int changesDuringExport, archiveCommits;
     private static bool lockCopiedExe;
     private static FileStream copiedExeLock;
@@ -143,6 +144,11 @@ public static class BackupTests
         if (failImport) throw new IOException("import-original-failure");
         ReminderStore.Save(document);
     }
+    public static void SaveCollections(CollectionDocument document)
+    {
+        if(failCollections) throw new IOException("collection-import-failure");
+        CollectionStore.Save(document);
+    }
     private static void Assert(bool value, string message) { if (!value) throw new Exception(message); }
     private static Exception Throws(Action action)
     {
@@ -178,7 +184,7 @@ public static class BackupTests
     }
     private static void Reset()
     {
-        failCommit = failImport = false;
+        failCommit = failImport = failCollections = false;
         changesDuringExport = archiveCommits = 0;
         rollbackFailures.Clear(); rollbackAttempts.Clear();
         Assert(Root == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"), "Isolation failed");
@@ -1238,6 +1244,53 @@ public static class BackupTests
             Assert(!reader.ReadToEnd().Contains("widget:1"), "Excluded widget geometry exported");
     }
 
+    private static void SqliteProfileBackupIntegration()
+    {
+        // Real BackupStore, facade and profile backend; only filesystem failure
+        // injection and the temporary profile isolation are test-specific.
+        string zip=ExportA();
+        string legacy=File.ReadAllText(ReminderStore.FilePath);
+        var backend=new SqliteProfileReminderStore(Root);
+        var previous=ReminderStore.SelectBackend(backend);
+        try
+        {
+            string warning; bool safe;
+            ReminderDocument before=ReminderStore.Load(out warning,out safe);
+            Assert(safe&&before.Reminders[0].Title=="B","Profile activation failed");
+            string signature=BackupAutomation.DataSignature();
+            ReminderStore.Save(Reminders("New"));
+            Assert(BackupAutomation.DataSignature()!=signature,"SQLite update ignored by backup signature");
+            Assert(File.ReadAllText(ReminderStore.FilePath)==legacy,"SQLite changed legacy JSON");
+            ReminderDocument current=ReminderStore.ReadPersisted(out warning,out safe);
+            Assert(safe&&current.Reminders[0].Title=="New","Backup read stale JSON");
+            // Failure after successful reminder write must roll back the DB and
+            // all previous component writes without rewinding revision.
+            failCollections=true;
+            Exception error=Throws(delegate { BackupStore.RestoreAll(zip); });
+            failCollections=false;
+            Assert(error.InnerException!=null&&error.InnerException.Message=="collection-import-failure","Expected failure after reminders");
+            var rollback=error as BackupRestoreException;
+            Assert(rollback!=null&&rollback.RollbackErrors.Count==0,"Database rollback incomplete");
+            Assert(ReminderStore.ReadPersisted(out warning,out safe).Reminders[0].Title=="New"&&safe,"SQLite rollback lost current rows");
+            Assert(Loaded().WeatherCity=="B","Settings rollback failed");
+            string safety=BackupStore.RestoreAll(zip);
+            Assert(File.Exists(Path.Combine(safety,"reminders.sqlite")),"Raw safety snapshot missing");
+            Assert(ReminderStore.ReadPersisted(out warning,out safe).Reminders[0].Title=="A"&&safe,"ZIP restore failed");
+            Assert(File.ReadAllText(ReminderStore.FilePath)==legacy,"ZIP restore changed old JSON");
+            BackupStore.SaveImportedReminders(Reminders("Imported"));
+            Assert(ReminderStore.ReadPersisted(out warning,out safe).Reminders[0].Title=="Imported"&&safe,"JSON import failed");
+            Assert(Directory.GetFiles(Path.Combine(Root,"Backups"),"reminders.sqlite",SearchOption.AllDirectories).Length>=3,"Safety snapshots absent");
+            // An old app changing the source must not be overwritten by a
+            // still-running SQLite writer or read for an automatic backup.
+            new JsonReminderStore(ReminderStore.FilePath).Save(Reminders("Old EXE"));
+            Throws(delegate { ReminderStore.Save(Reminders("Must not commit")); });
+            ReminderStore.ReadPersisted(out warning,out safe); Assert(!safe&&warning!=null,"Legacy conflict ignored on backup read");
+            Assert(new SqliteReminderStore(Path.Combine(Root,"reminders.sqlite")).Load(out warning,out safe).Reminders[0].Title=="Imported"&&safe,
+                "Legacy conflict modified database");
+        }
+        finally { failCollections=false; ReminderStore.SelectBackend(previous); }
+    }
+
     private static void Case(string name, Action action)
     {
         try { Reset(); action(); passes++; Console.WriteLine("PASS: " + name); }
@@ -1288,6 +1341,7 @@ public static class BackupTests
         Case("invalid JSON export rejected", InvalidJsonExport);
         Case("oversized apps.json entry rejected", OversizedJsonEntry);
         Case("100k reminder JSON and ZIP history", LargeReminderHistory);
+        Case("SQLite profile backup, import, signature and full restore rollback", SqliteProfileBackupIntegration);
         Case("path traversal rejected", delegate { UnsafeImport("../escape.url"); });
         Case("duplicate entry rejected", delegate { UnsafeImport("apps.json"); });
         Case("unknown entry rejected", delegate { UnsafeImport("unexpected.txt"); });

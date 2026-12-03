@@ -304,6 +304,16 @@ namespace AppShelf
         }
         // Portable backup readers must never refresh the writer's expected
         // revision or clear its cached state. Read on a separate connection.
+        internal long ReadRevision()
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                int v; string h;
+                return Metadata(db,out v,out h);
+            }
+        }
+
         internal ReminderDocument ReadSnapshot(out long snapshotRevision)
         {
             lock(gate)
@@ -534,5 +544,92 @@ namespace AppShelf
             }
         }
         internal bool IsActivated { get { return File.Exists(markerPath); } }
+        // Keep the legacy JSON read-locked while checking its fingerprint and
+        // executing a database operation. A legacy EXE is not changed by this
+        // protocol; the normal per-user application mutex is still required.
+        internal T WithActiveProfile<T>(Func<T> action)
+        {
+            using(Lock())
+            using(var source=OpenSource())
+            {
+                if(!File.Exists(markerPath)||ReadMarker()!=SourceToken(source))
+                    throw new InvalidDataException("Legacy JSON changed or activation marker is missing. Manual reconciliation required.");
+                if(!File.Exists(databasePath)) throw new FileNotFoundException("Active reminder database missing.",databasePath);
+                return action();
+            }
+        }
+        internal string DatabasePath { get { return databasePath; } }
+    }
+
+    // Application-facing backend, used by the actual facade and backup
+    // integration tests. No fallback to a stale JSON after activation.
+    internal sealed class SqliteProfileReminderStore : IProfileReminderStore
+    {
+        private readonly ReminderProfileTransition transition;
+        private readonly object gate=new object();
+        private SqliteReminderStore writer;
+        internal SqliteProfileReminderStore(string directory) { transition=new ReminderProfileTransition(directory); }
+        private static ReminderDocument Failed(Exception e,out string warning,out bool safeToSave)
+        {
+            ConfigStore.Log(e); safeToSave=false;
+            warning=UiLanguage.T("Хранилище напоминаний недоступно. Запись запрещена. ","Reminder storage is unavailable. Saving is disabled. ")+e.Message;
+            return new ReminderDocument();
+        }
+        public ReminderDocument Load(out string warning,out bool safeToSave)
+        {
+            lock(gate)
+            {
+                writer=null;
+                try
+                {
+                    ReminderDocument document;
+                    writer=transition.Activate(out document);
+                    warning=null; safeToSave=true; return document;
+                }
+                catch(Exception e) { return Failed(e,out warning,out safeToSave); }
+            }
+        }
+        public ReminderDocument ReadPersisted(out string warning,out bool safeToSave)
+        {
+            lock(gate)
+            {
+                try
+                {
+                    var document=transition.WithActiveProfile(delegate {
+                        long rev; return new SqliteReminderStore(transition.DatabasePath).ReadSnapshot(out rev);
+                    });
+                    warning=null; safeToSave=true; return document;
+                }
+                catch(Exception e) { return Failed(e,out warning,out safeToSave); }
+            }
+        }
+        public string Signature()
+        {
+            lock(gate) return transition.WithActiveProfile(delegate {
+                return "sqlite-v1:"+new SqliteReminderStore(transition.DatabasePath).ReadRevision().ToString(CultureInfo.InvariantCulture);
+            });
+        }
+        public void Save(ReminderDocument document)
+        {
+            lock(gate)
+            {
+                if(writer==null) throw new InvalidOperationException("Load a valid reminder profile before saving.");
+                transition.WithActiveProfile(delegate { writer.Save(document); return true; });
+            }
+        }
+        public void CreateSnapshot(string destination)
+        {
+            lock(gate) transition.WithActiveProfile(delegate {
+                return new SqliteReminderStore(transition.DatabasePath).CreateSnapshot(destination);
+            });
+        }
+        public void RestoreSnapshot(string filename)
+        {
+            lock(gate)
+            {
+                if(writer==null) throw new InvalidOperationException("Load a valid reminder profile before restoring.");
+                transition.WithActiveProfile(delegate { writer.RestoreSnapshot(filename); return true; });
+            }
+        }
     }
 }
