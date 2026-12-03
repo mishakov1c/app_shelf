@@ -159,24 +159,29 @@ public static class IndependentAudit
         try { action(); passed++; Console.WriteLine("PASS " + name); }
         catch (Exception ex) { failed++; Console.WriteLine("FAIL " + name + ": " + ex.Message); }
     }
+    private static bool HasTitle(Window window, string title)
+    {
+        return Controls<TextBlock>(window).Exists(delegate(TextBlock t) { return t.Text == title; });
+    }
     private static void SelectionReactivation()
     {
         MainWindow w = Open();
         try
         {
-            ReminderItem item = Item("selected", false, "once", DateTime.Now.AddMinutes(-1));
+            ReminderItem item = Item("selected", false, "once", Now.AddMinutes(-1));
             Live(w).Reminders.Add(item); ReminderStore.Save(Live(w));
             Call(w, "ShowRemindersWindow");
             Window list = (Window)Get(w, "_remindersWindow");
-            Click(Button(list, "Выбрать"));
-            Controls<CheckBox>(list)[0].IsChecked = true;
+            Assert(!HasTitle(list, item.Title), "Completed task visible in active list");
+            Click(Button(list, "История"));
+            Assert(HasTitle(list, item.Title), "Completed task missing in history");
             Assert((bool)Call(w, "ApplyReminderTaskActions", new ReminderItem[] { item.Copy() }, "restore", DateTime.MinValue),
                 "Restore failed");
-            Assert((bool)Call(w, "ApplyReminderTaskActions", new ReminderItem[] { item.Copy() }, "reschedule", DateTime.Now.AddMinutes(10)),
+            Assert(!HasTitle(list, item.Title), "Restored task remained in history");
+            Assert((bool)Call(w, "ApplyReminderTaskActions", new ReminderItem[] { item.Copy() }, "reschedule", Now.AddMinutes(10)),
                 "Reschedule failed");
-            Button delete = (Button)Get(w, "_removeSelectedRemindersButton");
-            Assert(!delete.IsEnabled, "Reactivated occurrence remains selected for bulk deletion");
-            Assert(Live(w).Reminders.Contains(item) && item.Active, "Active occurrence lost");
+            Click(Button(list, "Напоминания"));
+            Assert(HasTitle(list, item.Title) && Live(w).Reminders.Contains(item) && item.Active, "Active occurrence lost");
         }
         finally { w.Close(); }
     }
@@ -223,14 +228,9 @@ public static class IndependentAudit
             ReminderStore.Save(Live(w)); Call(w, "CheckDueReminders");
             Window alert = (Window)Get(w, "_reminderAlertWindow");
             Call(w, "ShowRemindersWindow");
-            modal = delegate(Window d)
-            {
-                if (d.Title.EndsWith("Подтверждение")) { Click(Button(d, "Удалить")); return; }
-                foreach (TextBlock t in Controls<TextBlock>(d))
-                    if (t.Text.StartsWith("Будет удалено"))
-                        Assert(t.Text == "Будет удалено записей: 0", "Cleanup targets an occurrence with an open alert");
-            };
-            Call(w, "ClearCompletedReminders");
+            Window list = (Window)Get(w, "_remindersWindow");
+            Click(Button(list, "История"));
+            Assert(!HasTitle(list, Live(w).Reminders[1].Title), "Pending occurrence appears as history");
             Click(Button(alert, "10 мин."));
             Assert(Get(w, "_reminderAlertWindow") == null && Live(w).Reminders.Count == 2 &&
                 Live(w).Reminders[1].Active, "Cleanup broke snooze in the open alert");
@@ -300,29 +300,33 @@ public static class IndependentAudit
         MainWindow w = Open();
         try
         {
-            Live(w).Reminders.Add(Item("old", false, "once", DateTime.Now.AddDays(-40)));
-            Live(w).Reminders.Add(Item("week", false, "once", DateTime.Now.AddDays(-8)));
-            Live(w).Reminders.Add(Item("recent", false, "once", DateTime.Now.AddDays(-2)));
-            Live(w).Reminders.Add(Item("future", true, "once", DateTime.Now.AddDays(2)));
-            Live(w).Reminders.Add(Item("parent", true, "weekly", DateTime.Now.AddDays(3)));
-            ReminderStore.Save(Live(w)); Call(w, "ShowRemindersWindow");
-            modal = delegate(Window d)
-            {
-                ComboBox scope = Controls<ComboBox>(d)[0];
-                foreach (int index in new int[] { 0, 1, 2 })
-                {
-                    scope.SelectedIndex = index; Drain();
-                    string expected = "Будет удалено записей: " + (index == 0 ? 3 : index == 1 ? 2 : 1);
-                    Assert(Controls<TextBlock>(d).Exists(delegate(TextBlock t) { return t.Text == expected; }),
-                        "Incorrect cleanup count for scope " + index);
-                }
-                modal = delegate(Window confirmation) { Click(Button(confirmation, "Удалить")); };
-                Click(Button(d, "Очистить"));
-            };
-            Call(w, "ClearCompletedReminders");
-            Assert(Live(w).Reminders.Count == 4 &&
-                !Live(w).Reminders.Exists(delegate(ReminderItem item) { return item.Id == "old"; }),
-                "30-day cleanup removed wrong records");
+            Live(w).Reminders.Add(Item("old", false, "once", Now.AddDays(-40)));
+            ReminderItem skipped = Item("skipped", false, "once", Now.AddDays(-8));
+            skipped.TaskSkipped = true; skipped.TaskCompleted = false;
+            Live(w).Reminders.Add(skipped);
+            Live(w).Reminders.Add(Item("future", true, "once", Now.AddDays(2)));
+            Live(w).Reminders.Add(Item("parent", true, "weekly", Now.AddDays(3)));
+            ReminderStore.Save(Live(w)); string before = File.ReadAllText(ReminderStore.FilePath);
+            Call(w, "ShowRemindersWindow");
+            Window list = (Window)Get(w, "_remindersWindow");
+            Assert(HasTitle(list, "Audit future") && HasTitle(list, "Audit parent") &&
+                !HasTitle(list, "Audit old") && !HasTitle(list, "Audit skipped"), "Active filter incorrect");
+            Click(Button(list, "История"));
+            Assert(HasTitle(list, "Audit old") && HasTitle(list, "Audit skipped") &&
+                !HasTitle(list, "Audit future"), "History filter incorrect");
+            Assert(!Controls<Button>(list).Exists(delegate(Button b) { return Convert.ToString(b.Content) == "×" ||
+                Convert.ToString(b.Content).StartsWith("Очистить") || Convert.ToString(b.Content).StartsWith("Удалить"); }),
+                "History exposes deletion");
+            ComboBox scope = Controls<ComboBox>(list)[0];
+            scope.SelectedIndex = 1; Drain();
+            Assert(HasTitle(list, "Audit old") && !HasTitle(list, "Audit skipped"), "Completed filter incorrect");
+            scope.SelectedIndex = 2; Drain();
+            Assert(!HasTitle(list, "Audit old") && HasTitle(list, "Audit skipped"), "Skipped filter incorrect");
+            list.Close(); Call(w, "ShowRemindersWindow");
+            list = (Window)Get(w, "_remindersWindow");
+            Assert(HasTitle(list, "Audit future") && !HasTitle(list, "Audit skipped"), "Window did not reopen on active tab");
+            Assert(Live(w).Reminders.Count == 4 && File.ReadAllText(ReminderStore.FilePath) == before,
+                "Browsing changed history on disk");
         }
         finally { w.Close(); }
     }
@@ -409,10 +413,13 @@ public static class IndependentAudit
             };
             if (kind == "quick") Call(w, "ConfigureQuickSnoozeIntervals", w);
             else if (kind == "custom") Call(w, "ShowCustomSnoozeInterval", w);
-            else if (kind == "cleanup")
+            else if (kind == "history")
             {
                 Call(w, "ShowRemindersWindow");
-                Call(w, "ClearCompletedReminders");
+                Window history = (Window)Get(w, "_remindersWindow");
+                Click(Button(history, "История"));
+                if (minimum) { history.Width = history.MinWidth; history.Height = history.MinHeight; }
+                Drain(); Picture(history, kind + (minimum ? "-minimum" : "-default")); ButtonsInside(history);
             }
             else if (kind == "confirm") Call(w, "ConfirmReminderAction", w,
                 "Удалить напоминание «" + new string('Ж', 200) + "»?", "Удалить");
@@ -531,14 +538,14 @@ public static class IndependentAudit
         FluentUi.Install(app);
         Assert(ConfigStore.DirectoryPath == Path.Combine(Artifacts, "AppShelf"), "Isolation failed");
         Case("three snooze/redelivery cycles preserve identity and monthly anchor", RepeatedDelivery);
-        Case("selected history reactivated by snooze is no longer deletable", SelectionReactivation);
-        Case("cleanup preserves occurrences awaiting alert acknowledgement", CleanupOpenAlert);
+        Case("restored history returns to active list", SelectionReactivation);
+        Case("history preserves occurrences awaiting alert acknowledgement", CleanupOpenAlert);
         Case("edit preserves occurrence parentId", EditOccurrence);
         Case("quick/custom intervals, validation, cancellation and save failure", Intervals);
-        Case("cleanup scopes preserve active and recent records", CleanupScopes);
+        Case("history filters preserve all stored records", CleanupScopes);
         Case("panel settings order, categories, switching and save failure", PanelSettings);
         Case("nearest reminder title/date and empty state on bottom button", ReminderChipShowsNearest);
-        foreach (string kind in new string[] { "quick", "custom", "confirm", "alert", "cleanup" })
+        foreach (string kind in new string[] { "quick", "custom", "confirm", "alert", "history" })
             foreach (bool minimum in new bool[] { false, true })
             {
                 string k = kind; bool m = minimum;

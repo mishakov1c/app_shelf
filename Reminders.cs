@@ -768,9 +768,9 @@ namespace AppShelf
         private bool _checkingDueReminders;
         private bool _dueReminderSaveFailed;
         private bool _remindersShuttingDown;
-        private bool _reminderSelectMode;
-        private readonly HashSet<string> _selectedReminderIds = new HashSet<string>(StringComparer.Ordinal);
-        private Button _removeSelectedRemindersButton;
+        private bool _showReminderHistory;
+        private int _reminderHistoryFilter;
+        private int _reminderHistoryLimit = 100;
 
         private void InitializeReminders()
         {
@@ -2098,110 +2098,6 @@ namespace AppShelf
             return dialog.ShowDialog() == true;
         }
 
-        private static bool IsCompletedReminder(ReminderItem item)
-        {
-            return ReminderStore.IsTaskCompleted(item);
-        }
-
-        private bool CanRemoveCompletedReminder(ReminderItem item)
-        {
-            return IsCompletedReminder(item) && !_openReminderAlertIds.Contains(item.Id) &&
-                !_pendingReminderIds.Contains(item.Id);
-        }
-
-        private bool RemoveReminderIds(HashSet<string> ids)
-        {
-            if (ids == null || ids.Count == 0 || !_remindersCanSave) return false;
-            // Recheck after modal confirmation: a selected history row may have been
-            // snoozed while the confirmation was open.
-            ids = new HashSet<string>(ids, StringComparer.Ordinal);
-            ids.RemoveWhere(delegate(string id)
-            {
-                ReminderItem item = _reminderDocument.Reminders.Find(delegate(ReminderItem row) { return row.Id == id; });
-                return !CanRemoveCompletedReminder(item);
-            });
-            ReminderDocument pending = new ReminderDocument
-            {
-                Version = _reminderDocument.Version,
-                Reminders = new List<ReminderItem>(_reminderDocument.Reminders)
-            };
-            int removed = pending.Reminders.RemoveAll(delegate(ReminderItem item) { return ids.Contains(item.Id); });
-            if (removed == 0 || !SaveReminders(pending)) return false;
-            _reminderDocument.Reminders.RemoveAll(delegate(ReminderItem item) { return ids.Contains(item.Id); });
-            _selectedReminderIds.ExceptWith(ids);
-            UpdateReminderChip();
-            UpdateReminderList();
-            return true;
-        }
-
-        private void UpdateRemoveSelectedButton()
-        {
-            if (_removeSelectedRemindersButton != null)
-            {
-                _removeSelectedRemindersButton.IsEnabled = _remindersCanSave && _selectedReminderIds.Count > 0;
-                _removeSelectedRemindersButton.Content = UiLanguage.T("Удалить выбранные (", "Delete selected (") + _selectedReminderIds.Count + ")";
-            }
-        }
-
-        private void ClearCompletedReminders()
-        {
-            if (!_remindersCanSave || _remindersWindow == null) return;
-            Window dialog = NewReminderWindow(UiLanguage.T("Очистить историю", "Clear history"), 465, 290);
-            dialog.Owner = _remindersWindow;
-            StackPanel layout = new StackPanel { Margin = new Thickness(20) };
-            dialog.Content = layout;
-            TextBlock hint = Text(UiLanguage.T("Удаляются только выполненные одноразовые срабатывания. Действующие повторяющиеся напоминания сохраняются.", "Only completed one-time occurrences are deleted. Active recurring reminders are retained."), 13, WhiteBrush);
-            hint.TextWrapping = TextWrapping.Wrap;
-            hint.Margin = new Thickness(0, 0, 0, 12);
-            layout.Children.Add(hint);
-            ComboBox scope = new ComboBox { MinHeight = 36 };
-            scope.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Все выполненные", "All completed"), Tag = 0 });
-            scope.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Выполненные старше 7 дней", "Completed more than 7 days ago"), Tag = 7 });
-            scope.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Выполненные старше 30 дней", "Completed more than 30 days ago"), Tag = 30 });
-            scope.SelectedIndex = 0;
-            layout.Children.Add(scope);
-            TextBlock count = Text("", 12, MutedBrush);
-            count.Margin = new Thickness(0, 12, 0, 14);
-            layout.Children.Add(count);
-            WrapPanel actions = new WrapPanel();
-            layout.Children.Add(actions);
-            Button delete = ActionButton(UiLanguage.T("Очистить", "Clear"), true);
-            actions.Children.Add(delete);
-            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
-            cancel.Click += delegate { dialog.Close(); };
-            actions.Children.Add(cancel);
-            Func<HashSet<string>> targets = delegate
-            {
-                int days = (int)((ComboBoxItem)scope.SelectedItem).Tag;
-                DateTime cutoff = DateTime.Now.Date.AddDays(-days);
-                HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
-                foreach (ReminderItem item in _reminderDocument.Reminders)
-                {
-                    DateTime due;
-                    if (!CanRemoveCompletedReminder(item) || !ReminderStore.TryParse(item.DueLocal, out due)) continue;
-                    if (days == 0 || due < cutoff) ids.Add(item.Id);
-                }
-                return ids;
-            };
-            Action refresh = delegate
-            {
-                int number = targets().Count;
-                count.Text = UiLanguage.T("Будет удалено записей: ", "Records to delete: ") + number;
-                delete.IsEnabled = number > 0;
-            };
-            scope.SelectionChanged += delegate { refresh(); };
-            delete.Click += delegate
-            {
-                HashSet<string> ids = targets();
-                if (ids.Count == 0) return;
-                if (!ConfirmReminderAction(dialog, UiLanguage.T("Удалить ", "Delete ") + ids.Count + UiLanguage.T(" выполненных записей? Отменить удаление после сохранения нельзя.", " completed records? Deletion cannot be undone after saving."), UiLanguage.T("Удалить", "Delete"))) return;
-                if (RemoveReminderIds(ids)) dialog.Close();
-                else refresh();
-            };
-            refresh();
-            dialog.ShowDialog();
-        }
-
         private void ShowRemindersWindow()
         {
             if (_remindersWindow != null)
@@ -2227,7 +2123,16 @@ namespace AppShelf
             TextBlock help = Text(UiLanguage.T("Локальные уведомления. AppShelf должен быть запущен, в том числе в трее.", "Local notifications. AppShelf must be running, including in the tray."), 12, MutedBrush);
             help.TextWrapping = TextWrapping.Wrap;
             header.Children.Add(help);
-            WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 6) };
+            _showReminderHistory = false;
+            _reminderHistoryFilter = 0;
+            _reminderHistoryLimit = 100;
+            WrapPanel tabs = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
+            header.Children.Add(tabs);
+            Button activeTab = ActionButton(UiLanguage.T("Напоминания", "Reminders"), true);
+            Button historyTab = ActionButton(UiLanguage.T("История", "History"), false);
+            tabs.Children.Add(activeTab);
+            tabs.Children.Add(historyTab);
+            WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 6) };
             header.Children.Add(actions);
             Button add = ActionButton(UiLanguage.T("+  Добавить напоминание", "+  Add reminder"), true);
             add.IsEnabled = _remindersCanSave;
@@ -2236,33 +2141,30 @@ namespace AppShelf
             Button refresh = ActionButton(UiLanguage.T("Обновить", "Refresh"), false);
             refresh.Click += delegate { UpdateReminderList(); };
             actions.Children.Add(refresh);
-            Button clear = ActionButton(UiLanguage.T("Очистить историю…", "Clear history…"), false);
-            clear.IsEnabled = _remindersCanSave;
-            clear.Click += delegate { ClearCompletedReminders(); };
-            actions.Children.Add(clear);
-            Button select = ActionButton(UiLanguage.T("Выбрать", "Select"), false);
-            select.Click += delegate
+            ComboBox historyFilter = new ComboBox { MinHeight = 36, MinWidth = 190, Visibility = Visibility.Collapsed };
+            historyFilter.Items.Add(UiLanguage.T("Все состояния", "All states"));
+            historyFilter.Items.Add(UiLanguage.T("Выполненные", "Completed"));
+            historyFilter.Items.Add(UiLanguage.T("Пропущенные", "Skipped"));
+            historyFilter.SelectedIndex = 0;
+            actions.Children.Add(historyFilter);
+            Action switchTab = delegate
             {
-                _reminderSelectMode = !_reminderSelectMode;
-                _selectedReminderIds.Clear();
-                select.Content = _reminderSelectMode ? UiLanguage.T("Отмена выбора", "Cancel selection") : UiLanguage.T("Выбрать", "Select");
-                _removeSelectedRemindersButton.Visibility = _reminderSelectMode ? Visibility.Visible : Visibility.Collapsed;
-                UpdateRemoveSelectedButton();
+                activeTab.IsEnabled = _showReminderHistory;
+                historyTab.IsEnabled = !_showReminderHistory;
+                activeTab.FontWeight = _showReminderHistory ? FontWeights.Normal : FontWeights.Bold;
+                historyTab.FontWeight = _showReminderHistory ? FontWeights.Bold : FontWeights.Normal;
+                add.Visibility = _showReminderHistory ? Visibility.Collapsed : Visibility.Visible;
+                historyFilter.Visibility = _showReminderHistory ? Visibility.Visible : Visibility.Collapsed;
                 UpdateReminderList();
             };
-            actions.Children.Add(select);
-            _removeSelectedRemindersButton = ActionButton(UiLanguage.T("Удалить выбранные (0)", "Delete selected (0)"), false);
-            _removeSelectedRemindersButton.Visibility = Visibility.Collapsed;
-            _removeSelectedRemindersButton.Click += delegate
+            activeTab.Click += delegate { _showReminderHistory = false; switchTab(); };
+            historyTab.Click += delegate { _showReminderHistory = true; switchTab(); };
+            historyFilter.SelectionChanged += delegate
             {
-                HashSet<string> ids = new HashSet<string>(_selectedReminderIds, StringComparer.Ordinal);
-                if (ids.Count == 0) return;
-                if (!ConfirmReminderAction(_remindersWindow,
-                    UiLanguage.T("Удалить выбранные записи (", "Delete selected records (") + ids.Count + ")?", UiLanguage.T("Удалить", "Delete"))) return;
-                RemoveReminderIds(ids);
-                UpdateRemoveSelectedButton();
+                _reminderHistoryFilter = Math.Max(0, historyFilter.SelectedIndex);
+                _reminderHistoryLimit = 100;
+                UpdateReminderList();
             };
-            actions.Children.Add(_removeSelectedRemindersButton);
             ScrollViewer scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             FluentUi.StyleSettingsScroll(scroll);
             root.Children.Add(scroll);
@@ -2272,40 +2174,62 @@ namespace AppShelf
             {
                 _remindersWindow = null;
                 _remindersList = null;
-                _reminderSelectMode = false;
-                _selectedReminderIds.Clear();
-                _removeSelectedRemindersButton = null;
+                _showReminderHistory = false;
+                _reminderHistoryFilter = 0;
+                _reminderHistoryLimit = 100;
             };
-            UpdateReminderList();
+            switchTab();
             dialog.Show();
         }
 
         private void UpdateReminderList()
         {
             if (_remindersList == null || _reminderDocument == null) return;
-            _selectedReminderIds.RemoveWhere(delegate(string id)
-            {
-                ReminderItem item = _reminderDocument.Reminders.Find(delegate(ReminderItem row) { return row.Id == id; });
-                return !CanRemoveCompletedReminder(item);
-            });
             _remindersList.Children.Clear();
-            UpdateRemoveSelectedButton();
-            List<ReminderItem> reminders = new List<ReminderItem>(_reminderDocument.Reminders);
+            List<ReminderItem> reminders = _reminderDocument.Reminders.FindAll(delegate(ReminderItem item)
+            {
+                bool closed = ReminderStore.IsTaskClosed(item);
+                if (closed != _showReminderHistory) return false;
+                return !_showReminderHistory || _reminderHistoryFilter == 0 ||
+                    (_reminderHistoryFilter == 1 && !item.TaskSkipped) ||
+                    (_reminderHistoryFilter == 2 && item.TaskSkipped);
+            });
             reminders.Sort(delegate(ReminderItem x, ReminderItem y)
             {
-                bool xDone = ReminderStore.IsTaskClosed(x), yDone = ReminderStore.IsTaskClosed(y);
-                if (xDone != yDone) return xDone ? 1 : -1;
+                if (_showReminderHistory)
+                {
+                    int order = String.CompareOrdinal(y.DueLocal, x.DueLocal);
+                    return order != 0 ? order : String.CompareOrdinal(x.Id, y.Id);
+                }
                 if (x.Active != y.Active) return x.Active ? -1 : 1;
                 return String.CompareOrdinal(x.DueLocal, y.DueLocal);
             });
             if (reminders.Count == 0)
             {
-                TextBlock none = Text(UiLanguage.T("Пока нет напоминаний. Нажми «Добавить напоминание».", "No reminders yet. Click Add reminder."), 14, MutedBrush);
+                TextBlock none = Text(_showReminderHistory
+                    ? UiLanguage.T("Нет записей истории.", "No history records.")
+                    : UiLanguage.T("Пока нет напоминаний. Нажми «Добавить напоминание».", "No reminders yet. Click Add reminder."), 14, MutedBrush);
                 none.Margin = new Thickness(6, 16, 0, 0);
                 _remindersList.Children.Add(none);
             }
+            string previousMonth = null;
+            int visibleCount = 0;
             foreach (ReminderItem item in reminders)
             {
+                if (_showReminderHistory && visibleCount >= _reminderHistoryLimit) break;
+                visibleCount++;
+                DateTime historyDate;
+                if (_showReminderHistory && ReminderStore.TryParse(item.DueLocal, out historyDate))
+                {
+                    string month = historyDate.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+                    if (month != previousMonth)
+                    {
+                        TextBlock group = Text(historyDate.ToString("MMMM yyyy", CultureInfo.CurrentCulture), 13, MutedBrush);
+                        group.Margin = new Thickness(0, 6, 0, 8);
+                        _remindersList.Children.Add(group);
+                        previousMonth = month;
+                    }
+                }
                 Border card = new Border
                 {
                     Background = TileBrush, CornerRadius = new CornerRadius(11),
@@ -2348,6 +2272,8 @@ namespace AppShelf
                     finish.Click += delegate { CompleteReminderTask(item.Id); };
                     commands.Children.Add(finish);
                 }
+                if (!isDone)
+                {
                 Button edit = ActionButton(UiLanguage.T("Изменить", "Edit"), false);
                 edit.IsEnabled = _remindersCanSave;
                 edit.Margin = new Thickness(8, 0, 3, 0);
@@ -2361,6 +2287,8 @@ namespace AppShelf
                 {
                     if (!ConfirmReminderAction(_remindersWindow,
                         UiLanguage.T("Удалить напоминание «", "Delete reminder «") + item.Title + "»?", UiLanguage.T("Удалить", "Delete"))) return;
+                    // A modal confirmation may outlive a task completion. Never delete history.
+                    if (ReminderStore.IsTaskClosed(item)) return;
                     ReminderDocument pending = new ReminderDocument
                     {
                         Version = _reminderDocument.Version,
@@ -2372,19 +2300,9 @@ namespace AppShelf
                     RefreshReminderViewsAfterMutation();
                 };
                 commands.Children.Add(remove);
+                }
                 StackPanel info = new StackPanel();
                 body.Children.Add(info);
-                if (_reminderSelectMode && CanRemoveCompletedReminder(item))
-                {
-                    CheckBox select = new CheckBox
-                    {
-                        Content = UiLanguage.T("Выбрать запись", "Select record"), IsChecked = _selectedReminderIds.Contains(item.Id),
-                        Margin = new Thickness(0, 0, 0, 5), Foreground = MutedBrush
-                    };
-                    select.Checked += delegate { _selectedReminderIds.Add(item.Id); UpdateRemoveSelectedButton(); };
-                    select.Unchecked += delegate { _selectedReminderIds.Remove(item.Id); UpdateRemoveSelectedButton(); };
-                    info.Children.Add(select);
-                }
                 TextBlock title = Text(item.Title, 14, ReminderStore.IsTaskClosed(item) ? MutedBrush : WhiteBrush);
                 title.FontWeight = FontWeights.SemiBold;
                 title.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -2398,6 +2316,16 @@ namespace AppShelf
                 TextBlock summary = Text(due.ToString("dd.MM.yyyy HH:mm", CultureInfo.CurrentCulture) +
                     " · " + repeat + status, 11.5, MutedBrush);
                 info.Children.Add(summary);
+            }
+            if (_showReminderHistory && visibleCount < reminders.Count)
+            {
+                Button more = ActionButton(UiLanguage.T("Показать ещё", "Show more"), false);
+                more.Click += delegate
+                {
+                    _reminderHistoryLimit = Math.Min(reminders.Count, _reminderHistoryLimit + 100);
+                    UpdateReminderList();
+                };
+                _remindersList.Children.Add(more);
             }
         }
 

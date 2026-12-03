@@ -304,39 +304,6 @@ public static class ReminderEditingTests
         finally { window.Close(); }
     }
 
-    private static void BulkCleanup()
-    {
-        MainWindow window = Open(true);
-        try
-        {
-            ReminderDocument live = Live(window);
-            live.Reminders.Add(new ReminderItem { Id = "done-a", Title = "Old-A", Repeat = "once",
-                Active = false, DueLocal = ReminderStore.ToValue(DateTime.Now.AddDays(-8)) });
-            live.Reminders.Add(new ReminderItem { Id = "done-b", Title = "Old-B", Repeat = "once",
-                Active = false, DueLocal = ReminderStore.ToValue(DateTime.Now.AddDays(-2)) });
-            live.Reminders.Add(new ReminderItem { Id = "active-once", Title = "Future", Repeat = "once",
-                Active = true, DueLocal = ReminderStore.ToValue(DateTime.Now.AddDays(2)) });
-            ReminderStore.Save(live);
-            string before = Snapshot(window);
-            HashSet<string> ids = new HashSet<string> { "done-a", "done-b" };
-            using (FileStream locked = LockFile())
-            {
-                int errorsBefore = saveErrors;
-                Assert(!(bool)Call(window, "RemoveReminderIds", ids), "Locked deletion must fail");
-                Assert(saveErrors == errorsBefore + 1 && Snapshot(window) == before,
-                    "Failed bulk deletion changed memory or omitted error");
-            }
-            Assert((bool)Call(window, "RemoveReminderIds", ids), "Bulk deletion failed");
-            Assert(live.Reminders.Count == 3 &&
-                live.Reminders.Exists(delegate(ReminderItem item) { return item.Id == "original"; }) &&
-                live.Reminders.Exists(delegate(ReminderItem item) { return item.Id == "other"; }) &&
-                live.Reminders.Exists(delegate(ReminderItem item) { return item.Id == "active-once"; }),
-                "Bulk cleanup deleted an active reminder or left completed records");
-            AssertReload(window);
-        }
-        finally { window.Close(); }
-    }
-
     private static void DeleteFailure()
     {
         MainWindow window = Open(true);
@@ -382,7 +349,6 @@ public static class ReminderEditingTests
         Case("snooze", delegate { Snooze(false); });
         Case("snooze failure/retry", delegate { Snooze(true); });
         Case("repeat snooze keeps a single occurrence and parent schedule", SnoozeSameOccurrenceTwice);
-        Case("bulk cleanup failure/retry preserves active reminders", BulkCleanup);
         Case("delete failure/retry", DeleteFailure);
         if (failures != 0) throw new Exception("Failed scenarios: " + failures);
     }

@@ -2653,9 +2653,10 @@ public static class Package6Tests
                 scroll.ScrollToEnd(); Drain();
                 Assert(scroll.VerticalOffset > 0, "Reminders scrollbar cannot scroll");
                 ScrollInput(scroll, "Reminders list");
-                Click(ButtonNamed(reminders, "Выбрать"));
+                Click(ButtonNamed(reminders, "История"));
+                Click(ButtonNamed(reminders, "Напоминания"));
                 scroll.UpdateLayout(); Drain();
-                ScrollInput(scroll, "Reminders list with selection toolbar");
+                ScrollInput(scroll, "Reminders list after switching history tab");
                 reminders.Close();
             } finally {
                 window.Close();
