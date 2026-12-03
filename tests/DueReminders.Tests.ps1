@@ -830,6 +830,92 @@ public static class DueReminderTests
         Console.WriteLine("PASS: skip/restore, atomic full-day skip, next-day cadence and separate completed state");
     }
 
+    private static ReminderItem HistoryItem(string id, string repeat, DateTime due)
+    {
+        return new ReminderItem { Id=id, Title=id, Repeat=repeat, DueLocal=ReminderStore.ToValue(due),
+            Active=true, TaskCompleted=false };
+    }
+
+    private static void HistoryRollover()
+    {
+        DateTime day = new DateTime(2030, 2, 1), now = day.AddDays(3).AddHours(12);
+        ReminderDocument live = new ReminderDocument { HistoryStartedLocal=ReminderStore.ToValue(day) };
+        ReminderItem daily = HistoryItem("daily", "daily", day.AddHours(9));
+        ReminderItem hourly = HistoryItem("hourly", "hourly", day.AddDays(2).AddHours(8));
+        hourly.QuietHoursEnabled=true; hourly.QuietStartHour=22; hourly.QuietEndHour=9;
+        // The detached 10:00 slot is moved to today and must not be recreated.
+        DateTime detachedSlot = day.AddDays(2).AddHours(10);
+        hourly.ExcludedSlots=new[]{ReminderStore.ToValue(detachedSlot)};
+        ReminderItem moved=HistoryItem(ReminderStore.OccurrenceId(hourly,detachedSlot),"once",now.AddHours(1));
+        moved.ParentId=hourly.Id; moved.OriginalDueLocal=ReminderStore.ToValue(detachedSlot);
+        moved.OccurrenceRepeat="hourly";
+        ReminderItem pendingAlert=HistoryItem("pending","once",day.AddHours(17));
+        pendingAlert.Active=false; pendingAlert.PendingAlert=true;
+        ReminderItem overdue=HistoryItem("overdue","once",day.AddDays(1));
+        ReminderItem complete=HistoryItem("complete","once",day);
+        complete.Active=false; complete.TaskCompleted=true; complete.CompletedLocal=ReminderStore.ToValue(day);
+        ReminderItem skip=HistoryItem("manual","once",day);
+        skip.Active=false; skip.TaskSkipped=true; skip.SkipReason="manual";
+        live.Reminders.AddRange(new[]{daily,hourly,moved,pendingAlert,overdue,complete,skip});
+        ReminderDocument staged; bool caughtUp;
+        Assert(ReminderStore.PrepareHistoryRollover(live,now,4096,out staged,out caughtUp)&&caughtUp,
+            "history reconciliation failed");
+        Assert(live.Reminders.Count==7 && daily.DueLocal==ReminderStore.ToValue(day.AddHours(9)) &&
+            pendingAlert.PendingAlert && overdue.Active,"staging mutated live document before durable save");
+        Assert(staged.Reminders[0].DueLocal==ReminderStore.ToValue(day.AddDays(3).AddHours(9)) &&
+            staged.Reminders[1].DueLocal==ReminderStore.ToValue(day.AddDays(3).AddHours(9)),
+            "recurring phase changed or today's slots consumed");
+        Assert(staged.Reminders[2].SameState(moved) && staged.Reminders[5].SameState(complete) &&
+            staged.Reminders[6].SameState(skip),"moved/completed/manual skip changed");
+        // Daily: 3, hourly: 09..21 except detached 10 = 12, known one-offs: 2.
+        Assert(staged.Reminders.FindAll(x=>x.SkipReason=="dayEnded").Count==17 &&
+            staged.Reminders.Count==22,"wrong missed count or quiet/excluded slot generated");
+        Assert(staged.Reminders.FindAll(x=>x.Id==moved.Id).Count==1 &&
+            staged.Reminders.FindAll(x=>x.SkipReason=="dayEnded" &&
+                (x.Active||x.PendingAlert||x.CompletedLocal!=null||!x.TaskSkipped)).Count==0,
+            "missed history delivers notifications or duplicates moved slot");
+        Assert(staged.Reminders.TrueForAll(x=>ReminderStore.IsValid(x)), "invalid staged history");
+        ReminderStore.Save(staged);
+        ReminderDocument saved=Load(), again;
+        Assert(saved.HistoryStartedLocal==live.HistoryStartedLocal &&
+            !ReminderStore.PrepareHistoryRollover(saved,now,4096,out again,out caughtUp) && caughtUp,
+            "restart duplicated history or lost accounting boundary");
+        // Resume bounded batches without losing slots.
+        ReminderDocument partial=live;
+        int rounds=0;
+        do
+        {
+            Assert(ReminderStore.PrepareHistoryRollover(partial,now,2,out staged,out caughtUp),
+                "bounded history did not progress");
+            partial=staged; rounds++;
+            Assert(rounds<30,"bounded history did not finish");
+        } while(!caughtUp);
+        Assert(partial.Reminders.Count==saved.Reminders.Count &&
+            new HashSet<string>(partial.Reminders.ConvertAll(x=>x.Id)).SetEquals(saved.Reminders.ConvertAll(x=>x.Id)),
+            "bounded history lost or duplicated slots");
+        // Upgrade: keep historical results; no hypothetical past recurrence records.
+        ReminderDocument legacy=new ReminderDocument();
+        legacy.Reminders.Add(HistoryItem("legacy","daily",day.AddYears(-2).AddHours(9)));
+        legacy.Reminders.Add(complete);
+        Assert(ReminderStore.PrepareHistoryRollover(legacy,now,4096,out staged,out caughtUp)&&caughtUp &&
+            staged.Reminders.Count==2 && staged.HistoryStartedLocal==ReminderStore.ToValue(now) &&
+            staged.Reminders[0].DueLocal==ReminderStore.ToValue(now.Date.AddHours(9)) &&
+            staged.Reminders[1].SameState(complete),"upgrade fabricated history or consumed today's slot");
+        // Calendar and weekday cadence across leap-year/month boundaries.
+        ReminderDocument calendar=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(new DateTime(2032,1,1))};
+        ReminderItem monthly=HistoryItem("month","monthly",new DateTime(2032,1,31,10,0,0));
+        monthly.RepeatDay=31;
+        ReminderItem weekdays=HistoryItem("weekdays","weekdays",new DateTime(2032,2,27,8,0,0));
+        calendar.Reminders.AddRange(new[]{monthly,weekdays});
+        DateTime end=new DateTime(2032,3,2,12,0,0);
+        Assert(ReminderStore.PrepareHistoryRollover(calendar,end,4096,out staged,out caughtUp)&&caughtUp &&
+            staged.Reminders[0].DueLocal=="2032-03-31T10:00:00" &&
+            staged.Reminders.Exists(x=>x.ParentId=="month"&&x.DueLocal=="2032-02-29T10:00:00") &&
+            staged.Reminders.FindAll(x=>x.ParentId=="weekdays").Count==2,
+            "calendar or weekday reconciliation incorrect");
+        Console.WriteLine("PASS: history rollover, offline slots, quiet hours, moved identity, bounded batches, legacy cutoff and leap calendar");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -856,6 +942,7 @@ public static class DueReminderTests
         SkipTasks();
         ProjectedDeliveryAndRestart();
         ProjectedSnapshotLoad();
+        HistoryRollover();
     }
 }
 '@

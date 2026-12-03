@@ -169,7 +169,8 @@ namespace AppShelf
         {
             ReminderDocument reminders = (ReminderDocument)new DataContractJsonSerializer(
                 typeof(ReminderDocument)).ReadObject(stream);
-            if (reminders == null || reminders.Reminders == null || reminders.Reminders.Count > 10000)
+            if (reminders == null || reminders.Reminders == null || reminders.Reminders.Count > 10000 ||
+                !ReminderStore.ValidHistoryBoundary(reminders))
                 throw new InvalidDataException(UiLanguage.T("Некорректный файл reminders.json.", "Invalid reminders.json file."));
             foreach (ReminderItem item in reminders.Reminders)
             {

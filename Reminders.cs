@@ -158,6 +158,20 @@ namespace AppShelf
 
         [DataMember(Name = "reminders")]
         public List<ReminderItem> Reminders = new List<ReminderItem>();
+
+        // Actual local time at which reliable accounting was activated.
+        // Earlier data may be incomplete; the first calendar day may be partial.
+        [DataMember(Name = "historyStartedLocal", EmitDefaultValue = false)]
+        public string HistoryStartedLocal;
+
+        internal ReminderDocument Stage()
+        {
+            return new ReminderDocument
+            {
+                Version = Version, HistoryStartedLocal = HistoryStartedLocal,
+                Reminders = new List<ReminderItem>(Reminders)
+            };
+        }
     }
 
     public static class ReminderStore
@@ -494,13 +508,114 @@ namespace AppShelf
             return new DateTime(month.Year, month.Month, Math.Min(day, DateTime.DaysInMonth(month.Year, month.Month))).Add(time);
         }
 
+        internal static bool ValidHistoryBoundary(ReminderDocument document)
+        {
+            DateTime start;
+            return document != null && (document.HistoryStartedLocal == null ||
+                TryParse(document.HistoryStartedLocal, out start));
+        }
+
+        private static void CloseMissedTask(ReminderItem row)
+        {
+            row.Active = false; row.PendingAlert = false;
+            row.TaskCompleted = false; row.TaskSkipped = true;
+            row.CompletedLocal = null; row.SkipReason = "dayEnded";
+        }
+
+        // Pure, bounded reconciliation. The caller must commit the staged
+        // document before applying any changes or dismissing any alerts.
+        // Never reconstruct recurrence slots before the accounting boundary.
+        // A stored unfinished task is a known fact even in a partial period.
+        internal static bool PrepareHistoryRollover(ReminderDocument live, DateTime now, int slotBudget,
+            out ReminderDocument pending, out bool caughtUp)
+        {
+            if (live == null || live.Reminders == null || !ValidHistoryBoundary(live))
+                throw new InvalidDataException("Invalid reminder history boundary.");
+            if (slotBudget < 1) throw new ArgumentOutOfRangeException("slotBudget");
+            pending = live.Stage();
+            caughtUp = true;
+            bool changed = false;
+            DateTime start;
+            if (!TryParse(live.HistoryStartedLocal, out start))
+            {
+                pending.HistoryStartedLocal = ToValue(now);
+                start = now;
+                changed = true;
+            }
+            DateTime cutoff = now.Date;
+            // Do not lose stored old one-offs (including pending notifications).
+            // Future/moved items and already closed results remain untouched.
+            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ReminderItem item in live.Reminders) ids.Add(item.Id);
+            int used = 0;
+            for (int i = 0; i < live.Reminders.Count; i++)
+            {
+                ReminderItem item = live.Reminders[i];
+                DateTime due;
+                if (!TryParse(item.DueLocal, out due) || due >= cutoff) continue;
+                if (item.Repeat == "once")
+                {
+                    if (IsTaskClosed(item)) continue;
+                    ReminderItem missed = item.Copy();
+                    CloseMissedTask(missed);
+                    pending.Reminders[i] = missed;
+                    changed = true;
+                    continue;
+                }
+                if (!item.Active) continue;
+                // On upgrade, jump across the unknowable older recurrence
+                // history, but leave today's slots for normal handling.
+                DateTime lower = start < cutoff ? start : cutoff;
+                ReminderItem cursor = item;
+                if (due < lower)
+                {
+                    cursor = AfterOccurrence(cursor, lower.AddSeconds(-1));
+                    if (!TryParse(cursor.DueLocal, out due))
+                        throw new InvalidDataException("Invalid recurrence cursor.");
+                    changed = true;
+                }
+                while (due < cutoff)
+                {
+                    if (used >= slotBudget) { caughtUp = false; break; }
+                    used++;
+                    if (!IsExcludedSlot(cursor, due) && !IsQuietHour(cursor, due))
+                    {
+                        string id = OccurrenceId(cursor, due);
+                        if (ids.Add(id))
+                        {
+                            ReminderItem missed = new ReminderItem
+                            {
+                                Id = id, ParentId = cursor.Id, Title = cursor.Title,
+                                DueLocal = ToValue(due), OriginalDueLocal = ToValue(due),
+                                Repeat = "once", OccurrenceRepeat = cursor.Repeat,
+                                QuietHoursEnabled = cursor.Repeat == "hourly" && cursor.QuietHoursEnabled,
+                                QuietStartHour = cursor.Repeat == "hourly" ? cursor.QuietStartHour : null,
+                                QuietEndHour = cursor.Repeat == "hourly" ? cursor.QuietEndHour : null
+                            };
+                            CloseMissedTask(missed);
+                            if (!IsValid(missed)) throw new InvalidDataException("Invalid missed occurrence.");
+                            pending.Reminders.Add(missed);
+                        }
+                    }
+                    ReminderItem next = AfterOccurrence(cursor, due);
+                    DateTime later;
+                    if (!TryParse(next.DueLocal, out later) || later <= due)
+                        throw new InvalidDataException("Recurring history cursor did not advance.");
+                    cursor = next; due = later;
+                    changed = true;
+                }
+                pending.Reminders[i] = cursor;
+            }
+            return changed;
+        }
+
         private static ReminderDocument Read(string path)
         {
             using (FileStream stream = File.OpenRead(path))
             {
                 ReminderDocument data = (ReminderDocument)new DataContractJsonSerializer(
                     typeof(ReminderDocument)).ReadObject(stream);
-                if (data == null || data.Reminders == null)
+                if (data == null || data.Reminders == null || !ValidHistoryBoundary(data))
                     throw new InvalidDataException(UiLanguage.T("Повреждён список напоминаний.", "Reminder list is corrupt."));
                 foreach (ReminderItem item in data.Reminders)
                 {
@@ -934,11 +1049,7 @@ namespace AppShelf
             try
             {
                 DateTime now = DateTime.Now;
-                ReminderDocument pending = new ReminderDocument
-                {
-                    Version = _reminderDocument.Version,
-                    Reminders = new List<ReminderItem>(_reminderDocument.Reminders)
-                };
+                ReminderDocument pending = _reminderDocument.Stage();
                 List<KeyValuePair<ReminderItem, ReminderItem>> due = new List<KeyValuePair<ReminderItem, ReminderItem>>();
                 List<KeyValuePair<ReminderItem, ReminderItem>> skipped = new List<KeyValuePair<ReminderItem, ReminderItem>>();
                 List<ReminderItem> newOccurrences = new List<ReminderItem>();
@@ -1086,11 +1197,7 @@ namespace AppShelf
         {
             if (!_remindersCanSave || _reminderDocument == null || ids == null) return false;
             HashSet<string> selected = new HashSet<string>(ids, StringComparer.Ordinal);
-            ReminderDocument pending = new ReminderDocument
-            {
-                Version = _reminderDocument.Version,
-                Reminders = new List<ReminderItem>(_reminderDocument.Reminders)
-            };
+            ReminderDocument pending = _reminderDocument.Stage();
             List<ReminderItem> changed = new List<ReminderItem>();
             for (int i = 0; i < pending.Reminders.Count; i++)
             {
@@ -1131,11 +1238,7 @@ namespace AppShelf
                 (action != "complete" && action != "skip" && action != "restore" && action != "reschedule")) return false;
             DateTime now = DateTime.Now;
             if (action == "reschedule" && when <= now) return false;
-            ReminderDocument pending = new ReminderDocument
-            {
-                Version = _reminderDocument.Version,
-                Reminders = new List<ReminderItem>(_reminderDocument.Reminders)
-            };
+            ReminderDocument pending = _reminderDocument.Stage();
             List<KeyValuePair<ReminderItem, ReminderItem>> updates =
                 new List<KeyValuePair<ReminderItem, ReminderItem>>();
             List<ReminderItem> additions = new List<ReminderItem>();
@@ -1356,11 +1459,7 @@ namespace AppShelf
         // multiple slots of the same series. Work exclusively on staged copies.
         private bool ApplyPluginOccurrenceActions(List<PluginReminderRow> targets, string action, DateTime when, DateTime now)
         {
-            ReminderDocument pending = new ReminderDocument
-            {
-                Version = _reminderDocument.Version,
-                Reminders = new List<ReminderItem>(_reminderDocument.Reminders)
-            };
+            ReminderDocument pending = _reminderDocument.Stage();
             foreach (PluginReminderRow target in targets)
             {
                 if (target.Projected)
@@ -1507,11 +1606,7 @@ namespace AppShelf
             }
             if (request.Action == "create" || request.Action == "rename" || request.Action == "editSchedule")
             {
-                ReminderDocument pending = new ReminderDocument
-                {
-                    Version = _reminderDocument.Version,
-                    Reminders = new List<ReminderItem>(_reminderDocument.Reminders)
-                };
+                ReminderDocument pending = _reminderDocument.Stage();
                 ReminderItem edited;
                 int index = -1;
                 if (request.Action == "create")
@@ -2305,11 +2400,7 @@ namespace AppShelf
                         UiLanguage.T("Удалить напоминание «", "Delete reminder «") + item.Title + "»?", UiLanguage.T("Удалить", "Delete"))) return;
                     // A modal confirmation may outlive a task completion. Never delete history.
                     if (ReminderStore.IsTaskClosed(item)) return;
-                    ReminderDocument pending = new ReminderDocument
-                    {
-                        Version = _reminderDocument.Version,
-                        Reminders = new List<ReminderItem>(_reminderDocument.Reminders)
-                    };
+                    ReminderDocument pending = _reminderDocument.Stage();
                     if (!pending.Reminders.Remove(item) || !SaveReminders(pending)) return;
                     _reminderDocument.Reminders.Remove(item);
                     _dismissedReminderAlertIds.Remove(item.Id);
@@ -2721,11 +2812,7 @@ namespace AppShelf
                     edited.RepeatDay = keepAnchor ? existing.RepeatDay ?? chosen.Day : chosen.Day;
                     if (recurrence == "yearly") edited.RepeatMonth = keepAnchor ? existing.RepeatMonth ?? chosen.Month : chosen.Month;
                 }
-                ReminderDocument pending = new ReminderDocument
-                {
-                    Version = _reminderDocument.Version,
-                    Reminders = new List<ReminderItem>(_reminderDocument.Reminders)
-                };
+                ReminderDocument pending = _reminderDocument.Stage();
                 if (edited.Repeat == "once")
                 {
                     edited.OriginalDueLocal = existing != null && existing.Repeat == "once"
