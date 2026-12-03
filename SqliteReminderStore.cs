@@ -131,6 +131,7 @@ namespace AppShelf
         private long revision;
         private int version;
         private string boundary;
+        internal bool IsInitialRevision { get { lock(gate) return snapshot!=null&&revision==1; } }
         private sealed class Entry
         {
             internal readonly ReminderItem Item;
@@ -309,5 +310,125 @@ namespace AppShelf
                 }
             }
         }
+    }
+
+    // Explicit profile transition protocol. Kept disconnected from ReminderStore
+    // until backup/restore supports the SQLite source of truth.
+    internal sealed class ReminderProfileTransition
+    {
+        private readonly string jsonPath, databasePath, markerPath, lockPath;
+        internal ReminderProfileTransition(string folder)
+        {
+            folder=Path.GetFullPath(folder);
+            jsonPath=Path.Combine(folder,"reminders.json");
+            databasePath=Path.Combine(folder,"reminders.sqlite");
+            markerPath=Path.Combine(folder,"reminders.sqlite.active");
+            lockPath=Path.Combine(folder,"reminders.sqlite.migration.lock");
+        }
+        private static string Fingerprint(Stream stream)
+        {
+            stream.Position=0;
+            using(var hash=System.Security.Cryptography.SHA256.Create())
+                return Convert.ToBase64String(hash.ComputeHash(stream));
+        }
+        private static bool SameDocument(ReminderDocument a,ReminderDocument b)
+        {
+            if(a==null||b==null||a.Version!=b.Version||a.HistoryStartedLocal!=b.HistoryStartedLocal||
+                a.Reminders.Count!=b.Reminders.Count) return false;
+            for(int i=0;i<a.Reminders.Count;i++) if(!a.Reminders[i].SameState(b.Reminders[i])) return false;
+            return true;
+        }
+        private FileStream Lock()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(jsonPath));
+            return new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+        }
+        private FileStream OpenSource()
+        {
+            try { return new FileStream(jsonPath,FileMode.Open,FileAccess.Read,FileShare.Read); }
+            catch(FileNotFoundException) { return null; }
+        }
+        private static string SourceToken(FileStream source)
+        {
+            return source==null?"absent":"sha256:"+Fingerprint(source);
+        }
+        private ReminderDocument ReadSource(FileStream source)
+        {
+            // Never migrate an empty profile while a known fallback exists.
+            if(source==null)
+            {
+                if(File.Exists(jsonPath+".bak")||File.Exists(jsonPath+".tmp"))
+                    throw new InvalidDataException("Original JSON missing but recovery files exist.");
+                return new ReminderDocument();
+            }
+            source.Position=0;
+            var document=(ReminderDocument)new DataContractJsonSerializer(typeof(ReminderDocument)).ReadObject(source);
+            if(document==null||document.Reminders==null||document.Version!=1||!ReminderStore.ValidHistoryBoundary(document))
+                throw new InvalidDataException("Invalid migration source.");
+            var ids=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var item in document.Reminders)
+                if(!ReminderStore.IsValid(item)||!ids.Add(item.Id))
+                    throw new InvalidDataException("Invalid or duplicate migration row.");
+            return document;
+        }
+        private void PublishMarker(string token)
+        {
+            string temp=markerPath+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try
+            {
+                byte[] bytes=Encoding.UTF8.GetBytes("AppShelf reminder SQLite profile v1\n"+token+"\n");
+                using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                { output.Write(bytes,0,bytes.Length); output.Flush(true); }
+                File.Move(temp,markerPath);
+            }
+            finally { if(File.Exists(temp)) File.Delete(temp); }
+        }
+        private string ReadMarker()
+        {
+            using(var input=new FileStream(markerPath,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                if(input.Length>256||input.Length==0) throw new InvalidDataException("Invalid SQLite profile marker.");
+                using(var reader=new StreamReader(input,Encoding.UTF8,false))
+                {
+                    string version=reader.ReadLine(), token=reader.ReadLine();
+                    if(version!="AppShelf reminder SQLite profile v1"||String.IsNullOrEmpty(token)||
+                        (token!="absent"&&!token.StartsWith("sha256:",StringComparison.Ordinal))||reader.ReadLine()!=null)
+                        throw new InvalidDataException("Invalid SQLite profile marker.");
+                    return token;
+                }
+            }
+        }
+        private SqliteReminderStore OpenVerified(out ReminderDocument document)
+        {
+            var store=new SqliteReminderStore(databasePath);
+            string warning; bool safe;
+            document=store.Load(out warning,out safe);
+            if(!safe) throw new InvalidDataException(warning);
+            return store;
+        }
+        // Source and destination are preserved on all failures. A DB left after
+        // interruption before marker publication may be adopted only if it
+        // still has initial revision and is exactly equal to the current JSON.
+        internal SqliteReminderStore Activate(out ReminderDocument document)
+        {
+            using(Lock())
+            using(var source=OpenSource())
+            {
+                string token=SourceToken(source);
+                if(File.Exists(markerPath))
+                {
+                    if(ReadMarker()!=token) throw new InvalidDataException("Legacy JSON changed after SQLite activation. Manual reconciliation required.");
+                    return OpenVerified(out document);
+                }
+                ReminderDocument original=ReadSource(source);
+                if(!File.Exists(databasePath)) SqliteReminderStore.Create(databasePath,original);
+                var store=OpenVerified(out document);
+                if(!store.IsInitialRevision||!SameDocument(original,document))
+                    throw new InvalidDataException("Unmarked SQLite database differs from JSON. Both sources preserved.");
+                PublishMarker(token);
+                return store;
+            }
+        }
+        internal bool IsActivated { get { return File.Exists(markerPath); } }
     }
 }

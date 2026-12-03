@@ -1103,6 +1103,78 @@ public static class DueReminderTests
         Console.WriteLine("PASS: SQLite migration, all row fields, incremental write, stale writer, busy retry, add/delete, invalid source/duplicate/corruption and intact JSON");
     }
 
+    private static void SqliteProfileTransition()
+    {
+        string root=Path.Combine(ConfigStore.DirectoryPath,"sqlite-transition");
+        DateTime due=new DateTime(2026,1,1,8,0,0);
+        Func<string,ReminderDocument> fixture=delegate(string title) {
+            var result=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(due)};
+            var row=HistoryItem("stable-id","once",due); row.Title=title; result.Reminders.Add(row); return result;
+        };
+        string folder=Path.Combine(root,"normal"); Directory.CreateDirectory(folder);
+        string json=Path.Combine(folder,"reminders.json"), db=Path.Combine(folder,"reminders.sqlite");
+        var legacy=new JsonReminderStore(json); legacy.Save(fixture("Original"));
+        string original=File.ReadAllText(json);
+        var transition=new ReminderProfileTransition(folder);
+        ReminderDocument document;
+        var store=transition.Activate(out document);
+        Assert(transition.IsActivated&&document.Reminders[0].Title=="Original","Activation failed");
+        document.Reminders[0].Title="New SQLite value"; store.Save(document);
+        var reopened=new ReminderProfileTransition(folder);
+        reopened.Activate(out document);
+        Assert(document.Reminders[0].Title=="New SQLite value"&&File.ReadAllText(json)==original,"Restart migrated stale JSON");
+        legacy.Save(fixture("Legacy version edited"));
+        bool refused=false;
+        try { reopened.Activate(out document); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&File.ReadAllText(json).Contains("Legacy version edited"),"Legacy edit silently ignored");
+        string warning; bool safe;
+        Assert(new SqliteReminderStore(db).Load(out warning,out safe).Reminders[0].Title=="New SQLite value"&&safe,"Legacy edit touched DB");
+        // Emulate interruption after database publication, before activation marker.
+        folder=Path.Combine(root,"interrupted"); Directory.CreateDirectory(folder);
+        json=Path.Combine(folder,"reminders.json"); db=Path.Combine(folder,"reminders.sqlite");
+        legacy=new JsonReminderStore(json); legacy.Save(fixture("Recovery"));
+        SqliteReminderStore.CreateFromJson(json,db);
+        transition=new ReminderProfileTransition(folder);
+        transition.Activate(out document);
+        Assert(transition.IsActivated&&document.Reminders[0].Title=="Recovery","Verified interrupted migration not resumed");
+        // An unmarked but different database is never silently replaced or adopted.
+        folder=Path.Combine(root,"conflict"); Directory.CreateDirectory(folder);
+        json=Path.Combine(folder,"reminders.json"); db=Path.Combine(folder,"reminders.sqlite");
+        legacy=new JsonReminderStore(json); legacy.Save(fixture("JSON"));
+        SqliteReminderStore.Create(db,fixture("SQLite"));
+        transition=new ReminderProfileTransition(folder);
+        refused=false; try { transition.Activate(out document); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&!transition.IsActivated&&File.ReadAllText(json).Contains("JSON"),"Conflicting data adopted");
+        // Same rows but advanced revision is not a fresh migration artifact.
+        folder=Path.Combine(root,"advanced"); Directory.CreateDirectory(folder);
+        json=Path.Combine(folder,"reminders.json"); db=Path.Combine(folder,"reminders.sqlite");
+        new JsonReminderStore(json).Save(fixture("Same")); SqliteReminderStore.CreateFromJson(json,db);
+        store=new SqliteReminderStore(db); document=store.Load(out warning,out safe); store.Save(document);
+        transition=new ReminderProfileTransition(folder);
+        refused=false; try { transition.Activate(out document); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&!transition.IsActivated,"Advanced unmarked DB adopted");
+        // A missing active DB must never cause a new migration from old JSON.
+        folder=Path.Combine(root,"missing"); Directory.CreateDirectory(folder);
+        json=Path.Combine(folder,"reminders.json"); db=Path.Combine(folder,"reminders.sqlite");
+        new JsonReminderStore(json).Save(fixture("Old")); transition=new ReminderProfileTransition(folder);
+        transition.Activate(out document); File.Delete(db);
+        refused=false; try { transition.Activate(out document); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&!File.Exists(db)&&transition.IsActivated,"Missing DB recreated from old JSON");
+        folder=Path.Combine(root,"new"); transition=new ReminderProfileTransition(folder);
+        transition.Activate(out document);
+        Assert(transition.IsActivated&&document.Reminders.Count==0,"New empty profile not initialized");
+        folder=Path.Combine(root,"damaged"); Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder,"reminders.json.bak"),"recovery");
+        transition=new ReminderProfileTransition(folder);
+        refused=false; try { transition.Activate(out document); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&!transition.IsActivated&&!File.Exists(Path.Combine(folder,"reminders.sqlite")),"Recovery-only JSON silently lost");
+        // Corrupt marker fails closed.
+        folder=Path.Combine(root,"new"); File.WriteAllText(Path.Combine(folder,"reminders.sqlite.active"),"bad");
+        refused=false; try { new ReminderProfileTransition(folder).Activate(out document); } catch(InvalidDataException) { refused=true; }
+        Assert(refused,"Invalid marker accepted");
+        Console.WriteLine("PASS: SQLite profile activation, idempotent restart, legacy conflict, verified interrupted migration, unmarked/advanced conflict, missing DB, recovery-only source and bad marker");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -1133,6 +1205,7 @@ public static class DueReminderTests
         IntegratedHistoryRollover();
         StorageScale();
         SqliteStorage();
+        SqliteProfileTransition();
     }
 }
 '@
