@@ -404,13 +404,21 @@ public static class DueReminderTests
             }
             Assert(ApplyTasks(w, "complete", DateTime.MinValue, one.Copy(), series.Copy()), "Future completion batch failed");
             Assert(ReminderStore.IsTaskCompleted(one) && !one.PendingAlert && !one.Active, "Future once not cancelled/completed");
+            DateTime completed;
+            Assert(ReminderStore.TryParse(one.CompletedLocal, out completed) &&
+                Math.Abs((DateTime.Now-completed).TotalSeconds)<30 &&
+                Load().Reminders[0].CompletedLocal==one.CompletedLocal, "Completion time missing or not persisted");
             ReminderItem child = live.Reminders[3];
             Assert(child.ParentId == series.Id && ReminderStore.IsTaskCompleted(child) && child.DueLocal == stale.DueLocal &&
                 series.Active && series.DueLocal == ReminderStore.ToValue(future.AddDays(1)), "Early recurring completion shifted series");
+            Assert(child.OccurrenceRepeat=="daily" && child.OriginalDueLocal==stale.DueLocal &&
+                child.CompletedLocal!=null && series.CompletedLocal==null, "Recurring completion metadata incorrect");
             Assert(!ApplyTasks(w, "complete", DateTime.MinValue, stale), "Stale recurring target completed next slot");
             Assert(ApplyTasks(w, "restore", DateTime.MinValue, one.Copy(), child.Copy()), "Restore batch failed");
             Assert(one.Active && child.Active && !ReminderStore.IsTaskCompleted(one) && !ReminderStore.IsTaskCompleted(child) &&
                 series.DueLocal == ReminderStore.ToValue(future.AddDays(1)), "Future restore altered series");
+            Assert(one.CompletedLocal==null && child.CompletedLocal==null &&
+                child.OriginalDueLocal==stale.DueLocal, "Restore left completion time or changed original slot");
             DateTime newDate = future.AddDays(3);
             Assert(ApplyTasks(w, "reschedule", newDate, move.Copy()), "Recurring move failed");
             ReminderItem moved = live.Reminders[4];
@@ -419,6 +427,9 @@ public static class DueReminderTests
             Assert(ApplyTasks(w, "reschedule", newDate.AddHours(1), moved.Copy()), "Child second move failed");
             Assert(live.Reminders.Count == 5 && moved.DueLocal == ReminderStore.ToValue(newDate.AddHours(1)), "Child move duplicated row");
             Assert(Load().Reminders[4].DueLocal == moved.DueLocal && Load().Reminders[2].DueLocal == move.DueLocal, "Move not durable");
+            Assert(moved.OriginalDueLocal==ReminderStore.ToValue(future) &&
+                moved.OccurrenceRepeat=="weekly" && Load().Reminders[4].OriginalDueLocal==moved.OriginalDueLocal,
+                "Repeated move lost original slot/series metadata");
             Check(w);
             Assert(Pending(w).Count == 0, "Early task action produced notification");
         }
@@ -786,9 +797,11 @@ public static class DueReminderTests
             Assert(act("skip","skip-once")=="ok","skip once rejected");
             ReminderItem once=Load().Reminders.Find(x=>x.Id=="skip-once");
             Assert(once.TaskSkipped && !ReminderStore.IsTaskCompleted(once) && !once.Active && !once.PendingAlert,"skip once not distinct");
+            Assert(once.SkipReason=="manual" && once.CompletedLocal==null,"manual skip metadata missing");
             Assert(act("complete","skip-once")=="rejected","skip counted complete without restore");
             Assert(act("restore","skip-once")=="ok","restore skip failed");
-            Assert(!Load().Reminders.Find(x=>x.Id=="skip-once").TaskSkipped,"restore left skipped");
+            Assert(!Load().Reminders.Find(x=>x.Id=="skip-once").TaskSkipped &&
+                Load().Reminders.Find(x=>x.Id=="skip-once").SkipReason==null,"restore left skipped or skip reason");
             Assert(!MainWindow.HasOtherSeriesTasksToday(snap(),"skip-once"),"one-time skip shows whole day");
             Assert(MainWindow.HasOtherSeriesTasksToday(snap(),firstId),"hourly series missing whole day option");
             Assert(act("complete",firstId)=="ok","complete projected first");
@@ -802,6 +815,11 @@ public static class DueReminderTests
             Assert(Array.FindAll(after.Rows,x=>x.Skipped).Length==23 && Array.FindAll(after.Rows,x=>x.Completed).Length==1,
                 "skip day altered completed or missed slots");
             Assert(Load().Reminders[0].DueLocal==ReminderStore.ToValue(first.AddDays(1)),"next day cadence changed");
+            Assert(Load().Reminders.FindAll(x=>x.TaskSkipped && x.SkipReason=="manual" &&
+                x.OccurrenceRepeat=="hourly" && x.OriginalDueLocal==x.DueLocal).Count==23,
+                "projected skip metadata missing");
+            Assert(Load().Reminders.Find(x=>x.Id==firstId).CompletedLocal!=null,
+                "projected completion time missing");
             Assert(act("restore",nextId)=="ok" && !Array.Find(snap().Rows,x=>x.Id==nextId).Skipped,"restore detached skip failed");
             Assert(!MainWindow.HasOtherSeriesTasksToday(snap(),nextId),"last unfinished occurrence shows whole day");
             string anotherId=ReminderStore.OccurrenceId(root,first.AddHours(2));

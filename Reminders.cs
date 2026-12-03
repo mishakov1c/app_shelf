@@ -84,6 +84,22 @@ namespace AppShelf
         [DataMember(Name = "taskSkipped", EmitDefaultValue = false)]
         public bool TaskSkipped;
 
+        // Optional history metadata. Legacy rows may not contain these facts.
+        // OriginalDueLocal is the first known planned slot, not a fabricated
+        // pre-upgrade date. DueLocal remains the date counted in statistics.
+        [DataMember(Name = "originalDueLocal", EmitDefaultValue = false)]
+        public string OriginalDueLocal;
+
+        [DataMember(Name = "completedLocal", EmitDefaultValue = false)]
+        public string CompletedLocal;
+
+        [DataMember(Name = "skipReason", EmitDefaultValue = false)]
+        public string SkipReason;
+
+        // Detached occurrences use Repeat=once; retain the series rule at detachment.
+        [DataMember(Name = "occurrenceRepeat", EmitDefaultValue = false)]
+        public string OccurrenceRepeat;
+
         // Slots detached ahead of the parent cursor. Kept on the series, not
         // derived from history (which the user may delete). Never mutate arrays in place.
         [DataMember(Name = "excludedSlots", EmitDefaultValue = false)]
@@ -113,7 +129,10 @@ namespace AppShelf
                 QuietHoursEnabled == other.QuietHoursEnabled && QuietStartHour == other.QuietStartHour &&
                 QuietEndHour == other.QuietEndHour && ParentId == other.ParentId &&
                 PendingAlert == other.PendingAlert && Snoozed == other.Snoozed &&
-                TaskCompleted == other.TaskCompleted && TaskSkipped == other.TaskSkipped && EqualSlots(ExcludedSlots, other.ExcludedSlots);
+                TaskCompleted == other.TaskCompleted && TaskSkipped == other.TaskSkipped &&
+                OriginalDueLocal == other.OriginalDueLocal && CompletedLocal == other.CompletedLocal &&
+                SkipReason == other.SkipReason && OccurrenceRepeat == other.OccurrenceRepeat &&
+                EqualSlots(ExcludedSlots, other.ExcludedSlots);
         }
 
         internal void ApplyFrom(ReminderItem other)
@@ -125,6 +144,8 @@ namespace AppShelf
             QuietEndHour = other.QuietEndHour; ParentId = other.ParentId;
             PendingAlert = other.PendingAlert; Snoozed = other.Snoozed;
             TaskCompleted = other.TaskCompleted; TaskSkipped = other.TaskSkipped;
+            OriginalDueLocal = other.OriginalDueLocal; CompletedLocal = other.CompletedLocal;
+            SkipReason = other.SkipReason; OccurrenceRepeat = other.OccurrenceRepeat;
             ExcludedSlots = other.ExcludedSlots == null ? null : (string[])other.ExcludedSlots.Clone();
         }
     }
@@ -322,6 +343,15 @@ namespace AppShelf
                  item.Repeat != "monthly" && item.Repeat != "yearly" &&
                  !IsWeekdayRepeat(item.Repeat))) return false;
             if (item.TaskSkipped && (item.Active || item.Repeat != "once" || item.PendingAlert || item.TaskCompleted != false)) return false;
+            DateTime metadataDate;
+            if (item.OriginalDueLocal != null && (item.Repeat != "once" || !TryParse(item.OriginalDueLocal, out metadataDate))) return false;
+            if (item.CompletedLocal != null && (!IsTaskCompleted(item) || !TryParse(item.CompletedLocal, out metadataDate))) return false;
+            if (item.SkipReason != null && (!item.TaskSkipped ||
+                (item.SkipReason != "manual" && item.SkipReason != "dayEnded"))) return false;
+            if (item.OccurrenceRepeat != null && (item.Repeat != "once" || String.IsNullOrEmpty(item.ParentId) ||
+                (item.OccurrenceRepeat != "hourly" && item.OccurrenceRepeat != "daily" &&
+                 item.OccurrenceRepeat != "weekly" && item.OccurrenceRepeat != "monthly" &&
+                 item.OccurrenceRepeat != "yearly" && !IsWeekdayRepeat(item.OccurrenceRepeat)))) return false;
             if (item.ExcludedSlots != null)
             {
                 if (item.Repeat == "once" || !String.IsNullOrEmpty(item.ParentId) || item.ExcludedSlots.Length > 24)
@@ -402,26 +432,18 @@ namespace AppShelf
             if (!IsValid(item)) throw new InvalidDataException(UiLanguage.T("Некорректное напоминание.", "Invalid reminder."));
             DateTime date;
             TryParse(item.DueLocal, out date);
-            ReminderItem next = new ReminderItem
-            {
-                Id = item.Id, Title = item.Title, DueLocal = item.DueLocal, Repeat = item.Repeat,
-                Active = item.Active, RepeatDay = item.RepeatDay, RepeatMonth = item.RepeatMonth,
-                RepeatWeekdays = item.RepeatWeekdays, RepeatHours = item.RepeatHours,
-                QuietHoursEnabled = item.QuietHoursEnabled,
-                QuietStartHour = item.QuietStartHour, QuietEndHour = item.QuietEndHour,
-                ParentId = item.ParentId, PendingAlert = item.PendingAlert,
-                TaskCompleted = item.TaskCompleted, TaskSkipped = item.TaskSkipped,
-                ExcludedSlots = item.ExcludedSlots == null ? null : (string[])item.ExcludedSlots.Clone(),
-                // Older saved snoozes have no marker, but active child occurrences
-                // only arise from user rescheduling/snoozing.
-                Snoozed = item.Snoozed || (item.Repeat == "once" && item.Active &&
-                    !String.IsNullOrWhiteSpace(item.ParentId))
-            };
+            ReminderItem next = item.Copy();
+            // Older saved snoozes have no marker, but active child occurrences
+            // only arise from user rescheduling/snoozing.
+            next.Snoozed = item.Snoozed || (item.Repeat == "once" && item.Active &&
+                !String.IsNullOrWhiteSpace(item.ParentId));
             if (date > now || !item.Active) return next;
             if (item.Repeat == "once")
             {
                 next.Active = false;
                 next.TaskCompleted = false;
+                next.CompletedLocal = null;
+                next.SkipReason = null;
             }
             else if (item.Repeat == "hourly")
             {
@@ -939,18 +961,16 @@ namespace AppShelf
                             DateTime postponedTo = ReminderStore.FirstNonQuietHour(quietRule, from);
                             if (postponedTo > now)
                             {
-                                ReminderItem postponed = new ReminderItem
-                                {
-                                    Id = item.Id, Title = item.Title, ParentId = item.ParentId,
-                                    Repeat = "once", Active = true,
-                                    DueLocal = ReminderStore.ToValue(postponedTo),
-                                    RepeatDay = item.RepeatDay, RepeatMonth = item.RepeatMonth,
-                                    RepeatWeekdays = item.RepeatWeekdays, RepeatHours = item.RepeatHours,
-                                    QuietHoursEnabled = quietRule.QuietHoursEnabled,
-                                    QuietStartHour = quietRule.QuietStartHour,
-                                    QuietEndHour = quietRule.QuietEndHour,
-                                    PendingAlert = false, Snoozed = item.Snoozed, TaskCompleted = false
-                                };
+                                ReminderItem postponed = item.Copy();
+                                postponed.OriginalDueLocal = item.OriginalDueLocal ?? item.DueLocal;
+                                postponed.DueLocal = ReminderStore.ToValue(postponedTo);
+                                postponed.QuietHoursEnabled = quietRule.QuietHoursEnabled;
+                                postponed.QuietStartHour = quietRule.QuietStartHour;
+                                postponed.QuietEndHour = quietRule.QuietEndHour;
+                                postponed.PendingAlert = false;
+                                postponed.TaskCompleted = false;
+                                postponed.CompletedLocal = null;
+                                postponed.SkipReason = null;
                                 pending.Reminders[i] = postponed;
                                 skipped.Add(new KeyValuePair<ReminderItem, ReminderItem>(item, postponed));
                                 continue;
@@ -995,6 +1015,7 @@ namespace AppShelf
                             Id = occurrenceId, ParentId = item.Id,
                             Title = item.Title, DueLocal = ReminderStore.ToValue(firedAt),
                             Repeat = "once", Active = false, PendingAlert = true, TaskCompleted = false,
+                            OriginalDueLocal = ReminderStore.ToValue(firedAt), OccurrenceRepeat = item.Repeat,
                             QuietHoursEnabled = item.Repeat == "hourly" && item.QuietHoursEnabled,
                             QuietStartHour = item.Repeat == "hourly" ? item.QuietStartHour : null,
                             QuietEndHour = item.Repeat == "hourly" ? item.QuietEndHour : null
@@ -1021,28 +1042,13 @@ namespace AppShelf
                 _dueReminderSaveFailed = false;
                 foreach (KeyValuePair<ReminderItem, ReminderItem> change in skipped)
                 {
-                    change.Key.DueLocal = change.Value.DueLocal;
-                    change.Key.QuietHoursEnabled = change.Value.QuietHoursEnabled;
-                    change.Key.QuietStartHour = change.Value.QuietStartHour;
-                    change.Key.QuietEndHour = change.Value.QuietEndHour;
-                    change.Key.Snoozed = change.Value.Snoozed;
-                    change.Key.TaskCompleted = change.Value.TaskCompleted;
-                    change.Key.ExcludedSlots = change.Value.ExcludedSlots;
+                    change.Key.ApplyFrom(change.Value);
                 }
                 int occurrenceIndex = 0;
                 foreach (KeyValuePair<ReminderItem, ReminderItem> change in due)
                 {
                     // Preserve references held by an open reminder editor.
-                    change.Key.Active = change.Value.Active;
-                    change.Key.PendingAlert = change.Key.Repeat == "once"
-                        ? true : change.Value.PendingAlert;
-                    change.Key.DueLocal = change.Value.DueLocal;
-                    change.Key.RepeatDay = change.Value.RepeatDay;
-                    change.Key.RepeatMonth = change.Value.RepeatMonth;
-                    change.Key.RepeatWeekdays = change.Value.RepeatWeekdays;
-                    change.Key.Snoozed = change.Value.Snoozed;
-                    change.Key.TaskCompleted = change.Value.TaskCompleted;
-                    change.Key.ExcludedSlots = change.Value.ExcludedSlots;
+                    change.Key.ApplyFrom(change.Value);
                     ReminderItem alertItem = change.Key.Repeat == "once"
                         ? change.Key : newOccurrences[occurrenceIndex++];
                     _pendingReminderNames.Add(alertItem.Title);
@@ -1090,18 +1096,10 @@ namespace AppShelf
             {
                 ReminderItem item = pending.Reminders[i];
                 if (!selected.Contains(item.Id) || !item.PendingAlert) continue;
-                ReminderItem copy = new ReminderItem
-                {
-                    Id = item.Id, Title = item.Title, DueLocal = item.DueLocal,
-                    Repeat = item.Repeat, Active = item.Active, RepeatDay = item.RepeatDay,
-                    RepeatMonth = item.RepeatMonth, RepeatWeekdays = item.RepeatWeekdays,
-                    RepeatHours = item.RepeatHours, ParentId = item.ParentId,
-                    QuietHoursEnabled = item.QuietHoursEnabled,
-                    QuietStartHour = item.QuietStartHour, QuietEndHour = item.QuietEndHour,
-                    PendingAlert = false, Snoozed = item.Snoozed,
-                    // Acknowledgement alone cannot promote a legacy pending row to done.
-                    TaskCompleted = item.TaskCompleted ?? false
-                };
+                ReminderItem copy = item.Copy();
+                copy.PendingAlert = false;
+                // Acknowledgement alone cannot promote a legacy pending row to done.
+                copy.TaskCompleted = item.TaskCompleted ?? false;
                 pending.Reminders[i] = copy;
                 changed.Add(item);
             }
@@ -1172,6 +1170,7 @@ namespace AppShelf
                         {
                             Id = occurrenceId, ParentId = original.Id,
                             Title = original.Title, DueLocal = original.DueLocal, Repeat = "once",
+                            OriginalDueLocal = original.DueLocal, OccurrenceRepeat = original.Repeat,
                             QuietHoursEnabled = original.Repeat == "hourly" && original.QuietHoursEnabled,
                             QuietStartHour = original.Repeat == "hourly" ? original.QuietStartHour : null,
                             QuietEndHour = original.Repeat == "hourly" ? original.QuietEndHour : null
@@ -1203,6 +1202,7 @@ namespace AppShelf
                         row.QuietStartHour = row.QuietHoursEnabled ? rule.QuietStartHour : null;
                         row.QuietEndHour = row.QuietHoursEnabled ? rule.QuietEndHour : null;
                     }
+                    ApplyHistoryMetadata(row, action, original.DueLocal, now);
                     if (!ReminderStore.IsValid(row)) return false;
                     if (recurring)
                     {
@@ -1227,6 +1227,16 @@ namespace AppShelf
             _reminderDocument.Reminders.AddRange(additions);
             RefreshReminderViewsAfterMutation();
             return true;
+        }
+
+        // Record facts at the same atomic write as the status change. Restore
+        // removes the current result, not the stable identity or original slot.
+        private static void ApplyHistoryMetadata(ReminderItem row, string action, string previousDue, DateTime now)
+        {
+            if (action == "reschedule" && row.OriginalDueLocal == null)
+                row.OriginalDueLocal = previousDue;
+            row.CompletedLocal = action == "complete" ? ReminderStore.ToValue(now) : null;
+            row.SkipReason = action == "skip" ? "manual" : null;
         }
 
         // Preserve the delivered-alert entry point; UI/API task operations use snapshots.
@@ -1282,6 +1292,7 @@ namespace AppShelf
                 {
                     Id = ReminderStore.OccurrenceId(series, slot), ParentId = series.Id, Title = series.Title,
                     Repeat = "once", DueLocal = ReminderStore.ToValue(slot), Active = false,
+                    OriginalDueLocal = ReminderStore.ToValue(slot), OccurrenceRepeat = series.Repeat,
                     TaskCompleted = action == "complete", TaskSkipped = action == "skip",
                     QuietHoursEnabled = series.Repeat == "hourly" && series.QuietHoursEnabled,
                     QuietStartHour = series.Repeat == "hourly" ? series.QuietStartHour : null,
@@ -1363,6 +1374,7 @@ namespace AppShelf
                     ReminderItem updated;
                     ReminderItem detached = DetachFutureSlot(pending.Reminders[index], slot, action, when, out updated);
                     if (detached == null || detached.Id != target.Id) return false;
+                    ApplyHistoryMetadata(detached, action, target.DueLocal, now);
                     pending.Reminders[index] = updated;
                     pending.Reminders.Add(detached);
                 }
@@ -1392,6 +1404,7 @@ namespace AppShelf
                         row.QuietStartHour = row.QuietHoursEnabled ? rule.QuietStartHour : null;
                         row.QuietEndHour = row.QuietHoursEnabled ? rule.QuietEndHour : null;
                     }
+                    ApplyHistoryMetadata(row, action, original.DueLocal, now);
                     if (!ReminderStore.IsValid(row)) return false;
                     pending.Reminders[index] = row;
                 }
@@ -1453,6 +1466,9 @@ namespace AppShelf
                     if (rule.Repeat == "yearly")
                         edited.RepeatMonth = keepAnchor ? existing.RepeatMonth ?? chosen.Month : chosen.Month;
                 }
+                if (edited.Repeat == "once")
+                    edited.OriginalDueLocal = existing != null && existing.Repeat == "once"
+                        ? existing.OriginalDueLocal ?? existing.DueLocal : edited.DueLocal;
                 return ReminderStore.IsValid(edited) ? edited : null;
             }
             catch (ArgumentOutOfRangeException) { return null; }
@@ -2710,6 +2726,12 @@ namespace AppShelf
                     Version = _reminderDocument.Version,
                     Reminders = new List<ReminderItem>(_reminderDocument.Reminders)
                 };
+                if (edited.Repeat == "once")
+                {
+                    edited.OriginalDueLocal = existing != null && existing.Repeat == "once"
+                        ? existing.OriginalDueLocal ?? existing.DueLocal : edited.DueLocal;
+                    edited.OccurrenceRepeat = existing == null ? null : existing.OccurrenceRepeat;
+                }
                 if (existing == null) pending.Reminders.Add(edited);
                 else
                 {
