@@ -34,15 +34,21 @@ To update, open **⋯ → Updates** (AppShelf, Plugins, Automatic checks). The A
 
 ## Plugins
 
-| Plugin | Purpose | Status |
+Install only the tools you need. All three main plugins listed below are free, open source and distributed as separate `.asplugin` packages.
+
+| Plugin / source code | Purpose | Download package |
 | --- | --- | --- |
-| [NetworkPlugin](https://github.com/mishakov1c/app_shelf_network) | Network checks and diagnostics | [Download](https://github.com/mishakov1c/app_shelf_network/releases) |
-| [ClipboardPlugin](https://github.com/mishakov1c/app_shelf_clipboard) | Clipboard history | [Pre-releases available](https://github.com/mishakov1c/app_shelf_clipboard/releases); no stable release yet |
-| Notes / Stocks | API examples, simulated stock quotes | [Demo packages](https://github.com/mishakov1c/app_shelf/releases/latest) |
+| [My Day (MyDayPlugin)](https://github.com/mishakov1c/app_shelf_myday) | Today's tasks: create, complete, reschedule, skip and restore; remaining-task indicator. | [Stable 0.1.5](https://github.com/mishakov1c/app_shelf_myday/releases/download/v0.1.5/MyDayPlugin-0.1.5.asplugin) · [All releases](https://github.com/mishakov1c/app_shelf_myday/releases) |
+| [Clipboard (ClipboardPlugin)](https://github.com/mishakov1c/app_shelf_clipboard) | Local text and image history, search, favorites, pins and quick paste; Windows x64. | [Stable 0.5.6](https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.6/ClipboardPlugin-0.5.6.asplugin) · [All releases](https://github.com/mishakov1c/app_shelf_clipboard/releases) |
+| [Network (NetworkPlugin)](https://github.com/mishakov1c/app_shelf_network) | Reachability, latency and network diagnostics; Preview also adds VPN/TUN, exit country and public IP. | [Stable 1.0.3](https://github.com/mishakov1c/app_shelf_network/releases/download/v1.0.3/NetworkPlugin-1.0.3.asplugin) · [Preview 1.2.1](https://github.com/mishakov1c/app_shelf_network/releases/download/v1.2.1/NetworkPlugin-1.2.1.asplugin) · [All releases](https://github.com/mishakov1c/app_shelf_network/releases) |
 
-Open **⋯ → Plugin manager** to install and explicitly enable a trusted package. Clipboard history is local and unencrypted in the current pre-release. Avoid recording secrets.
+Notes / Stocks are [API demonstration packages in AppShelf releases](https://github.com/mishakov1c/app_shelf/releases/latest); Stocks uses simulated quotes.
 
-[Plugin directory and installation](docs/plugins.md)
+Download a trusted `.asplugin` package, open **⋯ → Plugin manager**, install it and explicitly enable it. Add its bottom-panel indicator if desired. Subsequent updates are available in AppShelf's update center. Previews are a separate optional channel.
+
+Plugins run with your Windows user privileges, not in a security sandbox. Clipboard history is local and unencrypted. Avoid recording secrets.
+
+[Plugin directory and installation](docs/plugins.md) · [Architecture and API](docs/plugin-architecture.md)
 
 ## Keyboard shortcuts
 

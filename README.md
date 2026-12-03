@@ -50,13 +50,19 @@ Windows 10/11 · .NET Framework 4.8 · [GPL-3.0-only](LICENSE)
 
 ## Плагины
 
-| Плагин | Назначение | Статус |
-| --- | --- | --- |
-| [NetworkPlugin](https://github.com/mishakov1c/app_shelf_network) | Сетевые проверки и диагностика | [Скачать](https://github.com/mishakov1c/app_shelf_network/releases) |
-| [ClipboardPlugin](https://github.com/mishakov1c/app_shelf_clipboard) | История буфера обмена | [Предварительные выпуски](https://github.com/mishakov1c/app_shelf_clipboard/releases); стабильной версии пока нет |
-| Notes / Stocks | Примеры API, котировки демонстрационные | [Демонстрационные пакеты](https://github.com/mishakov1c/app_shelf/releases/latest) |
+Устанавливайте только нужные инструменты. Все перечисленные ниже основные плагины бесплатны, имеют открытый исходный код и распространяются отдельными пакетами `.asplugin`.
 
-Откройте «⋯ → Менеджер плагинов», установите доверенный `.asplugin` и явно включите его. Плагины работают с правами пользователя, не в песочнице. История ClipboardPlugin локальная и не зашифрована; не записывайте секреты.
+| Плагин / исходный код | Назначение | Скачать пакет |
+| --- | --- | --- |
+| [Мой день (MyDayPlugin)](https://github.com/mishakov1c/app_shelf_myday) | Дела на сегодня: создание, выполнение, перенос, пропуск и восстановление; индикатор оставшихся дел. | [Стабильная 0.1.5](https://github.com/mishakov1c/app_shelf_myday/releases/download/v0.1.5/MyDayPlugin-0.1.5.asplugin) · [Все версии](https://github.com/mishakov1c/app_shelf_myday/releases) |
+| [Буфер обмена (ClipboardPlugin)](https://github.com/mishakov1c/app_shelf_clipboard) | Локальная история текста и изображений, поиск, избранное, закрепление и быстрая вставка; Windows x64. | [Стабильная 0.5.6](https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.6/ClipboardPlugin-0.5.6.asplugin) · [Все версии](https://github.com/mishakov1c/app_shelf_clipboard/releases) |
+| [Сеть (NetworkPlugin)](https://github.com/mishakov1c/app_shelf_network) | Проверки доступности, задержки и диагностика сети; в Preview также VPN/TUN, страна выхода и внешний IP. | [Стабильная 1.0.3](https://github.com/mishakov1c/app_shelf_network/releases/download/v1.0.3/NetworkPlugin-1.0.3.asplugin) · [Preview 1.2.1](https://github.com/mishakov1c/app_shelf_network/releases/download/v1.2.1/NetworkPlugin-1.2.1.asplugin) · [Все версии](https://github.com/mishakov1c/app_shelf_network/releases) |
+
+Демонстрационные пакеты Notes / Stocks — [примеры API в выпусках AppShelf](https://github.com/mishakov1c/app_shelf/releases/latest); котировки в Stocks имитируются.
+
+Скачайте нужный `.asplugin`, откройте «⋯ → Менеджер плагинов», установите доверенный пакет и явно включите его. При необходимости добавьте его индикатор на нижнюю панель. Последующие обновления доступны в центре обновлений AppShelf. Предварительные версии — отдельный необязательный канал.
+
+Плагины работают с правами пользователя, не в песочнице. История ClipboardPlugin локальная и не зашифрована; не записывайте секреты.
 
 [Каталог плагинов и установка](docs/plugins.md) · [Архитектура и API](docs/plugin-architecture.md)
 

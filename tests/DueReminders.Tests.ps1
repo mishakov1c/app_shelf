@@ -1084,6 +1084,15 @@ public static class DueReminderTests
         try { storage.QueryHistory(start.Date,start.Date.AddDays(2),null,7,0,7,null); }
         catch(ArgumentException) {invalidQuery=true;}
         Assert(invalidQuery,"Unversioned continuation accepted");
+        var queryWatch=System.Diagnostics.Stopwatch.StartNew();
+        var yearHistory=storage.QueryHistory(start.Date,start.Date.AddDays(366),null,0,0,8,null);
+        queryWatch.Stop(); long yearMs=queryWatch.ElapsedMilliseconds;
+        Assert(yearHistory.Completed+yearHistory.Skipped==17552&&yearHistory.Days.Count==366,"Indexed annual totals");
+        queryWatch.Restart();
+        for(int n=0;n<10;n++)
+            storage.QueryHistory(start.Date,start.Date.AddDays(30),null,0,0,8,yearHistory.Revision);
+        queryWatch.Stop();
+        Console.WriteLine("SQLITE HISTORY QUERY BENCHMARK rows=100000 annualMs="+yearMs+" tenMonthQueriesMs="+queryWatch.ElapsedMilliseconds);
         var stale=new SqliteReminderStore(db); var staleDoc=stale.Load(out warning,out safe); Assert(safe,"Stale test load");
         loaded.Reminders[50000].Title="Изменено";
         watch.Restart(); storage.Save(loaded); watch.Stop(); long save=watch.ElapsedMilliseconds;
@@ -1314,6 +1323,66 @@ public static class DueReminderTests
         Console.WriteLine("PASS: startup selects native SQLite; unavailable native library fallback only before activation");
     }
 
+    private static void SqliteHistoryUi()
+    {
+        string directory=Path.Combine(ConfigStore.DirectoryPath,"sqlite-history-ui");
+        Directory.CreateDirectory(directory);
+        DateTime today=DateTime.Now.Date, from=today.AddDays(-220);
+        var document=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(from)};
+        for(int i=0;i<10000;i++)
+        {
+            var row=HistoryItem("ui-history-"+i,"once",from.AddMinutes(30L*i));
+            row.Active=false; row.TaskCompleted=i%2==0; row.TaskSkipped=i%2!=0;
+            row.CompletedLocal=row.TaskSkipped?null:ReminderStore.ToValue(from.AddMinutes(30L*i+1));
+            row.SkipReason=row.TaskSkipped?"manual":null;
+            row.ParentId="ui-series-"+(i%25); row.OccurrenceRepeat="daily";
+            document.Reminders.Add(row);
+        }
+        string json=Path.Combine(directory,"reminders.json");
+        new JsonReminderStore(json).Save(document);
+        byte[] legacy=File.ReadAllBytes(json);
+        IReminderStore previous=ReminderStore.SelectBackend(SqliteProfileReminderStore.ForStartup(directory));
+        MainWindow window=null;
+        try
+        {
+            Assert(ReminderStore.SupportsHistoryQueries,"Active profile lacks history");
+            window=Open();
+            MethodInfo reconcile=typeof(MainWindow).GetMethod("ReconcileReminderHistory",Private);
+            Assert((bool)reconcile.Invoke(window,new object[]{today.AddHours(12)}),"Active profile reconciliation");
+            MethodInfo handler=typeof(MainWindow).GetMethod("CreatePluginHistoryResult",Private);
+            var request=new PluginHistoryQuery {Sequence=1,From=from.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture),
+                Until=today.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture)};
+            Func<PluginHistoryResult> query=delegate {return (PluginHistoryResult)handler.Invoke(window,new object[]{request,today.AddHours(12)});};
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            var first=query(); watch.Stop(); long firstMs=watch.ElapsedMilliseconds;
+            Assert(first.Status=="ok"&&first.Completed==5000&&first.Skipped==5000&&first.Rows.Length==8&&
+                first.MoreRows&&first.MoreSeries&&first.HistoryStartedLocal==document.HistoryStartedLocal&&first.ReconciledUntil==request.Until,
+                "Active profile IPC history totals/coverage");
+            request.Revision=first.Revision; request.RowOffset=8; request.SeriesOffset=8;
+            var next=query();
+            Assert(next.Status=="ok"&&next.Revision==first.Revision&&next.Rows[0].Id=="ui-history-8","Active profile IPC continuation");
+            var live=(ReminderDocument)Get(window,"_reminderDocument");
+            Assert(ApplyTasks(window,"restore",DateTime.MinValue,live.Reminders[0].Copy()),"Active profile historical restore");
+            Assert(query().Status=="stale","History IPC accepted stale revision after restore");
+            request.Revision=null; request.RowOffset=0; request.SeriesOffset=0;
+            var refreshed=query();
+            Assert(refreshed.Status=="ok"&&refreshed.Completed==4999&&refreshed.Skipped==5000&&
+                refreshed.Rows[0].Id=="ui-history-1","History IPC did not reflect restore");
+            string warning; bool safe;
+            var persisted=ReminderStore.ReadPersisted(out warning,out safe);
+            Assert(safe&&!ReminderStore.IsTaskClosed(persisted.Reminders[0])&&persisted.Reminders[0].RestoredLocal!=null,
+                "Restore was not committed to SQLite");
+            Assert(Convert.ToBase64String(legacy)==Convert.ToBase64String(File.ReadAllBytes(json)),"Active profile changed legacy JSON");
+            Console.WriteLine("SQLITE HISTORY UI BENCHMARK rows=10000 firstYearQueryMs="+firstMs);
+            Console.WriteLine("PASS: active SQLite profile history IPC, coverage, paging, restore, stale revision and immutable migration source");
+        }
+        finally
+        {
+            if(window!=null)window.Close();
+            ReminderStore.SelectBackend(previous);
+        }
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -1346,6 +1415,7 @@ public static class DueReminderTests
         SqliteStorage();
         SqliteProfileTransition();
         SqliteBackupAndRollback();
+        SqliteHistoryUi();
         SqliteStartupSelection();
     }
 }
