@@ -1,0 +1,23 @@
+name: SQLite single EXE experiment
+on:
+  push:
+    branches:
+      - experiment/windows-sqlite-single-exe
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile and run standalone .NET Framework SQLite probe
+        shell: powershell
+        run: |
+          & .\experiments\sqlite-single-exe\Run-Probe.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'SQLite probe failed' }
