@@ -553,6 +553,72 @@ namespace AppShelf
             _minutes = AddPart("ReminderMinutes", UiLanguage.T("Минуты (00–59), шаг 1 минута", "Minutes (00–59), 1-minute step"), value.Minute, 59, 2);
         }
 
+        public void SetTime(TimeSpan value)
+        {
+            _hours.Text = value.Hours.ToString("D2", CultureInfo.InvariantCulture);
+            _minutes.Text = value.Minutes.ToString("D2", CultureInfo.InvariantCulture);
+        }
+
+        private bool TryPasteClock(string text)
+        {
+            if (String.IsNullOrEmpty(text)) return false;
+            string[] parts = text.Trim().Split(':');
+            int h, m;
+            if (parts.Length != 2 || !TryPart(parts[0], 23, out h) || !TryPart(parts[1], 59, out m)) return false;
+            SetTime(new TimeSpan(h, m, 0));
+            return true;
+        }
+
+        // Fixed clock choices keep the selected date. Relative choices explicitly
+        // set both date and clock, including a rollover at midnight.
+        internal FrameworkElement QuickChoices(DatePicker date, Func<DateTime> now, Action dateReplaced)
+        {
+            StackPanel panel = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            panel.Children.Add(new TextBlock { Text = UiLanguage.T("Быстрый выбор времени", "Quick time"),
+                Foreground = FluentUi.Foreground, FontSize = 12, Margin = new Thickness(0, 0, 0, 4) });
+            WrapPanel clocks = new WrapPanel();
+            foreach (int hour in new int[] { 8, 9, 12, 18, 20, 22 })
+            {
+                int selected = hour;
+                Button button = QuickButton(hour.ToString("D2", CultureInfo.InvariantCulture) + ":00",
+                    "QuickTime" + hour.ToString(CultureInfo.InvariantCulture),
+                    delegate { SetTime(TimeSpan.FromHours(selected)); });
+                clocks.Children.Add(button);
+            }
+            panel.Children.Add(clocks);
+            WrapPanel relative = new WrapPanel();
+            foreach (int minutes in new int[] { 15, 30, 60 })
+            {
+                int selected = minutes;
+                relative.Children.Add(QuickButton(minutes == 60 ? UiLanguage.T("+1 час", "+1 hour") :
+                    "+" + minutes.ToString(CultureInfo.InvariantCulture) + UiLanguage.T(" мин", " min"),
+                    "QuickAfter" + minutes.ToString(CultureInfo.InvariantCulture),
+                    delegate { SetRelativeDate(date, now().AddMinutes(selected), dateReplaced); }));
+            }
+            relative.Children.Add(QuickButton(UiLanguage.T("Завтра 09:00", "Tomorrow 09:00"), "QuickTomorrow",
+                delegate { SetRelativeDate(date, now().Date.AddDays(1).AddHours(9), dateReplaced); }));
+            panel.Children.Add(relative);
+            return panel;
+        }
+
+        private void SetRelativeDate(DatePicker date, DateTime value, Action dateReplaced)
+        {
+            date.SelectedDate = value.Date;
+            date.Text = value.ToString("d", CultureInfo.CurrentCulture);
+            SetTime(value.TimeOfDay);
+            if (dateReplaced != null) dateReplaced();
+        }
+
+        private static Button QuickButton(string label, string name, Action click)
+        {
+            Button button = new Button { Name = name, Content = label,
+                Margin = new Thickness(0, 0, 5, 5), Padding = new Thickness(8, 3, 8, 3),
+                MinHeight = 27, MinWidth = 0, FontSize = 12 };
+            System.Windows.Automation.AutomationProperties.SetName(button, label);
+            button.Click += delegate { click(); };
+            return button;
+        }
+
         private static bool TryPart(string text, int maximum, out int value)
         {
             value = 0;
@@ -598,7 +664,7 @@ namespace AppShelf
             TextBox input = new TextBox { Name = name, Text = initial.ToString("D2", CultureInfo.InvariantCulture),
                 MinWidth = 0, MaxLength = 2, Padding = new Thickness(3, 4, 3, 4),
                 VerticalContentAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center,
-                ToolTip = label + UiLanguage.T(". Клавиши ↑/↓ изменяют выбранное поле; границы не переносят дату или соседнее поле.", ". Use the up/down arrow keys to change this field; limits do not carry over to the date or adjacent field.") };
+                ToolTip = label + UiLanguage.T(". Стрелки и колесо изменяют поле; можно вставить ЧЧ:ММ целиком. Границы не меняют дату.", ". Use arrows or wheel; paste HH:mm to set both fields. Limits do not change the date.") };
             System.Windows.Automation.AutomationProperties.SetName(input, label);
             SetRowSpan(input, 2); part.Children.Add(input);
             Button up = Arrow("▴", UiLanguage.T("Увеличить: ", "Increase: ") + label, delegate { Step(input, maximum, 1); });
@@ -611,11 +677,27 @@ namespace AppShelf
                 up.IsEnabled = valid && number < maximum; down.IsEnabled = valid && number > 0;
             };
             input.TextChanged += delegate { update(); };
-            input.PreviewTextInput += delegate(object sender, TextCompositionEventArgs e) { e.Handled = !Accepts(input, e.Text, maximum); };
+            input.PreviewTextInput += delegate(object sender, TextCompositionEventArgs e)
+            {
+                if (name == "ReminderHours" && e.Text == ":")
+                {
+                    int hour;
+                    if (TryPart(input.Text, maximum, out hour)) { _minutes.Focus(); _minutes.SelectAll(); }
+                    e.Handled = true; return;
+                }
+                if (e.Text != null && e.Text.IndexOf(':') >= 0 && TryPasteClock(e.Text))
+                { e.Handled = true; return; }
+                e.Handled = !Accepts(input, e.Text, maximum);
+            };
             DataObject.AddPastingHandler(input, delegate(object sender, DataObjectPastingEventArgs e)
             {
-                if (!e.DataObject.GetDataPresent(DataFormats.UnicodeText) ||
-                    !Accepts(input, e.DataObject.GetData(DataFormats.UnicodeText) as string, maximum)) e.CancelCommand();
+                string pasted = e.DataObject.GetDataPresent(DataFormats.UnicodeText)
+                    ? e.DataObject.GetData(DataFormats.UnicodeText) as string : null;
+                if (pasted != null && pasted.IndexOf(':') >= 0)
+                {
+                    TryPasteClock(pasted); e.CancelCommand(); return;
+                }
+                if (!Accepts(input, pasted, maximum)) e.CancelCommand();
             });
             input.GotKeyboardFocus += delegate { input.SelectAll(); };
             input.LostKeyboardFocus += delegate
@@ -627,6 +709,13 @@ namespace AppShelf
             {
                 if (e.Key != Key.Up && e.Key != Key.Down) return;
                 Step(input, maximum, e.Key == Key.Up ? 1 : -1); e.Handled = true;
+            };
+            input.PreviewMouseWheel += delegate(object sender, MouseWheelEventArgs e)
+            {
+                int number;
+                if (e.Delta == 0 || !TryPart(input.Text, maximum, out number)) return;
+                Step(input, maximum, e.Delta > 0 ? 1 : -1);
+                e.Handled = true;
             };
             update();
             return input;
@@ -2315,16 +2404,24 @@ namespace AppShelf
         private void ShowReminderTaskReschedule(ReminderItem expected)
         {
             if (!_remindersCanSave) return;
-            Window dialog = NewReminderWindow(UiLanguage.T("Перенести срабатывание", "Reschedule occurrence"), 440, 320);
+            Window dialog = NewReminderWindow(UiLanguage.T("Перенести срабатывание", "Reschedule occurrence"), 440, 470);
             dialog.Owner = _remindersWindow ?? (Window)this;
             StackPanel panel = new StackPanel { Margin = new Thickness(20) };
-            dialog.Content = panel;
+            ScrollViewer moveScroll = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            FluentUi.StyleSettingsScroll(moveScroll);
+            dialog.Content = moveScroll;
             DateTime initial = DateTime.Now.AddHours(1);
             panel.Children.Add(Text(expected.Title, 14, WhiteBrush));
             DatePicker day = new DatePicker { SelectedDate = initial.Date, Margin = new Thickness(0, 12, 0, 10) };
             panel.Children.Add(day);
-            ReminderTimePicker time = new ReminderTimePicker(initial);
+            ReminderTimePicker time = new ReminderTimePicker(initial) { Margin = new Thickness(0, 0, 0, 8) };
             panel.Children.Add(time);
+            string invalidMoveDate = null;
+            day.SelectedDateChanged += delegate { invalidMoveDate = null; };
+            day.DateValidationError += delegate(object sender, DatePickerDateValidationErrorEventArgs e)
+            { e.ThrowException = false; invalidMoveDate = e.Text; };
+            panel.Children.Add(time.QuickChoices(day, delegate { return DateTime.Now; }, delegate { invalidMoveDate = null; }));
             TextBlock validation = Text("", 12, MutedBrush);
             validation.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(validation);
@@ -2334,7 +2431,9 @@ namespace AppShelf
             {
                 DateTime date;
                 TimeSpan selected;
-                if (!DateTime.TryParse(day.Text, CultureInfo.CurrentCulture, DateTimeStyles.AllowWhiteSpaces, out date) ||
+                TextBox dateInput = day.Template == null ? null : day.Template.FindName("PART_TextBox", day) as TextBox;
+                string dateText = invalidMoveDate ?? (dateInput == null ? day.Text : dateInput.Text);
+                if (!DateTime.TryParse(dateText, CultureInfo.CurrentCulture, DateTimeStyles.AllowWhiteSpaces, out date) ||
                     !time.TryGetTime(out selected) || date.Date.Add(selected) <= DateTime.Now)
                 {
                     validation.Text = UiLanguage.T("Выбери будущие дату и время.", "Select a future date and time.");
@@ -2394,6 +2493,8 @@ namespace AppShelf
             Grid.SetColumn(timeLabel, 1); schedule.Children.Add(timeLabel);
             ReminderTimePicker time = new ReminderTimePicker(due) { Margin = new Thickness(0, 5, 0, 12) };
             Grid.SetRow(time, 1); Grid.SetColumn(time, 1); schedule.Children.Add(time);
+            string pendingInvalidDate = null;
+            panel.Children.Add(time.QuickChoices(day, delegate { return DateTime.Now; }, delegate { pendingInvalidDate = null; }));
             panel.Children.Add(Text(UiLanguage.T("Повторять", "Repeat"), 12, MutedBrush));
             ComboBox repeat = new ComboBox { Name = "ReminderRepeat", MinHeight = 36, Margin = new Thickness(0, 5, 0, 0) };
             repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Один раз", "Once"), Tag = "once" });
@@ -2522,7 +2623,6 @@ namespace AppShelf
             validation.Name = "ReminderValidation"; validation.TextWrapping = TextWrapping.Wrap;
             validation.Visibility = Visibility.Collapsed; validation.Margin = new Thickness(0, 9, 0, 0);
             panel.Children.Add(validation);
-            string pendingInvalidDate = null;
             day.SelectedDateChanged += delegate { pendingInvalidDate = null; };
             day.DateValidationError += delegate(object sender, DatePickerDateValidationErrorEventArgs e)
             {

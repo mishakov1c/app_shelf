@@ -392,6 +392,33 @@ public static class ReminderUiTests
         Case("valid paste and keyboard deletion",delegate{
             MainWindow w=Open();try{Edit(w,null,delegate(Window d){TextBox input=Named<TextBox>(d,"ReminderMinutes");Assert(Paste(input,"07")&&input.Text=="07","Valid paste rejected");d.Activate();input.Focus();Keyboard.Focus(input);input.SelectAll();EditingCommands.Backspace.Execute(null,input);Assert(input.Text=="","Backspace did not clear selected digits");Type(input,d,"8");Title(d).Focus();Drain();Assert(input.Text=="08","Retyping after deletion failed");});}finally{w.Close();}
         });
+        Case("full time paste and wheel preserve the date",delegate{
+            MainWindow w=Open();try{Edit(w,null,delegate(Window d){
+                Fill(d,"once",new DateTime(2030,2,5,19,23,0));
+                TextBox hours=Named<TextBox>(d,"ReminderHours"),minutes=Named<TextBox>(d,"ReminderMinutes");
+                DateTime? date=Controls<DatePicker>(d)[0].SelectedDate;
+                Paste(hours,"08:45");Assert(Time(d).Text=="08:45","Full time paste did not update both fields");
+                Paste(minutes,"24:00");Assert(Time(d).Text=="08:45","Invalid full time paste changed fields");
+                MouseWheelEventArgs wheel=new MouseWheelEventArgs(Mouse.PrimaryDevice,0,120){RoutedEvent=UIElement.PreviewMouseWheelEvent};
+                minutes.RaiseEvent(wheel);Assert(wheel.Handled&&Time(d).Text=="08:46","Mouse wheel did not step minutes");
+                hours.Text="23";wheel=new MouseWheelEventArgs(Mouse.PrimaryDevice,0,120){RoutedEvent=UIElement.PreviewMouseWheelEvent};
+                hours.RaiseEvent(wheel);Assert(Time(d).Text=="23:46"&&Controls<DatePicker>(d)[0].SelectedDate==date,"Wheel crossed hours bound or changed date");
+                Click(Button(d,"Сохранить"));
+            });Due(Live(w).Reminders[0],new DateTime(2030,2,5,23,46,0));}finally{w.Close();}
+        });
+        Case("quick fixed time and relative midnight rollover",delegate{
+            DateTime previous=Now;Now=new DateTime(2030,1,31,23,50,0);
+            MainWindow w=Open();try{Edit(w,null,delegate(Window d){
+                Fill(d,"once",new DateTime(2030,2,5,19,23,0));
+                Click(Named<Button>(d,"QuickTime8"));
+                Assert(Time(d).Text=="08:00"&&Controls<DatePicker>(d)[0].SelectedDate==new DateTime(2030,2,5),"Fixed preset changed date");
+                Click(Named<Button>(d,"QuickTomorrow"));
+                Assert(Time(d).Text=="09:00"&&Controls<DatePicker>(d)[0].SelectedDate==new DateTime(2030,2,1),"Tomorrow preset incorrect");
+                Click(Named<Button>(d,"QuickAfter15"));
+                Assert(Time(d).Text=="00:05"&&Controls<DatePicker>(d)[0].SelectedDate==new DateTime(2030,2,1),"Relative preset lost midnight rollover");
+                Click(Button(d,"Сохранить"));
+            });Due(Live(w).Reminders[0],new DateTime(2030,2,1,0,5,0));}finally{w.Close();Now=previous;}
+        });
         Case("one digit hours and minutes save in HH:mm",delegate{
             MainWindow w=Open();try{Edit(w,null,delegate(Window d){Fill(d,"once",new DateTime(2030,2,5,19,0,0));Time(d).Text="9:5";Click(Button(d,"Сохранить"));Assert(!d.IsVisible&&Time(d).Text=="09:05","Single digits were not normalized");});Due(Live(w).Reminders[0],new DateTime(2030,2,5,9,5,0));}finally{w.Close();}
         });
