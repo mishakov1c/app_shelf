@@ -1034,16 +1034,16 @@ namespace AppShelf
             top.Children.Add(actions);
             Button check = UpdateCenterButton(UiLanguage.T("Проверить", "Check"), true);
             check.Tag = "CenterCoreCheck";
-            Button install = UpdateCenterButton(UiLanguage.T("Установить", "Install"), true);
+            Button install = UpdateCenterButton(UiLanguage.T("Обновить", "Update"), true);
             install.ToolTip = UiLanguage.T("Скачать, проверить и установить", "Download, verify and install");
             Button downloadOnly = UpdateCenterButton(UiLanguage.T("Скачать", "Download"), false);
             downloadOnly.ToolTip = UiLanguage.T("Скачать файл без установки", "Download the file without installing");
             install.IsEnabled = false;
             downloadOnly.IsEnabled = false;
             actions.Children.Add(check);
-            actions.Children.Add(downloadOnly);
             actions.Children.Add(install);
-            foreach (Button button in new[] { check, downloadOnly, install })
+            actions.Children.Add(downloadOnly);
+            foreach (Button button in new[] { check, install, downloadOnly })
                 button.Margin = new Thickness(0, 0, 8, 4);
 
             ScrollViewer notesScroll = new ScrollViewer

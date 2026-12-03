@@ -1644,6 +1644,11 @@ public static class Package6Tests
                         Controls<StackPanel>(dialog).Exists(x => Object.Equals(x.Tag, "UpdateCenterPlugins")) &&
                         Controls<StackPanel>(dialog).Exists(x => Object.Equals(x.Tag, "UpdateCenterSettings")),
                         "Unified English update center missing sections");
+                    Button coreCheck = Controls<Button>(dialog).Find(x => Object.Equals(x.Tag, "CenterCoreCheck"));
+                    WrapPanel coreActions = (WrapPanel)coreCheck.Parent;
+                    Assert(coreActions.Children.Count == 3 && coreActions.Children[0] == coreCheck &&
+                        Object.Equals(coreCheck.Content, "Check") && Object.Equals(((Button)coreActions.Children[1]).Content, "Update") &&
+                        Object.Equals(((Button)coreActions.Children[2]).Content, "Download"), "Core update actions have incorrect order or labels");
                 };
                 Call(w, "ShowAutomaticUpdateWindow", w);
                 settings = delegate(Window dialog) {
@@ -1790,6 +1795,11 @@ public static class Package6Tests
                 automaticUpdates = delegate(Window d) {
                     Assert(Controls<StackPanel>(d).Exists(x => Object.Equals(x.Tag, "UpdateCenterCore")) &&
                         Controls<Button>(d).Exists(x => Object.Equals(x.Tag, "CenterCoreCheck")), "Core check still outside update center");
+                    Button coreCheck = Controls<Button>(d).Find(x => Object.Equals(x.Tag, "CenterCoreCheck"));
+                    WrapPanel coreActions = (WrapPanel)coreCheck.Parent;
+                    Assert(coreActions.Children.Count == 3 && coreActions.Children[0] == coreCheck &&
+                        Object.Equals(coreCheck.Content, "Проверить") && Object.Equals(((Button)coreActions.Children[1]).Content, "Обновить") &&
+                        Object.Equals(((Button)coreActions.Children[2]).Content, "Скачать"), "Core update actions have incorrect order or labels");
                     Assert(Controls<Border>(d).Exists(x => Object.Equals(x.Tag, "UpdateCenterCoreCard")) &&
                         Controls<Border>(d).Exists(x => Object.Equals(x.Tag, "UpdateCenterNotes")), "Compact update cards missing");
                     Assert(Controls<Button>(d).Find(x => Object.Equals(x.Tag, "UpdateCenterSnooze")).Visibility == Visibility.Visible &&
