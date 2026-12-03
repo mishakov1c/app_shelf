@@ -49,6 +49,22 @@ namespace AppShelf
         internal static extern IntPtr sqlite3_column_blob(IntPtr stmt,int column);
         [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         internal static extern int sqlite3_column_bytes(IntPtr stmt,int column);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern IntPtr sqlite3_backup_init(IntPtr dest,byte[] destName,IntPtr source,byte[] sourceName);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int sqlite3_backup_step(IntPtr backup,int pages);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int sqlite3_backup_finish(IntPtr backup);
+        internal void CopyTo(ReminderSqlConnection destination)
+        {
+            IntPtr backup=sqlite3_backup_init(destination.Handle,Utf8("main"),handle,Utf8("main"));
+            if(backup==IntPtr.Zero) throw new IOException("SQLite backup init: "+Text(sqlite3_errmsg(destination.Handle),-1));
+            int rc=0, finish;
+            try { rc=sqlite3_backup_step(backup,-1); }
+            finally { finish=sqlite3_backup_finish(backup); }
+            destination.Check(rc,Done);
+            destination.Check(finish);
+        }
         internal static byte[] Utf8(string s) { return Encoding.UTF8.GetBytes(s+"\0"); }
         internal static string Text(IntPtr p,int length)
         {
@@ -286,6 +302,94 @@ namespace AppShelf
                 }
             }
         }
+        // Portable backup readers must never refresh the writer's expected
+        // revision or clear its cached state. Read on a separate connection.
+        internal ReminderDocument ReadSnapshot(out long snapshotRevision)
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                db.Exec("BEGIN;");
+                var document=ReadDocument(db,out snapshotRevision);
+                Capture(document,null);
+                db.Exec("COMMIT;");
+                return document;
+            }
+        }
+
+        private static ReminderDocument ReadVerifiedDatabase(string filename,out long snapshotRevision)
+        {
+            using(var db=new ReminderSqlConnection(filename,1))
+            {
+                db.Exec("BEGIN;");
+                var document=ReadDocument(db,out snapshotRevision);
+                Capture(document,null);
+                using(var integrity=db.Prepare("PRAGMA integrity_check"))
+                    if(!integrity.Next()||integrity.StringValue(0)!="ok"||integrity.Next())
+                        throw new InvalidDataException("Reminder snapshot integrity check failed.");
+                db.Exec("COMMIT;");
+                return document;
+            }
+        }
+
+        // A standalone, validated SQLite snapshot, not a raw copy of an open
+        // database. Never overwrite an existing backup or the live database.
+        internal long CreateSnapshot(string destination)
+        {
+            destination=Path.GetFullPath(destination);
+            if(String.Equals(destination,path,StringComparison.OrdinalIgnoreCase)||File.Exists(destination))
+                throw new IOException("Reminder snapshot destination already exists.");
+            Directory.CreateDirectory(Path.GetDirectoryName(destination));
+            string temp=destination+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try
+            {
+                lock(gate)
+                {
+                    long expected;
+                    using(var source=new ReminderSqlConnection(path,1))
+                    {
+                        source.Exec("BEGIN;");
+                        int v; string h;
+                        expected=Metadata(source,out v,out h);
+                        using(var target=new ReminderSqlConnection(temp,6))
+                        {
+                            target.Exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;");
+                            source.CopyTo(target);
+                            // Ensure a standalone rollback-journal database even
+                            // if a future source uses WAL.
+                            target.Exec("PRAGMA journal_mode=DELETE;");
+                        }
+                        source.Exec("COMMIT;");
+                    }
+                    long actual;
+                    ReadVerifiedDatabase(temp,out actual);
+                    if(actual!=expected) throw new InvalidDataException("Reminder snapshot revision mismatch.");
+                    if(File.Exists(temp+"-wal")||File.Exists(temp+"-shm")||File.Exists(temp+"-journal"))
+                        throw new IOException("Reminder snapshot has unresolved sidecar files.");
+                    File.Move(temp,destination);
+                    return actual;
+                }
+            }
+            finally
+            {
+                foreach(string suffix in new[]{"","-journal","-wal","-shm"})
+                    try { if(File.Exists(temp+suffix)) File.Delete(temp+suffix); } catch(Exception e) { ConfigStore.Log(e); }
+            }
+        }
+
+        // Restore logical data through the current writer transaction. Do not
+        // replace the live database file or rewind its revision: other loaded
+        // writers must continue to detect stale state after rollback.
+        internal void RestoreSnapshot(string filename)
+        {
+            filename=Path.GetFullPath(filename);
+            if(String.Equals(filename,path,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Cannot restore a database from itself.");
+            long ignored;
+            ReminderDocument restored=ReadVerifiedDatabase(filename,out ignored);
+            Save(restored);
+        }
+
         public void Save(ReminderDocument document)
         {
             lock(gate)

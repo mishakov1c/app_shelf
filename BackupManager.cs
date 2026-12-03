@@ -546,6 +546,18 @@ namespace AppShelf
             ReminderStore.Save(document);
         }
 
+        // Read a portable archive without touching the current profile. The
+        // complete existing archive validator is reused, not a second ZIP parser.
+        internal static ReminderDocument ReadReminderBackup(string filename)
+        {
+            ReminderDocument reminders;
+            Dictionary<string,string> shortcuts, images;
+            CollectionDocument collections;
+            ReadBackup(filename,null,out reminders,out shortcuts,out collections,out images);
+            if(reminders==null) throw new InvalidDataException(UiLanguage.T("В архиве нет напоминаний.", "Archive contains no reminders."));
+            return reminders;
+        }
+
         private static AppConfig ReadBackup(string filename, string stage, out ReminderDocument reminders,
             out Dictionary<string, string> shortcuts, out CollectionDocument collections,
             out Dictionary<string, string> images, string programExtraction = null, bool extractExecutable = false, bool extractPackages = false)

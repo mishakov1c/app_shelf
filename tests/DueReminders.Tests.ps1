@@ -1175,6 +1175,88 @@ public static class DueReminderTests
         Console.WriteLine("PASS: SQLite profile activation, idempotent restart, legacy conflict, verified interrupted migration, unmarked/advanced conflict, missing DB, recovery-only source and bad marker");
     }
 
+    private static void SqliteBackupAndRollback()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"sqlite-backup");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite"), raw=Path.Combine(folder,"snapshot.sqlite");
+        string portable=Path.Combine(folder,"portable.zip"), exported=Path.Combine(folder,"portable.json");
+        var original=new ReminderDocument { HistoryStartedLocal="2020-01-01T00:00:00" };
+        DateTime start=new DateTime(2020,1,1);
+        for(int i=0;i<100000;i++)
+        {
+            DateTime due=start.AddHours(i);
+            var row=HistoryItem("backup-"+i,"once",due);
+            row.Title="Сохранённое дело "+i; row.ParentId="series-"+(i%20); row.OccurrenceRepeat="hourly";
+            row.Active=false; row.TaskCompleted=i%3!=0; row.TaskSkipped=i%3==0;
+            row.OriginalDueLocal=row.DueLocal;
+            row.SkipReason=row.TaskSkipped?"dayEnded":null;
+            row.CompletedLocal=row.TaskSkipped?null:ReminderStore.ToValue(due.AddMinutes(5));
+            original.Reminders.Add(row);
+        }
+        SqliteReminderStore.Create(path,original);
+        var writer=new SqliteReminderStore(path);
+        string warning; bool safe;
+        var live=writer.Load(out warning,out safe);
+        Assert(safe,"Backup fixture load failed");
+        var stale=new SqliteReminderStore(path);
+        var staleDoc=stale.Load(out warning,out safe);
+        Assert(safe,"Stale backup fixture failed");
+        long rev=writer.CreateSnapshot(raw), portableRev;
+        var portableDoc=writer.ReadSnapshot(out portableRev);
+        Assert(rev==1&&portableRev==rev&&portableDoc.Reminders.Count==100000,"Snapshot not coherent");
+        Assert(!File.Exists(raw+"-journal")&&!File.Exists(raw+"-wal")&&!File.Exists(raw+"-shm"),"Snapshot requires sidecars");
+        BackupStore.ExportReminders(exported,portableDoc);
+        BackupStore.ExportAll(portable,new AppConfig { ShowWeather=false,ShowNetwork=false },portableDoc);
+        var json=BackupStore.ImportReminders(exported);
+        var zip=BackupStore.ReadReminderBackup(portable);
+        Assert(json.HistoryStartedLocal==original.HistoryStartedLocal&&zip.HistoryStartedLocal==original.HistoryStartedLocal&&
+            json.Reminders.Count==100000&&zip.Reminders.Count==100000,"Portable snapshot lost history");
+        for(int i=0;i<100000;i++) Assert(json.Reminders[i].SameState(original.Reminders[i])&&
+            zip.Reminders[i].SameState(original.Reminders[i]),"Portable snapshot row mismatch "+i);
+        live.Reminders[42].Title="Changed after backup";
+        writer.Save(live);
+        long newer;
+        Assert(stale.ReadSnapshot(out newer).Reminders[42].Title=="Changed after backup"&&newer>rev,
+            "Independent snapshot stale");
+        bool refused=false; try { stale.Save(staleDoc); } catch(IOException) { refused=true; }
+        Assert(refused,"Backup read refreshed stale writer revision");
+        // A snapshot made while another connection has an uncommitted change
+        // must contain only the committed state.
+        string during=Path.Combine(folder,"during-write.sqlite");
+        using(var blocked=new ReminderSqlConnection(path,2))
+        {
+            blocked.Exec("BEGIN IMMEDIATE; UPDATE metadata SET revision=999;");
+            long snap=writer.CreateSnapshot(during);
+            Assert(snap==newer,"Snapshot included uncommitted revision");
+            refused=false; try { writer.RestoreSnapshot(raw); } catch(IOException) { refused=true; }
+            Assert(refused,"Restore succeeded through competing lock");
+            blocked.Exec("ROLLBACK;");
+        }
+        long current;
+        Assert(writer.ReadSnapshot(out current).Reminders[42].Title=="Changed after backup"&&current==newer,
+            "Failed restore modified DB");
+        writer.RestoreSnapshot(raw);
+        var restored=writer.ReadSnapshot(out current);
+        Assert(current>newer&&restored.HistoryStartedLocal==original.HistoryStartedLocal&&restored.Reminders.Count==100000,
+            "Restore rewound revision or lost metadata");
+        for(int i=0;i<100000;i++) Assert(restored.Reminders[i].SameState(original.Reminders[i]),"Raw snapshot restore mismatch "+i);
+        refused=false; try { stale.Save(staleDoc); } catch(IOException) { refused=true; }
+        Assert(refused,"Rollback revived a stale writer");
+        restored.Reminders[1].Title="Changed again"; writer.Save(restored); writer.Save(zip);
+        Assert(writer.ReadSnapshot(out current).Reminders[1].SameState(original.Reminders[1]),"ZIP logical restore failed");
+        string bad=Path.Combine(folder,"corrupt.sqlite"); File.WriteAllText(bad,"broken");
+        long before=current;
+        refused=false; try { writer.RestoreSnapshot(bad); } catch(IOException) { refused=true; }
+        Assert(refused&&writer.ReadSnapshot(out current).Reminders[1].SameState(original.Reminders[1])&&current==before,
+            "Corrupt snapshot changed live state");
+        refused=false; try { writer.CreateSnapshot(raw); } catch(IOException) { refused=true; }
+        Assert(refused,"Existing snapshot overwritten");
+        refused=false; try { writer.CreateSnapshot(path); } catch(IOException) { refused=true; }
+        Assert(refused,"Live database targeted by backup");
+        Console.WriteLine("PASS: SQLite 100k online snapshot, committed-only backup, portable JSON/ZIP, transactional rollback, monotonic revision, stale writer, lock/corrupt backup rejection");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -1206,6 +1288,7 @@ public static class DueReminderTests
         StorageScale();
         SqliteStorage();
         SqliteProfileTransition();
+        SqliteBackupAndRollback();
     }
 }
 '@
