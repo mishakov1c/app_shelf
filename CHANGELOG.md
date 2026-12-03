@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+## [2.29.0] — 2026-12-03
+
+### Русский
+- Перестановка встроенных и плагинных индикаторов нижней панели мышью и стрелками с подсветкой места вставки, сохранением порядка, отменой и сбросом; режим категорий сохраняет группировку.
+- Удобный TimePicker напоминаний ядра: ввод и вставка ЧЧ:ММ, стрелки, колесо, быстрый выбор времени и относительные интервалы с переходом суток.
+- Выделение значимых изменений недельного прогноза у обоих поставщиков: сводка, причины акцентов и отключаемая подсветка. Это эвристики, не официальные предупреждения.
+- Центр обновлений: порядок «Проверить» → «Обновить» → «Скачать»; скачивание без установки сохранено.
+- Ручная приёмка beta.2 подтверждена 03.12.2026; CI beta.2: 29/29 наборов, Package6Ui 97/97. Функциональный код сохранён без изменений; отдельная ручная проверка стабильного EXE ещё не проводилась. TimePicker MyDayPlugin — отдельный выпуск.
+
+### English
+- Reorder built-in and plugin footer indicators by mouse or arrows, with insertion preview, persistence, cancel and reset. Category layout retains grouping.
+- Improved core reminder time picker: HH:mm entry and paste, arrows, mouse wheel, clock presets and relative intervals with date rollover.
+- Highlight notable weekly forecast changes for both providers, with a summary, explanations and optional highlights. Forecast heuristics, not official warnings.
+- Update center actions ordered Check → Update → Download; standalone downloads remain available.
+- Beta.2 desktop acceptance confirmed on 2026-12-03; beta.2 CI passed 29/29 suites and 97/97 Package6Ui cases. No functional changes from the accepted beta; separate stable EXE desktop acceptance is pending. MyDayPlugin time picker is a separate release.
+
 ## [2.29.0-beta.2] — 2026-12-03
 
 ### Русский
