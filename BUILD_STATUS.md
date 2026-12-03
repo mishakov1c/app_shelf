@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/46918085701) · release-beta: AppShelf 2.28.0-beta.5 · 2026-12-02 15:43 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47027694943) · release-beta: AppShelf 2.29.0-beta.1 · 2026-12-03 03:26 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/46918085701) · release-beta: AppShelf 2.28.0-beta.5 · 2026-12-02 15:43 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/46924831800) · release: AppShelf 2.28.0 · 2026-12-02 16:22 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/46926225802) · fix: resolve exact release tag when public listing lags · 2026-12-02 16:31 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47017755073) · test: run full regression for footer ordering and reminder time picker · 2026-12-03 02:11 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
