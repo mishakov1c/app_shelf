@@ -1060,10 +1060,39 @@ public static class DueReminderTests
         watch.Restart(); ReminderDocument loaded=storage.Load(out warning,out safe); watch.Stop(); long read=watch.ElapsedMilliseconds;
         Assert(safe&&warning==null&&loaded.Reminders.Count==document.Reminders.Count&&loaded.HistoryStartedLocal==document.HistoryStartedLocal,"SQLite migration mismatch");
         for(int i=0;i<loaded.Reminders.Count;i++) Assert(loaded.Reminders[i].SameState(document.Reminders[i]),"SQLite row mismatch "+i);
+        // 100k records: two local dates include exactly 80 closed occurrences.
+        var history=storage.QueryHistory(start.Date,start.Date.AddDays(2),null,0,0,7,null);
+        Assert(history.Completed==53&&history.Skipped==27&&history.Days.Count==2&&
+            history.Days[0].Key=="2020-01-01"&&history.Days[0].Skipped==11&&
+            history.Days[1].Completed==32&&history.HistoryStartedLocal==document.HistoryStartedLocal,
+            "History period totals or accounting boundary");
+        Assert(history.Rows.Count==7&&history.Rows[0].SameState(document.Reminders[0])&&history.MoreRows&&
+            history.Series.Count==7&&history.MoreSeries,"History first page");
+        var nextHistory=storage.QueryHistory(start.Date,start.Date.AddDays(2),null,7,7,7,history.Revision);
+        Assert(nextHistory.Rows[0].SameState(document.Reminders[7])&&nextHistory.Revision==history.Revision&&
+            nextHistory.Series[0].Key!=history.Series[6].Key,"History continuation");
+        var singleSeries=storage.QueryHistory(start.Date,start.Date.AddDays(2),"series-0",0,0,100,history.Revision);
+        Assert(singleSeries.Rows.Count==1&&singleSeries.Skipped==1&&singleSeries.Completed==0&&
+            singleSeries.Series.Count==1&&!singleSeries.MoreRows&&!singleSeries.MoreSeries,"History series filter");
+        var emptyHistory=storage.QueryHistory(start.AddYears(10).Date,start.AddYears(10).Date.AddDays(1),null,0,0,100,history.Revision);
+        Assert(emptyHistory.Rows.Count==0&&emptyHistory.Completed==0&&emptyHistory.Skipped==0,"Active cursor counted as history");
+        bool invalidQuery=false;
+        try { storage.QueryHistory(start.Date,start.Date.AddDays(367),null,0,0,7,null); }
+        catch(ArgumentOutOfRangeException) {invalidQuery=true;}
+        Assert(invalidQuery,"Unbounded history period accepted");
+        invalidQuery=false;
+        try { storage.QueryHistory(start.Date,start.Date.AddDays(2),null,7,0,7,null); }
+        catch(ArgumentException) {invalidQuery=true;}
+        Assert(invalidQuery,"Unversioned continuation accepted");
         var stale=new SqliteReminderStore(db); var staleDoc=stale.Load(out warning,out safe); Assert(safe,"Stale test load");
         loaded.Reminders[50000].Title="Изменено";
         watch.Restart(); storage.Save(loaded); watch.Stop(); long save=watch.ElapsedMilliseconds;
         bool refused=false; try { stale.Save(staleDoc); } catch(IOException) { refused=true; }
+        bool staleHistory=false;
+        try { storage.QueryHistory(start.Date,start.Date.AddDays(2),null,7,7,7,history.Revision); }
+        catch(IOException) {staleHistory=true;}
+        Assert(staleHistory,"Mixed history revisions accepted");
+        Console.WriteLine("PASS: indexed history period, day and series aggregates, bounded pages, active exclusion, revision checks");
         Assert(refused,"Stale writer accepted");
         // Transaction cannot acquire a write lock; retry after release must work.
         loaded.Reminders[50001].Title="Повтор";

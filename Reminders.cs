@@ -632,6 +632,16 @@ namespace AppShelf
             var profile=Storage as IProfileReminderStore;
             return profile==null?Storage.Load(out warning,out safeToSave):profile.ReadPersisted(out warning,out safeToSave);
         }
+        // Legacy JSON-only fallback must not pretend to provide indexed history.
+        internal static bool SupportsHistoryQueries { get { return Storage is SqliteProfileReminderStore; } }
+        internal static ReminderHistoryPage QueryHistory(DateTime from,DateTime until,string seriesId,
+            int rowOffset,int seriesOffset,int pageSize,long? expectedRevision)
+        {
+            var profile=Storage as SqliteProfileReminderStore;
+            if(profile==null) throw new NotSupportedException("Indexed reminder history is unavailable.");
+            return profile.QueryHistory(from,until,seriesId,rowOffset,seriesOffset,pageSize,expectedRevision);
+        }
+
         internal static string ProfileSignature()
         {
             var profile=Storage as IProfileReminderStore;

@@ -143,6 +143,22 @@ namespace AppShelf
         public void Dispose() { if(stmt!=IntPtr.Zero) { ReminderSqlConnection.sqlite3_finalize(stmt); stmt=IntPtr.Zero; } }
     }
 
+    // Only closed occurrences contribute; the boundary is not a claim that rollover is caught up.
+    internal sealed class ReminderHistoryCount
+    {
+        internal string Key;
+        internal long Completed, Skipped;
+    }
+    internal sealed class ReminderHistoryPage
+    {
+        internal long Revision, Completed, Skipped;
+        internal string HistoryStartedLocal;
+        internal readonly List<ReminderHistoryCount> Days=new List<ReminderHistoryCount>();
+        internal readonly List<ReminderHistoryCount> Series=new List<ReminderHistoryCount>();
+        internal readonly List<ReminderItem> Rows=new List<ReminderItem>();
+        internal bool MoreRows, MoreSeries;
+    }
+
     internal sealed class SqliteReminderStore : IReminderStore
     {
         private const string Schema="CREATE TABLE metadata(id INTEGER PRIMARY KEY CHECK(id=1),schema_version INTEGER NOT NULL,revision INTEGER NOT NULL,document_version INTEGER NOT NULL,history_started TEXT);"+
@@ -336,6 +352,79 @@ namespace AppShelf
                 Capture(document,null);
                 db.Exec("COMMIT;");
                 return document;
+            }
+        }
+
+        // All aggregates and pages are read in one transaction; continuations require its revision.
+        internal ReminderHistoryPage QueryHistory(DateTime from,DateTime until,string seriesId,
+            int rowOffset,int seriesOffset,int pageSize,long? expectedRevision)
+        {
+            if(from.TimeOfDay!=TimeSpan.Zero||until.TimeOfDay!=TimeSpan.Zero||
+                until<=from||(until-from).TotalDays>366)
+                throw new ArgumentOutOfRangeException("until");
+            if(rowOffset<0||seriesOffset<0||pageSize<1||pageSize>100)
+                throw new ArgumentOutOfRangeException("pageSize");
+            if(seriesId!=null&&(String.IsNullOrWhiteSpace(seriesId)||seriesId.Length>128||seriesId.IndexOf('\0')>=0))
+                throw new ArgumentException("Invalid series ID.","seriesId");
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                db.Exec("BEGIN;");
+                int v; string h; long rev=Metadata(db,out v,out h);
+                if(expectedRevision.HasValue&&expectedRevision.Value!=rev)
+                    throw new IOException("Reminder history revision changed.");
+                if((rowOffset!=0||seriesOffset!=0)&&!expectedRevision.HasValue)
+                    throw new ArgumentException("A continuation requires a revision.");
+                if(!ReminderStore.ValidHistoryBoundary(new ReminderDocument {HistoryStartedLocal=h}))
+                    throw new InvalidDataException("Invalid reminder history boundary.");
+                var result=new ReminderHistoryPage {Revision=rev,HistoryStartedLocal=h};
+                string condition=" WHERE due>=?1 AND due<?2 AND status IN (1,2)"+
+                    (seriesId==null?"":" AND series=?3");
+                string fromValue=ReminderStore.ToValue(from), untilValue=ReminderStore.ToValue(until);
+                Action<ReminderSqlStatement> bind=delegate(ReminderSqlStatement read) {
+                    read.Bind(1,fromValue); read.Bind(2,untilValue);
+                    if(seriesId!=null) read.Bind(3,seriesId);
+                };
+                int limitIndex=seriesId==null?3:4, offsetIndex=limitIndex+1;
+                string paging=" LIMIT ?"+limitIndex.ToString(CultureInfo.InvariantCulture)+
+                    " OFFSET ?"+offsetIndex.ToString(CultureInfo.InvariantCulture);
+                string counts=",SUM(CASE WHEN status=1 THEN 1 ELSE 0 END),SUM(CASE WHEN status=2 THEN 1 ELSE 0 END)";
+                using(var read=db.Prepare("SELECT substr(due,1,10)"+counts+" FROM reminders"+condition+" GROUP BY 1 ORDER BY 1"))
+                {
+                    bind(read);
+                    while(read.Next())
+                    {
+                        var day=new ReminderHistoryCount {Key=read.StringValue(0),Completed=read.Number(1),Skipped=read.Number(2)};
+                        result.Days.Add(day); result.Completed+=day.Completed; result.Skipped+=day.Skipped;
+                    }
+                }
+                using(var read=db.Prepare("SELECT series"+counts+" FROM reminders"+condition+
+                    " AND series IS NOT NULL GROUP BY series ORDER BY series"+paging))
+                {
+                    bind(read); read.Bind(limitIndex,pageSize+1); read.Bind(offsetIndex,seriesOffset);
+                    while(read.Next())
+                    {
+                        if(result.Series.Count==pageSize) {result.MoreSeries=true; break;}
+                        result.Series.Add(new ReminderHistoryCount {Key=read.StringValue(0),Completed=read.Number(1),Skipped=read.Number(2)});
+                    }
+                }
+                var serializer=new DataContractJsonSerializer(typeof(ReminderItem));
+                using(var read=db.Prepare("SELECT id,due,status,series,payload FROM reminders"+condition+
+                    " ORDER BY due,id"+paging))
+                {
+                    bind(read); read.Bind(limitIndex,pageSize+1); read.Bind(offsetIndex,rowOffset);
+                    while(read.Next())
+                    {
+                        if(result.Rows.Count==pageSize) {result.MoreRows=true; break;}
+                        var item=Deserialize(read.Blob(4),serializer);
+                        if(!ReminderStore.IsValid(item)||item.Id!=read.StringValue(0)||item.DueLocal!=read.StringValue(1)||
+                            Status(item)!=read.Number(2)||Series(item)!=read.StringValue(3))
+                            throw new InvalidDataException("Reminder history row is inconsistent.");
+                        result.Rows.Add(item);
+                    }
+                }
+                db.Exec("COMMIT;");
+                return result;
             }
         }
 
@@ -724,6 +813,14 @@ namespace AppShelf
                 }
                 catch(Exception e) { return Failed(e,out warning,out safeToSave); }
             }
+        }
+        internal ReminderHistoryPage QueryHistory(DateTime from,DateTime until,string seriesId,
+            int rowOffset,int seriesOffset,int pageSize,long? expectedRevision)
+        {
+            lock(gate) return transition.WithActiveProfile(delegate {
+                return new SqliteReminderStore(transition.DatabasePath).QueryHistory(from,until,seriesId,
+                    rowOffset,seriesOffset,pageSize,expectedRevision);
+            });
         }
         public string Signature()
         {
