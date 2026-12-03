@@ -916,6 +916,59 @@ public static class DueReminderTests
         Console.WriteLine("PASS: history rollover, offline slots, quiet hours, moved identity, bounded batches, legacy cutoff and leap calendar");
     }
 
+    private static void IntegratedHistoryRollover()
+    {
+        DateTime today=DateTime.Now.Date, now=today.AddHours(12);
+        ReminderDocument doc=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(today.AddDays(-3))};
+        ReminderItem root=HistoryItem("offline-root","daily",today.AddDays(-3).AddHours(23));
+        ReminderItem old=HistoryItem("offline-alert","once",today.AddDays(-1));
+        old.Active=false; old.PendingAlert=true;
+        doc.Reminders.AddRange(new[]{root,old});
+        ReminderStore.Save(doc);
+        MainWindow w=Open();
+        try
+        {
+            ReminderDocument live=(ReminderDocument)Get(w,"_reminderDocument");
+            ReminderItem original=live.Reminders[1];
+            MethodInfo reconcile=typeof(MainWindow).GetMethod("ReconcileReminderHistory",Private);
+            Func<DateTime,bool> run=delegate(DateTime date){return (bool)reconcile.Invoke(w,new object[]{date});};
+            string before=File.ReadAllText(ReminderStore.FilePath);
+            using(FileStream locked=new FileStream(ReminderStore.FilePath,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                Assert(!run(now)&&live.Reminders.Count==2&&original.PendingAlert&&File.ReadAllText(ReminderStore.FilePath)==before,
+                    "Failed reconciliation changed live or disk state");
+            }
+            Assert(run(now)&&live.Reminders.Count==5&&Object.ReferenceEquals(original,live.Reminders[1])&&
+                original.TaskSkipped&&!original.PendingAlert&&Pending(w).Count==0,
+                "Integrated reconciliation did not close old alert or preserve identity");
+            Assert(run(now)&&Load().Reminders.Count==5,"Repeated tick duplicated history");
+            Assert(ApplyTasks(w,"restore",DateTime.MinValue,original.Copy())&&original.RestoredLocal!=null&&
+                !ReminderStore.IsTaskClosed(original)&&original.DueLocal==old.DueLocal,
+                "Past restore changed planned date or failed");
+            ReminderDocument staged; bool caughtUp;
+            Assert(!ReminderStore.PrepareHistoryRollover(live,now,4096,out staged,out caughtUp)&&caughtUp,
+                "Restored task immediately closed again");
+            Assert(ReminderStore.PrepareHistoryRollover(live,now.AddDays(1),4096,out staged,out caughtUp)&&
+                staged.Reminders[1].TaskSkipped&&staged.Reminders[1].RestoredLocal==null,
+                "Restored task did not expire next day");
+        }
+        finally { w.Close(); }
+        // Actual timer startup, no old alert replay, even on first launch.
+        ReminderDocument startup=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(today.AddDays(-2))};
+        ReminderItem alert=HistoryItem("startup-old","once",today.AddDays(-1));
+        alert.Active=false; alert.PendingAlert=true; startup.Reminders.Add(alert);
+        ReminderStore.Save(startup);
+        w=Open();
+        try
+        {
+            Start(w);
+            Assert(Load().Reminders[0].TaskSkipped&&!Load().Reminders[0].PendingAlert&&Pending(w).Count==0,
+                "Startup replayed an expired alert");
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: live history reconciliation, save failure/retry, restored task grace day and startup without stale alerts");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -943,6 +996,7 @@ public static class DueReminderTests
         ProjectedDeliveryAndRestart();
         ProjectedSnapshotLoad();
         HistoryRollover();
+        IntegratedHistoryRollover();
     }
 }
 '@

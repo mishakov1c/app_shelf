@@ -96,6 +96,11 @@ namespace AppShelf
         [DataMember(Name = "skipReason", EmitDefaultValue = false)]
         public string SkipReason;
 
+        // Restoring a past task grants the rest of the current local day
+        // without rewriting its planned date or replaying an old alert.
+        [DataMember(Name = "restoredLocal", EmitDefaultValue = false)]
+        public string RestoredLocal;
+
         // Detached occurrences use Repeat=once; retain the series rule at detachment.
         [DataMember(Name = "occurrenceRepeat", EmitDefaultValue = false)]
         public string OccurrenceRepeat;
@@ -131,7 +136,7 @@ namespace AppShelf
                 PendingAlert == other.PendingAlert && Snoozed == other.Snoozed &&
                 TaskCompleted == other.TaskCompleted && TaskSkipped == other.TaskSkipped &&
                 OriginalDueLocal == other.OriginalDueLocal && CompletedLocal == other.CompletedLocal &&
-                SkipReason == other.SkipReason && OccurrenceRepeat == other.OccurrenceRepeat &&
+                SkipReason == other.SkipReason && RestoredLocal == other.RestoredLocal && OccurrenceRepeat == other.OccurrenceRepeat &&
                 EqualSlots(ExcludedSlots, other.ExcludedSlots);
         }
 
@@ -145,7 +150,7 @@ namespace AppShelf
             PendingAlert = other.PendingAlert; Snoozed = other.Snoozed;
             TaskCompleted = other.TaskCompleted; TaskSkipped = other.TaskSkipped;
             OriginalDueLocal = other.OriginalDueLocal; CompletedLocal = other.CompletedLocal;
-            SkipReason = other.SkipReason; OccurrenceRepeat = other.OccurrenceRepeat;
+            SkipReason = other.SkipReason; RestoredLocal = other.RestoredLocal; OccurrenceRepeat = other.OccurrenceRepeat;
             ExcludedSlots = other.ExcludedSlots == null ? null : (string[])other.ExcludedSlots.Clone();
         }
     }
@@ -360,6 +365,7 @@ namespace AppShelf
             DateTime metadataDate;
             if (item.OriginalDueLocal != null && (item.Repeat != "once" || !TryParse(item.OriginalDueLocal, out metadataDate))) return false;
             if (item.CompletedLocal != null && (!IsTaskCompleted(item) || !TryParse(item.CompletedLocal, out metadataDate))) return false;
+            if (item.RestoredLocal != null && (item.Repeat != "once" || IsTaskClosed(item) || !TryParse(item.RestoredLocal, out metadataDate))) return false;
             if (item.SkipReason != null && (!item.TaskSkipped ||
                 (item.SkipReason != "manual" && item.SkipReason != "dayEnded"))) return false;
             if (item.OccurrenceRepeat != null && (item.Repeat != "once" || String.IsNullOrEmpty(item.ParentId) ||
@@ -519,7 +525,7 @@ namespace AppShelf
         {
             row.Active = false; row.PendingAlert = false;
             row.TaskCompleted = false; row.TaskSkipped = true;
-            row.CompletedLocal = null; row.SkipReason = "dayEnded";
+            row.CompletedLocal = null; row.SkipReason = "dayEnded"; row.RestoredLocal = null;
         }
 
         // Pure, bounded reconciliation. The caller must commit the staged
@@ -555,7 +561,8 @@ namespace AppShelf
                 if (!TryParse(item.DueLocal, out due) || due >= cutoff) continue;
                 if (item.Repeat == "once")
                 {
-                    if (IsTaskClosed(item)) continue;
+                    DateTime restored;
+                    if (IsTaskClosed(item) || (TryParse(item.RestoredLocal, out restored) && restored.Date >= cutoff)) continue;
                     ReminderItem missed = item.Copy();
                     CloseMissedTask(missed);
                     pending.Reminders[i] = missed;
@@ -939,17 +946,65 @@ namespace AppShelf
         private void StartReminderTimer()
         {
             _remindersTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
-            _remindersTimer.Tick += delegate
-            {
-                CheckDueReminders();
-                // Snoozed alerts held during quiet hours must resume once allowed.
-                RecoverUnacknowledgedReminders();
-            };
+            _remindersTimer.Tick += delegate { ProcessReminderTick(); };
             _remindersTimer.Start();
-            // Replay alerts that were saved but never acknowledged (e.g. shutdown
-            // before the user could see the window), then check the current schedule.
-            RecoverUnacknowledgedReminders();
+            ProcessReminderTick();
+        }
+
+        private void ProcessReminderTick()
+        {
+            if (!_remindersCanSave || _reminderDocument == null || _checkingDueReminders) return;
+            DateTime now = DateTime.Now;
+            // Reconcile before either delivering or replaying notifications.
+            // A failed/partial transaction must not advance the live schedule.
+            if (!ReconcileReminderHistory(now)) return;
             CheckDueReminders();
+            RecoverUnacknowledgedReminders();
+        }
+
+        private ReminderDocument _historyReconciledDocument;
+        private DateTime _historyReconciledDate = DateTime.MinValue;
+
+        private bool ReconcileReminderHistory(DateTime now)
+        {
+            if (!_remindersCanSave || _reminderDocument == null || _checkingDueReminders) return false;
+            if (Object.ReferenceEquals(_historyReconciledDocument, _reminderDocument) &&
+                _historyReconciledDate == now.Date) return true;
+            _checkingDueReminders = true;
+            try
+            {
+                ReminderDocument pending;
+                bool caughtUp;
+                bool changed = ReminderStore.PrepareHistoryRollover(_reminderDocument, now, 4096, out pending, out caughtUp);
+                if (changed)
+                {
+                    if (!TrySaveDueReminderDocument(pending)) return false;
+                    int count = _reminderDocument.Reminders.Count;
+                    for (int i = 0; i < count; i++)
+                    {
+                        ReminderItem current = _reminderDocument.Reminders[i];
+                        if (Object.ReferenceEquals(current, pending.Reminders[i])) continue;
+                        current.ApplyFrom(pending.Reminders[i]);
+                        if (ReminderStore.IsTaskClosed(current)) _dismissedReminderAlertIds.Remove(current.Id);
+                    }
+                    for (int i = count; i < pending.Reminders.Count; i++)
+                        _reminderDocument.Reminders.Add(pending.Reminders[i]);
+                    _reminderDocument.HistoryStartedLocal = pending.HistoryStartedLocal;
+                    RefreshReminderViewsAfterMutation();
+                }
+                if (caughtUp)
+                {
+                    _historyReconciledDocument = _reminderDocument;
+                    _historyReconciledDate = now.Date;
+                }
+                return caughtUp;
+            }
+            catch (Exception error)
+            {
+                ConfigStore.Log(error);
+                return false;
+            }
+            finally { _checkingDueReminders = false; }
         }
 
         private void StopReminders()
@@ -1042,6 +1097,53 @@ namespace AppShelf
             return false;
         }
 
+        private bool TrySaveDueReminderDocument(ReminderDocument pending)
+        {
+            try { ReminderStore.Save(pending); }
+            catch (Exception error)
+            {
+                if (!_dueReminderSaveFailed)
+                {
+                    _dueReminderSaveFailed = true;
+                    ConfigStore.Log(error);
+                    MessageBox.Show(this, UiLanguage.T("Не удалось сохранить напоминания:\n", "Could not save reminders:\n") + error.Message,
+                        "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                return false;
+            }
+            _dueReminderSaveFailed = false;
+            return true;
+        }
+
+        // Materialize today's earlier hourly slots without replaying a burst
+        // of alerts. They are still actionable today, not automatically skipped
+        // until midnight. The latest eligible alert follows the existing policy.
+        private static void CollectEarlierTodaySlots(ReminderItem series, DateTime now, DateTime alertSlot,
+            HashSet<string> ids, List<ReminderItem> missed)
+        {
+            DateTime due;
+            if (!ReminderStore.TryParse(series.DueLocal, out due) || due.Date != now.Date) return;
+            ReminderItem cursor = series;
+            for (int i = 0; i < 24 && due.Date == now.Date && due <= now; i++)
+            {
+                if (due != alertSlot && !ReminderStore.IsQuietHour(cursor,due) &&
+                    !ReminderStore.IsExcludedSlot(cursor,due))
+                {
+                    string id = ReminderStore.OccurrenceId(cursor,due);
+                    if (ids.Add(id))
+                        missed.Add(new ReminderItem { Id=id, ParentId=cursor.Id, Title=cursor.Title,
+                            DueLocal=ReminderStore.ToValue(due), OriginalDueLocal=ReminderStore.ToValue(due),
+                            Repeat="once", OccurrenceRepeat="hourly", Active=false, TaskCompleted=false,
+                            QuietHoursEnabled=cursor.QuietHoursEnabled, QuietStartHour=cursor.QuietStartHour,
+                            QuietEndHour=cursor.QuietEndHour });
+                }
+                ReminderItem next=ReminderStore.AfterOccurrence(cursor,due);
+                DateTime later;
+                if (!ReminderStore.TryParse(next.DueLocal,out later) || later<=due) break;
+                cursor=next; due=later;
+            }
+        }
+
         private void CheckDueReminders()
         {
             if (!_remindersCanSave || _reminderDocument == null || _checkingDueReminders) return;
@@ -1053,6 +1155,10 @@ namespace AppShelf
                 List<KeyValuePair<ReminderItem, ReminderItem>> due = new List<KeyValuePair<ReminderItem, ReminderItem>>();
                 List<KeyValuePair<ReminderItem, ReminderItem>> skipped = new List<KeyValuePair<ReminderItem, ReminderItem>>();
                 List<ReminderItem> newOccurrences = new List<ReminderItem>();
+                List<ReminderItem> earlierToday = new List<ReminderItem>();
+                HashSet<string> historyIds = new HashSet<string>(StringComparer.Ordinal);
+                if (_reminderDocument.HistoryStartedLocal != null)
+                    foreach (ReminderItem row in _reminderDocument.Reminders) historyIds.Add(row.Id);
                 int originalCount = _reminderDocument.Reminders.Count;
                 for (int i = 0; i < originalCount; i++)
                 {
@@ -1096,8 +1202,11 @@ namespace AppShelf
                         firedAt = ReminderStore.LatestHourlyOccurrence(item, now);
                         // No alerts during quiet hours and no backlog from a quiet
                         // period. A recent hourly slot is allowed after sleep/restart.
-                        if (ReminderStore.IsQuietHour(item, now) || firedAt == DateTime.MinValue ||
-                            now - firedAt >= TimeSpan.FromHours(1))
+                        bool suppress = ReminderStore.IsQuietHour(item, now) || firedAt == DateTime.MinValue ||
+                            now - firedAt >= TimeSpan.FromHours(1);
+                        if (_reminderDocument.HistoryStartedLocal != null)
+                            CollectEarlierTodaySlots(item, now, suppress ? DateTime.MinValue : firedAt, historyIds, earlierToday);
+                        if (suppress)
                         {
                             pending.Reminders[i] = next;
                             skipped.Add(new KeyValuePair<ReminderItem, ReminderItem>(item, next));
@@ -1136,21 +1245,9 @@ namespace AppShelf
                     }
                 }
                 if (due.Count == 0 && skipped.Count == 0) return;
+                pending.Reminders.AddRange(earlierToday);
 
-                try { ReminderStore.Save(pending); }
-                catch (Exception error)
-                {
-                    // Leave live reminders overdue. Retry on the next tick, without repeated dialogs.
-                    if (!_dueReminderSaveFailed)
-                    {
-                        _dueReminderSaveFailed = true;
-                        ConfigStore.Log(error);
-                        MessageBox.Show(this, UiLanguage.T("Не удалось сохранить напоминания:\n", "Could not save reminders:\n") + error.Message,
-                            "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
-                    }
-                    return;
-                }
-                _dueReminderSaveFailed = false;
+                if (!TrySaveDueReminderDocument(pending)) return;
                 foreach (KeyValuePair<ReminderItem, ReminderItem> change in skipped)
                 {
                     change.Key.ApplyFrom(change.Value);
@@ -1166,6 +1263,7 @@ namespace AppShelf
                     _pendingReminderIds.Add(alertItem.Id);
                 }
                 _reminderDocument.Reminders.AddRange(newOccurrences);
+                _reminderDocument.Reminders.AddRange(earlierToday);
                 ShowDueReminderAlert();
                 UpdateReminderChip();
                 UpdateReminderList();
@@ -1182,6 +1280,8 @@ namespace AppShelf
             foreach (ReminderItem item in _reminderDocument.Reminders)
             {
                 if (!item.PendingAlert || SnoozedAlertInQuietHours(item, now)) continue;
+                DateTime due;
+                if (_reminderDocument.HistoryStartedLocal != null && ReminderStore.TryParse(item.DueLocal,out due) && due.Date < now.Date) continue;
                 if (_openReminderAlertIds.Contains(item.Id) || _pendingReminderIds.Contains(item.Id) ||
                     _dismissedReminderAlertIds.Contains(item.Id))
                     continue;
@@ -1340,6 +1440,7 @@ namespace AppShelf
                 row.OriginalDueLocal = previousDue;
             row.CompletedLocal = action == "complete" ? ReminderStore.ToValue(now) : null;
             row.SkipReason = action == "skip" ? "manual" : null;
+            row.RestoredLocal = action == "restore" ? ReminderStore.ToValue(now) : null;
         }
 
         // Preserve the delivered-alert entry point; UI/API task operations use snapshots.
