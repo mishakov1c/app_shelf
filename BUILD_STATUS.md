@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47153095961) · release-beta: AppShelf 2.30.0-beta.2 · 2026-12-03 16:39 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/47144525433) · release-beta: AppShelf 2.30.0-beta.2 · 2026-12-03 15:56 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47153095961) · release-beta: AppShelf 2.30.0-beta.2 · 2026-12-03 16:39 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47152421883) · docs: plan adaptive single-row footer for AppShelf 2.31.0 · 2026-12-03 16:35 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47116543993) · test: run full regression for SQLite reminder history before beta · 2026-12-03 13:31 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
@@ -13,8 +13,8 @@
 | Мой день — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47091522835) · docs: plan workspace widgets · 2026-12-03 10:59 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Буфер обмена — публикация stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46901617418) · release: ClipboardPlugin 0.5.6 stable · 2026-12-02 14:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf_clipboard/actions) |
 | Буфер обмена — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46901617781) · release: ClipboardPlugin 0.5.6 stable · 2026-12-02 14:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf_clipboard/actions) |
-| Сеть — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_network/actions/runs/47073263520) · release: NetworkPlugin 1.2.2 · 2026-12-03 09:09 UTC | [Actions](https://github.com/mishakov1c/app_shelf_network/actions) |
-| Сеть — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_network/actions/runs/47091485190) · docs: plan workspace widgets · 2026-12-03 10:59 UTC | [Actions](https://github.com/mishakov1c/app_shelf_network/actions) |
+| Сеть — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_network/actions/runs/47153167479) · release-preview: NetworkPlugin 1.2.3 · 2026-12-03 16:39 UTC | [Actions](https://github.com/mishakov1c/app_shelf_network/actions) |
+| Сеть — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_network/actions/runs/47153167479) · release-preview: NetworkPlugin 1.2.3 · 2026-12-03 16:39 UTC | [Actions](https://github.com/mishakov1c/app_shelf_network/actions) |
 
 Источник: последние 100 запусков каждого публичного репозитория. «—» означает отсутствие подходящего запуска в этом окне, а не успех. Статус релизного workflow не заменяет проверку опубликованного файла.
 
