@@ -456,6 +456,42 @@ public static class BackupTests
         Assert(File.ReadAllText(file) == before, "Invalid JSON export replaced good data");
         NoExportTemps();
     }
+    private static void LargeReminderHistory()
+    {
+        string json=Path.Combine(Root,"large-history.json"), zip=Path.Combine(Root,"large-history.zip");
+        ReminderDocument document=new ReminderDocument { HistoryStartedLocal="2020-01-01T00:00:00" };
+        DateTime start=new DateTime(2020,1,1);
+        for(int i=0;i<100000;i++)
+        {
+            DateTime due=start.AddHours(i);
+            bool skipped=i%3==0;
+            document.Reminders.Add(new ReminderItem { Id="history-"+i, Title="Синтетическое историческое дело "+(i%100),
+                Repeat="once", ParentId="series-"+(i%100), OccurrenceRepeat="hourly",
+                DueLocal=ReminderStore.ToValue(due), OriginalDueLocal=ReminderStore.ToValue(due),
+                Active=false, TaskCompleted=!skipped, TaskSkipped=skipped,
+                SkipReason=skipped?"dayEnded":null, CompletedLocal=skipped?null:ReminderStore.ToValue(due.AddMinutes(10)) });
+        }
+        BackupStore.ExportReminders(json,document);
+        Assert(new FileInfo(json).Length>10*MiB,"Fixture did not exceed old entry limit");
+        ReminderDocument imported=BackupStore.ImportReminders(json);
+        Assert(imported.HistoryStartedLocal==document.HistoryStartedLocal&&imported.Reminders.Count==document.Reminders.Count,"Large JSON import lost history");
+        for(int i=0;i<document.Reminders.Count;i++) Assert(imported.Reminders[i].SameState(document.Reminders[i]),"JSON history mismatch "+i);
+        BackupStore.ExportAll(zip,Config("History",0),document);
+        ReminderStore.Save(Reminders("Before large restore"));
+        BackupStore.RestoreAll(zip);
+        string warning; bool safe;
+        ReminderDocument restored=ReminderStore.Load(out warning,out safe);
+        Assert(safe&&warning==null&&restored.HistoryStartedLocal==document.HistoryStartedLocal&&restored.Reminders.Count==document.Reminders.Count,
+            "ZIP restore lost history or boundary");
+        for(int i=0;i<document.Reminders.Count;i++) Assert(restored.Reminders[i].SameState(document.Reminders[i]),"ZIP history mismatch "+i);
+        string oversized=Path.Combine(Root,"oversize-reminders.json");
+        using(FileStream file=File.Create(oversized)) file.SetLength(BackupStore.MaxReminderBytes+1);
+        Throws(delegate { BackupStore.ImportReminders(oversized); });
+        File.Delete(oversized);
+        NoExportTemps();
+        Console.WriteLine("PASS: 100000 historical reminders JSON/ZIP roundtrip; oversized import rejected");
+    }
+
     private static void OversizedJsonEntry()
     {
         string file = Path.Combine(Root, "large-document.zip");
@@ -1251,6 +1287,7 @@ public static class BackupTests
         Case("native JSON destination lock", delegate { NativeLock(true); });
         Case("invalid JSON export rejected", InvalidJsonExport);
         Case("oversized apps.json entry rejected", OversizedJsonEntry);
+        Case("100k reminder JSON and ZIP history", LargeReminderHistory);
         Case("path traversal rejected", delegate { UnsafeImport("../escape.url"); });
         Case("duplicate entry rejected", delegate { UnsafeImport("apps.json"); });
         Case("unknown entry rejected", delegate { UnsafeImport("unexpected.txt"); });

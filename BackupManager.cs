@@ -55,6 +55,9 @@ namespace AppShelf
         private const int MaxEntries = 2000;
         private const long MaxEntryBytes = 10L * 1024 * 1024;
         private const long MaxTotalBytes = 40L * 1024 * 1024;
+        // History has a separate budget; do not enlarge unrelated ZIP entries.
+        internal const long MaxReminderBytes = 128L * 1024 * 1024;
+        internal const int MaxReminderRows = 250000;
         private const long MaxCoverTotalBytes = 256L * 1024 * 1024;
         private const long MaxBackgroundTotalBytes = 256L * 1024 * 1024;
 
@@ -165,11 +168,55 @@ namespace AppShelf
             return config;
         }
 
-        private static ReminderDocument ReadReminders(Stream stream)
+        // Enforce the declared length against actual decompression as well as
+        // metadata. Do not allocate a second large byte array for the JSON.
+        private sealed class ReminderInput : Stream
         {
+            private readonly Stream source;
+            private readonly long expected;
+            private long consumed;
+            internal ReminderInput(Stream source, long length)
+            {
+                if (length <= 0 || length > MaxReminderBytes)
+                    throw new InvalidDataException(UiLanguage.T("Слишком большой или пустой файл напоминаний.", "Reminder file is too large or empty."));
+                this.source=source; expected=length;
+            }
+            public override int Read(byte[] buffer,int offset,int count)
+            {
+                if(count==0) return 0;
+                if(consumed==expected)
+                {
+                    if(source.ReadByte()!=-1) throw new InvalidDataException("Reminder data exceeds declared length.");
+                    return 0;
+                }
+                int read=source.Read(buffer,offset,(int)Math.Min(count,expected-consumed));
+                if(read==0) throw new InvalidDataException("Incomplete reminder data.");
+                consumed+=read;
+                return read;
+            }
+            internal void Finish()
+            {
+                byte[] buffer=new byte[8192];
+                while(Read(buffer,0,buffer.Length)!=0) { }
+            }
+            public override bool CanRead { get { return true; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return false; } }
+            public override long Length { get { throw new NotSupportedException(); } }
+            public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+            public override void Flush() { }
+            public override long Seek(long offset,SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
+            public override void Write(byte[] buffer,int offset,int count) { throw new NotSupportedException(); }
+        }
+
+        private static ReminderDocument ReadReminders(Stream stream, long length)
+        {
+            ReminderInput bounded=new ReminderInput(stream,length);
             ReminderDocument reminders = (ReminderDocument)new DataContractJsonSerializer(
-                typeof(ReminderDocument)).ReadObject(stream);
-            if (reminders == null || reminders.Reminders == null || reminders.Reminders.Count > 10000 ||
+                typeof(ReminderDocument)).ReadObject(bounded);
+            bounded.Finish();
+            if (reminders == null || reminders.Reminders == null || reminders.Reminders.Count > MaxReminderRows ||
                 !ReminderStore.ValidHistoryBoundary(reminders))
                 throw new InvalidDataException(UiLanguage.T("Некорректный файл reminders.json.", "Invalid reminders.json file."));
             foreach (ReminderItem item in reminders.Reminders)
@@ -481,7 +528,7 @@ namespace AppShelf
                     new DataContractJsonSerializer(typeof(ReminderDocument)).WriteObject(output, reminders);
                     output.Flush(true);
                 }
-                using (FileStream input = File.OpenRead(temp)) ReadReminders(input);
+                using (FileStream input = File.OpenRead(temp)) ReadReminders(input, input.Length);
                 CommitExport(temp, filename);
             }
             finally { DeleteExportTemp(temp); }
@@ -490,7 +537,7 @@ namespace AppShelf
         public static ReminderDocument ImportReminders(string filename)
         {
             using (FileStream input = File.OpenRead(filename))
-                return ReadReminders(input);
+                return ReadReminders(input, input.Length);
         }
 
         public static void SaveImportedReminders(ReminderDocument document)
@@ -543,12 +590,13 @@ namespace AppShelf
                     // Collections use a larger documented JSON limit than other entries.
                     long entryLimit = isCore ? MaxExecutableBytes : isPackage ? PluginPackageStore.MaxArchiveBytes : isPluginBackup ? PluginPackageStore.MaxBackupDocument : name == "Collections/collections.json"
                         ? CollectionStore.MaxDocumentBytes :
-                        isWallpaper ? CustomBackgroundStore.MaxFileBytes : MaxEntryBytes;
+                        name == "reminders.json" ? MaxReminderBytes : isWallpaper ? CustomBackgroundStore.MaxFileBytes : MaxEntryBytes;
                     if (!allowed || !entries.Add(name) || entry.Length > entryLimit)
                         throw new InvalidDataException(UiLanguage.T("Небезопасный или неподдерживаемый файл в ZIP: ", "Unsafe or unsupported ZIP file: ") + name);
                     if (isCover) coverTotal += entry.Length;
                     else if (isWallpaper) wallpaperTotal += entry.Length;
                     else if (isPackage) packageTotal += entry.Length;
+                    else if (name == "reminders.json") total += Math.Min(entry.Length, MaxEntryBytes);
                     else if (!isPluginBackup && !isCore) total += entry.Length;
                     if (total > MaxTotalBytes || coverTotal > MaxCoverTotalBytes ||
                         wallpaperTotal > MaxBackgroundTotalBytes || packageTotal > PluginPackageStore.MaxPackageBackupTotal)
@@ -573,7 +621,7 @@ namespace AppShelf
                     }
                     else if (name == "reminders.json")
                     {
-                        using (Stream content = entry.Open()) reminders = ReadReminders(content);
+                        using (Stream content = entry.Open()) reminders = ReadReminders(content, entry.Length);
                     }
                     else if (name == "Collections/collections.json")
                     {
