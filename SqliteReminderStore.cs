@@ -653,6 +653,44 @@ namespace AppShelf
         private readonly object gate=new object();
         private SqliteReminderStore writer;
         internal SqliteProfileReminderStore(string directory) { transition=new ReminderProfileTransition(directory); }
+
+        private static void ProbeNativeSqlite()
+        {
+            using(var source=new ReminderSqlConnection(":memory:",6))
+            using(var target=new ReminderSqlConnection(":memory:",6))
+            {
+                source.Exec("CREATE TABLE probe(value INTEGER); INSERT INTO probe VALUES(1);");
+                source.CopyTo(target);
+                using(var check=target.Prepare("SELECT value FROM probe"))
+                    if(!check.Next()||check.Number(0)!=1||check.Next())
+                        throw new InvalidDataException("System SQLite probe failed.");
+            }
+        }
+        internal static IReminderStore ForStartup(string directory)
+        {
+            return ForStartup(directory,ProbeNativeSqlite);
+        }
+        internal static IReminderStore ForStartup(string directory,Action probe)
+        {
+            var backend=new SqliteProfileReminderStore(directory);
+            try { probe(); return backend; }
+            catch(Exception error)
+            {
+                if(!(error is DllNotFoundException)&&!(error is EntryPointNotFoundException)&&!(error is BadImageFormatException))
+                    throw;
+                ConfigStore.Log(error);
+                // An unsupported system may continue using a legacy JSON-only
+                // profile, but never fall back if any SQLite artifact exists.
+                try
+                {
+                    foreach(string artifact in Directory.EnumerateFileSystemEntries(directory,"reminders.sqlite*"))
+                        return backend;
+                }
+                catch(DirectoryNotFoundException) { }
+                catch(Exception inspectionError) { ConfigStore.Log(inspectionError); return backend; }
+                return new JsonReminderStore(Path.Combine(directory,"reminders.json"));
+            }
+        }
         private static ReminderDocument Failed(Exception e,out string warning,out bool safeToSave)
         {
             ConfigStore.Log(e); safeToSave=false;

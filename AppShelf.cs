@@ -9424,6 +9424,10 @@ namespace AppShelf
 
         private static void RunApplication()
         {
+            // Program.Main already owns the per-profile mutex. Select storage
+            // only at the real application boundary; embedded test windows
+            // retain their explicitly selected persistence backend.
+            ReminderStore.SelectBackend(SqliteProfileReminderStore.ForStartup(ConfigStore.DirectoryPath));
             try { NetworkTls.Configure(); }
             catch (Exception ex) { ConfigStore.Log(new InvalidOperationException(UiLanguage.T("Ошибка настройки TLS", "TLS setup error"), ex)); }
             Application app = new Application();

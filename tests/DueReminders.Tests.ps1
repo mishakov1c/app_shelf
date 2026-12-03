@@ -1257,6 +1257,34 @@ public static class DueReminderTests
         Console.WriteLine("PASS: SQLite 100k online snapshot, committed-only backup, portable JSON/ZIP, transactional rollback, monotonic revision, stale writer, lock/corrupt backup rejection");
     }
 
+    private static void SqliteStartupSelection()
+    {
+        string directory=Path.Combine(ConfigStore.DirectoryPath,"sqlite-startup-selection");
+        Directory.CreateDirectory(directory);
+        var document=new ReminderDocument();
+        document.Reminders.Add(HistoryItem("startup-selection","once",DateTime.Now.AddDays(1)));
+        string legacy=Path.Combine(directory,"reminders.json");
+        new JsonReminderStore(legacy).Save(document);
+        string original=File.ReadAllText(legacy);
+        Action unavailable=delegate { throw new DllNotFoundException("Test native library unavailable"); };
+        var fallback=SqliteProfileReminderStore.ForStartup(directory,unavailable);
+        Assert(fallback is JsonReminderStore,"Unavailable SQLite should retain legacy-only profile");
+        Assert(!File.Exists(Path.Combine(directory,"reminders.sqlite.active"))&&File.ReadAllText(legacy)==original,
+            "Fallback mutated profile");
+        var backend=SqliteProfileReminderStore.ForStartup(directory);
+        Assert(backend is SqliteProfileReminderStore,"System SQLite was not selected");
+        string warning; bool safe;
+        var loaded=backend.Load(out warning,out safe);
+        Assert(safe&&loaded.Reminders.Count==1&&loaded.Reminders[0].SameState(document.Reminders[0]),"Startup migration failed");
+        Assert(SqliteProfileReminderStore.ForStartup(directory,unavailable) is SqliteProfileReminderStore,
+            "Activated database must not fall back to JSON");
+        File.Delete(Path.Combine(directory,"reminders.sqlite.active"));
+        Assert(SqliteProfileReminderStore.ForStartup(directory,unavailable) is SqliteProfileReminderStore,
+            "Unmarked database must not fall back to JSON");
+        Assert(File.ReadAllText(legacy)==original,"Startup selection changed JSON");
+        Console.WriteLine("PASS: startup selects native SQLite; unavailable native library fallback only before activation");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -1289,6 +1317,7 @@ public static class DueReminderTests
         SqliteStorage();
         SqliteProfileTransition();
         SqliteBackupAndRollback();
+        SqliteStartupSelection();
     }
 }
 '@
