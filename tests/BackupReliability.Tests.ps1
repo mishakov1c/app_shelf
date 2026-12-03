@@ -1351,9 +1351,12 @@ public static class BackupTests
             string json=Path.Combine(handoff,"AppShelf-reminders.json"), db=Path.Combine(handoff,"reminders.sqlite");
             Assert(File.Exists(json)&&File.Exists(db)&&File.Exists(Path.Combine(handoff,"README.txt")),"Incomplete handoff");
             string instructions=File.ReadAllText(Path.Combine(handoff,"README.txt"));
-            Assert(instructions.Contains("RU: Закройте текущий AppShelf")&&instructions.Contains("EN: Exit the current AppShelf")&&
-                instructions.Contains("Revision: "+signature)&&instructions.Contains("AppShelf-reminders.json")&&
-                instructions.Contains("reminders.sqlite"),"Bilingual offline handoff instructions incomplete");
+            // Windows PowerShell 5.1 decodes BOM-less scripts using the
+            // system code page. Use C# Unicode escapes in this ASCII fixture.
+            Assert(instructions.Contains("RU: \u0417\u0430\u043a\u0440\u043e\u0439\u0442\u0435 \u0442\u0435\u043a\u0443\u0449\u0438\u0439 AppShelf"),"Russian offline handoff instruction missing");
+            Assert(instructions.Contains("EN: Exit the current AppShelf"),"English offline handoff instruction missing");
+            Assert(instructions.Contains("Revision: "+signature),"Handoff revision missing");
+            Assert(instructions.Contains("AppShelf-reminders.json")&&instructions.Contains("reminders.sqlite"),"Handoff filenames missing");
             var portable=BackupStore.ImportReminders(json);
             var snapshot=new SqliteReminderStore(db).Load(out warning,out safe);
             Assert(safe&&portable.Reminders.Count==1&&snapshot.Reminders.Count==1&&
