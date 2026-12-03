@@ -6,7 +6,7 @@
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
 | AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47031384576) · release-beta: AppShelf 2.29.0-beta.2 · 2026-12-03 03:55 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — stable | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/46924831800) · release: AppShelf 2.28.0 · 2026-12-02 16:22 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — stable | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47033306250) · release: AppShelf 2.29.0 · 2026-12-03 04:10 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/46924831800) · release: AppShelf 2.28.0 · 2026-12-02 16:22 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/46926225802) · fix: resolve exact release tag when public listing lags · 2026-12-02 16:31 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47029444497) · test: run full regression for update center button order · 2026-12-03 03:40 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | Мой день — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/46916081130) · release-preview: MyDayPlugin 0.1.3 · 2026-12-02 15:33 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
