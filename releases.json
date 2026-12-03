@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.29.0-beta.1",
+      "body": "### Русский\r\n- Порядок встроенных и плагинных индикаторов нижней панели: перетаскивание и стрелки, сохранение по ID, отмена и сброс. Режим категорий сохраняет группировку.\r\n- TimePicker напоминаний ядра: колесо мыши, вставка ЧЧ:ММ, быстрые часы и относительные интервалы с переходом суток.\r\n- Недельный прогноз: сводка значимых дней и причины акцентов — температурные изменения, ощущаемая температура, вероятность осадков, возможная гололедица и порывы при наличии данных. Опция отключения в настройках погоды. Это эвристики, не официальные предупреждения.\r\n- Одна общая предварительная версия; ручная приёмка требуется. Редактор MyDayPlugin обновляется отдельно.\r\n\r\n### English\r\n- Reorder built-in and plugin footer indicators using drag and drop or arrows, with persistent IDs, cancel and reset. Category layout retains grouping.\r\n- Core reminder time picker: mouse wheel, HH:mm paste, clock presets and relative intervals with date rollover.\r\n- Weekly forecast: notable day summary and explanations for temperature changes, apparent temperature, precipitation chance, possible icing and available gust values. Optional highlights; forecast heuristics, not official warnings.\r\n- Combined preview; desktop acceptance pending. MyDayPlugin editor is updated separately.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1004032,
+          "digest": "sha256:aa780876bdd8be928f71dd5091079fffae35cbd4743b935fa6516c4e3e76cf05",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.29.0-beta.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 19425,
+          "digest": "sha256:6ee59a075e2e2ec4b0c955c05f1e200241beab1cd7dc2785135b274ee2cb01b2",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.29.0-beta.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 16889,
+          "digest": "sha256:956ebe0241aa8a912036e2256553b38d1782411ccbee7bfe9b08626771323165",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.29.0-beta.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.28.0",
       "body": "### Русский\r\n- Расширен API напоминаний: двусторонняя синхронизация, постраничное чтение, проверка ревизий, создание, выполнение, восстановление, редактирование, перенос и настройка повторов.\r\n- Добавлено отдельное состояние «Пропущено», не равное выполнению; пропуск одного срабатывания или оставшихся срабатываний серии до конца дня. Следующее расписание сохраняется; второй вариант предлагается только при наличии других незавершённых срабатываний.\r\n- После успешного обновления плагина доступна кнопка «Включить». Автоматического включения нет.\r\n- Для официального плагина «Мой день» исправлена проверка обновлений через публичный JSON-манифест.\r\n- Ручная приёмка ядра 6/6 и совместимого MyDayPlugin 0.1.3 — 7/7; полная регрессия beta.5 пройдена. Длительные замеры ресурсов и отдельная проверка стабильного EXE остаются открытыми.\r\n\r\n### English\r\n- Extended reminder API with two-way synchronization, paginated reads, revision checks, creation, completion, restoration, editing, rescheduling and recurrence editing.\r\n- Separate skipped state; skip one occurrence or remaining occurrences for today without altering future schedules. Offer the second action only when other unfinished occurrences exist.\r\n- Explicit Enable button after a successful plugin update; no automatic activation.\r\n- Fixed update discovery for the official My Day plugin via its public JSON manifest.\r\n- Core desktop acceptance 6/6 and compatible MyDayPlugin 0.1.3 acceptance 7/7; beta.5 full regression passed. Extended resource measurements and separate stable EXE desktop testing remain open.",
       "draft": false,
