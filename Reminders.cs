@@ -2451,6 +2451,48 @@ namespace AppShelf
             return dialog.ShowDialog() == true;
         }
 
+        private static Button ReminderNavigationTab(string label)
+        {
+            // The active page is a navigation state, not a disabled command.
+            Button tab = new Button { Content = label, Background = Brushes.Transparent,
+                BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0, 0, 0, 3),
+                Foreground = MutedBrush, FontWeight = FontWeights.SemiBold, FontSize = 13,
+                Padding = new Thickness(10, 5, 10, 5), MinHeight = 34,
+                Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 4, 0) };
+            ControlTemplate template = new ControlTemplate(typeof(Button));
+            FrameworkElementFactory frame = new FrameworkElementFactory(typeof(Border));
+            frame.Name = "TabChrome";
+            frame.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") {
+                RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            frame.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush") {
+                RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            frame.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding("BorderThickness") {
+                RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            frame.SetBinding(Border.PaddingProperty, new System.Windows.Data.Binding("Padding") {
+                RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            FrameworkElementFactory content = new FrameworkElementFactory(typeof(ContentPresenter));
+            content.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            content.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            frame.AppendChild(content);
+            template.VisualTree = frame;
+            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, TileBrush, "TabChrome"));
+            template.Triggers.Add(hover);
+            Trigger focused = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
+            focused.Setters.Add(new Setter(Border.BackgroundProperty, TileBrush, "TabChrome"));
+            template.Triggers.Add(focused);
+            tab.Template = template;
+            return tab;
+        }
+
+        private static void SetReminderNavigationTab(Button tab, bool selected)
+        {
+            tab.Foreground = selected ? AccentBrush : MutedBrush;
+            tab.BorderBrush = selected ? AccentBrush : Brushes.Transparent;
+            System.Windows.Automation.AutomationProperties.SetItemStatus(tab, selected
+                ? UiLanguage.T("Выбрано", "Selected") : String.Empty);
+        }
+
         private void ShowRemindersWindow()
         {
             if (_remindersWindow != null)
@@ -2479,35 +2521,80 @@ namespace AppShelf
             _showReminderHistory = false;
             _reminderHistoryFilter = 0;
             _reminderHistoryLimit = 100;
-            WrapPanel tabs = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-            header.Children.Add(tabs);
-            Button activeTab = ActionButton(UiLanguage.T("Напоминания", "Reminders"), true);
-            Button historyTab = ActionButton(UiLanguage.T("История", "History"), false);
+            Grid toolbar = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+            toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            toolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            toolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            header.Children.Add(toolbar);
+            StackPanel tabs = new StackPanel { Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center };
+            Button activeTab = ReminderNavigationTab(UiLanguage.T("Активные", "Active"));
+            Button historyTab = ReminderNavigationTab(UiLanguage.T("История", "History"));
             tabs.Children.Add(activeTab);
             tabs.Children.Add(historyTab);
-            WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 6) };
-            header.Children.Add(actions);
-            Button add = ActionButton(UiLanguage.T("+  Добавить напоминание", "+  Add reminder"), true);
+            toolbar.Children.Add(tabs);
+            WrapPanel actions = new WrapPanel { VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12, 0, 0, 0) };
+            Grid.SetColumn(actions, 1);
+            toolbar.Children.Add(actions);
+            Button add = ActionButton(UiLanguage.T("+  Добавить", "+  Add"), true);
+            add.Margin = new Thickness(0, 0, 6, 0);
             add.IsEnabled = _remindersCanSave;
+            add.ToolTip = UiLanguage.T("Добавить напоминание", "Add reminder");
             add.Click += delegate { EditReminder(null); };
             actions.Children.Add(add);
-            Button refresh = ActionButton(UiLanguage.T("Обновить", "Refresh"), false);
-            refresh.Click += delegate { UpdateReminderList(); };
-            actions.Children.Add(refresh);
-            ComboBox historyFilter = new ComboBox { MinHeight = 36, MinWidth = 190, Visibility = Visibility.Collapsed };
+            ComboBox historyFilter = new ComboBox { MinHeight = 33, MinWidth = 150,
+                Margin = new Thickness(0, 0, 6, 0), Visibility = Visibility.Collapsed };
             historyFilter.Items.Add(UiLanguage.T("Все состояния", "All states"));
             historyFilter.Items.Add(UiLanguage.T("Выполненные", "Completed"));
             historyFilter.Items.Add(UiLanguage.T("Пропущенные", "Skipped"));
             historyFilter.SelectedIndex = 0;
             actions.Children.Add(historyFilter);
+            Button refresh = ActionButton(String.Empty, false);
+            refresh.Margin = new Thickness(0);
+            refresh.Padding = new Thickness(7, 6, 7, 6);
+            refresh.Width = 34;
+            refresh.ToolTip = UiLanguage.T("Обновить", "Refresh");
+            System.Windows.Automation.AutomationProperties.SetName(refresh, Convert.ToString(refresh.ToolTip));
+            refresh.Content = new System.Windows.Shapes.Path { Data = Geometry.Parse("M14,6 A6,6 0 1 0 14,13 M14,2 L14,7 9,7"),
+                Stroke = WhiteBrush, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
+                Width = 16, Height = 16, Stretch = Stretch.Uniform };
+            refresh.Click += delegate { UpdateReminderList(); };
+            actions.Children.Add(refresh);
+            // Measure the two groups at their natural widths. Move the actions
+            // as a group to row two when the available width is insufficient.
+            Action arrangeToolbar = delegate
+            {
+                tabs.Measure(new Size(Double.PositiveInfinity, Double.PositiveInfinity));
+                // Measure children individually; WrapPanel's previous margin must
+                // not influence the breakpoint when switching views.
+                double actionWidth = 0;
+                foreach (UIElement child in actions.Children)
+                {
+                    if (child.Visibility == Visibility.Collapsed) continue;
+                    child.Measure(new Size(Double.PositiveInfinity, Double.PositiveInfinity));
+                    actionWidth += child.DesiredSize.Width;
+                }
+                bool wrap = toolbar.ActualWidth > 0 && toolbar.ActualWidth < tabs.DesiredSize.Width + actionWidth + 16;
+                Grid.SetRow(actions, wrap ? 1 : 0);
+                Grid.SetColumn(actions, wrap ? 0 : 1);
+                Grid.SetColumnSpan(actions, wrap ? 2 : 1);
+                actions.HorizontalAlignment = wrap ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+                actions.Margin = wrap ? new Thickness(0, 6, 0, 0) : new Thickness(12, 0, 0, 0);
+            };
+            toolbar.SizeChanged += delegate { arrangeToolbar(); };
+            Border separator = new Border { Height = 1, Background = StrokeBrush,
+                Margin = new Thickness(0, 8, 0, 0) };
+            header.Children.Add(separator);
             Action switchTab = delegate
             {
-                activeTab.IsEnabled = _showReminderHistory;
-                historyTab.IsEnabled = !_showReminderHistory;
-                activeTab.FontWeight = _showReminderHistory ? FontWeights.Normal : FontWeights.Bold;
-                historyTab.FontWeight = _showReminderHistory ? FontWeights.Bold : FontWeights.Normal;
+                SetReminderNavigationTab(activeTab, !_showReminderHistory);
+                SetReminderNavigationTab(historyTab, _showReminderHistory);
                 add.Visibility = _showReminderHistory ? Visibility.Collapsed : Visibility.Visible;
                 historyFilter.Visibility = _showReminderHistory ? Visibility.Visible : Visibility.Collapsed;
+                arrangeToolbar();
                 UpdateReminderList();
             };
             activeTab.Click += delegate { _showReminderHistory = false; switchTab(); };
@@ -2521,7 +2608,7 @@ namespace AppShelf
             ScrollViewer scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             FluentUi.StyleSettingsScroll(scroll);
             root.Children.Add(scroll);
-            _remindersList = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+            _remindersList = new StackPanel { Margin = new Thickness(0, 2, 0, 0) };
             scroll.Content = _remindersList;
             dialog.Closed += delegate
             {

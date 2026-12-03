@@ -180,7 +180,7 @@ public static class IndependentAudit
             Assert(!HasTitle(list, item.Title), "Restored task remained in history");
             Assert((bool)Call(w, "ApplyReminderTaskActions", new ReminderItem[] { item.Copy() }, "reschedule", Now.AddMinutes(10)),
                 "Reschedule failed");
-            Click(Button(list, "Напоминания"));
+            Click(Button(list, "Активные"));
             Assert(HasTitle(list, item.Title) && Live(w).Reminders.Contains(item) && item.Active, "Active occurrence lost");
         }
         finally { w.Close(); }
@@ -309,9 +309,29 @@ public static class IndependentAudit
             ReminderStore.Save(Live(w)); string before = File.ReadAllText(ReminderStore.FilePath);
             Call(w, "ShowRemindersWindow");
             Window list = (Window)Get(w, "_remindersWindow");
+            Button activeNav = Button(list, "Активные"), historyNav = Button(list, "История");
+            Assert(activeNav.IsEnabled && historyNav.IsEnabled &&
+                System.Windows.Automation.AutomationProperties.GetItemStatus(activeNav)=="Выбрано" &&
+                System.Windows.Automation.AutomationProperties.GetItemStatus(historyNav)==String.Empty &&
+                activeNav.BorderBrush!=historyNav.BorderBrush,"Active navigation styling");
+            Button refresh = Controls<Button>(list).Find(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Обновить");
+            Assert(refresh!=null && refresh.Content is System.Windows.Shapes.Path,"Compact refresh action missing");
+            list.Width=680; list.UpdateLayout(); Drain();
+            WrapPanel actions = (WrapPanel)LogicalTreeHelper.GetParent(refresh);
+            Assert(Grid.GetRow(actions)==0,"Wide toolbar should share a row");
             Assert(HasTitle(list, "Audit future") && HasTitle(list, "Audit parent") &&
                 !HasTitle(list, "Audit old") && !HasTitle(list, "Audit skipped"), "Active filter incorrect");
             Click(Button(list, "История"));
+            Assert(activeNav.IsEnabled && historyNav.IsEnabled &&
+                System.Windows.Automation.AutomationProperties.GetItemStatus(historyNav)=="Выбрано" &&
+                System.Windows.Automation.AutomationProperties.GetItemStatus(activeNav)==String.Empty &&
+                historyNav.BorderBrush!=activeNav.BorderBrush,"History navigation styling");
+            Assert(Button(list,"+  Добавить").Visibility==Visibility.Collapsed,"History exposed add");
+            list.Width=list.MinWidth; list.UpdateLayout(); Drain();
+            Assert(Grid.GetRow(actions)==1,"Narrow history toolbar must wrap");
+            ButtonsInside(list);
+            list.Width=680;list.UpdateLayout();Drain();
+            Assert(Grid.GetRow(actions)==0,"Toolbar did not return to wide layout");
             Assert(HasTitle(list, "Audit old") && HasTitle(list, "Audit skipped") &&
                 !HasTitle(list, "Audit future"), "History filter incorrect");
             Assert(!Controls<Button>(list).Exists(delegate(Button b) { return Convert.ToString(b.Content) == "×" ||
