@@ -1291,6 +1291,45 @@ public static class BackupTests
         finally { failCollections=false; ReminderStore.SelectBackend(previous); }
     }
 
+    private static void SqliteProfileDamagedRecovery(bool missing)
+    {
+        string zip=ExportA();
+        string legacy=File.ReadAllText(ReminderStore.FilePath);
+        var backend=new SqliteProfileReminderStore(Root);
+        var previous=ReminderStore.SelectBackend(backend);
+        string db=Path.Combine(Root,"reminders.sqlite");
+        string warning; bool safe;
+        try
+        {
+            ReminderStore.Load(out warning,out safe); Assert(safe,"Activation failed");
+            if(missing) File.Delete(db); else File.WriteAllText(db,"corrupted DB");
+            // A fresh process would start without a valid writer.
+            ReminderStore.SelectBackend(new SqliteProfileReminderStore(Root));
+            ReminderStore.Load(out warning,out safe); Assert(!safe,"Damaged DB became writable");
+            // Failed other-component restore must leave the damaged/missing DB intact.
+            failCollections=true;
+            Throws(delegate { BackupStore.RestoreAll(zip); });
+            failCollections=false;
+            Assert(missing?!File.Exists(db):File.ReadAllText(db)=="corrupted DB","Premature recovery committed");
+            Assert(Loaded().WeatherCity=="B","Other components not rolled back");
+            // Sidecars are never removed automatically.
+            File.WriteAllText(db+"-wal","unresolved");
+            Throws(delegate { BackupStore.RestoreAll(zip); });
+            Assert(File.ReadAllText(db+"-wal")=="unresolved","Sidecar removed");
+            File.Delete(db+"-wal");
+            string safety=BackupStore.RestoreAll(zip);
+            Assert(File.Exists(Path.Combine(safety,"reminders.sqlite.active")),"Recovery marker not preserved");
+            Assert(missing?File.Exists(Path.Combine(safety,"reminders.sqlite.missing.txt")):
+                File.ReadAllText(Path.Combine(safety,"reminders.sqlite.damaged"))=="corrupted DB","Damaged source not retained");
+            Assert(File.ReadAllText(ReminderStore.FilePath)==legacy,"Repair changed legacy source");
+            Throws(delegate { ReminderStore.Save(Reminders("Stale")); });
+            var loaded=ReminderStore.Load(out warning,out safe);
+            Assert(safe&&loaded.Reminders[0].Title=="A","Recovered database not readable after restart");
+            Assert(Loaded().WeatherCity=="A","Recovered archive settings mismatch");
+        }
+        finally { failCollections=false; ReminderStore.SelectBackend(previous); }
+    }
+
     private static void Case(string name, Action action)
     {
         try { Reset(); action(); passes++; Console.WriteLine("PASS: " + name); }
@@ -1342,6 +1381,8 @@ public static class BackupTests
         Case("oversized apps.json entry rejected", OversizedJsonEntry);
         Case("100k reminder JSON and ZIP history", LargeReminderHistory);
         Case("SQLite profile backup, import, signature and full restore rollback", SqliteProfileBackupIntegration);
+        Case("SQLite missing active database archive recovery", delegate { SqliteProfileDamagedRecovery(true); });
+        Case("SQLite corrupt active database archive recovery", delegate { SqliteProfileDamagedRecovery(false); });
         Case("path traversal rejected", delegate { UnsafeImport("../escape.url"); });
         Case("duplicate entry rejected", delegate { UnsafeImport("apps.json"); });
         Case("unknown entry rejected", delegate { UnsafeImport("unexpected.txt"); });

@@ -650,6 +650,17 @@ namespace AppShelf
             profile.RestoreSnapshot(filename);
         }
 
+        internal static bool CanRecoverProfile()
+        {
+            var profile=Storage as IProfileReminderStore;
+            return profile!=null&&profile.CanRecover();
+        }
+        internal static void RecoverProfile(ReminderDocument document,string safetyDirectory)
+        {
+            var profile=Storage as IProfileReminderStore;
+            if(profile==null) throw new InvalidOperationException("No active database backend.");
+            profile.Recover(document,safetyDirectory);
+        }
         public static ReminderDocument Load(out string warning, out bool safeToSave)
         {
             return Storage.Load(out warning, out safeToSave);
@@ -676,6 +687,8 @@ namespace AppShelf
         string Signature();
         void CreateSnapshot(string destination);
         void RestoreSnapshot(string filename);
+        bool CanRecover();
+        void Recover(ReminderDocument document,string safetyDirectory);
     }
 
     internal sealed class JsonReminderStore : IReminderStore

@@ -978,13 +978,18 @@ namespace AppShelf
                     ConfigStore.PluginSettingsName + ".bak" };
                 bool databaseBackend=ReminderStore.UsesProfileDatabase;
                 string reminderSnapshot=null;
+                bool repairDatabase=false;
                 if(databaseBackend)
                 {
                     documents.Remove("reminders.json"); documents.Remove("reminders.json.bak");
                     if(reminders!=null)
                     {
-                        reminderSnapshot=Path.Combine(backupDir,"reminders.sqlite");
-                        ReminderStore.CreateProfileSnapshot(reminderSnapshot);
+                        repairDatabase=ReminderStore.CanRecoverProfile();
+                        if(!repairDatabase)
+                        {
+                            reminderSnapshot=Path.Combine(backupDir,"reminders.sqlite");
+                            ReminderStore.CreateProfileSnapshot(reminderSnapshot);
+                        }
                     }
                 }
                 string recovered = Path.Combine(stage, "plugin-recovery.json");
@@ -1087,7 +1092,7 @@ namespace AppShelf
                         restored.AutomaticBackupQuotaMb = current.AutomaticBackupQuotaMb;
                     }
                     if (restoreConfig) ConfigStore.Save(restored, false);
-                    if (reminders != null)
+                    if (reminders != null&&!repairDatabase)
                     {
                         ReminderStore.Save(reminders);
                         remindersCommitted=true;
@@ -1098,6 +1103,9 @@ namespace AppShelf
                         Directory.CreateDirectory(Path.GetDirectoryName(recoveredPath));
                         File.Copy(recovered, recoveredPath, true);
                     }
+                    // Repair is the last commit. Until then the missing/corrupt
+                    // database remains untouched and other components can roll back.
+                    if(repairDatabase) ReminderStore.RecoverProfile(reminders,backupDir);
                 }
                 catch (Exception importError)
                 {

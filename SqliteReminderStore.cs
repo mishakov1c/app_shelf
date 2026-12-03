@@ -10,6 +10,13 @@ using System.Text;
 
 namespace AppShelf
 {
+    internal sealed class ReminderSqlException : IOException
+    {
+        internal readonly int ResultCode;
+        internal ReminderSqlException(int code,string message) : base(message) { ResultCode=code; }
+        internal bool IsPhysicalCorruption { get { return (ResultCode&255)==11||(ResultCode&255)==26; } }
+    }
+
     internal sealed class ReminderSqlConnection : IDisposable
     {
         private const string Dll = "winsqlite3.dll";
@@ -75,7 +82,7 @@ namespace AppShelf
         }
         internal void Check(int rc,int expected=0)
         {
-            if(rc!=expected) throw new IOException("SQLite "+rc+": "+(handle==IntPtr.Zero?"":Text(sqlite3_errmsg(handle),-1)));
+            if(rc!=expected) throw new ReminderSqlException(rc,"SQLite "+rc+": "+(handle==IntPtr.Zero?"":Text(sqlite3_errmsg(handle),-1)));
         }
         internal ReminderSqlConnection(string path,int flags)
         {
@@ -242,6 +249,11 @@ namespace AppShelf
         }
         internal static void Create(string dbPath,ReminderDocument document)
         {
+            Create(dbPath,document,1);
+        }
+        internal static void Create(string dbPath,ReminderDocument document,long initialRevision)
+        {
+            if(initialRevision<1) throw new ArgumentOutOfRangeException("initialRevision");
             var entries=Capture(document,null);
             dbPath=Path.GetFullPath(dbPath);
             if(File.Exists(dbPath)) throw new IOException("Reminder database already exists.");
@@ -253,15 +265,15 @@ namespace AppShelf
                 {
                     db.Exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
                     db.Exec(Schema);
-                    using(var write=db.Prepare("INSERT INTO metadata VALUES(1,1,1,?1,?2)"))
-                    { write.Bind(1,document.Version); write.Bind(2,document.HistoryStartedLocal); write.Run(); }
+                    using(var write=db.Prepare("INSERT INTO metadata VALUES(1,1,?1,?2,?3)"))
+                    { write.Bind(1,initialRevision); write.Bind(2,document.Version); write.Bind(3,document.HistoryStartedLocal); write.Run(); }
                     WriteChanges(db,null,entries); db.Exec("COMMIT;");
                 }
                 using(var verify=new ReminderSqlConnection(temp,1))
                 {
                     long rev; var loaded=ReadDocument(verify,out rev);
                     Capture(loaded,null);
-                    if(rev!=1||loaded.Version!=document.Version||loaded.HistoryStartedLocal!=document.HistoryStartedLocal||
+                    if(rev!=initialRevision||loaded.Version!=document.Version||loaded.HistoryStartedLocal!=document.HistoryStartedLocal||
                         loaded.Reminders.Count!=document.Reminders.Count) throw new InvalidDataException("Migration verification failed.");
                     for(int i=0;i<loaded.Reminders.Count;i++)
                         if(!loaded.Reminders[i].SameState(document.Reminders[i])) throw new InvalidDataException("Migration row differs.");
@@ -558,6 +570,78 @@ namespace AppShelf
                 return action();
             }
         }
+        // Only an explicitly selected, validated portable archive may repair
+        // a missing or physically corrupt activated database. A lock, access
+        // error, unknown schema, sidecar or legacy conflict is NOT corruption.
+        private void ValidateRecoveryMarker(FileStream source)
+        {
+            if(!File.Exists(markerPath)||ReadMarker()!=SourceToken(source))
+                throw new InvalidDataException("Recovery requires a valid activation marker and unchanged legacy JSON.");
+            foreach(string suffix in new[]{"-journal","-wal","-shm"})
+                if(File.Exists(databasePath+suffix)) throw new IOException("Unresolved SQLite sidecar; preserve database and sidecars for manual recovery.");
+        }
+        private bool NeedsRecovery()
+        {
+            if(!File.Exists(databasePath)) return true;
+            try
+            {
+                long revision;
+                new SqliteReminderStore(databasePath).ReadSnapshot(out revision);
+                return false;
+            }
+            catch(ReminderSqlException error)
+            {
+                if(!error.IsPhysicalCorruption) throw;
+                return true;
+            }
+        }
+        internal bool CanRecover()
+        {
+            using(Lock())
+            using(var source=OpenSource())
+            {
+                ValidateRecoveryMarker(source);
+                return NeedsRecovery();
+            }
+        }
+        internal void Recover(ReminderDocument document,string safetyDirectory)
+        {
+            using(Lock())
+            using(var source=OpenSource())
+            {
+                ValidateRecoveryMarker(source);
+                if(!NeedsRecovery()) throw new InvalidOperationException("Database is readable; use normal restore.");
+                Directory.CreateDirectory(safetyDirectory);
+                string candidate=databasePath+".repair-"+Guid.NewGuid().ToString("N")+".tmp";
+                string retained=databasePath+".damaged-"+Guid.NewGuid().ToString("N");
+                try
+                {
+                    // A repaired DB gets a fresh high revision instead of
+                    // restarting at 1. Old live writers must not be reused.
+                    SqliteReminderStore.Create(candidate,document,DateTime.UtcNow.Ticks);
+                    File.Copy(markerPath,Path.Combine(safetyDirectory,"reminders.sqlite.active"),false);
+                    if(File.Exists(databasePath))
+                    {
+                        using(var input=new FileStream(databasePath,FileMode.Open,FileAccess.Read,FileShare.Read))
+                        using(var output=new FileStream(Path.Combine(safetyDirectory,"reminders.sqlite.damaged"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                        { input.CopyTo(output); output.Flush(true); }
+                        // Replacement is on the same volume. Retain the
+                        // damaged original locally as well as in safetyDirectory.
+                        File.Replace(candidate,databasePath,retained,true);
+                    }
+                    else
+                    {
+                        File.WriteAllText(Path.Combine(safetyDirectory,"reminders.sqlite.missing.txt"),"Active database was missing before archive recovery.");
+                        File.Move(candidate,databasePath);
+                    }
+                    // No fallible work after the atomic publication.
+                }
+                finally
+                {
+                    try { if(File.Exists(candidate)) File.Delete(candidate); } catch(Exception e) { ConfigStore.Log(e); }
+                }
+            }
+        }
         internal string DatabasePath { get { return databasePath; } }
     }
 
@@ -629,6 +713,19 @@ namespace AppShelf
             {
                 if(writer==null) throw new InvalidOperationException("Load a valid reminder profile before restoring.");
                 transition.WithActiveProfile(delegate { writer.RestoreSnapshot(filename); return true; });
+            }
+        }
+        public bool CanRecover()
+        {
+            lock(gate) return writer==null&&transition.CanRecover();
+        }
+        public void Recover(ReminderDocument document,string safetyDirectory)
+        {
+            lock(gate)
+            {
+                if(writer!=null) throw new InvalidOperationException("Restart AppShelf before database repair.");
+                transition.Recover(document,safetyDirectory);
+                // Remain write-disabled until a normal restart loads repaired rows.
             }
         }
     }
