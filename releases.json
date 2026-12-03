@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.30.0-beta.1",
+      "body": "### Русский\r\n- Напоминания и история разделены на вкладки; выполненные и пропущенные дела остаются в истории, без автоматического удаления. Фильтры и порционное отображение.\r\n- Автоматический учёт незавершённых дел за прошедшие сутки и допустимых пропущенных срабатываний за время выключенного ПК. Сохраняются идентификаторы, известные сроки, причины пропуска и время выполнения; неполная старая история не выдаётся за достоверную.\r\n- При штатном запуске используется системная SQLite без дополнительных DLL в поставке. Миграция сохраняет исходный JSON, действующая база становится источником истины. Переносимые JSON/ZIP, резервирование и транзакционное восстановление поддерживаются.\r\n- Исторический API с отдельным разрешением плагина: статистика по дням, периодам и сериям, постраничное чтение, контроль ревизии и границы учёта. Интерфейс статистики MyDay 0.2.0 будет отдельным выпуском.\r\n- **Перед обновлением сделайте резервную копию.** Не запускайте старый EXE на уже мигрировавшем профиле для обычной работы: прежний JSON не содержит новых изменений. Для возврата используйте подготовленный комплект передачи актуальных напоминаний старой версии и инструкцию из этого комплекта; сохраняйте копию профиля.\r\n- Предрелизная полная регрессия 29/29, резервирование 70/70; 100 тыс. синтетических строк: запрос годовой статистики 16 мс, полная загрузка 1,61 с. Реальная пользовательская приёмка Windows 10/11, длительная нагрузка и проверка перехода на собственном профиле ещё не выполнены. Это бета, не стабильный выпуск.\r\n\r\n### English\r\n- Separate active reminders and history tabs; retain completed and skipped tasks without automatic deletion, with filters and incremental display.\r\n- Account for unfinished tasks from past local days and eligible missed recurrence slots while the PC was offline. Preserve identities and known timestamps and reasons; incomplete legacy history is not represented as complete.\r\n- Use system SQLite at normal startup without shipping additional DLLs. Preserve original JSON during migration; the activated database is authoritative. Portable JSON/ZIP backups and transactional restoration remain supported.\r\n- Opt-in plugin history API with period, day and series statistics, paging, revisions and coverage boundaries. The MyDay 0.2.0 statistics UI is a separate release.\r\n- **Back up before updating.** Do not resume normal work in an older EXE against a migrated profile: the original JSON lacks subsequent changes. For downgrade, export the current reminder handoff bundle and follow its instructions, retaining a profile backup.\r\n- Pre-release full regression 29/29, backup 70/70; synthetic 100k rows: annual query 16 ms, full load 1.61 s. Real Windows 10/11 desktop acceptance, extended load and personal-profile transition testing remain pending. This is a beta, not a stable release.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1051648,
+          "digest": "sha256:861ce5de5ffd0f892f6c0bd78f38bc58a8337e593f308d44d41952ab983ba6f9",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0-beta.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 21999,
+          "digest": "sha256:92d31e899b60205e91d2093d4443e1831c946746b330acbf552346823859e0a6",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0-beta.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 19416,
+          "digest": "sha256:727c63bb3ea57faf14d01aa4042cc597bf0c9f7ae5720a100612a0d0c7655873",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0-beta.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.29.0",
       "body": "### Русский\r\n- Перестановка встроенных и плагинных индикаторов нижней панели мышью и стрелками с подсветкой места вставки, сохранением порядка, отменой и сбросом; режим категорий сохраняет группировку.\r\n- Удобный TimePicker напоминаний ядра: ввод и вставка ЧЧ:ММ, стрелки, колесо, быстрый выбор времени и относительные интервалы с переходом суток.\r\n- Выделение значимых изменений недельного прогноза у обоих поставщиков: сводка, причины акцентов и отключаемая подсветка. Это эвристики, не официальные предупреждения.\r\n- Центр обновлений: порядок «Проверить» → «Обновить» → «Скачать»; скачивание без установки сохранено.\r\n- Ручная приёмка beta.2 подтверждена 03.12.2026; CI beta.2: 29/29 наборов, Package6Ui 97/97. Функциональный код сохранён без изменений; отдельная ручная проверка стабильного EXE ещё не проводилась. TimePicker MyDayPlugin — отдельный выпуск.\r\n\r\n### English\r\n- Reorder built-in and plugin footer indicators by mouse or arrows, with insertion preview, persistence, cancel and reset. Category layout retains grouping.\r\n- Improved core reminder time picker: HH:mm entry and paste, arrows, mouse wheel, clock presets and relative intervals with date rollover.\r\n- Highlight notable weekly forecast changes for both providers, with a summary, explanations and optional highlights. Forecast heuristics, not official warnings.\r\n- Update center actions ordered Check → Update → Download; standalone downloads remain available.\r\n- Beta.2 desktop acceptance confirmed on 2026-12-03; beta.2 CI passed 29/29 suites and 97/97 Package6Ui cases. No functional changes from the accepted beta; separate stable EXE desktop acceptance is pending. MyDayPlugin time picker is a separate release.",
       "draft": false,
