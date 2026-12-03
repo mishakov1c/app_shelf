@@ -540,6 +540,60 @@ namespace AppShelf
                 return ReadReminders(input, input.Length);
         }
 
+        // A downgrade is a deliberate handoff, not a second active backend.
+        // Export the same committed revision into a portable JSON and a native
+        // snapshot, without replacing the live DB or original migration JSON.
+        internal static string PrepareLegacyReminderHandoff(string root)
+        {
+            if(!ReminderStore.UsesProfileDatabase)
+                throw new InvalidOperationException(UiLanguage.T("SQLite ещё не используется.", "SQLite is not in use."));
+            lock(BackupAutomation.Gate)
+            {
+                root=BackupAutomation.ValidateRoot(root);
+                Directory.CreateDirectory(root);
+                string token=Guid.NewGuid().ToString("N");
+                string stage=Path.Combine(root,".tmp-reminder-handoff-"+token);
+                string final=Path.Combine(root,"reminder-handoff-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+token.Substring(0,8));
+                Directory.CreateDirectory(stage);
+                try
+                {
+                    string before=ReminderStore.ProfileSignature();
+                    string warning; bool safe;
+                    ReminderDocument document=ReminderStore.ReadPersisted(out warning,out safe);
+                    if(!safe) throw new InvalidDataException(warning);
+                    ReminderStore.CreateProfileSnapshot(Path.Combine(stage,"reminders.sqlite"));
+                    string json=Path.Combine(stage,"AppShelf-reminders.json");
+                    ExportReminders(json,document);
+                    ReminderDocument verified=ImportReminders(json);
+                    if(verified.Version!=document.Version||verified.HistoryStartedLocal!=document.HistoryStartedLocal||
+                        verified.Reminders.Count!=document.Reminders.Count)
+                        throw new InvalidDataException("Legacy handoff document differs.");
+                    for(int i=0;i<verified.Reminders.Count;i++)
+                        if(!verified.Reminders[i].SameState(document.Reminders[i]))
+                            throw new InvalidDataException("Legacy handoff row differs.");
+                    if(!String.Equals(before,ReminderStore.ProfileSignature(),StringComparison.Ordinal))
+                        throw new IOException(UiLanguage.T("Напоминания изменились во время экспорта. Повтори операцию.", "Reminders changed during export. Repeat the operation."));
+                    string instructions=
+                        "AppShelf — передача напоминаний старой версии / reminder handoff\r\n"+
+                        "Revision: "+before+"\r\nRows: "+document.Reminders.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)+"\r\n\r\n"+
+                        "RU: Закройте текущий AppShelf полностью. Запустите старую версию и до работы с напоминаниями импортируйте AppShelf-reminders.json через её настройки резервирования. Старый EXE не читает SQLite и может отбросить новые поля истории. Снимок reminders.sqlite хранит полные данные на момент экспорта. Это не автоматический откат EXE или всего профиля. Не заменяйте им открытую базу. При возврате к новой версии изменения в старом JSON вызовут конфликт; потребуется сверка двух источников. Не удаляйте SQLite, маркер активации и исходный JSON. Если после подготовки вы изменили напоминания, подготовьте новый комплект.\r\n\r\n"+
+                        "EN: Exit the current AppShelf completely. Start the older version and import AppShelf-reminders.json through its backup settings before using reminders. Older EXEs cannot read SQLite and may discard newer history fields. The reminders.sqlite snapshot retains the full data at export time. This is not an automatic EXE or full-profile rollback. Never replace an open database with it. Returning to the new version after editing legacy JSON requires manual reconciliation of both sources. Keep SQLite, the activation marker and original JSON. Prepare a fresh handoff if reminders change after export.\r\n";
+                    using(var output=new FileStream(Path.Combine(stage,"README.txt"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                    {
+                        byte[] data=Encoding.UTF8.GetBytes(instructions);
+                        output.Write(data,0,data.Length); output.Flush(true);
+                    }
+                    Directory.Move(stage,final);
+                    return final;
+                }
+                finally
+                {
+                    try { if(Directory.Exists(stage)) Directory.Delete(stage,true); }
+                    catch(Exception error) { ConfigStore.Log(error); }
+                }
+            }
+        }
+
         public static void SaveImportedReminders(ReminderDocument document)
         {
             // Preserve a complete pre-import snapshot when SQLite is active.
@@ -2287,6 +2341,30 @@ namespace AppShelf
                 catch (Exception ex) { ShowError(UiLanguage.T("Не удалось импортировать напоминания.", "Could not import reminders."), ex); }
             };
 
+            Button legacyHandoff = ActionButton(UiLanguage.T("Подготовить напоминания для старой версии…", "Prepare reminders for an older version…"), false);
+            legacyHandoff.Visibility = ReminderStore.UsesProfileDatabase ? Visibility.Visible : Visibility.Collapsed;
+            legacyHandoff.Click += delegate
+            {
+                if(!_remindersCanSave) { ShowSaveDisabled(); return; }
+                using(var folder=new Forms.FolderBrowserDialog())
+                {
+                    folder.Description=UiLanguage.T("Выбери папку для JSON и снимка SQLite.", "Choose a folder for JSON and the SQLite snapshot.");
+                    folder.ShowNewFolderButton=true;
+                    folder.SelectedPath=String.IsNullOrWhiteSpace(_config.BackupDirectory)?
+                        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments):_config.BackupDirectory;
+                    if(folder.ShowDialog()!=Forms.DialogResult.OK) return;
+                    try
+                    {
+                        string result=BackupStore.PrepareLegacyReminderHandoff(folder.SelectedPath);
+                        MessageBox.Show(dialog,UiLanguage.T("Комплект сохранён:\n", "Handoff saved:\n")+result+
+                            UiLanguage.T("\n\nПеред запуском старой версии полностью закрой AppShelf, затем импортируй AppShelf-reminders.json в старой версии до работы с напоминаниями. Старые версии могут не сохранить новые поля. Сохрани снимок SQLite и прочитай README.txt. Если данные изменились после экспорта, создай новый комплект.",
+                                "\n\nExit AppShelf before starting the older version, then import AppShelf-reminders.json before using reminders. Older versions may discard new fields. Keep the SQLite snapshot and read README.txt. Prepare a new handoff if data changed after export."),
+                            "AppShelf",MessageBoxButton.OK,MessageBoxImage.Information);
+                    }
+                    catch(Exception error) { ShowError(UiLanguage.T("Не удалось подготовить напоминания для старой версии.", "Could not prepare reminders for an older version."),error); }
+                }
+            };
+
             Button openFolder = ActionButton(UiLanguage.T("Открыть папку данных AppShelf", "Open AppShelf data folder"), false);
             openFolder.Margin = new Thickness(0, 16, 0, 0);
             openFolder.Click += delegate
@@ -2348,7 +2426,7 @@ namespace AppShelf
                 new List<UIElement> { note, exportAll, importAll, extractPrograms },
                 bodies, arrows, headers, toggleBackupSection);
             AddSettingsSection(backupRows, "backup-reminders", UiLanguage.T("Только напоминания", "Reminders only"),
-                new List<UIElement> { exportRem, importRem },
+                new List<UIElement> { exportRem, importRem, legacyHandoff },
                 bodies, arrows, headers, toggleBackupSection);
             layout.Children.Add(openFolder);
             dialog.ShowDialog();

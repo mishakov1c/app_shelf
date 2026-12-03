@@ -1334,6 +1334,47 @@ public static class BackupTests
         finally { failCollections=false; ReminderStore.SelectBackend(previous); }
     }
 
+    private static void SqliteLegacyHandoff()
+    {
+        string legacy=File.ReadAllText(ReminderStore.FilePath);
+        var previous=ReminderStore.SelectBackend(new SqliteProfileReminderStore(Root));
+        string external=ExternalBackupRoot();
+        try
+        {
+            string warning; bool safe;
+            ReminderStore.Load(out warning,out safe); Assert(safe,"Handoff profile activation failed");
+            ReminderDocument data=Reminders("Latest SQLite");
+            data.HistoryStartedLocal=ReminderStore.ToValue(DateTime.Now.AddDays(-1));
+            ReminderStore.Save(data);
+            string signature=ReminderStore.ProfileSignature();
+            string handoff=BackupStore.PrepareLegacyReminderHandoff(external);
+            string json=Path.Combine(handoff,"AppShelf-reminders.json"), db=Path.Combine(handoff,"reminders.sqlite");
+            Assert(File.Exists(json)&&File.Exists(db)&&File.Exists(Path.Combine(handoff,"README.txt")),"Incomplete handoff");
+            var portable=BackupStore.ImportReminders(json);
+            var snapshot=new SqliteReminderStore(db).Load(out warning,out safe);
+            Assert(safe&&portable.Reminders.Count==1&&snapshot.Reminders.Count==1&&
+                portable.Reminders[0].SameState(data.Reminders[0])&&snapshot.Reminders[0].SameState(data.Reminders[0])&&
+                portable.HistoryStartedLocal==data.HistoryStartedLocal&&snapshot.HistoryStartedLocal==data.HistoryStartedLocal,
+                "Handoff data mismatch");
+            Assert(File.ReadAllText(ReminderStore.FilePath)==legacy&&ReminderStore.ProfileSignature()==signature,"Handoff modified active profile");
+            Assert(Directory.GetDirectories(external,"reminder-handoff-*").Length==1,"Unexpected handoff folder count");
+            failCommit=true;
+            Throws(delegate { BackupStore.PrepareLegacyReminderHandoff(external); });
+            failCommit=false;
+            Assert(Directory.GetDirectories(external,"reminder-handoff-*").Length==1&&
+                Directory.GetDirectories(external,".tmp-reminder-handoff-*").Length==0,"Failed handoff published partial directory");
+            Throws(delegate { BackupStore.PrepareLegacyReminderHandoff(Root); });
+            // Older EXE imports the portable document and saves its own JSON.
+            // The newer EXE must detect divergence, not overwrite either source.
+            new JsonReminderStore(ReminderStore.FilePath).Save(portable);
+            var legacyDoc=Reminders("Edited in old EXE");
+            new JsonReminderStore(ReminderStore.FilePath).Save(legacyDoc);
+            ReminderStore.ReadPersisted(out warning,out safe); Assert(!safe,"Old EXE conflict not detected");
+            Assert(new SqliteReminderStore(Path.Combine(Root,"reminders.sqlite")).Load(out warning,out safe).Reminders[0].Title=="Latest SQLite"&&safe,"Handoff lost SQLite");
+        }
+        finally { failCommit=false; ReminderStore.SelectBackend(previous); }
+    }
+
     private static void Case(string name, Action action)
     {
         try { Reset(); action(); passes++; Console.WriteLine("PASS: " + name); }
@@ -1387,6 +1428,7 @@ public static class BackupTests
         Case("SQLite profile backup, import, signature and full restore rollback", SqliteProfileBackupIntegration);
         Case("SQLite missing active database archive recovery", delegate { SqliteProfileDamagedRecovery(true); });
         Case("SQLite corrupt active database archive recovery", delegate { SqliteProfileDamagedRecovery(false); });
+        Case("SQLite legacy handoff JSON/native snapshot and failed export", SqliteLegacyHandoff);
         Case("path traversal rejected", delegate { UnsafeImport("../escape.url"); });
         Case("duplicate entry rejected", delegate { UnsafeImport("apps.json"); });
         Case("unknown entry rejected", delegate { UnsafeImport("unexpected.txt"); });
