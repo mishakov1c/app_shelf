@@ -422,6 +422,38 @@ public static class StartupSoundTests
                 c = Load(); Assert(c.SoundsEnabled == m && c.PomodoroSoundEnabled == p && c.RemindersSoundEnabled == r && Live(w).SoundsEnabled == m && Live(w).PomodoroSoundEnabled == p && Live(w).RemindersSoundEnabled == r, "Settings lost independent audio switches");
             } finally { w.Close(); }
         }); }
+        Case("sound profile controls preview draft, save and cancel", delegate {
+            Seed(false); MainWindow w = Open(false, false); try {
+                Edit(w, false, delegate(Window d) {
+                    ComboBox profile = Controls<ComboBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroSoundProfile"));
+                    Slider volume = Controls<Slider>(d).Find(x => Object.Equals(x.Tag, "NotificationSoundVolume"));
+                    Button preview = Controls<Button>(d).Find(x => Object.Equals(x.Tag, "PomodoroSoundProfilePreview"));
+                    Assert(profile != null && volume != null && preview != null && profile.Items.Count == 6 &&
+                        (string)((ComboBoxItem)profile.SelectedItem).Tag == "system" && volume.Value == 70,
+                        "Missing profile controls or incorrect defaults");
+                    int p = PomodoroSounds; Click(preview);
+                    Assert(PomodoroSounds == p + 1, "System preview did not use normal audio path");
+                    Call(w, "SetNotificationsMuted", true); Click(preview);
+                    Assert(PomodoroSounds == p + 1, "Preview bypassed mute");
+                    Call(w, "SetNotificationsMuted", false);
+                    profile.SelectedIndex = 5; Drain(); Assert(!preview.IsEnabled, "Silent profile can preview");
+                    profile.SelectedIndex = 2; volume.Value = 0; Drain(); Assert(!preview.IsEnabled, "Zero-volume custom preview enabled");
+                    volume.Value = 35; Drain(); Assert(preview.IsEnabled, "Custom preview unavailable");
+                    Assert(Live(w).PomodoroSoundProfile == null && Load().PomodoroSoundProfile == null, "Draft selection mutated settings");
+                });
+                Assert(Load().PomodoroSoundProfile == null && Load().NotificationSoundVolume == null, "Cancel saved profile draft");
+                Edit(w, true, delegate(Window d) {
+                    Controls<ComboBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroSoundProfile")).SelectedIndex = 2;
+                    Controls<Slider>(d).Find(x => Object.Equals(x.Tag, "NotificationSoundVolume")).Value = 35;
+                });
+                Assert(Load().PomodoroSoundProfile == "melody" && Live(w).PomodoroSoundProfile == "melody" &&
+                    Load().NotificationSoundVolume == 35, "Profile selection not saved");
+                Edit(w, false, delegate(Window d) {
+                    Assert((string)((ComboBoxItem)Controls<ComboBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroSoundProfile")).SelectedItem).Tag == "melody" &&
+                        Controls<Slider>(d).Find(x => Object.Equals(x.Tag, "NotificationSoundVolume")).Value == 35, "Profile UI did not restore saved choices");
+                });
+            } finally { w.Close(); }
+        });
         Case("sound-only failed save leaves all switches and Run unchanged", delegate {
             Seed(false); MainWindow w = Open(false, false); try {
                 using (FileStream locked = new FileStream(ConfigStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read)) {

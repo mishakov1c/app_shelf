@@ -268,6 +268,21 @@ namespace AppShelf
             return true;
         }
 
+        internal static void PreviewProfile(NotificationKind kind, string profile, int volume)
+        {
+            // Use the same player and the unsaved selection; never mutate the
+            // real configuration or trigger a timer/reminder.
+            AppConfig draft = new AppConfig { SoundsEnabled = true, PomodoroSoundEnabled = true,
+                RemindersSoundEnabled = true, CountdownSoundEnabled = true, NotificationSoundVolume = volume,
+                PomodoroSoundProfile = profile, ReminderSoundProfile = profile, CountdownSoundProfile = profile };
+            switch (kind)
+            {
+                case NotificationKind.Pomodoro: PlayPomodoro(draft); break;
+                case NotificationKind.Reminder: PlayReminder(draft); break;
+                case NotificationKind.Countdown: PlayCountdown(draft); break;
+            }
+        }
+
         public static bool ShouldPlayPomodoro(AppConfig config)
         {
             return config != null && config.SoundsEnabled != false &&

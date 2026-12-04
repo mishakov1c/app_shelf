@@ -8641,11 +8641,82 @@ namespace AppShelf
             };
             sounds.Checked += delegate { pomodoroSound.IsEnabled = true; reminderSound.IsEnabled = true; countdownSound.IsEnabled = true; };
             sounds.Unchecked += delegate { pomodoroSound.IsEnabled = false; reminderSound.IsEnabled = false; countdownSound.IsEnabled = false; };
-            layout.Children.Add(pomodoroSound);
-            layout.Children.Add(reminderSound);
-            layout.Children.Add(countdownSound);
+            Slider soundVolume = new Slider { Minimum = 0, Maximum = 100, TickFrequency = 5,
+                IsSnapToTickEnabled = true, Value = NotificationAudio.NormalizeVolume(_config.NotificationSoundVolume),
+                Tag = "NotificationSoundVolume", VerticalAlignment = VerticalAlignment.Center };
+            TextBlock volumeValue = Text("", 12, WhiteBrush);
+            volumeValue.VerticalAlignment = VerticalAlignment.Center;
+            volumeValue.Text = ((int)soundVolume.Value) + "%";
+            soundVolume.ValueChanged += delegate { volumeValue.Text = ((int)soundVolume.Value) + "%"; };
+            System.Windows.Automation.AutomationProperties.SetName(soundVolume,
+                UiLanguage.T("Громкость собственных звуков", "Custom sound volume"));
+            string[] profileIds = { "system", "soft", "melody", "timer", "reminder", "none" };
+            string[] profileNames = { UiLanguage.T("Системный", "System"), UiLanguage.T("Мягкий", "Soft"),
+                UiLanguage.T("Мелодичный", "Melodic"), UiLanguage.T("Таймер", "Timer"),
+                UiLanguage.T("Напоминание", "Reminder"), UiLanguage.T("Без звука", "No sound") };
+            Func<CheckBox, NotificationKind, string, string, ComboBox> addSoundProfile =
+                delegate(CheckBox enabled, NotificationKind kind, string saved, string tag)
+            {
+                layout.Children.Add(enabled);
+                Grid row = new Grid { Margin = new Thickness(32, 0, 0, 10) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                ComboBox selector = new ComboBox { Tag = tag, MinHeight = 32,
+                    Margin = new Thickness(0, 0, 8, 0) };
+                for (int i = 0; i < profileIds.Length; i++)
+                {
+                    selector.Items.Add(new ComboBoxItem { Tag = profileIds[i], Content = profileNames[i] });
+                    if (profileIds[i] == NotificationAudio.NormalizeProfile(saved)) selector.SelectedIndex = i;
+                }
+                FluentUi.StyleComboBox(selector);
+                System.Windows.Automation.AutomationProperties.SetName(selector,
+                    UiLanguage.T("Профиль: ", "Profile: ") + Convert.ToString(enabled.Content));
+                Button preview = ActionButton(UiLanguage.T("Прослушать", "Preview"), false);
+                preview.Tag = tag + "Preview"; preview.MinHeight = 32; preview.Margin = new Thickness(0);
+                preview.ToolTip = UiLanguage.T("Прослушать выбранный звук без сохранения. При Mute звук не воспроизводится.",
+                    "Preview the selected sound without saving. Muted mode suppresses playback.");
+                Action refreshAudioRow = delegate
+                {
+                    selector.IsEnabled = sounds.IsChecked == true && enabled.IsChecked == true;
+                    ComboBoxItem selected = selector.SelectedItem as ComboBoxItem;
+                    preview.IsEnabled = selector.IsEnabled && selected != null &&
+                        (string)selected.Tag != "none" && ((string)selected.Tag == "system" || soundVolume.Value > 0);
+                };
+                sounds.Checked += delegate { refreshAudioRow(); };
+                sounds.Unchecked += delegate { refreshAudioRow(); };
+                enabled.Checked += delegate { refreshAudioRow(); };
+                enabled.Unchecked += delegate { refreshAudioRow(); };
+                selector.SelectionChanged += delegate { refreshAudioRow(); };
+                soundVolume.ValueChanged += delegate { refreshAudioRow(); };
+                preview.Click += delegate
+                {
+                    if (_notificationsMuted || !preview.IsEnabled || selector.SelectedItem == null) return;
+                    NotificationAudio.PreviewProfile(kind, (string)((ComboBoxItem)selector.SelectedItem).Tag,
+                        (int)soundVolume.Value);
+                };
+                refreshAudioRow();
+                Grid.SetColumn(preview, 1); row.Children.Add(selector); row.Children.Add(preview);
+                layout.Children.Add(row);
+                return selector;
+            };
+            ComboBox pomodoroProfile = addSoundProfile(pomodoroSound, NotificationKind.Pomodoro,
+                _config.PomodoroSoundProfile, "PomodoroSoundProfile");
+            ComboBox reminderProfile = addSoundProfile(reminderSound, NotificationKind.Reminder,
+                _config.ReminderSoundProfile, "ReminderSoundProfile");
+            ComboBox countdownProfile = addSoundProfile(countdownSound, NotificationKind.Countdown,
+                _config.CountdownSoundProfile, "CountdownSoundProfile");
+            TextBlock volumeLabel = Text(UiLanguage.T("Громкость собственных звуков", "Custom sound volume"), 12, MutedBrush);
+            volumeLabel.Margin = new Thickness(16, 0, 0, 3); layout.Children.Add(volumeLabel);
+            Grid volumeRow = new Grid { Margin = new Thickness(16, 0, 0, 8), Height = 30 };
+            volumeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            volumeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
+            Grid.SetColumn(volumeValue, 1); volumeRow.Children.Add(soundVolume); volumeRow.Children.Add(volumeValue);
+            layout.Children.Add(volumeRow);
+            soundVolume.IsEnabled = sounds.IsChecked == true;
+            sounds.Checked += delegate { soundVolume.IsEnabled = true; };
+            sounds.Unchecked += delegate { soundVolume.IsEnabled = false; };
             TextBlock soundNote = Text(
-                UiLanguage.T("Используются звуки Windows. Громкость и звуки системных уведомлений в трее зависят от настроек Windows.", "Uses Windows sounds. Volume and tray notification sounds depend on Windows settings."),
+                UiLanguage.T("Громкость влияет только на собственные звуки AppShelf. Системные звуки и звук уведомлений в трее зависят от настроек Windows. Уже начавшийся короткий сигнал может доиграть.", "Volume affects AppShelf custom sounds only. System sounds and tray notification sounds depend on Windows settings. A short sound already playing may finish."),
                 11, MutedBrush);
             soundNote.TextWrapping = TextWrapping.Wrap;
             soundNote.Margin = new Thickness(0, 0, 0, 16);
@@ -9335,6 +9406,10 @@ namespace AppShelf
                 pending.PomodoroSoundEnabled = pomodoroSound.IsChecked == true;
                 pending.RemindersSoundEnabled = reminderSound.IsChecked == true;
                 pending.CountdownSoundEnabled = countdownSound.IsChecked == true;
+                pending.PomodoroSoundProfile = (string)((ComboBoxItem)pomodoroProfile.SelectedItem).Tag;
+                pending.ReminderSoundProfile = (string)((ComboBoxItem)reminderProfile.SelectedItem).Tag;
+                pending.CountdownSoundProfile = (string)((ComboBoxItem)countdownProfile.SelectedItem).Tag;
+                pending.NotificationSoundVolume = (int)soundVolume.Value;
                 // Registry and apps.json must not be left half-applied.
                 string previousRunValue = null;
                 bool attemptedRegistryChange = false;
