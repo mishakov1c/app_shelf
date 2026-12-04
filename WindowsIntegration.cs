@@ -234,6 +234,69 @@ namespace AppShelf
         }
     }
 
+    // The sender reports Unavailable only before attempting submission.
+    // A blocked Windows notification is handled, never retried via balloons.
+    // A thrown submission error is ambiguous and must not produce a second
+    // system notification. The caller retains its existing non-toast policy.
+    internal enum NativeNotificationDelivery
+    {
+        Unavailable, Suppressed, Submitted
+    }
+
+    internal sealed class NativeNotificationSession : IDisposable
+    {
+        private readonly NotificationActivationTickets tickets;
+        private readonly Func<string, NotificationRequest, NativeNotificationDelivery> send;
+        private readonly Action<NotificationRequest> postNavigation;
+
+        internal NativeNotificationSession(NotificationActivationTickets tickets,
+            Func<string, NotificationRequest, NativeNotificationDelivery> send,
+            Action<NotificationRequest> postNavigation)
+        {
+            if (tickets == null) throw new ArgumentNullException("tickets");
+            if (send == null) throw new ArgumentNullException("send");
+            if (postNavigation == null) throw new ArgumentNullException("postNavigation");
+            this.tickets = tickets;
+            this.send = send;
+            this.postNavigation = postNavigation;
+        }
+
+        // Returns false only when it is safe for the caller to use the legacy
+        // transport. Retain a ticket solely for an accepted native submission.
+        internal bool TryDeliver(NotificationRequest request)
+        {
+            string token = tickets.Issue(request);
+            bool retain = false;
+            try
+            {
+                NativeNotificationDelivery result = send(token, request);
+                switch (result)
+                {
+                    case NativeNotificationDelivery.Unavailable: return false;
+                    case NativeNotificationDelivery.Suppressed: return true;
+                    case NativeNotificationDelivery.Submitted: retain = true; return true;
+                    default: throw new InvalidOperationException("Unknown native delivery result.");
+                }
+            }
+            finally
+            {
+                if (!retain) tickets.Discard(token);
+            }
+        }
+
+        // Invoke the supplied dispatcher-posting callback, not WPF directly.
+        // Production navigation must still check its own shutdown guard.
+        internal bool TryActivate(string token)
+        {
+            NotificationRequest request;
+            if (!tickets.TryConsume(token, out request)) return false;
+            postNavigation(request);
+            return true;
+        }
+
+        public void Dispose() { tickets.Dispose(); }
+    }
+
     internal static class NotificationService
     {
         // True means handed to the transport, not that Windows displayed it.

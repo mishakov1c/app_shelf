@@ -608,6 +608,44 @@ public static class StartupSoundTests
                 }
             }
         });
+        Case("native session distinguishes safe fallback, suppression, submission and failed delivery", delegate {
+            NotificationRequest a = new NotificationRequest(NotificationKind.Countdown, 6000, "A", "Message");
+            NotificationRequest b = new NotificationRequest(NotificationKind.PluginUpdate, 6000, "B", "Message");
+            List<string> tokens = new List<string>();
+            List<NotificationRequest> posted = new List<NotificationRequest>();
+            NativeNotificationDelivery outcome = NativeNotificationDelivery.Submitted;
+            bool failSend = false;
+            using (NativeNotificationSession session = new NativeNotificationSession(new NotificationActivationTickets(),
+                delegate(string token, NotificationRequest request) {
+                    tokens.Add(token);
+                    if (failSend) throw new IOException("Injected ambiguous submit failure");
+                    return outcome;
+                }, delegate(NotificationRequest request) { posted.Add(request); }))
+            {
+                Assert(session.TryDeliver(a) && session.TryDeliver(b), "Native submission not handled");
+                Assert(session.TryActivate(tokens[1]) && session.TryActivate(tokens[0]), "Reverse activation lost");
+                Assert(posted.Count == 2 && Object.ReferenceEquals(posted[0], b) &&
+                    Object.ReferenceEquals(posted[1], a), "Incorrect request posted");
+                Assert(!session.TryActivate(tokens[1]) && posted.Count == 2, "Duplicate posted");
+                outcome = NativeNotificationDelivery.Unavailable;
+                Assert(!session.TryDeliver(a) && !session.TryActivate(tokens[2]), "Unavailable did not permit fallback or retained ticket");
+                outcome = NativeNotificationDelivery.Suppressed;
+                Assert(session.TryDeliver(b) && !session.TryActivate(tokens[3]), "Suppression permitted fallback or retained ticket");
+                failSend = true;
+                bool threw = false;
+                try { session.TryDeliver(a); } catch (IOException) { threw = true; }
+                Assert(threw && !session.TryActivate(tokens[4]), "Ambiguous send hidden or retained ticket");
+                failSend = false;
+                outcome = (NativeNotificationDelivery)999;
+                threw = false;
+                try { session.TryDeliver(a); } catch (InvalidOperationException) { threw = true; }
+                Assert(threw && !session.TryActivate(tokens[5]), "Unknown result accepted");
+                outcome = NativeNotificationDelivery.Submitted;
+                Assert(session.TryDeliver(b), "Session did not recover");
+                session.Dispose();
+                Assert(!session.TryActivate(tokens[6]) && posted.Count == 2, "Shutdown posted activation");
+            }
+        });
         Case("notification navigation requires identified request", delegate {
             NotificationKind[] kinds = { NotificationKind.CoreUpdate, NotificationKind.PluginUpdate, NotificationKind.MixedUpdates,
                 NotificationKind.NewPlugin, NotificationKind.Reminder, NotificationKind.Countdown, NotificationKind.Pomodoro, NotificationKind.Plugin };
