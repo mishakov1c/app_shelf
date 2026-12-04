@@ -2240,10 +2240,10 @@ namespace AppShelf
             NotificationAudio.PlayReminder(_config);
             try
             {
-                if (_trayIcon != null)
-                    _trayIcon.ShowBalloonTip(8000, UiLanguage.T("AppShelf · Напоминание", "AppShelf · Reminder"),
-                        titles.Count == 1 ? titles[0] : UiLanguage.T("Сработало напоминаний: ", "Reminders triggered: ") + titles.Count,
-                        System.Windows.Forms.ToolTipIcon.Info);
+                DeliverNotification(new NotificationRequest(NotificationKind.Reminder, 8000,
+                    UiLanguage.T("AppShelf · Напоминание", "AppShelf · Reminder"),
+                    titles.Count == 1 ? titles[0] : UiLanguage.T("Сработало напоминаний: ", "Reminders triggered: ") + titles.Count,
+                    ids.ToArray()), false);
             }
             catch (Exception error) { ConfigStore.Log(error); }
 

@@ -3783,6 +3783,18 @@ namespace AppShelf
             }
         }
 
+        // All application-owned Windows notification delivery crosses this
+        // boundary. Callers remain on the UI dispatcher.
+        private bool DeliverNotification(NotificationRequest request, bool requireReadyTray = true)
+        {
+            Dispatcher.VerifyAccess();
+            return NotificationService.TryDeliver(request,
+                delegate { return _trayIcon != null && (!requireReadyTray || (_trayIcon.Visible && _trayIcon.Icon != null)); },
+                delegate(NotificationRequest notice) {
+                    _trayIcon.ShowBalloonTip(notice.TimeoutMilliseconds, notice.Title, notice.Message, Forms.ToolTipIcon.Info);
+                });
+        }
+
         private void CreateTray()
         {
             try
@@ -7549,12 +7561,9 @@ namespace AppShelf
             if (_countdownEngine != null && _countdownEngine.Advance(DateTime.UtcNow))
             {
                 NotificationAudio.PlayCountdown(_config);
-                if (_trayIcon != null)
-                {
-                    try { _trayIcon.ShowBalloonTip(6000, UiLanguage.T("AppShelf · Таймер", "AppShelf · Timer"),
-                        UiLanguage.T("Время вышло.", "Time is up."), Forms.ToolTipIcon.Info); }
-                    catch (Exception ex) { ConfigStore.Log(ex); }
-                }
+                try { DeliverNotification(new NotificationRequest(NotificationKind.Countdown, 6000,
+                    UiLanguage.T("AppShelf · Таймер", "AppShelf · Timer"), UiLanguage.T("Время вышло.", "Time is up.")), false); }
+                catch (Exception ex) { ConfigStore.Log(ex); }
                 ShowStatusMessage(UiLanguage.T("Таймер завершён.", "Timer completed."));
             }
             UpdateCountdownUi();
@@ -7599,12 +7608,9 @@ namespace AppShelf
                 {
                     // The event must be delivered even if the UI thread was blocked.
                     NotificationAudio.PlayCountdown(_config);
-                    if (_trayIcon != null)
-                    {
-                        try { _trayIcon.ShowBalloonTip(6000, UiLanguage.T("AppShelf · Таймер", "AppShelf · Timer"),
-                            UiLanguage.T("Время вышло.", "Time is up."), Forms.ToolTipIcon.Info); }
-                        catch (Exception ex) { ConfigStore.Log(ex); }
-                    }
+                    try { DeliverNotification(new NotificationRequest(NotificationKind.Countdown, 6000,
+                        UiLanguage.T("AppShelf · Таймер", "AppShelf · Timer"), UiLanguage.T("Время вышло.", "Time is up.")), false); }
+                    catch (Exception ex) { ConfigStore.Log(ex); }
                     ShowStatusMessage(UiLanguage.T("Таймер завершён.", "Timer completed."));
                 }
                 else _countdownEngine.Pause(now);
@@ -7744,12 +7750,9 @@ namespace AppShelf
                 string message = workFinished ? UiLanguage.T("Работа закончена. Пора сделать перерыв.", "Work is complete. Time for a break.") :
                     UiLanguage.T("Перерыв закончился. Можно начинать работу.", "Break is over. Time to start working.");
                 NotificationAudio.PlayPomodoro(_config);
-                if (_trayIcon != null)
-                {
-                    try { _trayIcon.ShowBalloonTip(6000, UiLanguage.T("AppShelf · Помодоро", "AppShelf · Pomodoro"), message,
-                        Forms.ToolTipIcon.Info); }
-                    catch (Exception ex) { ConfigStore.Log(ex); }
-                }
+                try { DeliverNotification(new NotificationRequest(NotificationKind.Pomodoro, 6000,
+                    UiLanguage.T("AppShelf · Помодоро", "AppShelf · Pomodoro"), message), false); }
+                catch (Exception ex) { ConfigStore.Log(ex); }
                 ShowStatusMessage(message + UiLanguage.T(" Следующий этап запускается вручную.", " Start the next phase manually."));
             }
             UpdatePomodoroUi();

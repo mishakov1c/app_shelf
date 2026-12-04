@@ -81,6 +81,51 @@ namespace AppShelf
         }
     }
 
+    // Typed delivery boundary. UI routing and suppression will build on this
+    // without moving reminder, timer or update state into the transport.
+    internal enum NotificationKind
+    {
+        CoreUpdate, PluginUpdate, MixedUpdates, NewPlugin, Reminder, Countdown, Pomodoro, Plugin
+    }
+
+    internal sealed class NotificationRequest
+    {
+        internal NotificationKind Kind { get; private set; }
+        internal int TimeoutMilliseconds { get; private set; }
+        internal string Title { get; private set; }
+        internal string Message { get; private set; }
+        internal DateTime CreatedUtc { get; private set; }
+        private readonly string[] targets;
+
+        internal NotificationRequest(NotificationKind kind, int timeoutMilliseconds, string title, string message, params string[] targetIds)
+        {
+            Kind = kind;
+            TimeoutMilliseconds = timeoutMilliseconds;
+            Title = title;
+            Message = message;
+            CreatedUtc = DateTime.UtcNow;
+            targets = targetIds == null ? new string[0] : (string[])targetIds.Clone();
+        }
+
+        internal string[] TargetIds { get { return (string[])targets.Clone(); } }
+    }
+
+    internal static class NotificationService
+    {
+        // True means handed to the transport, not that Windows displayed it.
+        // A missing transport is distinct from a delivery exception; existing
+        // callers retain their fallback and error-handling policies.
+        internal static bool TryDeliver(NotificationRequest request, Func<bool> available, Action<NotificationRequest> deliver)
+        {
+            if (request == null) throw new ArgumentNullException("request");
+            if (available == null) throw new ArgumentNullException("available");
+            if (deliver == null) throw new ArgumentNullException("deliver");
+            if (!available()) return false;
+            deliver(request);
+            return true;
+        }
+    }
+
     public static class NotificationAudio
     {
         public static bool ShouldPlayPomodoro(AppConfig config)

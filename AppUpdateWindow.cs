@@ -386,9 +386,13 @@ namespace AppShelf
                         string message = String.Join("\n", notices.ConvertAll(delegate(AppUpdate.UpdateNotice n) { return AutomaticNoticeCaption(n); }).ToArray());
                         if (message.Length > 190) message = message.Substring(0, 189) + "…";
                         message += UiLanguage.T("\nПодробнее: меню AppShelf → Обновления…", "\nDetails: AppShelf menu → Updates…");
-                        if (_trayIcon != null && _trayIcon.Visible && _trayIcon.Icon != null)
-                            _trayIcon.ShowBalloonTip(6000, UiLanguage.T("AppShelf · Доступны обновления", "AppShelf · Updates available"), message, Forms.ToolTipIcon.Info);
-                        else ShowStatusMessage(UiLanguage.T("Доступны обновления (", "Updates available (") + notices.Count + UiLanguage.T("). Меню → Обновления…", "). Menu → Updates…"), true);
+                        bool hasCore = notices.Exists(delegate(AppUpdate.UpdateNotice n) { return n.Key == "core"; });
+                        bool hasPlugins = notices.Exists(delegate(AppUpdate.UpdateNotice n) { return n.Key != "core"; });
+                        NotificationKind kind = hasCore ? (hasPlugins ? NotificationKind.MixedUpdates : NotificationKind.CoreUpdate) : NotificationKind.PluginUpdate;
+                        if (!DeliverNotification(new NotificationRequest(kind, 6000,
+                            UiLanguage.T("AppShelf · Доступны обновления", "AppShelf · Updates available"), message,
+                            notices.ConvertAll(delegate(AppUpdate.UpdateNotice n) { return n.Key; }).ToArray())))
+                            ShowStatusMessage(UiLanguage.T("Доступны обновления (", "Updates available (") + notices.Count + UiLanguage.T("). Меню → Обновления…", "). Menu → Updates…"), true);
                         _automaticUpdateState.MarkNotified(notices);
                     }
                 }

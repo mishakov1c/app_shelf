@@ -394,6 +394,28 @@ public static class StartupSoundTests
                 Assert(Writes == 0 && Live(w).SoundsEnabled == true && Live(w).PomodoroSoundEnabled == true && Live(w).RemindersSoundEnabled == false && Load().SoundsEnabled == true && Load().RemindersSoundEnabled == false, "Failed audio save changed settings");
             } finally { w.Close(); }
         });
+        Case("notification service preserves typed payload, missing transport and failure", delegate {
+            string[] ids = { "reminder-1", "reminder-2" };
+            NotificationRequest request = new NotificationRequest(NotificationKind.Reminder, 8000, "Title", "Message", ids);
+            ids[0] = "changed";
+            string[] copy = request.TargetIds; copy[1] = "changed";
+            Assert(request.Kind == NotificationKind.Reminder && request.TimeoutMilliseconds == 8000 &&
+                request.Title == "Title" && request.Message == "Message" && request.TargetIds[0] == "reminder-1" &&
+                request.TargetIds[1] == "reminder-2" && request.CreatedUtc.Kind == DateTimeKind.Utc, "Typed request lost metadata");
+            int delivered = 0;
+            Assert(!NotificationService.TryDeliver(request, delegate { return false; },
+                delegate(NotificationRequest n) { delivered++; }), "Unavailable transport reported delivery");
+            Assert(delivered == 0, "Unavailable transport invoked");
+            Assert(NotificationService.TryDeliver(request, delegate { return true; },
+                delegate(NotificationRequest n) { Assert(Object.ReferenceEquals(request, n), "Request changed in transport"); delivered++; }),
+                "Available transport failed");
+            Assert(delivered == 1, "Unexpected delivery count");
+            bool failed = false;
+            try { NotificationService.TryDeliver(request, delegate { return true; },
+                delegate(NotificationRequest n) { throw new IOException("Injected transport failure"); }); }
+            catch (IOException) { failed = true; }
+            Assert(failed, "Transport exception was hidden");
+        });
         Case("null audio config and nullable legacy values do not add reminder sound", delegate {
             Assert(!NotificationAudio.ShouldPlayPomodoro(null) && !NotificationAudio.ShouldPlayReminder(null), "Null config played audio");
             AppConfig c = new AppConfig { SoundsEnabled = null, PomodoroSoundEnabled = null, RemindersSoundEnabled = null };

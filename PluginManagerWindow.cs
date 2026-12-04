@@ -1227,9 +1227,8 @@ namespace AppShelf
                 if (message.Length > 255) message = message.Substring(0, 254) + "…";
                 try
                 {
-                    if (_trayIcon != null && _trayIcon.Visible && _trayIcon.Icon != null)
-                        _trayIcon.ShowBalloonTip(6000, title, message, Forms.ToolTipIcon.Info);
-                    else ShowStatusMessage(title + ": " + message);
+                    if (!DeliverNotification(new NotificationRequest(NotificationKind.Plugin, 6000, title, message, item.Id)))
+                        ShowStatusMessage(title + ": " + message);
                 }
                 catch (Exception error) { ConfigStore.Log(error); }
                 // Keep the timer running for one more tick to guarantee a gap even
