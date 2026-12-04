@@ -50,8 +50,9 @@ try {
             $text = $text.Replace('System.Media.SystemSounds.Exclamation.Play();', 'StartupSoundTests.ReminderSounds++;')
             $anchor = 'if (generation != customSoundGeneration || (preview && previewToken != previewGeneration)) return;'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Custom sound cancellation boundary missing.' }
-            $text = $text.Replace('using (System.Media.SoundPlayer player = new System.Media.SoundPlayer(wave))' + "`n" + '                        {', 'using (System.Media.SoundPlayer player = new System.Media.SoundPlayer(wave))' + "`n" + '                        { StartupSoundTests.BeforeCustomPlayback();')
-            if (-not $text.Contains('{ StartupSoundTests.BeforeCustomPlayback();')) { throw 'Custom sound worker boundary missing.' }
+            $workerBoundary = '(using \(System\.Media\.SoundPlayer player = new System\.Media\.SoundPlayer\(wave\)\)\s*\{)(\s*lock \(CustomSoundGate\)\s*if \(generation != customSoundGeneration \|\| \(preview && previewToken != previewGeneration\)\) return;)'
+            if ([regex]::Matches($text, $workerBoundary).Count -ne 1) { throw 'Custom sound worker boundary missing or ambiguous.' }
+            $text = [regex]::Replace($text, $workerBoundary, '$1 StartupSoundTests.BeforeCustomPlayback();$2')
             $anchor = 'player.PlaySync();'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Custom sound playback boundary missing.' }
             $text = $text.Replace($anchor, 'StartupSoundTests.PlayCustom(wave);')
