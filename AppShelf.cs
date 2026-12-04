@@ -2781,6 +2781,40 @@ namespace AppShelf
     }
     // PACKAGE11_ENGINE_END
 
+    // Adaptive footer capacity. Widths include margins and are measured in WPF DIPs.
+    // Keep a contiguous prefix of the user's order; never pack later cards ahead of it.
+    internal static class BottomPanelCapacity
+    {
+        internal static int VisibleCount(double available, IList<double> widths, Func<int, double> overflowWidth)
+        {
+            if (widths == null) throw new ArgumentNullException("widths");
+            if (overflowWidth == null) throw new ArgumentNullException("overflowWidth");
+            if (Double.IsNaN(available) || available < 0) available = 0;
+            double total = 0;
+            for (int i = 0; i < widths.Count; i++)
+                total += ValidWidth(widths[i]);
+            if (total <= available) return widths.Count;
+            // Reserve the actual measured button width for each possible hidden count.
+            // A change in digit count can change its size, so a fixed reservation is wrong.
+            double prefix = 0;
+            int best = 0;
+            for (int n = 0; n < widths.Count; n++)
+            {
+                if (n != 0) prefix += ValidWidth(widths[n - 1]);
+                if (prefix + ValidWidth(overflowWidth(widths.Count - n)) <= available)
+                    best = n;
+            }
+            return best;
+        }
+
+        private static double ValidWidth(double value)
+        {
+            if (Double.IsNaN(value) || Double.IsInfinity(value) || value < 0)
+                throw new ArgumentOutOfRangeException("value", "A measured width must be finite and nonnegative.");
+            return value;
+        }
+    }
+
     public sealed partial class MainWindow : Window
     {
         // Ordinary dialogs in all MainWindow partials use the dark WPF dialog.

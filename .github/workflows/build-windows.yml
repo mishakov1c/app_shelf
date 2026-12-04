@@ -30,6 +30,13 @@ jobs:
             throw "AppShelf.exe is empty."
           }
 
+      - name: Test adaptive footer capacity (Windows PowerShell 5.1 STA)
+        shell: pwsh
+        run: |
+          $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\BottomPanelCapacity.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Adaptive footer capacity regression failed" }
+
       - name: Test plugin package storage (Windows PowerShell 5.1 STA)
         shell: pwsh
         run: |
