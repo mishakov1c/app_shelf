@@ -6,7 +6,7 @@
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
 | AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47317737971) · release-beta: AppShelf 2.32.0-beta.2 · 2026-12-04 10:37 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — stable | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47324435147) · release: AppShelf 2.32.0 · 2026-12-04 11:21 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47289633320) · release: AppShelf 2.31.0 · 2026-12-04 07:29 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47324435147) · release: AppShelf 2.32.0 · 2026-12-04 11:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47323326548) · docs: plan global do not disturb mode for AppShelf notifications · 2026-12-04 11:14 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47316395456) · test: run full regression for compact plugin catalog tabs and aligned… · 2026-12-04 10:29 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | Мой день — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47275783718) · release: MyDayPlugin 0.2.3 · 2026-12-04 05:41 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
