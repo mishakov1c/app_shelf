@@ -86,5 +86,7 @@ public static class FooterCapacityTests {
 }
 }
 '@
-Add-Type -TypeDefinition ($helper + "`n" + $test) -ReferencedAssemblies @("System.dll","System.Core.dll","WindowsBase.dll","PresentationCore.dll","PresentationFramework.dll","System.Xaml.dll") -ErrorAction Stop
+$framework = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
+$refs = @('System.dll','System.Core.dll','System.Xaml.dll','WPF\WindowsBase.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll','WPF\UIAutomationTypes.dll','WPF\UIAutomationProvider.dll') | ForEach-Object { Join-Path $framework $_ }
+Add-Type -TypeDefinition ($helper + "`n" + $test) -ReferencedAssemblies $refs -ErrorAction Stop
 [AppShelf.FooterCapacityTests]::Run()
