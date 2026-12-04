@@ -335,21 +335,21 @@ namespace AppShelf
         [DataContract]
         internal sealed class CatalogEntry
         {
-            [DataMember(Name = "id", IsRequired = true)] public string Id;
-            [DataMember(Name = "repository", IsRequired = true)] public string Repository;
-            [DataMember(Name = "nameRu", IsRequired = true)] public string NameRu;
-            [DataMember(Name = "nameEn", IsRequired = true)] public string NameEn;
-            [DataMember(Name = "descriptionRu", IsRequired = true)] public string DescriptionRu;
-            [DataMember(Name = "descriptionEn", IsRequired = true)] public string DescriptionEn;
-            [DataMember(Name = "minCore", IsRequired = true)] public string MinCore;
+            [DataMember(Name = "id", IsRequired = true)] public string Id { get; set; }
+            [DataMember(Name = "repository", IsRequired = true)] public string Repository { get; set; }
+            [DataMember(Name = "nameRu", IsRequired = true)] public string NameRu { get; set; }
+            [DataMember(Name = "nameEn", IsRequired = true)] public string NameEn { get; set; }
+            [DataMember(Name = "descriptionRu", IsRequired = true)] public string DescriptionRu { get; set; }
+            [DataMember(Name = "descriptionEn", IsRequired = true)] public string DescriptionEn { get; set; }
+            [DataMember(Name = "minCore", IsRequired = true)] public string MinCore { get; set; }
             internal bool Compatible { get { return InstalledVersion().CompareTo(ParseVersion(MinCore)) >= 0; } }
         }
 
         [DataContract]
         internal sealed class CatalogDocument
         {
-            [DataMember(Name = "schema", IsRequired = true)] public int Schema;
-            [DataMember(Name = "plugins", IsRequired = true)] public CatalogEntry[] Plugins;
+            [DataMember(Name = "schema", IsRequired = true)] public int Schema { get; set; }
+            [DataMember(Name = "plugins", IsRequired = true)] public CatalogEntry[] Plugins { get; set; }
         }
 
         internal sealed class CatalogResult
