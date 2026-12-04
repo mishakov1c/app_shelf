@@ -457,6 +457,33 @@ namespace AppShelf
         internal PluginNotice Notice { get; set; }
     }
 
+    // Foreground permission is a best-effort handoff, not an unconditional focus grab.
+    // Windows revokes the grant on subsequent user input directed elsewhere.
+    internal static class PluginForeground
+    {
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool AllowSetForegroundWindow(uint processId);
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentProcessId();
+
+        internal static void Grant(int childProcessId)
+        {
+            if (childProcessId <= 0) return;
+            IntPtr active = GetForegroundWindow();
+            uint owner;
+            if (active == IntPtr.Zero || GetWindowThreadProcessId(active, out owner) == 0 ||
+                owner != GetCurrentProcessId()) return;
+            // No ASFW_ANY, window enumeration, synthetic input, topmost toggle or retries.
+            // Denial does not prevent the requested command from executing.
+            AllowSetForegroundWindow((uint)childProcessId);
+        }
+    }
+
     internal sealed class PluginRuntime : IDisposable
     {
         private sealed class Slot
@@ -481,6 +508,7 @@ namespace AppShelf
         private readonly PluginPackageStore store;
         private readonly int timeout;
         private readonly string locale;
+        private readonly Action<int> grantForeground;
         private readonly object sync = new object();
         private readonly SemaphoreSlim operations = new SemaphoreSlim(1, 1);
         private readonly Dictionary<string, Slot> slots = new Dictionary<string, Slot>(StringComparer.Ordinal);
@@ -491,10 +519,21 @@ namespace AppShelf
             : this(store, timeoutMs, "ru-RU") { }
 
         internal PluginRuntime(PluginPackageStore store, int timeoutMs, string locale)
+            : this(store, timeoutMs, locale, PluginForeground.Grant) { }
+
+        internal PluginRuntime(PluginPackageStore store, int timeoutMs, string locale, Action<int> grantForeground)
         {
             if (timeoutMs < 100 || timeoutMs > 60000) throw new ArgumentOutOfRangeException("timeoutMs");
+            if (grantForeground == null) throw new ArgumentNullException("grantForeground");
             this.store = store; timeout = timeoutMs;
             this.locale = String.Equals(locale, "en-US", StringComparison.OrdinalIgnoreCase) ? "en-US" : "ru-RU";
+            this.grantForeground = grantForeground;
+        }
+
+        private void PrepareInteractiveWindow(PluginChild child, PluginManifest manifest, bool settings)
+        {
+            if (settings || Array.IndexOf(manifest.Capabilities, "window") >= 0)
+                grantForeground(child.ProcessId);
         }
 
         private Slot GetSlot(string id)
@@ -652,6 +691,7 @@ namespace AppShelf
                 throw new InvalidOperationException(PluginPackageStore.LocalizeText("Команда недоступна. Откройте меню заново.", "Command unavailable. Reopen the menu."));
             try
             {
+                PrepareInteractiveWindow(child, manifest, settings);
                 if (settings) child.OpenSettings(lifetime.Token);
                 else child.Invoke(command, lifetime.Token);
             }
@@ -715,7 +755,11 @@ namespace AppShelf
                     child.ProcessId != processId || child.Manifest.Version != version ||
                     !Array.Exists(child.Commands, delegate(PluginCommand item) { return item.Id == command; }))
                     throw new InvalidOperationException(PluginPackageStore.LocalizeText("Виджет устарел. Обновите его.", "Widget is stale. Refresh it."));
-                try { child.Invoke(command, lifetime.Token); }
+                try
+                {
+                    PrepareInteractiveWindow(child, manifest, false);
+                    child.Invoke(command, lifetime.Token);
+                }
                 catch (Exception error)
                 {
                     if (child.Failed || child.HasExited) FailSlot(slot, error);

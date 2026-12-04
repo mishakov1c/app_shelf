@@ -128,7 +128,8 @@ public static class PluginRuntimeTests {
         string data=store.GetDataDirectory(bg), fgData=store.GetDataDirectory(fg);
         store.SetEnabled(bg,true); store.SetEnabled(fg,true);
         int last=0, foreground=0;
-        using(PluginRuntime runtime=new PluginRuntime(store,1500)) {
+        var grants=new System.Collections.Generic.List<int>();
+        using(PluginRuntime runtime=new PluginRuntime(store,1500,"ru-RU",delegate(int pid){grants.Add(pid);})) {
             runtime.StartBackgroundsAsync().GetAwaiter().GetResult();
             if(runtime.State(bg).Status!="running") {
                 string diag=Path.Combine(root,"Plugins","Installed",bg,"bin","fake-error.txt");
@@ -199,19 +200,26 @@ public static class PluginRuntimeTests {
             try { runtime.InvokeWidgetAsync(fg,"1.0.0",live.ProcessId+1,"open").GetAwaiter().GetResult(); throw new Exception("stale widget process accepted"); }
             catch(InvalidOperationException) { count++; }
             Assert(!File.Exists(Path.Combine(fgData,"invoked")),"stale widget executed command");
+            Assert(grants.Count==0,"background starts, health, discovery, widget polling and stale commands must not grant foreground");
             Assert(widgets.Length==1 && widgets[0].Id=="quotes" && widgets[0].Elements[0].Value=="200.00","real widget snapshot");
             try { runtime.GetWidgetsAsync(fg,"9.0.0").GetAwaiter().GetResult(); throw new Exception("stale widget version accepted"); }
             catch(InvalidOperationException) { count++; }
             runtime.InvokeWidgetAsync(fg,"1.0.0",live.ProcessId,widgets[0].Elements[1].CommandId).GetAwaiter().GetResult();
             Assert(File.ReadAllText(Path.Combine(fgData,"invoked"))=="open","command invoked");
+            Assert(grants.Count==1 && grants[0]==live.ProcessId,"widget action grants only current child");
             runtime.OpenSettingsAsync(fg,"1.0.0").GetAwaiter().GetResult();
             Assert(File.ReadAllText(Path.Combine(fgData,"settings"))=="opened","settings invoked");
+            Assert(grants.Count==2 && grants[1]==live.ProcessId,"settings grant only current child");
+            runtime.InvokeAsync(fg,"1.0.0","open").GetAwaiter().GetResult();
+            Assert(grants.Count==3 && grants[2]==live.ProcessId,"direct window command grants current child");
             try { runtime.InvokeAsync(fg,"1.0.0","decline").GetAwaiter().GetResult(); throw new Exception("remote error accepted"); }
             catch(PluginRemoteException) { count++; }
             State(runtime,fg,"running");
             try { runtime.InvokeAsync(fg,"1.0.0","unknown").GetAwaiter().GetResult(); throw new Exception("unknown command accepted"); }
             catch(InvalidOperationException) { count++; }
             Assert(File.ReadAllText(Path.Combine(fgData,"invoked"))=="open","unknown command not invoked");
+            Assert(grants.Count==4 && grants[3]==live.ProcessId,"unknown command must not grant foreground; declared declining command does");
+            Console.WriteLine("PASS: interactive foreground handoff only for validated live plugin actions");
             foreground=Pid(fgData);
             File.WriteAllText(Path.Combine(fgData,"mode"),"invalid-widget");
             try { runtime.GetWidgetsAsync(fg,"1.0.0").GetAwaiter().GetResult(); throw new Exception("invalid widget accepted"); }
