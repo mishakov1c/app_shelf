@@ -372,7 +372,7 @@ namespace AppShelf
                 Assert(state.ObserveCatalog(firstCatalog).Count == 0 && state.KnownCatalogIds.Count == seed.Entries.Length, "First online observation is silent");
                 var entry = new AppUpdate.CatalogEntry { Id = "appshelf.future", Repository = "mishakov1c/app_shelf_future", NameRu = "Новый", NameEn = "New",
                     DescriptionRu = "Описание", DescriptionEn = "Description", MinCore = "1.0.0" };
-                var changed = new List<AppUpdate.CatalogEntry>(seed.Entries); changed.Add(entry);
+                var changed = new System.Collections.Generic.List<AppUpdate.CatalogEntry>(seed.Entries); changed.Add(entry);
                 var observation = new AppUpdate.CatalogResult { Entries = changed.ToArray(), CheckedUtc = now.AddHours(1), FromCache = true };
                 Assert(state.ObserveCatalog(observation).Count == 0 && !state.KnownCatalogIds.Contains(entry.Id), "Cache must not discover new ID");
                 observation.FromCache = false; observation.Error = "offline";
