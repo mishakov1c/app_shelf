@@ -1122,9 +1122,6 @@ namespace AppShelf
         [DataMember(Name = "bottomPanelMode", EmitDefaultValue = false)]
         public string BottomPanelMode;
 
-        // Missing in existing profiles means the status and hints row stays visible.
-        [DataMember(Name = "showStatusHintsBar", EmitDefaultValue = false)]
-
         // IDs in display order; disabled modules are not rendered.
         [DataMember(Name = "bottomPanelFavorites", EmitDefaultValue = false)]
         public List<string> BottomPanelFavorites;
