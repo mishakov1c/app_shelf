@@ -8,7 +8,7 @@
 | AppShelf — beta | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47403308949) · test: run full regression for inactive native COM process and accepta… · 2026-12-04 18:58 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47393936512) · test: run full regression for opt-in real AppShelf native toast trial · 2026-12-04 18:05 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47403308949) · test: run full regression for inactive native COM process and accepta… · 2026-12-04 18:58 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | Мой день — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47275783718) · release: MyDayPlugin 0.2.3 · 2026-12-04 05:41 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Мой день — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47296339149) · docs: update agreed plugin priorities after AppShelf 2.31.0 · 2026-12-04 08:18 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Буфер обмена — публикация stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46901617418) · release: ClipboardPlugin 0.5.6 stable · 2026-12-02 14:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf_clipboard/actions) |
