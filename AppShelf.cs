@@ -2815,6 +2815,121 @@ namespace AppShelf
         }
     }
 
+    // Single-row host compatible with the existing plugin workspace's WrapPanel
+    // contract. Cards remain in their original collection; overflow never clones
+    // a card or starts a plugin. Hidden cards keep their measured width.
+    internal sealed class AdaptiveFooterStrip : WrapPanel
+    {
+        private readonly Button more;
+        private readonly Func<int, string> caption;
+        private readonly double rowHeight;
+        private readonly HashSet<UIElement> hidden = new HashSet<UIElement>();
+        private readonly List<UIElement> cards = new List<UIElement>();
+        private readonly List<double> widths = new List<double>();
+        private readonly List<double> buttonWidths = new List<double>();
+        private int visibleCount;
+        internal event Action<IList<UIElement>> OverflowRequested;
+
+        internal AdaptiveFooterStrip(Button overflowButton, Func<int, string> caption, double rowHeight)
+        {
+            if (overflowButton == null || caption == null) throw new ArgumentNullException("overflowButton");
+            if (Double.IsNaN(rowHeight) || Double.IsInfinity(rowHeight) || rowHeight <= 0)
+                throw new ArgumentOutOfRangeException("rowHeight");
+            more = overflowButton; this.caption = caption; this.rowHeight = rowHeight;
+            ClipToBounds = true;
+            more.Visibility = Visibility.Hidden;
+            Children.Add(more);
+            more.Click += delegate
+            {
+                Action<IList<UIElement>> handler = OverflowRequested;
+                if (handler != null && visibleCount < cards.Count)
+                    handler(cards.GetRange(visibleCount, cards.Count - visibleCount).AsReadOnly());
+            };
+        }
+
+        internal void ClearCards()
+        {
+            for (int i = Children.Count - 1; i >= 0; i--)
+                if (Children[i] != more) Children.RemoveAt(i);
+        }
+
+        private double ButtonWidth(int hiddenCount) { return buttonWidths[hiddenCount]; }
+
+        private void UpdateCaption(int count)
+        {
+            string value = caption(count);
+            if (!Object.Equals(more.Content, value)) more.Content = value;
+            if (System.Windows.Automation.AutomationProperties.GetName(more) != value)
+                System.Windows.Automation.AutomationProperties.SetName(more, value);
+        }
+
+        protected override Size MeasureOverride(Size available)
+        {
+            cards.Clear(); widths.Clear(); buttonWidths.Clear(); buttonWidths.Add(0);
+            double total = 0;
+            foreach (UIElement child in InternalChildren)
+            {
+                if (child == more || child.Visibility == Visibility.Collapsed) continue;
+                child.Measure(new Size(Double.PositiveInfinity, rowHeight));
+                cards.Add(child); widths.Add(child.DesiredSize.Width); total += child.DesiredSize.Width;
+            }
+            // Measure the real button including style, margin and localized label.
+            // Cache all possible counts so arrange can use the actual final width.
+            for (int count = 1; count <= cards.Count; count++)
+            {
+                UpdateCaption(count);
+                more.Measure(new Size(Double.PositiveInfinity, rowHeight));
+                buttonWidths.Add(more.DesiredSize.Width);
+            }
+            visibleCount = BottomPanelCapacity.VisibleCount(available.Width, widths, ButtonWidth);
+            int remaining = cards.Count - visibleCount;
+            double needed = remaining == 0 ? total : ButtonWidth(remaining);
+            if (remaining != 0)
+                for (int i = 0; i < visibleCount; i++) needed += widths[i];
+            UpdateCaption(remaining);
+            more.Measure(new Size(Double.PositiveInfinity, rowHeight));
+            return new Size(Math.Min(available.Width, needed),
+                cards.Count == 0 ? 0 : Math.Min(rowHeight, available.Height));
+        }
+
+        protected override Size ArrangeOverride(Size final)
+        {
+            visibleCount = BottomPanelCapacity.VisibleCount(final.Width, widths, ButtonWidth);
+            double x = 0;
+            for (int i = 0; i < cards.Count; i++)
+            {
+                UIElement child = cards[i];
+                if (i < visibleCount)
+                {
+                    if (hidden.Remove(child)) child.Visibility = Visibility.Visible;
+                    child.Arrange(new Rect(x, 0, widths[i], final.Height));
+                    x += widths[i];
+                }
+                else
+                {
+                    if (child.Visibility == Visibility.Visible)
+                    { hidden.Add(child); child.Visibility = Visibility.Hidden; }
+                    child.Arrange(new Rect(0, 0, 0, 0));
+                }
+            }
+            int remaining = cards.Count - visibleCount;
+            UpdateCaption(remaining);
+            Visibility visibility = remaining == 0 ? Visibility.Hidden : Visibility.Visible;
+            if (more.Visibility != visibility) more.Visibility = visibility;
+            more.Arrange(remaining == 0 ? new Rect(0, 0, 0, 0) :
+                new Rect(x, 0, Math.Max(0, Math.Min(final.Width - x, ButtonWidth(remaining))), final.Height));
+            return final;
+        }
+
+        protected override void OnVisualChildrenChanged(DependencyObject visualAdded, DependencyObject visualRemoved)
+        {
+            // A plugin host moved to another surface must not keep overflow hiding.
+            UIElement removed = visualRemoved as UIElement;
+            if (removed != null && hidden.Remove(removed)) removed.Visibility = Visibility.Visible;
+            base.OnVisualChildrenChanged(visualAdded, visualRemoved);
+        }
+    }
+
     public sealed partial class MainWindow : Window
     {
         // Ordinary dialogs in all MainWindow partials use the dark WPF dialog.

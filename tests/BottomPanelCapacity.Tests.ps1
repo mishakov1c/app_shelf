@@ -5,7 +5,7 @@ $source = [IO.File]::ReadAllText((Join-Path $root 'AppShelf.cs'))
 $start = $source.IndexOf('    internal static class BottomPanelCapacity')
 $end = $source.IndexOf('    public sealed partial class MainWindow : Window', $start)
 if ($start -lt 0 -or $end -le $start) { throw 'Capacity helper boundary missing' }
-$helper = 'using System; using System.Collections.Generic; namespace AppShelf { ' + $source.Substring($start, $end-$start) + ' }'
+$helper = 'using System; using System.Collections.Generic; using System.Windows; using System.Windows.Controls; namespace AppShelf { ' + $source.Substring($start, $end-$start) + ' }'
 $test = @'
 namespace AppShelf {
 public static class FooterCapacityTests {
@@ -45,9 +45,46 @@ public static class FooterCapacityTests {
         if(!rejected)throw new Exception("invalid measurement accepted");
         count++;
         Console.WriteLine("PASS adaptive footer capacity: "+count+" cases");
+        var more=new Button {Width=64,Height=32};
+        var strip=new AdaptiveFooterStrip(more,delegate(int n){return "More "+n;},40);
+        var first=new Button {Width=80,Height=32,Content="First"};
+        var second=new Button {Width=90,Height=32,Content="Second"};
+        var third=new Button {Width=70,Height=32,Content="Third"};
+        var fourth=new Button {Width=60,Height=32,Content="Fourth"};
+        strip.Children.Add(first);strip.Children.Add(second);strip.Children.Add(third);strip.Children.Add(fourth);
+        IList<UIElement> overflow=null;
+        strip.OverflowRequested+=delegate(IList<UIElement> items){overflow=items;};
+        Layout(strip,234);
+        Equal(strip.Children.Count,5,"all original controls retained");
+        if(first.Visibility!=Visibility.Visible||second.Visibility!=Visibility.Visible||
+            third.Visibility!=Visibility.Hidden||fourth.Visibility!=Visibility.Hidden||
+            more.Visibility!=Visibility.Visible||!Object.Equals(more.Content,"More 2"))
+            throw new Exception("compact prefix or overflow count incorrect");
+        more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(overflow==null||overflow.Count!=2||overflow[0]!=third||overflow[1]!=fourth)
+            throw new Exception("overflow did not expose original card identities");
+        Layout(strip,400);
+        if(third.Visibility!=Visibility.Visible||fourth.Visibility!=Visibility.Visible||more.Visibility!=Visibility.Hidden)
+            throw new Exception("widening did not restore indicators");
+        Layout(strip,100);
+        if(first.Visibility!=Visibility.Hidden||more.Visibility!=Visibility.Visible||!Object.Equals(more.Content,"More 4"))
+            throw new Exception("narrow layout must preserve all overflow access");
+        strip.Children.Remove(first);
+        if(first.Visibility!=Visibility.Visible)throw new Exception("removed card retained overflow hiding");
+        Layout(strip,400);
+        strip.ClearCards();Layout(strip,400);
+        Equal(strip.Children.Count,1,"clear retains overflow button only");
+        if(more.Visibility!=Visibility.Hidden)throw new Exception("empty strip shows overflow");
+        Console.WriteLine("PASS actual WPF adaptive strip: original card identity, hide, restore, count, detach and clear");
+
+    }
+    static void Layout(AdaptiveFooterStrip strip,double width) {
+        strip.InvalidateMeasure();
+        strip.Measure(new Size(width,40));
+        strip.Arrange(new Rect(0,0,width,40));
     }
 }
 }
 '@
-Add-Type -TypeDefinition ($helper + "`n" + $test) -ErrorAction Stop
+Add-Type -TypeDefinition ($helper + "`n" + $test) -ReferencedAssemblies @("System.dll","System.Core.dll","WindowsBase.dll","PresentationCore.dll","PresentationFramework.dll","System.Xaml.dll") -ErrorAction Stop
 [AppShelf.FooterCapacityTests]::Run()
