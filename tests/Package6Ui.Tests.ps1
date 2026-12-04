@@ -1250,7 +1250,8 @@ public static class Package6Tests
             Seed("normal", 1); MainWindow w = Open(); try {
                 MenuItem quick = Menu(Tools(w), "Быстрые настройки");
                 MenuItem sound = Menu(quick, "Звук включён"), pin = Menu(quick, "Поверх остальных окон");
-                MenuItem grouping = Menu(quick, "Группировка приложений"), panel = Menu(quick, "Нижняя панель");
+                MenuItem grouping = Menu(quick, "Группировка приложений");
+                Assert(!Controls<MenuItem>(quick).Exists(m => Convert.ToString(m.Header) == "Нижняя панель"), "Obsolete panel mode menu returned");
                 for (int attempt = 0; attempt < 2; attempt++) {
                     string before = Snapshot(Live(w)), disk = File.ReadAllText(ConfigStore.FilePath);
                     Set(w, "_canSave", attempt == 0);
@@ -1259,11 +1260,8 @@ public static class Package6Tests
                         sound.IsChecked = false; Click(sound);
                         pin.IsChecked = !Live(w).AlwaysOnTop; Click(pin);
                         grouping.IsChecked = false; Click(grouping);
-                        ((MenuItem)panel.Items[0]).IsChecked = true; Click((MenuItem)panel.Items[0]);
                         Assert(sound.IsChecked && pin.IsChecked == Live(w).AlwaysOnTop && grouping.IsChecked,
                             "Rejected quick switch leaves a false checkmark");
-                        for (int i = 0; i < 3; i++) Assert(((MenuItem)panel.Items[i]).IsChecked == (i == 2),
-                            "Rejected panel mode leaves a false checkmark");
                         Assert(Snapshot(Live(w)) == before && File.ReadAllText(ConfigStore.FilePath) == disk,
                             "Rejected quick settings changed memory or disk");
                     }
