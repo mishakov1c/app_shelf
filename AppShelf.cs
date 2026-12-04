@@ -3678,7 +3678,7 @@ namespace AppShelf
             {
                 Background = HeaderBrush, BorderBrush = StrokeBrush,
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(21, 11, 18, 9)
+                Padding = new Thickness(21, 4, 18, 4)
             };
             _footerBorder = footer;
             ApplyBottomPanelOpacity(NormalizeBottomPanelOpacity(_config.BottomPanelOpacity));
@@ -3786,7 +3786,7 @@ namespace AppShelf
                 Name = "AppShelfTilesScroller",
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Padding = new Thickness(21, 17, 17, 16)
+                Padding = new Thickness(21, 17, 17, 4)
             };
             // Match Settings and About without affecting nested tile/group controls.
             FluentUi.StyleSettingsScroll(scroller);

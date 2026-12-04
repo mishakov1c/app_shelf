@@ -3009,6 +3009,7 @@ public static class Package6Tests
                 Assert(Math.Abs(scroller.ExtentWidth - ((actual.X + actual.Width) * 20 - 8)) < 1 &&
                     Math.Abs(scroller.ExtentHeight - ((actual.Y + actual.Height) * 20 - 8)) < 1,
                     "The scroll extent includes space outside the card: " + extent);
+                Assert(Math.Abs(scroller.Padding.Bottom - 4) < 0.01, "Unexpected reserved space below the canvas");
                 Assert(board.ActualWidth >= width - 1 && board.ActualHeight >= height - 1,
                     "The board does not cover the visible drop area");
                 Picture(w, "2243-canvas-fits");

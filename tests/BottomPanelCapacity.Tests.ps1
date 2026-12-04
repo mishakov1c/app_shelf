@@ -60,7 +60,7 @@ public static class FooterCapacityTests {
             third.Visibility!=Visibility.Hidden||fourth.Visibility!=Visibility.Hidden||
             more.Visibility!=Visibility.Visible||!Object.Equals(more.Content,"More 2"))
             throw new Exception("compact prefix or overflow count incorrect");
-        more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        more.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
         if(overflow==null||overflow.Count!=2||overflow[0]!=third||overflow[1]!=fourth)
             throw new Exception("overflow did not expose original card identities");
         Layout(strip,400);
