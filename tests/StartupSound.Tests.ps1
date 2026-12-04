@@ -770,6 +770,21 @@ public static class StartupSoundTests
                 } finally { Marshal.Release(pointer); GC.KeepAlive(factory); }
             }
         });
+        Case("native trial startup arguments and local server command are restricted", delegate {
+            string path = Path.Combine(ConfigStore.DirectoryPath, "folder with spaces", "AppShelf.exe");
+            Assert(NativeToastTrialHost.LocalServerCommand(path) == "\"" + Path.GetFullPath(path) + "\" --native-toast-inactive", "Unsafe server command");
+            Assert(NativeToastTrialHost.IsTrial(new[] { path, "--native-toast-trial" }) &&
+                NativeToastTrialHost.IsInactiveActivation(new[] { path, "--native-toast-inactive", "-Embedding" }) &&
+                !NativeToastTrialHost.IsTrial(new[] { path, "--tray" }) &&
+                !NativeToastTrialHost.IsTrial(new[] { path, "--native-toast-trial", "--apply-update" }) &&
+                !NativeToastTrialHost.IsTrial(null), "Trial enabled by unrelated arguments");
+            bool rejected = false;
+            try { NativeToastTrialHost.LocalServerCommand("relative.exe"); } catch (ArgumentException) { rejected = true; }
+            Assert(rejected, "Relative server path accepted");
+            rejected = false;
+            try { NativeToastTrialHost.LocalServerCommand(path + "\""); } catch (ArgumentException) { rejected = true; }
+            Assert(rejected, "Unquoted server path accepted");
+        });
         Case("notification navigation requires identified request", delegate {
             NotificationKind[] kinds = { NotificationKind.CoreUpdate, NotificationKind.PluginUpdate, NotificationKind.MixedUpdates,
                 NotificationKind.NewPlugin, NotificationKind.Reminder, NotificationKind.Countdown, NotificationKind.Pomodoro, NotificationKind.Plugin };

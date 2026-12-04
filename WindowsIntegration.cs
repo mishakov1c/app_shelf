@@ -446,8 +446,7 @@ namespace AppShelf
 
         public int Activate(string app, string arguments, IntPtr input, uint count)
         {
-            if (!String.Equals(app, appId, StringComparison.Ordinal) || count != 0 ||
-                input != IntPtr.Zero || String.IsNullOrEmpty(arguments))
+            if (!String.Equals(app, appId, StringComparison.Ordinal) || count != 0 || String.IsNullOrEmpty(arguments))
                 return unchecked((int)0x80070057);
             Func<string, bool> handler = Interlocked.CompareExchange(ref activate, null, null);
             if (handler == null) return 1;
@@ -538,6 +537,117 @@ namespace AppShelf
             Marshal.ThrowExceptionForHR(CoRevokeClassObject(cookie));
             cookie = 0;
             GC.KeepAlive(factory);
+        }
+    }
+
+    // Opt-in live integration. Unique session identity, no permanent product
+    // AUMID, no cold-start navigation, no replacement of existing keys.
+    internal sealed class NativeToastTrialHost : IDisposable
+    {
+        internal const string TrialArgument = "--native-toast-trial";
+        internal const string ActivationArgument = "--native-toast-inactive";
+        private readonly string appId, appKey, comKey, marker;
+        private readonly NativeToastActivationCallback callback;
+        private NativeToastClassRegistration registration;
+        private bool ownsApp, ownsCom;
+        private WinRtNotificationSender sender;
+
+        internal static string LocalServerCommand(string exe)
+        {
+            if (String.IsNullOrWhiteSpace(exe) || !Path.IsPathRooted(exe) || exe.IndexOf('"') >= 0)
+                throw new ArgumentException("Invalid executable path.", "exe");
+            return "\"" + Path.GetFullPath(exe) + "\" " + ActivationArgument;
+        }
+
+        internal static bool IsTrial(string[] args)
+        {
+            return args != null && args.Length == 2 && args[1] == TrialArgument;
+        }
+
+        internal static bool IsInactiveActivation(string[] args)
+        {
+            // COM can append -Embedding. Never start AppShelf in this mode.
+            return args != null && args.Length >= 2 && args[1] == ActivationArgument;
+        }
+
+        internal NativeToastTrialHost(Func<string, bool> activate)
+        {
+            Guid clsid = Guid.NewGuid();
+            marker = clsid.ToString("N");
+            appId = "AppShelf.NativeTrial." + marker;
+            appKey = @"Software\Classes\AppUserModelId\" + appId;
+            comKey = @"Software\Classes\CLSID\" + clsid.ToString("B");
+            callback = new NativeToastActivationCallback(appId, activate);
+            try
+            {
+                string command = LocalServerCommand(Process.GetCurrentProcess().MainModule.FileName);
+                using (RegistryKey existing = Registry.CurrentUser.OpenSubKey(comKey))
+                    if (existing != null) throw new InvalidOperationException("Native trial CLSID collision.");
+                using (RegistryKey existing = Registry.CurrentUser.OpenSubKey(appKey))
+                    if (existing != null) throw new InvalidOperationException("Native trial AUMID collision.");
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(comKey))
+                {
+                    if (key == null) throw new IOException("Could not create trial class key.");
+                    ownsCom = true;
+                    key.SetValue("AppShelfTrialOwner", marker, RegistryValueKind.String);
+                    using (RegistryKey local = key.CreateSubKey("LocalServer32"))
+                    {
+                        if (local == null) throw new IOException("Could not create trial server key.");
+                        local.SetValue(null, command, RegistryValueKind.String);
+                    }
+                }
+                registration = new NativeToastClassRegistration(clsid, callback);
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(appKey))
+                {
+                    if (key == null) throw new IOException("Could not create trial identity.");
+                    ownsApp = true;
+                    key.SetValue("AppShelfTrialOwner", marker, RegistryValueKind.String);
+                    key.SetValue("DisplayName", "AppShelf", RegistryValueKind.String);
+                    key.SetValue("CustomActivator", clsid.ToString("B"), RegistryValueKind.String);
+                }
+                sender = new WinRtNotificationSender(appId);
+            }
+            catch { Dispose(); throw; }
+        }
+
+        internal NativeNotificationDelivery Send(string token, NotificationRequest request)
+        {
+            if (sender == null) return NativeNotificationDelivery.Unavailable;
+            return sender.Send(token, request);
+        }
+
+        private void RemoveOwnKey(string path, bool owned)
+        {
+            if (!owned) return;
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(path))
+                if (key == null || !String.Equals(key.GetValue("AppShelfTrialOwner") as string, marker, StringComparison.Ordinal)) return;
+            Registry.CurrentUser.DeleteSubKeyTree(path, false);
+        }
+
+        public void Dispose()
+        {
+            sender = null;
+            callback.Close();
+            try { if (registration != null) registration.Dispose(); }
+            catch (Exception error) { ConfigStore.Log(error); }
+            finally
+            {
+                registration = null;
+                try
+                {
+                    if (ownsApp)
+                    {
+                        Type manager = WinRtNotificationSender.Resolve("Windows.UI.Notifications.ToastNotificationManager", "Windows.UI");
+                        object history = manager.GetProperty("History").GetValue(null, null);
+                        Type historyType = WinRtNotificationSender.Resolve("Windows.UI.Notifications.ToastNotificationHistory", "Windows.UI");
+                        historyType.GetMethod("Clear", new Type[] { typeof(string) }).Invoke(history, new object[] { appId });
+                    }
+                }
+                catch (Exception error) { ConfigStore.Log(error); }
+                try { RemoveOwnKey(appKey, ownsApp); } catch (Exception error) { ConfigStore.Log(error); }
+                try { RemoveOwnKey(comKey, ownsCom); } catch (Exception error) { ConfigStore.Log(error); }
+                ownsApp = ownsCom = false;
+            }
         }
     }
 

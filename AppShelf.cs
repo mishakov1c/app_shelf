@@ -9563,6 +9563,7 @@ namespace AppShelf
             // Keep the parameterless entry point: existing Windows startup and
             // process regression scenarios call Program.Main() directly.
             string[] commandLine = Environment.GetCommandLineArgs();
+            if (NativeToastTrialHost.IsInactiveActivation(commandLine)) return;
             if (commandLine.Length > 1 && commandLine[1] == "--apply-update")
             {
                 string[] helperArgs = new string[commandLine.Length - 1];
@@ -9652,7 +9653,29 @@ namespace AppShelf
                     MessageBoxButton.OK, MessageBoxImage.Error);
                 e.Handled = true;
             };
-            try { app.Run(new MainWindow(WindowsStartup.IsTrayLaunch(), true)); }
+            NativeToastTrialHost trial = null;
+            try
+            {
+                MainWindow window = new MainWindow(WindowsStartup.IsTrayLaunch(), true);
+                if (NativeToastTrialHost.IsTrial(Environment.GetCommandLineArgs()))
+                {
+                    try
+                    {
+                        NativeNotificationSession session = null;
+                        trial = new NativeToastTrialHost(delegate(string token) {
+                            NativeNotificationSession current = Interlocked.CompareExchange(ref session, null, null);
+                            return current != null && current.TryActivate(token);
+                        });
+                        Interlocked.Exchange(ref session, window.AttachNativeNotifications(trial.Send));
+                    }
+                    catch (Exception error)
+                    {
+                        if (trial != null) { trial.Dispose(); trial = null; }
+                        ConfigStore.Log(new InvalidOperationException("Native notification trial unavailable; using legacy transport.", error));
+                    }
+                }
+                app.Run(window);
+            }
             catch (Exception ex)
             {
                 ConfigStore.Log(ex);
@@ -9660,6 +9683,7 @@ namespace AppShelf
                     UiLanguage.T("\nЖурнал: ", "\nLog: ") + ConfigStore.LogPath, "AppShelf",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
+            finally { if (trial != null) trial.Dispose(); }
         }
     }
 }
