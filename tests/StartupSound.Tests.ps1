@@ -931,6 +931,27 @@ public static class StartupSoundTests
             } finally { using (EventWaitHandle stop = new EventWaitHandle(false, EventResetMode.ManualReset, "Local\\AppShelf.Package8." + new DirectoryInfo(folder).Name)) stop.Set(); Assert(owner.WaitForExit(5000), "Test owner did not exit"); }
             folder = Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "Child-" + Guid.NewGuid().ToString("N")); using (Process normal = Child(folder, "", false)) { Assert(normal.WaitForExit(5000), "Normal child hung"); Assert(File.ReadAllText(Path.Combine(folder, "started.txt")) == "False", "Ordinary argument parsed as tray"); }
         });
+        Case("stale native activation process exits without touching profile or showing duplicate notice", delegate {
+            string folder = Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "Inactive-" + Guid.NewGuid().ToString("N"));
+            using (Process child = Child(folder, "--native-toast-inactive -Embedding", false))
+            {
+                Assert(child.WaitForExit(5000) && child.ExitCode == 0, "Inactive COM launch did not exit cleanly");
+                Assert(Directory.GetFileSystemEntries(folder).Length == 0, "Inactive launch touched isolated profile");
+            }
+            string active = Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "Child-" + Guid.NewGuid().ToString("N"));
+            using (Process owner = Child(active, "--tray", true)) try {
+                WaitStarted(owner, Path.Combine(active, "started.txt"));
+                using (Process child = Child(active, "--native-toast-inactive -Embedding", false))
+                {
+                    Assert(child.WaitForExit(5000) && child.ExitCode == 0, "Inactive COM launch hung with another owner");
+                    Assert(!File.Exists(Path.Combine(active, "notice.txt")), "Inactive COM launch showed duplicate-instance notice");
+                    Assert(!owner.HasExited, "Inactive COM launch stopped the owner");
+                }
+            } finally {
+                using (EventWaitHandle stop = new EventWaitHandle(false, EventResetMode.ManualReset, "Local\\AppShelf.Package8." + new DirectoryInfo(active).Name)) stop.Set();
+                Assert(owner.WaitForExit(5000), "Test owner did not exit");
+            }
+        });
         Case("production WPF render-failure handler logs once and shuts down without dialog flood", delegate {
             string folder = Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "Render-" + Guid.NewGuid().ToString("N"));
             using (Process child = Child(folder, "--render-failure", false))
