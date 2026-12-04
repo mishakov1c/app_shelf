@@ -11,3 +11,15 @@ References:
 - https://learn.microsoft.com/en-us/previous-versions/windows/desktop/win32_tile_badge_notif/respond-to-toast-activations
 - https://learn.microsoft.com/en-us/windows/win32/shell/enable-desktop-toast-with-appusermodelid
 - https://learn.microsoft.com/en-us/dotnet/api/microsoft.toolkit.uwp.notifications.desktopnotificationmanagercompat?view=win-comm-toolkit-dotnet-7.1
+
+## Opt-in real desktop experiment (not CI)
+
+On Windows 10/11, after approval, run from the repository using non-elevated 64-bit Windows PowerShell 5.1:
+
+```powershell
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\tests\NativeToastProbe.Tests.ps1 -Interactive
+```
+
+The ordinary test has no registry writes. The interactive flag adds two GUID-scoped temporary keys under HKCU Software\\Classes (AppUserModelId and CLSID), uses the in-process managed class factory, and sends two silent notifications. This registry-only identity strategy is based on the archived Windows Community Toolkit implementation, not a guarantee for all Windows versions. No shortcut, additional executable, elevation, AppShelf data or production registration is used. Click B then A in Notification Center. Success requires both native payloads in order and cleanup. If the process is killed, the two printed temporary registry paths and possibly its own notification history may remain; remove only those unique keys. Cold start is intentionally unsupported (the temporary LocalServer32 command exits without doing work). Do not reuse this registration for production. Real shell behavior is unverified until this check passes.
+
+Reference: https://github.com/CommunityToolkit/WindowsCommunityToolkit/blob/main/Microsoft.Toolkit.Uwp.Notifications/Toasts/Compat/ToastNotificationManagerCompat.cs
