@@ -18,7 +18,7 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
           if not defined VS exit /b 1
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cl /nologo /std:c++17 /EHsc /W4 /MT experiments\native-toast\ToastProbe.cpp /Fe:ToastProbe.exe ole32.lib shell32.lib propsys.lib advapi32.lib runtimeobject.lib windowsapp.lib || exit /b 1
+          cl /nologo /std:c++20 /EHsc /W4 /MT experiments\native-toast\ToastProbe.cpp /Fe:ToastProbe.exe ole32.lib shell32.lib propsys.lib advapi32.lib runtimeobject.lib windowsapp.lib || exit /b 1
           ToastProbe.exe --self-test || exit /b 1
       - uses: actions/upload-artifact@v6
         with:
