@@ -5,6 +5,50 @@
 
 ## [Unreleased]
 
+## [2.30.0] — 2026-12-04
+
+### Русский
+- SQLite по умолчанию с безопасной миграцией прежнего JSON, сохранением исходника и поддержкой резервного копирования/восстановления. История выполненных и пропущенных дел, учёт прошедших суток и API статистики для «Моего дня».
+- Обновлены вкладки и действия окна напоминаний; удалён устаревший раздел сетевых настроек. Исправлена активация окон плагинов и дата перенесённых пропусков, в том числе накопленных записей.
+- Перед обновлением сохраните резервную копию. Новая адаптивная нижняя панель и виджеты не входят в выпуск.
+
+### English
+- SQLite by default with safe legacy JSON migration, preservation of the original file, backup and restore. Completed/skipped history, past-day reconciliation and MyDay statistics API.
+- Updated reminder tabs and actions, removed obsolete Network settings section. Fixed plugin window activation and postponed skip dates, including existing history.
+- Back up before updating. The adaptive footer and new widgets are not included.
+
+## [2.30.0-beta.5] — 2026-12-04
+
+### Русский
+- Пропущенное перенесённое дело учитывается по исходному дню. Активные и выполненные дела сохраняют перенесённый срок. Исправление накопленной истории при запуске, без изменения идентификаторов и дублей; фактический срок сохраняется для восстановления.
+- Полная регрессия SQLite, снимков API и восстановления прошла. Перед обновлением сохраните резервную копию. Ручная проверка ещё требуется.
+
+### English
+- Forward-moved skipped tasks are counted on their original day. Active and completed tasks retain their scheduled date. Existing skips are corrected on startup without duplicate IDs; postponed deadlines are retained for restore.
+- Full regression passed, including SQLite history, API snapshots and restore. Back up before updating. Desktop verification pending.
+
+## [2.30.0-beta.4] — 2026-12-04
+
+### Русский
+- Вторая попытка исправить открытие окон плагинов за ядром: после успешной интерактивной команды выполняется адресная активация окна проверенного процесса, только если ядро всё ещё владеет foreground. Неоднозначные кандидаты и отказ Windows не блокируют команду.
+- Требуется ручная проверка окон «Сеть» и «Мой день». API и хранилище не менялись.
+
+### English
+- Second attempt to fix plugin windows opening behind AppShelf: after a successful interactive command, activate the validated process window only if the host still owns the foreground. Ambiguous candidates and Windows denial do not block the command.
+- Desktop verification with Network and MyDay remains required. API and storage unchanged.
+
+## [2.30.0-beta.3] — 2026-12-04
+
+### Русский
+- При явной команде пользователя ядро передаёт разрешение Windows на активацию окна проверенному процессу плагина, если ядро находится на переднем плане. Фоновые операции не запрашивают разрешение; отказ Windows не блокирует команду.
+- Первый этап исправления открытия окон плагинов за ядром. Требуется ручная проверка «Сети» и «Моего дня», включая режим поверх остальных окон.
+- API, SQLite и данные напоминаний не изменены. Перед обновлением сохраните резервную копию.
+
+### English
+- Hand off Windows foreground permission to the validated plugin process on interactive window, settings or widget commands while AppShelf owns the foreground. Background polling is unchanged; denial does not block the command.
+- First attempt to address plugin windows opening behind AppShelf; desktop verification with Network and MyDay remains necessary, including always-on-top mode.
+- Plugin API, SQLite and reminder data unchanged. Back up before updating.
+
 ## [2.30.0-beta.2] — 2026-12-03
 
 ### Русский

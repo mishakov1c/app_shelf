@@ -836,6 +836,85 @@ public static class DueReminderTests
             Active=true, TaskCompleted=false };
     }
 
+    private static void MovedSkipWriteback()
+    {
+        DateTime now = DateTime.Now, today = now.Date;
+        ReminderItem moved = HistoryItem("moved-live", "once", today.AddHours(23).AddMinutes(59));
+        moved.OriginalDueLocal = ReminderStore.ToValue(today.AddDays(-1).AddHours(22));
+        moved.Snoozed = true;
+        ReminderDocument doc = new ReminderDocument { HistoryStartedLocal = ReminderStore.ToValue(today.AddDays(-2)) };
+        doc.Reminders.Add(moved); ReminderStore.Save(doc);
+        MainWindow w = Open();
+        try {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            MethodInfo apply=typeof(MainWindow).GetMethod("ApplyPluginReminderAction",Private);
+            Func<PluginReminderSnapshot> snap=delegate { return (PluginReminderSnapshot)capture.Invoke(w,new object[]{now}); };
+            Assert(Array.Find(snap().Rows,x=>x.Id==moved.Id)!=null,"Active moved item absent today");
+            var result=(PluginReminderResult)apply.Invoke(w,new object[]{new PluginReminderAction {
+                Sequence=1,Revision=snap().Revision,Action="skip",Ids=new[]{moved.Id} }});
+            Assert(result.Status=="ok" && Array.Find(snap().Rows,x=>x.Id==moved.Id)==null,"Moved skip still in today snapshot");
+            var saved=Load().Reminders.Find(x=>x.Id==moved.Id);
+            Assert(saved.TaskSkipped && saved.DueLocal==moved.OriginalDueLocal &&
+                saved.SkippedScheduledDueLocal==moved.DueLocal,"Moved skip writeback wrong");
+            MethodInfo local=typeof(MainWindow).GetMethod("ApplyReminderTaskActions",Private);
+            Assert((bool)local.Invoke(w,new object[]{new[]{saved.Copy()},"restore",DateTime.MinValue}),"History restore failed");
+            saved=Load().Reminders.Find(x=>x.Id==moved.Id);
+            Assert(!saved.TaskSkipped && saved.DueLocal==moved.DueLocal && saved.SkippedScheduledDueLocal==null &&
+                Array.Find(snap().Rows,x=>x.Id==moved.Id)!=null,"Restore lost actual postponed deadline");
+        } finally { w.Close(); }
+        Console.WriteLine("PASS moved skip API snapshot, durable writeback and history restore");
+    }
+
+    private static void MovedSkipHistory()
+    {
+        DateTime yesterday = new DateTime(2030, 2, 3, 22, 0, 0), today = yesterday.Date.AddDays(1);
+        ReminderItem moved = HistoryItem("moved-skip", "once", today.AddMinutes(20));
+        moved.OriginalDueLocal = ReminderStore.ToValue(yesterday);
+        moved.Snoozed = true;
+        ReminderItem oldSkip = moved.Copy(); oldSkip.Id = "legacy-skip";
+        oldSkip.Active = false; oldSkip.TaskSkipped = true; oldSkip.SkipReason = "manual";
+        ReminderItem completed = moved.Copy(); completed.Id = "moved-completed";
+        completed.Active = false; completed.TaskCompleted = true; completed.CompletedLocal = ReminderStore.ToValue(today.AddHours(1));
+        ReminderDocument live = new ReminderDocument { HistoryStartedLocal = ReminderStore.ToValue(yesterday.Date) };
+        live.Reminders.AddRange(new[] { moved, oldSkip, completed });
+        ReminderDocument staged; bool caughtUp;
+        Assert(ReminderStore.PrepareHistoryRollover(live, today.AddHours(12), 4096, out staged, out caughtUp) && caughtUp,
+            "Existing moved skip not corrected");
+        Assert(staged.Reminders[0].SameState(moved) && staged.Reminders[2].SameState(completed),
+            "Active/completed moved tasks must retain their scheduled day");
+        ReminderItem corrected = staged.Reminders[1];
+        Assert(corrected.Id == oldSkip.Id && corrected.DueLocal == moved.OriginalDueLocal &&
+            corrected.SkippedScheduledDueLocal == moved.DueLocal && corrected.SkipReason == "manual" &&
+            ReminderStore.IsValid(corrected) && oldSkip.DueLocal == moved.DueLocal,
+            "Legacy moved skip was not atomically attributed to its original day");
+        ReminderDocument again;
+        Assert(!ReminderStore.PrepareHistoryRollover(staged, today.AddHours(12), 4096, out again, out caughtUp) && caughtUp,
+            "Moved skip correction repeated");
+        Assert(ReminderStore.PrepareHistoryRollover(staged, today.AddDays(1), 4096, out again, out caughtUp) &&
+            again.Reminders[0].TaskSkipped && again.Reminders[0].DueLocal == moved.OriginalDueLocal &&
+            again.Reminders[0].SkippedScheduledDueLocal == moved.DueLocal && again.Reminders[0].SkipReason == "dayEnded",
+            "Automatic skip attributed to postponed day");
+        ReminderItem sameDay = oldSkip.Copy(); sameDay.OriginalDueLocal = ReminderStore.ToValue(today);
+        Assert(!ReminderStore.AttributeSkippedTask(sameDay), "Same-day move changed historical time");
+        ReminderItem backwards = oldSkip.Copy(); backwards.OriginalDueLocal = ReminderStore.ToValue(today.AddDays(1));
+        Assert(!ReminderStore.AttributeSkippedTask(backwards), "Backward move produced future history");
+        ReminderItem unknown = oldSkip.Copy(); unknown.OriginalDueLocal = null;
+        Assert(!ReminderStore.AttributeSkippedTask(unknown), "Invented unknown original day");
+        string dbPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "appshelf-moved-skip-" + Guid.NewGuid().ToString("N") + ".sqlite");
+        try {
+            SqliteReminderStore.Create(dbPath,live);
+            SqliteReminderStore storage = new SqliteReminderStore(dbPath);
+            string warning; bool safe;
+            Assert(storage.Load(out warning,out safe).Reminders.Count==3 && safe && warning==null,"Moved skip fixture load");
+            storage.Save(staged);
+            var previous = storage.QueryHistory(yesterday.Date, today, null, 0, 0, 100, null);
+            var current = storage.QueryHistory(today, today.AddDays(1), null, 0, 0, 100, null);
+            Assert(previous.Skipped == 1 && previous.Rows[0].Id == oldSkip.Id &&
+                current.Skipped == 0 && current.Completed == 1, "SQLite history counted wrong day");
+        } finally { if (System.IO.File.Exists(dbPath)) System.IO.File.Delete(dbPath); }
+        Console.WriteLine("PASS moved skips: original day, active/completed unchanged, idempotence and SQLite totals");
+    }
+
     private static void HistoryRollover()
     {
         DateTime day = new DateTime(2030, 2, 1), now = day.AddDays(3).AddHours(12);
@@ -1409,6 +1488,8 @@ public static class DueReminderTests
         SkipTasks();
         ProjectedDeliveryAndRestart();
         ProjectedSnapshotLoad();
+        MovedSkipHistory();
+        MovedSkipWriteback();
         HistoryRollover();
         IntegratedHistoryRollover();
         StorageScale();

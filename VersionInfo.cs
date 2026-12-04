@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.30.0.0")]
 [assembly: AssemblyFileVersion("2.30.0.0")]
-[assembly: AssemblyInformationalVersion("2.30.0-beta.2")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.30.0-beta.2")]
+[assembly: AssemblyInformationalVersion("2.30.0")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.30.0")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Компактная панель напоминаний: вкладки Активные и История с подчёркиванием, действия справа и перенос при узком окне. Удалён отдельный раздел Сеть — плагин. SQLite и исторический API без изменений.")]
+    "SQLite по умолчанию, история выполненных и пропущенных напоминаний, статистика для «Моего дня», обновлённое окно напоминаний, исправление активации окон плагинов и дат перенесённых пропусков.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Compact reminders toolbar: underlined Active and History tabs, right-aligned actions and wrapping in narrow windows. Removed the redundant Network plugin settings section. SQLite and historical API unchanged.")]
+    "SQLite by default, completed and skipped reminder history, MyDay statistics, updated reminders window, plugin foreground and postponed skip attribution fixes.")]
