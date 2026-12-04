@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.32.0-beta.1",
+      "body": "### Русский\r\n- В менеджере плагинов добавлена вкладка «Каталог»: Сеть, Буфер обмена, Мой день. Двуязычные описания, поиск, состояние установки, версии и переход к репозиторию.\r\n- Официальный JSON загружается при открытии каталога; при недоступности источника используется сохранённый или встроенный список с явным уведомлением. Стабильные версии предпочтительны, Preview обозначены отдельно.\r\n- Скачивание и явная установка через общий проверенный механизм пакетов, с проверкой идентификатора, совместимости и целостности. Новые плагины не включаются автоматически; установленные обновляются прежним способом.\r\n- Полная автоматическая регрессия пройдена. Требуется ручная проверка онлайн-загрузки в приложении, скачивания и установки. Перед обновлением сохраните резервную копию. Новые виджеты не входят в выпуск.\r\n\r\n### English\r\n- Added a Catalog tab to the plugin manager: Network, Clipboard and My Day. Bilingual descriptions, search, installation status, release versions and repository links.\r\n- Official JSON is fetched on catalog opening; cached or bundled entries are explicitly marked when the source is unavailable. Stable versions are preferred and previews clearly marked.\r\n- Download and explicit installation reuse the existing validated package acquisition path with identity, compatibility and integrity checks. New plugins are not enabled automatically; existing plugins retain their update path.\r\n- Automated regression passed. Desktop acceptance of live catalog loading, downloads and installation remains required. Back up before updating. New widgets are not included.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1071616,
+          "digest": "sha256:bf7450be9b77033aabb05873c73c17e77fb4f3fee9410dce428c50490dd40188",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.32.0-beta.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 22001,
+          "digest": "sha256:d1e1afba075a721dafbd8160ae04ad916421331d4635af3380a392e9ad2555cb",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.32.0-beta.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 19416,
+          "digest": "sha256:14fa5c1a08922d6bad29655e267ad5253fbce7a5863de013305569df98a079bc",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.32.0-beta.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.31.0",
       "body": "### Русский\r\n- Единая компактная однострочная нижняя панель с автоматическим расчётом вместимости. Кнопка «Ещё N» появляется при переполнении, скрытые индикаторы сохраняют порядок, текущие значения и команды и возвращаются при расширении окна.\r\n- Удалены старые режимы, кнопка «Подробнее», строка состояния и её настройка; сокращены вертикальные отступы. Настройки прежних профилей мигрируют в новую панель.\r\n- В меню переполнения отображаются актуальные значения индикаторов плагинов, включая страну выхода и показатели сети, без дополнительных запросов к плагинам. Недоступность не маскируется прежним значением.\r\n- Сохранены изменения 2.30.0. Новые виджеты отложены. Перед обновлением рекомендуется резервная копия.\r\n\r\n### English\r\n- Single adaptive one-row footer with measured capacity and More N only when needed. Hidden indicators retain order, live values and actions and return when the window grows.\r\n- Removed legacy modes, Details button and status row/settings; reduced vertical spacing. Existing profiles migrate their preferences.\r\n- Overflow displays current plugin indicator values, including exit country and network metrics, without extra plugin requests. Unavailable indicators do not retain stale values.\r\n- Includes all 2.30.0 fixes. New widgets are deferred. Back up before updating.",
       "draft": false,
