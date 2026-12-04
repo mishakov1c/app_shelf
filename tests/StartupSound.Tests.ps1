@@ -421,6 +421,37 @@ public static class StartupSoundTests
             AppConfig c = new AppConfig { SoundsEnabled = null, PomodoroSoundEnabled = null, RemindersSoundEnabled = null };
             Assert(NotificationAudio.ShouldPlayPomodoro(c) && !NotificationAudio.ShouldPlayReminder(c), "Nullable defaults changed");
         });
+        Case("notification navigation requires identified request", delegate {
+            NotificationKind[] kinds = { NotificationKind.CoreUpdate, NotificationKind.PluginUpdate, NotificationKind.MixedUpdates,
+                NotificationKind.NewPlugin, NotificationKind.Reminder, NotificationKind.Countdown, NotificationKind.Pomodoro, NotificationKind.Plugin };
+            NotificationDestination[] targets = { NotificationDestination.CoreUpdates, NotificationDestination.PluginUpdates,
+                NotificationDestination.UpdateCenter, NotificationDestination.Catalog, NotificationDestination.Reminders,
+                NotificationDestination.Countdown, NotificationDestination.Pomodoro, NotificationDestination.Plugin };
+            Assert(NotificationNavigation.Resolve(null) == NotificationDestination.Main, "Unknown callback guessed a destination");
+            for (int i = 0; i < kinds.Length; i++)
+                Assert(NotificationNavigation.Resolve(new NotificationRequest(kinds[i], 6000, "Probe", "Message", "id")) == targets[i], "Incorrect typed destination");
+            Assert(NotificationNavigation.Resolve(new NotificationRequest((NotificationKind)999, 6000, "Probe", "Message")) ==
+                NotificationDestination.Main, "Unknown kind guessed a destination");
+        });
+        Case("unidentified balloon click restores shell without opening or acting on a guessed target", delegate {
+            Seed(false); MainWindow w = Open(false, false); try {
+                Forms.NotifyIcon tray = (Forms.NotifyIcon)Get(w, "_trayIcon");
+                Call(w, "DeliverNotification", new NotificationRequest(NotificationKind.Countdown, 6000, "Timer", "Done"), false);
+                Call(w, "DeliverNotification", new NotificationRequest(NotificationKind.Plugin, 6000, "Plugin", "Message", "p"), false);
+                w.Hide(); Drain();
+                Call(w, "OnNotificationBalloonClicked", new object(), EventArgs.Empty); Drain();
+                Assert(!w.IsVisible, "Foreign callback reopened application");
+                Call(w, "SetNotificationsMuted", true);
+                Call(w, "OnNotificationBalloonClicked", tray, EventArgs.Empty); Drain();
+                Assert(w.IsVisible && w.ShowInTaskbar && (bool)Get(w, "_notificationsMuted"), "Real tray handler failed to restore shell");
+                Assert(Get(w, "_countdownWindow") == null && Get(w, "_pomodoroWindow") == null &&
+                    Get(w, "_remindersWindow") == null && Get(w, "_automaticUpdateWindow") == null &&
+                    !(bool)Get(w, "_automaticPluginManagerOpen"), "Legacy click guessed a target");
+                w.WindowState = WindowState.Minimized; Drain();
+                Call(w, "OnNotificationBalloonClicked", tray, EventArgs.Empty); Drain();
+                Assert(w.WindowState != WindowState.Minimized, "Click did not restore minimized shell");
+            } finally { w.Close(); }
+        });
         Case("footer mute command mirrors tray state and survives panel rebuild", delegate {
             Seed(false); MainWindow w = Open(false, false); try {
                 Button button = (Button)Get(w, "_footerMuteButton");

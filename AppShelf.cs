@@ -3895,9 +3895,30 @@ namespace AppShelf
                 menu.Items.Add(exit);
                 _trayIcon.ContextMenuStrip = menu;
                 _trayIcon.DoubleClick += delegate { ShowPanel(); };
+                _trayIcon.BalloonTipClicked += OnNotificationBalloonClicked;
                 _trayIcon.Visible = true;
             }
             catch (Exception ex) { ConfigStore.Log(ex); }
+        }
+
+        // The legacy NotifyIcon callback has EventArgs only. Do not
+        // guess the request from the last sent balloon: Windows may deliver
+        // the click for an earlier notification.
+        private void OnNotificationBalloonClicked(object sender, EventArgs args)
+        {
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (!Object.ReferenceEquals(sender, _trayIcon) || _trayIcon == null ||
+                    _explicitExitRequested || _sessionEnding) return;
+                try
+                {
+                    // Clicking an existing notification is an explicit user
+                    // action, not a new notification; mute does not block it.
+                    ShowPanel();
+                }
+                catch (Exception error) { ConfigStore.Log(error); }
+            }));
         }
 
         private void ShowPanel()

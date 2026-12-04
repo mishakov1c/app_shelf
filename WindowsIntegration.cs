@@ -88,6 +88,34 @@ namespace AppShelf
         CoreUpdate, PluginUpdate, MixedUpdates, NewPlugin, Reminder, Countdown, Pomodoro, Plugin
     }
 
+    // Navigation is intentionally separated from notification delivery.
+    // Only a transport that identifies the activated request may select a
+    // specific destination. An unidentified callback always opens the shell.
+    internal enum NotificationDestination
+    {
+        Main, CoreUpdates, PluginUpdates, UpdateCenter, Catalog, Reminders, Countdown, Pomodoro, Plugin
+    }
+
+    internal static class NotificationNavigation
+    {
+        internal static NotificationDestination Resolve(NotificationRequest identifiedRequest)
+        {
+            if (identifiedRequest == null) return NotificationDestination.Main;
+            switch (identifiedRequest.Kind)
+            {
+                case NotificationKind.CoreUpdate: return NotificationDestination.CoreUpdates;
+                case NotificationKind.PluginUpdate: return NotificationDestination.PluginUpdates;
+                case NotificationKind.MixedUpdates: return NotificationDestination.UpdateCenter;
+                case NotificationKind.NewPlugin: return NotificationDestination.Catalog;
+                case NotificationKind.Reminder: return NotificationDestination.Reminders;
+                case NotificationKind.Countdown: return NotificationDestination.Countdown;
+                case NotificationKind.Pomodoro: return NotificationDestination.Pomodoro;
+                case NotificationKind.Plugin: return NotificationDestination.Plugin;
+                default: return NotificationDestination.Main;
+            }
+        }
+    }
+
     internal sealed class NotificationRequest
     {
         internal NotificationKind Kind { get; private set; }
