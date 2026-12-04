@@ -86,9 +86,13 @@ namespace AppShelf
 
         // Optional history metadata. Legacy rows may not contain these facts.
         // OriginalDueLocal is the first known planned slot, not a fabricated
-        // pre-upgrade date. DueLocal remains the date counted in statistics.
+        // pre-upgrade date. Skipped forward-moved tasks use their original day.
         [DataMember(Name = "originalDueLocal", EmitDefaultValue = false)]
         public string OriginalDueLocal;
+
+        // Preserve the actual postponed deadline when a skip is assigned to its original day.
+        [DataMember(Name = "skippedScheduledDueLocal", EmitDefaultValue = false)]
+        public string SkippedScheduledDueLocal;
 
         [DataMember(Name = "completedLocal", EmitDefaultValue = false)]
         public string CompletedLocal;
@@ -135,7 +139,7 @@ namespace AppShelf
                 QuietEndHour == other.QuietEndHour && ParentId == other.ParentId &&
                 PendingAlert == other.PendingAlert && Snoozed == other.Snoozed &&
                 TaskCompleted == other.TaskCompleted && TaskSkipped == other.TaskSkipped &&
-                OriginalDueLocal == other.OriginalDueLocal && CompletedLocal == other.CompletedLocal &&
+                OriginalDueLocal == other.OriginalDueLocal && SkippedScheduledDueLocal == other.SkippedScheduledDueLocal && CompletedLocal == other.CompletedLocal &&
                 SkipReason == other.SkipReason && RestoredLocal == other.RestoredLocal && OccurrenceRepeat == other.OccurrenceRepeat &&
                 EqualSlots(ExcludedSlots, other.ExcludedSlots);
         }
@@ -149,7 +153,7 @@ namespace AppShelf
             QuietEndHour = other.QuietEndHour; ParentId = other.ParentId;
             PendingAlert = other.PendingAlert; Snoozed = other.Snoozed;
             TaskCompleted = other.TaskCompleted; TaskSkipped = other.TaskSkipped;
-            OriginalDueLocal = other.OriginalDueLocal; CompletedLocal = other.CompletedLocal;
+            OriginalDueLocal = other.OriginalDueLocal; SkippedScheduledDueLocal = other.SkippedScheduledDueLocal; CompletedLocal = other.CompletedLocal;
             SkipReason = other.SkipReason; RestoredLocal = other.RestoredLocal; OccurrenceRepeat = other.OccurrenceRepeat;
             ExcludedSlots = other.ExcludedSlots == null ? null : (string[])other.ExcludedSlots.Clone();
         }
@@ -364,6 +368,8 @@ namespace AppShelf
             if (item.TaskSkipped && (item.Active || item.Repeat != "once" || item.PendingAlert || item.TaskCompleted != false)) return false;
             DateTime metadataDate;
             if (item.OriginalDueLocal != null && (item.Repeat != "once" || !TryParse(item.OriginalDueLocal, out metadataDate))) return false;
+            if (item.SkippedScheduledDueLocal != null && (!item.TaskSkipped || item.OriginalDueLocal != item.DueLocal ||
+                !TryParse(item.SkippedScheduledDueLocal, out metadataDate) || metadataDate.Date <= date.Date)) return false;
             if (item.CompletedLocal != null && (!IsTaskCompleted(item) || !TryParse(item.CompletedLocal, out metadataDate))) return false;
             if (item.RestoredLocal != null && (item.Repeat != "once" || IsTaskClosed(item) || !TryParse(item.RestoredLocal, out metadataDate))) return false;
             if (item.SkipReason != null && (!item.TaskSkipped ||
@@ -521,11 +527,25 @@ namespace AppShelf
                 TryParse(document.HistoryStartedLocal, out start));
         }
 
+        // Forward moves affect delivery and active views; only a terminal skip
+        // belongs to the original planned day. Never invent dates for legacy rows.
+        internal static bool AttributeSkippedTask(ReminderItem row)
+        {
+            DateTime original, current;
+            if (row == null || !row.TaskSkipped || row.SkippedScheduledDueLocal != null ||
+                !TryParse(row.OriginalDueLocal, out original) || !TryParse(row.DueLocal, out current) ||
+                original.Date >= current.Date) return false;
+            row.SkippedScheduledDueLocal = row.DueLocal;
+            row.DueLocal = row.OriginalDueLocal;
+            return true;
+        }
+
         private static void CloseMissedTask(ReminderItem row)
         {
             row.Active = false; row.PendingAlert = false;
             row.TaskCompleted = false; row.TaskSkipped = true;
             row.CompletedLocal = null; row.SkipReason = "dayEnded"; row.RestoredLocal = null;
+            AttributeSkippedTask(row);
         }
 
         // Pure, bounded reconciliation. The caller must commit the staged
@@ -557,6 +577,17 @@ namespace AppShelf
             for (int i = 0; i < live.Reminders.Count; i++)
             {
                 ReminderItem item = live.Reminders[i];
+                // Correct previously stored skips even when the postponed due date is today.
+                if (item.TaskSkipped)
+                {
+                    ReminderItem corrected = item.Copy();
+                    if (AttributeSkippedTask(corrected))
+                    {
+                        pending.Reminders[i] = corrected;
+                        changed = true;
+                    }
+                    continue;
+                }
                 DateTime due;
                 if (!TryParse(item.DueLocal, out due) || due >= cutoff) continue;
                 if (item.Repeat == "once")
@@ -1535,6 +1566,14 @@ namespace AppShelf
             row.CompletedLocal = action == "complete" ? ReminderStore.ToValue(now) : null;
             row.SkipReason = action == "skip" ? "manual" : null;
             row.RestoredLocal = action == "restore" ? ReminderStore.ToValue(now) : null;
+            if (action == "skip") ReminderStore.AttributeSkippedTask(row);
+            else if (action == "restore" && row.SkippedScheduledDueLocal != null)
+            {
+                row.DueLocal = row.SkippedScheduledDueLocal;
+                row.SkippedScheduledDueLocal = null;
+                DateTime due;
+                row.Active = ReminderStore.TryParse(row.DueLocal, out due) && due > now;
+            }
         }
 
         // Preserve the delivered-alert entry point; UI/API task operations use snapshots.
