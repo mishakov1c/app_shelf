@@ -757,7 +757,8 @@ namespace AppShelf
             List<string> keys = new List<string>();
             if (_config.ShowNetwork)
             {
-                string mode = NormalizeBottomPanelMode(_config.BottomPanelMode);
+                // Read the original persisted mode for legacy network migration, not the current adaptive presentation.
+                string mode = _config.BottomPanelMode;
                 if (mode == "compact") keys.AddRange(BottomPanelFavorites(_config));
                 else if (mode != "categories" || BottomPanelCategories(_config).Contains("network"))
                     keys.AddRange(new[] { "network1", "network2", "route" });
