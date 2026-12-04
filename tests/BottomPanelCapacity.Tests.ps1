@@ -7,8 +7,7 @@ $end = $source.IndexOf('    public sealed partial class MainWindow : Window', $s
 if ($start -lt 0 -or $end -le $start) { throw 'Capacity helper boundary missing' }
 $helper = 'using System; using System.Collections.Generic; namespace AppShelf { ' + $source.Substring($start, $end-$start) + ' }'
 $test = @'
-using System;
-using AppShelf;
+namespace AppShelf {
 public static class FooterCapacityTests {
     static int count;
     static void Equal(int actual,int expected,string label) {
@@ -48,6 +47,7 @@ public static class FooterCapacityTests {
         Console.WriteLine("PASS adaptive footer capacity: "+count+" cases");
     }
 }
+}
 '@
 Add-Type -TypeDefinition ($helper + "`n" + $test) -ErrorAction Stop
-[FooterCapacityTests]::Run()
+[AppShelf.FooterCapacityTests]::Run()
