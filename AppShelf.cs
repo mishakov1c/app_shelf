@@ -1255,6 +1255,16 @@ namespace AppShelf
         [DataMember(Name = "remindersSoundEnabled", EmitDefaultValue = false)]
         public bool? RemindersSoundEnabled = false;
 
+        // Null or an unrecognized profile preserves the legacy Windows sound.
+        [DataMember(Name = "pomodoroSoundProfile", EmitDefaultValue = false)]
+        public string PomodoroSoundProfile;
+        [DataMember(Name = "reminderSoundProfile", EmitDefaultValue = false)]
+        public string ReminderSoundProfile;
+        [DataMember(Name = "countdownSoundProfile", EmitDefaultValue = false)]
+        public string CountdownSoundProfile;
+        [DataMember(Name = "notificationSoundVolume", EmitDefaultValue = false)]
+        public int? NotificationSoundVolume;
+
         [DataMember(Name = "snoozeQuickMinutes", EmitDefaultValue = false)]
         public int[] SnoozeQuickMinutes = new int[] { 10, 30, 60 };
 
@@ -3799,6 +3809,7 @@ namespace AppShelf
             unchecked { _notificationMuteGeneration++; }
             if (muted)
             {
+                NotificationAudio.CancelPendingCustomSound();
                 // Pending alerts are not replayed as a burst on resume.
                 _pluginNotices.Clear();
                 if (_pluginNoticeTimer != null) _pluginNoticeTimer.Stop();
@@ -4186,6 +4197,7 @@ namespace AppShelf
         private void OnClosed(object sender, EventArgs e)
         {
             _notificationNavigationClosed = true;
+            NotificationAudio.CancelPendingCustomSound();
             StopAutomaticUpdateMonitor();
             StopPluginRuntime();
             if (Application.Current != null)

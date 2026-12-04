@@ -156,6 +156,118 @@ namespace AppShelf
 
     public static class NotificationAudio
     {
+        // Original, deterministic PCM cues generated from simple sine waves.
+        // No downloaded sound files, dependencies or temporary paths.
+        private static readonly object CustomSoundGate = new object();
+        private static bool customSoundBusy;
+        private static int customSoundGeneration;
+        internal static string NormalizeProfile(string profile)
+        {
+            switch (profile)
+            {
+                case "none": case "soft": case "melody": case "timer": case "reminder": return profile;
+                default: return "system";
+            }
+        }
+
+        internal static int NormalizeVolume(int? volume)
+        {
+            return !volume.HasValue || volume.Value < 0 || volume.Value > 100 ? 70 : volume.Value;
+        }
+
+        // Mono PCM16 WAV, 22050 Hz. A small attack/release envelope avoids
+        // clicks; volume scales samples, never the system mixer.
+        internal static byte[] CreateProfileWave(string profile, int volume)
+        {
+            const int rate = 22050;
+            double[] notes;
+            int noteMs, gapMs;
+            switch (NormalizeProfile(profile))
+            {
+                case "soft": notes = new[] { 523.25, 659.25 }; noteMs = 240; gapMs = 45; break;
+                case "melody": notes = new[] { 440.0, 554.37, 659.25, 880.0 }; noteMs = 240; gapMs = 35; break;
+                case "timer": notes = new[] { 659.25, 880.0, 659.25, 880.0 }; noteMs = 190; gapMs = 90; break;
+                case "reminder": notes = new[] { 587.33, 783.99, 587.33, 783.99, 587.33 }; noteMs = 250; gapMs = 100; break;
+                default: throw new ArgumentException("Not a custom sound profile.", "profile");
+            }
+            int samples = rate * noteMs / 1000;
+            int gap = rate * gapMs / 1000;
+            int total = notes.Length * samples + (notes.Length - 1) * gap;
+            double amplitude = 12000.0 * NormalizeVolume(volume) / 100.0;
+            int attack = rate / 100, release = rate / 20;
+            using (MemoryStream output = new MemoryStream(44 + total * 2))
+            using (BinaryWriter writer = new BinaryWriter(output))
+            {
+                writer.Write(new byte[] { 82, 73, 70, 70 }); writer.Write(36 + total * 2);
+                writer.Write(new byte[] { 87, 65, 86, 69, 102, 109, 116, 32 });
+                writer.Write(16); writer.Write((short)1); writer.Write((short)1);
+                writer.Write(rate); writer.Write(rate * 2); writer.Write((short)2); writer.Write((short)16);
+                writer.Write(new byte[] { 100, 97, 116, 97 }); writer.Write(total * 2);
+                for (int n = 0; n < notes.Length; n++)
+                {
+                    for (int i = 0; i < samples; i++)
+                    {
+                        double envelope = Math.Min(1.0, Math.Min((double)i / attack, (double)(samples - 1 - i) / release));
+                        double angle = 2.0 * Math.PI * notes[n] * i / rate;
+                        writer.Write((short)(amplitude * envelope * (0.85 * Math.Sin(angle) + 0.15 * Math.Sin(angle * 2))));
+                    }
+                    if (n < notes.Length - 1)
+                        for (int i = 0; i < gap; i++) writer.Write((short)0);
+                }
+                writer.Flush();
+                return output.ToArray();
+            }
+        }
+
+        internal static void CancelPendingCustomSound()
+        {
+            lock (CustomSoundGate) { unchecked { customSoundGeneration++; } }
+        }
+
+        // One short custom cue at a time; no backlog. SoundPlayer.PlaySync
+        // runs exclusively on a worker and never blocks the WPF dispatcher.
+        // Mute cancels queued work; an already playing cue ends naturally.
+        private static void QueueCustomSound(string profile, int? volume)
+        {
+            int level = NormalizeVolume(volume);
+            if (level == 0) return;
+            int generation;
+            lock (CustomSoundGate)
+            {
+                if (customSoundBusy) return;
+                customSoundBusy = true;
+                generation = customSoundGeneration;
+            }
+            try
+            {
+                if (!System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try
+                    {
+                        using (MemoryStream wave = new MemoryStream(CreateProfileWave(profile, level), false))
+                        using (System.Media.SoundPlayer player = new System.Media.SoundPlayer(wave))
+                        {
+                            lock (CustomSoundGate)
+                                if (generation != customSoundGeneration) return;
+                            player.PlaySync();
+                        }
+                    }
+                    catch (Exception) { } // Audio failure cannot interrupt event processing.
+                    finally { lock (CustomSoundGate) { customSoundBusy = false; } }
+                }))
+                    lock (CustomSoundGate) { customSoundBusy = false; }
+            }
+            catch (Exception) { lock (CustomSoundGate) { customSoundBusy = false; } }
+        }
+
+        private static bool PlayCustomOrSilent(string value, int? volume)
+        {
+            string profile = NormalizeProfile(value);
+            if (profile == "system") return false;
+            if (profile != "none") QueueCustomSound(profile, volume);
+            return true;
+        }
+
         public static bool ShouldPlayPomodoro(AppConfig config)
         {
             return config != null && config.SoundsEnabled != false &&
@@ -176,21 +288,21 @@ namespace AppShelf
 
         public static void PlayPomodoro(AppConfig config)
         {
-            if (!ShouldPlayPomodoro(config)) return;
+            if (!ShouldPlayPomodoro(config) || PlayCustomOrSilent(config.PomodoroSoundProfile, config.NotificationSoundVolume)) return;
             try { System.Media.SystemSounds.Asterisk.Play(); }
             catch (Exception) { } // No sound should interrupt a timer.
         }
 
         public static void PlayReminder(AppConfig config)
         {
-            if (!ShouldPlayReminder(config)) return;
+            if (!ShouldPlayReminder(config) || PlayCustomOrSilent(config.ReminderSoundProfile, config.NotificationSoundVolume)) return;
             try { System.Media.SystemSounds.Exclamation.Play(); }
             catch (Exception) { }
         }
 
         public static void PlayCountdown(AppConfig config)
         {
-            if (!ShouldPlayCountdown(config)) return;
+            if (!ShouldPlayCountdown(config) || PlayCustomOrSilent(config.CountdownSoundProfile, config.NotificationSoundVolume)) return;
             try { System.Media.SystemSounds.Asterisk.Play(); }
             catch (Exception) { }
         }

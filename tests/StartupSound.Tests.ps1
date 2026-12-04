@@ -367,10 +367,46 @@ public static class StartupSoundTests
                     (n && tray != null && tray.Visible && tray.Icon != null), "Unavailable tray stranded application");
             } finally { w.Close(); FailTray = NullIcon = false; }
         }); }
+        Case("original custom WAV profiles, volume and silence", delegate {
+            Assert(NotificationAudio.NormalizeProfile(null) == "system" &&
+                NotificationAudio.NormalizeProfile("invalid") == "system" &&
+                NotificationAudio.NormalizeVolume(null) == 70 && NotificationAudio.NormalizeVolume(101) == 70,
+                "Legacy or invalid profile defaults");
+            foreach (string profile in new[] { "soft", "melody", "timer", "reminder" })
+            {
+                byte[] wave = NotificationAudio.CreateProfileWave(profile, 100);
+                byte[] quiet = NotificationAudio.CreateProfileWave(profile, 25);
+                byte[] silent = NotificationAudio.CreateProfileWave(profile, 0);
+                Assert(Encoding.ASCII.GetString(wave, 0, 4) == "RIFF" && Encoding.ASCII.GetString(wave, 8, 4) == "WAVE" &&
+                    BitConverter.ToInt32(wave, 4) == wave.Length - 8 && BitConverter.ToInt32(wave, 40) == wave.Length - 44 &&
+                    BitConverter.ToInt32(wave, 24) == 22050 && wave.Length < 22050 * 2 * 3 + 44 &&
+                    wave.Length == quiet.Length && wave.Length == silent.Length, "Invalid bounded PCM wave");
+                int max = 0, quietMax = 0;
+                for (int i = 44; i < wave.Length; i += 2)
+                {
+                    max = Math.Max(max, Math.Abs((int)BitConverter.ToInt16(wave, i)));
+                    quietMax = Math.Max(quietMax, Math.Abs((int)BitConverter.ToInt16(quiet, i)));
+                    if (BitConverter.ToInt16(silent, i) != 0) throw new Exception("Zero volume produced audible samples");
+                }
+                Assert(max > 0 && max <= 12000 && quietMax > 0 && Math.Abs(quietMax * 4 - max) <= 4, "PCM volume not scaled");
+            }
+            AppConfig c = new AppConfig { SoundsEnabled = true, PomodoroSoundEnabled = true, RemindersSoundEnabled = true,
+                CountdownSoundEnabled = true, PomodoroSoundProfile = "none", ReminderSoundProfile = "none",
+                CountdownSoundProfile = "timer", NotificationSoundVolume = 0 };
+            int p = PomodoroSounds, r = ReminderSounds;
+            NotificationAudio.PlayPomodoro(c); NotificationAudio.PlayReminder(c); NotificationAudio.PlayCountdown(c);
+            Assert(PomodoroSounds == p && ReminderSounds == r, "Silent/custom zero-volume profile played a system sound");
+        });
         Case("old JSON audio defaults and roundtrip/ZIP", delegate {
             Seed(false); File.WriteAllText(ConfigStore.FilePath, "{\"version\":5,\"items\":[],\"groups\":[]}"); AppConfig c = Load(); Assert(c.SoundsEnabled == true && c.PomodoroSoundEnabled == true && c.RemindersSoundEnabled == false && !NotificationAudio.ShouldPlayReminder(c), "Legacy defaults changed");
-            c.SoundsEnabled = false; c.PomodoroSoundEnabled = false; c.RemindersSoundEnabled = true; ConfigStore.Save(c); c = Load(); Assert(c.SoundsEnabled == false && c.PomodoroSoundEnabled == false && c.RemindersSoundEnabled == true, "Audio fields lost on load");
+            c.SoundsEnabled = false; c.PomodoroSoundEnabled = false; c.RemindersSoundEnabled = true;
+            c.PomodoroSoundProfile = "melody"; c.ReminderSoundProfile = "reminder"; c.CountdownSoundProfile = "timer"; c.NotificationSoundVolume = 35;
+            ConfigStore.Save(c); c = Load(); Assert(c.SoundsEnabled == false && c.PomodoroSoundEnabled == false && c.RemindersSoundEnabled == true, "Audio fields lost on load");
+            Assert(c.PomodoroSoundProfile == "melody" && c.ReminderSoundProfile == "reminder" &&
+                c.CountdownSoundProfile == "timer" && c.NotificationSoundVolume == 35, "Custom profiles lost on load");
             string zip = Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "audio.zip"); BackupStore.ExportAll(zip, c, new ReminderDocument()); ConfigStore.Save(new AppConfig()); BackupStore.RestoreAll(zip); c = Load(); Assert(c.SoundsEnabled == false && c.PomodoroSoundEnabled == false && c.RemindersSoundEnabled == true, "ZIP lost audio fields");
+            Assert(c.PomodoroSoundProfile == "melody" && c.ReminderSoundProfile == "reminder" &&
+                c.CountdownSoundProfile == "timer" && c.NotificationSoundVolume == 35, "ZIP lost custom profiles");
         });
         Case("partial tray failure keeps taskbar access after minimizing", delegate {
             Seed(false); FailTrayAfterCreate = true; MainWindow w = Open(true, false); try {
