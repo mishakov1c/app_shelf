@@ -146,6 +146,15 @@ namespace AppShelf
             Refresh(); stateTimer.Start();
         }
 
+        internal void OpenNotificationCatalog(string[] ids)
+        {
+            if (busy || closed) return;
+            // One ID can be located by the existing search; multiple new
+            // entries open the unfiltered catalog without hiding any of them.
+            catalogSearch.Text = ids != null && ids.Length == 1 ? ids[0] ?? "" : "";
+            SelectCatalog(true);
+        }
+
         private void SelectCatalog(bool selected)
         {
             if (busy || closed) return;
@@ -1251,6 +1260,12 @@ namespace AppShelf
 
         private void ShowPluginManager(Window owner)
         {
+            ShowPluginManagerSection(owner, false, null);
+        }
+
+        private void ShowPluginManagerSection(Window owner, bool catalog, string[] ids)
+        {
+            if (_automaticPluginManagerOpen) return;
             try
             {
                 PluginManagerWindow manager = null;
@@ -1260,7 +1275,11 @@ namespace AppShelf
                     delegate { return WidgetsInFreeLayout(); }, BackupAutomation.BeforeUpdateEnabled(_config));
                 _automaticPluginManagerOpen = true;
                 InvalidateAutomaticPluginResults();
-                try { manager.ShowDialog(); }
+                try
+                {
+                    if (catalog) manager.OpenNotificationCatalog(ids);
+                    manager.ShowDialog();
+                }
                 finally
                 {
                     _automaticPluginManagerOpen = false;

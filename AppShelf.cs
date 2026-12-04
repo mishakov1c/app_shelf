@@ -3038,6 +3038,7 @@ namespace AppShelf
         private WeatherForecastWindow _forecastWindow;
         private bool _startupHidePending;
         private bool _explicitExitRequested;
+        private bool _notificationNavigationClosed;
         private bool _sessionEnding;
         private Forms.NotifyIcon _trayIcon;
         // Session-local until the persistence/temporary-mode UX is agreed.
@@ -3915,10 +3916,56 @@ namespace AppShelf
                 {
                     // Clicking an existing notification is an explicit user
                     // action, not a new notification; mute does not block it.
-                    ShowPanel();
+                    NavigateNotification(null);
                 }
                 catch (Exception error) { ConfigStore.Log(error); }
             }));
+        }
+
+        // Only pass a non-null request from a transport that can prove which
+        // notification was clicked. The legacy tray adapter passes null.
+        private void NavigateNotification(NotificationRequest identifiedRequest)
+        {
+            Dispatcher.VerifyAccess();
+            if (_notificationNavigationClosed || _explicitExitRequested || _sessionEnding) return;
+            ShowPanel();
+            // Never nest a modal dialog over a user operation such as
+            // installation, editing or backup restoration.
+            if (ComponentDispatcher.IsThreadModal) return;
+            switch (NotificationNavigation.Resolve(identifiedRequest))
+            {
+                case NotificationDestination.CoreUpdates:
+                case NotificationDestination.UpdateCenter:
+                    ShowUpdateCenter(this, "core");
+                    break;
+                case NotificationDestination.PluginUpdates:
+                    ShowUpdateCenter(this, "plugins");
+                    break;
+                case NotificationDestination.Catalog:
+                    ShowPluginManagerSection(this, true, identifiedRequest.TargetIds);
+                    break;
+                case NotificationDestination.Reminders:
+                    if (_reminderAlertWindow != null && _reminderAlertWindow.IsVisible &&
+                        _openReminderAlertIds.Overlaps(identifiedRequest.TargetIds))
+                    {
+                        if (_reminderAlertWindow.WindowState == WindowState.Minimized)
+                            _reminderAlertWindow.WindowState = WindowState.Normal;
+                        _reminderAlertWindow.Activate();
+                    }
+                    else ShowRemindersWindow();
+                    break;
+                case NotificationDestination.Countdown:
+                    ShowCountdownWindow();
+                    break;
+                case NotificationDestination.Pomodoro:
+                    if (_config.ShowPomodoro) ShowPomodoroWindow();
+                    break;
+                case NotificationDestination.Plugin:
+                    // The current plugin notice protocol supplies no trusted
+                    // window command. Do not infer or invoke a plugin action.
+                    ShowPluginManager(this);
+                    break;
+            }
         }
 
         private void ShowPanel()
@@ -4136,6 +4183,7 @@ namespace AppShelf
 
         private void OnClosed(object sender, EventArgs e)
         {
+            _notificationNavigationClosed = true;
             StopAutomaticUpdateMonitor();
             StopPluginRuntime();
             if (Application.Current != null)

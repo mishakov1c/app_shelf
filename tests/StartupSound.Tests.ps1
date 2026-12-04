@@ -433,6 +433,32 @@ public static class StartupSoundTests
             Assert(NotificationNavigation.Resolve(new NotificationRequest((NotificationKind)999, 6000, "Probe", "Message")) ==
                 NotificationDestination.Main, "Unknown kind guessed a destination");
         });
+        Case("identified notification routes to timer and reminder windows without taking actions", delegate {
+            Seed(false); MainWindow w = Open(false, false); try {
+                Live(w).ShowPomodoro = true; Live(w).ShowCountdownTimer = true;
+                w.Hide(); Drain();
+                Call(w, "NavigateNotification", new NotificationRequest(NotificationKind.Countdown, 6000, "Timer", "Done")); Drain();
+                Window countdown = (Window)Get(w, "_countdownWindow");
+                Assert(w.IsVisible && countdown != null && countdown.IsVisible && Get(w, "_pomodoroWindow") == null,
+                    "Identified countdown did not open the correct window");
+                countdown.WindowState = WindowState.Minimized;
+                Call(w, "NavigateNotification", new NotificationRequest(NotificationKind.Countdown, 6000, "Timer", "Done")); Drain();
+                Assert(Object.ReferenceEquals(countdown, Get(w, "_countdownWindow")) && countdown.WindowState != WindowState.Minimized,
+                    "Countdown click did not activate the existing window");
+                countdown.Close();
+                Call(w, "NavigateNotification", new NotificationRequest(NotificationKind.Pomodoro, 6000, "Pomodoro", "Done")); Drain();
+                Window pomodoro = (Window)Get(w, "_pomodoroWindow");
+                Assert(pomodoro != null && pomodoro.IsVisible && !(bool)Get(w, "_pomodoroRunning"), "Pomodoro click started a timer or lost window");
+                pomodoro.Close();
+                Call(w, "NavigateNotification", new NotificationRequest(NotificationKind.Reminder, 8000, "Reminder", "Old", "missing")); Drain();
+                Window reminders = (Window)Get(w, "_remindersWindow");
+                Assert(reminders != null && reminders.IsVisible && Get(w, "_reminderAlertWindow") == null, "Stale reminder did not fall back to list");
+                reminders.Close();
+                Live(w).ShowCountdownTimer = false;
+                Call(w, "NavigateNotification", new NotificationRequest(NotificationKind.Countdown, 6000, "Timer", "Old")); Drain();
+                Assert(Get(w, "_countdownWindow") == null, "Disabled timer reopened");
+            } finally { w.Close(); }
+        });
         Case("unidentified balloon click restores shell without opening or acting on a guessed target", delegate {
             Seed(false); MainWindow w = Open(false, false); try {
                 Forms.NotifyIcon tray = (Forms.NotifyIcon)Get(w, "_trayIcon");
