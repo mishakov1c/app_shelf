@@ -5,6 +5,48 @@
 
 ## [Unreleased]
 
+## [2.32.0] — 2026-12-04
+
+### Русский
+- В менеджере плагинов появился каталог официальных публичных плагинов: «Сеть», «Буфер обмена» и «Мой день». Поиск, описания RU/EN, состояние установки, выбор стабильных и предварительных версий, ссылки на репозитории.
+- Каталог загружается по запросу; при отсутствии сети используются локальный кеш или встроенный список с явным уведомлением. Новые официальные записи можно добавлять без пересборки приложения.
+- Скачивание и установка используют существующую проверку пакетов, идентификатора, совместимости и целостности. Новые плагины не включаются автоматически; обновления установленных плагинов выполняются прежним способом.
+- Интерфейс: текстовые вкладки с подчёркиванием, компактные карточки и пиктограммы, подсказка поиска, контролы высотой 32 DIP, адаптивное размещение действий.
+- Beta.2 прошла автоматическую регрессию и принята пользователем. Перед обновлением рекомендуется резервная копия. Новая система уведомлений, Mute, звуковые профили и новые виджеты не входят в этот выпуск.
+
+### English
+- Added an official public plugin catalog to the plugin manager: Network, Clipboard and My Day. Search, bilingual descriptions, installation status, stable/preview version selection and repository links.
+- Catalog loads on demand, with explicit cached or bundled fallback when offline. New official entries can be added without rebuilding the application.
+- Downloads and installations reuse existing package, identity, compatibility and integrity validation. Newly installed plugins are not enabled automatically; existing plugin updates retain their previous workflow.
+- Underlined tabs, compact cards and icons, search placeholder, 32 DIP controls and adaptive action layout.
+- Beta.2 passed automated regression and was accepted by the user. Back up before updating. New notification system, mute mode, sound profiles and new widgets are not included.
+
+## [2.32.0-beta.2] — 2026-12-04
+
+### Русский
+- По замечаниям к первой бете переработан внешний вид менеджера: текстовые вкладки с подчёркиванием активной вкладки, компактные карточки каталога с пиктограммами, поиск с подсказкой.
+- Поля и кнопки каталога высотой 32 DIP, промежутки между действиями 8 DIP; выбор версии и действия выровнены в одну строку, в узком окне кнопки переносятся ниже.
+- Сохранены функции каталога из beta.1, правила проверки пакетов, скачивания, установки и обновлений. Полная автоматическая регрессия с проверками геометрии прошла; требуется ручная приёмка внешнего вида и функций каталога. Перед обновлением сохраните резервную копию.
+
+### English
+- Refined plugin manager following beta.1 feedback: underlined text tabs, compact catalog cards with icons and a search placeholder.
+- Catalog controls are 32 DIP high with 8 DIP spacing between actions; the version selector and actions share a row, with actions moving below in narrow windows.
+- Preserves beta.1 catalog functionality, validation, downloads, installation and updates. Automated regression including layout checks passed; visual and functional desktop acceptance remains required. Back up before updating.
+
+## [2.32.0-beta.1] — 2026-12-04
+
+### Русский
+- В менеджере плагинов добавлена вкладка «Каталог»: Сеть, Буфер обмена, Мой день. Двуязычные описания, поиск, состояние установки, версии и переход к репозиторию.
+- Официальный JSON загружается при открытии каталога; при недоступности источника используется сохранённый или встроенный список с явным уведомлением. Стабильные версии предпочтительны, Preview обозначены отдельно.
+- Скачивание и явная установка через общий проверенный механизм пакетов, с проверкой идентификатора, совместимости и целостности. Новые плагины не включаются автоматически; установленные обновляются прежним способом.
+- Полная автоматическая регрессия пройдена. Требуется ручная проверка онлайн-загрузки в приложении, скачивания и установки. Перед обновлением сохраните резервную копию. Новые виджеты не входят в выпуск.
+
+### English
+- Added a Catalog tab to the plugin manager: Network, Clipboard and My Day. Bilingual descriptions, search, installation status, release versions and repository links.
+- Official JSON is fetched on catalog opening; cached or bundled entries are explicitly marked when the source is unavailable. Stable versions are preferred and previews clearly marked.
+- Download and explicit installation reuse the existing validated package acquisition path with identity, compatibility and integrity checks. New plugins are not enabled automatically; existing plugins retain their update path.
+- Automated regression passed. Desktop acceptance of live catalog loading, downloads and installation remains required. Back up before updating. New widgets are not included.
+
 ## [2.31.0] — 2026-12-04
 
 ### Русский

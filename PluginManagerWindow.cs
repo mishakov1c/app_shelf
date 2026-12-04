@@ -34,6 +34,19 @@ namespace AppShelf
         private readonly TextBlock status = new TextBlock();
         private readonly Button install;
         private bool busy;
+        private bool catalogLoading, catalogSelected, closed;
+        private readonly StackPanel installedHeader = new StackPanel();
+        private readonly StackPanel catalogHeader = new StackPanel();
+        private readonly StackPanel catalogRows = new StackPanel();
+        private readonly TextBox catalogSearch = new TextBox();
+        private readonly TextBlock catalogNotice = new TextBlock();
+        private Button installedTab, catalogTab, catalogRefresh;
+        private ScrollViewer installedScroll, catalogScroll;
+        private AppUpdate.CatalogResult catalog;
+        private readonly Dictionary<string, AppUpdate.PluginCheckResult> catalogReleases =
+            new Dictionary<string, AppUpdate.PluginCheckResult>(StringComparer.Ordinal);
+        internal Func<AppUpdate.CatalogResult> CatalogReader = AppUpdate.ReadPluginCatalog;
+        internal Func<AppUpdate.CatalogEntry, AppUpdate.PluginCheckResult> CatalogReleaseReader = AppUpdate.CheckCatalogReleases;
 
         internal PluginManagerWindow(Window owner, PluginPackageStore packages, PluginRuntime controller, string selectedBackupRoot = null, Func<InstalledPlugin, Func<Task>> beforeEnable = null,
             Action<Window, bool, string> placement = null, Func<bool> widgetPlacementAvailable = null, bool archiveBeforeUpdate = true)
@@ -63,25 +76,323 @@ namespace AppShelf
             install.Margin = new Thickness(0, 12, 0, 4);
             install.Tag = "PluginInstall";
             install.Click += delegate { ChoosePackage(null); };
-            heading.Children.Add(install);
-            heading.Children.Add(Label(UiLanguage.T("Или перетащите файл .asplugin в это окно.", "Or drop an .asplugin file into this window."), 12, FluentUi.Secondary));
+            StackPanel tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+            installedTab = CatalogTab(UiLanguage.T("Установленные", "Installed"), true);
+            installedTab.Tag = "PluginTabInstalled";
+            catalogTab = CatalogTab(UiLanguage.T("Каталог", "Catalog"), false);
+            catalogTab.Tag = "PluginTabCatalog";
+            installedTab.Click += delegate { SelectCatalog(false); };
+            catalogTab.Click += delegate { SelectCatalog(true); };
+            tabs.Children.Add(installedTab); tabs.Children.Add(catalogTab);
+            heading.Children.Add(tabs);
+            heading.Children.Add(new Border { Height = 1, Background = FluentUi.BorderColor, Margin = new Thickness(0, 0, 0, 8) });
+            heading.Children.Add(installedHeader);
+            heading.Children.Add(catalogHeader);
+            installedHeader.Children.Add(install);
+            installedHeader.Children.Add(Label(UiLanguage.T("Или перетащите файл .asplugin в это окно.", "Or drop an .asplugin file into this window."), 12, FluentUi.Secondary));
             TextBlock phase = Label(UiLanguage.T("Фоновые плагины запускаются автоматически. Остальные — по требованию.", "Background plugins start automatically. Others start on demand."), 12, FluentUi.Secondary);
             phase.Margin = new Thickness(0, 8, 0, 0);
-            heading.Children.Add(phase);
+            installedHeader.Children.Add(phase);
+            catalogHeader.Visibility = Visibility.Collapsed;
+            DockPanel searchBar = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            catalogRefresh = CatalogAction(UiLanguage.T("Обновить", "Refresh"), false, "updates");
+            catalogRefresh.Tag = "PluginCatalogRefresh";
+            catalogRefresh.ToolTip = UiLanguage.T("Обновить каталог", "Refresh catalog");
+            catalogRefresh.Margin = new Thickness(8, 0, 0, 0);
+            catalogRefresh.Click += delegate { LoadCatalog(); };
+            DockPanel.SetDock(catalogRefresh, Dock.Right); searchBar.Children.Add(catalogRefresh);
+            catalogSearch.Height = 32; catalogSearch.MinHeight = 0;
+            catalogSearch.Padding = new Thickness(30, 3, 8, 3);
+            catalogSearch.FontSize = 12.5; catalogSearch.VerticalContentAlignment = VerticalAlignment.Center;
+            catalogSearch.Background = FluentUi.Surface; catalogSearch.Foreground = FluentUi.Foreground;
+            catalogSearch.BorderBrush = FluentUi.BorderColor; catalogSearch.CaretBrush = FluentUi.Foreground;
+            catalogSearch.Tag = "PluginCatalogSearch";
+            catalogSearch.ToolTip = UiLanguage.T("Поиск по названию и описанию", "Search by name and description");
+            System.Windows.Automation.AutomationProperties.SetName(catalogSearch, UiLanguage.T("Поиск плагинов", "Search plugins"));
+            Grid searchField = new Grid();
+            searchField.Children.Add(catalogSearch);
+            FrameworkElement searchIcon = CatalogGlyph("search");
+            searchIcon.IsHitTestVisible = false; searchIcon.HorizontalAlignment = HorizontalAlignment.Left;
+            searchIcon.VerticalAlignment = VerticalAlignment.Center; searchIcon.Margin = new Thickness(9, 0, 0, 0);
+            searchField.Children.Add(searchIcon);
+            TextBlock hint = Label(UiLanguage.T("Поиск плагинов…", "Search plugins…"), 12.5, FluentUi.Secondary);
+            hint.Tag = "PluginCatalogSearchHint"; hint.IsHitTestVisible = false;
+            hint.Margin = new Thickness(30, 0, 8, 0); hint.VerticalAlignment = VerticalAlignment.Center;
+            hint.TextWrapping = TextWrapping.NoWrap; hint.TextTrimming = TextTrimming.CharacterEllipsis;
+            searchField.Children.Add(hint);
+            catalogSearch.TextChanged += delegate {
+                hint.Visibility = catalogSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                RenderCatalog();
+            };
+            searchBar.Children.Add(searchField); catalogHeader.Children.Add(searchBar);
+            catalogNotice.Foreground = FluentUi.Secondary; catalogNotice.TextWrapping = TextWrapping.Wrap;
+            catalogHeader.Children.Add(catalogNotice);
             status.Foreground = FluentUi.Secondary; status.TextWrapping = TextWrapping.Wrap;
             status.Margin = new Thickness(0, 9, 0, 0);
             DockPanel.SetDock(status, Dock.Bottom); root.Children.Add(status);
-            ScrollViewer scroll = new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            installedScroll = new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            FluentUi.StyleSettingsScroll(scroll); root.Children.Add(scroll);
+            catalogScroll = new ScrollViewer { Content = catalogRows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Visibility = Visibility.Collapsed };
+            FluentUi.StyleSettingsScroll(installedScroll); FluentUi.StyleSettingsScroll(catalogScroll);
+            Grid lists = new Grid(); lists.Children.Add(installedScroll); lists.Children.Add(catalogScroll); root.Children.Add(lists);
             AllowDrop = true;
             DragOver += OnDragOver;
             Drop += OnDrop;
             Closing += delegate(object sender, CancelEventArgs e) { if (busy) e.Cancel = true; };
             stateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             stateTimer.Tick += delegate { UpdateStates(); };
-            Closed += delegate { stateTimer.Stop(); };
+            Closed += delegate { closed = true; stateTimer.Stop(); };
             Refresh(); stateTimer.Start();
+        }
+
+        private void SelectCatalog(bool selected)
+        {
+            if (busy || closed) return;
+            catalogSelected = selected;
+            installedHeader.Visibility = installedScroll.Visibility = selected ? Visibility.Collapsed : Visibility.Visible;
+            catalogHeader.Visibility = catalogScroll.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+            SetCatalogTabActive(installedTab, !selected);
+            SetCatalogTabActive(catalogTab, selected);
+            if (selected) { RenderCatalog(); if (catalog == null) LoadCatalog(); }
+            else Refresh();
+        }
+
+        private async void LoadCatalog()
+        {
+            if (catalogLoading || busy || closed) return;
+            catalogLoading = true; catalogRefresh.IsEnabled = false;
+            catalogNotice.Text = UiLanguage.T("Загрузка каталога…", "Loading catalog…");
+            try
+            {
+                AppUpdate.CatalogResult result = await Task.Run(CatalogReader);
+                if (closed) return;
+                catalog = result;
+                catalogReleases.Clear();
+                RenderCatalog();
+                // Sequential, bounded work on explicit catalog opening only.
+                // Never query a hidden catalog or run a polling timer.
+                foreach (AppUpdate.CatalogEntry entry in result.Entries)
+                {
+                    if (closed || !catalogSelected) break;
+                    if (!entry.Compatible) continue;
+                    AppUpdate.PluginCheckResult release;
+                    try { release = await Task.Run(delegate { return CatalogReleaseReader(entry); }); }
+                    catch (Exception error) { release = new AppUpdate.PluginCheckResult { Error = error.Message }; }
+                    if (closed) return;
+                    catalogReleases[entry.Id] = release;
+                    if (catalogSelected) RenderCatalog();
+                }
+            }
+            catch (Exception error) { if (!closed) catalogNotice.Text = UiLanguage.T("Каталог недоступен: ", "Catalog unavailable: ") + error.Message; }
+            finally
+            {
+                catalogLoading = false;
+                if (!closed) { catalogRefresh.IsEnabled = !busy; if (catalogSelected && catalog != null) RenderCatalog(); }
+            }
+        }
+
+        private void RenderCatalog()
+        {
+            if (closed || !catalogSelected) return;
+            catalogRows.Children.Clear();
+            if (catalog == null) return;
+            string notice = catalog.Bundled ? UiLanguage.T("Встроенный список (источник недоступен).", "Bundled list (source unavailable).") :
+                catalog.FromCache ? UiLanguage.T("Сохранённый каталог (источник недоступен).", "Cached catalog (source unavailable).") :
+                UiLanguage.T("Каталог получен с GitHub.", "Catalog retrieved from GitHub.");
+            if (catalog.CheckedUtc.HasValue) notice += " " + catalog.CheckedUtc.Value.ToLocalTime().ToString("g");
+            if (catalogLoading) notice += " " + UiLanguage.T("Проверяются версии…", "Checking versions…");
+            catalogNotice.Text = notice;
+            List<InstalledPlugin> installed;
+            try { installed = store.List(); }
+            catch (Exception error) { catalogNotice.Text += "\n" + error.Message; return; }
+            string query = catalogSearch.Text.Trim();
+            bool any = false;
+            foreach (AppUpdate.CatalogEntry entry in catalog.Entries)
+            {
+                string name = UiLanguage.T(entry.NameRu, entry.NameEn);
+                string description = UiLanguage.T(entry.DescriptionRu, entry.DescriptionEn);
+                if (query.Length != 0 && (name + " " + description + " " + entry.Id).IndexOf(query, StringComparison.CurrentCultureIgnoreCase) < 0) continue;
+                any = true;
+                InstalledPlugin local = installed.Find(delegate(InstalledPlugin p) { return String.Equals(p.Id, entry.Id, StringComparison.OrdinalIgnoreCase); });
+                AddCatalogRow(entry, name, description, local);
+            }
+            if (!any) catalogRows.Children.Add(Label(UiLanguage.T("Плагины не найдены.", "No matching plugins."), 14, FluentUi.Secondary));
+        }
+
+        private void AddCatalogRow(AppUpdate.CatalogEntry entry, string name, string description, InstalledPlugin local)
+        {
+            StackPanel body = new StackPanel();
+            Border frame = new Border { Child = body, Background = FluentUi.Surface, BorderBrush = FluentUi.BorderColor,
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12),
+                Margin = new Thickness(0, 0, 0, 8), Tag = "PluginCatalog:" + entry.Id };
+            catalogRows.Children.Add(frame);
+            DockPanel summary = new DockPanel { LastChildFill = true };
+            Border icon = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(7),
+                Background = FluentUi.SurfaceRaised, Child = CatalogGlyph(entry.Id), Margin = new Thickness(0, 0, 10, 0),
+                VerticalAlignment = VerticalAlignment.Top };
+            DockPanel.SetDock(icon, Dock.Left); summary.Children.Add(icon);
+            StackPanel details = new StackPanel();
+            summary.Children.Add(details); body.Children.Add(summary);
+            TextBlock heading = Label(name, 16, FluentUi.Foreground); heading.FontWeight = FontWeights.SemiBold; details.Children.Add(heading);
+            details.Children.Add(Label(description, 12.5, FluentUi.Secondary));
+            if (local != null)
+            {
+                bool valid = local.Manifest != null && local.Error == null;
+                details.Children.Add(Label(valid ?
+                    UiLanguage.T("✓ Установлена версия ", "✓ Installed version ") + local.Manifest.Version :
+                    UiLanguage.T("Установленный пакет требует проверки.", "Installed package needs attention."),
+                    12, valid ? FluentUi.Green : FluentUi.Amber));
+            }
+            if (!entry.Compatible)
+                body.Children.Add(Label(UiLanguage.T("Требуется AppShelf ", "Requires AppShelf ") + entry.MinCore, 12, FluentUi.Amber));
+            AppUpdate.PluginCheckResult check;
+            catalogReleases.TryGetValue(entry.Id, out check);
+            ComboBox versions = new ComboBox { Height = 32, MinHeight = 0, MinWidth = 0,
+                FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center,
+                Tag = "PluginCatalogVersion:" + entry.Id };
+            FluentUi.StyleComboBox(versions);
+            if (check != null && check.Releases != null)
+                foreach (AppUpdate.PluginRelease release in check.Releases)
+                    if (release.Repository == entry.Repository)
+                        versions.Items.Add(new ComboBoxItem { Tag = release, Content = release.Version +
+                            (release.Preview ? UiLanguage.T(" — предварительная", " — preview") : UiLanguage.T(" — стабильная", " — stable")) });
+            if (check != null && (check.FromCache || check.Error != null || check.RetryUtc.HasValue))
+                body.Children.Add(Label(UiLanguage.T("Источник релизов недоступен или ограничен; сохранённые версии требуют проверки файла.", "Release source unavailable or limited; cached versions require file verification."), 12, FluentUi.Secondary));
+            if (versions.Items.Count == 0 && entry.Compatible) body.Children.Add(Label(catalogLoading && check == null ?
+                UiLanguage.T("Проверка версий…", "Checking versions…") :
+                UiLanguage.T("Нет проверенных версий. Обновите каталог.", "No verified versions. Refresh the catalog."), 12, FluentUi.Secondary));
+            Grid actionRow = new Grid { Margin = new Thickness(0, 8, 0, 0), Tag = "PluginCatalogActions:" + entry.Id };
+            actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            actionRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            actionRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            WrapPanel actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+            if (versions.Items.Count != 0) actionRow.Children.Add(versions);
+            actionRow.Children.Add(actions); body.Children.Add(actionRow);
+            Button download = CatalogAction(UiLanguage.T("Скачать", "Download"), false, "download");
+            download.Tag = "PluginCatalogDownload:" + entry.Id;
+            Button add = CatalogAction(UiLanguage.T("Установить", "Install"), true, "install");
+            add.Tag = "PluginCatalogInstall:" + entry.Id;
+            Button source = CatalogAction("GitHub", false, "github");
+            source.Tag = "PluginCatalogSource:" + entry.Id;
+            download.Margin = new Thickness(0, 0, 8, 0);
+            add.Margin = new Thickness(0, 0, 8, 0);
+            source.Click += delegate
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/" + entry.Repository) { UseShellExecute = true }); }
+                catch (Exception error) { status.Text = error.Message; }
+            };
+            actions.Children.Add(download);
+            if (local == null) actions.Children.Add(add);
+            actions.Children.Add(source);
+            Action arrange = delegate {
+                // Preserve readable version text and all actions at the minimum window width.
+                bool narrow = versions.Items.Count != 0 && frame.ActualWidth < 540;
+                Grid.SetColumnSpan(versions, narrow ? 2 : 1);
+                Grid.SetColumn(actions, narrow || versions.Items.Count == 0 ? 0 : 1);
+                Grid.SetColumnSpan(actions, narrow || versions.Items.Count == 0 ? 2 : 1);
+                Grid.SetRow(actions, narrow ? 1 : 0);
+                actions.Margin = narrow ? new Thickness(0, 8, 0, 0) :
+                    versions.Items.Count == 0 ? new Thickness(0) : new Thickness(8, 0, 0, 0);
+                actions.HorizontalAlignment = narrow || versions.Items.Count == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            };
+            frame.SizeChanged += delegate { arrange(); };
+            arrange();
+            Func<AppUpdate.PluginRelease> selected = delegate
+            {
+                ComboBoxItem item = versions.SelectedItem as ComboBoxItem;
+                return item == null ? null : item.Tag as AppUpdate.PluginRelease;
+            };
+            Action update = delegate { download.IsEnabled = !busy && entry.Compatible && selected() != null;
+                add.IsEnabled = download.IsEnabled && local == null; };
+            versions.SelectionChanged += delegate { update(); };
+            download.Click += delegate { AcquireCatalog(entry, selected(), true); };
+            add.Click += delegate { AcquireCatalog(entry, selected(), false); };
+            versions.SelectedIndex = versions.Items.Count == 0 ? -1 : 0;
+            update();
+        }
+
+        private async void AcquireCatalog(AppUpdate.CatalogEntry entry, AppUpdate.PluginRelease release, bool downloadOnly)
+        {
+            if (busy || closed || release == null || !entry.Compatible || release.Repository != entry.Repository) return;
+            if (!downloadOnly && store.List().Exists(delegate(InstalledPlugin p) { return String.Equals(p.Id, entry.Id, StringComparison.OrdinalIgnoreCase); }))
+            { RenderCatalog(); return; }
+            busy = true; install.IsEnabled = false; rows.IsEnabled = false; catalogHeader.IsEnabled = false; catalogRows.IsEnabled = false;
+            try
+            {
+                status.Text = await AcquireRelease(this, store, runtime, backupRoot, backupBeforeUpdate, entry.Id, release, downloadOnly,
+                    delegate(string message) { status.Text = message; });
+            }
+            catch (Exception error) { status.Text = UiLanguage.T("Не удалось получить плагин: ", "Could not acquire plugin: ") + error.Message; }
+            finally
+            {
+                busy = false; install.IsEnabled = true; rows.IsEnabled = true; catalogHeader.IsEnabled = true; catalogRows.IsEnabled = true;
+                Refresh(); RenderCatalog();
+            }
+        }
+
+        private static Button CatalogTab(string text, bool active)
+        {
+            Button tab = new Button { Content = text, Height = 32, MinHeight = 0, FontSize = 13,
+                Margin = new Thickness(0, 0, 12, 0), Padding = new Thickness(4, 0, 4, 0),
+                Background = Brushes.Transparent, Cursor = Cursors.Hand, BorderThickness = new Thickness(0, 0, 0, 2) };
+            ControlTemplate template = new ControlTemplate(typeof(Button));
+            FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border));
+            border.SetBinding(Border.BackgroundProperty, new Binding("Background") { RelativeSource = RelativeSource.TemplatedParent });
+            border.SetBinding(Border.BorderBrushProperty, new Binding("BorderBrush") { RelativeSource = RelativeSource.TemplatedParent });
+            border.SetBinding(Border.BorderThicknessProperty, new Binding("BorderThickness") { RelativeSource = RelativeSource.TemplatedParent });
+            border.SetBinding(Border.PaddingProperty, new Binding("Padding") { RelativeSource = RelativeSource.TemplatedParent });
+            FrameworkElementFactory presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+            presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            border.AppendChild(presenter); template.VisualTree = border;
+            tab.Template = template;
+            SetCatalogTabActive(tab, active);
+            return tab;
+        }
+
+        private static void SetCatalogTabActive(Button tab, bool active)
+        {
+            tab.BorderBrush = active ? FluentUi.Accent : Brushes.Transparent;
+            tab.Foreground = active ? FluentUi.Accent : FluentUi.Secondary;
+            tab.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+
+        private static FrameworkElement CatalogGlyph(string kind)
+        {
+            string geometry;
+            switch (kind)
+            {
+                case "search": geometry = "M 12,7 A 5,5 0 1 1 2,7 A 5,5 0 1 1 12,7 M 11,11 L 16,16"; break;
+                case "download": geometry = "M 9,2 L 9,12 M 5,8 L 9,12 L 13,8 M 2,13 L 2,16 L 16,16 L 16,13"; break;
+                case "install": geometry = "M 2,3 L 16,3 L 16,16 L 2,16 Z M 9,6 L 9,13 M 5,10 L 13,10"; break;
+                case "github": geometry = "M 9,2 A 7,7 0 1 1 8.9,2 M 5,6 L 8,9 L 5,12 M 13,6 L 10,9 L 13,12"; break;
+                case "appshelf.network": geometry = "M 9,1 A 8,8 0 1 1 8.9,1 M 1,9 L 17,9 M 9,1 C 3,5 3,13 9,17 M 9,1 C 15,5 15,13 9,17"; break;
+                case "mishakov1c.clipboard": geometry = "M 5,4 L 2,4 L 2,17 L 16,17 L 16,4 L 13,4 M 6,1 L 12,1 L 12,5 L 6,5 Z M 5,9 L 13,9 M 5,13 L 11,13"; break;
+                case "appshelf.myday": geometry = "M 2,4 L 16,4 L 16,17 L 2,17 Z M 5,1 L 5,6 M 13,1 L 13,6 M 2,8 L 16,8 M 5,12 L 8,15 L 13,10"; break;
+                default: return FluentUi.MenuGlyph(kind == "updates" ? "updates" : "puzzle");
+            }
+            return new System.Windows.Shapes.Path { Data = Geometry.Parse(geometry), Width = 14, Height = 14,
+                Stretch = Stretch.Uniform, Stroke = FluentUi.Accent, StrokeThickness = 1.4,
+                StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        }
+
+        private static Button CatalogAction(string text, bool primary, string glyph)
+        {
+            Button button = ButtonFor(text, primary);
+            button.Height = 32; button.MinHeight = 0; button.Margin = new Thickness(0);
+            button.FontSize = 12.5; button.Padding = new Thickness(8, 3, 8, 3);
+            StackPanel content = new StackPanel { Orientation = Orientation.Horizontal };
+            FrameworkElement icon = CatalogGlyph(glyph);
+            icon.Margin = new Thickness(0, 0, 6, 0); icon.VerticalAlignment = VerticalAlignment.Center;
+            if (primary && icon is System.Windows.Shapes.Path) ((System.Windows.Shapes.Path)icon).Stroke = FluentUi.Background;
+            content.Children.Add(icon);
+            content.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
+            button.Content = content;
+            System.Windows.Automation.AutomationProperties.SetName(button, text);
+            return button;
         }
 
         private static TextBlock Label(string text, double size, Brush brush)
@@ -221,11 +532,11 @@ namespace AppShelf
         private async void RunAction(Func<Task> action, string success)
         {
             if (busy) return;
-            busy = true; install.IsEnabled = false; rows.IsEnabled = false;
+            busy = true; install.IsEnabled = false; rows.IsEnabled = false; catalogHeader.IsEnabled = false; catalogRows.IsEnabled = false;
             status.Text = UiLanguage.T("Выполнение…", "Working…");
             try { await action(); status.Text = success; }
             catch (Exception error) { status.Text = error.Message; }
-            finally { busy = false; install.IsEnabled = true; rows.IsEnabled = true; Refresh(); }
+            finally { busy = false; install.IsEnabled = true; rows.IsEnabled = true; catalogHeader.IsEnabled = true; catalogRows.IsEnabled = true; Refresh(); RenderCatalog(); }
         }
 
         private void AddRow(InstalledPlugin plugin)
@@ -492,19 +803,18 @@ namespace AppShelf
         private async void CheckOnlineUpdate(InstalledPlugin plugin)
         {
             if (busy || plugin.Manifest == null || plugin.Manifest.Update == null) return;
-            busy = true; install.IsEnabled = false; rows.IsEnabled = false;
+            busy = true; install.IsEnabled = false; rows.IsEnabled = false; catalogHeader.IsEnabled = false; catalogRows.IsEnabled = false;
             try
             {
                 status.Text = await RunOnlineUpdate(this, store, runtime, backupRoot, backupBeforeUpdate, plugin,
                     delegate(string message) { status.Text = message; });
             }
-            finally { busy = false; install.IsEnabled = true; rows.IsEnabled = true; Refresh(); }
+            finally { busy = false; install.IsEnabled = true; rows.IsEnabled = true; catalogHeader.IsEnabled = true; catalogRows.IsEnabled = true; Refresh(); RenderCatalog(); }
         }
 
         internal static async Task<string> RunOnlineUpdate(Window owner, PluginPackageStore store, PluginRuntime runtime,
             string backupRoot, bool backupBeforeUpdate, InstalledPlugin plugin, Action<string> report, Action<PluginManifest> installed = null)
         {
-            string folder = null;
             try
             {
                 report(UiLanguage.T("Проверка источника обновлений…", "Checking update source…"));
@@ -521,6 +831,21 @@ namespace AppShelf
                 bool downloadOnly;
                 AppUpdate.PluginRelease chosen = ChooseOnlineRelease(owner, plugin.Manifest, releases, metadataNotice, out downloadOnly);
                 if (chosen == null) { return UiLanguage.T("Обновление отменено.", "Update canceled."); }
+                if (!downloadOnly && !AppUpdate.CanInstallPlugin(chosen.Version, plugin.Manifest.Version))
+                    throw new InvalidDataException(UiLanguage.T("Установка более старой версии запрещена.", "Installing an older version is blocked."));
+                return await AcquireRelease(owner, store, runtime, backupRoot, backupBeforeUpdate, plugin.Id, chosen, downloadOnly, report, installed);
+            }
+            catch (AppUpdate.GithubRateLimitException error) { return UiLanguage.T("GitHub временно ограничил запросы. Повторите после ", "GitHub temporarily limited requests. Try again after ") + error.RetryUtc.ToLocalTime().ToString("g") + "."; }
+            catch (Exception error) { return UiLanguage.T("Не удалось обновить плагин: ", "Could not update plugin: ") + error.Message; }
+        }
+
+        private static async Task<string> AcquireRelease(Window owner, PluginPackageStore store, PluginRuntime runtime,
+            string backupRoot, bool backupBeforeUpdate, string expectedId, AppUpdate.PluginRelease chosen, bool downloadOnly,
+            Action<string> report, Action<PluginManifest> installed = null)
+        {
+            string folder = null;
+            try
+            {
                 string destination = null;
                 if (downloadOnly)
                 {
@@ -531,8 +856,6 @@ namespace AppShelf
                     if (picker.ShowDialog(owner) != true) return UiLanguage.T("Скачивание отменено.", "Download canceled.");
                     destination = picker.FileName;
                 }
-                else if (!AppUpdate.CanInstallPlugin(chosen.Version, plugin.Manifest.Version))
-                    throw new InvalidDataException(UiLanguage.T("Установка более старой версии запрещена.", "Installing an older version is blocked."));
                 folder = Path.Combine(Path.GetTempPath(), "AppShelf-PluginUpdate-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(folder);
                 string path = Path.Combine(folder, chosen.Asset);
@@ -542,13 +865,13 @@ namespace AppShelf
                 if (downloadOnly)
                 {
                     await Task.Run(delegate {
-                        PluginManifest candidate = PluginPackageStore.ReadArchivedManifest(path, plugin.Id);
+                        PluginManifest candidate = PluginPackageStore.ReadArchivedManifest(path, expectedId);
                         ValidateReleaseManifest(candidate, chosen);
                         AppUpdate.SaveVerifiedFile(path, chosen.Sha256, destination);
                     });
                     return UiLanguage.T("Пакет скачан и проверен, без установки: ", "Package downloaded and verified, without installation: ") + destination;
                 }
-                PluginManifest manifest = await InstallPackageAsync(owner, store, runtime, backupRoot, backupBeforeUpdate, path, plugin.Id, chosen);
+                PluginManifest manifest = await InstallPackageAsync(owner, store, runtime, backupRoot, backupBeforeUpdate, path, expectedId, chosen);
                 if (manifest != null && installed != null)
                 {
                     installed(manifest);
@@ -557,8 +880,6 @@ namespace AppShelf
                 }
                 return InstallStatus(manifest);
             }
-            catch (AppUpdate.GithubRateLimitException error) { return UiLanguage.T("GitHub временно ограничил запросы. Повторите после ", "GitHub temporarily limited requests. Try again after ") + error.RetryUtc.ToLocalTime().ToString("g") + "."; }
-            catch (Exception error) { return UiLanguage.T("Не удалось обновить плагин: ", "Could not update plugin: ") + error.Message; }
             finally
             {
                 if (folder != null) try { Directory.Delete(folder, true); } catch (Exception error) { ConfigStore.Log(error); }
@@ -614,11 +935,11 @@ namespace AppShelf
         private async void Install(string path, string expectedId)
         {
             if (busy) return;
-            busy = true; install.IsEnabled = false; rows.IsEnabled = false;
+            busy = true; install.IsEnabled = false; rows.IsEnabled = false; catalogHeader.IsEnabled = false; catalogRows.IsEnabled = false;
             status.Text = UiLanguage.T("Проверка пакета…", "Validating package…");
             try { status.Text = InstallStatus(await InstallCoreAsync(path, expectedId, null)); }
             catch (Exception error) { status.Text = UiLanguage.T("Не удалось установить пакет: ", "Could not install package: ") + error.Message; }
-            finally { busy = false; install.IsEnabled = true; rows.IsEnabled = true; Refresh(); }
+            finally { busy = false; install.IsEnabled = true; rows.IsEnabled = true; catalogHeader.IsEnabled = true; catalogRows.IsEnabled = true; Refresh(); RenderCatalog(); }
         }
     }
 

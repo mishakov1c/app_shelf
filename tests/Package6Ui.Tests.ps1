@@ -1439,6 +1439,99 @@ public static class Package6Tests
                 Assert(invoked == 1 && !menu.IsOpen, "Last menu command did not invoke/close normally");
             } finally { menu.IsOpen = false; w.Close(); }
         });
+        Case("official catalog validates identity and uses explicit offline fallback", delegate {
+            string root = Path.Combine(ConfigStore.DirectoryPath, "catalog-test");
+            DateTime now = new DateTime(2026, 12, 4, 0, 0, 0, DateTimeKind.Utc);
+            var bundled = AppUpdate.ReadCatalogWithCache(root, delegate { throw new IOException("offline"); }, now);
+            Assert(bundled.Bundled && !bundled.FromCache && bundled.Entries.Length == 3 && bundled.Error != null,
+                "Initial offline catalog missing");
+            Assert(bundled.Entries[0].Id == "appshelf.network" && bundled.Entries[1].Id == "mishakov1c.clipboard" &&
+                bundled.Entries[2].Id == "appshelf.myday", "Wrong public plugin identities");
+            var document = new AppUpdate.CatalogDocument { Schema = 1, Plugins = bundled.Entries };
+            var fresh = AppUpdate.ReadCatalogWithCache(root, delegate { return document; }, now);
+            Assert(!fresh.Bundled && !fresh.FromCache && fresh.CheckedUtc == now, "Online catalog state incorrect");
+            document.Plugins[0].Repository = "other/app_shelf_network";
+            var cached = AppUpdate.ReadCatalogWithCache(root, delegate { return document; }, now.AddMinutes(1));
+            Assert(cached.FromCache && !cached.Bundled && cached.Entries[0].Repository == "mishakov1c/app_shelf_network" &&
+                cached.CheckedUtc == now && cached.Error != null, "Invalid catalog overwrote good cache");
+            document.Plugins[0].Repository = document.Plugins[1].Repository;
+            cached = AppUpdate.ReadCatalogWithCache(root, delegate { return document; }, now.AddMinutes(2));
+            Assert(cached.FromCache && cached.Entries[0].Repository != cached.Entries[1].Repository,
+                "Duplicate source accepted");
+            document.Plugins[0].Repository = "mishakov1c/app_shelf_network";
+            document.Plugins[0].Id = "../escape";
+            cached = AppUpdate.ReadCatalogWithCache(root, delegate { return document; }, now.AddMinutes(3));
+            Assert(cached.FromCache && cached.Entries[0].Id == "appshelf.network", "Unsafe catalog ID accepted");
+            Assert(AppUpdate.IsCatalogRepository("mishakov1c/app_shelf_workout") &&
+                !AppUpdate.IsCatalogRepository("other/app_shelf_workout") &&
+                !AppUpdate.IsCatalogRepository("mishakov1c/app_shelf_../escape"), "Future official repository boundary");
+        });
+        Case("plugin catalog lazy loading, localized search and release actions", delegate {
+            Seed("normal", 1); MainWindow w = Open();
+            PluginPackageStore store = new PluginPackageStore(Path.Combine(ConfigStore.DirectoryPath, "CatalogUi"));
+            PluginRuntime runtime = new PluginRuntime(store);
+            PluginManagerWindow manager = new PluginManagerWindow(w, store, runtime);
+            int reads = 0, releases = 0;
+            var data = AppUpdate.ReadCatalogWithCache(Path.Combine(ConfigStore.DirectoryPath, "CatalogUiCache"),
+                delegate { throw new IOException("offline"); }, DateTime.UtcNow);
+            // The UI fixture assembly has no release metadata; lower the fixture
+            // compatibility floor only, leaving the production catalog unchanged.
+            foreach (var item in data.Entries) item.MinCore = "0.0.0";
+            manager.CatalogReader = delegate { System.Threading.Interlocked.Increment(ref reads); return data; };
+            manager.CatalogReleaseReader = delegate(AppUpdate.CatalogEntry item) {
+                System.Threading.Interlocked.Increment(ref releases);
+                return new AppUpdate.PluginCheckResult { Releases = new[] {
+                    new AppUpdate.PluginRelease { Repository = item.Repository, Version = "1.0.0", Preview = false },
+                    new AppUpdate.PluginRelease { Repository = item.Repository, Version = "1.1.0", Preview = true } } };
+            };
+            try {
+                manager.ShowInTaskbar = false; manager.Show(); Drain();
+                Assert(reads == 0 && releases == 0, "Installed tab queried catalog");
+                Click(ButtonWithTag(manager, "PluginTabCatalog"));
+                Stopwatch timer = Stopwatch.StartNew();
+                do { Drain(); if (releases == 3 && !(bool)typeof(PluginManagerWindow).GetField("catalogLoading", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager)) break; System.Threading.Thread.Sleep(10); }
+                while (timer.ElapsedMilliseconds < 5000);
+                Assert(reads == 1 && releases == 3 && !(bool)typeof(PluginManagerWindow).GetField("catalogLoading", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager), "Catalog did not load once");
+                Assert(Controls<Border>(manager).Exists(x => Object.Equals(x.Tag, "PluginCatalog:appshelf.network")), "Network card absent");
+                var choices = Controls<ComboBox>(manager).Find(x => Object.Equals(x.Tag, "PluginCatalogVersion:appshelf.network"));
+                Assert(choices != null && choices.Items.Count == 2 && choices.SelectedIndex == 0 &&
+                    !((AppUpdate.PluginRelease)((ComboBoxItem)choices.SelectedItem).Tag).Preview, "Stable not default");
+                Assert(ButtonWithTag(manager, "PluginCatalogInstall:appshelf.network").IsEnabled &&
+                    ButtonWithTag(manager, "PluginCatalogDownload:appshelf.network").IsEnabled, "Catalog actions missing");
+                var search = Controls<TextBox>(manager).Find(x => Object.Equals(x.Tag, "PluginCatalogSearch"));
+                var refresh = ButtonWithTag(manager, "PluginCatalogRefresh");
+                var download = ButtonWithTag(manager, "PluginCatalogDownload:appshelf.network");
+                var install = ButtonWithTag(manager, "PluginCatalogInstall:appshelf.network");
+                var source = ButtonWithTag(manager, "PluginCatalogSource:appshelf.network");
+                var activeTab = ButtonWithTag(manager, "PluginTabCatalog");
+                var otherTab = ButtonWithTag(manager, "PluginTabInstalled");
+                Assert(activeTab.Background == Brushes.Transparent && activeTab.BorderBrush == FluentUi.Accent &&
+                    activeTab.BorderThickness.Bottom == 2 && activeTab.BorderThickness.Left == 0 &&
+                    otherTab.BorderBrush == Brushes.Transparent, "Tabs must use underline without filled button chrome");
+                foreach (FrameworkElement control in new FrameworkElement[] { search, refresh, choices, download, install, source, activeTab, otherTab })
+                    Assert(Math.Abs(control.ActualHeight - 32) < 0.6, "Catalog control height is not 32 DIP: " + control.Tag);
+                Assert(Math.Abs(search.TranslatePoint(new Point(0, 0), manager).Y - refresh.TranslatePoint(new Point(0, 0), manager).Y) < 0.6 &&
+                    refresh.TranslatePoint(new Point(0, 0), manager).X - search.TranslatePoint(new Point(search.ActualWidth, 0), manager).X >= 7.5,
+                    "Search and refresh not aligned or lack spacing");
+                Assert(Math.Abs(choices.TranslatePoint(new Point(0, 0), manager).Y - download.TranslatePoint(new Point(0, 0), manager).Y) < 0.6 &&
+                    Math.Abs(download.TranslatePoint(new Point(0, 0), manager).Y - source.TranslatePoint(new Point(0, 0), manager).Y) < 0.6,
+                    "Wide catalog actions are not on the same row");
+                manager.Width = manager.MinWidth; Drain(); manager.UpdateLayout(); Drain();
+                Assert(download.TranslatePoint(new Point(0, 0), manager).Y >= choices.TranslatePoint(new Point(0, choices.ActualHeight), manager).Y + 7.5,
+                    "Narrow catalog must move actions below version");
+                manager.Width = 760; Drain(); manager.UpdateLayout(); Drain();
+                Assert(Math.Abs(choices.TranslatePoint(new Point(0, 0), manager).Y - download.TranslatePoint(new Point(0, 0), manager).Y) < 0.6,
+                    "Wide catalog row did not restore");
+                var hint = Controls<TextBlock>(manager).Find(x => Object.Equals(x.Tag, "PluginCatalogSearchHint"));
+                Assert(hint != null && hint.IsVisible, "Search hint missing");
+                search.Text = "Буфер"; Drain();
+                Assert(hint.Visibility == Visibility.Collapsed, "Search hint overlaps input");
+                Assert(!Controls<Border>(manager).Exists(x => Object.Equals(x.Tag, "PluginCatalog:appshelf.network")) &&
+                    Controls<Border>(manager).Exists(x => Object.Equals(x.Tag, "PluginCatalog:mishakov1c.clipboard")), "Catalog search failed");
+                Click(ButtonWithTag(manager, "PluginTabInstalled"));
+                Assert(reads == 1 && store.List().Count == 0, "Browsing installed or executed a plugin");
+            } finally { manager.Close(); w.Close(); }
+        });
         Case("plugin manager displays installed and invalid packages", delegate {
             Seed("normal", 1); MainWindow w = Open();
             string profile = Path.Combine(ConfigStore.DirectoryPath, "PluginUiCase");
