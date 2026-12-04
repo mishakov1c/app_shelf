@@ -461,6 +461,7 @@ namespace AppShelf
     // Windows revokes the grant on subsequent user input directed elsewhere.
     internal static class PluginForeground
     {
+        private delegate bool EnumWindowCallback(IntPtr hwnd, IntPtr state);
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")]
@@ -468,19 +469,82 @@ namespace AppShelf
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool AllowSetForegroundWindow(uint processId);
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowCallback callback, IntPtr state);
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowEnabled(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowTextLength(IntPtr hwnd);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+        private static extern int GetWindowLong(IntPtr hwnd, int index);
         [DllImport("kernel32.dll")]
         private static extern uint GetCurrentProcessId();
 
-        internal static void Grant(int childProcessId)
+        private static uint OwnerProcess(IntPtr hwnd)
         {
-            if (childProcessId <= 0) return;
-            IntPtr active = GetForegroundWindow();
             uint owner;
-            if (active == IntPtr.Zero || GetWindowThreadProcessId(active, out owner) == 0 ||
-                owner != GetCurrentProcessId()) return;
-            // No ASFW_ANY, window enumeration, synthetic input, topmost toggle or retries.
-            // Denial does not prevent the requested command from executing.
-            AllowSetForegroundWindow((uint)childProcessId);
+            return hwnd != IntPtr.Zero && GetWindowThreadProcessId(hwnd, out owner) != 0 ? owner : 0;
+        }
+
+        private static List<IntPtr> VisibleWindows(uint pid)
+        {
+            List<IntPtr> result = new List<IntPtr>();
+            EnumWindows(delegate(IntPtr hwnd, IntPtr ignored)
+            {
+                const int GWL_EXSTYLE = -20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
+                if (OwnerProcess(hwnd) == pid && IsWindowVisible(hwnd) && IsWindowEnabled(hwnd) &&
+                    !IsIconic(hwnd) && GetWindowTextLength(hwnd) > 0 &&
+                    (GetWindowLong(hwnd, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) == 0)
+                    result.Add(hwnd);
+                return true;
+            }, IntPtr.Zero);
+            return result;
+        }
+
+        // Prefer one newly visible window. If there are several candidates,
+        // guessing could activate settings instead of the requested report.
+        internal static IntPtr SelectTarget(IList<IntPtr> before, IList<IntPtr> after)
+        {
+            IntPtr found = IntPtr.Zero;
+            foreach (IntPtr hwnd in after)
+            {
+                if (before.Contains(hwnd)) continue;
+                if (found != IntPtr.Zero) return IntPtr.Zero;
+                found = hwnd;
+            }
+            return found != IntPtr.Zero ? found : after.Count == 1 ? after[0] : IntPtr.Zero;
+        }
+
+        internal static Action Begin(int childProcessId, bool windowCommand)
+        {
+            if (childProcessId <= 0) return null;
+            uint pid = (uint)childProcessId;
+            IntPtr active = GetForegroundWindow();
+            uint host = GetCurrentProcessId();
+            if (OwnerProcess(active) != host) return null;
+            // Only this process receives permission, never ASFW_ANY.
+            AllowSetForegroundWindow(pid);
+            if (!windowCommand) return null;
+            List<IntPtr> before = VisibleWindows(pid);
+            return delegate
+            {
+                // Do not interfere if the plugin already activated itself or the
+                // user has switched to another window during the IPC roundtrip.
+                if (GetForegroundWindow() != active || OwnerProcess(active) != host) return;
+                IntPtr target = SelectTarget(before, VisibleWindows(pid));
+                if (target != IntPtr.Zero && OwnerProcess(target) == pid &&
+                    IsWindowVisible(target) && IsWindowEnabled(target) &&
+                    GetForegroundWindow() == active)
+                    SetForegroundWindow(target);
+                // No global Topmost changes, input injection, or retry loop.
+            };
         }
     }
 
@@ -508,7 +572,7 @@ namespace AppShelf
         private readonly PluginPackageStore store;
         private readonly int timeout;
         private readonly string locale;
-        private readonly Action<int> grantForeground;
+        private readonly Func<int, bool, Action> prepareForeground;
         private readonly object sync = new object();
         private readonly SemaphoreSlim operations = new SemaphoreSlim(1, 1);
         private readonly Dictionary<string, Slot> slots = new Dictionary<string, Slot>(StringComparer.Ordinal);
@@ -519,21 +583,22 @@ namespace AppShelf
             : this(store, timeoutMs, "ru-RU") { }
 
         internal PluginRuntime(PluginPackageStore store, int timeoutMs, string locale)
-            : this(store, timeoutMs, locale, PluginForeground.Grant) { }
+            : this(store, timeoutMs, locale, PluginForeground.Begin) { }
 
-        internal PluginRuntime(PluginPackageStore store, int timeoutMs, string locale, Action<int> grantForeground)
+        internal PluginRuntime(PluginPackageStore store, int timeoutMs, string locale, Func<int, bool, Action> prepareForeground)
         {
             if (timeoutMs < 100 || timeoutMs > 60000) throw new ArgumentOutOfRangeException("timeoutMs");
-            if (grantForeground == null) throw new ArgumentNullException("grantForeground");
+            if (prepareForeground == null) throw new ArgumentNullException("prepareForeground");
             this.store = store; timeout = timeoutMs;
             this.locale = String.Equals(locale, "en-US", StringComparison.OrdinalIgnoreCase) ? "en-US" : "ru-RU";
-            this.grantForeground = grantForeground;
+            this.prepareForeground = prepareForeground;
         }
 
-        private void PrepareInteractiveWindow(PluginChild child, PluginManifest manifest, bool settings)
+        private Action PrepareInteractiveWindow(PluginChild child, PluginManifest manifest, bool settings, string command)
         {
             if (settings || Array.IndexOf(manifest.Capabilities, "window") >= 0)
-                grantForeground(child.ProcessId);
+                return prepareForeground(child.ProcessId, settings || String.Equals(command, "open", StringComparison.Ordinal));
+            return null;
         }
 
         private Slot GetSlot(string id)
@@ -691,9 +756,10 @@ namespace AppShelf
                 throw new InvalidOperationException(PluginPackageStore.LocalizeText("Команда недоступна. Откройте меню заново.", "Command unavailable. Reopen the menu."));
             try
             {
-                PrepareInteractiveWindow(child, manifest, settings);
+                Action complete = PrepareInteractiveWindow(child, manifest, settings, command);
                 if (settings) child.OpenSettings(lifetime.Token);
                 else child.Invoke(command, lifetime.Token);
+                if (complete != null && !child.HasExited) complete();
             }
             catch (Exception error)
             {
@@ -757,8 +823,9 @@ namespace AppShelf
                     throw new InvalidOperationException(PluginPackageStore.LocalizeText("Виджет устарел. Обновите его.", "Widget is stale. Refresh it."));
                 try
                 {
-                    PrepareInteractiveWindow(child, manifest, false);
+                    Action complete = PrepareInteractiveWindow(child, manifest, false, command);
                     child.Invoke(command, lifetime.Token);
+                    if (complete != null && !child.HasExited) complete();
                 }
                 catch (Exception error)
                 {
