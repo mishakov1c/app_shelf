@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.31.0-beta.1",
+      "body": "### Русский\r\n- Единая компактная однострочная нижняя панель с автоматическим расчётом вместимости. Кнопка «Ещё N» появляется только при переполнении; скрытые индикаторы сохраняют команды и порядок и возвращаются при расширении окна.\r\n- Удалены старые режимы, кнопка «Подробнее», строка состояния и соответствующая настройка; сокращены вертикальные отступы. Прежние настройки видимости и порядка мигрируют в новую панель.\r\n- Включены все исправления стабильной 2.30.0, включая SQLite, историю и активацию окон плагинов. Новые виджеты не входят в выпуск. Перед обновлением сохраните резервную копию; требуется ручная приёмка панели.\r\n\r\n### English\r\n- Single adaptive one-row footer with measured capacity. More N appears only when needed; hidden indicators retain their actions and order and return as the window grows.\r\n- Removed legacy modes, Details button and status row/settings; reduced vertical spacing. Existing visibility and order preferences migrate to the new panel.\r\n- Includes all AppShelf 2.30.0 stable fixes, including SQLite history and plugin window activation. New widgets are deferred. Back up before updating; desktop footer acceptance is pending.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1049088,
+          "digest": "sha256:757eb71bc158d40644f2b17fa873dd0c502fa0ec97fb69e10e4d3d3a0e030074",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.31.0-beta.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 21999,
+          "digest": "sha256:2dd720647e8d6cfb8428cc9d2b5e68dfadf0ef6c5a67fbd7c52159727cee5d86",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.31.0-beta.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 19418,
+          "digest": "sha256:74e376d37500d86fc9c03696db6058e36e1acf2e1f9262bcc16ede185d962f7c",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.31.0-beta.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.30.0",
       "body": "### Русский\r\n- SQLite по умолчанию с безопасной миграцией прежнего JSON, сохранением исходника и поддержкой резервного копирования/восстановления. История выполненных и пропущенных дел, учёт прошедших суток и API статистики для «Моего дня».\r\n- Обновлены вкладки и действия окна напоминаний; удалён устаревший раздел сетевых настроек. Исправлена активация окон плагинов и дата перенесённых пропусков, в том числе накопленных записей.\r\n- Перед обновлением сохраните резервную копию. Новая адаптивная нижняя панель и виджеты не входят в выпуск.\r\n\r\n### English\r\n- SQLite by default with safe legacy JSON migration, preservation of the original file, backup and restore. Completed/skipped history, past-day reconciliation and MyDay statistics API.\r\n- Updated reminder tabs and actions, removed obsolete Network settings section. Fixed plugin window activation and postponed skip dates, including existing history.\r\n- Back up before updating. The adaptive footer and new widgets are not included.",
       "draft": false,
