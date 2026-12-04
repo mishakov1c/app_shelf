@@ -1466,6 +1466,46 @@ public static class Package6Tests
                 !AppUpdate.IsCatalogRepository("other/app_shelf_workout") &&
                 !AppUpdate.IsCatalogRepository("mishakov1c/app_shelf_../escape"), "Future official repository boundary");
         });
+        Case("plugin catalog lazy loading, localized search and release actions", delegate {
+            Seed("normal", 1); MainWindow w = Open();
+            PluginPackageStore store = new PluginPackageStore(Path.Combine(ConfigStore.DirectoryPath, "CatalogUi"));
+            PluginRuntime runtime = new PluginRuntime(store);
+            PluginManagerWindow manager = new PluginManagerWindow(w, store, runtime);
+            int reads = 0, releases = 0;
+            var data = AppUpdate.ReadCatalogWithCache(Path.Combine(ConfigStore.DirectoryPath, "CatalogUiCache"),
+                delegate { throw new IOException("offline"); }, DateTime.UtcNow);
+            // The UI fixture assembly has no release metadata; lower the fixture
+            // compatibility floor only, leaving the production catalog unchanged.
+            foreach (var item in data.Entries) item.MinCore = "0.0.0";
+            manager.CatalogReader = delegate { System.Threading.Interlocked.Increment(ref reads); return data; };
+            manager.CatalogReleaseReader = delegate(AppUpdate.CatalogEntry item) {
+                System.Threading.Interlocked.Increment(ref releases);
+                return new AppUpdate.PluginCheckResult { Releases = new[] {
+                    new AppUpdate.PluginRelease { Repository = item.Repository, Version = "1.0.0", Preview = false },
+                    new AppUpdate.PluginRelease { Repository = item.Repository, Version = "1.1.0", Preview = true } } };
+            };
+            try {
+                manager.ShowInTaskbar = false; manager.Show(); Drain();
+                Assert(reads == 0 && releases == 0, "Installed tab queried catalog");
+                Click(ButtonWithTag(manager, "PluginTabCatalog"));
+                Stopwatch timer = Stopwatch.StartNew();
+                do { Drain(); if (releases == 3 && !(bool)typeof(PluginManagerWindow).GetField("catalogLoading", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager)) break; System.Threading.Thread.Sleep(10); }
+                while (timer.ElapsedMilliseconds < 5000);
+                Assert(reads == 1 && releases == 3 && !(bool)typeof(PluginManagerWindow).GetField("catalogLoading", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager), "Catalog did not load once");
+                Assert(Controls<Border>(manager).Exists(x => Object.Equals(x.Tag, "PluginCatalog:appshelf.network")), "Network card absent");
+                var choices = Controls<ComboBox>(manager).Find(x => Object.Equals(x.Tag, "PluginCatalogVersion:appshelf.network"));
+                Assert(choices != null && choices.Items.Count == 2 && choices.SelectedIndex == 0 &&
+                    !((AppUpdate.PluginRelease)((ComboBoxItem)choices.SelectedItem).Tag).Preview, "Stable not default");
+                Assert(ButtonWithTag(manager, "PluginCatalogInstall:appshelf.network").IsEnabled &&
+                    ButtonWithTag(manager, "PluginCatalogDownload:appshelf.network").IsEnabled, "Catalog actions missing");
+                var search = Controls<TextBox>(manager).Find(x => Object.Equals(x.Tag, "PluginCatalogSearch"));
+                search.Text = "Буфер"; Drain();
+                Assert(!Controls<Border>(manager).Exists(x => Object.Equals(x.Tag, "PluginCatalog:appshelf.network")) &&
+                    Controls<Border>(manager).Exists(x => Object.Equals(x.Tag, "PluginCatalog:mishakov1c.clipboard")), "Catalog search failed");
+                Click(ButtonWithTag(manager, "PluginTabInstalled"));
+                Assert(reads == 1 && store.List().Count == 0, "Browsing installed or executed a plugin");
+            } finally { manager.Close(); w.Close(); }
+        });
         Case("plugin manager displays installed and invalid packages", delegate {
             Seed("normal", 1); MainWindow w = Open();
             string profile = Path.Combine(ConfigStore.DirectoryPath, "PluginUiCase");
