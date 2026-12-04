@@ -153,12 +153,6 @@ namespace AppShelf
                 !Regex.IsMatch(stem, @"\A(?:COM|LPT)[0-9]\z", RegexOptions.CultureInvariant);
         }
 
-        internal static bool IsValidCatalogId(string id)
-        {
-            try { ValidateId(id); return true; }
-            catch (InvalidDataException) { return false; }
-        }
-
         private static void ValidateId(string id)
         {
             if (id == null || id.Length > 100 || !IdPattern.IsMatch(id))

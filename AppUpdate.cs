@@ -366,6 +366,18 @@ namespace AppShelf
                 repository.StartsWith(Owner + "/app_shelf_", StringComparison.Ordinal);
         }
 
+        // Early metadata validation only; the package store independently
+        // validates the actual staged package identity before installation.
+        private static bool ValidCatalogId(string id)
+        {
+            if (id == null || id.Length > 100 || !Regex.IsMatch(id,
+                @"\A[a-z][a-z0-9-]{0,31}(?:\.[a-z][a-z0-9-]{0,31}){1,3}\z", RegexOptions.CultureInvariant))
+                return false;
+            foreach (string segment in id.Split('.'))
+                if (Regex.IsMatch(segment, @"\A(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\z", RegexOptions.CultureInvariant)) return false;
+            return true;
+        }
+
         private static bool CatalogText(string value, int limit)
         {
             if (String.IsNullOrWhiteSpace(value) || value.Length > limit) return false;
@@ -382,7 +394,7 @@ namespace AppShelf
             foreach (CatalogEntry entry in document.Plugins)
             {
                 if (entry == null || !IsCatalogRepository(entry.Repository) ||
-                    String.IsNullOrEmpty(entry.Id) || !PluginPackageStore.IsValidCatalogId(entry.Id) ||
+                    String.IsNullOrEmpty(entry.Id) || !ValidCatalogId(entry.Id) ||
                     !ids.Add(entry.Id) || !repos.Add(entry.Repository) ||
                     !CatalogText(entry.NameRu, 100) || !CatalogText(entry.NameEn, 100) ||
                     !CatalogText(entry.DescriptionRu, 400) || !CatalogText(entry.DescriptionEn, 400) ||
