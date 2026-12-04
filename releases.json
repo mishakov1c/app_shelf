@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.30.0-beta.4",
+      "body": "### Русский\r\n- Вторая попытка исправить открытие окон плагинов за ядром: после успешной интерактивной команды выполняется адресная активация окна проверенного процесса, только если ядро всё ещё владеет foreground. Неоднозначные кандидаты и отказ Windows не блокируют команду.\r\n- Требуется ручная проверка окон «Сеть» и «Мой день». API и хранилище не менялись.\r\n\r\n### English\r\n- Second attempt to fix plugin windows opening behind AppShelf: after a successful interactive command, activate the validated process window only if the host still owns the foreground. Ambiguous candidates and Windows denial do not block the command.\r\n- Desktop verification with Network and MyDay remains required. API and storage unchanged.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1055744,
+          "digest": "sha256:7717d67bad5b997c9a3bc529923691677188074c83261c76e8b96b50cfdca88c",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0-beta.4/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 21999,
+          "digest": "sha256:1ae50e5c61226cef11985d8b3e2f9e5f692c2eb49e77d5f144e5242e19b3bb6b",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0-beta.4/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 19415,
+          "digest": "sha256:db5bc7350fd8419d4e1769b620da0adbe3d0d9368b428518080a1a9fd414425d",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0-beta.4/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.30.0-beta.3",
       "body": "### Русский\r\n- При явной команде пользователя ядро передаёт разрешение Windows на активацию окна проверенному процессу плагина, если ядро находится на переднем плане. Фоновые операции не запрашивают разрешение; отказ Windows не блокирует команду.\r\n- Первый этап исправления открытия окон плагинов за ядром. Требуется ручная проверка «Сети» и «Моего дня», включая режим поверх остальных окон.\r\n- API, SQLite и данные напоминаний не изменены. Перед обновлением сохраните резервную копию.\r\n\r\n### English\r\n- Hand off Windows foreground permission to the validated plugin process on interactive window, settings or widget commands while AppShelf owns the foreground. Background polling is unchanged; denial does not block the command.\r\n- First attempt to address plugin windows opening behind AppShelf; desktop verification with Network and MyDay remains necessary, including always-on-top mode.\r\n- Plugin API, SQLite and reminder data unchanged. Back up before updating.",
       "draft": false,
