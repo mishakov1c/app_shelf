@@ -503,6 +503,14 @@ public static class IndependentAudit
                 r.Right <= content.ActualWidth + 0.5, "Bottom panel outside client");
             WrapPanel strip = (WrapPanel)Get(w, "_bottomCompactItems");
             Assert(strip.ActualHeight <= 40.5, "Adaptive footer wrapped");
+            Button mute = (Button)Get(w, "_footerMuteButton");
+            Assert(mute != null && mute.IsVisible && mute.IsEnabled, "Mute must remain accessible at all widths");
+            Rect muteBounds = mute.TransformToAncestor(border).TransformBounds(new Rect(mute.RenderSize));
+            Rect stripBounds = strip.TransformToAncestor(border).TransformBounds(new Rect(strip.RenderSize));
+            Assert(muteBounds.Left >= -0.5 && muteBounds.Right <= border.ActualWidth + 0.5 &&
+                muteBounds.Top >= -0.5 && muteBounds.Bottom <= border.ActualHeight + 0.5 &&
+                stripBounds.Right <= muteBounds.Left + 0.5 && border.ActualHeight <= 42.5,
+                "Mute clipped, overlapping indicators or expanding footer");
             List<FrameworkElement> cards = FooterCards(w);
             Assert(cards.Count == (mode == "compact" ? 3 : mode == "categories" ? 4 : 5), "Legacy visibility migration mismatch");
             Button overflow = Controls<Button>(strip).Find(x => Object.Equals(x.Tag, "AdaptiveFooterOverflow"));

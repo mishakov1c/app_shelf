@@ -3044,6 +3044,7 @@ namespace AppShelf
         private bool _notificationsMuted;
         private int _notificationMuteGeneration;
         private Forms.ToolStripMenuItem _trayMuteMenu;
+        private Button _footerMuteButton;
         private Drawing.Icon _trayDrawingIcon;
         private HwndSource _hwndSource;
         private bool _registeredHotkey;
@@ -3811,7 +3812,22 @@ namespace AppShelf
                     UpdateReminderList();
                 }
             }
-            if (_trayMuteMenu != null) _trayMuteMenu.Checked = muted;
+            RefreshNotificationMuteControls();
+        }
+
+        private void RefreshNotificationMuteControls()
+        {
+            if (_trayMuteMenu != null) _trayMuteMenu.Checked = _notificationsMuted;
+            if (_footerMuteButton == null) return;
+            string label = _notificationsMuted
+                ? UiLanguage.T("Не беспокоить: включено. Нажми, чтобы включить уведомления.", "Do not disturb: on. Click to enable notifications.")
+                : UiLanguage.T("Не беспокоить: выключено. Нажми, чтобы отключить уведомления.", "Do not disturb: off. Click to mute notifications.");
+            System.Windows.Shapes.Path icon = (System.Windows.Shapes.Path)FluentUi.MenuGlyph(_notificationsMuted ? "bell-off" : "bell");
+            icon.Stroke = _notificationsMuted ? FluentUi.Amber : WhiteBrush;
+            _footerMuteButton.Content = icon;
+            _footerMuteButton.BorderBrush = _notificationsMuted ? FluentUi.Amber : StrokeBrush;
+            _footerMuteButton.ToolTip = label;
+            System.Windows.Automation.AutomationProperties.SetName(_footerMuteButton, label);
         }
 
         private void PlayNotificationSound(NotificationKind kind)
@@ -4707,7 +4723,24 @@ namespace AppShelf
                 overflowMenu.IsOpen = true;
             };
             _bottomCompactItems = adaptive;
-            _bottomPanelLayout.Children.Add(adaptive);
+            // The mute command is not a configurable indicator. Reserve its
+            // compact slot before measuring the adaptive strip, so it stays
+            // accessible when other indicators overflow.
+            DockPanel footerRow = new DockPanel { LastChildFill = true };
+            _footerMuteButton = ActionButton("", false);
+            _footerMuteButton.Tag = "NotificationMute";
+            _footerMuteButton.Width = 34;
+            _footerMuteButton.MinHeight = 32;
+            _footerMuteButton.Height = 32;
+            _footerMuteButton.Padding = new Thickness(5, 4, 5, 4);
+            _footerMuteButton.Margin = new Thickness(8, 0, 0, 8);
+            _footerMuteButton.VerticalAlignment = VerticalAlignment.Top;
+            _footerMuteButton.Click += delegate { SetNotificationsMuted(!_notificationsMuted); };
+            RefreshNotificationMuteControls();
+            DockPanel.SetDock(_footerMuteButton, Dock.Right);
+            footerRow.Children.Add(_footerMuteButton);
+            footerRow.Children.Add(adaptive);
+            _bottomPanelLayout.Children.Add(footerRow);
 
             ContextMenu menu = new ContextMenu();
             MenuItem configure = new MenuItem { Header = UiLanguage.T("Состав, порядок и настройки панели…", "Panel contents, order and settings…") };

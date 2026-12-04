@@ -421,6 +421,25 @@ public static class StartupSoundTests
             AppConfig c = new AppConfig { SoundsEnabled = null, PomodoroSoundEnabled = null, RemindersSoundEnabled = null };
             Assert(NotificationAudio.ShouldPlayPomodoro(c) && !NotificationAudio.ShouldPlayReminder(c), "Nullable defaults changed");
         });
+        Case("footer mute command mirrors tray state and survives panel rebuild", delegate {
+            Seed(false); MainWindow w = Open(false, false); try {
+                Button button = (Button)Get(w, "_footerMuteButton");
+                Forms.NotifyIcon tray = (Forms.NotifyIcon)Get(w, "_trayIcon");
+                Forms.ToolStripMenuItem mute = (Forms.ToolStripMenuItem)tray.ContextMenuStrip.Items["AppShelfTrayMute"];
+                Assert(button != null && button.IsVisible && button.IsEnabled && mute != null, "Mute command inaccessible");
+                string off = Convert.ToString(button.ToolTip);
+                string bell = ((System.Windows.Shapes.Path)button.Content).Data.ToString();
+                Click(button);
+                Assert(mute.Checked && (bool)Get(w, "_notificationsMuted") && Convert.ToString(button.ToolTip) != off &&
+                    ((System.Windows.Shapes.Path)button.Content).Data.ToString() != bell, "Footer click did not update both controls");
+                Call(w, "ApplyBottomPanelMode"); Drain();
+                Assert(Object.ReferenceEquals(button, Get(w, "_footerMuteButton")) && button.IsVisible && mute.Checked, "Panel refresh lost mute command");
+                mute.PerformClick(); Drain();
+                Assert(!(bool)Get(w, "_notificationsMuted") && !mute.Checked && Convert.ToString(button.ToolTip) == off &&
+                    ((System.Windows.Shapes.Path)button.Content).Data.ToString() == bell, "Tray did not refresh footer");
+                Assert(System.Windows.Automation.AutomationProperties.GetName(button) == off, "Accessible state missing");
+            } finally { w.Close(); }
+        });
         Case("session mute suppresses every balloon, sound and pending reminder without completing it", delegate {
             Seed(false); MainWindow w = Open(true, false); try {
                 AppConfig c = Live(w); c.SoundsEnabled = true; c.PomodoroSoundEnabled = true; c.RemindersSoundEnabled = true; c.CountdownSoundEnabled = true;
