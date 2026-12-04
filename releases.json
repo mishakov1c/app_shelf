@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.30.0-beta.3",
+      "body": "### Русский\r\n- При явной команде пользователя ядро передаёт разрешение Windows на активацию окна проверенному процессу плагина, если ядро находится на переднем плане. Фоновые операции не запрашивают разрешение; отказ Windows не блокирует команду.\r\n- Первый этап исправления открытия окон плагинов за ядром. Требуется ручная проверка «Сети» и «Моего дня», включая режим поверх остальных окон.\r\n- API, SQLite и данные напоминаний не изменены. Перед обновлением сохраните резервную копию.\r\n\r\n### English\r\n- Hand off Windows foreground permission to the validated plugin process on interactive window, settings or widget commands while AppShelf owns the foreground. Background polling is unchanged; denial does not block the command.\r\n- First attempt to address plugin windows opening behind AppShelf; desktop verification with Network and MyDay remains necessary, including always-on-top mode.\r\n- Plugin API, SQLite and reminder data unchanged. Back up before updating.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1053696,
+          "digest": "sha256:70e5489cc0a4785e11e3701355410d6126b83f433d8467f495f0aeee74a0a45c",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0-beta.3/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 21996,
+          "digest": "sha256:5d3981d147a4f38e1acfb56b9ba3a8156731a7927905b8fc0d294387f96044b5",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0-beta.3/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 19415,
+          "digest": "sha256:d6c19192fae7161230ab1914fffe2535fde1a67e6a0a994d71ef006b57b653c1",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0-beta.3/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.30.0-beta.2",
       "body": "### Русский\r\n- Компактная верхняя панель напоминаний: вкладки «Активные» и «История» с подчёркиванием выбранного раздела вместо заблокированной кнопки, действия справа, компактная кнопка обновления с подсказкой.\r\n- При узком окне действия переносятся ниже вкладок. Уменьшены лишние отступы; фильтр истории и все прежние операции сохранены.\r\n- Удалён устаревший раздел «Сеть — плагин» из настроек ядра; управление через «Плагины». Старое направление навигации перенаправляется в «Плагины», миграция сетевых настроек сохранена.\r\n- Хранилище SQLite, исторический API и правила напоминаний не изменены. Ручная визуальная приёмка требуется.\r\n\r\n### English\r\n- Compact reminders toolbar: underlined Active and History navigation instead of a disabled selected button, right-aligned actions and an icon refresh button with tooltip.\r\n- Actions move below tabs in narrow windows. Reduced spacing, with existing history filters and operations preserved.\r\n- Removed the redundant Network plugin section from core settings; manage it via Plugins. Legacy navigation redirects to Plugins; settings migration is preserved.\r\n- SQLite storage, historical API and reminder rules unchanged. Desktop visual acceptance pending.",
       "draft": false,
