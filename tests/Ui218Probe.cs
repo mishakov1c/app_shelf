@@ -95,10 +95,15 @@ public static class Ui218Probe
         foreach (Button b in Controls<Button>(w)) if (Convert.ToString(b.Content) == caption) { Click(b); return; }
         throw new Exception("Button missing: " + caption);
     }
-    private static CheckBox Category(Window w, string key)
+    private static CheckBox Indicator(Window w, string key)
     {
-        foreach (CheckBox c in Controls<CheckBox>(w)) if (Object.Equals(c.Tag, key)) return c;
-        throw new Exception("Category missing: " + key);
+        foreach (ListBox list in Controls<ListBox>(w))
+            foreach (object row in list.Items) {
+                ListBoxItem item = row as ListBoxItem;
+                CheckBox check = item == null ? null : item.Content as CheckBox;
+                if (check != null && Object.Equals(check.Tag, key)) return check;
+            }
+        throw new Exception("Indicator missing: " + key);
     }
     private static ComboBox Presets(Window w)
     {
@@ -113,16 +118,31 @@ public static class Ui218Probe
         foreach (Button b in Controls<Button>(w)) if (b.Content is StackPanel && b.Width == 210) result.Add(b);
         return result;
     }
+    private static List<string> FooterKeys(MainWindow w)
+    {
+        Drain(); w.UpdateLayout();
+        WrapPanel strip = (WrapPanel)Get(w, "_bottomCompactItems");
+        Assert(strip.IsVisible && strip.ActualHeight <= 40.5, "Adaptive footer missing or wrapped");
+        List<string> keys = new List<string>();
+        bool hidden = false;
+        foreach (FrameworkElement card in strip.Children) {
+            string key = MainWindow.GetBottomOrderKey(card);
+            if (key == null) continue;
+            Assert(!keys.Contains(key), "Duplicate indicator " + key);
+            keys.Add(key);
+            if (!card.IsVisible) { hidden = true; continue; }
+            Assert(!hidden, "Overflow changed visible prefix");
+            Rect bounds = card.TransformToAncestor(strip).TransformBounds(new Rect(card.RenderSize));
+            Assert(bounds.Left >= -0.5 && bounds.Top >= -0.5 &&
+                bounds.Right <= strip.ActualWidth + 0.5 && bounds.Bottom <= strip.ActualHeight + 0.5, "Clipped indicator " + key);
+        }
+        Button overflow = Controls<Button>(strip).Find(x => Object.Equals(x.Tag, "AdaptiveFooterOverflow"));
+        Assert(overflow != null && overflow.IsVisible == hidden, "Overflow mismatch");
+        return keys;
+    }
     private static void Layout(MainWindow w, int count)
     {
-        Drain(); UniformGrid tabs = (UniformGrid)Get(w, "_bottomCategoryTabs");
-        Assert(tabs.IsVisible && tabs.Columns == count && tabs.Children.Count == count, "Wrong category count");
-        double sum = 0;
-        foreach (Button b in tabs.Children) {
-            double occupied = b.ActualWidth + b.Margin.Left + b.Margin.Right;
-            Near(occupied, tabs.ActualWidth / count, "Unequal category width"); sum += occupied;
-        }
-        Near(sum, tabs.ActualWidth, "Unused category width");
+        Assert(FooterKeys(w).Count == count, "Wrong adaptive indicator count");
     }
     private static void Case(string name, Action test)
     {
@@ -235,7 +255,7 @@ public static class Ui218Probe
                 }
                 MainWindow w = Open();
                 try {
-                    if (args[0] == "categories") Layout(w, Int32.Parse(args[1]));
+                    if (args[0] == "footer") Layout(w, Int32.Parse(args[1]));
                     else if (args[0] == "background") {
                         Assert(Live(w).MainBackgroundPreset == args[1], "Background lost on restart");
                         Assert(((DockPanel)Get(w, "_mainBackgroundHost")).Background is ImageBrush, "Custom background not restored");
@@ -247,72 +267,70 @@ public static class Ui218Probe
                 app.Shutdown(); return unhandled == 0 ? 0 : 1;
             } catch (Exception ex) { Console.WriteLine(ex); return 1; }
         }
-        Case("old JSON defaults to three categories without rewriting", delegate {
-            Seed(); string json = "{\"version\":5,\"items\":[],\"groups\":[],\"bottomPanelMode\":\"categories\"}";
+        Case("old JSON migrates visible categories without rewriting", delegate {
+            Seed();
+            string json = "{\"version\":5,\"items\":[],\"groups\":[],\"bottomPanelMode\":\"categories\",\"showWeather\":false,\"showPomodoro\":true,\"showCountdownTimer\":true,\"rdpKeepAwake\":false}";
             File.WriteAllText(ConfigStore.FilePath, json);
-            MainWindow w = Open(); try { Layout(w, 3); Assert(File.ReadAllText(ConfigStore.FilePath) == json, "Load rewrote JSON"); } finally { w.Close(); }
+            MainWindow w = Open(); try {
+                Layout(w,3);
+                Assert(FooterKeys(w).Contains("pomodoro") && FooterKeys(w).Contains("countdown") && FooterKeys(w).Contains("reminders"),"Legacy default categories lost time indicators");
+                Assert(File.ReadAllText(ConfigStore.FilePath) == json, "Load rewrote JSON");
+            } finally { w.Close(); }
         });
         foreach (int count in new int[] { 1, 2, 3 }) { int wanted = count;
-            Case("category settings, equal widths, reopen and restart count=" + count, delegate {
+            Case("adaptive indicator settings, reopen and restart count=" + count, delegate {
                 Seed(); MainWindow w = Open();
+                string[] keys = {"reminders","countdown","pomodoro"};
                 try {
                     Settings(w, delegate(Window d) {
-                        for (int i = 0; i < 3; i++) Category(d, Categories[i]).IsChecked = i < wanted;
-                        if (wanted == 1) Assert(!Category(d, "network").IsEnabled, "Last category can be disabled");
-                        Assert(Category(d, "weather").IsEnabled, "Other categories cannot be re-enabled");
-                        Click(d, "Сохранить");
+                        for (int i=0;i<keys.Length;i++) Indicator(d,keys[i]).IsChecked=i<wanted;
+                        Assert(Indicator(d,"reminders").IsEnabled,"Last indicator cannot be changed");
+                        Click(d,"Сохранить");
                     });
-                    Layout(w, wanted);
-                    Assert(Live(w).ShowPomodoro && Live(w).ShowCountdownTimer != false, "Hiding time disabled modules");
-                    Assert(Load().BottomPanelCategories.Count == wanted, "Categories not saved");
+                    Layout(w,wanted);
+                    Assert(Live(w).ShowPomodoro && Live(w).ShowCountdownTimer != false,"Hiding indicators disabled modules");
+                    Assert(Load().BottomPanelMode=="compact","Migrated mode not saved");
+                    for(int i=0;i<keys.Length;i++)Assert(Load().BottomPanelFavorites.Contains(keys[i])==(i<wanted),"Indicator choice not saved");
                     Settings(w, delegate(Window d) {
-                        for (int i = 0; i < 3; i++) Assert(Category(d, Categories[i]).IsChecked == (i < wanted), "Choice lost");
-                        Click(d, "Отмена");
+                        for(int i=0;i<keys.Length;i++)Assert(Indicator(d,keys[i]).IsChecked==(i<wanted),"Choice lost");
+                        Click(d,"Отмена");
                     });
-                    foreach (string mode in new string[] { "compact", "detailed", "categories" }) {
-                        Call(w, "SetBottomPanelMode", mode);
-                        Assert(((UniformGrid)Get(w, "_bottomCategoryTabs")).IsVisible == (mode == "categories"), "Other mode broken");
-                    }
-                    Layout(w, wanted);
-                } finally { w.Close(); }
-                Restart("categories", wanted.ToString());
+                    w.Width=w.MinWidth;Layout(w,wanted);w.Width=1200;Layout(w,wanted);
+                }finally{w.Close();}
+                Restart("footer",wanted.ToString());
             });
         }
-        Case("all category subsets retain active modules and close hidden detail", delegate {
-            Seed(); MainWindow w = Open();
+        Case("all legacy category subsets preserve active modules and migrate visibility", delegate {
+            Seed(); MainWindow w=Open();
             try {
-                Live(w).ShowNetwork = true; Live(w).ShowWeather = true;
-                for (int mask = 1; mask < 8; mask++) {
-                    Live(w).BottomPanelCategories = new List<string>();
-                    for (int i = 0; i < 3; i++) if ((mask & (1 << i)) != 0) Live(w).BottomPanelCategories.Add(Categories[i]);
-                    typeof(MainWindow).GetField("_bottomOpenCategory", Private).SetValue(w, "time");
-                    Call(w, "ApplyBottomPanelMode"); Layout(w, Live(w).BottomPanelCategories.Count);
-                    if ((mask & 4) == 0) Assert(Get(w, "_bottomOpenCategory") == null, "Hidden details remain open");
-                    Assert(Live(w).ShowNetwork && Live(w).ShowWeather && Live(w).ShowPomodoro, "Module flag changed");
+                Live(w).ShowNetwork=true;Live(w).ShowWeather=true;Live(w).RdpKeepAwake=true;
+                for(int mask=1;mask<8;mask++){
+                    Live(w).BottomPanelCategories=new List<string>();
+                    for(int i=0;i<3;i++)if((mask&(1<<i))!=0)Live(w).BottomPanelCategories.Add(Categories[i]);
+                    Call(w,"ApplyBottomPanelMode");
+                    List<string> keys=FooterKeys(w);
+                    Assert(keys.Count==((mask&1)!=0?1:0)+((mask&2)!=0?1:0)+((mask&4)!=0?3:0),"Legacy category subset count mismatch");
+                    Assert(keys.Contains("rdp")==((mask&1)!=0)&&keys.Contains("weather")==((mask&2)!=0)&&
+                        keys.Contains("pomodoro")==((mask&4)!=0)&&keys.Contains("countdown")==((mask&4)!=0)&&keys.Contains("reminders")==((mask&4)!=0),"Wrong category visibility");
+                    Assert(Live(w).ShowNetwork&&Live(w).ShowWeather&&Live(w).ShowPomodoro&&Live(w).RdpKeepAwake,"Module flag changed");
                 }
-                Live(w).ShowNetwork = false; Live(w).ShowWeather = false;
-            } finally { w.Close(); }
+            }finally{w.Close();}
         });
-        Case("category cancel and failed save retain the current panel and persisted choice", delegate {
-            Seed(); MainWindow w = Open();
-            try {
-                Settings(w, delegate(Window d) {
-                    Category(d, "weather").IsChecked = false; Category(d, "time").IsChecked = false;
-                    Click(d, "Отмена");
-                });
-                Layout(w, 3); Assert(Load().BottomPanelCategories == null, "Cancelled categories saved");
-                int errors = SaveErrors;
-                using (FileStream locked = new FileStream(ConfigStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
-                    Settings(w, delegate(Window d) {
-                        Category(d, "weather").IsChecked = false; Category(d, "time").IsChecked = false;
-                        Click(d, "Сохранить");
-                    });
-                Assert(SaveErrors == errors + 1, "Save failure not reported");
-                Layout(w, 3); Assert(Load().BottomPanelCategories == null, "Rejected categories saved");
-                foreach (List<string> invalid in new List<string>[] { new List<string>(), new List<string> { "unknown" } }) {
-                    Live(w).BottomPanelCategories = invalid; Call(w, "ApplyBottomPanelMode"); Layout(w, 3);
+        Case("indicator cancel and failed save preserve live panel and legacy config",delegate{
+            Seed();MainWindow w=Open();
+            try{
+                string before=File.ReadAllText(ConfigStore.FilePath);
+                Settings(w,delegate(Window d){Indicator(d,"countdown").IsChecked=false;Indicator(d,"pomodoro").IsChecked=false;Click(d,"Отмена");});
+                Layout(w,3);Assert(File.ReadAllText(ConfigStore.FilePath)==before,"Cancelled selection saved");
+                int errors=SaveErrors;
+                using(FileStream locked=new FileStream(ConfigStore.FilePath,FileMode.Open,FileAccess.Read,FileShare.Read))
+                    Settings(w,delegate(Window d){Indicator(d,"countdown").IsChecked=false;Indicator(d,"pomodoro").IsChecked=false;Click(d,"Сохранить");});
+                Assert(SaveErrors==errors+1,"Save failure not reported");
+                Layout(w,3);Assert(File.ReadAllText(ConfigStore.FilePath)==before,"Rejected selection saved");
+                foreach(List<string> invalid in new List<string>[]{new List<string>(),new List<string>{"unknown"}}){
+                    Live(w).BottomPanelCategories=invalid;Call(w,"ApplyBottomPanelMode");Layout(w,3);
                 }
-            } finally { w.Close(); }
+            }finally{w.Close();}
         });
         foreach (string kind in new string[] { "settings", "reminder-list", "reminder-alert", "collections", "weather", "countdown", "pomodoro" }) {
             string k = kind;
