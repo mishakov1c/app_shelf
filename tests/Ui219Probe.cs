@@ -188,43 +188,24 @@ public static class Ui219Probe
                 Wait(5300); Assert(status.Text == "persistent", "Persistent warning expired");
             } finally { w.Close(); }
         });
-        Case("all panel modes, long compact cards, expand/collapse and resize", delegate {
+        Case("adaptive footer preserves single row and live cards during resize", delegate {
             Seed("blue-arcs"); MainWindow w = Open();
             try {
-                AppConfig config = (AppConfig)Get(w, "_config");
-                config.ShowWeather = true; config.ShowNetwork = true;
-                config.BottomPanelFavorites = new List<string> { "weather", "reminders", "route" };
-                ((TextBlock)Get(w, "_weather")).Text = "Очень длинный прогноз погоды: облачно с прояснениями, сильный ветер и продолжительные осадки";
-                ((TextBlock)Get(w, "_remindersChipText")).Text = "Длинное напоминание: подготовить документы, оплатить счета и сохранить подтверждения";
-                foreach (string mode in new string[] { "compact", "categories", "detailed" }) {
-                    config.BottomPanelMode = mode; Call(w, "UpdateMonitorVisibility"); Drain();
-                    Assert(((FrameworkElement)Get(w, mode == "compact" ? "_bottomCompactRow" :
-                        mode == "categories" ? "_bottomCategoryTabs" : "_bottomFullMonitors")).IsVisible, "Panel mode missing");
-                    foreach (double width in new double[] { 510, 700, 1000, 600 }) {
-                        w.Width = Math.Max(w.MinWidth, width); w.Height = 800; Drain();
-                        if (mode == "compact") {
-                            Button expand = (Button)Get(w, "_bottomExpandButton");
-                            foreach (bool expanded in new bool[] { false, true, false }) {
-                                if ((bool)Get(w, "_bottomCompactExpanded") != expanded)
-                                    expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                                Drain();
-                                var compactItems = (WrapPanel)Get(w, "_bottomCompactItems");
-                                var detailItems = (WrapPanel)Get(w, "_bottomFullMonitors");
-                                Assert(compactItems.IsVisible == !expanded && detailItems.IsVisible == expanded,
-                                    "Expanded details did not replace compact indicators");
-                                Assert(expanded ? compactItems.Children.Count == 0 : compactItems.Children.Count > 0,
-                                    "Compact indicators duplicated or did not return after collapse");
-                                double tallest = 0;
-                                foreach (FrameworkElement item in (expanded ? detailItems : compactItems).Children)
-                                    if (item.IsVisible) tallest = Math.Max(tallest, item.ActualHeight);
-                                Assert(Math.Abs(expand.ActualHeight - Math.Max(tallest, expand.MinHeight)) < 0.6,
-                                    "Expand height differs from tallest card");
-                                Picture(w, "compact-" + width + "-" + expanded);
-                            }
-                        } else Picture(w, mode + "-" + width);
-                    }
+                AppConfig config=(AppConfig)Get(w,"_config");
+                config.ShowWeather=true;config.ShowPomodoro=true;config.ShowCountdownTimer=true;config.RdpKeepAwake=true;
+                config.BottomPanelMode="compact";config.BottomPanelFavorites=new List<string>{"weather","reminders","pomodoro","countdown","rdp"};
+                ((TextBlock)Get(w,"_weather")).Text="Очень длинный прогноз погоды: облачно с прояснениями, сильный ветер и продолжительные осадки";
+                ((TextBlock)Get(w,"_remindersChipText")).Text="Длинное напоминание: подготовить документы, оплатить счета и сохранить подтверждения";
+                Call(w,"UpdateMonitorVisibility");Drain();
+                WrapPanel strip=(WrapPanel)Get(w,"_bottomCompactItems");
+                var original=new List<UIElement>();foreach(UIElement card in strip.Children)original.Add(card);
+                foreach(double width in new double[]{510,700,1400,600}){
+                    w.Width=Math.Max(w.MinWidth,width);w.Height=800;Drain();w.UpdateLayout();
+                    Assert(strip.ActualHeight<=40.5&&strip.Children.Count==original.Count,"Adaptive strip wrapped or lost cards");
+                    for(int i=0;i<original.Count;i++)Assert(strip.Children[i]==original[i],"Resize changed live identities");
+                    Picture(w,"adaptive-"+width);
                 }
-            } finally { w.Close(); }
+            }finally{w.Close();}
         });
         app.Shutdown();
         Console.WriteLine("UI 2.19 passed=" + passed + "; failed=" + failed + "; unhandled=" + unhandled);

@@ -328,9 +328,21 @@ public static class Package6Tests
             "Missing section body in shared-container accordion " + key);
         return (Border)section.Children[1];
     }
-    private static ComboBox BottomPanelMode(Window d)
+    private static WrapPanel FooterStrip(MainWindow w) { return (WrapPanel)Get(w, "_bottomCompactItems"); }
+    private static List<FrameworkElement> FooterCards(MainWindow w)
     {
-        return Controls<ComboBox>(Body(d, "appearance-panel"))[0];
+        var cards = new List<FrameworkElement>();
+        foreach (FrameworkElement child in FooterStrip(w).Children)
+            if (MainWindow.GetBottomOrderKey(child) != null) cards.Add(child);
+        return cards;
+    }
+    private static FrameworkElement FooterCard(MainWindow w, string key)
+    {
+        return FooterCards(w).Find(x => MainWindow.GetBottomOrderKey(x) == key);
+    }
+    private static Button FooterOverflow(MainWindow w)
+    {
+        return Controls<Button>(FooterStrip(w)).Find(x => Object.Equals(x.Tag, "AdaptiveFooterOverflow"));
     }
     private static ComboBox ComboWithOption(Window d, string optionTag)
     {
@@ -1120,8 +1132,8 @@ public static class Package6Tests
                     Menu(menu, "Создать группу").Icon != null &&
                     Menu(menu, "Настройки…").Icon != null && Menu(menu, "О программе").Icon != null,
                     "Menu icons missing");
-                MenuItem panel = Menu(quick, "Нижняя панель");
-                Assert(panel.Items.Count == 3 && Menu(quick, "Режим плиток").Items.Count == 3 &&
+                Assert(!Controls<MenuItem>(quick).Exists(m => Convert.ToString(m.Header) == "Нижняя панель") &&
+                    Menu(quick, "Режим плиток").Items.Count == 3 &&
                     Menu(quick, "Сбросить расположение групп") != null &&
                     !Controls<MenuItem>(quick).Exists(m => Convert.ToString(m.Header) == "Размещение групп" || Convert.ToString(m.Header) == "Расставить группы"),
                     "Quick mode choices incomplete");
@@ -1131,9 +1143,6 @@ public static class Package6Tests
                 Assert(Menu(tools, "Открыть папку «Пуск»") != null &&
                     Menu(tools, "Экспорт / импорт данных…") != null &&
                     Menu(tools, "RDP-антипростой").IsCheckable, "Tool entries missing");
-                Call(w, "SetBottomPanelMode", "categories");
-                Assert(Live(w).BottomPanelMode == "categories" && Load().BottomPanelMode == "categories",
-                    "Quick mode not saved");
                 Call(w, "SetAppSounds", false);
                 Assert(Live(w).SoundsEnabled == false && Load().SoundsEnabled == false,
                     "Sound toggle not saved");
@@ -2017,15 +2026,13 @@ public static class Package6Tests
                     Check(d, "Поверх остальных окон").IsChecked = true;
                     Check(d, "Включить звуки").IsChecked = false;
                     Controls<ComboBox>(Body(d, "appearance-tiles"))[0].SelectedIndex = 2;
-                    BottomPanelMode(d).SelectedIndex = 0;
                     Click(ButtonNamed(d, "Сохранить"));
                 };
                 Call(w, "ShowSettings");
                 MenuItem quick = Menu(Tools(w), "Быстрые настройки"); OpenMenu(quick);
                 Assert(!Menu(quick, "Группировка приложений").IsChecked &&
                     Menu(quick, "Поверх остальных окон").IsChecked && w.Topmost &&
-                    !Menu(quick, "Звук включён").IsChecked &&
-                    ((MenuItem)Menu(quick, "Нижняя панель").Items[0]).IsChecked,
+                    !Menu(quick, "Звук включён").IsChecked && Load().BottomPanelMode == "compact",
                     "Quick settings stale after full save");
                 ModeMenu(w, "labeled");
                 Assert(Load().TileDisplayMode == "labeled" && !Load().Compact &&
@@ -2083,213 +2090,101 @@ public static class Package6Tests
                 Assert(header.ActualHeight < 65, "Header is not compact"); Picture(w, "header-" + s.ToString(CultureInfo.InvariantCulture));
             } finally { w.Close(); }
         }); }
-        foreach (string panelMode in new string[] { "compact", "categories", "detailed" })
+        foreach (string mode in new string[] { null, "compact", "categories", "detailed" })
         {
-            string expectedMode = panelMode;
-            Case("bottom panel mode and saved favorites " + expectedMode, delegate
-            {
-                Seed("normal", 1);
-                AppConfig data = Load();
-                data.BottomPanelMode = expectedMode;
+            string legacy = mode;
+            Case("legacy footer visibility migrates to single strip " + (legacy ?? "default"), delegate {
+                Seed("normal", 1); AppConfig data = Load();
+                data.BottomPanelMode = legacy;
                 data.BottomPanelFavorites = new List<string> { "reminders", "countdown", "route" };
+                data.BottomPanelCategories = new List<string> { "weather" };
+                data.ShowWeather = true; data.ShowPomodoro = true; data.ShowCountdownTimer = true;
                 ConfigStore.Save(data);
-                AppConfig loaded = Load();
-                Assert(loaded.BottomPanelMode == expectedMode &&
-                    loaded.BottomPanelFavorites.Count == 3 &&
-                    loaded.BottomPanelFavorites[0] == "reminders", "Bottom-panel settings were not persisted");
                 MainWindow w = Open();
-                try
-                {
-                    WrapPanel full = (WrapPanel)Get(w, "_bottomFullMonitors");
-                    DockPanel compact = (DockPanel)Get(w, "_bottomCompactRow");
-                    System.Windows.Controls.Primitives.UniformGrid groups = (System.Windows.Controls.Primitives.UniformGrid)Get(w, "_bottomCategoryTabs");
-                    Assert(full.Visibility == (expectedMode == "detailed" ? Visibility.Visible : Visibility.Collapsed),
-                        "Wrong full-panel visibility");
-                    Assert(compact.Visibility == (expectedMode == "compact" ? Visibility.Visible : Visibility.Collapsed),
-                        "Wrong compact-panel visibility");
-                    Assert(groups.Visibility == (expectedMode == "categories" ? Visibility.Visible : Visibility.Collapsed),
-                        "Wrong category-panel visibility");
-                    if (expectedMode == "compact")
-                    {
-                        WrapPanel favorites = (WrapPanel)Get(w, "_bottomCompactItems");
-                        Assert(favorites.Children.Count == 2,
-                            "Compact panel must show only enabled favorites in saved order");
-                        Click((Button)compact.Children[0]);
-                        Assert(full.Visibility == Visibility.Visible && favorites.Visibility == Visibility.Collapsed && full.Parent == compact,
-                            "Compact expand did not replace favorites with details");
-                        Click((Button)compact.Children[0]);
-                        Assert(full.Visibility == Visibility.Collapsed && favorites.Visibility == Visibility.Visible && favorites.Children.Count == 2,
-                            "Compact collapse did not restore short view");
-                    }
-                    if (expectedMode == "categories")
-                    {
-                        Click((Button)groups.Children[2]);
-                        WrapPanel details = (WrapPanel)Get(w, "_bottomCategoryDetails");
-                        Assert(details.Visibility == Visibility.Visible && details.Children.Count >= 2,
-                            "Time category did not expose its tools");
-                    }
-                }
-                finally { w.Close(); }
+                try {
+                    Assert(FooterStrip(w).IsVisible && FooterOverflow(w) != null, "Adaptive strip missing");
+                    Assert(FooterCard(w, "weather") != null == (legacy != "compact"), "Weather visibility not migrated");
+                    Assert((FooterCard(w, "reminders") != null) == (legacy != "categories"), "Reminder visibility not migrated");
+                    Assert((FooterCard(w, "countdown") != null) == (legacy != "categories"), "Timer visibility not migrated");
+                    Assert((FooterCard(w, "pomodoro") != null) == (legacy == null || legacy == "detailed"), "Pomodoro visibility not migrated");
+                    var before = FooterCards(w).ConvertAll(x => MainWindow.GetBottomOrderKey(x));
+                    settings = delegate(Window d) {
+                        Assert(Controls<ComboBox>(Body(d, "appearance-panel")).Count == 0, "Obsolete mode selector remains");
+                        Click(ButtonNamed(d, "Сохранить"));
+                    };
+                    Call(w, "ShowSettingsSection", "appearance-panel"); Drain();
+                    Assert(Load().BottomPanelMode == "compact" &&
+                        String.Join(",", before.ToArray()) == String.Join(",", FooterCards(w).ConvertAll(x => MainWindow.GetBottomOrderKey(x)).ToArray()),
+                        "Settings save changed migrated visibility/order");
+                } finally { w.Close(); }
             });
         }
-        Case("available updates indicator follows all footer layouts and clears", delegate {
-            Seed("normal", 1);
-            AppConfig data = Load();
-            data.BottomPanelMode = "detailed";
-            data.AutoNotifyUpdates = false;
+        Case("available updates use adaptive footer and clear without disturbing plugins", delegate {
+            Seed("normal", 1); AppConfig data = Load(); data.AutoNotifyUpdates = false;
             data.WidgetIndicators = new List<PluginWidgetPlacementConfig> { new PluginWidgetPlacementConfig {
                 PluginId = "example.test", WidgetId = "route", Version = "1.0.0", Title = "Network", Size = "indicator" } };
-            ConfigStore.Save(data);
-            MainWindow w = Open(); try {
-                w.Width = 1050; Drain();
-                WrapPanel full = (WrapPanel)Get(w, "_bottomFullMonitors");
-                WrapPanel favorites = (WrapPanel)Get(w, "_bottomCompactItems");
-                DockPanel compact = (DockPanel)Get(w, "_bottomCompactRow");
-                PluginWidgetWorkspace workspace = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
-                Assert(Get(w, "_automaticUpdateIndicator") == null, "No updates must not create a card");
-                AppUpdate.AutoBatch batch = new AppUpdate.AutoBatch();
-                batch.Available.Add(new AppUpdate.UpdateNotice { Key = "core", Name = "AppShelf",
-                    Installed = "2.25.0", Version = "2.26.0" });
-                batch.Available.Add(new AppUpdate.UpdateNotice { Key = "plugin:example.test@example/plugin",
-                    Name = "Network", Installed = "1.0.0", Version = "1.1.0" });
-                Set(w, "_automaticUpdateBatch", batch);
-                Call(w, "RefreshAutomaticUpdateWindow"); Drain();
-                Button card = (Button)Get(w, "_automaticUpdateIndicator");
-                Assert(card != null && card.IsVisible && card.Parent == full &&
-                    (string)card.Content == "Обновления (2)" &&
-                    ((string)card.ToolTip).Contains("Network: 1.0.0"), "Detailed update card missing or wrong");
-                Assert(workspace.IndicatorCount == 1, "Built-in card counted as plugin placement");
-                automaticUpdates = delegate(Window d) {
-                    Assert(Controls<StackPanel>(d).Find(x => Object.Equals(x.Tag, "AutoUpdateResults")).Children.Count == 2,
-                        "Card did not open the shared update center");
+            ConfigStore.Save(data); MainWindow w = Open();
+            try {
+                w.Width=1050; Drain();
+                PluginWidgetWorkspace workspace=(PluginWidgetWorkspace)Get(w,"_pluginWidgets");
+                Assert(Get(w,"_automaticUpdateIndicator")==null,"No updates must not create card");
+                AppUpdate.AutoBatch batch=new AppUpdate.AutoBatch();
+                batch.Available.Add(new AppUpdate.UpdateNotice { Key="core",Name="AppShelf",Installed="2.25.0",Version="2.26.0" });
+                batch.Available.Add(new AppUpdate.UpdateNotice { Key="plugin:example.test@example/plugin",Name="Network",Installed="1.0.0",Version="1.1.0" });
+                Set(w,"_automaticUpdateBatch",batch); Call(w,"RefreshAutomaticUpdateWindow"); Drain();
+                Button card=(Button)Get(w,"_automaticUpdateIndicator");
+                Assert(card!=null && card.Parent==FooterStrip(w) && (string)card.Content=="Обновления (2)" &&
+                    ((string)card.ToolTip).Contains("Network: 1.0.0") && workspace.IndicatorCount==1,"Update card invalid");
+                automaticUpdates=delegate(Window d) {
+                    Assert(Controls<StackPanel>(d).Find(x=>Object.Equals(x.Tag,"AutoUpdateResults")).Children.Count==2,"Card did not open update center");
                 };
                 Click(card);
-                Live(w).BottomPanelMode = "compact";
-                Call(w, "ApplyBottomPanelMode"); Drain();
-                Assert(card.Parent == favorites && card.IsVisible, "Compact update card missing");
-                Click((Button)compact.Children[0]); Drain();
-                Assert(card.Parent == full && card.IsVisible && !favorites.Children.Contains(card), "Expanded compact duplicated card");
-                Click((Button)compact.Children[0]); Drain();
-                Assert(card.Parent == favorites && card.IsVisible, "Collapsed compact lost card");
-                Live(w).BottomPanelMode = "categories";
-                Call(w, "ApplyBottomPanelMode"); Drain();
-                Assert(card.Parent == workspace.IndicatorHost && card.IsVisible && workspace.IndicatorCount == 1,
-                    "Category indicator missing or counted as plugin");
-                w.Width = w.MinWidth; Drain();
-                Assert(card.IsVisible && card.ActualWidth > 0, "Card inaccessible at minimum width");
-                Call(w, "InvalidateAutomaticPluginResults"); Drain();
-                Assert((string)card.Content == "Обновления (1)" && card.IsVisible, "Plugin invalidation lost core or count");
-                // Removing the last update must leave plugin placements untouched.
-                Set(w, "_automaticUpdateBatch", new AppUpdate.AutoBatch());
-                Call(w, "RefreshAutomaticUpdateWindow"); Drain();
-                Assert(card.Parent == null && !card.IsVisible && workspace.IndicatorCount == 1 &&
-                    workspace.IndicatorHost.Visibility == Visibility.Visible, "Empty update result broke plugin host");
-                // The category host must also work when there are no plugin placements.
+                w.Width=w.MinWidth; Drain();
+                Assert(card.Parent==FooterStrip(w) && (card.IsVisible || FooterOverflow(w).IsVisible),"Update card inaccessible at minimum width");
+                Call(w,"InvalidateAutomaticPluginResults"); Drain();
+                Assert((string)card.Content=="Обновления (1)","Plugin invalidation lost core count");
+                Set(w,"_automaticUpdateBatch",new AppUpdate.AutoBatch()); Call(w,"RefreshAutomaticUpdateWindow"); Drain();
+                Assert(card.Parent==null && workspace.IndicatorCount==1 && workspace.IndicatorHost.Visibility==Visibility.Collapsed,"Update removal damaged plugins");
                 workspace.Clear(); Drain();
-                Assert(workspace.IndicatorHost.Visibility == Visibility.Collapsed, "Empty category host remains visible");
-                AppUpdate.AutoBatch core = new AppUpdate.AutoBatch();
-                core.Available.Add(new AppUpdate.UpdateNotice { Key = "core", Name = "AppShelf", Installed = "2.25.0", Version = "2.26.0" });
-                Set(w, "_automaticUpdateBatch", core);
-                Call(w, "RefreshAutomaticUpdateWindow"); Drain();
-                Assert(card.Parent == workspace.IndicatorHost && card.IsVisible && workspace.IndicatorCount == 0,
-                    "Standalone category update card hidden");
-                Call(w, "AutomaticUpdatePolicyChanged"); Drain();
-                Assert(card.Parent == null && workspace.IndicatorHost.Visibility == Visibility.Collapsed,
-                    "Policy invalidation left an empty category row");
+                AppUpdate.AutoBatch core=new AppUpdate.AutoBatch();
+                core.Available.Add(new AppUpdate.UpdateNotice {Key="core",Name="AppShelf",Installed="2.25.0",Version="2.26.0"});
+                Set(w,"_automaticUpdateBatch",core);Call(w,"RefreshAutomaticUpdateWindow");Drain();
+                Assert(card.Parent==FooterStrip(w)&&workspace.IndicatorCount==0,"Standalone update card missing");
+                Call(w,"AutomaticUpdatePolicyChanged");Drain();
+                Assert(card.Parent==null,"Policy invalidation left update card");
             } finally { w.Close(); }
         });
-        Case("plugin indicators share footer wrap layout without losing saved cards", delegate {
-            Seed("normal", 1);
-            AppConfig data = Load();
-            data.BottomPanelMode = "detailed";
-            data.ShowCountdownTimer = true;
-            data.BottomPanelFavorites = new List<string> { "countdown", "reminders" };
-            data.WidgetIndicators = new List<PluginWidgetPlacementConfig> { new PluginWidgetPlacementConfig {
-                PluginId = "example.test", WidgetId = "route", Version = "1.0.0",
-                Title = "Network", Size = "indicator" } };
-            ConfigStore.Save(data);
-            MainWindow w = Open(); try {
-                w.Width = 1050; w.Height = 700; Drain(); w.UpdateLayout();
-                PluginWidgetWorkspace workspace = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
-                WrapPanel full = (WrapPanel)Get(w, "_bottomFullMonitors");
-                WrapPanel favorites = (WrapPanel)Get(w, "_bottomCompactItems");
-                DockPanel compact = (DockPanel)Get(w, "_bottomCompactRow");
-                ContentControl indicator = (ContentControl)full.Children[full.Children.Count - 1];
-                Assert(workspace.IndicatorCount == 1 && workspace.IndicatorHost.Visibility == Visibility.Collapsed &&
-                    indicator.Parent == full, "Detailed footer has a separate plugin row");
-                FrameworkElement reminder = (FrameworkElement)Get(w, "_remindersChip");
-                Assert(Math.Abs(indicator.TranslatePoint(new Point(0,0), full).Y - reminder.TranslatePoint(new Point(0,0), full).Y) <= 1,
-                    "Indicator did not use spare space on detailed first row");
-                Assert(Math.Abs(indicator.ActualHeight - reminder.ActualHeight) <= 1 &&
-                    Math.Abs(indicator.ActualWidth - reminder.ActualWidth) > 2,
-                    "Detailed row did not share height while preserving content widths");
-                Picture(w, "2243-footer-detailed");
-                Assert(w.ContextMenu == null && ((Border)Get(w, "_monitorBorder")).ContextMenu == null &&
-                    reminder.ContextMenu != null && indicator.ContextMenu != null &&
-                    !Object.ReferenceEquals(reminder.ContextMenu, indicator.ContextMenu),
-                    "Footer and indicators do not own independent menus");
-                Border footer = (Border)Get(w, "_footerBorder");
-                ContextMenu general = footer.ContextMenu;
-                Assert(general != null, "Missing access to the common footer menu");
-                w.Width = w.MinWidth; Drain();
-                footer.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right) {
-                    RoutedEvent = UIElement.MouseRightButtonUpEvent
-                }); Drain();
-                Assert(general.IsOpen && general.PlacementTarget == footer && !indicator.ContextMenu.IsOpen,
-                    "Common menu not available when the footer wraps");
-                Picture(general, "2243-footer-general-menu");
-                general.IsOpen = false; w.Width = 1050; Drain();
-                foreach (FrameworkElement card in new FrameworkElement[] { reminder, indicator })
-                {
-                    card.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right) {
-                        RoutedEvent = UIElement.PreviewMouseRightButtonUpEvent
-                    });
-                    Drain();
-                    Assert(card.ContextMenu.IsOpen && !general.IsOpen, "Right click opened the wrong context menu");
-                    Picture(card.ContextMenu, card == reminder ? "2243-footer-builtin-menu" : "2243-footer-plugin-menu");
-                    card.ContextMenu.IsOpen = false;
+        Case("plugin indicators share single row and retain live identity and menus", delegate {
+            Seed("normal",1);AppConfig data=Load();
+            data.BottomPanelMode="compact";data.ShowCountdownTimer=true;
+            data.BottomPanelFavorites=new List<string>{"countdown","reminders"};
+            data.WidgetIndicators=new List<PluginWidgetPlacementConfig>{new PluginWidgetPlacementConfig{
+                PluginId="example.test",WidgetId="route",Version="1.0.0",Title="Network",Size="indicator"}};
+            ConfigStore.Save(data);MainWindow w=Open();
+            try {
+                w.Width=1050;Drain();w.UpdateLayout();
+                string key=MainWindow.PluginBottomOrderKey("example.test","route");
+                PluginWidgetWorkspace workspace=(PluginWidgetWorkspace)Get(w,"_pluginWidgets");
+                FrameworkElement indicator=FooterCard(w,key),reminder=FooterCard(w,"reminders");
+                Assert(indicator!=null&&reminder!=null&&workspace.IndicatorCount==1&&workspace.IndicatorHost.Visibility==Visibility.Collapsed&&
+                    FooterCards(w).Count==3,"Plugin or built-in lost/duplicated");
+                Assert(indicator.ContextMenu!=null&&reminder.ContextMenu!=null&&indicator.ContextMenu!=reminder.ContextMenu,"Indicator menu ownership");
+                Border footer=(Border)Get(w,"_footerBorder");ContextMenu general=footer.ContextMenu;
+                footer.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Right){
+                    RoutedEvent=UIElement.MouseRightButtonUpEvent});Drain();
+                Assert(general.IsOpen&&!indicator.ContextMenu.IsOpen,"General context menu missing");general.IsOpen=false;
+                foreach(FrameworkElement card in new[]{reminder,indicator}){
+                    card.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Right){
+                        RoutedEvent=UIElement.PreviewMouseRightButtonUpEvent});Drain();
+                    Assert(card.ContextMenu.IsOpen&&!general.IsOpen,"Wrong indicator menu");card.ContextMenu.IsOpen=false;
                 }
-                Live(w).BottomPanelMode = "compact";
-                Call(w, "ApplyBottomPanelMode"); Drain();
-                Assert(indicator.Parent == favorites && favorites.Children.Count == 3, "Compact indicator missing or duplicated");
-                Assert(Math.Abs(indicator.TranslatePoint(new Point(0,0), favorites).Y -
-                    ((FrameworkElement)favorites.Children[0]).TranslatePoint(new Point(0,0), favorites).Y) <= 1,
-                    "Compact indicator did not use spare first row");
-                Assert(Math.Abs(indicator.ActualHeight - ((FrameworkElement)favorites.Children[0]).ActualHeight) <= 1,
-                    "Compact indicator row has unequal heights");
-                Picture(w, "2243-footer-compact");
-                Click((Button)compact.Children[0]);
-                Drain(); Picture(w, "2243-footer-expanded");
-                Assert(indicator.Parent == full && favorites.Children.Count == 0, "Expanded compact lost or duplicated indicator");
-                Click((Button)compact.Children[0]);
-                Assert(indicator.Parent == favorites && favorites.Children.Count == 3, "Collapsed compact lost indicator");
-                Live(w).BottomPanelMode = "categories";
-                Call(w, "ApplyBottomPanelMode"); Drain();
-                Assert(indicator.Parent == workspace.IndicatorHost && workspace.IndicatorHost.Visibility == Visibility.Visible,
-                    "Category mode lost indicator host");
-                Assert(Controls<Button>((DependencyObject)Get(w, "_bottomCategoryTabs")).TrueForAll(button => button.ContextMenu != null),
-                    "Category tabs inherited the common menu");
-                Picture(w, "2243-footer-categories");
-                Live(w).BottomPanelMode = "detailed";
-                Call(w, "ApplyBottomPanelMode"); Drain();
-                Assert(indicator.Parent == full && workspace.IndicatorHost.Children.Count == 0 &&
-                    workspace.IndicatorCount == 1, "Mode switches duplicated or lost placement");
-                // Force a width-constrained wrap independently of the main window minimum.
-                WrapPanel narrow = new WrapPanel();
-                Border builtin = new Border { Width = 110, Height = 30 };
-                narrow.Children.Add(builtin);
-                workspace.AttachIndicatorPanel(narrow);
-                indicator.Width = 110;
-                narrow.Measure(new Size(160, Double.PositiveInfinity));
-                narrow.Arrange(new Rect(0, 0, 160, narrow.DesiredSize.Height));
-                Assert(indicator.TranslatePoint(new Point(0,0), narrow).Y >= 30, "Indicator did not wrap at narrow width");
-                indicator.ClearValue(FrameworkElement.WidthProperty);
-                workspace.AttachIndicatorPanel(full);
-                Assert(workspace.CaptureIndicators().Count == 1, "Layout reparenting changed saved placements");
+                w.Width=w.MinWidth;Drain();
+                Assert(FooterCard(w,key)==indicator && FooterCards(w).Count==3,"Resize recreated indicator");
+                w.Width=1050;Drain();Call(w,"ApplyBottomPanelMode");Drain();
+                Assert(FooterCard(w,key)==indicator&&FooterCard(w,"reminders")==reminder&&workspace.CaptureIndicators().Count==1,"Refresh recreated cards");
                 Click((MenuItem)indicator.ContextMenu.Items[1]);
-                Assert(workspace.IndicatorCount == 0 && workspace.CaptureIndicators() == null &&
-                    full.Children.Contains(reminder) && full.Children.Count == 5, "Removal touched built-in indicators");
-            } finally { w.Close(); }
+                Assert(workspace.IndicatorCount==0&&workspace.CaptureIndicators()==null&&FooterCard(w,"reminders")==reminder,"Plugin removal affected built-ins");
+            } finally {w.Close();}
         });
         Case("routed footer drag/drop through the main window preview handlers", delegate {
             Seed("normal", 1);
@@ -2340,255 +2235,110 @@ public static class Package6Tests
                     Load().BottomIndicatorOrder.IndexOf("countdown") + 1, "Routed drag order not saved");
             } finally { w.Close(); }
         });
-        Case("footer reorder draft persists across layouts, hidden cards and restart", delegate {
-            Seed("normal", 1);
-            AppConfig data = Load();
-            data.BottomPanelMode = "detailed";
-            data.ShowCountdownTimer = true;
-            data.BottomPanelFavorites = new List<string> { "countdown", "reminders" };
-            data.WidgetIndicators = new List<PluginWidgetPlacementConfig> { new PluginWidgetPlacementConfig {
-                PluginId = "example.test", WidgetId = "route", Version = "1.0.0", Title = "Network", Size = "indicator" } };
-            ConfigStore.Save(data);
-            string plugin = MainWindow.PluginBottomOrderKey("example.test","route");
-            MainWindow w = Open(); try {
-                WrapPanel full = (WrapPanel)Get(w, "_bottomFullMonitors");
-                Call(w, "BeginBottomOrderEdit");
-                Assert((bool)Call(w, "MoveBottomOrderDraft", plugin, "weather", false), "Could not move plugin before built-in");
-                Assert(Load().BottomIndicatorOrder == null, "Draft persisted before Done");
-                Call(w, "EndBottomOrderEdit");
-                Assert(Load().BottomIndicatorOrder == null && MainWindow.GetBottomOrderKey(full.Children[0])=="weather", "Cancel changed the saved layout");
-                Call(w, "BeginBottomOrderEdit");
-                Assert((bool)Call(w, "MoveBottomOrderDraft", plugin, "weather", false), "Second draft move failed");
-                Assert((bool)Call(w, "SaveBottomOrderDraft"), "Save failed");
-                Assert(Load().BottomIndicatorOrder[0]==plugin && MainWindow.GetBottomOrderKey(full.Children[0])==plugin, "Interleaved order not saved");
-                Assert(Live(w).Copy().BottomIndicatorOrder != Live(w).BottomIndicatorOrder, "Order list shared across config copies");
-                Live(w).BottomPanelMode = "compact";
-                Call(w, "ApplyBottomPanelMode");
-                WrapPanel compact = (WrapPanel)Get(w, "_bottomCompactItems");
-                Assert(MainWindow.GetBottomOrderKey(compact.Children[0])==plugin, "Compact lost mixed order");
-                Live(w).BottomPanelMode = "categories";
-                Call(w, "ApplyBottomPanelMode");
-                PluginWidgetWorkspace workspace = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
-                Assert(MainWindow.GetBottomOrderKey(workspace.IndicatorHost.Children[0])==plugin, "Category mode lost plugin");
-                Live(w).BottomPanelMode = "detailed";
-                Call(w, "ApplyBottomPanelMode");
-                Call(w, "BeginBottomOrderEdit");
-                Set(w, "_bottomOrderReset", true);
-                Assert((bool)Call(w, "SaveBottomOrderDraft") && Load().BottomIndicatorOrder==null &&
-                    MainWindow.GetBottomOrderKey(full.Children[0])=="weather", "Reset did not restore legacy order");
-                Call(w, "BeginBottomOrderEdit");
-                Assert((bool)Call(w, "MoveBottomOrderDraft", plugin, "weather", false) && (bool)Call(w, "SaveBottomOrderDraft"), "Could not save again");
-            } finally { w.Close(); }
-            w=Open(); try {
-                WrapPanel full=(WrapPanel)Get(w,"_bottomFullMonitors");
-                Assert(MainWindow.GetBottomOrderKey(full.Children[0])==plugin && Load().BottomIndicatorOrder[0]==plugin,"Order lost after reopen");
+        Case("footer reorder draft persists hidden cards and restart", delegate {
+            Seed("normal",1);AppConfig data=Load();data.ShowWeather=true;data.ShowCountdownTimer=true;
+            data.BottomPanelMode="compact";data.BottomPanelFavorites=new List<string>{"weather","countdown","reminders"};
+            data.WidgetIndicators=new List<PluginWidgetPlacementConfig>{new PluginWidgetPlacementConfig{
+                PluginId="example.test",WidgetId="route",Version="1.0.0",Title="Network",Size="indicator"}};
+            ConfigStore.Save(data);string plugin=MainWindow.PluginBottomOrderKey("example.test","route");MainWindow w=Open();
+            try {
+                Call(w,"BeginBottomOrderEdit");
+                Assert((bool)Call(w,"MoveBottomOrderDraft",plugin,"weather",false),"Move failed");
+                Call(w,"EndBottomOrderEdit");
+                Assert(Load().BottomIndicatorOrder==null&&MainWindow.GetBottomOrderKey(FooterCards(w)[0])=="weather","Cancel persisted");
+                Call(w,"BeginBottomOrderEdit");
+                Assert((bool)Call(w,"MoveBottomOrderDraft",plugin,"weather",false)&&(bool)Call(w,"SaveBottomOrderDraft"),"Save failed");
+                Assert(Load().BottomIndicatorOrder[0]==plugin&&MainWindow.GetBottomOrderKey(FooterCards(w)[0])==plugin,"Mixed order lost");
+                Assert(Live(w).Copy().BottomIndicatorOrder!=Live(w).BottomIndicatorOrder,"Order shared by copy");
+                Live(w).ShowWeather=false;Call(w,"ApplyBottomPanelMode");Drain();
+                Assert(FooterCard(w,"weather")==null&&Load().BottomIndicatorOrder.Contains("weather"),"Hidden order lost");
+                Live(w).ShowWeather=true;Call(w,"ApplyBottomPanelMode");Drain();
+                Assert(FooterCard(w,"weather")!=null&&MainWindow.GetBottomOrderKey(FooterCards(w)[0])==plugin,"Hidden card not restored");
+                Call(w,"BeginBottomOrderEdit");Set(w,"_bottomOrderReset",true);
+                Assert((bool)Call(w,"SaveBottomOrderDraft")&&Load().BottomIndicatorOrder==null&&MainWindow.GetBottomOrderKey(FooterCards(w)[0])=="weather","Reset failed");
+                Call(w,"BeginBottomOrderEdit");
+                Assert((bool)Call(w,"MoveBottomOrderDraft",plugin,"weather",false)&&(bool)Call(w,"SaveBottomOrderDraft"),"Second save failed");
+            }finally{w.Close();}
+            w=Open();try {
+                Assert(MainWindow.GetBottomOrderKey(FooterCards(w)[0])==plugin&&Load().BottomIndicatorOrder[0]==plugin,"Restart lost order");
                 Assert(MainWindow.MergeBottomOrder(new List<string>{"reminders",plugin},new List<string>{"weather","reminders",plugin,"new"})[3]=="new","New IDs not appended");
-                Assert(MainWindow.NormalizeBottomIndicatorOrder(new List<string>{"weather","weather",null,"invalid",plugin}).Count==2,"Malformed order not normalized");
-            } finally { w.Close(); }
+                Assert(MainWindow.NormalizeBottomIndicatorOrder(new List<string>{"weather","weather",null,"invalid",plugin}).Count==2,"Malformed order");
+            }finally{w.Close();}
         });
-        Case("legacy configuration retains detailed bottom panel", delegate
-        {
-            Seed("normal", 1);
-            AppConfig data = Load();
-            data.BottomPanelMode = null;
-            data.BottomPanelFavorites = null;
-            ConfigStore.Save(data);
-            MainWindow w = Open();
-            try
-            {
-                Assert(((WrapPanel)Get(w, "_bottomFullMonitors")).Visibility == Visibility.Visible,
-                    "Legacy configuration changed the default layout");
-            }
-            finally { w.Close(); }
-        });
-        foreach (double scale in new double[] { 1, 1.25, 1.5 }) { double s = scale;
-            Case("bottom settings rendering and disabled contrast scale=" + s, delegate {
-                Seed("normal", 1); MainWindow w = Open(); try {
-                    settings = delegate(Window d) {
-                        d.Width = d.MinWidth * s; d.Height = 555 * s;
-                        ((FrameworkElement)d.Content).LayoutTransform = new ScaleTransform(s, s); Drain();
-                        if (Body(d, "appearance-panel").Visibility != Visibility.Visible)
-                            Click(Section(d, "appearance-panel"));
-                        ComboBox mode = BottomPanelMode(d);
-                        ListBox favorites = Controls<ListBox>(Body(d, "appearance-panel"))[0];
-                        Assert(mode.Items.Count == 3 && mode.SelectedIndex == 2 && !favorites.IsEnabled &&
-                            favorites.Visibility == Visibility.Collapsed,
-                            "Detailed mode unexpectedly shows editable favorites");
-                        Dark(Visual<Border>(mode).Background, "ComboBox");
-                        ContentPresenter selection = VisualTreeHelper.GetChild(mode, 0) is Grid
-                            ? (ContentPresenter)((Grid)VisualTreeHelper.GetChild(mode, 0)).Children[1] : null;
-                        Assert(selection != null && selection.VerticalAlignment == VerticalAlignment.Center, "Selected text not centered");
-                        Picture(d, "bottom-settings-detailed-" + s.ToString(CultureInfo.InvariantCulture));
-                        mode.SelectedIndex = 0; Drain();
-                        Assert(favorites.IsEnabled && favorites.Visibility == Visibility.Visible &&
-                            Controls<CheckBox>(Body(d, "appearance-panel")).Count > 0,
-                            "Compact mode did not reveal its favorites");
-                        Dark(Visual<Border>(favorites).Background, "ListBox");
-                        Readable((CheckBox)((ListBoxItem)favorites.Items[0]).Content);
-                        favorites.SelectedIndex = 0; Drain();
-                        ListBoxItem first = (ListBoxItem)favorites.Items[0];
-                        Dark(Visual<Border>(first).Background, "Selected item");
-                        CheckBox check = (CheckBox)first.Content;
-                        check.IsChecked = false; check.IsChecked = true;
-                        Click(ButtonNamed(d, "↓ Ниже"));
-                        Assert(favorites.Items[1] == first && favorites.SelectedIndex == 1, "Down lost item/selection");
-                        Click(ButtonNamed(d, "↑ Выше"));
-                        Assert(favorites.Items[0] == first && check.IsChecked == true, "Up lost checkbox state");
-                        ScrollViewer listScroll = Visual<ScrollViewer>(favorites);
-                        listScroll.ScrollToEnd(); Drain();
-                        Assert(listScroll.ScrollableHeight > 0 && listScroll.VerticalOffset > 0, "Favorites do not scroll");
-                        listScroll.ScrollToHome(); Drain();
-                        Picture(d, "bottom-settings-compact-" + s.ToString(CultureInfo.InvariantCulture));
-                        mode.IsDropDownOpen = true; Drain();
-                        System.Windows.Controls.Primitives.Popup popup =
-                            (System.Windows.Controls.Primitives.Popup)mode.Template.FindName("PART_Popup", mode);
-                        Assert(popup.IsOpen, "Dropdown not opened");
-                        Dark(Visual<Border>(popup.Child).Background, "Dropdown");
-                        foreach (ComboBoxItem item in mode.Items) {
-                            Dark(Visual<Border>(item).Background, "Dropdown item");
-                            Assert(((SolidColorBrush)item.Foreground).Color.R > 200, "Dropdown text not readable");
-                        }
-                        Picture((FrameworkElement)popup.Child, "bottom-dropdown-" + s.ToString(CultureInfo.InvariantCulture));
-                        mode.IsDropDownOpen = false;
-                        mode.SelectedIndex = 1; Drain();
-                        Assert(!favorites.IsEnabled && favorites.Visibility == Visibility.Collapsed,
-                            "Category mode did not hide favorites");
-                        Readable(check);
-                        Picture(d, "bottom-settings-categories-" + s.ToString(CultureInfo.InvariantCulture));
-                        d.Height = d.MinHeight * s; Drain();
-                        Inside(ButtonNamed(d, "Сохранить"), (FrameworkElement)d.Content, "Save at minimum size");
-                        Inside(ButtonNamed(d, "Отмена"), (FrameworkElement)d.Content, "Cancel at minimum size");
-                        Picture(d, "bottom-settings-min-" + s.ToString(CultureInfo.InvariantCulture));
-                    };
-                    Call(w, "ShowSettings");
-                } finally { w.Close(); }
+        foreach(double scale in new double[]{1,1.25,1.5}){double s=scale;
+            Case("adaptive footer settings rendering scale="+s,delegate{
+                Seed("normal",1);MainWindow w=Open();try{
+                    settings=delegate(Window d){
+                        d.Width=d.MinWidth*s;d.Height=555*s;((FrameworkElement)d.Content).LayoutTransform=new ScaleTransform(s,s);Drain();
+                        if(Body(d,"appearance-panel").Visibility!=Visibility.Visible)Click(Section(d,"appearance-panel"));
+                        ListBox favorites=Controls<ListBox>(Body(d,"appearance-panel"))[0];
+                        Assert(favorites.IsEnabled&&favorites.Visibility==Visibility.Visible,"Indicators unavailable");
+                        Dark(Visual<Border>(favorites).Background,"ListBox");Readable((CheckBox)((ListBoxItem)favorites.Items[0]).Content);
+                        favorites.SelectedIndex=0;Drain();ListBoxItem first=(ListBoxItem)favorites.Items[0];
+                        Dark(Visual<Border>(first).Background,"Selected item");
+                        CheckBox check=(CheckBox)first.Content;check.IsChecked=false;check.IsChecked=true;
+                        Click(ButtonNamed(d,"↓ Ниже"));
+                        Assert(favorites.Items[1]==first&&favorites.SelectedIndex==1,"Down lost selection");
+                        Click(ButtonNamed(d,"↑ Выше"));
+                        Assert(favorites.Items[0]==first&&check.IsChecked==true,"Up lost checkbox");
+                        ScrollViewer sc=Visual<ScrollViewer>(favorites);sc.ScrollToEnd();Drain();
+                        Assert(sc.ScrollableHeight>0&&sc.VerticalOffset>0,"Indicators do not scroll");
+                        sc.ScrollToHome();Drain();Picture(d,"adaptive-settings-"+s.ToString(CultureInfo.InvariantCulture));
+                        d.Height=d.MinHeight*s;Drain();
+                        Inside(ButtonNamed(d,"Сохранить"),(FrameworkElement)d.Content,"Save at minimum size");
+                        Inside(ButtonNamed(d,"Отмена"),(FrameworkElement)d.Content,"Cancel at minimum size");
+                    };Call(w,"ShowSettingsSection","appearance-panel");
+                }finally{w.Close();}
             });
         }
-        Case("settings persist favorite order and checks after reopen", delegate {
-            Seed("normal", 1); MainWindow w = Open(); try {
-                settings = delegate(Window d) {
-                    Click(Section(d, "appearance-panel"));
-                    BottomPanelMode(d).SelectedIndex = 0;
-                    ListBox list = Controls<ListBox>(Body(d, "appearance-panel"))[0];
-                    list.SelectedIndex = 0; Click(ButtonNamed(d, "↓ Ниже"));
-                    ((CheckBox)((ListBoxItem)list.Items[0]).Content).IsChecked = false;
-                    Click(ButtonNamed(d, "Сохранить"));
-                };
-                Call(w, "ShowSettings");
-                Assert(Load().BottomPanelMode == "compact" && Load().BottomPanelFavorites.Contains("route") && Load().BottomPanelFavorites.Contains("reminders") &&
-                    !Load().BottomPanelFavorites.Contains("countdown"), "Settings failed to persist favorites");
-                settings = delegate(Window d) {
-                    ListBox list = Controls<ListBox>(Body(d, "appearance-panel"))[0];
-                    Assert(BottomPanelMode(d).SelectedIndex == 0 &&
-                        (string)((CheckBox)((ListBoxItem)list.Items[0]).Content).Tag == "weather", "Reopened favorites changed order");
-                    foreach (ListBoxItem row in list.Items)
-                        if ((string)((CheckBox)row.Content).Tag == "countdown")
-                            Assert(((CheckBox)row.Content).IsChecked == false, "Unchecked favorite not persisted");
-                };
-                Call(w, "ShowSettings");
-            } finally { w.Close(); }
+        Case("settings persist indicator order and checks after reopen",delegate{
+            Seed("normal",1);MainWindow w=Open();try{
+                settings=delegate(Window d){
+                    ListBox list=Controls<ListBox>(Body(d,"appearance-panel"))[0];
+                    list.SelectedIndex=0;Click(ButtonNamed(d,"↓ Ниже"));
+                    ((CheckBox)((ListBoxItem)list.Items[0]).Content).IsChecked=false;
+                    Click(ButtonNamed(d,"Сохранить"));
+                };Call(w,"ShowSettingsSection","appearance-panel");
+                Assert(Load().BottomPanelMode=="compact"&&!Load().BottomPanelFavorites.Contains("pomodoro")&&
+                    Load().BottomPanelFavorites.Contains("reminders"),"Settings failed to save indicators");
+                settings=delegate(Window d){
+                    ListBox list=Controls<ListBox>(Body(d,"appearance-panel"))[0];
+                    foreach(ListBoxItem row in list.Items)
+                        if((string)((CheckBox)row.Content).Tag=="pomodoro")
+                            Assert(((CheckBox)row.Content).IsChecked==false,"Unchecked indicator not persisted");
+                };Call(w,"ShowSettingsSection","appearance-panel");
+            }finally{w.Close();}
         });
-        foreach (string mode in new string[] { "compact", "categories", "detailed" }) { string m = mode;
-            Case("bottom layout minimum width and live summaries " + m, delegate {
-                Seed("normal", 1); MainWindow w = Open(); try {
-                    w.Width = w.MinWidth; w.Height = 580;
-                    Live(w).BottomPanelMode = m;
-                    Live(w).RdpKeepAwake = true; Live(w).ShowWeather = true; Live(w).ShowPomodoro = true;
-                    Live(w).BottomPanelFavorites = new List<string> { "rdp", "weather", "countdown", "reminders" };
-                    // Fixture data verifies presentation bindings, not network/weather availability.
-                    ((TextBlock)Get(w, "_rdpStatus")).Text = "RDP: Test interface";
-                    ((TextBlock)Get(w, "_weather")).Text = "Погода · Test city: -7 °C · ощущается как -9 °C · Облачно";
-                    ((TextBlock)Get(w, "_pomodoro")).Text = "Помодоро: Работа 04:32 ▶";
-                    Call(w, "ApplyBottomPanelMode"); Drain();
-                    Border panel = (Border)Get(w, "_monitorBorder");
-                    if (m == "categories") {
-                        System.Windows.Controls.Primitives.UniformGrid cards = (System.Windows.Controls.Primitives.UniformGrid)Get(w, "_bottomCategoryTabs");
-                        Assert(cards.Children.Count == 3 && cards.ActualHeight < 90, "Cards not compact");
-                        foreach (Button card in cards.Children) Inside(card, panel, "Category card");
-                        List<TextBlock> labels = Controls<TextBlock>(cards);
-                        Assert(labels.Exists(t => t.Text == "-7 °C") && labels.Exists(t => t.Text == "Test interface") &&
-                            labels.Exists(t => t.Text == "Работа 04:32 ▶"), "Live category summaries missing");
-                        ((TextBlock)Get(w, "_weather")).Text = "Погода · Test city: 3 °C · ощущается как 0 °C";
-                        Drain(); Assert(labels.Exists(t => t.Text == "3 °C"), "Temperature binding stale");
-                        for (int i = 0; i < 3; i++) {
-                            Click((Button)cards.Children[i]);
-                            Assert(((WrapPanel)Get(w, "_bottomCategoryDetails")).Visibility == Visibility.Visible, "Category not expanded");
-                            Click((Button)cards.Children[i]);
-                            Assert(((WrapPanel)Get(w, "_bottomCategoryDetails")).Visibility == Visibility.Collapsed, "Category not collapsed");
-                        }
-                        Picture(w, "bottom-categories-min-fixture");
-                        w.Width = 900; Drain(); foreach (Button card in cards.Children) Inside(card, panel, "Wide category card");
-                        Picture(w, "bottom-categories-wide-fixture");
-                        ((TextBlock)Get(w, "_rdpStatus")).Text = "RDP: Changed interface";
-                        ((TextBlock)Get(w, "_pomodoro")).Text = "Помодоро: Работа 04:31 ▶";
-                        Drain();
-                        Assert(labels.Exists(t => t.Text == "Changed interface") &&
-                            labels.Exists(t => t.Text == "Работа 04:31 ▶"), "Network/time bindings stale");
-                        AppConfig changed = Live(w).Copy();
-                        changed.RdpKeepAwake = false; changed.ShowWeather = false; changed.ShowPomodoro = false;
-                        changed.ShowCountdownTimer = false;
-                        Call(w, "SaveConfigChanges", changed, true); Call(w, "ApplyBottomPanelMode"); Drain();
-                        Assert(labels.Exists(t => t.Text == "RDP выключен") &&
-                            labels.Exists(t => t.Text == "Погода выключена") &&
-                            labels.Exists(t => t.Text == "Таймеры выключены"), "Saved visibility settings leave stale summaries");
-                    } else if (m == "compact") {
-                        WrapPanel items = (WrapPanel)Get(w, "_bottomCompactItems");
-                        foreach (Button item in items.Children) Inside(item, panel, "Compact favorite");
-                        Assert(Visual<ScrollViewer>(items) == null, "Compact horizontal scroll remains");
-                        Assert(items.ActualHeight >= 60, "Narrow compact favorites did not wrap");
-                        Picture(w, "bottom-compact-min-fixture");
-                    } else Picture(w, "bottom-detailed-min-fixture");
-                } finally { w.Close(); }
-            });
-        }
-        Case("weather and reminders buttons wrap full text in compact and category modes", delegate {
-            Seed("normal", 1); MainWindow w = Open(); try {
-                w.Width = w.MinWidth; w.Height = 580;
-                Live(w).ShowWeather = true;
-                Live(w).BottomPanelMode = "compact";
-                Live(w).BottomPanelFavorites = new List<string> { "weather", "reminders" };
-                string forecast = "Погода · Тестовый город: -17 °C · ощущается как -25 °C · переменная облачность и снег";
-                string reminder = "Оплатить кладовую и не забыть подготовить документы к оплате · 29.11 18:00";
-                ((TextBlock)Get(w, "_weather")).Text = forecast;
-                ((TextBlock)Get(w, "_remindersChipText")).Text = reminder;
-                Call(w, "ApplyBottomPanelMode"); Drain();
-
-                WrapPanel favorites = (WrapPanel)Get(w, "_bottomCompactItems");
-                Assert(favorites.Children.Count == 2, "Expected weather and reminders in compact favorites");
-                for (int i = 0; i < 2; i++) {
-                    Button button = (Button)favorites.Children[i];
-                    TextBlock label = (TextBlock)button.Content;
-                    Assert(label.Text == (i == 0 ? forecast : reminder), "Compact button text was shortened");
-                    Assert(label.TextWrapping == TextWrapping.Wrap && label.TextTrimming == TextTrimming.None,
-                        "Weather/reminder compact button still clips text with ellipsis");
-                    Assert(label.ActualHeight > 20 && button.ActualHeight > 32,
-                        "Weather/reminder compact button did not grow for multiple lines");
-                    Assert(label.ActualWidth <= 210.5, "Wrapped compact button exceeds allowed width");
+        Case("single footer row, overflow prefix, live text and identity",delegate{
+            Seed("normal",1);MainWindow w=Open();try{
+                Live(w).BottomPanelMode="compact";Live(w).RdpKeepAwake=true;Live(w).ShowWeather=true;Live(w).ShowPomodoro=true;
+                Live(w).ShowCountdownTimer=true;Live(w).BottomPanelFavorites=new List<string>{"rdp","weather","pomodoro","countdown","reminders"};
+                string forecast="Погода · Тестовый город: -17 °C · ощущается как -25 °C · переменная облачность и снег";
+                string reminder="Оплатить кладовую и не забыть подготовить документы к оплате · 29.11 18:00";
+                ((TextBlock)Get(w,"_rdpStatus")).Text="RDP: Test interface";
+                ((TextBlock)Get(w,"_weather")).Text=forecast;
+                ((TextBlock)Get(w,"_remindersChipText")).Text=reminder;
+                ((TextBlock)Get(w,"_pomodoro")).Text="Помодоро: Работа 04:32 ▶";
+                Call(w,"ApplyBottomPanelMode");w.Width=w.MinWidth;Drain();w.UpdateLayout();
+                var cards=FooterCards(w);Assert(cards.Count==5,"Missing built-ins");
+                Assert(FooterStrip(w).ActualHeight<=40.5&&FooterOverflow(w).IsVisible,"Footer wrapped or lacks overflow");
+                bool hidden=false;foreach(FrameworkElement card in cards){
+                    if(!card.IsVisible)hidden=true;else {Assert(!hidden,"Overflow did not preserve prefix");Inside(card,FooterStrip(w),"Visible indicator");}
                 }
-                Assert(Visual<ScrollViewer>(favorites) == null, "Compact panel gained horizontal scroll");
-                Picture(w, "weather-reminders-compact-wrap");
-
-                Live(w).BottomPanelMode = "categories";
-                Call(w, "ApplyBottomPanelMode"); Drain();
-                System.Windows.Controls.Primitives.UniformGrid categories =
-                    (System.Windows.Controls.Primitives.UniformGrid)Get(w, "_bottomCategoryTabs");
-                foreach (int category in new int[] { 1, 2 }) {
-                    Click((Button)categories.Children[category]);
-                    WrapPanel details = (WrapPanel)Get(w, "_bottomCategoryDetails");
-                    string expected = category == 1 ? forecast : reminder;
-                    bool found = false;
-                    foreach (Button button in details.Children) {
-                        TextBlock label = button.Content as TextBlock;
-                        if (label == null || label.Text != expected) continue;
-                        found = true;
-                        Assert(label.TextWrapping == TextWrapping.Wrap && label.TextTrimming == TextTrimming.None,
-                            "Expanded category weather/reminder text still ellipsizes");
-                        Assert(label.ActualHeight > 20, "Expanded category button did not wrap long text");
-                    }
-                    Assert(found, "Expected weather/reminder button missing from expanded category");
-                    Click((Button)categories.Children[category]);
+                Assert(hidden,"Narrow fixture did not overflow");
+                foreach(string key in new[]{"weather","reminders"}){
+                    var button=(Button)FooterCard(w,key);var label=(TextBlock)button.Content;
+                    Assert(label.Text==(key=="weather"?forecast:reminder)&&label.TextWrapping==TextWrapping.NoWrap&&
+                        label.TextTrimming==TextTrimming.CharacterEllipsis,"Long text not retained in compact row");
                 }
-            } finally { w.Close(); }
+                ((TextBlock)Get(w,"_remindersChipText")).Text="Updated reminder";Drain();
+                Assert(((TextBlock)((Button)FooterCard(w,"reminders")).Content).Text=="Updated reminder","Live binding stale");
+                w.Width=1500;Drain();w.UpdateLayout();
+                Assert(FooterCards(w).Count==cards.Count,"Resize changed count");
+                for(int i=0;i<cards.Count;i++)Assert(FooterCards(w)[i]==cards[i],"Resize recreated or reordered cards");
+                Assert(!FooterOverflow(w).IsVisible&&cards.TrueForAll(x=>x.IsVisible),"Wide window failed to restore cards");
+                Picture(w,"adaptive-footer-wide");
+            }finally{w.Close();}
         });
         Case("weather forecast and reminders list use the same dark scrollbars as About", delegate {
             WeatherForecastWindow weather = new WeatherForecastWindow(delegate { }, delegate { });
