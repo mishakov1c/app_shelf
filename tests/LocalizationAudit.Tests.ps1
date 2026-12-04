@@ -122,6 +122,26 @@ $allowed = @{
         '"AppShelf — Добавить виджет"'
     )
 }
+# The bundled offline catalog is bilingual data, not an unlocalized UI
+# string. Classify only the exact seed after checking it against the
+# separately maintained official initial catalog, including both locales.
+$catalogSource = [IO.File]::ReadAllText((Join-Path $root 'AppUpdate.cs'))
+$seed = [regex]::Match($catalogSource, 'private const string CatalogSeed = (?<literal>@"(?:[^"]|"")*");')
+if (-not $seed.Success) { throw 'Bundled catalog literal missing' }
+$literal = $seed.Groups['literal'].Value
+$bundled = $literal.Substring(2, $literal.Length - 3).Replace('""', '"') | ConvertFrom-Json
+$official = [IO.File]::ReadAllText((Join-Path $root 'plugin-catalog.json')) | ConvertFrom-Json
+if ($bundled.schema -ne 1 -or $official.schema -ne 1 -or $bundled.plugins.Count -ne $official.plugins.Count) { throw 'Initial catalog seed mismatch' }
+foreach ($entry in $bundled.plugins) {
+    $match = @($official.plugins | Where-Object { $_.id -ceq $entry.id })
+    if ($match.Count -ne 1) { throw 'Initial catalog identity mismatch' }
+    foreach ($field in @('id','repository','nameRu','nameEn','descriptionRu','descriptionEn','minCore')) {
+        if ([string]::IsNullOrWhiteSpace($entry.$field) -or $entry.$field -cne $match[0].$field) { throw "Initial catalog mismatch: $($entry.id) $field" }
+    }
+    if ($entry.nameEn -match '[\u0400-\u04ff]' -or $entry.descriptionEn -match '[\u0400-\u04ff]') { throw 'English catalog localization invalid' }
+}
+$allowed['AppUpdate.cs'] = @($literal)
+
 $lexer = @'
 (?s)//[^\r\n]*|/\*.*?\*/|@"(?:[^"]|"")*"|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'
 '@
