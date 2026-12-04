@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [2.30.0-beta.3] — 2026-12-04
+
+### Русский
+- При явной команде пользователя ядро передаёт разрешение Windows на активацию окна проверенному процессу плагина, если ядро находится на переднем плане. Фоновые операции не запрашивают разрешение; отказ Windows не блокирует команду.
+- Первый этап исправления открытия окон плагинов за ядром. Требуется ручная проверка «Сети» и «Моего дня», включая режим поверх остальных окон.
+- API, SQLite и данные напоминаний не изменены. Перед обновлением сохраните резервную копию.
+
+### English
+- Hand off Windows foreground permission to the validated plugin process on interactive window, settings or widget commands while AppShelf owns the foreground. Background polling is unchanged; denial does not block the command.
+- First attempt to address plugin windows opening behind AppShelf; desktop verification with Network and MyDay remains necessary, including always-on-top mode.
+- Plugin API, SQLite and reminder data unchanged. Back up before updating.
+
 ## [2.30.0-beta.2] — 2026-12-03
 
 ### Русский
