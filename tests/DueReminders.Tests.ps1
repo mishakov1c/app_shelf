@@ -836,6 +836,35 @@ public static class DueReminderTests
             Active=true, TaskCompleted=false };
     }
 
+    private static void MovedSkipWriteback()
+    {
+        DateTime now = DateTime.Now, today = now.Date;
+        ReminderItem moved = HistoryItem("moved-live", "once", today.AddHours(23).AddMinutes(59));
+        moved.OriginalDueLocal = ReminderStore.ToValue(today.AddDays(-1).AddHours(22));
+        moved.Snoozed = true;
+        ReminderDocument doc = new ReminderDocument { HistoryStartedLocal = ReminderStore.ToValue(today.AddDays(-2)) };
+        doc.Reminders.Add(moved); ReminderStore.Save(doc);
+        MainWindow w = Open();
+        try {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            MethodInfo apply=typeof(MainWindow).GetMethod("ApplyPluginReminderAction",Private);
+            Func<PluginReminderSnapshot> snap=delegate { return (PluginReminderSnapshot)capture.Invoke(w,new object[]{now}); };
+            Assert(Array.Find(snap().Rows,x=>x.Id==moved.Id)!=null,"Active moved item absent today");
+            var result=(PluginReminderResult)apply.Invoke(w,new object[]{new PluginReminderAction {
+                Sequence=1,Revision=snap().Revision,Action="skip",Ids=new[]{moved.Id} }});
+            Assert(result.Status=="ok" && Array.Find(snap().Rows,x=>x.Id==moved.Id)==null,"Moved skip still in today snapshot");
+            var saved=Load().Reminders.Find(x=>x.Id==moved.Id);
+            Assert(saved.TaskSkipped && saved.DueLocal==moved.OriginalDueLocal &&
+                saved.SkippedScheduledDueLocal==moved.DueLocal,"Moved skip writeback wrong");
+            MethodInfo local=typeof(MainWindow).GetMethod("ApplyReminderTaskActions",Private);
+            Assert((bool)local.Invoke(w,new object[]{new[]{saved.Copy()},"restore",DateTime.MinValue}),"History restore failed");
+            saved=Load().Reminders.Find(x=>x.Id==moved.Id);
+            Assert(!saved.TaskSkipped && saved.DueLocal==moved.DueLocal && saved.SkippedScheduledDueLocal==null &&
+                Array.Find(snap().Rows,x=>x.Id==moved.Id)!=null,"Restore lost actual postponed deadline");
+        } finally { w.Close(); }
+        Console.WriteLine("PASS moved skip API snapshot, durable writeback and history restore");
+    }
+
     private static void MovedSkipHistory()
     {
         DateTime yesterday = new DateTime(2030, 2, 3, 22, 0, 0), today = yesterday.Date.AddDays(1);
@@ -1460,6 +1489,7 @@ public static class DueReminderTests
         ProjectedDeliveryAndRestart();
         ProjectedSnapshotLoad();
         MovedSkipHistory();
+        MovedSkipWriteback();
         HistoryRollover();
         IntegratedHistoryRollover();
         StorageScale();
