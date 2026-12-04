@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.30.0",
+      "body": "### Русский\r\n- SQLite по умолчанию с безопасной миграцией прежнего JSON, сохранением исходника и поддержкой резервного копирования/восстановления. История выполненных и пропущенных дел, учёт прошедших суток и API статистики для «Моего дня».\r\n- Обновлены вкладки и действия окна напоминаний; удалён устаревший раздел сетевых настроек. Исправлена активация окон плагинов и дата перенесённых пропусков, в том числе накопленных записей.\r\n- Перед обновлением сохраните резервную копию. Новая адаптивная нижняя панель и виджеты не входят в выпуск.\r\n\r\n### English\r\n- SQLite by default with safe legacy JSON migration, preservation of the original file, backup and restore. Completed/skipped history, past-day reconciliation and MyDay statistics API.\r\n- Updated reminder tabs and actions, removed obsolete Network settings section. Fixed plugin window activation and postponed skip dates, including existing history.\r\n- Back up before updating. The adaptive footer and new widgets are not included.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1056256,
+          "digest": "sha256:0483bddfc46dd70257a90b97847736a2f8ae2b991be85e4f2e433ebe151f0f56",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 21999,
+          "digest": "sha256:fe24d65112e1eb0c77a90ee39899c1052a9cb618c6027d5cdb1e73eadcd39b71",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 19416,
+          "digest": "sha256:71eb0ec9c31fa87c2f0a04f8f93188d76b9ad3e57bd9db0966ff9230ec13a18f",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.30.0-beta.5",
       "body": "### Русский\r\n- Пропущенное перенесённое дело учитывается по исходному дню. Активные и выполненные дела сохраняют перенесённый срок. Исправление накопленной истории при запуске, без изменения идентификаторов и дублей; фактический срок сохраняется для восстановления.\r\n- Полная регрессия SQLite, снимков API и восстановления прошла. Перед обновлением сохраните резервную копию. Ручная проверка ещё требуется.\r\n\r\n### English\r\n- Forward-moved skipped tasks are counted on their original day. Active and completed tasks retain their scheduled date. Existing skips are corrected on startup without duplicate IDs; postponed deadlines are retained for restore.\r\n- Full regression passed, including SQLite history, API snapshots and restore. Back up before updating. Desktop verification pending.",
       "draft": false,
