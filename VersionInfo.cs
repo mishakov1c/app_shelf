@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.30.0.0")]
 [assembly: AssemblyFileVersion("2.30.0.0")]
-[assembly: AssemblyInformationalVersion("2.30.0-beta.3")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.30.0-beta.3")]
+[assembly: AssemblyInformationalVersion("2.30.0-beta.4")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.30.0-beta.4")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Передача разрешения Windows на активацию конкретному процессу плагина при ручном открытии окна, настроек или действии виджета. Фоновые операции и API не изменены.")]
+    "Повторное исправление открытия окон плагинов: адресная активация после успешной команды, только пока ядро владеет foreground. Требуется ручная проверка.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Hand off Windows foreground permission to the specific plugin process for interactive window, settings or widget actions. Background operations and API unchanged.")]
+    "Second plugin foreground repair: targeted activation after a successful command only while the host owns the foreground. Desktop verification required.")]
