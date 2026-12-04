@@ -48,6 +48,13 @@ try {
             $text = $text.Replace('key.SetValue(AppValueName, command, RegistryValueKind.String);', 'key.SetValue(AppValueName, command, RegistryValueKind.String); StartupSoundTests.AfterWrite();')
             $text = $text.Replace('System.Media.SystemSounds.Asterisk.Play();', 'StartupSoundTests.PomodoroSounds++;')
             $text = $text.Replace('System.Media.SystemSounds.Exclamation.Play();', 'StartupSoundTests.ReminderSounds++;')
+            $anchor = 'if (generation != customSoundGeneration || (preview && previewToken != previewGeneration)) return;'
+            if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Custom sound cancellation boundary missing.' }
+            $text = $text.Replace('using (System.Media.SoundPlayer player = new System.Media.SoundPlayer(wave))' + "`n" + '                        {', 'using (System.Media.SoundPlayer player = new System.Media.SoundPlayer(wave))' + "`n" + '                        { StartupSoundTests.BeforeCustomPlayback();')
+            if (-not $text.Contains('{ StartupSoundTests.BeforeCustomPlayback();')) { throw 'Custom sound worker boundary missing.' }
+            $anchor = 'player.PlaySync();'
+            if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Custom sound playback boundary missing.' }
+            $text = $text.Replace($anchor, 'StartupSoundTests.PlayCustom(wave);')
         }
         $text = [regex]::Replace($text, '_trayIcon.ShowBalloonTip\([^;]+\);', 'StartupSoundTests.Balloons++;')
         $sources += $text.Replace('SiteLinks.FetchFavicon(site)', 'false')
@@ -75,7 +82,31 @@ public static class StartupSoundTests
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     public static string Executable = @"C:\Test Applications\App Shelf.exe";
     public static string TestExecutable;
-    public static int Errors, Writes, PomodoroSounds, ReminderSounds, Balloons;
+    public static int Errors, Writes, PomodoroSounds, ReminderSounds, Balloons, CustomPlays;
+    private static readonly ManualResetEvent CustomEntered = new ManualResetEvent(false);
+    private static readonly ManualResetEvent CustomRelease = new ManualResetEvent(true);
+    public static void BeforeCustomPlayback()
+    {
+        CustomEntered.Set();
+        if (!CustomRelease.WaitOne(5000)) throw new TimeoutException("Custom sound test gate timeout");
+    }
+    public static void PlayCustom(Stream wave)
+    {
+        if (wave.Length <= 44) throw new InvalidDataException("Missing custom PCM");
+        Interlocked.Increment(ref CustomPlays);
+    }
+    private static void WaitCustomIdle()
+    {
+        FieldInfo gate = typeof(NotificationAudio).GetField("CustomSoundGate", BindingFlags.Static | BindingFlags.NonPublic);
+        FieldInfo busy = typeof(NotificationAudio).GetField("customSoundBusy", BindingFlags.Static | BindingFlags.NonPublic);
+        Stopwatch watch = Stopwatch.StartNew();
+        while (watch.ElapsedMilliseconds < 5000)
+        {
+            lock (gate.GetValue(null)) if (!(bool)busy.GetValue(null)) return;
+            Thread.Sleep(5);
+        }
+        throw new Exception("Custom sound worker did not become idle");
+    }
     public static bool FailWrite, FailAfterWrite, FailRead, FailTray, NullIcon, FailTrayAfterCreate;
     private static int passed, failed;
     private static Action<Window> settings;
@@ -367,6 +398,40 @@ public static class StartupSoundTests
                     (n && tray != null && tray.Visible && tray.Icon != null), "Unavailable tray stranded application");
             } finally { w.Close(); FailTray = NullIcon = false; }
         }); }
+        Case("custom worker serializes playback and cancels only pending requested sounds", delegate {
+            WaitCustomIdle();
+            AppConfig c = new AppConfig { SoundsEnabled = true, PomodoroSoundEnabled = true, PomodoroSoundProfile = "melody", NotificationSoundVolume = 70 };
+            int before = CustomPlays;
+            try {
+                CustomEntered.Reset(); CustomRelease.Reset();
+                NotificationAudio.PlayPomodoro(c);
+                Assert(CustomEntered.WaitOne(5000), "Custom worker did not start");
+                NotificationAudio.PlayPomodoro(c);
+                NotificationAudio.PreviewProfile(NotificationKind.Pomodoro, "soft", 70);
+                CustomRelease.Set(); WaitCustomIdle();
+                Assert(CustomPlays == before + 1, "Concurrent sound was replayed or overlapped");
+
+                CustomEntered.Reset(); CustomRelease.Reset();
+                NotificationAudio.PreviewProfile(NotificationKind.Pomodoro, "soft", 70);
+                Assert(CustomEntered.WaitOne(5000), "Preview worker did not start");
+                NotificationAudio.CancelPendingPreview(); CustomRelease.Set(); WaitCustomIdle();
+                Assert(CustomPlays == before + 1, "Cancelled preview still played");
+
+                CustomEntered.Reset(); CustomRelease.Reset();
+                NotificationAudio.PlayPomodoro(c);
+                Assert(CustomEntered.WaitOne(5000), "Notification worker did not start");
+                NotificationAudio.CancelPendingPreview(); CustomRelease.Set(); WaitCustomIdle();
+                Assert(CustomPlays == before + 2, "Cancelling preview suppressed real notification");
+
+                CustomEntered.Reset(); CustomRelease.Reset();
+                NotificationAudio.PlayPomodoro(c);
+                Assert(CustomEntered.WaitOne(5000), "Mute probe worker did not start");
+                NotificationAudio.CancelPendingCustomSound(); CustomRelease.Set(); WaitCustomIdle();
+                Assert(CustomPlays == before + 2, "Muted pending sound played");
+                NotificationAudio.PlayPomodoro(c); WaitCustomIdle();
+                Assert(CustomPlays == before + 3, "Cancellation blocked future sound");
+            } finally { CustomRelease.Set(); WaitCustomIdle(); }
+        });
         Case("original custom WAV profiles, volume and silence", delegate {
             Assert(NotificationAudio.NormalizeProfile(null) == "system" &&
                 NotificationAudio.NormalizeProfile("invalid") == "system" &&

@@ -161,6 +161,7 @@ namespace AppShelf
         private static readonly object CustomSoundGate = new object();
         private static bool customSoundBusy;
         private static int customSoundGeneration;
+        private static int previewGeneration;
         internal static string NormalizeProfile(string profile)
         {
             switch (profile)
@@ -224,19 +225,27 @@ namespace AppShelf
             lock (CustomSoundGate) { unchecked { customSoundGeneration++; } }
         }
 
+        // Closing settings must cancel only a queued preview, not an
+        // unrelated notification that is using the same player.
+        internal static void CancelPendingPreview()
+        {
+            lock (CustomSoundGate) { unchecked { previewGeneration++; } }
+        }
+
         // One short custom cue at a time; no backlog. SoundPlayer.PlaySync
         // runs exclusively on a worker and never blocks the WPF dispatcher.
         // Mute cancels queued work; an already playing cue ends naturally.
-        private static void QueueCustomSound(string profile, int? volume)
+        private static void QueueCustomSound(string profile, int? volume, bool preview = false)
         {
             int level = NormalizeVolume(volume);
             if (level == 0) return;
-            int generation;
+            int generation, previewToken;
             lock (CustomSoundGate)
             {
                 if (customSoundBusy) return;
                 customSoundBusy = true;
                 generation = customSoundGeneration;
+                previewToken = previewGeneration;
             }
             try
             {
@@ -248,7 +257,7 @@ namespace AppShelf
                         using (System.Media.SoundPlayer player = new System.Media.SoundPlayer(wave))
                         {
                             lock (CustomSoundGate)
-                                if (generation != customSoundGeneration) return;
+                                if (generation != customSoundGeneration || (preview && previewToken != previewGeneration)) return;
                             player.PlaySync();
                         }
                     }
@@ -272,6 +281,14 @@ namespace AppShelf
         {
             // Use the same player and the unsaved selection; never mutate the
             // real configuration or trigger a timer/reminder.
+            profile = NormalizeProfile(profile);
+            if (kind != NotificationKind.Pomodoro && kind != NotificationKind.Reminder && kind != NotificationKind.Countdown) return;
+            if (profile == "none") return;
+            if (profile != "system")
+            {
+                QueueCustomSound(profile, volume, true);
+                return;
+            }
             AppConfig draft = new AppConfig { SoundsEnabled = true, PomodoroSoundEnabled = true,
                 RemindersSoundEnabled = true, CountdownSoundEnabled = true, NotificationSoundVolume = volume,
                 PomodoroSoundProfile = profile, ReminderSoundProfile = profile, CountdownSoundProfile = profile };

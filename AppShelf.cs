@@ -8714,7 +8714,8 @@ namespace AppShelf
             layout.Children.Add(volumeRow);
             soundVolume.IsEnabled = sounds.IsChecked == true;
             sounds.Checked += delegate { soundVolume.IsEnabled = true; };
-            sounds.Unchecked += delegate { soundVolume.IsEnabled = false; };
+            sounds.Unchecked += delegate { soundVolume.IsEnabled = false; NotificationAudio.CancelPendingPreview(); };
+            dialog.Closed += delegate { NotificationAudio.CancelPendingPreview(); };
             TextBlock soundNote = Text(
                 UiLanguage.T("Громкость влияет только на собственные звуки AppShelf. Системные звуки и звук уведомлений в трее зависят от настроек Windows. Уже начавшийся короткий сигнал может доиграть.", "Volume affects AppShelf custom sounds only. System sounds and tray notification sounds depend on Windows settings. A short sound already playing may finish."),
                 11, MutedBrush);
@@ -9508,6 +9509,8 @@ namespace AppShelf
                 return false;
             }
             pending.ApplySavedItemCopies();
+            if (_config != null && _config.SoundsEnabled != false && pending.SoundsEnabled == false)
+                NotificationAudio.CancelPendingCustomSound();
             _config = pending;
             return true;
         }
