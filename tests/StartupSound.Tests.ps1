@@ -555,6 +555,59 @@ public static class StartupSoundTests
             AppConfig c = new AppConfig { SoundsEnabled = null, PomodoroSoundEnabled = null, RemindersSoundEnabled = null };
             Assert(NotificationAudio.ShouldPlayPomodoro(c) && !NotificationAudio.ShouldPlayReminder(c), "Nullable defaults changed");
         });
+        Case("native activation tickets preserve identity, expire, and reject duplicates", delegate {
+            DateTime now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            NotificationRequest a = new NotificationRequest(NotificationKind.Countdown, 6000, "A", "Message", "timer-id");
+            NotificationRequest b = new NotificationRequest(NotificationKind.Reminder, 8000, "B", "Message", "reminder-id");
+            using (NotificationActivationTickets tickets = new NotificationActivationTickets(2, TimeSpan.FromMinutes(1), delegate { return now; }))
+            {
+                NotificationRequest result;
+                string first = tickets.Issue(a), second = tickets.Issue(b);
+                Assert(first != second && first.Length == 35 && !first.Contains("timer-id"), "Ticket leaked identity or collided");
+                Assert(!tickets.TryConsume(null, out result) && result == null, "Null ticket accepted");
+                Assert(!tickets.TryConsume("as:" + Guid.NewGuid().ToString("N"), out result), "Foreign ticket accepted");
+                Assert(tickets.TryConsume(second, out result) && Object.ReferenceEquals(result, b), "B routed incorrectly");
+                Assert(tickets.TryConsume(first, out result) && Object.ReferenceEquals(result, a), "A routed incorrectly");
+                Assert(!tickets.TryConsume(second, out result) && result == null, "Duplicate B accepted");
+                string discarded = tickets.Issue(a);
+                tickets.Discard(discarded);
+                Assert(!tickets.TryConsume(discarded, out result), "Failed delivery ticket survived");
+                string expired = tickets.Issue(a);
+                now = now.AddMinutes(1);
+                Assert(!tickets.TryConsume(expired, out result), "Expired ticket accepted");
+                string evicted = tickets.Issue(a), retained = tickets.Issue(b), newest = tickets.Issue(a);
+                Assert(!tickets.TryConsume(evicted, out result), "Capacity exceeded");
+                Assert(tickets.TryConsume(retained, out result) && Object.ReferenceEquals(result, b), "Retained ticket lost");
+                Assert(tickets.TryConsume(newest, out result) && Object.ReferenceEquals(result, a), "Newest ticket lost");
+                string stale = tickets.Issue(a);
+                using (NotificationActivationTickets next = new NotificationActivationTickets())
+                    Assert(!next.TryConsume(stale, out result), "Prior session ticket accepted");
+                tickets.Dispose();
+                Assert(!tickets.TryConsume(stale, out result), "Closed session accepted callback");
+                bool rejected = false;
+                try { tickets.Issue(a); } catch (ObjectDisposedException) { rejected = true; }
+                Assert(rejected, "Closed session issued a ticket");
+            }
+            using (NotificationActivationTickets tickets = new NotificationActivationTickets())
+            {
+                string token = tickets.Issue(b);
+                int consumed = 0;
+                using (ManualResetEvent start = new ManualResetEvent(false))
+                {
+                    ThreadStart worker = delegate {
+                        start.WaitOne();
+                        NotificationRequest result;
+                        if (tickets.TryConsume(token, out result) && Object.ReferenceEquals(result, b))
+                            Interlocked.Increment(ref consumed);
+                    };
+                    Thread one = new Thread(worker), two = new Thread(worker);
+                    one.IsBackground = two.IsBackground = true;
+                    one.Start(); two.Start(); start.Set();
+                    Assert(one.Join(5000) && two.Join(5000), "Concurrent callbacks stalled");
+                    Assert(consumed == 1, "Concurrent callbacks consumed ticket more than once or lost it");
+                }
+            }
+        });
         Case("notification navigation requires identified request", delegate {
             NotificationKind[] kinds = { NotificationKind.CoreUpdate, NotificationKind.PluginUpdate, NotificationKind.MixedUpdates,
                 NotificationKind.NewPlugin, NotificationKind.Reminder, NotificationKind.Countdown, NotificationKind.Pomodoro, NotificationKind.Plugin };

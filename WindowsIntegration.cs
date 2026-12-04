@@ -2,6 +2,7 @@
 // No administrator rights, external tools, services or scheduled tasks.
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
 using Microsoft.Win32;
 
@@ -136,6 +137,101 @@ namespace AppShelf
         }
 
         internal string[] TargetIds { get { return (string[])targets.Clone(); } }
+    }
+
+    // Opaque per-process activation tickets. Windows receives only a random
+    // identifier; titles, targets and navigation actions remain in memory.
+    // Never infer a request from the last delivered toast or accept stale
+    // tickets from a previous process. The callback may arrive on a COM thread.
+    internal sealed class NotificationActivationTickets : IDisposable
+    {
+        internal const int DefaultCapacity = 128;
+        internal static readonly TimeSpan DefaultLifetime = TimeSpan.FromHours(24);
+        private sealed class Entry
+        {
+            internal string Token;
+            internal NotificationRequest Request;
+            internal DateTime ExpiresUtc;
+        }
+
+        private readonly object gate = new object();
+        private readonly List<Entry> entries = new List<Entry>();
+        private readonly int capacity;
+        private readonly TimeSpan lifetime;
+        private readonly Func<DateTime> utcNow;
+        private bool closed;
+
+        internal NotificationActivationTickets()
+            : this(DefaultCapacity, DefaultLifetime, delegate { return DateTime.UtcNow; }) { }
+
+        internal NotificationActivationTickets(int capacity, TimeSpan lifetime, Func<DateTime> utcNow)
+        {
+            if (capacity <= 0) throw new ArgumentOutOfRangeException("capacity");
+            if (lifetime <= TimeSpan.Zero) throw new ArgumentOutOfRangeException("lifetime");
+            if (utcNow == null) throw new ArgumentNullException("utcNow");
+            this.capacity = capacity;
+            this.lifetime = lifetime;
+            this.utcNow = utcNow;
+        }
+
+        private void Purge(DateTime now)
+        {
+            entries.RemoveAll(delegate(Entry item) { return item.ExpiresUtc <= now; });
+        }
+
+        internal string Issue(NotificationRequest request)
+        {
+            if (request == null) throw new ArgumentNullException("request");
+            lock (gate)
+            {
+                if (closed) throw new ObjectDisposedException("NotificationActivationTickets");
+                DateTime now = utcNow();
+                Purge(now);
+                // Retain the newest bounded set, not an unbounded notification history.
+                if (entries.Count >= capacity) entries.RemoveAt(0);
+                string token;
+                do { token = "as:" + Guid.NewGuid().ToString("N"); }
+                while (Find(token) >= 0);
+                entries.Add(new Entry { Token = token, Request = request, ExpiresUtc = now.Add(lifetime) });
+                return token;
+            }
+        }
+
+        private int Find(string token)
+        {
+            return entries.FindIndex(delegate(Entry item) { return String.Equals(item.Token, token, StringComparison.Ordinal); });
+        }
+
+        internal bool TryConsume(string token, out NotificationRequest request)
+        {
+            request = null;
+            if (token == null || token.Length != 35 || !token.StartsWith("as:", StringComparison.Ordinal)) return false;
+            lock (gate)
+            {
+                if (closed) return false;
+                Purge(utcNow());
+                int index = Find(token);
+                if (index < 0) return false;
+                request = entries[index].Request;
+                entries.RemoveAt(index); // atomic one-time consumption
+                return true;
+            }
+        }
+
+        // The transport must discard tickets when a send fails.
+        internal void Discard(string token)
+        {
+            lock (gate)
+            {
+                int index = Find(token);
+                if (index >= 0) entries.RemoveAt(index);
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (gate) { closed = true; entries.Clear(); }
+        }
     }
 
     internal static class NotificationService
