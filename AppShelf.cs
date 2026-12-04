@@ -4120,6 +4120,30 @@ namespace AppShelf
         internal static string GetBottomOrderKey(DependencyObject element)
         { return (string)element.GetValue(BottomOrderKeyProperty); }
 
+        private static readonly DependencyProperty BottomIndicatorSummaryProperty =
+            DependencyProperty.RegisterAttached("BottomIndicatorSummary", typeof(string), typeof(MainWindow),
+                new PropertyMetadata(null));
+
+        internal static void SetBottomIndicatorSummary(DependencyObject element, string summary)
+        { element.SetValue(BottomIndicatorSummaryProperty, summary); }
+
+        internal static TextBlock CreateBottomOverflowLabel(FrameworkElement card, string fallback)
+        {
+            TextBlock header = new TextBlock { Text = fallback, MaxWidth = 420, TextWrapping = TextWrapping.Wrap };
+            if (card.GetValue(BottomIndicatorSummaryProperty) is string)
+                header.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding {
+                    Source = card, Path = new PropertyPath(BottomIndicatorSummaryProperty), Mode = System.Windows.Data.BindingMode.OneWay });
+            else
+            {
+                Button button = card as Button;
+                TextBlock label = button == null ? null : button.Content as TextBlock;
+                if (label != null)
+                    header.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Text") {
+                        Source = label, Mode = System.Windows.Data.BindingMode.OneWay });
+            }
+            return header;
+        }
+
         internal static string PluginBottomOrderKey(string pluginId, string widgetId)
         { return "plugin:" + pluginId + "/" + widgetId; }
 
@@ -4591,12 +4615,9 @@ namespace AppShelf
                 {
                     FrameworkElement card = element as FrameworkElement;
                     if (card == null || card.ContextMenu == null) continue;
-                    Button button = card as Button;
-                    TextBlock label = button == null ? null : button.Content as TextBlock;
                     string key = GetBottomOrderKey(card);
-                    string caption = label != null ? label.Text :
-                        key == null ? UiLanguage.T("Индикатор", "Indicator") : BottomOrderCaption(key);
-                    MenuItem entry = new MenuItem { Header = new TextBlock { Text = caption } };
+                    string caption = key == null ? UiLanguage.T("Индикатор", "Indicator") : BottomOrderCaption(key);
+                    MenuItem entry = new MenuItem { Header = CreateBottomOverflowLabel(card, caption) };
                     entry.Click += delegate
                     {
                         Dispatcher.BeginInvoke(new Action(delegate

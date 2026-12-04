@@ -692,11 +692,29 @@ public static class Package6Tests
             Assert(reads == 1 && Controls<TextBlock>(panel).Exists(delegate(TextBlock t) { return t.Text == "200"; }),
                 "Indicator did not refresh outside free layout");
             ContentControl item = (ContentControl)panel.Children[0];
-            Click(Menu(item.ContextMenu, "Open details")); Drain();
+            TextBlock overflowLabel = MainWindow.CreateBottomOverflowLabel(item, "Fallback");
+            Drain();
+            Assert(overflowLabel.Text == "Market demo · AAPL: 200", "Overflow lost metric value");
+            indicator = new PluginWidget { Id = "market", Kind = "indicator", Title = "Страна выхода",
+                Elements = new[] { new PluginWidgetElement { Type = "text", Label = "Страна выхода · Германия" },
+                    new PluginWidgetElement { Type = "action", Label = "Open details", CommandId = "open" } } };
+            snapshot = new PluginWidgetSnapshot { Version = "1.0.0", ProcessId = 42, Widgets = new[] { indicator } };
+            workspace.RefreshVisibleAsync(delegate { return false; }, delegate { return true; }).GetAwaiter().GetResult();
+            Drain();
+            Assert(reads == 2 && overflowLabel.Text == "Страна выхода · Германия" && item == panel.Children[0],
+                "Overflow country did not update from the same plugin snapshot");
+            Assert(PluginWidgetView.IndicatorSummary(new PluginWidget { Title = "CPU", Elements = new[] {
+                new PluginWidgetElement { Type = "progress", Label = "CPU", Percent = 24 },
+                new PluginWidgetElement { Type = "action", Label = "Open", CommandId = "open" } } }) == "CPU · CPU: 24%",
+                "Progress summary missing");
+            Click((MenuItem)item.ContextMenu.Items[item.ContextMenu.Items.Count - 1]); Drain();
             Assert(actions == 1, "Indicator menu did not invoke its API v1 action");
             running.Status = "stopped";
             workspace.InvalidateStopped();
+            Drain();
             Assert(item.ContextMenu.Items.Count == 2, "Unavailable plugin still offers stale actions");
+            Assert(overflowLabel.Text.StartsWith("Страна выхода · ") && !overflowLabel.Text.Contains("Германия"),
+                "Overflow retained stale country after plugin stopped");
             Click((MenuItem)item.ContextMenu.Items[1]);
             Assert(workspace.IndicatorHost.Visibility == Visibility.Collapsed && workspace.CaptureIndicators() == null &&
                 changes == 2, "Indicator removal did not collapse bottom strip");
@@ -2329,8 +2347,10 @@ public static class Package6Tests
                     Assert(label.Text==(key=="weather"?forecast:reminder)&&label.TextWrapping==TextWrapping.NoWrap&&
                         label.TextTrimming==TextTrimming.CharacterEllipsis,"Long text not retained in compact row");
                 }
+                TextBlock overflowReminder = MainWindow.CreateBottomOverflowLabel(FooterCard(w,"reminders"),"Fallback");
                 ((TextBlock)Get(w,"_remindersChipText")).Text="Updated reminder";Drain();
-                Assert(((TextBlock)((Button)FooterCard(w,"reminders")).Content).Text=="Updated reminder","Live binding stale");
+                Assert(((TextBlock)((Button)FooterCard(w,"reminders")).Content).Text=="Updated reminder" &&
+                    overflowReminder.Text=="Updated reminder","Live footer/overflow binding stale");
                 w.Width=1500;Drain();w.UpdateLayout();
                 Assert(FooterCards(w).Count==cards.Count,"Resize changed count");
                 for(int i=0;i<cards.Count;i++)Assert(FooterCards(w)[i]==cards[i],"Resize recreated or reordered cards");

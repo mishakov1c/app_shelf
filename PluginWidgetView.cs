@@ -167,6 +167,25 @@ namespace AppShelf
             return label;
         }
 
+        // Use the validated DTO, not a visual-tree walk or a second plugin request.
+        // Actions are already available in the original indicator context menu.
+        internal static string IndicatorSummary(PluginWidget widget)
+        {
+            List<string> parts = new List<string>();
+            if (!String.IsNullOrWhiteSpace(widget.Title)) parts.Add(widget.Title);
+            foreach (PluginWidgetElement element in widget.Elements)
+            {
+                string value = null;
+                if (element.Type == "text") value = CompactIndicatorText(widget.Title, element.Label);
+                else if (element.Type == "metric") value = String.IsNullOrWhiteSpace(element.Label) ?
+                    element.Value : element.Label + ": " + element.Value;
+                else if (element.Type == "progress" && element.Percent.HasValue)
+                    value = element.Label + ": " + element.Percent.Value.ToString("0.##", System.Globalization.CultureInfo.CurrentCulture) + "%";
+                if (!String.IsNullOrWhiteSpace(value) && !parts.Contains(value)) parts.Add(value);
+            }
+            return parts.Count == 0 ? UiLanguage.T("Нет данных", "No data") : String.Join(" · ", parts);
+        }
+
         private static TextBlock Literal(string value, double size, Brush color)
         {
             return new TextBlock
@@ -1032,6 +1051,7 @@ namespace AppShelf
             Border view = PluginWidgetView.Create(widget, action, indicatorActions);
             if (entry.Group == null)
             {
+                MainWindow.SetBottomIndicatorSummary(entry.Host, PluginWidgetView.IndicatorSummary(widget));
                 entry.Host.Content = new IndicatorScrollViewer { Content = view,
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
                 ContextMenu menu = entry.Host.ContextMenu;
