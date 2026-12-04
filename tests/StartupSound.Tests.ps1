@@ -646,6 +646,82 @@ public static class StartupSoundTests
                 Assert(!session.TryActivate(tokens[6]) && posted.Count == 2, "Shutdown posted activation");
             }
         });
+        Case("native toast XML preserves text, safe payload, sound policy and WinRT projection", delegate {
+            string token = "as:" + Guid.NewGuid().ToString("N");
+            NotificationRequest request = new NotificationRequest(NotificationKind.Countdown, 6000,
+                "A<&\"' \u0000 \uD83D\uDE00", "B</text><audio silent=\"false\"/>", "private-target");
+            string xml = WinRtNotificationSender.BuildXml(token, request);
+            System.Xml.XmlDocument parsed = new System.Xml.XmlDocument();
+            parsed.XmlResolver = null;
+            parsed.LoadXml(xml);
+            Assert(parsed.DocumentElement.GetAttribute("launch") == token &&
+                parsed.SelectSingleNode("/toast/visual/binding/text[1]").InnerText == "A<&\"' \uFFFD \uD83D\uDE00" &&
+                parsed.SelectSingleNode("/toast/visual/binding/text[2]").InnerText == request.Message &&
+                parsed.SelectNodes("/toast/audio").Count == 1 &&
+                parsed.SelectSingleNode("/toast/audio").Attributes["silent"].Value == "true" &&
+                !xml.Contains("private-target"), "Unsafe text or wrong native sound policy");
+            Type xmlType = WinRtNotificationSender.Resolve("Windows.Data.Xml.Dom.XmlDocument", "Windows.Data");
+            Type toastType = WinRtNotificationSender.Resolve("Windows.UI.Notifications.ToastNotification", "Windows.UI");
+            object toast = WinRtNotificationSender.CreateToast(xmlType, toastType, xml);
+            object content = toastType.GetProperty("Content").GetValue(toast, null);
+            parsed.LoadXml((string)xmlType.GetMethod("GetXml", Type.EmptyTypes).Invoke(content, null));
+            Assert(parsed.DocumentElement.GetAttribute("launch") == token, "WinRT lost activation payload");
+            string update = WinRtNotificationSender.BuildXml(token,
+                new NotificationRequest(NotificationKind.CoreUpdate, 6000, "Update", new string('x', 5000)));
+            parsed.LoadXml(update);
+            Assert(parsed.SelectSingleNode("/toast/audio") == null &&
+                parsed.SelectSingleNode("/toast/visual/binding/text[2]").InnerText.Length == 4096,
+                "Update sound or text bound incorrect");
+            bool rejected = false;
+            try { WinRtNotificationSender.BuildXml("as:" + new string('"', 32), request); }
+            catch (ArgumentException) { rejected = true; }
+            Assert(rejected, "Malformed ticket accepted in toast");
+        });
+        Case("native WPF delivery keeps mute, safe fallback, exact dispatcher navigation and shutdown", delegate {
+            Seed(false); MainWindow w = Open(false, false);
+            NativeNotificationSession session = null;
+            try {
+                Live(w).ShowPomodoro = true; Live(w).ShowCountdownTimer = true;
+                List<string> tokens = new List<string>();
+                NativeNotificationDelivery outcome = NativeNotificationDelivery.Submitted;
+                session = w.AttachNativeNotifications(delegate(string token, NotificationRequest request) {
+                    tokens.Add(token); return outcome;
+                });
+                NotificationRequest a = new NotificationRequest(NotificationKind.Countdown, 6000, "A", "Message");
+                NotificationRequest b = new NotificationRequest(NotificationKind.Pomodoro, 6000, "B", "Message");
+                int balloons = Balloons;
+                Assert((bool)Call(w, "DeliverNotification", a, false) &&
+                    (bool)Call(w, "DeliverNotification", b, false) && tokens.Count == 2 &&
+                    Balloons == balloons, "Native transport not selected");
+                Call(w, "SetNotificationsMuted", true);
+                Assert((bool)Call(w, "DeliverNotification", a, false) && tokens.Count == 2, "Mute reached native sender");
+                w.Hide();
+                Assert(session.TryActivate(tokens[1]), "Native click rejected while muted");
+                Drain();
+                Window pomodoro = (Window)Get(w, "_pomodoroWindow");
+                Assert(w.IsVisible && pomodoro != null && pomodoro.IsVisible &&
+                    Get(w, "_countdownWindow") == null, "B did not route to Pomodoro");
+                pomodoro.Close();
+                Assert(session.TryActivate(tokens[0]), "A click rejected");
+                Drain();
+                Window countdown = (Window)Get(w, "_countdownWindow");
+                Assert(countdown != null && countdown.IsVisible && !session.TryActivate(tokens[0]), "A route or duplicate handling failed");
+                countdown.Close();
+                Call(w, "SetNotificationsMuted", false);
+                outcome = NativeNotificationDelivery.Unavailable;
+                Assert((bool)Call(w, "DeliverNotification", a, false) && Balloons == balloons + 1 &&
+                    !session.TryActivate(tokens[2]), "Unavailable sender lost fallback");
+                outcome = NativeNotificationDelivery.Suppressed;
+                Assert((bool)Call(w, "DeliverNotification", b, false) && Balloons == balloons + 1 &&
+                    !session.TryActivate(tokens[3]), "Suppressed native toast leaked fallback");
+                outcome = NativeNotificationDelivery.Submitted;
+                Assert((bool)Call(w, "DeliverNotification", a, false), "Final submission failed");
+                Assert(session.TryActivate(tokens[4]), "Queued click missing");
+                w.Close(); Drain();
+                Assert(!w.IsVisible && Get(w, "_countdownWindow") == null &&
+                    !session.TryActivate(tokens[4]), "Queued click reopened closed application");
+            } finally { if (w.IsVisible) w.Close(); if (session != null) session.Dispose(); }
+        });
         Case("notification navigation requires identified request", delegate {
             NotificationKind[] kinds = { NotificationKind.CoreUpdate, NotificationKind.PluginUpdate, NotificationKind.MixedUpdates,
                 NotificationKind.NewPlugin, NotificationKind.Reminder, NotificationKind.Countdown, NotificationKind.Pomodoro, NotificationKind.Plugin };

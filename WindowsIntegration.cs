@@ -4,6 +4,8 @@ using System;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
+using System.Text;
 using Microsoft.Win32;
 
 namespace AppShelf
@@ -295,6 +297,124 @@ namespace AppShelf
         }
 
         public void Dispose() { tickets.Dispose(); }
+    }
+
+    // Native .NET Framework WinRT projection. The caller must already own
+    // a registered application identity and class factory. No registry writes
+    // or application identity creation happen here.
+    internal sealed class WinRtNotificationSender
+    {
+        private readonly string appId;
+        private readonly Type managerType, notifierType, xmlType, toastType;
+        private readonly object notifier;
+        private bool initialized;
+
+        internal WinRtNotificationSender(string appId)
+        {
+            if (String.IsNullOrWhiteSpace(appId)) throw new ArgumentException("Missing app identity.", "appId");
+            this.appId = appId;
+            managerType = Resolve("Windows.UI.Notifications.ToastNotificationManager", "Windows.UI");
+            notifierType = Resolve("Windows.UI.Notifications.ToastNotifier", "Windows.UI");
+            xmlType = Resolve("Windows.Data.Xml.Dom.XmlDocument", "Windows.Data");
+            toastType = Resolve("Windows.UI.Notifications.ToastNotification", "Windows.UI");
+            notifier = managerType.GetMethod("CreateToastNotifier", new Type[] { typeof(string) }).Invoke(null, new object[] { appId });
+        }
+
+        internal static Type Resolve(string name, string assembly)
+        {
+            return Type.GetType(name + ", " + assembly + ", ContentType=WindowsRuntime", true);
+        }
+
+        // Limit XML text at the boundary, preserving surrogate pairs and
+        // replacing characters not permitted by XML 1.0. Plugin text is data.
+        private static string EscapeText(string text, int maxLength)
+        {
+            if (String.IsNullOrEmpty(text)) return String.Empty;
+            StringBuilder result = new StringBuilder(Math.Min(maxLength, text.Length));
+            for (int i = 0; i < text.Length && result.Length < maxLength; i++)
+            {
+                char c = text[i];
+                if (Char.IsHighSurrogate(c) && i + 1 < text.Length && Char.IsLowSurrogate(text[i + 1]))
+                {
+                    if (result.Length + 2 > maxLength) break;
+                    result.Append(c); result.Append(text[++i]);
+                }
+                else if (c == '\t' || c == '\r' || c == '\n' || (c >= 0x20 && c <= 0xD7FF) || (c >= 0xE000 && c <= 0xFFFD))
+                    result.Append(c);
+                else result.Append('\uFFFD');
+            }
+            return System.Security.SecurityElement.Escape(result.ToString());
+        }
+
+        internal static string BuildXml(string token, NotificationRequest request)
+        {
+            Guid id;
+            if (token == null || token.Length != 35 || !token.StartsWith("as:", StringComparison.Ordinal) ||
+                !Guid.TryParseExact(token.Substring(3), "N", out id))
+                throw new ArgumentException("Invalid activation ticket.", "token");
+            if (request == null) throw new ArgumentNullException("request");
+            bool explicitSound = request.Kind == NotificationKind.Countdown ||
+                request.Kind == NotificationKind.Pomodoro || request.Kind == NotificationKind.Reminder;
+            return "<toast launch=\"" + token + "\"><visual><binding template=\"ToastGeneric\"><text>" +
+                EscapeText(request.Title, 256) + "</text><text>" + EscapeText(request.Message, 4096) +
+                "</text></binding></visual>" + (explicitSound ? "<audio silent=\"true\"/>" : "") + "</toast>";
+        }
+
+        internal static object CreateToast(Type xmlType, Type toastType, string xml)
+        {
+            object document = Activator.CreateInstance(xmlType);
+            xmlType.GetMethod("LoadXml", new Type[] { typeof(string) }).Invoke(document, new object[] { xml });
+            return toastType.GetConstructor(new Type[] { xmlType }).Invoke(new object[] { document });
+        }
+
+        private void Show(object toast)
+        {
+            notifierType.GetMethod("Show", new Type[] { toastType }).Invoke(notifier, new object[] { toast });
+        }
+
+        private string ReadSetting()
+        {
+            return notifierType.GetProperty("Setting").GetValue(notifier, null).ToString();
+        }
+
+        private void Bootstrap()
+        {
+            // First-use registration can leave Setting unavailable until Show.
+            // Do not clear other AppShelf notifications or override OS settings.
+            object toast = CreateToast(xmlType, toastType,
+                "<toast><visual><binding template=\"ToastGeneric\"><text>AppShelf</text></binding></visual><audio silent=\"true\"/></toast>");
+            string tag = Guid.NewGuid().ToString("N").Substring(0, 16);
+            const string group = "as-init";
+            toastType.GetProperty("Tag").SetValue(toast, tag, null);
+            toastType.GetProperty("Group").SetValue(toast, group, null);
+            toastType.GetProperty("SuppressPopup").SetValue(toast, true, null);
+            toastType.GetProperty("ExpirationTime").SetValue(toast, DateTimeOffset.Now.AddSeconds(15), null);
+            Show(toast);
+            object history = managerType.GetProperty("History").GetValue(null, null);
+            Type historyType = Resolve("Windows.UI.Notifications.ToastNotificationHistory", "Windows.UI");
+            historyType.GetMethod("Remove", new Type[] { typeof(string), typeof(string), typeof(string) })
+                .Invoke(history, new object[] { tag, group, appId });
+        }
+
+        internal NativeNotificationDelivery Send(string token, NotificationRequest request)
+        {
+            string setting;
+            try { setting = ReadSetting(); }
+            catch (TargetInvocationException error)
+            {
+                if (initialized || error.InnerException == null ||
+                    error.InnerException.HResult != unchecked((int)0x80070490)) throw;
+                initialized = true; // at most one attempt in this sender
+                Bootstrap();
+                setting = ReadSetting();
+            }
+            initialized = true;
+            if (!String.Equals(setting, "Enabled", StringComparison.Ordinal)) return NativeNotificationDelivery.Suppressed;
+            object toast = CreateToast(xmlType, toastType, BuildXml(token, request));
+            toastType.GetProperty("ExpirationTime").SetValue(toast, DateTimeOffset.Now.Add(NotificationActivationTickets.DefaultLifetime), null);
+            Show(toast);
+            return NativeNotificationDelivery.Submitted;
+        }
     }
 
     internal static class NotificationService

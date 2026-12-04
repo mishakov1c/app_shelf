@@ -3051,6 +3051,7 @@ namespace AppShelf
         private bool _startupHidePending;
         private bool _explicitExitRequested;
         private bool _notificationNavigationClosed;
+        private NativeNotificationSession _nativeNotificationSession;
         private bool _sessionEnding;
         private Forms.NotifyIcon _trayIcon;
         // Session-local until the persistence/temporary-mode UX is agreed.
@@ -3864,11 +3865,32 @@ namespace AppShelf
             // Suppression is a handled outcome: callers must not show their
             // fallback notification or replay this request on unmute.
             if (_notificationsMuted) return true;
+            if (_nativeNotificationSession != null && _nativeNotificationSession.TryDeliver(request)) return true;
             return NotificationService.TryDeliver(request,
                 delegate { return _trayIcon != null && (!requireReadyTray || (_trayIcon.Visible && _trayIcon.Icon != null)); },
                 delegate(NotificationRequest notice) {
                     _trayIcon.ShowBalloonTip(notice.TimeoutMilliseconds, notice.Title, notice.Message, Forms.ToolTipIcon.Info);
                 });
+        }
+
+        // Attach only after the COM/WinRT transport is ready. Embedded windows
+        // and unsupported hosts keep the existing legacy delivery.
+        internal NativeNotificationSession AttachNativeNotifications(Func<string, NotificationRequest, NativeNotificationDelivery> sender)
+        {
+            Dispatcher.VerifyAccess();
+            if (_notificationNavigationClosed || _nativeNotificationSession != null)
+                throw new InvalidOperationException("Native notification session already closed or attached.");
+            _nativeNotificationSession = new NativeNotificationSession(new NotificationActivationTickets(), sender,
+                delegate(NotificationRequest request)
+                {
+                    if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        try { NavigateNotification(request); }
+                        catch (Exception error) { ConfigStore.Log(error); }
+                    }));
+                });
+            return _nativeNotificationSession;
         }
 
         private void CreateTray()
@@ -4197,6 +4219,7 @@ namespace AppShelf
         private void OnClosed(object sender, EventArgs e)
         {
             _notificationNavigationClosed = true;
+            if (_nativeNotificationSession != null) { _nativeNotificationSession.Dispose(); _nativeNotificationSession = null; }
             NotificationAudio.CancelPendingCustomSound();
             StopAutomaticUpdateMonitor();
             StopPluginRuntime();
