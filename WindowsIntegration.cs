@@ -5,6 +5,8 @@ using System.Diagnostics;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Text;
 using Microsoft.Win32;
 
@@ -414,6 +416,128 @@ namespace AppShelf
             toastType.GetProperty("ExpirationTime").SetValue(toast, DateTimeOffset.Now.Add(NotificationActivationTickets.DefaultLifetime), null);
             Show(toast);
             return NativeNotificationDelivery.Submitted;
+        }
+    }
+
+    // Windows SDK INotificationActivationCallback and IClassFactory ABI.
+    // COM-visible public interfaces/classes, internal construction only.
+    [ComVisible(true)]
+    [Guid("53E31837-6600-4A81-9395-75CFFE746F94")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface INativeToastActivationCallback
+    {
+        [PreserveSig]
+        int Activate([MarshalAs(UnmanagedType.LPWStr)] string app,
+            [MarshalAs(UnmanagedType.LPWStr)] string arguments, IntPtr input, uint count);
+    }
+
+    [ComVisible(true)]
+    [ClassInterface(ClassInterfaceType.None)]
+    public sealed class NativeToastActivationCallback : INativeToastActivationCallback
+    {
+        private readonly string appId;
+        private Func<string, bool> activate;
+        internal NativeToastActivationCallback(string appId, Func<string, bool> activate)
+        {
+            if (String.IsNullOrWhiteSpace(appId)) throw new ArgumentException("Missing app identity.", "appId");
+            if (activate == null) throw new ArgumentNullException("activate");
+            this.appId = appId; this.activate = activate;
+        }
+
+        public int Activate(string app, string arguments, IntPtr input, uint count)
+        {
+            if (!String.Equals(app, appId, StringComparison.Ordinal) || count != 0 ||
+                input != IntPtr.Zero || String.IsNullOrEmpty(arguments))
+                return unchecked((int)0x80070057);
+            Func<string, bool> handler = Interlocked.CompareExchange(ref activate, null, null);
+            if (handler == null) return 1;
+            try { return handler(arguments) ? 0 : 1; }
+            catch (Exception error) { return Marshal.GetHRForException(error); }
+        }
+
+        internal void Close() { Interlocked.Exchange(ref activate, null); }
+    }
+
+    [ComVisible(true)]
+    [Guid("00000001-0000-0000-C000-000000000046")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface INativeToastClassFactory
+    {
+        [PreserveSig]
+        int CreateInstance(IntPtr outer, ref Guid iid, out IntPtr instance);
+        [PreserveSig]
+        int LockServer([MarshalAs(UnmanagedType.Bool)] bool locked);
+    }
+
+    [ComVisible(true)]
+    [ClassInterface(ClassInterfaceType.None)]
+    public sealed class NativeToastClassFactory : INativeToastClassFactory
+    {
+        private readonly NativeToastActivationCallback callback;
+        internal NativeToastClassFactory(NativeToastActivationCallback callback)
+        {
+            if (callback == null) throw new ArgumentNullException("callback");
+            this.callback = callback;
+        }
+
+        public int CreateInstance(IntPtr outer, ref Guid iid, out IntPtr instance)
+        {
+            instance = IntPtr.Zero;
+            if (outer != IntPtr.Zero) return unchecked((int)0x80040110);
+            IntPtr unknown = IntPtr.Zero;
+            try
+            {
+                unknown = Marshal.GetIUnknownForObject(callback);
+                return Marshal.QueryInterface(unknown, ref iid, out instance);
+            }
+            catch (Exception error) { return Marshal.GetHRForException(error); }
+            finally { if (unknown != IntPtr.Zero) Marshal.Release(unknown); }
+        }
+
+        public int LockServer(bool locked) { return 0; }
+    }
+
+    // Registers only the running class object, not any persistent HKCU
+    // identity. Dispose on the apartment that registered it. The session
+    // and WPF navigation guard reject any callback racing with shutdown.
+    internal sealed class NativeToastClassRegistration : IDisposable
+    {
+        [DllImport("ole32.dll")]
+        private static extern int CoRegisterClassObject(ref Guid clsid, IntPtr factory, uint context, uint flags, out uint cookie);
+        [DllImport("ole32.dll")]
+        private static extern int CoRevokeClassObject(uint cookie);
+
+        private readonly int ownerThread;
+        private readonly NativeToastActivationCallback callback;
+        private readonly NativeToastClassFactory factory;
+        private uint cookie;
+
+        internal NativeToastClassRegistration(Guid clsid, NativeToastActivationCallback callback)
+        {
+            if (clsid == Guid.Empty) throw new ArgumentException("Empty CLSID.", "clsid");
+            if (callback == null) throw new ArgumentNullException("callback");
+            ownerThread = Thread.CurrentThread.ManagedThreadId;
+            this.callback = callback;
+            factory = new NativeToastClassFactory(callback);
+            IntPtr pointer = Marshal.GetComInterfaceForObject(factory, typeof(INativeToastClassFactory));
+            try
+            {
+                Marshal.ThrowExceptionForHR(CoRegisterClassObject(ref clsid, pointer, 4, 1, out cookie));
+            }
+            finally { Marshal.Release(pointer); }
+        }
+
+        internal bool Registered { get { return cookie != 0; } }
+
+        public void Dispose()
+        {
+            if (cookie == 0) return;
+            if (Thread.CurrentThread.ManagedThreadId != ownerThread)
+                throw new InvalidOperationException("Revoke native notification class on its owning apartment.");
+            callback.Close();
+            Marshal.ThrowExceptionForHR(CoRevokeClassObject(cookie));
+            cookie = 0;
+            GC.KeepAlive(factory);
         }
     }
 

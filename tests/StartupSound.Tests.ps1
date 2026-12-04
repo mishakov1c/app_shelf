@@ -67,6 +67,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.Serialization.Json;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows;
@@ -721,6 +722,53 @@ public static class StartupSoundTests
                 Assert(!w.IsVisible && Get(w, "_countdownWindow") == null &&
                     !session.TryActivate(tokens[4]), "Queued click reopened closed application");
             } finally { if (w.IsVisible) w.Close(); if (session != null) session.Dispose(); }
+        });
+        Case("production native COM callback and class factory enforce identity and lifetime", delegate {
+            string identity = "AppShelf.Test." + Guid.NewGuid().ToString("N");
+            NotificationRequest a = new NotificationRequest(NotificationKind.Countdown, 6000, "A", "Message");
+            NotificationRequest b = new NotificationRequest(NotificationKind.Reminder, 6000, "B", "Message");
+            List<NotificationRequest> posted = new List<NotificationRequest>();
+            List<string> tokens = new List<string>();
+            using (NativeNotificationSession session = new NativeNotificationSession(new NotificationActivationTickets(),
+                delegate(string token, NotificationRequest request) {
+                    tokens.Add(token); return NativeNotificationDelivery.Submitted;
+                }, delegate(NotificationRequest request) { posted.Add(request); }))
+            {
+                Assert(session.TryDeliver(a) && session.TryDeliver(b), "Failed to prepare native tickets");
+                NativeToastActivationCallback callback = new NativeToastActivationCallback(identity, session.TryActivate);
+                NativeToastClassFactory factory = new NativeToastClassFactory(callback);
+                Guid iid = typeof(INativeToastActivationCallback).GUID;
+                Guid invalid = Guid.NewGuid();
+                IntPtr pointer;
+                Assert(factory.CreateInstance(new IntPtr(1), ref iid, out pointer) == unchecked((int)0x80040110) &&
+                    pointer == IntPtr.Zero, "COM aggregation accepted");
+                Assert(factory.CreateInstance(IntPtr.Zero, ref invalid, out pointer) == unchecked((int)0x80004002) &&
+                    pointer == IntPtr.Zero, "Unsupported COM interface accepted");
+                Marshal.ThrowExceptionForHR(factory.CreateInstance(IntPtr.Zero, ref iid, out pointer));
+                try {
+                    Assert(pointer != IntPtr.Zero, "No callback pointer");
+                    INativeToastActivationCallback received = (INativeToastActivationCallback)Marshal.GetObjectForIUnknown(pointer);
+                    Assert(received.Activate("foreign", tokens[1], IntPtr.Zero, 0) == unchecked((int)0x80070057) &&
+                        received.Activate(identity, tokens[1], new IntPtr(1), 1) == unchecked((int)0x80070057) &&
+                        received.Activate(identity, null, IntPtr.Zero, 0) == unchecked((int)0x80070057), "Invalid callback accepted");
+                    Assert(received.Activate(identity, "as:" + Guid.NewGuid().ToString("N"), IntPtr.Zero, 0) == 1, "Unknown ticket accepted");
+                    Assert(received.Activate(identity, tokens[1], IntPtr.Zero, 0) == 0 &&
+                        received.Activate(identity, tokens[0], IntPtr.Zero, 0) == 0 &&
+                        received.Activate(identity, tokens[1], IntPtr.Zero, 0) == 1, "Incorrect COM activation result");
+                    Assert(posted.Count == 2 && Object.ReferenceEquals(posted[0], b) &&
+                        Object.ReferenceEquals(posted[1], a), "COM callback routed incorrectly");
+                    Assert(session.TryDeliver(a), "Final delivery failed");
+                    using (NativeToastClassRegistration registration = new NativeToastClassRegistration(Guid.NewGuid(), callback))
+                    {
+                        Assert(registration.Registered, "Running COM class did not register");
+                        registration.Dispose();
+                        Assert(!registration.Registered, "Running COM class did not revoke");
+                        registration.Dispose();
+                    }
+                    Assert(received.Activate(identity, tokens[2], IntPtr.Zero, 0) == 1 &&
+                        posted.Count == 2, "Revoked callback delivered");
+                } finally { Marshal.Release(pointer); GC.KeepAlive(factory); }
+            }
         });
         Case("notification navigation requires identified request", delegate {
             NotificationKind[] kinds = { NotificationKind.CoreUpdate, NotificationKind.PluginUpdate, NotificationKind.MixedUpdates,
