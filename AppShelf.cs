@@ -4225,8 +4225,13 @@ namespace AppShelf
             List<string> order = MergeBottomOrder(_config.BottomIndicatorOrder, KnownBottomOrder(compact));
             // Do not use the expanded built-in order to change legacy compact favorites.
             List<UIElement> cards = new List<UIElement>();
-            foreach (UIElement child in panel.Children)
-                if (GetBottomOrderKey(child) != null) cards.Add(child);
+            List<int> slots = new List<int>();
+            for (int i = 0; i < panel.Children.Count; i++)
+                if (GetBottomOrderKey(panel.Children[i]) != null)
+                {
+                    cards.Add(panel.Children[i]);
+                    slots.Add(i);
+                }
             // Stable sort by known position; unknown IDs retain their original order.
             for (int i = 1; i < cards.Count; i++)
             {
@@ -4246,9 +4251,13 @@ namespace AppShelf
             // Avoid reparenting if the order has not changed, preserving focus.
             for (int i = 0; i < cards.Count; i++)
             {
-                if (panel.Children[i] == cards[i]) continue;
-                panel.Children.Remove(cards[i]);
-                panel.Children.Insert(i, cards[i]);
+                if (panel.Children[slots[i]] == cards[i]) continue;
+                int current = panel.Children.IndexOf(cards[i]);
+                UIElement displaced = panel.Children[slots[i]];
+                panel.Children.RemoveAt(current);
+                panel.Children.RemoveAt(slots[i]);
+                panel.Children.Insert(slots[i], cards[i]);
+                panel.Children.Insert(current, displaced);
             }
         }
 
@@ -4571,7 +4580,7 @@ namespace AppShelf
         {
             // Show full weather and reminder text on multiple lines. Other
             // indicators remain single-line, and WrapPanel still reflows buttons.
-            bool multiline = key == "weather" || key == "reminders";
+            bool multiline = !compact && (key == "weather" || key == "reminders");
             TextBlock label = new TextBlock
             {
                 FontSize = compact ? 11 : 12,
@@ -4648,7 +4657,51 @@ namespace AppShelf
                 expand.Content = _bottomCompactExpanded ? UiLanguage.T("Свернуть ▴", "Less ▴") : UiLanguage.T("Подробнее ▾", "More ▾");
                 ApplyBottomPanelMode();
             };
-            _bottomCompactItems = new WrapPanel();
+            Button overflow = ActionButton("", false);
+            overflow.MinHeight = 32;
+            overflow.Margin = new Thickness(0, 0, 0, 8);
+            AdaptiveFooterStrip adaptive = new AdaptiveFooterStrip(overflow,
+                delegate(int count) { return UiLanguage.T("Ещё ", "More ") + count; }, 40);
+            adaptive.OverflowRequested += delegate(IList<UIElement> items)
+            {
+                ContextMenu menu = new ContextMenu();
+                foreach (UIElement element in items)
+                {
+                    FrameworkElement card = element as FrameworkElement;
+                    if (card == null || card.ContextMenu == null) continue;
+                    Button button = card as Button;
+                    TextBlock label = button == null ? null : button.Content as TextBlock;
+                    string key = GetBottomOrderKey(card);
+                    string caption = label != null ? label.Text :
+                        key == null ? UiLanguage.T("Индикатор", "Indicator") : BottomOrderCaption(key);
+                    MenuItem entry = new MenuItem { Header = new TextBlock { Text = caption } };
+                    entry.Click += delegate
+                    {
+                        Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            if (card.Parent != adaptive) return;
+                            ContextMenu source = card.ContextMenu;
+                            if (source == null) return;
+                            RoutedEventHandler closed = null;
+                            closed = delegate
+                            {
+                                source.Closed -= closed;
+                                source.ClearValue(ContextMenu.PlacementTargetProperty);
+                                source.ClearValue(ContextMenu.PlacementProperty);
+                            };
+                            source.Closed += closed;
+                            source.PlacementTarget = overflow;
+                            source.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
+                            source.IsOpen = true;
+                        }));
+                    };
+                    menu.Items.Add(entry);
+                }
+                menu.PlacementTarget = overflow;
+                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
+                menu.IsOpen = true;
+            };
+            _bottomCompactItems = adaptive;
             _bottomCompactItems.SizeChanged += delegate { AlignCompactExpandButton(); };
             _bottomCompactRow.Children.Add(_bottomCompactItems);
 
@@ -4842,13 +4895,13 @@ namespace AppShelf
             DetachAutomaticUpdateIndicator();
             // Temporarily detach plugin cards before rebuilding the compact favorites.
             if (_pluginWidgets != null) _pluginWidgets.AttachIndicatorPanel(null);
-            _bottomCompactItems.Children.Clear();
+            ((AdaptiveFooterStrip)_bottomCompactItems).ClearCards();
             if (mode == "compact" && !expanded)
             {
                 foreach (string key in BottomPanelFavorites(_config))
                     if (BottomIndicatorEnabled(key))
                         _bottomCompactItems.Children.Add(BottomIndicatorButton(key, true));
-                if (_bottomCompactItems.Children.Count == 0 && AutomaticUpdateCount == 0 &&
+                if (_bottomCompactItems.Children.Count == 1 && AutomaticUpdateCount == 0 &&
                     (_pluginWidgets == null || _pluginWidgets.IndicatorCount == 0))
                     _bottomCompactItems.Children.Add(Text(UiLanguage.T("Нет выбранных показателей", "No indicators selected"), 12, MutedBrush));
             }
