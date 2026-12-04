@@ -4664,7 +4664,7 @@ namespace AppShelf
                 delegate(int count) { return UiLanguage.T("Ещё ", "More ") + count; }, 40);
             adaptive.OverflowRequested += delegate(IList<UIElement> items)
             {
-                ContextMenu menu = new ContextMenu();
+                ContextMenu overflowMenu = new ContextMenu();
                 foreach (UIElement element in items)
                 {
                     FrameworkElement card = element as FrameworkElement;
@@ -4695,11 +4695,11 @@ namespace AppShelf
                             source.IsOpen = true;
                         }));
                     };
-                    menu.Items.Add(entry);
+                    overflowMenu.Items.Add(entry);
                 }
-                menu.PlacementTarget = overflow;
-                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
-                menu.IsOpen = true;
+                overflowMenu.PlacementTarget = overflow;
+                overflowMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
+                overflowMenu.IsOpen = true;
             };
             _bottomCompactItems = adaptive;
             _bottomCompactItems.SizeChanged += delegate { AlignCompactExpandButton(); };
