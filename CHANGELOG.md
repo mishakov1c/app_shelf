@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [2.32.0-beta.2] — 2026-12-04
+
+### Русский
+- По замечаниям к первой бете переработан внешний вид менеджера: текстовые вкладки с подчёркиванием активной вкладки, компактные карточки каталога с пиктограммами, поиск с подсказкой.
+- Поля и кнопки каталога высотой 32 DIP, промежутки между действиями 8 DIP; выбор версии и действия выровнены в одну строку, в узком окне кнопки переносятся ниже.
+- Сохранены функции каталога из beta.1, правила проверки пакетов, скачивания, установки и обновлений. Полная автоматическая регрессия с проверками геометрии прошла; требуется ручная приёмка внешнего вида и функций каталога. Перед обновлением сохраните резервную копию.
+
+### English
+- Refined plugin manager following beta.1 feedback: underlined text tabs, compact catalog cards with icons and a search placeholder.
+- Catalog controls are 32 DIP high with 8 DIP spacing between actions; the version selector and actions share a row, with actions moving below in narrow windows.
+- Preserves beta.1 catalog functionality, validation, downloads, installation and updates. Automated regression including layout checks passed; visual and functional desktop acceptance remains required. Back up before updating.
+
 ## [2.32.0-beta.1] — 2026-12-04
 
 ### Русский

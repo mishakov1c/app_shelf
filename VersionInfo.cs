@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.32.0.0")]
 [assembly: AssemblyFileVersion("2.32.0.0")]
-[assembly: AssemblyInformationalVersion("2.32.0-beta.1")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.32.0-beta.1")]
+[assembly: AssemblyInformationalVersion("2.32.0-beta.2")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.32.0-beta.2")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "В менеджере плагинов появился каталог официальных плагинов: Сеть, Буфер обмена и Мой день. Поиск, проверка версий, скачивание и явная установка; резервный список при отсутствии сети. Новые плагины не включаются автоматически.")]
+    "Компактный каталог плагинов: текстовые вкладки с подчёркиванием, карточки с пиктограммами, поиск с подсказкой и выровненные контролы высотой 32 DIP. При уменьшении ширины действия переносятся под выбор версии. Логика установки не изменена.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "The plugin manager now includes a catalog of official plugins: Network, Clipboard and My Day. Search, version checks, download and explicit installation; offline fallback. New plugins are not enabled automatically.")]
+    "Compact plugin catalog: underlined text tabs, icon cards, search hint and aligned 32 DIP controls. Actions move below the version selector in narrow windows. Installation behavior is unchanged.")]
