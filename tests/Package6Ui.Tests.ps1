@@ -1499,7 +1499,33 @@ public static class Package6Tests
                 Assert(ButtonWithTag(manager, "PluginCatalogInstall:appshelf.network").IsEnabled &&
                     ButtonWithTag(manager, "PluginCatalogDownload:appshelf.network").IsEnabled, "Catalog actions missing");
                 var search = Controls<TextBox>(manager).Find(x => Object.Equals(x.Tag, "PluginCatalogSearch"));
+                var refresh = ButtonWithTag(manager, "PluginCatalogRefresh");
+                var download = ButtonWithTag(manager, "PluginCatalogDownload:appshelf.network");
+                var install = ButtonWithTag(manager, "PluginCatalogInstall:appshelf.network");
+                var source = ButtonWithTag(manager, "PluginCatalogSource:appshelf.network");
+                var activeTab = ButtonWithTag(manager, "PluginTabCatalog");
+                var otherTab = ButtonWithTag(manager, "PluginTabInstalled");
+                Assert(activeTab.Background == Brushes.Transparent && activeTab.BorderBrush == FluentUi.Accent &&
+                    activeTab.BorderThickness.Bottom == 2 && activeTab.BorderThickness.Left == 0 &&
+                    otherTab.BorderBrush == Brushes.Transparent, "Tabs must use underline without filled button chrome");
+                foreach (FrameworkElement control in new FrameworkElement[] { search, refresh, choices, download, install, source, activeTab, otherTab })
+                    Assert(Math.Abs(control.ActualHeight - 32) < 0.6, "Catalog control height is not 32 DIP: " + control.Tag);
+                Assert(Math.Abs(search.TranslatePoint(new Point(0, 0), manager).Y - refresh.TranslatePoint(new Point(0, 0), manager).Y) < 0.6 &&
+                    refresh.TranslatePoint(new Point(0, 0), manager).X - search.TranslatePoint(new Point(search.ActualWidth, 0), manager).X >= 7.5,
+                    "Search and refresh not aligned or lack spacing");
+                Assert(Math.Abs(choices.TranslatePoint(new Point(0, 0), manager).Y - download.TranslatePoint(new Point(0, 0), manager).Y) < 0.6 &&
+                    Math.Abs(download.TranslatePoint(new Point(0, 0), manager).Y - source.TranslatePoint(new Point(0, 0), manager).Y) < 0.6,
+                    "Wide catalog actions are not on the same row");
+                manager.Width = manager.MinWidth; Drain(); manager.UpdateLayout(); Drain();
+                Assert(download.TranslatePoint(new Point(0, 0), manager).Y >= choices.TranslatePoint(new Point(0, choices.ActualHeight), manager).Y + 7.5,
+                    "Narrow catalog must move actions below version");
+                manager.Width = 760; Drain(); manager.UpdateLayout(); Drain();
+                Assert(Math.Abs(choices.TranslatePoint(new Point(0, 0), manager).Y - download.TranslatePoint(new Point(0, 0), manager).Y) < 0.6,
+                    "Wide catalog row did not restore");
+                var hint = Controls<TextBlock>(manager).Find(x => Object.Equals(x.Tag, "PluginCatalogSearchHint"));
+                Assert(hint != null && hint.IsVisible, "Search hint missing");
                 search.Text = "Буфер"; Drain();
+                Assert(hint.Visibility == Visibility.Collapsed, "Search hint overlaps input");
                 Assert(!Controls<Border>(manager).Exists(x => Object.Equals(x.Tag, "PluginCatalog:appshelf.network")) &&
                     Controls<Border>(manager).Exists(x => Object.Equals(x.Tag, "PluginCatalog:mishakov1c.clipboard")), "Catalog search failed");
                 Click(ButtonWithTag(manager, "PluginTabInstalled"));
