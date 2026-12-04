@@ -114,10 +114,40 @@ namespace AppShelfNativeToastProbe
             finally { if (instance != IntPtr.Zero) Marshal.Release(instance); GC.KeepAlive(factory); }
         }
 
+        private static void PrintFailure(string stage, Exception error)
+        {
+            Console.Error.WriteLine("FAIL stage: " + stage);
+            for (Exception current = error; current != null; current = current.InnerException)
+            {
+                Console.Error.WriteLine(current.GetType().FullName + " HRESULT=0x" +
+                    unchecked((uint)current.HResult).ToString("X8") + ": " + current.Message);
+                if (!string.IsNullOrEmpty(current.StackTrace)) Console.Error.WriteLine(current.StackTrace);
+            }
+        }
+
+        public static void TestDiagnostics()
+        {
+            System.IO.TextWriter previous = Console.Error;
+            using (System.IO.StringWriter buffer = new System.IO.StringWriter())
+            {
+                try
+                {
+                    Console.SetError(buffer);
+                    PrintFailure("test-boundary", new InvalidOperationException("outer-test",
+                        new COMException("inner-test", unchecked((int)0x800401F0))));
+                    string result = buffer.ToString();
+                    Check(result.Contains("test-boundary") && result.Contains("outer-test") &&
+                        result.Contains("inner-test") && result.Contains("HRESULT=0x800401F0"),
+                        "Diagnostics lost nested HRESULT or stage");
+                }
+                finally { Console.SetError(previous); }
+            }
+        }
+
         private static void DeleteOwnKey(string path, bool owned)
         {
             if (!owned) return;
-            try { Registry.CurrentUser.DeleteSubKeyTree(path, false); }
+            try { Registry.CurrentUser.DeleteSubKeyTree(path, false); Console.WriteLine("Removed HKCU\\" + path); }
             catch (Exception e) { Console.Error.WriteLine("Cleanup failed; remove HKCU\\" + path + ": " + e.Message); throw; }
         }
 
@@ -131,7 +161,7 @@ namespace AppShelfNativeToastProbe
             Thread thread = new Thread(delegate()
             {
                 try { RunShellProbe(); }
-                catch (Exception e) { error = e; }
+                catch (Exception e) { error = e; PrintFailure("interactive worker", e); }
             });
             thread.SetApartmentState(ApartmentState.MTA);
             thread.Start();
@@ -153,10 +183,13 @@ namespace AppShelfNativeToastProbe
             Callback callback = new Callback(app);
             Factory factory = new Factory(callback);
             Console.WriteLine("Temporary keys (HKCU):\n" + appKey + "\n" + comKey);
+            string stage = "check temporary key collisions";
             try
             {
                 using (RegistryKey old = Registry.CurrentUser.OpenSubKey(appKey)) Check(old == null, "AUMID collision");
                 using (RegistryKey old = Registry.CurrentUser.OpenSubKey(comKey)) Check(old == null, "CLSID collision");
+                stage = "create temporary CLSID registration";
+                Console.WriteLine("STEP " + stage);
                 using (RegistryKey key = Registry.CurrentUser.CreateSubKey(comKey))
                 {
                     ownsCom = true;
@@ -167,37 +200,62 @@ namespace AppShelfNativeToastProbe
                         local.SetValue(null, "\"" + exe + "\" -NoProfile -NonInteractive -Command \"exit 2\"", RegistryValueKind.String);
                     }
                 }
+                stage = "obtain COM class factory pointer";
+                Console.WriteLine("STEP " + stage);
                 factoryPointer = Marshal.GetComInterfaceForObject(factory, typeof(IClassFactory));
+                stage = "CoRegisterClassObject";
+                Console.WriteLine("STEP " + stage);
                 Marshal.ThrowExceptionForHR(CoRegisterClassObject(ref clsid, factoryPointer, 4, 1, out cookie));
+                stage = "register temporary AUMID";
+                Console.WriteLine("STEP " + stage);
                 using (RegistryKey key = Registry.CurrentUser.CreateSubKey(appKey))
                 {
                     ownsApp = true;
                     key.SetValue("DisplayName", "AppShelf isolated toast probe");
                     key.SetValue("CustomActivator", clsid.ToString("B"));
                 }
+                stage = "CreateToastNotifier";
+                Console.WriteLine("STEP " + stage);
                 object notifier = manager.GetMethod("CreateToastNotifier", new Type[] { typeof(string) }).Invoke(null, new object[] { app });
+                stage = "read notification setting";
+                Console.WriteLine("STEP " + stage);
                 Type notifierType = Type.GetType("Windows.UI.Notifications.ToastNotifier, Windows.UI, ContentType=WindowsRuntime", true);
-                Check(notifierType.GetProperty("Setting").GetValue(notifier, null).ToString() == "Enabled", "Notifications disabled");
+                string setting = notifierType.GetProperty("Setting").GetValue(notifier, null).ToString();
+                Console.WriteLine("Notification setting: " + setting);
+                Check(setting == "Enabled", "Notifications disabled: " + setting);
+                stage = "load WinRT toast types";
                 Type xmlType = Type.GetType("Windows.Data.Xml.Dom.XmlDocument, Windows.Data, ContentType=WindowsRuntime", true);
                 Type toastType = Type.GetType("Windows.UI.Notifications.ToastNotification, Windows.UI, ContentType=WindowsRuntime", true);
                 attemptedDelivery = true;
                 foreach (string id in new string[] { "A", "B" })
                 {
+                    stage = "construct toast " + id;
+                    Console.WriteLine("STEP " + stage);
                     object xml = Activator.CreateInstance(xmlType);
                     string payload = "<toast launch=\"probe:" + id + "\"><visual><binding template=\"ToastGeneric\"><text>AppShelf probe " + id + "</text><text>Click B first, then A in Notification Center.</text></binding></visual><audio silent=\"true\"/></toast>";
                     xmlType.GetMethod("LoadXml", new Type[] { typeof(string) }).Invoke(xml, new object[] { payload });
                     object toast = toastType.GetConstructor(new Type[] { xmlType }).Invoke(new object[] { xml });
                     toastType.GetProperty("Tag").SetValue(toast, id, null);
                     toastType.GetProperty("Group").SetValue(toast, "probe", null);
+                    stage = "Show toast " + id;
+                    Console.WriteLine("STEP " + stage);
                     notifierType.GetMethod("Show", new Type[] { toastType }).Invoke(notifier, new object[] { toast });
+                    Console.WriteLine("Show returned: " + id);
                     GC.KeepAlive(toast);
                 }
+                stage = "wait for real callbacks";
                 Console.WriteLine("Click B, then A. Waiting up to 120 seconds.");
                 Stopwatch timer = Stopwatch.StartNew();
                 while (callback.Snapshot().Length < 2 && timer.ElapsedMilliseconds < 120000) Thread.Sleep(100);
                 string[] order = callback.Snapshot();
                 Console.WriteLine("Received: " + string.Join(", ", order));
                 Check(order.Length == 2 && order[0] == "probe:B" && order[1] == "probe:A", "Real callback missing or wrong order");
+            }
+            catch (Exception e)
+            {
+                // Log the original failure before cleanup can throw another exception.
+                PrintFailure(stage, e);
+                throw;
             }
             finally
             {
@@ -296,4 +354,6 @@ Write-Host 'PASS managed COM callback through IUnknown and native vtable (not sh
 Write-Host 'PASS .NET Framework WinRT toast creation and separate launch payloads (not delivery)'
 [AppShelfNativeToastProbe.Probe]::TestFactory()
 Write-Host 'PASS managed class factory and callback, no persistent registration'
+[AppShelfNativeToastProbe.Probe]::TestDiagnostics()
+Write-Host 'PASS nested exception and HRESULT diagnostics'
 if ($Interactive) { [AppShelfNativeToastProbe.Probe]::RunInteractive() }
