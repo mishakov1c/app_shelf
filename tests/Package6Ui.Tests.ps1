@@ -1439,6 +1439,33 @@ public static class Package6Tests
                 Assert(invoked == 1 && !menu.IsOpen, "Last menu command did not invoke/close normally");
             } finally { menu.IsOpen = false; w.Close(); }
         });
+        Case("official catalog validates identity and uses explicit offline fallback", delegate {
+            string root = Path.Combine(ConfigStore.DirectoryPath, "catalog-test");
+            DateTime now = new DateTime(2026, 12, 4, 0, 0, 0, DateTimeKind.Utc);
+            var bundled = AppUpdate.ReadCatalogWithCache(root, delegate { throw new IOException("offline"); }, now);
+            Assert(bundled.Bundled && !bundled.FromCache && bundled.Entries.Length == 3 && bundled.Error != null,
+                "Initial offline catalog missing");
+            Assert(bundled.Entries[0].Id == "appshelf.network" && bundled.Entries[1].Id == "mishakov1c.clipboard" &&
+                bundled.Entries[2].Id == "appshelf.myday", "Wrong public plugin identities");
+            var document = new AppUpdate.CatalogDocument { Schema = 1, Plugins = bundled.Entries };
+            var fresh = AppUpdate.ReadCatalogWithCache(root, delegate { return document; }, now);
+            Assert(!fresh.Bundled && !fresh.FromCache && fresh.CheckedUtc == now, "Online catalog state incorrect");
+            document.Plugins[0].Repository = "other/app_shelf_network";
+            var cached = AppUpdate.ReadCatalogWithCache(root, delegate { return document; }, now.AddMinutes(1));
+            Assert(cached.FromCache && !cached.Bundled && cached.Entries[0].Repository == "mishakov1c/app_shelf_network" &&
+                cached.CheckedUtc == now && cached.Error != null, "Invalid catalog overwrote good cache");
+            document.Plugins[0].Repository = document.Plugins[1].Repository;
+            cached = AppUpdate.ReadCatalogWithCache(root, delegate { return document; }, now.AddMinutes(2));
+            Assert(cached.FromCache && cached.Entries[0].Repository != cached.Entries[1].Repository,
+                "Duplicate source accepted");
+            document.Plugins[0].Repository = "mishakov1c/app_shelf_network";
+            document.Plugins[0].Id = "../escape";
+            cached = AppUpdate.ReadCatalogWithCache(root, delegate { return document; }, now.AddMinutes(3));
+            Assert(cached.FromCache && cached.Entries[0].Id == "appshelf.network", "Unsafe catalog ID accepted");
+            Assert(AppUpdate.IsCatalogRepository("mishakov1c/app_shelf_workout") &&
+                !AppUpdate.IsCatalogRepository("other/app_shelf_workout") &&
+                !AppUpdate.IsCatalogRepository("mishakov1c/app_shelf_../escape"), "Future official repository boundary");
+        });
         Case("plugin manager displays installed and invalid packages", delegate {
             Seed("normal", 1); MainWindow w = Open();
             string profile = Path.Combine(ConfigStore.DirectoryPath, "PluginUiCase");

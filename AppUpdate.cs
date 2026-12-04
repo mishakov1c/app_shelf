@@ -282,7 +282,7 @@ namespace AppShelf
             return null; // Not every 403 is a rate limit.
         }
 
-        private static T ReadGithub<T>(string address, bool allowRedirect = true)
+        private static T ReadGithub<T>(string address, bool allowRedirect = true, int maxBytes = 8 * 1024 * 1024)
         {
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create(address);
             request.Method = "GET";
@@ -302,7 +302,7 @@ namespace AppShelf
                     int count;
                     while ((count = input.Read(block, 0, block.Length)) != 0)
                     {
-                        if (buffer.Length + count > 8 * 1024 * 1024)
+                        if (buffer.Length + count > maxBytes)
                             throw new InvalidDataException(LocalizeText("Слишком большой ответ GitHub.", "GitHub response is too large."));
                         buffer.Write(block, 0, count);
                     }
@@ -328,6 +328,127 @@ namespace AppShelf
             }
         }
 
+        // The official directory is metadata only. It never supplies executable
+        // URLs, hashes or credentials; packages still go through the release validator.
+        internal const string CatalogAddress = "https://raw.githubusercontent.com/mishakov1c/app_shelf/main/plugin-catalog.json";
+        private const string CatalogSeed = @"{""schema"":1,""plugins"":[{""id"":""appshelf.network"",""repository"":""mishakov1c/app_shelf_network"",""nameRu"":""Сеть"",""nameEn"":""Network"",""descriptionRu"":""Мониторинг доступности интернета, DNS, маршрутов и VPN."",""descriptionEn"":""Internet availability, DNS, routing and VPN diagnostics."",""minCore"":""2.31.0""},{""id"":""mishakov1c.clipboard"",""repository"":""mishakov1c/app_shelf_clipboard"",""nameRu"":""Буфер обмена"",""nameEn"":""Clipboard"",""descriptionRu"":""Локальная история буфера обмена, поиск и быстрый доступ."",""descriptionEn"":""Local clipboard history, search and quick access."",""minCore"":""2.31.0""},{""id"":""appshelf.myday"",""repository"":""mishakov1c/app_shelf_myday"",""nameRu"":""Мой день"",""nameEn"":""My Day"",""descriptionRu"":""Дела и напоминания, календарь и статистика выполнения."",""descriptionEn"":""Daily tasks, reminders, calendar and completion statistics."",""minCore"":""2.31.0""}]}";
+        [DataContract]
+        internal sealed class CatalogEntry
+        {
+            [DataMember(Name = "id", IsRequired = true)] public string Id;
+            [DataMember(Name = "repository", IsRequired = true)] public string Repository;
+            [DataMember(Name = "nameRu", IsRequired = true)] public string NameRu;
+            [DataMember(Name = "nameEn", IsRequired = true)] public string NameEn;
+            [DataMember(Name = "descriptionRu", IsRequired = true)] public string DescriptionRu;
+            [DataMember(Name = "descriptionEn", IsRequired = true)] public string DescriptionEn;
+            [DataMember(Name = "minCore", IsRequired = true)] public string MinCore;
+            internal bool Compatible { get { return InstalledVersion().CompareTo(ParseVersion(MinCore)) >= 0; } }
+        }
+
+        [DataContract]
+        internal sealed class CatalogDocument
+        {
+            [DataMember(Name = "schema", IsRequired = true)] public int Schema;
+            [DataMember(Name = "plugins", IsRequired = true)] public CatalogEntry[] Plugins;
+        }
+
+        internal sealed class CatalogResult
+        {
+            internal CatalogEntry[] Entries;
+            internal DateTime? CheckedUtc;
+            internal bool FromCache, Bundled;
+            internal string Error;
+        }
+
+        internal static bool IsCatalogRepository(string repository)
+        {
+            return ValidPluginRepository(repository) &&
+                repository.StartsWith(Owner + "/app_shelf_", StringComparison.Ordinal);
+        }
+
+        private static bool CatalogText(string value, int limit)
+        {
+            if (String.IsNullOrWhiteSpace(value) || value.Length > limit) return false;
+            foreach (char ch in value) if (Char.IsControl(ch)) return false;
+            return true;
+        }
+
+        internal static CatalogDocument ValidateCatalog(CatalogDocument document)
+        {
+            if (document == null || document.Schema != 1 || document.Plugins == null || document.Plugins.Length > 64)
+                throw new InvalidDataException(LocalizeText("Некорректный каталог плагинов.", "Invalid plugin catalog."));
+            HashSet<string> ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> repos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (CatalogEntry entry in document.Plugins)
+            {
+                if (entry == null || !IsCatalogRepository(entry.Repository) ||
+                    String.IsNullOrEmpty(entry.Id) || !PluginPackageStore.IsValidCatalogId(entry.Id) ||
+                    !ids.Add(entry.Id) || !repos.Add(entry.Repository) ||
+                    !CatalogText(entry.NameRu, 100) || !CatalogText(entry.NameEn, 100) ||
+                    !CatalogText(entry.DescriptionRu, 400) || !CatalogText(entry.DescriptionEn, 400) ||
+                    entry.MinCore == null || PluginVersion(entry.MinCore) != entry.MinCore)
+                    throw new InvalidDataException(LocalizeText("Некорректная или повторяющаяся запись каталога.", "Invalid or duplicate catalog entry."));
+            }
+            return document;
+        }
+
+        internal static CatalogDocument ParseCatalog(string json)
+        {
+            if (json == null || Encoding.UTF8.GetByteCount(json) > 128 * 1024)
+                throw new InvalidDataException("Catalog size limit exceeded.");
+            using (MemoryStream input = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                return ValidateCatalog((CatalogDocument)new DataContractJsonSerializer(typeof(CatalogDocument)).ReadObject(input));
+        }
+
+        internal static CatalogResult ReadCatalogWithCache(string root, Func<CatalogDocument> fetch, DateTime now)
+        {
+            return SingleFlight("catalog:" + Path.GetFullPath(root), delegate
+            {
+                string path = Path.Combine(root, "catalog-v1.json");
+                try
+                {
+                    CatalogDocument document = ValidateCatalog(fetch());
+                    using (MemoryStream buffer = new MemoryStream())
+                    {
+                        new DataContractJsonSerializer(typeof(CatalogDocument)).WriteObject(buffer, document);
+                        SaveCache(path, new CachedFeed { CheckedUtcTicks = now.Ticks, Json = Encoding.UTF8.GetString(buffer.ToArray()) });
+                    }
+                    return new CatalogResult { Entries = document.Plugins, CheckedUtc = now };
+                }
+                catch (Exception error)
+                {
+                    CachedFeed saved = LoadCache(path);
+                    DateTime? checkedUtc = CacheTime(saved);
+                    if (checkedUtc.HasValue && checkedUtc.Value <= now)
+                        try { return new CatalogResult { Entries = ParseCatalog(saved.Json).Plugins,
+                            CheckedUtc = checkedUtc, FromCache = true, Error = error.Message }; }
+                        catch (Exception invalidCache) { ConfigStore.Log(invalidCache); }
+                    return new CatalogResult { Entries = ParseCatalog(CatalogSeed).Plugins, Bundled = true, Error = error.Message };
+                }
+            });
+        }
+
+        internal static CatalogResult ReadPluginCatalog()
+        {
+            return ReadCatalogWithCache(CacheRoot, delegate {
+                return ReadGithub<CatalogDocument>(CatalogAddress, false, 128 * 1024);
+            }, DateTime.UtcNow);
+        }
+
+        // Future owner-published catalog entries need no new core build. Keep
+        // this transport separate from existing third-party installed updates.
+        internal static PluginCheckResult CheckCatalogReleases(CatalogEntry entry)
+        {
+            if (entry == null || !IsCatalogRepository(entry.Repository)) throw new InvalidDataException("Invalid catalog source.");
+            string repository = entry.Repository;
+            if (UsesPublicFeed(repository)) return CheckPluginManually(repository, "0.0.0");
+            string root = Path.Combine(CacheRoot, "catalog-releases-v1", repository.Replace("/", "__"));
+            return CheckPluginManuallyWithCache(repository, "0.0.0", root, delegate(string source) {
+                return ValidatePublicFeed(ReadGithub<PublicReleaseFeed>(
+                    "https://raw.githubusercontent.com/" + source + "/update-feed/releases.json", false), source, true);
+            }, DateTime.UtcNow);
+        }
+
         internal static bool UsesPublicFeed(string repository)
         {
             return repository == Owner + "/" + Repository ||
@@ -349,9 +470,9 @@ namespace AppShelf
                 : root;
         }
 
-        private static string ValidatePublicFeed(PublicReleaseFeed feed, string repository)
+        private static string ValidatePublicFeed(PublicReleaseFeed feed, string repository, bool catalogSource = false)
         {
-            if (!UsesPublicFeed(repository) || feed == null || feed.Schema != 1 ||
+            if (!(UsesPublicFeed(repository) || (catalogSource && IsCatalogRepository(repository))) || feed == null || feed.Schema != 1 ||
                 !String.Equals(feed.Repository, repository, StringComparison.Ordinal) ||
                 feed.Releases == null || feed.Releases.Count > 1000)
                 throw new InvalidDataException(LocalizeText("Некорректный публичный манифест обновлений.", "Invalid public update manifest."));
