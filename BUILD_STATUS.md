@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47269059460) · release-beta: AppShelf 2.30.0-beta.4 · 2026-12-04 04:46 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47262128533) · release-beta: AppShelf 2.30.0-beta.3 · 2026-12-04 03:50 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47269059460) · release-beta: AppShelf 2.30.0-beta.4 · 2026-12-04 04:46 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47152421883) · docs: plan adaptive single-row footer for AppShelf 2.31.0 · 2026-12-03 16:35 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47269631469) · Fix C# local name collision in footer overflow handler · 2026-12-04 04:51 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
