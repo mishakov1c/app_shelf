@@ -174,11 +174,10 @@ namespace AppShelf
             if (parent != null) parent.Children.Remove(_automaticUpdateIndicator);
         }
 
-        private void PlaceAutomaticUpdateIndicator(string mode, bool expanded)
+        private void PlaceAutomaticUpdateIndicator()
         {
             if (AutomaticUpdateCount == 0) return;
-            WrapPanel target = mode == "categories" ? (_pluginWidgets == null ? null : _pluginWidgets.IndicatorHost) :
-                mode == "compact" && !expanded ? _bottomCompactItems : _bottomFullMonitors;
+            WrapPanel target = _bottomCompactItems;
             if (target == null) return;
             if (_automaticUpdateIndicator == null)
             {
@@ -195,11 +194,6 @@ namespace AppShelf
                 ContextMenu menu = new ContextMenu();
                 menu.Items.Add(MenuAction(UiLanguage.T("Открыть обновления…", "Open updates…"), delegate { ShowAutomaticUpdateWindow(this); }));
                 AttachBottomContextMenu(card, menu);
-                card.SizeChanged += delegate
-                {
-                    if (NormalizeBottomPanelMode(_config.BottomPanelMode) == "compact")
-                        AlignCompactExpandButton();
-                };
                 _automaticUpdateIndicator = card;
             }
             UpdateAutomaticIndicatorText();
@@ -208,11 +202,7 @@ namespace AppShelf
                 DetachAutomaticUpdateIndicator();
                 target.Children.Add(_automaticUpdateIndicator);
             }
-            // The categories host is shared with plugin indicators but this
-            // built-in indicator is not a plugin placement and is never saved.
-            if (mode == "categories" && _pluginWidgets != null)
-                _pluginWidgets.AttachIndicatorPanel(null);
-            SortBottomIndicatorPanel(target, mode == "compact" && !expanded);
+            SortBottomIndicatorPanel(target, true);
         }
 
         private static string AutomaticNoticeCaption(AppUpdate.UpdateNotice notice)

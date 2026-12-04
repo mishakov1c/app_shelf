@@ -2980,17 +2980,8 @@ namespace AppShelf
         private TextBlock _pomodoro;
         private TextBlock _rdpStatus;
         private Border _monitorBorder;
-        private WrapPanel _bottomFullMonitors;
         private StackPanel _bottomPanelLayout;
-        private DockPanel _bottomCompactRow;
-        private Button _bottomExpandButton;
-        private WrapPanel _bottomCompactItems;
-        private System.Windows.Controls.Primitives.UniformGrid _bottomCategoryTabs;
-        private readonly Dictionary<string, Button> _bottomCategoryButtons =
-            new Dictionary<string, Button>(StringComparer.Ordinal);
-        private WrapPanel _bottomCategoryDetails;
-        private string _bottomOpenCategory;
-        private bool _bottomCompactExpanded;
+        private AdaptiveFooterStrip _bottomCompactItems;
         private Border _weatherChip;
         private Border _pomodoroChip;
         private Border _countdownChip;
@@ -3669,8 +3660,6 @@ namespace AppShelf
             footer.Child = footerStack;
             _monitorBorder = new Border { Padding = new Thickness(0, 0, 0, 1) };
             footerStack.Children.Add(_monitorBorder);
-            WrapPanel monitors = new WrapPanel { Orientation = Orientation.Horizontal };
-            _monitorBorder.Child = monitors;
             _weather = Text(UiLanguage.T("Погода: укажи город", "Weather: set city"), 12, WhiteBrush);
             // The detailed weather chip must also keep full conditions visible.
             _weather.TextWrapping = TextWrapping.Wrap;
@@ -3705,15 +3694,8 @@ namespace AppShelf
             AttachBottomIndicatorMenu(_countdownChip, "countdown", false);
             AttachBottomIndicatorMenu(_rdpChip, "rdp", false);
             AttachBottomIndicatorMenu(_remindersChip, "reminders", false);
-            monitors.Children.Add(_weatherChip);
-            monitors.Children.Add(_pomodoroChip);
-            monitors.Children.Add(_countdownChip);
-            monitors.Children.Add(_rdpChip);
-            monitors.Children.Add(_remindersChip);
-            _bottomFullMonitors = monitors;
             InitializeBottomPanelLayouts();
             CreatePluginWidgetSurface();
-            _bottomPanelLayout.Children.Add(_pluginWidgets.IndicatorHost);
             _status = Text("", 11.5, WhiteBrush);
             _status.TextTrimming = TextTrimming.CharacterEllipsis;
             _status.TextWrapping = TextWrapping.Wrap;
@@ -4244,15 +4226,13 @@ namespace AppShelf
         {
             if (key == "updates") return AutomaticUpdateCount == 0;
             if (key.StartsWith("plugin:", StringComparison.Ordinal)) return false;
-            return !BottomIndicatorEnabled(key) ||
-                (NormalizeBottomPanelMode(_config.BottomPanelMode) == "compact" && !_bottomCompactExpanded &&
-                 !BottomPanelFavorites(_config).Contains(key));
+            return !BottomIndicatorEnabled(key) || !BottomPanelFavorites(_config).Contains(key);
         }
 
         private void BeginBottomOrderEdit()
         {
             if (!_canSave || _bottomOrderDraft != null || _monitorBorder == null) return;
-            bool compact = NormalizeBottomPanelMode(_config.BottomPanelMode) == "compact" && !_bottomCompactExpanded;
+            bool compact = true;
             _bottomOrderDraft = MergeBottomOrder(_config.BottomIndicatorOrder, KnownBottomOrder(compact));
             _bottomOrderSelected = _bottomOrderDraft.Count == 0 ? null : _bottomOrderDraft[0];
             _bottomOrderReset = false;
@@ -4437,7 +4417,7 @@ namespace AppShelf
             if (_bottomOrderDraft == null || !_canSave) return false;
             AppConfig pending = _config.Copy();
             pending.BottomIndicatorOrder = _bottomOrderReset ? null :
-                MergeBottomOrder(_bottomOrderDraft, KnownBottomOrder(false));
+                MergeBottomOrder(_bottomOrderDraft, KnownBottomOrder(true));
             if (!SaveConfigChanges(pending)) return false;
             EndBottomOrderEdit();
             return true;
@@ -4467,11 +4447,6 @@ namespace AppShelf
         // Legacy favorite IDs remain serialized for migration and downgrade.
         private static bool IsLegacyNetworkKey(string key)
         { return key == "network1" || key == "network2" || key == "route"; }
-
-        private static string NormalizeBottomPanelMode(string value)
-        {
-            return "compact";
-        }
 
         private static List<string> BottomPanelCategories(AppConfig config)
         {
@@ -4560,8 +4535,7 @@ namespace AppShelf
 
         private Button BottomIndicatorButton(string key, bool compact)
         {
-            // Show full weather and reminder text on multiple lines. Other
-            // indicators remain single-line, and WrapPanel still reflows buttons.
+            // A single adaptive row uses full bound text with ellipsis and a tooltip.
             bool multiline = !compact && (key == "weather" || key == "reminders");
             TextBlock label = new TextBlock
             {
@@ -4579,6 +4553,8 @@ namespace AppShelf
             Button button = ActionButton("", false);
             button.Content = label;
             button.ToolTip = BottomIndicatorName(key) + UiLanguage.T(". Нажми для открытия инструмента.", ". Click to open the tool.");
+            if (key != "weather")
+                button.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("Text") { Source = label });
             if (key == "weather")
                 button.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("ToolTip")
                 {
@@ -4593,28 +4569,7 @@ namespace AppShelf
             };
             SetBottomOrderKey(button, key);
             AttachBottomIndicatorMenu(button, key, compact);
-            if (compact)
-                button.SizeChanged += delegate { AlignCompactExpandButton(); };
             return button;
-        }
-
-        // Match the tallest visible compact indicator, not the height of the
-        // entire WrapPanel (which may contain several rows on narrow windows).
-        private void AlignCompactExpandButton()
-        {
-            if (_bottomExpandButton == null || _bottomCompactItems == null) return;
-            double height = 0;
-            foreach (UIElement child in (_bottomCompactExpanded ? _bottomFullMonitors : _bottomCompactItems).Children)
-            {
-                FrameworkElement item = child as FrameworkElement;
-                if (item != null && item.ActualHeight > height)
-                    height = item.ActualHeight;
-            }
-            if (height <= 0) return;
-            height = Math.Max(_bottomExpandButton.MinHeight, height);
-            if (Double.IsNaN(_bottomExpandButton.Height) ||
-                Math.Abs(_bottomExpandButton.Height - height) > 0.5)
-                _bottomExpandButton.Height = height;
         }
 
         private void InitializeBottomPanelLayouts()
@@ -4623,18 +4578,9 @@ namespace AppShelf
             _bottomPanelLayout = new StackPanel();
             _monitorBorder.Child = _bottomPanelLayout;
 
-            _bottomCompactRow = new DockPanel { LastChildFill = true };
-            _bottomPanelLayout.Children.Add(_bottomCompactRow);
-            Button expand = ActionButton(UiLanguage.T("Подробнее ▾", "More ▾"), false);
-            _bottomExpandButton = expand;
-            expand.MinWidth = 98;
-            // Match the indicator cards' bottom spacing and their live height.
-            expand.Margin = new Thickness(8, 0, 0, 5);
-            expand.VerticalAlignment = VerticalAlignment.Top;
-            DockPanel.SetDock(expand, Dock.Right);
-            // Legacy expand button is no longer part of the visual tree.
             Button overflow = ActionButton("", false);
             overflow.MinHeight = 32;
+            overflow.Tag = "AdaptiveFooterOverflow";
             overflow.Margin = new Thickness(0, 0, 0, 8);
             AdaptiveFooterStrip adaptive = new AdaptiveFooterStrip(overflow,
                 delegate(int count) { return UiLanguage.T("Ещё ", "More ") + count; }, 40);
@@ -4678,69 +4624,7 @@ namespace AppShelf
                 overflowMenu.IsOpen = true;
             };
             _bottomCompactItems = adaptive;
-            _bottomCompactItems.SizeChanged += delegate { AlignCompactExpandButton(); };
-            _bottomCompactRow.Children.Add(_bottomCompactItems);
-
-            _bottomCategoryTabs = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = 3 };
-            _bottomPanelLayout.Children.Add(_bottomCategoryTabs);
-            foreach (string category in new string[] { "network", "weather", "time" })
-            {
-                string chosen = category;
-                Button button = ActionButton("", false);
-                button.Tag = chosen;
-                button.Style = FluentUi.BottomCategoryButtonStyle();
-                button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                button.Padding = new Thickness(8, 7, 8, 7);
-                button.Margin = new Thickness(3, 0, 3, 0);
-                Grid card = new Grid();
-                card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                card.Children.Add(FluentUi.BottomCategoryIcon(category));
-                TextBlock title = Text(category == "network" ? "RDP" : category == "weather" ? UiLanguage.T("Погода", "Weather") : UiLanguage.T("Время", "Time"), 12, WhiteBrush);
-                title.TextAlignment = TextAlignment.Center;
-                title.Margin = new Thickness(0, 3, 0, 3);
-                Grid.SetRow(title, 1);
-                card.Children.Add(title);
-                TextBlock summary = Text("", 11, MutedBrush);
-                summary.TextAlignment = TextAlignment.Center;
-                summary.TextTrimming = TextTrimming.CharacterEllipsis;
-                System.Windows.Data.MultiBinding binding = new System.Windows.Data.MultiBinding
-                {
-                    Converter = new BottomCategorySummary(this, category),
-                    Mode = System.Windows.Data.BindingMode.OneWay
-                };
-                foreach (TextBlock source in new TextBlock[] { _rdpStatus, _weather, _countdownText, _pomodoro })
-                    binding.Bindings.Add(new System.Windows.Data.Binding("Text") { Source = source });
-                // The configuration object is replaced when settings are saved.
-                binding.Bindings.Add(new System.Windows.Data.Binding("Tag") { Source = _bottomCategoryTabs });
-                summary.SetBinding(TextBlock.TextProperty, binding);
-                Grid.SetRow(summary, 2);
-                card.Children.Add(summary);
-                button.Content = card;
-                button.ToolTip = category == "network" ? UiLanguage.T("Антипростой RDP", "RDP keep-awake") :
-                    category == "weather" ? UiLanguage.T("Прогноз погоды", "Weather forecast") : UiLanguage.T("Таймер, Помодоро и напоминания", "Timer, Pomodoro and reminders");
-                if (category == "weather") AttachBottomIndicatorMenu(button, "weather", false);
-                else
-                {
-                    ContextMenu categoryMenu = new ContextMenu();
-                    categoryMenu.Items.Add(MenuAction(UiLanguage.T("Раскрыть или свернуть категорию", "Expand or collapse category"),
-                        delegate { button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }));
-                    categoryMenu.Items.Add(MenuAction(UiLanguage.T("Настроить нижнюю панель…", "Configure bottom panel…"),
-                        delegate { ShowSettingsSection("appearance-panel"); }));
-                    AttachBottomContextMenu(button, categoryMenu);
-                }
-                button.Click += delegate
-                {
-                    _bottomOpenCategory = _bottomOpenCategory == chosen ? null : chosen;
-                    RefreshBottomCategoryDetails();
-                };
-                _bottomCategoryButtons.Add(chosen, button);
-            }
-            _bottomCategoryDetails = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
-            _bottomPanelLayout.Children.Add(_bottomCategoryDetails);
-            _bottomPanelLayout.Children.Add(_bottomFullMonitors);
-            _bottomFullMonitors.SizeChanged += delegate { if (_bottomCompactExpanded) AlignCompactExpandButton(); };
+            _bottomPanelLayout.Children.Add(adaptive);
 
             ContextMenu menu = new ContextMenu();
             MenuItem configure = new MenuItem { Header = UiLanguage.T("Состав, порядок и настройки панели…", "Panel contents, order and settings…") };
@@ -4770,119 +4654,38 @@ namespace AppShelf
             };
         }
 
-        private sealed class BottomCategorySummary : System.Windows.Data.IMultiValueConverter
-        {
-            private readonly MainWindow _window;
-            private readonly string _category;
-            public BottomCategorySummary(MainWindow window, string category) { _window = window; _category = category; }
-            public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
-            {
-                AppConfig config = _window._config;
-                if (_category == "network")
-                    return config.RdpKeepAwake ? System.Convert.ToString(values[0]).Replace("RDP: ", "") : UiLanguage.T("RDP выключен", "RDP disabled");
-                if (_category == "weather")
-                {
-                    if (!config.ShowWeather) return UiLanguage.T("Погода выключена", "Weather disabled");
-                    string weather = System.Convert.ToString(values[1]);
-                    // Extract only the current temperature from the existing live indicator.
-                    System.Text.RegularExpressions.Match temperature =
-                        System.Text.RegularExpressions.Regex.Match(weather, @"-?\d+ °C");
-                    return temperature.Success ? temperature.Value : weather.Replace(UiLanguage.T("Погода: ", "Weather: "), "");
-                }
-                string countdown = System.Convert.ToString(values[2]);
-                string pomodoro = System.Convert.ToString(values[3]);
-                if (config.ShowPomodoro && (pomodoro.Contains("▶") || config.ShowCountdownTimer == false))
-                    return pomodoro.Replace(UiLanguage.T("Помодоро: ", "Pomodoro: "), "");
-                if (config.ShowCountdownTimer != false) return countdown.Replace(UiLanguage.T("Таймер: ", "Timer: "), "");
-                return UiLanguage.T("Таймеры выключены", "Timers disabled");
-            }
-            public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
-            {
-                throw new NotSupportedException();
-            }
-        }
-
-        private void RefreshBottomCategoryDetails()
-        {
-            if (_bottomCategoryDetails == null) return;
-            _bottomCategoryDetails.Children.Clear();
-            if (_bottomOpenCategory == null)
-            {
-                _bottomCategoryDetails.Visibility = Visibility.Collapsed;
-                return;
-            }
-            foreach (string key in BottomPanelKeys)
-            {
-                bool categoryMatch = _bottomOpenCategory == "network"
-                    ? key == "rdp"
-                    : _bottomOpenCategory == "weather" ? key == "weather"
-                    : (key == "pomodoro" || key == "countdown" || key == "reminders");
-                if (categoryMatch && BottomIndicatorEnabled(key))
-                    _bottomCategoryDetails.Children.Add(BottomIndicatorButton(key, false));
-            }
-            SortBottomIndicatorPanel(_bottomCategoryDetails, false);
-            _bottomCategoryDetails.Visibility = _bottomCategoryDetails.Children.Count == 0
-                ? Visibility.Collapsed : Visibility.Visible;
-        }
-
         private void ApplyBottomPanelMode()
         {
             if (_bottomPanelLayout == null || _config == null) return;
-            string mode = NormalizeBottomPanelMode(_config.BottomPanelMode);
-            _bottomCategoryTabs.Tag = _config;
-            List<string> categories = BottomPanelCategories(_config);
-            _bottomCategoryTabs.Columns = categories.Count;
-            _bottomCategoryTabs.Children.Clear();
-            foreach (string category in categories)
-                _bottomCategoryTabs.Children.Add(_bottomCategoryButtons[category]);
-            if (_bottomOpenCategory != null && !categories.Contains(_bottomOpenCategory))
-                _bottomOpenCategory = null;
-            if (mode != "compact" && _bottomCompactExpanded)
+            // Preserve existing plugin instances and detach only obsolete built-ins.
+            List<string> selected = BottomPanelFavorites(_config);
+            List<UIElement> obsolete = new List<UIElement>();
+            foreach (UIElement child in _bottomCompactItems.Children)
             {
-                _bottomCompactExpanded = false;
-                ((Button)_bottomCompactRow.Children[0]).Content = UiLanguage.T("Подробнее ▾", "More ▾");
+                string key = GetBottomOrderKey(child);
+                if (key == null)
+                {
+                    if (child is TextBlock) obsolete.Add(child);
+                    continue;
+                }
+                if (key == "updates" || key.StartsWith("plugin:", StringComparison.Ordinal)) continue;
+                if (!selected.Contains(key) || !BottomIndicatorEnabled(key)) obsolete.Add(child);
             }
-            _bottomCompactRow.Visibility = mode == "compact" ? Visibility.Visible : Visibility.Collapsed;
-            _bottomCategoryTabs.Visibility = mode == "categories" ? Visibility.Visible : Visibility.Collapsed;
-            _bottomFullMonitors.Visibility = mode == "detailed" ||
-                (mode == "compact" && _bottomCompactExpanded) ? Visibility.Visible : Visibility.Collapsed;
-            bool expanded = mode == "compact" && _bottomCompactExpanded;
-            // Keep the toggle visible, but show exactly one set of built-in indicators.
-            if (expanded && _bottomFullMonitors.Parent != _bottomCompactRow)
+            foreach (UIElement child in obsolete) _bottomCompactItems.Children.Remove(child);
+            foreach (string key in selected)
             {
-                _bottomPanelLayout.Children.Remove(_bottomFullMonitors);
-                _bottomCompactRow.Children.Add(_bottomFullMonitors);
+                if (!BottomIndicatorEnabled(key)) continue;
+                bool exists = false;
+                foreach (UIElement child in _bottomCompactItems.Children)
+                    if (GetBottomOrderKey(child) == key) { exists = true; break; }
+                if (!exists) _bottomCompactItems.Children.Add(BottomIndicatorButton(key, true));
             }
-            else if (!expanded && _bottomFullMonitors.Parent == _bottomCompactRow)
-            {
-                _bottomCompactRow.Children.Remove(_bottomFullMonitors);
-                _bottomPanelLayout.Children.Insert(_bottomPanelLayout.Children.IndexOf(_bottomCategoryDetails) + 1, _bottomFullMonitors);
-            }
-            _bottomCompactItems.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
-            // One transient update indicator follows the active wrapping host.
+            if (_pluginWidgets != null) _pluginWidgets.AttachIndicatorPanel(_bottomCompactItems);
             DetachAutomaticUpdateIndicator();
-            // Temporarily detach plugin cards before rebuilding the compact favorites.
-            if (_pluginWidgets != null) _pluginWidgets.AttachIndicatorPanel(null);
-            ((AdaptiveFooterStrip)_bottomCompactItems).ClearCards();
-            if (mode == "compact" && !expanded)
-            {
-                foreach (string key in BottomPanelFavorites(_config))
-                    if (BottomIndicatorEnabled(key))
-                        _bottomCompactItems.Children.Add(BottomIndicatorButton(key, true));
-                if (_bottomCompactItems.Children.Count == 1 && AutomaticUpdateCount == 0 &&
-                    (_pluginWidgets == null || _pluginWidgets.IndicatorCount == 0))
-                    _bottomCompactItems.Children.Add(Text(UiLanguage.T("Нет выбранных показателей", "No indicators selected"), 12, MutedBrush));
-            }
-            if (_pluginWidgets != null)
-                _pluginWidgets.AttachIndicatorPanel(mode == "categories" ? null :
-                    mode == "compact" && !expanded ? _bottomCompactItems : _bottomFullMonitors);
-            PlaceAutomaticUpdateIndicator(mode, expanded);
-            SortBottomIndicatorPanel(_bottomFullMonitors, false);
+            PlaceAutomaticUpdateIndicator();
             SortBottomIndicatorPanel(_bottomCompactItems, true);
-            if (_pluginWidgets != null) SortBottomIndicatorPanel(_pluginWidgets.IndicatorHost, false);
-            if (mode == "compact") AlignCompactExpandButton();
-            if (mode != "categories") _bottomCategoryDetails.Visibility = Visibility.Collapsed;
-            else RefreshBottomCategoryDetails();
+            if (_bottomCompactItems.Children.Count == 1)
+                _bottomCompactItems.Children.Add(Text(UiLanguage.T("Нет выбранных показателей", "No indicators selected"), 12, MutedBrush));
         }
 
         // Network availability is an expected state of a weather widget. Do
@@ -7209,16 +7012,6 @@ namespace AppShelf
                 else ShowError(UiLanguage.T("Не удалось запустить «", "Could not launch «") + item.Name + "».", ex);
             }
             catch (Exception ex) { ShowError(UiLanguage.T("Не удалось запустить «", "Could not launch «") + item.Name + "».", ex); }
-        }
-
-        private void SetBottomPanelMode(string mode)
-        {
-            if (mode != "compact" && mode != "categories" && mode != "detailed") return;
-            if (!_canSave) { ShowSaveDisabled(); return; }
-            if (NormalizeBottomPanelMode(_config.BottomPanelMode) == mode) return;
-            AppConfig pending = _config.Copy();
-            pending.BottomPanelMode = mode;
-            if (SaveConfigChanges(pending)) ApplyBottomPanelMode();
         }
 
         private void SetAppSounds(bool enabled)
