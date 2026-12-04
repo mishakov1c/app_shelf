@@ -370,14 +370,15 @@ namespace AppShelf
                 Assert(state.ObserveCatalog(seed).Count == 0 && state.KnownCatalogIds == null, "Seed must not initialize known catalog");
                 var firstCatalog = new AppUpdate.CatalogResult { Entries = seed.Entries, CheckedUtc = now };
                 Assert(state.ObserveCatalog(firstCatalog).Count == 0 && state.KnownCatalogIds.Count == seed.Entries.Length, "First online observation is silent");
-                var entry = new AppUpdate.CatalogEntry { Id = "appshelf.future", Repository = "mishakov1c/app_shelf_future", NameRu = "Новый", NameEn = "New",
-                    DescriptionRu = "Описание", DescriptionEn = "Description", MinCore = "1.0.0" };
+                var entry = new AppUpdate.CatalogEntry { Id = "appshelf.future", Repository = "mishakov1c/app_shelf_future", NameRu = "\u041d\u043e\u0432\u044b\u0439", NameEn = "New",
+                    DescriptionRu = "\u041e\u043f\u0438\u0441\u0430\u043d\u0438\u0435", DescriptionEn = "Description", MinCore = "1.0.0" };
                 var changed = new System.Collections.Generic.List<AppUpdate.CatalogEntry>(seed.Entries); changed.Add(entry);
                 var observation = new AppUpdate.CatalogResult { Entries = changed.ToArray(), CheckedUtc = now.AddHours(1), FromCache = true };
                 Assert(state.ObserveCatalog(observation).Count == 0 && !state.KnownCatalogIds.Contains(entry.Id), "Cache must not discover new ID");
                 observation.FromCache = false; observation.Error = "offline";
                 Assert(state.ObserveCatalog(observation).Count == 0 && !state.KnownCatalogIds.Contains(entry.Id), "Error must not discover new ID");
                 observation.Error = null;
+                Assert(AppUpdate.ValidateCatalog(new AppUpdate.CatalogDocument { Schema = 1, Plugins = observation.Entries }) != null, "New catalog fixture must be valid");
                 Assert(state.ObserveCatalog(observation).Count == 1 && state.KnownCatalogIds.Contains(entry.Id), "New compatible ID not discovered");
                 entry.NameEn = "Renamed";
                 Assert(state.ObserveCatalog(observation).Count == 0, "Rename is not new plugin");
