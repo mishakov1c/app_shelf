@@ -379,10 +379,17 @@ namespace AppShelf
                 Assert(state.ObserveCatalog(observation).Count == 0 && !state.KnownCatalogIds.Contains(entry.Id), "Error must not discover new ID");
                 observation.Error = null;
                 Assert(AppUpdate.ValidateCatalog(new AppUpdate.CatalogDocument { Schema = 1, Plugins = observation.Entries }) != null, "New catalog fixture must be valid");
+                Assert(entry.Compatible, "Compatible fixture rejected by installed assembly version " + AppUpdate.InstalledVersion());
                 Assert(state.ObserveCatalog(observation).Count == 1 && state.KnownCatalogIds.Contains(entry.Id), "New compatible ID not discovered");
                 entry.NameEn = "Renamed";
                 Assert(state.ObserveCatalog(observation).Count == 0, "Rename is not new plugin");
                 Assert(state.ObserveCatalog(firstCatalog).Count == 0 && state.ObserveCatalog(observation).Count == 0, "Removed and returned ID repeated");
+                var incompatible = new AppUpdate.CatalogEntry { Id = "appshelf.future-incompatible", Repository = "mishakov1c/app_shelf_future_incompatible",
+                    NameRu = "Future", NameEn = "Future", DescriptionRu = "Requires newer core", DescriptionEn = "Requires newer core", MinCore = "99999.0.0" };
+                changed.Add(incompatible);
+                var incompatibleObservation = new AppUpdate.CatalogResult { Entries = changed.ToArray(), CheckedUtc = now.AddHours(2) };
+                Assert(!incompatible.Compatible && state.ObserveCatalog(incompatibleObservation).Count == 0 &&
+                    state.KnownCatalogIds.Contains(incompatible.Id), "Incompatible catalog ID must be remembered without a notification");
                 AppUpdate.SaveAutoState(path, state, true);
                 var restored = AppUpdate.LoadAutoState(path);
                 Assert(restored.KnownCatalogIds.Contains(entry.Id) && restored.ObserveCatalog(observation).Count == 0, "Known catalog IDs lost on restart");
@@ -485,7 +492,8 @@ namespace AppShelf
     foreach ($reference in @('System.dll','System.Core.dll','System.Runtime.Serialization.dll','System.Xml.dll')) {
         [void]$parameters.ReferencedAssemblies.Add($reference)
     }
-    $result = $provider.CompileAssemblyFromSource($parameters, [string[]]@($source, $harness))
+    $versionSource = [IO.File]::ReadAllText((Join-Path $root 'VersionInfo.cs'))
+    $result = $provider.CompileAssemblyFromSource($parameters, [string[]]@($source, $harness, $versionSource))
     if ($result.Errors.HasErrors) { throw ($result.Errors | Out-String) }
     $count = $result.CompiledAssembly.GetType('AppShelf.BetaChannelTests').GetMethod('Run').Invoke($null, $null)
     Write-Host "Beta channel: $count passed."
