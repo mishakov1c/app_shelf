@@ -350,6 +350,13 @@ public static class IndependentAudit
         }
         finally { w.Close(); }
     }
+    private static List<FrameworkElement> FooterCards(MainWindow w)
+    {
+        List<FrameworkElement> cards = new List<FrameworkElement>();
+        foreach (FrameworkElement child in ((WrapPanel)Get(w, "_bottomCompactItems")).Children)
+            if (MainWindow.GetBottomOrderKey(child) != null) cards.Add(child);
+        return cards;
+    }
     private static void PanelSettings()
     {
         MainWindow w = Open();
@@ -357,19 +364,10 @@ public static class IndependentAudit
         {
             modal = delegate(Window d)
             {
-                // Appearance now contains several ComboBox controls before the panel.
-                // Identify the lower-panel selector by its unique detailed option.
-                ComboBox combo = Controls<ComboBox>(d).Find(delegate(ComboBox candidate)
-                {
-                    return candidate.Items.Count == 3 && candidate.Items[2] is ComboBoxItem &&
-                        Convert.ToString(((ComboBoxItem)candidate.Items[2]).Tag) == "detailed";
-                });
-                Assert(combo != null, "Bottom panel mode selector missing");
-                foreach (object value in combo.Items)
-                {
-                    ComboBoxItem option = value as ComboBoxItem;
-                    if (option != null && Convert.ToString(option.Tag) == "compact") combo.SelectedItem = option;
-                }
+                Assert(!Controls<ComboBox>(d).Exists(candidate => candidate.Items.Count == 3 &&
+                    candidate.Items[2] is ComboBoxItem &&
+                    Convert.ToString(((ComboBoxItem)candidate.Items[2]).Tag) == "detailed"),
+                    "Obsolete bottom panel mode selector returned");
                 ListBox favorites = Controls<ListBox>(d)[0];
                 foreach (ListBoxItem row in favorites.Items) ((CheckBox)row.Content).IsChecked = false;
                 for (int i = 0; i < favorites.Items.Count; i++)
@@ -386,37 +384,28 @@ public static class IndependentAudit
             Call(w, "ShowSettings");
             string warning; bool safe;
             AppConfig loaded = ConfigStore.Load(out warning, out safe);
-            Assert(loaded.BottomPanelMode == "compact" && loaded.BottomPanelFavorites.Count == 3 && loaded.BottomPanelFavorites[0] == "route" &&
-                loaded.BottomPanelFavorites[1] == "reminders" && loaded.BottomPanelFavorites[2] == "countdown",
-                "Settings dialog lost favorite order or mode");
-            WrapPanel items = (WrapPanel)Get(w, "_bottomCompactItems");
-            Assert(items.Children.Count == 2 &&
-                ((TextBlock)((Button)items.Children[0]).Content).Text == ((TextBlock)Get(w, "_remindersChipText")).Text,
-                "Compact display differs from saved favorite order");
-            Button expand = (Button)((DockPanel)Get(w, "_bottomCompactRow")).Children[0];
-            Click(expand);
+            Assert(loaded.BottomPanelMode == "compact" && loaded.BottomPanelFavorites.Contains("reminders") &&
+                loaded.BottomPanelFavorites.Contains("countdown") &&
+                loaded.BottomPanelFavorites.IndexOf("reminders") < loaded.BottomPanelFavorites.IndexOf("countdown"),
+                "Settings dialog lost indicator order");
+            List<FrameworkElement> cards = FooterCards(w);
+            Assert(cards.Count == 2 && MainWindow.GetBottomOrderKey(cards[0]) == "reminders" &&
+                ((TextBlock)((Button)cards[0]).Content).Text == ((TextBlock)Get(w, "_remindersChipText")).Text,
+                "Adaptive display differs from saved order");
             ContextMenu menu = ((Border)Get(w, "_footerBorder")).ContextMenu;
-            ((MenuItem)menu.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            System.Windows.Controls.Primitives.UniformGrid groups =
-                (System.Windows.Controls.Primitives.UniformGrid)Get(w, "_bottomCategoryTabs");
-            foreach (Button category in groups.Children)
-            {
-                Click(category);
-                WrapPanel details = (WrapPanel)Get(w, "_bottomCategoryDetails");
-                if (groups.Children.IndexOf(category) == 2)
-                    Assert(details.Visibility == Visibility.Visible && details.Children.Count >= 2, "Time tools absent");
-                else Assert(details.Visibility == Visibility.Collapsed, "Disabled category rendered tools");
-                Click(category);
-                Assert(details.Visibility == Visibility.Collapsed, "Category did not collapse");
-            }
-            ((MenuItem)menu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            Assert(((WrapPanel)Get(w, "_bottomFullMonitors")).Visibility == Visibility.Collapsed &&
-                Convert.ToString(expand.Content) == "Подробнее ▾", "Mode switch retained stale expansion");
+            Assert(menu != null && !Controls<Button>(w).Exists(x => Convert.ToString(x.Content) == "Подробнее ▾"),
+                "General menu missing or old expand button present");
             string before = File.ReadAllText(ConfigStore.FilePath); int errors = Errors;
+            modal = delegate(Window d) {
+                foreach (ListBoxItem row in Controls<ListBox>(d)[0].Items)
+                    if (Convert.ToString(((CheckBox)row.Content).Tag) == "reminders") ((CheckBox)row.Content).IsChecked = false;
+                Click(Button(d, "Сохранить"));
+            };
             using (FileStream locked = new FileStream(ConfigStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
-                ((MenuItem)menu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Call(w, "ShowSettings");
             Assert(Errors == errors + 1 && File.ReadAllText(ConfigStore.FilePath) == before &&
-                ((AppConfig)Get(w, "_config")).BottomPanelMode == "compact", "Failed mode save changed settings");
+                ((AppConfig)Get(w, "_config")).BottomPanelFavorites.Contains("reminders") &&
+                FooterCards(w)[0] == cards[0], "Failed indicator settings save changed memory, disk or live cards");
         }
         finally { w.Close(); }
     }
@@ -499,18 +488,38 @@ public static class IndependentAudit
         {
             AppConfig data = (AppConfig)Get(w, "_config");
             data.BottomPanelMode = mode; data.ShowNetwork = true; data.ShowWeather = true;
+            data.ShowPomodoro = true; data.ShowCountdownTimer = true; data.RdpKeepAwake = true;
             data.BottomPanelFavorites = new List<string> { "reminders", "countdown", "weather", "route" };
+            data.BottomPanelCategories = new List<string> { "weather", "time" };
+            ((TextBlock)Get(w, "_weather")).Text = "Длинный прогноз погоды: облачно, сильный ветер, продолжительные осадки";
             Call(w, "UpdateMonitorVisibility");
             w.Width = width * scale; w.Height = 580 * scale;
             ((FrameworkElement)w.Content).LayoutTransform = new ScaleTransform(scale, scale);
-            if (mode == "compact") Click((Button)((DockPanel)Get(w, "_bottomCompactRow")).Children[0]);
-            if (mode == "categories") Click((Button)((System.Windows.Controls.Primitives.UniformGrid)Get(w, "_bottomCategoryTabs")).Children[2]);
-            Drain();
+            Drain(); w.UpdateLayout();
             Border border = (Border)Get(w, "_monitorBorder");
             FrameworkElement content = (FrameworkElement)w.Content;
             Rect r = border.TransformToAncestor(content).TransformBounds(new Rect(border.RenderSize));
             Assert(r.Bottom <= content.ActualHeight + 0.5 && r.Left >= 0 &&
                 r.Right <= content.ActualWidth + 0.5, "Bottom panel outside client");
+            WrapPanel strip = (WrapPanel)Get(w, "_bottomCompactItems");
+            Assert(strip.ActualHeight <= 40.5, "Adaptive footer wrapped");
+            List<FrameworkElement> cards = FooterCards(w);
+            Assert(cards.Count == (mode == "compact" ? 3 : mode == "categories" ? 4 : 5), "Legacy visibility migration mismatch");
+            Button overflow = Controls<Button>(strip).Find(x => Object.Equals(x.Tag, "AdaptiveFooterOverflow"));
+            Assert(overflow != null, "Overflow control missing");
+            bool hidden = false;
+            foreach (FrameworkElement card in cards) {
+                if (!card.IsVisible) { hidden = true; continue; }
+                Assert(!hidden, "Visible cards are not an ordered prefix");
+                Rect bounds = card.TransformToAncestor(strip).TransformBounds(new Rect(card.RenderSize));
+                Assert(bounds.Left >= -0.5 && bounds.Right <= strip.ActualWidth + 0.5 &&
+                    bounds.Top >= -0.5 && bounds.Bottom <= strip.ActualHeight + 0.5, "Visible card clipped");
+            }
+            Assert(overflow.IsVisible == hidden, "Overflow does not match hidden cards");
+            w.Width = 1500 * scale; Drain(); w.UpdateLayout();
+            List<FrameworkElement> after = FooterCards(w);
+            Assert(after.Count == cards.Count, "Resize lost indicators");
+            for (int i=0;i<cards.Count;i++) Assert(cards[i] == after[i], "Resize replaced or reordered live indicator");
             Picture(w, "panel-" + mode + "-" + scale.ToString(CultureInfo.InvariantCulture) + "-" + width);
         }
         finally { w.Close(); }
@@ -563,7 +572,7 @@ public static class IndependentAudit
         Case("edit preserves occurrence parentId", EditOccurrence);
         Case("quick/custom intervals, validation, cancellation and save failure", Intervals);
         Case("history filters preserve all stored records", CleanupScopes);
-        Case("panel settings order, categories, switching and save failure", PanelSettings);
+        Case("adaptive panel settings order, visibility and save failure", PanelSettings);
         Case("nearest reminder title/date and empty state on bottom button", ReminderChipShowsNearest);
         foreach (string kind in new string[] { "quick", "custom", "confirm", "alert", "history" })
             foreach (bool minimum in new bool[] { false, true })
