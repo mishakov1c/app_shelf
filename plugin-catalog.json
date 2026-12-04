@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "appshelf.network",
+      "repository": "mishakov1c/app_shelf_network",
+      "nameRu": "Сеть",
+      "nameEn": "Network",
+      "descriptionRu": "Мониторинг доступности интернета, DNS, маршрутов и VPN.",
+      "descriptionEn": "Internet availability, DNS, routing and VPN diagnostics.",
+      "minCore": "2.31.0"
+    },
+    {
+      "id": "mishakov1c.clipboard",
+      "repository": "mishakov1c/app_shelf_clipboard",
+      "nameRu": "Буфер обмена",
+      "nameEn": "Clipboard",
+      "descriptionRu": "Локальная история буфера обмена, поиск и быстрый доступ.",
+      "descriptionEn": "Local clipboard history, search and quick access.",
+      "minCore": "2.31.0"
+    },
+    {
+      "id": "appshelf.myday",
+      "repository": "mishakov1c/app_shelf_myday",
+      "nameRu": "Мой день",
+      "nameEn": "My Day",
+      "descriptionRu": "Дела и напоминания, календарь и статистика выполнения.",
+      "descriptionEn": "Daily tasks, reminders, calendar and completion statistics.",
+      "minCore": "2.31.0"
+    }
+  ]
+}
