@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [2.30.0-beta.5] — 2026-12-04
+
+### Русский
+- Пропущенное перенесённое дело учитывается по исходному дню. Активные и выполненные дела сохраняют перенесённый срок. Исправление накопленной истории при запуске, без изменения идентификаторов и дублей; фактический срок сохраняется для восстановления.
+- Полная регрессия SQLite, снимков API и восстановления прошла. Перед обновлением сохраните резервную копию. Ручная проверка ещё требуется.
+
+### English
+- Forward-moved skipped tasks are counted on their original day. Active and completed tasks retain their scheduled date. Existing skips are corrected on startup without duplicate IDs; postponed deadlines are retained for restore.
+- Full regression passed, including SQLite history, API snapshots and restore. Back up before updating. Desktop verification pending.
+
 ## [2.30.0-beta.4] — 2026-12-04
 
 ### Русский
