@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47280357918) · release-beta: AppShelf 2.31.0-beta.1 · 2026-12-04 06:18 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47312549369) · release-beta: AppShelf 2.32.0-beta.1 · 2026-12-04 10:05 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47280357918) · release-beta: AppShelf 2.31.0-beta.1 · 2026-12-04 06:18 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47289633320) · release: AppShelf 2.31.0 · 2026-12-04 07:29 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47312340957) · docs: publish official plugin catalog metadata for preview · 2026-12-04 10:03 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47308918041) · test: run full regression for plugin catalog UI and shared acquisitio… · 2026-12-04 09:41 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
