@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [2.30.0-beta.4] — 2026-12-04
+
+### Русский
+- Вторая попытка исправить открытие окон плагинов за ядром: после успешной интерактивной команды выполняется адресная активация окна проверенного процесса, только если ядро всё ещё владеет foreground. Неоднозначные кандидаты и отказ Windows не блокируют команду.
+- Требуется ручная проверка окон «Сеть» и «Мой день». API и хранилище не менялись.
+
+### English
+- Second attempt to fix plugin windows opening behind AppShelf: after a successful interactive command, activate the validated process window only if the host still owns the foreground. Ambiguous candidates and Windows denial do not block the command.
+- Desktop verification with Network and MyDay remains required. API and storage unchanged.
+
 ## [2.30.0-beta.3] — 2026-12-04
 
 ### Русский
