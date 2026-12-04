@@ -1140,6 +1140,7 @@ namespace AppShelf
             {
                 try
                 {
+                    int muteGeneration = _notificationMuteGeneration;
                     List<PluginDelivery> deliveries = await runtime.CheckHealthAsync();
                     if (_pluginRuntimeStopping) return;
                     if (_pluginWidgets != null)
@@ -1149,8 +1150,11 @@ namespace AppShelf
                             delegate { return !_pluginRuntimeStopping && IsVisible && WindowState != WindowState.Minimized; });
                         if (_pluginRuntimeStopping) return;
                     }
-                    foreach (PluginDelivery delivery in deliveries)
-                        if (_pluginNotices.Count < 12) _pluginNotices.Enqueue(delivery);
+                    // Discard a batch spanning a mute transition; no stale
+                    // queued notification may leak out after unmuting.
+                    if (!_notificationsMuted && muteGeneration == _notificationMuteGeneration)
+                        foreach (PluginDelivery delivery in deliveries)
+                            if (_pluginNotices.Count < 12) _pluginNotices.Enqueue(delivery);
                     if (_pluginNotices.Count > 0 && _pluginNoticeTimer != null && !_pluginNoticeTimer.IsEnabled)
                     {
                         DeliverPluginNotice();
@@ -1216,6 +1220,12 @@ namespace AppShelf
         private void DeliverPluginNotice()
         {
             if (_pluginRuntimeStopping) return;
+            if (_notificationsMuted)
+            {
+                _pluginNotices.Clear();
+                if (_pluginNoticeTimer != null) _pluginNoticeTimer.Stop();
+                return;
+            }
             while (_pluginNotices.Count != 0)
             {
                 PluginDelivery item = _pluginNotices.Dequeue();

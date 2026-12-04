@@ -3040,6 +3040,10 @@ namespace AppShelf
         private bool _explicitExitRequested;
         private bool _sessionEnding;
         private Forms.NotifyIcon _trayIcon;
+        // Session-local until the persistence/temporary-mode UX is agreed.
+        private bool _notificationsMuted;
+        private int _notificationMuteGeneration;
+        private Forms.ToolStripMenuItem _trayMuteMenu;
         private Drawing.Icon _trayDrawingIcon;
         private HwndSource _hwndSource;
         private bool _registeredHotkey;
@@ -3783,11 +3787,53 @@ namespace AppShelf
             }
         }
 
+        private void SetNotificationsMuted(bool muted)
+        {
+            Dispatcher.VerifyAccess();
+            if (_notificationsMuted == muted) return;
+            _notificationsMuted = muted;
+            unchecked { _notificationMuteGeneration++; }
+            if (muted)
+            {
+                // Pending alerts are not replayed as a burst on resume.
+                _pluginNotices.Clear();
+                if (_pluginNoticeTimer != null) _pluginNoticeTimer.Stop();
+                // Do not close an alert window the user may already be editing.
+                // Any pending batches will be filtered at the delivery boundary.
+                if (_reminderAlertWindow == null) ShowDueReminderAlert();
+                else
+                {
+                    // Keep the existing alert actionable but discard queued
+                    // popup delivery for the rest of this session.
+                    _dismissedReminderAlertIds.UnionWith(_pendingReminderIds);
+                    _pendingReminderIds.Clear();
+                    _pendingReminderNames.Clear();
+                    UpdateReminderList();
+                }
+            }
+            if (_trayMuteMenu != null) _trayMuteMenu.Checked = muted;
+        }
+
+        private void PlayNotificationSound(NotificationKind kind)
+        {
+            Dispatcher.VerifyAccess();
+            if (_notificationsMuted) return;
+            switch (kind)
+            {
+                case NotificationKind.Countdown: NotificationAudio.PlayCountdown(_config); break;
+                case NotificationKind.Pomodoro: NotificationAudio.PlayPomodoro(_config); break;
+                case NotificationKind.Reminder: NotificationAudio.PlayReminder(_config); break;
+            }
+        }
+
         // All application-owned Windows notification delivery crosses this
         // boundary. Callers remain on the UI dispatcher.
         private bool DeliverNotification(NotificationRequest request, bool requireReadyTray = true)
         {
             Dispatcher.VerifyAccess();
+            // Suppression is a handled outcome: callers must not show their
+            // fallback notification or replay this request on unmute.
+            if (_notificationsMuted) return true;
             return NotificationService.TryDeliver(request,
                 delegate { return _trayIcon != null && (!requireReadyTray || (_trayIcon.Visible && _trayIcon.Icon != null)); },
                 delegate(NotificationRequest notice) {
@@ -3819,6 +3865,10 @@ namespace AppShelf
                     ShowPanel(); ShowAutomaticUpdateWindow(this);
                 })); };
                 menu.Items.Add(updatesMenu);
+                _trayMuteMenu = new Forms.ToolStripMenuItem(UiLanguage.T("Не беспокоить", "Do not disturb"))
+                    { Name = "AppShelfTrayMute", Checked = _notificationsMuted };
+                _trayMuteMenu.Click += delegate { SetNotificationsMuted(!_notificationsMuted); };
+                menu.Items.Add(_trayMuteMenu);
                 Forms.ToolStripMenuItem exit = new Forms.ToolStripMenuItem(UiLanguage.T("Выход", "Exit")) { Name = "AppShelfTrayExit" };
                 exit.Click += delegate
                 {
@@ -7560,7 +7610,7 @@ namespace AppShelf
         {
             if (_countdownEngine != null && _countdownEngine.Advance(DateTime.UtcNow))
             {
-                NotificationAudio.PlayCountdown(_config);
+                PlayNotificationSound(NotificationKind.Countdown);
                 try { DeliverNotification(new NotificationRequest(NotificationKind.Countdown, 6000,
                     UiLanguage.T("AppShelf · Таймер", "AppShelf · Timer"), UiLanguage.T("Время вышло.", "Time is up.")), false); }
                 catch (Exception ex) { ConfigStore.Log(ex); }
@@ -7607,7 +7657,7 @@ namespace AppShelf
                 if (_countdownEngine.Advance(now))
                 {
                     // The event must be delivered even if the UI thread was blocked.
-                    NotificationAudio.PlayCountdown(_config);
+                    PlayNotificationSound(NotificationKind.Countdown);
                     try { DeliverNotification(new NotificationRequest(NotificationKind.Countdown, 6000,
                         UiLanguage.T("AppShelf · Таймер", "AppShelf · Timer"), UiLanguage.T("Время вышло.", "Time is up.")), false); }
                     catch (Exception ex) { ConfigStore.Log(ex); }
@@ -7749,7 +7799,7 @@ namespace AppShelf
                 _pomodoroRemaining = PomodoroPhaseDuration();
                 string message = workFinished ? UiLanguage.T("Работа закончена. Пора сделать перерыв.", "Work is complete. Time for a break.") :
                     UiLanguage.T("Перерыв закончился. Можно начинать работу.", "Break is over. Time to start working.");
-                NotificationAudio.PlayPomodoro(_config);
+                PlayNotificationSound(NotificationKind.Pomodoro);
                 try { DeliverNotification(new NotificationRequest(NotificationKind.Pomodoro, 6000,
                     UiLanguage.T("AppShelf · Помодоро", "AppShelf · Pomodoro"), message), false); }
                 catch (Exception ex) { ConfigStore.Log(ex); }

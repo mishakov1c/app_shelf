@@ -421,6 +421,34 @@ public static class StartupSoundTests
             AppConfig c = new AppConfig { SoundsEnabled = null, PomodoroSoundEnabled = null, RemindersSoundEnabled = null };
             Assert(NotificationAudio.ShouldPlayPomodoro(c) && !NotificationAudio.ShouldPlayReminder(c), "Nullable defaults changed");
         });
+        Case("session mute suppresses every balloon, sound and pending reminder without completing it", delegate {
+            Seed(false); MainWindow w = Open(true, false); try {
+                AppConfig c = Live(w); c.SoundsEnabled = true; c.PomodoroSoundEnabled = true; c.RemindersSoundEnabled = true; c.CountdownSoundEnabled = true;
+                Forms.NotifyIcon tray = (Forms.NotifyIcon)Get(w, "_trayIcon");
+                Forms.ToolStripMenuItem mute = (Forms.ToolStripMenuItem)tray.ContextMenuStrip.Items["AppShelfTrayMute"];
+                Assert(mute != null && !mute.Checked, "Mute tray command missing or unexpectedly enabled");
+                int p = PomodoroSounds, r = ReminderSounds, b = Balloons;
+                mute.PerformClick(); Assert(mute.Checked && (bool)Get(w, "_notificationsMuted"), "Tray did not enable mute");
+                foreach (NotificationKind kind in Enum.GetValues(typeof(NotificationKind)))
+                    Assert((bool)Call(w, "DeliverNotification", new NotificationRequest(kind, 6000, "Probe", "Message"), false), "Mute leaked fallback");
+                Call(w, "PlayNotificationSound", NotificationKind.Countdown);
+                Set(w, "_pomodoroRunning", true); Set(w, "_pomodoroDeadlineUtc", DateTime.UtcNow.AddSeconds(-1)); Call(w, "TickPomodoro");
+                Assert(!(bool)Get(w, "_pomodoroRunning"), "Mute prevented timer state change");
+                ReminderDocument doc = (ReminderDocument)Get(w, "_reminderDocument");
+                doc.Reminders.Add(new ReminderItem { Id = "muted-reminder", Title = "Muted reminder", DueLocal = ReminderStore.ToValue(DateTime.Now.AddSeconds(-10)), Repeat = "once", Active = true });
+                ReminderStore.Save(doc); Call(w, "CheckDueReminders"); Drain();
+                Assert(Get(w, "_reminderAlertWindow") == null && p == PomodoroSounds && r == ReminderSounds && b == Balloons, "Mute leaked audio or popup");
+                ReminderItem item = doc.Reminders.Find(delegate(ReminderItem row) { return row.Id == "muted-reminder"; });
+                Assert(item != null && !item.Active && item.PendingAlert && !ReminderStore.IsTaskClosed(item), "Mute lost or completed reminder");
+                mute.PerformClick(); Assert(!mute.Checked && !(bool)Get(w, "_notificationsMuted"), "Tray did not disable mute");
+                Call(w, "RecoverUnacknowledgedReminders"); Drain();
+                Assert(Get(w, "_reminderAlertWindow") == null && b == Balloons && r == ReminderSounds, "Unmute replayed suppressed reminder");
+                Assert(c.SoundsEnabled == true && c.PomodoroSoundEnabled == true && c.RemindersSoundEnabled == true && c.CountdownSoundEnabled == true, "Mute changed individual settings");
+                Call(w, "PlayNotificationSound", NotificationKind.Countdown);
+                Assert(PomodoroSounds == p + 1, "Unmute did not restore sound");
+                Assert((bool)Call(w, "DeliverNotification", new NotificationRequest(NotificationKind.Plugin, 6000, "New", "Message"), false) && Balloons == b + 1, "Unmute did not restore delivery");
+            } finally { w.Close(); }
+        });
         Case("silent Pomodoro/reminder keep visual notifications while hidden", delegate {
             Seed(false); MainWindow w = Open(true, false); try { Live(w).SoundsEnabled = false; int p = PomodoroSounds, r = ReminderSounds, b = Balloons;
                 Set(w, "_pomodoroRunning", true); Set(w, "_pomodoroDeadlineUtc", DateTime.UtcNow.AddSeconds(-1)); Call(w, "TickPomodoro"); Assert(PomodoroSounds == p && Balloons == b + 1 && ((TextBlock)Get(w, "_status")).Text.Contains("Следующий этап"), "Silent Pomodoro lost notification");
