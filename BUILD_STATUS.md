@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47273376426) · release-beta: AppShelf 2.30.0-beta.5 · 2026-12-04 05:22 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47280357918) · release-beta: AppShelf 2.31.0-beta.1 · 2026-12-04 06:18 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47273376426) · release-beta: AppShelf 2.30.0-beta.5 · 2026-12-04 05:22 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47275755428) · release: AppShelf 2.30.0 · 2026-12-04 05:41 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47279363252) · test: run full regression after integrating AppShelf 2.30.0 stable in… · 2026-12-04 06:11 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
