@@ -1767,32 +1767,21 @@ public static class Package6Tests
                 Call(w, "ShowSettings");
             } finally { w.Close(); }
         });
-        Case("status hints row can be hidden independently", delegate {
+        Case("status hints row and setting removed without reserving footer space", delegate {
             Seed("normal", 1); MainWindow w = Open();
             try {
-                DockPanel row = (DockPanel)Get(w, "_statusHintsRow");
-                Assert(row.Visibility == Visibility.Visible, "Existing profiles must keep status row");
+                Border footer = (Border)Get(w, "_footerBorder");
+                Assert(((StackPanel)footer.Child).Children.Count == 1, "Footer still reserves an extra row");
+                Assert(Controls<DockPanel>(w).Find(x => Object.Equals(x.Tag, "StatusHintsRow")) == null, "Status row still exists");
+                Assert(Controls<Button>(w).Find(x => Object.Equals(x.Tag, "BottomPanelMenu")) == null, "Old menu button remains");
                 settings = delegate(Window d) {
-                    CheckBox show = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "ShowStatusHintsBar"));
-                    Assert(show != null && show.IsChecked == true, "Status row setting absent or wrong default");
-                    show.IsChecked = false;
+                    Assert(Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "ShowStatusHintsBar")) == null,
+                        "Removed status setting is still visible");
                     Click(ButtonNamed(d, "Сохранить"));
                 };
                 Call(w, "ShowSettingsSection", "appearance-panel"); Drain();
-                Assert(Load().ShowStatusHintsBar == false && row.Visibility == Visibility.Collapsed,
-                    "Status row not hidden or setting not persisted");
-                foreach (string mode in new[] { "compact", "categories", "detailed" }) {
-                    Live(w).BottomPanelMode = mode; Call(w, "ApplyBottomPanelMode"); Drain();
-                    Assert(row.Visibility == Visibility.Collapsed && ((Border)Get(w, "_footerBorder")).ContextMenu != null,
-                        "Mode changed status row or lost footer menu");
-                }
-                settings = delegate(Window d) {
-                    CheckBox show = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "ShowStatusHintsBar"));
-                    Assert(show != null && show.IsChecked == false, "Hidden status setting not restored");
-                    show.IsChecked = true; Click(ButtonNamed(d, "Сохранить"));
-                };
-                Call(w, "ShowSettingsSection", "appearance-panel"); Drain();
-                Assert(Load().ShowStatusHintsBar != false && row.Visibility == Visibility.Visible, "Status row cannot be restored");
+                Assert(footer.ContextMenu != null && ((StackPanel)footer.Child).Children.Count == 1,
+                    "Settings save restored status row or lost footer context menu");
             } finally { w.Close(); }
         });
         Case("automatic update center settings, defaults and persistence", delegate {
@@ -2239,12 +2228,14 @@ public static class Package6Tests
                     reminder.ContextMenu != null && indicator.ContextMenu != null &&
                     !Object.ReferenceEquals(reminder.ContextMenu, indicator.ContextMenu),
                     "Footer and indicators do not own independent menus");
-                Button footerMenu = Controls<Button>(w).Find(button => Object.Equals(button.Tag, "BottomPanelMenu"));
-                ContextMenu general = ((Border)Get(w, "_footerBorder")).ContextMenu;
-                Assert(footerMenu != null && general != null, "Missing access to the common footer menu");
+                Border footer = (Border)Get(w, "_footerBorder");
+                ContextMenu general = footer.ContextMenu;
+                Assert(general != null, "Missing access to the common footer menu");
                 w.Width = w.MinWidth; Drain();
-                Click(footerMenu); Drain();
-                Assert(general.IsOpen && general.PlacementTarget == footerMenu && !indicator.ContextMenu.IsOpen,
+                footer.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right) {
+                    RoutedEvent = UIElement.MouseRightButtonUpEvent
+                }); Drain();
+                Assert(general.IsOpen && general.PlacementTarget == footer && !indicator.ContextMenu.IsOpen,
                     "Common menu not available when the footer wraps");
                 Picture(general, "2243-footer-general-menu");
                 general.IsOpen = false; w.Width = 1050; Drain();

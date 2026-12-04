@@ -1124,7 +1124,6 @@ namespace AppShelf
 
         // Missing in existing profiles means the status and hints row stays visible.
         [DataMember(Name = "showStatusHintsBar", EmitDefaultValue = false)]
-        public bool? ShowStatusHintsBar;
 
         // IDs in display order; disabled modules are not rendered.
         [DataMember(Name = "bottomPanelFavorites", EmitDefaultValue = false)]
@@ -2975,7 +2974,8 @@ namespace AppShelf
         private Border _footerBorder;
         private TextBlock _empty;
         private TextBlock _status;
-        private DockPanel _statusHintsRow;
+        private ToolTip _statusPopup;
+        private bool _statusMessagePersistent;
         private DispatcherTimer _statusMessageTimer;
         private string _defaultStatusText = "";
         private bool _statusMessageVisible;
@@ -3286,8 +3286,11 @@ namespace AppShelf
             if (_status == null) return;
             if (_statusMessageTimer != null) _statusMessageTimer.Stop();
             _statusMessageVisible = true;
+            _statusMessagePersistent = persistent;
             _status.Text = message;
-            if (!persistent && _statusMessageTimer != null) _statusMessageTimer.Start();
+            if (_statusPopup != null && IsVisible && WindowState != WindowState.Minimized)
+                _statusPopup.IsOpen = true;
+            if (_statusMessageTimer != null) _statusMessageTimer.Start();
         }
 
         private void ShowDefaultStatus(int visibleCount)
@@ -3735,44 +3738,31 @@ namespace AppShelf
             _bottomPanelLayout.Children.Add(_pluginWidgets.IndicatorHost);
             _status = Text("", 11.5, WhiteBrush);
             _status.TextTrimming = TextTrimming.CharacterEllipsis;
-            _status.ToolTip = UiLanguage.T("Ctrl+O — добавить · Ctrl+F — поиск · Перетащи плитки, чтобы изменить порядок или группу", "Ctrl+O — add · Ctrl+F — search · Drag tiles to reorder or change groups");
-            // A separate, consistently dark background keeps status text legible
-            // even when the footer itself is fully transparent over a bright image.
+            _status.TextWrapping = TextWrapping.Wrap;
+            _status.MaxWidth = 440;
+            // Transient feedback is hosted in a popup, never in the footer layout.
             Border statusBackdrop = new Border
             {
-                Background = FluentUi.Brush("#BF101827"),
+                Background = FluentUi.Brush("#FF101827"),
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(7, 3, 7, 3),
-                Margin = new Thickness(0, 2, 0, 0),
                 Child = _status
             };
-            DockPanel statusRow = new DockPanel { Tag = "StatusHintsRow" };
-            _statusHintsRow = statusRow;
-            Button footerMenu = ActionButton("⋯", false);
-            footerMenu.Tag = "BottomPanelMenu";
-            footerMenu.ToolTip = UiLanguage.T("Меню нижней панели", "Bottom panel menu");
-            System.Windows.Automation.AutomationProperties.SetName(footerMenu, UiLanguage.T("Меню нижней панели", "Bottom panel menu"));
-            footerMenu.MinHeight = 0;
-            footerMenu.Padding = new Thickness(9, 0, 9, 0);
-            footerMenu.Margin = new Thickness(6, 2, 0, 0);
-            footerMenu.Click += delegate
-            {
-                ContextMenu menu = _footerBorder.ContextMenu;
-                menu.PlacementTarget = footerMenu;
-                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
-                menu.IsOpen = true;
+            _statusPopup = new ToolTip {
+                Content = statusBackdrop, PlacementTarget = footer,
+                Placement = System.Windows.Controls.Primitives.PlacementMode.Top,
+                Padding = new Thickness(0), StaysOpen = true
             };
-            DockPanel.SetDock(footerMenu, Dock.Right);
-            statusRow.Children.Add(footerMenu);
-            statusRow.Children.Add(statusBackdrop);
-            footerStack.Children.Add(statusRow);
-            statusRow.Visibility = _config.ShowStatusHintsBar != false ? Visibility.Visible : Visibility.Collapsed;
             _statusMessageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             _statusMessageTimer.Tick += delegate
             {
                 _statusMessageTimer.Stop();
-                _statusMessageVisible = false;
-                if (_status != null) _status.Text = _defaultStatusText;
+                _statusPopup.IsOpen = false;
+                if (!_statusMessagePersistent)
+                {
+                    _statusMessageVisible = false;
+                    if (_status != null) _status.Text = _defaultStatusText;
+                }
             };
             UpdateMonitorVisibility();
 
@@ -4094,6 +4084,7 @@ namespace AppShelf
             if (_windowPlacementSaveTimer != null) _windowPlacementSaveTimer.Stop();
             if (_automaticBackupTimer != null) _automaticBackupTimer.Stop();
             if (_statusMessageTimer != null) _statusMessageTimer.Stop();
+            if (_statusPopup != null) _statusPopup.IsOpen = false;
             if (_weatherTimer != null) _weatherTimer.Stop();
             if (_weatherCacheExpiryTimer != null) _weatherCacheExpiryTimer.Stop();
             if (_pomodoroTimer != null) _pomodoroTimer.Stop();
@@ -4793,6 +4784,15 @@ namespace AppShelf
             menu.Items.Add(indicator);
             menu.Opened += delegate { indicator.IsEnabled = _canSave; reorder.IsEnabled = _canSave && _bottomOrderDraft == null; };
             _footerBorder.ContextMenu = menu;
+            _footerBorder.MouseRightButtonUp += delegate(object sender, MouseButtonEventArgs e)
+            {
+                // Indicator menus handle their own right-click first.
+                if (e.Handled) return;
+                e.Handled = true;
+                menu.PlacementTarget = _footerBorder;
+                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
+                menu.IsOpen = true;
+            };
             menu.Closed += delegate
             {
                 menu.ClearValue(ContextMenu.PlacementTargetProperty);
@@ -4859,8 +4859,6 @@ namespace AppShelf
         {
             if (_bottomPanelLayout == null || _config == null) return;
             string mode = NormalizeBottomPanelMode(_config.BottomPanelMode);
-            if (_statusHintsRow != null)
-                _statusHintsRow.Visibility = _config.ShowStatusHintsBar != false ? Visibility.Visible : Visibility.Collapsed;
             _bottomCategoryTabs.Tag = _config;
             List<string> categories = BottomPanelCategories(_config);
             _bottomCategoryTabs.Columns = categories.Count;
@@ -8504,9 +8502,6 @@ namespace AppShelf
             panelTitle.FontWeight = FontWeights.SemiBold;
             panelTitle.Margin = new Thickness(0, 0, 0, 12);
             layout.Children.Add(panelTitle);
-            CheckBox statusHints = new CheckBox { Content = new TextBlock { Text = UiLanguage.T("Показывать строку состояния и подсказок", "Show status and hints bar"), TextWrapping = TextWrapping.Wrap },
-                IsChecked = _config.ShowStatusHintsBar != false, Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 10), Tag = "ShowStatusHintsBar" };
-            layout.Children.Add(statusHints);
             layout.Children.Add(Text(UiLanguage.T("Режим отображения:", "Display mode:"), 12, MutedBrush));
             ComboBox panelMode = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 5, 0, 9) };
             panelMode.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Компактный — избранные показатели", "Compact — favorite indicators"), Tag = "compact" });
@@ -9395,7 +9390,6 @@ namespace AppShelf
                 pending.WeatherProvider = selectedProvider;
                 pending.WeatherHighlights = weatherHighlights.IsChecked == true ? (bool?)null : false;
                 pending.BottomPanelMode = (string)((ComboBoxItem)panelMode.SelectedItem).Tag;
-                pending.ShowStatusHintsBar = statusHints.IsChecked == true ? (bool?)null : false;
                 pending.BottomPanelCategories = new List<string>();
                 foreach (string category in new string[] { "network", "weather", "time" })
                     if (categoryOptions[category].IsChecked == true)
