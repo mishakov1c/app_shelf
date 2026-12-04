@@ -410,11 +410,11 @@ public static class StartupSoundTests
                 delegate(NotificationRequest n) { Assert(Object.ReferenceEquals(request, n), "Request changed in transport"); delivered++; }),
                 "Available transport failed");
             Assert(delivered == 1, "Unexpected delivery count");
-            bool failed = false;
+            bool transportFailed = false;
             try { NotificationService.TryDeliver(request, delegate { return true; },
                 delegate(NotificationRequest n) { throw new IOException("Injected transport failure"); }); }
-            catch (IOException) { failed = true; }
-            Assert(failed, "Transport exception was hidden");
+            catch (IOException) { transportFailed = true; }
+            Assert(transportFailed, "Transport exception was hidden");
         });
         Case("null audio config and nullable legacy values do not add reminder sound", delegate {
             Assert(!NotificationAudio.ShouldPlayPomodoro(null) && !NotificationAudio.ShouldPlayReminder(null), "Null config played audio");
