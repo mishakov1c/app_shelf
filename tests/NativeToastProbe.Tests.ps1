@@ -169,6 +169,26 @@ namespace AppShelfNativeToastProbe
             if (error != null) throw new InvalidOperationException("Interactive shell probe failed", error);
         }
 
+        private static object CreateBootstrapToast(Type xmlType, Type toastType)
+        {
+            object xml = Activator.CreateInstance(xmlType);
+            const string payload = "<toast><visual><binding template=\"ToastGeneric\"><text>AppShelf probe initialization</text></binding></visual><audio silent=\"true\"/></toast>";
+            xmlType.GetMethod("LoadXml", new Type[] { typeof(string) }).Invoke(xml, new object[] { payload });
+            object toast = toastType.GetConstructor(new Type[] { xmlType }).Invoke(new object[] { xml });
+            toastType.GetProperty("Tag").SetValue(toast, "bootstrap", null);
+            toastType.GetProperty("Group").SetValue(toast, "probe", null);
+            toastType.GetProperty("SuppressPopup").SetValue(toast, true, null);
+            toastType.GetProperty("ExpirationTime").SetValue(toast, DateTimeOffset.Now.AddSeconds(15), null);
+            return toast;
+        }
+
+        private static void ClearProbeHistory(Type manager, string app)
+        {
+            object history = manager.GetProperty("History").GetValue(null, null);
+            Type historyType = Type.GetType("Windows.UI.Notifications.ToastNotificationHistory, Windows.UI, ContentType=WindowsRuntime", true);
+            historyType.GetMethod("Clear", new Type[] { typeof(string) }).Invoke(history, new object[] { app });
+        }
+
         private static void RunShellProbe()
         {
             Guid clsid = Guid.NewGuid();
@@ -217,16 +237,28 @@ namespace AppShelfNativeToastProbe
                 stage = "CreateToastNotifier";
                 Console.WriteLine("STEP " + stage);
                 object notifier = manager.GetMethod("CreateToastNotifier", new Type[] { typeof(string) }).Invoke(null, new object[] { app });
-                stage = "read notification setting";
-                Console.WriteLine("STEP " + stage);
+                stage = "load WinRT toast types";
                 Type notifierType = Type.GetType("Windows.UI.Notifications.ToastNotifier, Windows.UI, ContentType=WindowsRuntime", true);
+                Type xmlType = Type.GetType("Windows.Data.Xml.Dom.XmlDocument, Windows.Data, ContentType=WindowsRuntime", true);
+                Type toastType = Type.GetType("Windows.UI.Notifications.ToastNotification, Windows.UI, ContentType=WindowsRuntime", true);
+                // A fresh unpackaged identity must send its first toast before Setting is available.
+                // Only this unique probe identity is affected; Windows still enforces notification settings.
+                stage = "construct silent suppressed bootstrap toast";
+                Console.WriteLine("STEP " + stage);
+                object bootstrap = CreateBootstrapToast(xmlType, toastType);
+                stage = "Show bootstrap toast";
+                Console.WriteLine("STEP " + stage);
+                attemptedDelivery = true;
+                notifierType.GetMethod("Show", new Type[] { toastType }).Invoke(notifier, new object[] { bootstrap });
+                GC.KeepAlive(bootstrap);
+                stage = "remove bootstrap notification";
+                Console.WriteLine("STEP " + stage);
+                ClearProbeHistory(manager, app);
+                stage = "read notification setting after bootstrap";
+                Console.WriteLine("STEP " + stage);
                 string setting = notifierType.GetProperty("Setting").GetValue(notifier, null).ToString();
                 Console.WriteLine("Notification setting: " + setting);
                 Check(setting == "Enabled", "Notifications disabled: " + setting);
-                stage = "load WinRT toast types";
-                Type xmlType = Type.GetType("Windows.Data.Xml.Dom.XmlDocument, Windows.Data, ContentType=WindowsRuntime", true);
-                Type toastType = Type.GetType("Windows.UI.Notifications.ToastNotification, Windows.UI, ContentType=WindowsRuntime", true);
-                attemptedDelivery = true;
                 foreach (string id in new string[] { "A", "B" })
                 {
                     stage = "construct toast " + id;
@@ -263,9 +295,7 @@ namespace AppShelfNativeToastProbe
                 {
                     if (attemptedDelivery)
                     {
-                        object history = manager.GetProperty("History").GetValue(null, null);
-                        Type historyType = Type.GetType("Windows.UI.Notifications.ToastNotificationHistory, Windows.UI, ContentType=WindowsRuntime", true);
-                        historyType.GetMethod("Clear", new Type[] { typeof(string) }).Invoke(history, new object[] { app });
+                        ClearProbeHistory(manager, app);
                     }
                 }
                 finally
@@ -327,6 +357,14 @@ namespace AppShelfNativeToastProbe
         {
             Type xmlType = Type.GetType("Windows.Data.Xml.Dom.XmlDocument, Windows.Data, ContentType=WindowsRuntime", true);
             Type toastType = Type.GetType("Windows.UI.Notifications.ToastNotification, Windows.UI, ContentType=WindowsRuntime", true);
+            object bootstrap = CreateBootstrapToast(xmlType, toastType);
+            Check((bool)toastType.GetProperty("SuppressPopup").GetValue(bootstrap, null), "Bootstrap popup not suppressed");
+            Check((string)toastType.GetProperty("Tag").GetValue(bootstrap, null) == "bootstrap" &&
+                (string)toastType.GetProperty("Group").GetValue(bootstrap, null) == "probe", "Wrong bootstrap identity");
+            object expiry = toastType.GetProperty("ExpirationTime").GetValue(bootstrap, null);
+            Check(expiry is DateTimeOffset && (DateTimeOffset)expiry > DateTimeOffset.Now &&
+                (DateTimeOffset)expiry <= DateTimeOffset.Now.AddSeconds(16), "Bootstrap expiry not bounded");
+            GC.KeepAlive(bootstrap);
             foreach (string id in new string[] { "A", "B" })
             {
                 string expected = "probe:" + id;
