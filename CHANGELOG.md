@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.31.0] — 2026-12-04
+
+### Русский
+- Единая компактная однострочная нижняя панель с автоматическим расчётом вместимости. Кнопка «Ещё N» появляется при переполнении, скрытые индикаторы сохраняют порядок, текущие значения и команды и возвращаются при расширении окна.
+- Удалены старые режимы, кнопка «Подробнее», строка состояния и её настройка; сокращены вертикальные отступы. Настройки прежних профилей мигрируют в новую панель.
+- В меню переполнения отображаются актуальные значения индикаторов плагинов, включая страну выхода и показатели сети, без дополнительных запросов к плагинам. Недоступность не маскируется прежним значением.
+- Сохранены изменения 2.30.0. Новые виджеты отложены. Перед обновлением рекомендуется резервная копия.
+
+### English
+- Single adaptive one-row footer with measured capacity and More N only when needed. Hidden indicators retain order, live values and actions and return when the window grows.
+- Removed legacy modes, Details button and status row/settings; reduced vertical spacing. Existing profiles migrate their preferences.
+- Overflow displays current plugin indicator values, including exit country and network metrics, without extra plugin requests. Unavailable indicators do not retain stale values.
+- Includes all 2.30.0 fixes. New widgets are deferred. Back up before updating.
+
 ## [2.31.0-beta.1] — 2026-12-04
 
 ### Русский
