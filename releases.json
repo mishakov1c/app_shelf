@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.32.0-beta.2",
+      "body": "### Русский\r\n- По замечаниям к первой бете переработан внешний вид менеджера: текстовые вкладки с подчёркиванием активной вкладки, компактные карточки каталога с пиктограммами, поиск с подсказкой.\r\n- Поля и кнопки каталога высотой 32 DIP, промежутки между действиями 8 DIP; выбор версии и действия выровнены в одну строку, в узком окне кнопки переносятся ниже.\r\n- Сохранены функции каталога из beta.1, правила проверки пакетов, скачивания, установки и обновлений. Полная автоматическая регрессия с проверками геометрии прошла; требуется ручная приёмка внешнего вида и функций каталога. Перед обновлением сохраните резервную копию.\r\n\r\n### English\r\n- Refined plugin manager following beta.1 feedback: underlined text tabs, compact catalog cards with icons and a search placeholder.\r\n- Catalog controls are 32 DIP high with 8 DIP spacing between actions; the version selector and actions share a row, with actions moving below in narrow windows.\r\n- Preserves beta.1 catalog functionality, validation, downloads, installation and updates. Automated regression including layout checks passed; visual and functional desktop acceptance remains required. Back up before updating.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1076224,
+          "digest": "sha256:3973204d6e8bd791e73c36df4f49e30c5fe65b352a89ade1ba14ccf957fcf1ae",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.32.0-beta.2/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 22000,
+          "digest": "sha256:85b6afbf4c8264c2fea2acb8964aa5cdaf09068a323f05ffbe2cfcdd949bb509",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.32.0-beta.2/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 19418,
+          "digest": "sha256:b99890509d9d56ccd7150eaa3dd00d679b59648ac463c58f211652ea3bfadd42",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.32.0-beta.2/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.32.0-beta.1",
       "body": "### Русский\r\n- В менеджере плагинов добавлена вкладка «Каталог»: Сеть, Буфер обмена, Мой день. Двуязычные описания, поиск, состояние установки, версии и переход к репозиторию.\r\n- Официальный JSON загружается при открытии каталога; при недоступности источника используется сохранённый или встроенный список с явным уведомлением. Стабильные версии предпочтительны, Preview обозначены отдельно.\r\n- Скачивание и явная установка через общий проверенный механизм пакетов, с проверкой идентификатора, совместимости и целостности. Новые плагины не включаются автоматически; установленные обновляются прежним способом.\r\n- Полная автоматическая регрессия пройдена. Требуется ручная проверка онлайн-загрузки в приложении, скачивания и установки. Перед обновлением сохраните резервную копию. Новые виджеты не входят в выпуск.\r\n\r\n### English\r\n- Added a Catalog tab to the plugin manager: Network, Clipboard and My Day. Bilingual descriptions, search, installation status, release versions and repository links.\r\n- Official JSON is fetched on catalog opening; cached or bundled entries are explicitly marked when the source is unavailable. Stable versions are preferred and previews clearly marked.\r\n- Download and explicit installation reuse the existing validated package acquisition path with identity, compatibility and integrity checks. New plugins are not enabled automatically; existing plugins retain their update path.\r\n- Automated regression passed. Desktop acceptance of live catalog loading, downloads and installation remains required. Back up before updating. New widgets are not included.",
       "draft": false,
