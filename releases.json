@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.30.0-beta.5",
+      "body": "### Русский\r\n- Пропущенное перенесённое дело учитывается по исходному дню. Активные и выполненные дела сохраняют перенесённый срок. Исправление накопленной истории при запуске, без изменения идентификаторов и дублей; фактический срок сохраняется для восстановления.\r\n- Полная регрессия SQLite, снимков API и восстановления прошла. Перед обновлением сохраните резервную копию. Ручная проверка ещё требуется.\r\n\r\n### English\r\n- Forward-moved skipped tasks are counted on their original day. Active and completed tasks retain their scheduled date. Existing skips are corrected on startup without duplicate IDs; postponed deadlines are retained for restore.\r\n- Full regression passed, including SQLite history, API snapshots and restore. Back up before updating. Desktop verification pending.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1056256,
+          "digest": "sha256:adce886f8eb34bd623b843ff118be6ffbb7766dcc7ea00b8addf898bb4a0cc42",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0-beta.5/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 21998,
+          "digest": "sha256:59e542e5e858e9a92fe0a6866dd946f79cebbefa81c44393ccb0a2e461b41686",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0-beta.5/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 19414,
+          "digest": "sha256:59e02ebe1334a67b794c97948d2e4705590f7a893f3df7be5cc27378468f0dbd",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.30.0-beta.5/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.30.0-beta.4",
       "body": "### Русский\r\n- Вторая попытка исправить открытие окон плагинов за ядром: после успешной интерактивной команды выполняется адресная активация окна проверенного процесса, только если ядро всё ещё владеет foreground. Неоднозначные кандидаты и отказ Windows не блокируют команду.\r\n- Требуется ручная проверка окон «Сеть» и «Мой день». API и хранилище не менялись.\r\n\r\n### English\r\n- Second attempt to fix plugin windows opening behind AppShelf: after a successful interactive command, activate the validated process window only if the host still owns the foreground. Ambiguous candidates and Windows denial do not block the command.\r\n- Desktop verification with Network and MyDay remains required. API and storage unchanged.",
       "draft": false,
