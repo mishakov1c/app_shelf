@@ -3580,23 +3580,6 @@ namespace AppShelf
             };
             quick.Items.Add(_pinMenuItem);
             quick.Items.Add(new Separator());
-            MenuItem panelModes = new MenuItem { Header = UiLanguage.T("Нижняя панель", "Bottom panel") };
-            Dictionary<string, MenuItem> panelChoices = new Dictionary<string, MenuItem>();
-            foreach (string panelMode in new string[] { "compact", "categories", "detailed" })
-            {
-                string chosen = panelMode;
-                MenuItem item = new MenuItem { Header = chosen == "compact" ? UiLanguage.T("Компактная", "Compact") :
-                    chosen == "categories" ? UiLanguage.T("Категории", "Categories") : UiLanguage.T("Подробная", "Detailed"), IsCheckable = true };
-                item.Click += delegate
-                {
-                    SetBottomPanelMode(chosen);
-                    foreach (KeyValuePair<string, MenuItem> pair in panelChoices)
-                        pair.Value.IsChecked = pair.Key == NormalizeBottomPanelMode(_config.BottomPanelMode);
-                };
-                panelModes.Items.Add(item);
-                panelChoices.Add(chosen, item);
-            }
-            quick.Items.Add(panelModes);
             MenuItem sound = new MenuItem { Header = UiLanguage.T("Звук включён", "Sound enabled"), IsCheckable = true };
             sound.Click += delegate { SetAppSounds(sound.IsChecked); sound.IsChecked = _config.SoundsEnabled != false; };
             quick.Items.Add(sound);
@@ -3605,8 +3588,6 @@ namespace AppShelf
                 _groupMenuItem.IsChecked = _config.GroupingEnabled;
                 _pinMenuItem.IsChecked = _config.AlwaysOnTop;
                 UpdateTileModeMenu();
-                foreach (KeyValuePair<string, MenuItem> pair in panelChoices)
-                    pair.Value.IsChecked = pair.Key == NormalizeBottomPanelMode(_config.BottomPanelMode);
                 sound.IsChecked = _config.SoundsEnabled != false;
             };
             tools.Items.Add(quick);
@@ -4278,8 +4259,8 @@ namespace AppShelf
             _bottomOrderEditor = new StackPanel { Tag = "BottomOrderEditor" };
             _bottomOrderEditor.Children.Add(Text(UiLanguage.T("Порядок индикаторов · перетащите карточку или используйте стрелки",
                 "Indicator order · drag a card or use the arrow buttons"), 12, WhiteBrush));
-            _bottomOrderEditor.Children.Add(Text(UiLanguage.T("Скрытые показатели сохраняют место. Режим категорий сохраняет группы.",
-                "Hidden indicators retain their positions. Category mode keeps its groups."), 11, MutedBrush));
+            _bottomOrderEditor.Children.Add(Text(UiLanguage.T("Скрытые показатели сохраняют место.",
+                "Hidden indicators retain their positions."), 11, MutedBrush));
             _bottomOrderCards = new WrapPanel { Margin = new Thickness(0, 7, 0, 4) };
             _bottomOrderEditor.Children.Add(_bottomOrderCards);
             WrapPanel actions = new WrapPanel();
@@ -4489,7 +4470,7 @@ namespace AppShelf
 
         private static string NormalizeBottomPanelMode(string value)
         {
-            return value == "compact" || value == "categories" ? value : "detailed";
+            return "compact";
         }
 
         private static List<string> BottomPanelCategories(AppConfig config)
@@ -4507,9 +4488,22 @@ namespace AppShelf
         private static List<string> BottomPanelFavorites(AppConfig config)
         {
             List<string> result = new List<string>();
-            IList<string> choices = config == null ? null : config.BottomPanelFavorites;
-            if (choices == null)
-                choices = new string[] { "route", "weather", "countdown", "reminders" };
+            // Migrate the active legacy mode rather than treating its inactive
+            // favorites as visibility settings. Compact profiles retain their list.
+            IList<string> choices;
+            if (config == null || (config.BottomPanelMode != "compact" && config.BottomPanelMode != "categories"))
+                choices = DefaultBottomOrder;
+            else if (config.BottomPanelMode == "categories")
+            {
+                List<string> categories = BottomPanelCategories(config);
+                List<string> selected = new List<string>();
+                if (categories.Contains("weather")) selected.Add("weather");
+                if (categories.Contains("time")) selected.AddRange(new string[] { "pomodoro", "countdown", "reminders" });
+                if (categories.Contains("network")) selected.Add("rdp");
+                choices = selected;
+            }
+            else
+                choices = config.BottomPanelFavorites ?? (IList<string>)new string[] { "route", "weather", "countdown", "reminders" };
             foreach (string key in choices)
             {
                 if (Array.IndexOf(BottomPanelKeys, key) >= 0 && !result.Contains(key))
@@ -4638,13 +4632,7 @@ namespace AppShelf
             expand.Margin = new Thickness(8, 0, 0, 5);
             expand.VerticalAlignment = VerticalAlignment.Top;
             DockPanel.SetDock(expand, Dock.Right);
-            _bottomCompactRow.Children.Add(expand);
-            expand.Click += delegate
-            {
-                _bottomCompactExpanded = !_bottomCompactExpanded;
-                expand.Content = _bottomCompactExpanded ? UiLanguage.T("Свернуть ▴", "Less ▴") : UiLanguage.T("Подробнее ▾", "More ▾");
-                ApplyBottomPanelMode();
-            };
+            // Legacy expand button is no longer part of the visual tree.
             Button overflow = ActionButton("", false);
             overflow.MinHeight = 32;
             overflow.Margin = new Thickness(0, 0, 0, 8);
@@ -4755,21 +4743,6 @@ namespace AppShelf
             _bottomFullMonitors.SizeChanged += delegate { if (_bottomCompactExpanded) AlignCompactExpandButton(); };
 
             ContextMenu menu = new ContextMenu();
-            foreach (string mode in new string[] { "compact", "categories", "detailed" })
-            {
-                string selected = mode;
-                MenuItem item = new MenuItem { Header = mode == "compact" ? UiLanguage.T("Компактная панель", "Compact panel") :
-                    mode == "categories" ? UiLanguage.T("По категориям", "By category") : UiLanguage.T("Подробная панель", "Detailed panel") };
-                item.Click += delegate
-                {
-                    if (!_canSave) return;
-                    AppConfig settings = _config.Copy();
-                    settings.BottomPanelMode = selected;
-                    if (SaveConfigChanges(settings)) ApplyBottomPanelMode();
-                };
-                menu.Items.Add(item);
-            }
-            menu.Items.Add(new Separator());
             MenuItem configure = new MenuItem { Header = UiLanguage.T("Состав, порядок и настройки панели…", "Panel contents, order and settings…") };
             configure.Click += delegate { ShowSettingsSection("appearance-panel"); };
             menu.Items.Add(configure);
@@ -5046,10 +5019,11 @@ namespace AppShelf
                     delegate { ToggleBottomModuleWindow(key); }));
             if (compact)
             {
-                MenuItem hide = MenuAction(UiLanguage.T("Убрать из компактной панели", "Remove from compact panel"), delegate
+                MenuItem hide = MenuAction(UiLanguage.T("Убрать из панели", "Remove from panel"), delegate
                 {
                     AppConfig pending = _config.Copy();
                     pending.BottomPanelFavorites = BottomPanelFavorites(pending);
+                    pending.BottomPanelMode = "compact";
                     pending.BottomPanelFavorites.Remove(key);
                     if (SaveConfigChanges(pending)) ApplyBottomPanelMode();
                 });
@@ -8499,33 +8473,9 @@ namespace AppShelf
             panelTitle.FontWeight = FontWeights.SemiBold;
             panelTitle.Margin = new Thickness(0, 0, 0, 12);
             layout.Children.Add(panelTitle);
-            layout.Children.Add(Text(UiLanguage.T("Режим отображения:", "Display mode:"), 12, MutedBrush));
-            ComboBox panelMode = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 5, 0, 9) };
-            panelMode.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Компактный — избранные показатели", "Compact — favorite indicators"), Tag = "compact" });
-            panelMode.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Категории — RDP, Погода, Время", "Categories — RDP, Weather, Time"), Tag = "categories" });
-            panelMode.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Подробный — все показатели", "Detailed — all indicators"), Tag = "detailed" });
-            string currentPanelMode = NormalizeBottomPanelMode(_config.BottomPanelMode);
-            panelMode.SelectedIndex = currentPanelMode == "compact" ? 0 : currentPanelMode == "categories" ? 1 : 2;
-            layout.Children.Add(panelMode);
-            StackPanel categorySettings = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
-            categorySettings.Children.Add(Text(UiLanguage.T("Видимые категории (хотя бы одна):", "Visible categories (at least one):"), 12, MutedBrush));
-            WrapPanel categoryChecks = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-            categorySettings.Children.Add(categoryChecks);
-            List<string> enabledCategories = BottomPanelCategories(_config);
-            Dictionary<string, CheckBox> categoryOptions = new Dictionary<string, CheckBox>();
-            foreach (string category in new string[] { "network", "weather", "time" })
-            {
-                CheckBox check = new CheckBox
-                {
-                    Content = category == "network" ? "RDP" : category == "weather" ? UiLanguage.T("Погода", "Weather") : UiLanguage.T("Время", "Time"),
-                    IsChecked = enabledCategories.Contains(category),
-                    Tag = category, Foreground = WhiteBrush, Margin = new Thickness(0, 0, 18, 0)
-                };
-                categoryOptions.Add(category, check);
-                categoryChecks.Children.Add(check);
-            }
-            layout.Children.Add(categorySettings);
-            TextBlock favoritesLabel = Text(UiLanguage.T("Избранное в компактном режиме (галочка — показывать):", "Compact mode favorites (checked — visible):"), 12, MutedBrush);
+            // Retain a style donor for the other settings selectors, not a visible mode selector.
+            ComboBox panelMode = new ComboBox();
+            TextBlock favoritesLabel = Text(UiLanguage.T("Индикаторы (галочка — показывать):", "Indicators (checked — visible):"), 12, MutedBrush);
             layout.Children.Add(favoritesLabel);
             ListBox favoriteList = new ListBox
             {
@@ -8574,35 +8524,6 @@ namespace AppShelf
             };
             favoriteActions.Children.Add(favoriteDown);
             layout.Children.Add(favoriteActions);
-            Action updateFavoriteAvailability = delegate
-            {
-                string mode = ((ComboBoxItem)panelMode.SelectedItem).Tag.ToString();
-                bool compact = mode == "compact";
-                favoriteList.IsEnabled = compact;
-                favoriteUp.IsEnabled = compact;
-                favoriteDown.IsEnabled = compact;
-                // Keep inactive selections in memory and on disk; they are only
-                // hidden from the editor until their display mode is selected.
-                favoritesLabel.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
-                favoriteList.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
-                favoriteActions.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
-                categorySettings.Visibility = mode == "categories"
-                    ? Visibility.Visible : Visibility.Collapsed;
-                categorySettings.IsEnabled = mode == "categories";
-                int selected = 0;
-                foreach (CheckBox check in categoryOptions.Values)
-                    if (check.IsChecked == true) selected++;
-                foreach (CheckBox check in categoryOptions.Values)
-                    check.IsEnabled = mode == "categories" &&
-                        (check.IsChecked != true || selected > 1);
-            };
-            foreach (CheckBox categoryCheck in categoryOptions.Values)
-            {
-                categoryCheck.Checked += delegate { updateFavoriteAvailability(); };
-                categoryCheck.Unchecked += delegate { updateFavoriteAvailability(); };
-            }
-            panelMode.SelectionChanged += delegate { updateFavoriteAvailability(); };
-            updateFavoriteAvailability();
             CheckBox weather = new CheckBox
             {
                 Content = UiLanguage.T("Показывать погоду", "Show weather"), IsChecked = _config.ShowWeather,
@@ -9386,11 +9307,7 @@ namespace AppShelf
                 AppConfig pending = _config.Copy();
                 pending.WeatherProvider = selectedProvider;
                 pending.WeatherHighlights = weatherHighlights.IsChecked == true ? (bool?)null : false;
-                pending.BottomPanelMode = (string)((ComboBoxItem)panelMode.SelectedItem).Tag;
-                pending.BottomPanelCategories = new List<string>();
-                foreach (string category in new string[] { "network", "weather", "time" })
-                    if (categoryOptions[category].IsChecked == true)
-                        pending.BottomPanelCategories.Add(category);
+                pending.BottomPanelMode = "compact";
                 pending.BottomPanelFavorites = new List<string>();
                 foreach (ListBoxItem row in favoriteList.Items)
                 {
