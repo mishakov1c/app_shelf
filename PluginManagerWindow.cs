@@ -111,6 +111,7 @@ namespace AppShelf
                     case "background": return UiLanguage.T("фоновая работа", "background operation");
                     case "widget": return UiLanguage.T("виджеты", "widgets");
                     case "reminders.read": return UiLanguage.T("чтение напоминаний за сегодня", "read today's reminders");
+                    case "reminders.history": return UiLanguage.T("чтение истории напоминаний", "read reminder history");
                     case "reminders.write": return UiLanguage.T("создание и изменение напоминаний", "create and modify reminders");
                     default: return capability;
                 }
@@ -855,6 +856,13 @@ namespace AppShelf
                             if (_pluginRuntimeStopping)
                                 return new PluginReminderResult { Sequence = action.Sequence, Status = "unavailable" };
                             return ApplyPluginReminderAction(action);
+                        }), DispatcherPriority.Normal, cancel).Task.GetAwaiter().GetResult();
+                    }, delegate(PluginHistoryQuery query, System.Threading.CancellationToken cancel)
+                    {
+                        return Dispatcher.InvokeAsync(new Func<PluginHistoryResult>(delegate
+                        {
+                            cancel.ThrowIfCancellationRequested();
+                            return CreatePluginHistoryResult(query,DateTime.Now);
                         }), DispatcherPriority.Normal, cancel).Task.GetAwaiter().GetResult();
                     });
                 }

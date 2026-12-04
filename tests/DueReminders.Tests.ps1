@@ -10,7 +10,7 @@ $env:APPSHELF_TEST_DATA = $testRoot
 $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
 try {
     $sources = @()
-    foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','WeatherProviders.cs','BackupManager.cs','SiteLinks.cs','WindowsIntegration.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
+    foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','SqliteReminderStore.cs','WeatherProviders.cs','BackupManager.cs','SiteLinks.cs','WindowsIntegration.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
         $source = [IO.File]::ReadAllText((Join-Path $root $file))
         if ($file -eq 'AppShelf.cs') {
             $original = 'Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppShelf"'
@@ -404,13 +404,21 @@ public static class DueReminderTests
             }
             Assert(ApplyTasks(w, "complete", DateTime.MinValue, one.Copy(), series.Copy()), "Future completion batch failed");
             Assert(ReminderStore.IsTaskCompleted(one) && !one.PendingAlert && !one.Active, "Future once not cancelled/completed");
+            DateTime completed;
+            Assert(ReminderStore.TryParse(one.CompletedLocal, out completed) &&
+                Math.Abs((DateTime.Now-completed).TotalSeconds)<30 &&
+                Load().Reminders[0].CompletedLocal==one.CompletedLocal, "Completion time missing or not persisted");
             ReminderItem child = live.Reminders[3];
             Assert(child.ParentId == series.Id && ReminderStore.IsTaskCompleted(child) && child.DueLocal == stale.DueLocal &&
                 series.Active && series.DueLocal == ReminderStore.ToValue(future.AddDays(1)), "Early recurring completion shifted series");
+            Assert(child.OccurrenceRepeat=="daily" && child.OriginalDueLocal==stale.DueLocal &&
+                child.CompletedLocal!=null && series.CompletedLocal==null, "Recurring completion metadata incorrect");
             Assert(!ApplyTasks(w, "complete", DateTime.MinValue, stale), "Stale recurring target completed next slot");
             Assert(ApplyTasks(w, "restore", DateTime.MinValue, one.Copy(), child.Copy()), "Restore batch failed");
             Assert(one.Active && child.Active && !ReminderStore.IsTaskCompleted(one) && !ReminderStore.IsTaskCompleted(child) &&
                 series.DueLocal == ReminderStore.ToValue(future.AddDays(1)), "Future restore altered series");
+            Assert(one.CompletedLocal==null && child.CompletedLocal==null &&
+                child.OriginalDueLocal==stale.DueLocal, "Restore left completion time or changed original slot");
             DateTime newDate = future.AddDays(3);
             Assert(ApplyTasks(w, "reschedule", newDate, move.Copy()), "Recurring move failed");
             ReminderItem moved = live.Reminders[4];
@@ -419,6 +427,9 @@ public static class DueReminderTests
             Assert(ApplyTasks(w, "reschedule", newDate.AddHours(1), moved.Copy()), "Child second move failed");
             Assert(live.Reminders.Count == 5 && moved.DueLocal == ReminderStore.ToValue(newDate.AddHours(1)), "Child move duplicated row");
             Assert(Load().Reminders[4].DueLocal == moved.DueLocal && Load().Reminders[2].DueLocal == move.DueLocal, "Move not durable");
+            Assert(moved.OriginalDueLocal==ReminderStore.ToValue(future) &&
+                moved.OccurrenceRepeat=="weekly" && Load().Reminders[4].OriginalDueLocal==moved.OriginalDueLocal,
+                "Repeated move lost original slot/series metadata");
             Check(w);
             Assert(Pending(w).Count == 0, "Early task action produced notification");
         }
@@ -786,9 +797,11 @@ public static class DueReminderTests
             Assert(act("skip","skip-once")=="ok","skip once rejected");
             ReminderItem once=Load().Reminders.Find(x=>x.Id=="skip-once");
             Assert(once.TaskSkipped && !ReminderStore.IsTaskCompleted(once) && !once.Active && !once.PendingAlert,"skip once not distinct");
+            Assert(once.SkipReason=="manual" && once.CompletedLocal==null,"manual skip metadata missing");
             Assert(act("complete","skip-once")=="rejected","skip counted complete without restore");
             Assert(act("restore","skip-once")=="ok","restore skip failed");
-            Assert(!Load().Reminders.Find(x=>x.Id=="skip-once").TaskSkipped,"restore left skipped");
+            Assert(!Load().Reminders.Find(x=>x.Id=="skip-once").TaskSkipped &&
+                Load().Reminders.Find(x=>x.Id=="skip-once").SkipReason==null,"restore left skipped or skip reason");
             Assert(!MainWindow.HasOtherSeriesTasksToday(snap(),"skip-once"),"one-time skip shows whole day");
             Assert(MainWindow.HasOtherSeriesTasksToday(snap(),firstId),"hourly series missing whole day option");
             Assert(act("complete",firstId)=="ok","complete projected first");
@@ -802,6 +815,11 @@ public static class DueReminderTests
             Assert(Array.FindAll(after.Rows,x=>x.Skipped).Length==23 && Array.FindAll(after.Rows,x=>x.Completed).Length==1,
                 "skip day altered completed or missed slots");
             Assert(Load().Reminders[0].DueLocal==ReminderStore.ToValue(first.AddDays(1)),"next day cadence changed");
+            Assert(Load().Reminders.FindAll(x=>x.TaskSkipped && x.SkipReason=="manual" &&
+                x.OccurrenceRepeat=="hourly" && x.OriginalDueLocal==x.DueLocal).Count==23,
+                "projected skip metadata missing");
+            Assert(Load().Reminders.Find(x=>x.Id==firstId).CompletedLocal!=null,
+                "projected completion time missing");
             Assert(act("restore",nextId)=="ok" && !Array.Find(snap().Rows,x=>x.Id==nextId).Skipped,"restore detached skip failed");
             Assert(!MainWindow.HasOtherSeriesTasksToday(snap(),nextId),"last unfinished occurrence shows whole day");
             string anotherId=ReminderStore.OccurrenceId(root,first.AddHours(2));
@@ -810,6 +828,638 @@ public static class DueReminderTests
         }
         finally {w.Close();}
         Console.WriteLine("PASS: skip/restore, atomic full-day skip, next-day cadence and separate completed state");
+    }
+
+    private static ReminderItem HistoryItem(string id, string repeat, DateTime due)
+    {
+        return new ReminderItem { Id=id, Title=id, Repeat=repeat, DueLocal=ReminderStore.ToValue(due),
+            Active=true, TaskCompleted=false };
+    }
+
+    private static void MovedSkipWriteback()
+    {
+        DateTime now = DateTime.Now, today = now.Date;
+        ReminderItem moved = HistoryItem("moved-live", "once", today.AddHours(23).AddMinutes(59));
+        moved.OriginalDueLocal = ReminderStore.ToValue(today.AddDays(-1).AddHours(22));
+        moved.Snoozed = true;
+        ReminderDocument doc = new ReminderDocument { HistoryStartedLocal = ReminderStore.ToValue(today.AddDays(-2)) };
+        doc.Reminders.Add(moved); ReminderStore.Save(doc);
+        MainWindow w = Open();
+        try {
+            MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            MethodInfo apply=typeof(MainWindow).GetMethod("ApplyPluginReminderAction",Private);
+            Func<PluginReminderSnapshot> snap=delegate { return (PluginReminderSnapshot)capture.Invoke(w,new object[]{now}); };
+            Assert(Array.Find(snap().Rows,x=>x.Id==moved.Id)!=null,"Active moved item absent today");
+            var result=(PluginReminderResult)apply.Invoke(w,new object[]{new PluginReminderAction {
+                Sequence=1,Revision=snap().Revision,Action="skip",Ids=new[]{moved.Id} }});
+            Assert(result.Status=="ok" && Array.Find(snap().Rows,x=>x.Id==moved.Id)==null,"Moved skip still in today snapshot");
+            var saved=Load().Reminders.Find(x=>x.Id==moved.Id);
+            Assert(saved.TaskSkipped && saved.DueLocal==moved.OriginalDueLocal &&
+                saved.SkippedScheduledDueLocal==moved.DueLocal,"Moved skip writeback wrong");
+            MethodInfo local=typeof(MainWindow).GetMethod("ApplyReminderTaskActions",Private);
+            Assert((bool)local.Invoke(w,new object[]{new[]{saved.Copy()},"restore",DateTime.MinValue}),"History restore failed");
+            saved=Load().Reminders.Find(x=>x.Id==moved.Id);
+            Assert(!saved.TaskSkipped && saved.DueLocal==moved.DueLocal && saved.SkippedScheduledDueLocal==null &&
+                Array.Find(snap().Rows,x=>x.Id==moved.Id)!=null,"Restore lost actual postponed deadline");
+        } finally { w.Close(); }
+        Console.WriteLine("PASS moved skip API snapshot, durable writeback and history restore");
+    }
+
+    private static void MovedSkipHistory()
+    {
+        DateTime yesterday = new DateTime(2030, 2, 3, 22, 0, 0), today = yesterday.Date.AddDays(1);
+        ReminderItem moved = HistoryItem("moved-skip", "once", today.AddMinutes(20));
+        moved.OriginalDueLocal = ReminderStore.ToValue(yesterday);
+        moved.Snoozed = true;
+        ReminderItem oldSkip = moved.Copy(); oldSkip.Id = "legacy-skip";
+        oldSkip.Active = false; oldSkip.TaskSkipped = true; oldSkip.SkipReason = "manual";
+        ReminderItem completed = moved.Copy(); completed.Id = "moved-completed";
+        completed.Active = false; completed.TaskCompleted = true; completed.CompletedLocal = ReminderStore.ToValue(today.AddHours(1));
+        ReminderDocument live = new ReminderDocument { HistoryStartedLocal = ReminderStore.ToValue(yesterday.Date) };
+        live.Reminders.AddRange(new[] { moved, oldSkip, completed });
+        ReminderDocument staged; bool caughtUp;
+        Assert(ReminderStore.PrepareHistoryRollover(live, today.AddHours(12), 4096, out staged, out caughtUp) && caughtUp,
+            "Existing moved skip not corrected");
+        Assert(staged.Reminders[0].SameState(moved) && staged.Reminders[2].SameState(completed),
+            "Active/completed moved tasks must retain their scheduled day");
+        ReminderItem corrected = staged.Reminders[1];
+        Assert(corrected.Id == oldSkip.Id && corrected.DueLocal == moved.OriginalDueLocal &&
+            corrected.SkippedScheduledDueLocal == moved.DueLocal && corrected.SkipReason == "manual" &&
+            ReminderStore.IsValid(corrected) && oldSkip.DueLocal == moved.DueLocal,
+            "Legacy moved skip was not atomically attributed to its original day");
+        ReminderDocument again;
+        Assert(!ReminderStore.PrepareHistoryRollover(staged, today.AddHours(12), 4096, out again, out caughtUp) && caughtUp,
+            "Moved skip correction repeated");
+        Assert(ReminderStore.PrepareHistoryRollover(staged, today.AddDays(1), 4096, out again, out caughtUp) &&
+            again.Reminders[0].TaskSkipped && again.Reminders[0].DueLocal == moved.OriginalDueLocal &&
+            again.Reminders[0].SkippedScheduledDueLocal == moved.DueLocal && again.Reminders[0].SkipReason == "dayEnded",
+            "Automatic skip attributed to postponed day");
+        ReminderItem sameDay = oldSkip.Copy(); sameDay.OriginalDueLocal = ReminderStore.ToValue(today);
+        Assert(!ReminderStore.AttributeSkippedTask(sameDay), "Same-day move changed historical time");
+        ReminderItem backwards = oldSkip.Copy(); backwards.OriginalDueLocal = ReminderStore.ToValue(today.AddDays(1));
+        Assert(!ReminderStore.AttributeSkippedTask(backwards), "Backward move produced future history");
+        ReminderItem unknown = oldSkip.Copy(); unknown.OriginalDueLocal = null;
+        Assert(!ReminderStore.AttributeSkippedTask(unknown), "Invented unknown original day");
+        string dbPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "appshelf-moved-skip-" + Guid.NewGuid().ToString("N") + ".sqlite");
+        try {
+            SqliteReminderStore.Create(dbPath,live);
+            SqliteReminderStore storage = new SqliteReminderStore(dbPath);
+            string warning; bool safe;
+            Assert(storage.Load(out warning,out safe).Reminders.Count==3 && safe && warning==null,"Moved skip fixture load");
+            storage.Save(staged);
+            var previous = storage.QueryHistory(yesterday.Date, today, null, 0, 0, 100, null);
+            var current = storage.QueryHistory(today, today.AddDays(1), null, 0, 0, 100, null);
+            Assert(previous.Skipped == 1 && previous.Rows[0].Id == oldSkip.Id &&
+                current.Skipped == 0 && current.Completed == 1, "SQLite history counted wrong day");
+        } finally { if (System.IO.File.Exists(dbPath)) System.IO.File.Delete(dbPath); }
+        Console.WriteLine("PASS moved skips: original day, active/completed unchanged, idempotence and SQLite totals");
+    }
+
+    private static void HistoryRollover()
+    {
+        DateTime day = new DateTime(2030, 2, 1), now = day.AddDays(3).AddHours(12);
+        ReminderDocument live = new ReminderDocument { HistoryStartedLocal=ReminderStore.ToValue(day) };
+        ReminderItem daily = HistoryItem("daily", "daily", day.AddHours(9));
+        ReminderItem hourly = HistoryItem("hourly", "hourly", day.AddDays(2).AddHours(8));
+        hourly.QuietHoursEnabled=true; hourly.QuietStartHour=22; hourly.QuietEndHour=9;
+        // The detached 10:00 slot is moved to today and must not be recreated.
+        DateTime detachedSlot = day.AddDays(2).AddHours(10);
+        hourly.ExcludedSlots=new[]{ReminderStore.ToValue(detachedSlot)};
+        ReminderItem moved=HistoryItem(ReminderStore.OccurrenceId(hourly,detachedSlot),"once",now.AddHours(1));
+        moved.ParentId=hourly.Id; moved.OriginalDueLocal=ReminderStore.ToValue(detachedSlot);
+        moved.OccurrenceRepeat="hourly";
+        ReminderItem pendingAlert=HistoryItem("pending","once",day.AddHours(17));
+        pendingAlert.Active=false; pendingAlert.PendingAlert=true;
+        ReminderItem overdue=HistoryItem("overdue","once",day.AddDays(1));
+        ReminderItem complete=HistoryItem("complete","once",day);
+        complete.Active=false; complete.TaskCompleted=true; complete.CompletedLocal=ReminderStore.ToValue(day);
+        ReminderItem skip=HistoryItem("manual","once",day);
+        skip.Active=false; skip.TaskSkipped=true; skip.SkipReason="manual";
+        live.Reminders.AddRange(new[]{daily,hourly,moved,pendingAlert,overdue,complete,skip});
+        ReminderDocument staged; bool caughtUp;
+        Assert(ReminderStore.PrepareHistoryRollover(live,now,4096,out staged,out caughtUp)&&caughtUp,
+            "history reconciliation failed");
+        Assert(live.Reminders.Count==7 && daily.DueLocal==ReminderStore.ToValue(day.AddHours(9)) &&
+            pendingAlert.PendingAlert && overdue.Active,"staging mutated live document before durable save");
+        Assert(staged.Reminders[0].DueLocal==ReminderStore.ToValue(day.AddDays(3).AddHours(9)) &&
+            staged.Reminders[1].DueLocal==ReminderStore.ToValue(day.AddDays(3).AddHours(9)),
+            "recurring phase changed or today's slots consumed");
+        Assert(staged.Reminders[2].SameState(moved) && staged.Reminders[5].SameState(complete) &&
+            staged.Reminders[6].SameState(skip),"moved/completed/manual skip changed");
+        // Daily: 3, hourly: 09..21 except detached 10 = 12, known one-offs: 2.
+        Assert(staged.Reminders.FindAll(x=>x.SkipReason=="dayEnded").Count==17 &&
+            staged.Reminders.Count==22,"wrong missed count or quiet/excluded slot generated");
+        Assert(staged.Reminders.FindAll(x=>x.Id==moved.Id).Count==1 &&
+            staged.Reminders.FindAll(x=>x.SkipReason=="dayEnded" &&
+                (x.Active||x.PendingAlert||x.CompletedLocal!=null||!x.TaskSkipped)).Count==0,
+            "missed history delivers notifications or duplicates moved slot");
+        Assert(staged.Reminders.TrueForAll(x=>ReminderStore.IsValid(x)), "invalid staged history");
+        ReminderStore.Save(staged);
+        ReminderDocument saved=Load(), again;
+        Assert(saved.HistoryStartedLocal==live.HistoryStartedLocal &&
+            !ReminderStore.PrepareHistoryRollover(saved,now,4096,out again,out caughtUp) && caughtUp,
+            "restart duplicated history or lost accounting boundary");
+        // Resume bounded batches without losing slots.
+        ReminderDocument partial=live;
+        int rounds=0;
+        do
+        {
+            Assert(ReminderStore.PrepareHistoryRollover(partial,now,2,out staged,out caughtUp),
+                "bounded history did not progress");
+            partial=staged; rounds++;
+            Assert(rounds<30,"bounded history did not finish");
+        } while(!caughtUp);
+        Assert(partial.Reminders.Count==saved.Reminders.Count &&
+            new HashSet<string>(partial.Reminders.ConvertAll(x=>x.Id)).SetEquals(saved.Reminders.ConvertAll(x=>x.Id)),
+            "bounded history lost or duplicated slots");
+        // Upgrade: keep historical results; no hypothetical past recurrence records.
+        ReminderDocument legacy=new ReminderDocument();
+        legacy.Reminders.Add(HistoryItem("legacy","daily",day.AddYears(-2).AddHours(9)));
+        legacy.Reminders.Add(complete);
+        Assert(ReminderStore.PrepareHistoryRollover(legacy,now,4096,out staged,out caughtUp)&&caughtUp &&
+            staged.Reminders.Count==2 && staged.HistoryStartedLocal==ReminderStore.ToValue(now) &&
+            staged.Reminders[0].DueLocal==ReminderStore.ToValue(now.Date.AddHours(9)) &&
+            staged.Reminders[1].SameState(complete),"upgrade fabricated history or consumed today's slot");
+        // Calendar and weekday cadence across leap-year/month boundaries.
+        ReminderDocument calendar=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(new DateTime(2032,1,1))};
+        ReminderItem monthly=HistoryItem("month","monthly",new DateTime(2032,1,31,10,0,0));
+        monthly.RepeatDay=31;
+        ReminderItem weekdays=HistoryItem("weekdays","weekdays",new DateTime(2032,2,27,8,0,0));
+        calendar.Reminders.AddRange(new[]{monthly,weekdays});
+        DateTime end=new DateTime(2032,3,2,12,0,0);
+        Assert(ReminderStore.PrepareHistoryRollover(calendar,end,4096,out staged,out caughtUp)&&caughtUp &&
+            staged.Reminders[0].DueLocal=="2032-03-31T10:00:00" &&
+            staged.Reminders.Exists(x=>x.ParentId=="month"&&x.DueLocal=="2032-02-29T10:00:00") &&
+            staged.Reminders.FindAll(x=>x.ParentId=="weekdays").Count==2,
+            "calendar or weekday reconciliation incorrect");
+        Console.WriteLine("PASS: history rollover, offline slots, quiet hours, moved identity, bounded batches, legacy cutoff and leap calendar");
+    }
+
+    private static void IntegratedHistoryRollover()
+    {
+        DateTime today=DateTime.Now.Date, now=today.AddHours(12);
+        ReminderDocument doc=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(today.AddDays(-3))};
+        ReminderItem root=HistoryItem("offline-root","daily",today.AddDays(-3).AddHours(23));
+        ReminderItem old=HistoryItem("offline-alert","once",today.AddDays(-1));
+        old.Active=false; old.PendingAlert=true;
+        doc.Reminders.AddRange(new[]{root,old});
+        ReminderStore.Save(doc);
+        MainWindow w=Open();
+        try
+        {
+            ReminderDocument live=(ReminderDocument)Get(w,"_reminderDocument");
+            ReminderItem original=live.Reminders[1];
+            MethodInfo reconcile=typeof(MainWindow).GetMethod("ReconcileReminderHistory",Private);
+            Func<DateTime,bool> run=delegate(DateTime date){return (bool)reconcile.Invoke(w,new object[]{date});};
+            string before=File.ReadAllText(ReminderStore.FilePath);
+            using(FileStream locked=new FileStream(ReminderStore.FilePath,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                Assert(!run(now)&&live.Reminders.Count==2&&original.PendingAlert&&File.ReadAllText(ReminderStore.FilePath)==before,
+                    "Failed reconciliation changed live or disk state");
+            }
+            Assert(run(now)&&live.Reminders.Count==5&&Object.ReferenceEquals(original,live.Reminders[1])&&
+                original.TaskSkipped&&!original.PendingAlert&&Pending(w).Count==0,
+                "Integrated reconciliation did not close old alert or preserve identity");
+            Assert(run(now)&&Load().Reminders.Count==5,"Repeated tick duplicated history");
+            Assert(ApplyTasks(w,"restore",DateTime.MinValue,original.Copy())&&original.RestoredLocal!=null&&
+                !ReminderStore.IsTaskClosed(original)&&original.DueLocal==old.DueLocal,
+                "Past restore changed planned date or failed");
+            ReminderDocument staged; bool caughtUp;
+            Assert(!ReminderStore.PrepareHistoryRollover(live,now,4096,out staged,out caughtUp)&&caughtUp,
+                "Restored task immediately closed again");
+            Assert(ReminderStore.PrepareHistoryRollover(live,now.AddDays(1),4096,out staged,out caughtUp)&&
+                staged.Reminders[1].TaskSkipped&&staged.Reminders[1].RestoredLocal==null,
+                "Restored task did not expire next day");
+        }
+        finally { w.Close(); }
+        // Actual timer startup, no old alert replay, even on first launch.
+        ReminderDocument startup=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(today.AddDays(-2))};
+        ReminderItem alert=HistoryItem("startup-old","once",today.AddDays(-1));
+        alert.Active=false; alert.PendingAlert=true; startup.Reminders.Add(alert);
+        ReminderStore.Save(startup);
+        w=Open();
+        try
+        {
+            Start(w);
+            Assert(Load().Reminders[0].TaskSkipped&&!Load().Reminders[0].PendingAlert&&Pending(w).Count==0,
+                "Startup replayed an expired alert");
+        }
+        finally { w.Close(); }
+        Console.WriteLine("PASS: live history reconciliation, save failure/retry, restored task grace day and startup without stale alerts");
+    }
+
+    private static void StorageScale()
+    {
+        string directory=Path.Combine(ConfigStore.DirectoryPath,"history-scale");
+        string path=Path.Combine(directory,"reminders.json");
+        IReminderStore storage=new JsonReminderStore(path);
+        try
+        {
+            string warning; bool safe;
+            Assert(storage.Load(out warning,out safe).Reminders.Count==0&&safe&&warning==null,
+                "Empty isolated JSON store failed");
+            DateTime start=new DateTime(2020,1,1,8,0,0);
+            foreach(int count in new[]{50000,100000})
+            {
+                ReminderDocument doc=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(start)};
+                for(int i=0;i<count;i++)
+                {
+                    DateTime due=start.AddMinutes(30L*i);
+                    ReminderItem row=HistoryItem("scale-"+i,"once",due);
+                    row.Title="Синтетическое дело для измерения производительности "+(i%100);
+                    row.Active=false;
+                    row.ParentId="series-"+(i%100);
+                    row.OccurrenceRepeat="daily";
+                    row.OriginalDueLocal=ReminderStore.ToValue(due);
+                    row.TaskCompleted=i%3!=0;
+                    row.TaskSkipped=i%3==0;
+                    row.CompletedLocal=row.TaskCompleted==true?ReminderStore.ToValue(due.AddMinutes(15)):null;
+                    row.SkipReason=row.TaskSkipped?"dayEnded":null;
+                    doc.Reminders.Add(row);
+                }
+                var watch=System.Diagnostics.Stopwatch.StartNew();
+                storage.Save(doc); watch.Stop(); long save=watch.ElapsedMilliseconds;
+                long bytes=new FileInfo(path).Length;
+                watch.Restart();
+                ReminderDocument loaded=storage.Load(out warning,out safe); watch.Stop(); long load=watch.ElapsedMilliseconds;
+                Assert(safe&&warning==null&&loaded.Reminders.Count==count&&loaded.HistoryStartedLocal==doc.HistoryStartedLocal,
+                    "Large history roundtrip count or metadata mismatch");
+                for(int i=0;i<count;i++) Assert(loaded.Reminders[i].SameState(doc.Reminders[i]),"Large history row mismatch "+i);
+                // Measure normal whole-document replacement, not only first creation.
+                loaded.Reminders[count-1].Title="Изменение последней записи";
+                watch.Restart(); storage.Save(loaded); watch.Stop(); long replace=watch.ElapsedMilliseconds;
+                Assert(File.Exists(path+".bak")&&!File.Exists(path+".tmp"),"Large atomic replacement lost backup or temp cleanup");
+                ReminderDocument updated=storage.Load(out warning,out safe);
+                Assert(safe&&updated.Reminders[count-1].SameState(loaded.Reminders[count-1]),"Large replacement not durable");
+                Console.WriteLine("HISTORY BENCHMARK rows="+count+" bytes="+bytes+" saveMs="+save+" loadMs="+load+" replaceMs="+replace);
+            }
+            // Verify corrupt-file fallback remains read-only and does not touch the real profile.
+            File.WriteAllText(path,"{invalid");
+            ReminderDocument fallback=storage.Load(out warning,out safe);
+            Assert(!safe&&!String.IsNullOrEmpty(warning)&&fallback.Reminders.Count==100000&&File.ReadAllText(path)=="{invalid",
+                "Corrupt large history fallback silently overwrote data");
+            Console.WriteLine("PASS: isolated IReminderStore JSON implementation; 50k/100k history roundtrip and atomic replacement");
+        }
+        finally { if(Directory.Exists(directory)) Directory.Delete(directory,true); }
+    }
+
+    private static void SqliteStorage()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"sqlite-test");
+        Directory.CreateDirectory(folder);
+        string json=Path.Combine(folder,"reminders.json"), db=Path.Combine(folder,"История.sqlite");
+        DateTime start=new DateTime(2020,1,1,8,0,0);
+        var document=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(start)};
+        for(int i=0;i<100000;i++)
+        {
+            DateTime due=start.AddMinutes(30L*i);
+            var item=HistoryItem("sqlite-"+i,"once",due);
+            item.Title="История 'тест' "+i;
+            item.ParentId="series-"+(i%100); item.OccurrenceRepeat="daily";
+            item.OriginalDueLocal=item.DueLocal; item.Active=false;
+            item.TaskSkipped=i%3==0; item.TaskCompleted=!item.TaskSkipped;
+            item.SkipReason=item.TaskSkipped?"dayEnded":null;
+            item.CompletedLocal=item.TaskSkipped?null:ReminderStore.ToValue(due.AddMinutes(10));
+            document.Reminders.Add(item);
+        }
+        // Include a live recurring cursor with optional fields/exclusion.
+        var cursor=HistoryItem("series-0","hourly",start.AddYears(10));
+        cursor.RepeatHours=2; cursor.QuietHoursEnabled=true; cursor.QuietStartHour=23; cursor.QuietEndHour=7;
+        cursor.ExcludedSlots=new[]{ReminderStore.ToValue(start.AddYears(10).AddHours(2))};
+        document.Reminders.Add(cursor);
+        var jsonStore=new JsonReminderStore(json); jsonStore.Save(document);
+        string originalHash;
+        using(var sha=System.Security.Cryptography.SHA256.Create())
+        using(var f=File.OpenRead(json)) originalHash=Convert.ToBase64String(sha.ComputeHash(f));
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        SqliteReminderStore.CreateFromJson(json,db); watch.Stop();
+        long migration=watch.ElapsedMilliseconds;
+        var storage=new SqliteReminderStore(db);
+        string warning; bool safe;
+        watch.Restart(); ReminderDocument loaded=storage.Load(out warning,out safe); watch.Stop(); long read=watch.ElapsedMilliseconds;
+        Assert(safe&&warning==null&&loaded.Reminders.Count==document.Reminders.Count&&loaded.HistoryStartedLocal==document.HistoryStartedLocal,"SQLite migration mismatch");
+        for(int i=0;i<loaded.Reminders.Count;i++) Assert(loaded.Reminders[i].SameState(document.Reminders[i]),"SQLite row mismatch "+i);
+        // 100k records: two local dates include exactly 80 closed occurrences.
+        var history=storage.QueryHistory(start.Date,start.Date.AddDays(2),null,0,0,7,null);
+        Assert(history.Completed==53&&history.Skipped==27&&history.Days.Count==2&&
+            history.Days[0].Key=="2020-01-01"&&history.Days[0].Skipped==11&&
+            history.Days[1].Completed==32&&history.HistoryStartedLocal==document.HistoryStartedLocal,
+            "History period totals or accounting boundary");
+        Assert(history.Rows.Count==7&&history.Rows[0].SameState(document.Reminders[0])&&history.MoreRows&&
+            history.Series.Count==7&&history.MoreSeries,"History first page");
+        var nextHistory=storage.QueryHistory(start.Date,start.Date.AddDays(2),null,7,7,7,history.Revision);
+        Assert(nextHistory.Rows[0].SameState(document.Reminders[7])&&nextHistory.Revision==history.Revision&&
+            nextHistory.Series[0].Key!=history.Series[6].Key,"History continuation");
+        var singleSeries=storage.QueryHistory(start.Date,start.Date.AddDays(2),"series-0",0,0,100,history.Revision);
+        Assert(singleSeries.Rows.Count==1&&singleSeries.Skipped==1&&singleSeries.Completed==0&&
+            singleSeries.Series.Count==1&&!singleSeries.MoreRows&&!singleSeries.MoreSeries,"History series filter");
+        var emptyHistory=storage.QueryHistory(start.AddYears(10).Date,start.AddYears(10).Date.AddDays(1),null,0,0,100,history.Revision);
+        Assert(emptyHistory.Rows.Count==0&&emptyHistory.Completed==0&&emptyHistory.Skipped==0,"Active cursor counted as history");
+        bool invalidQuery=false;
+        try { storage.QueryHistory(start.Date,start.Date.AddDays(367),null,0,0,7,null); }
+        catch(ArgumentOutOfRangeException) {invalidQuery=true;}
+        Assert(invalidQuery,"Unbounded history period accepted");
+        invalidQuery=false;
+        try { storage.QueryHistory(start.Date,start.Date.AddDays(2),null,7,0,7,null); }
+        catch(ArgumentException) {invalidQuery=true;}
+        Assert(invalidQuery,"Unversioned continuation accepted");
+        var queryWatch=System.Diagnostics.Stopwatch.StartNew();
+        var yearHistory=storage.QueryHistory(start.Date,start.Date.AddDays(366),null,0,0,8,null);
+        queryWatch.Stop(); long yearMs=queryWatch.ElapsedMilliseconds;
+        Assert(yearHistory.Completed+yearHistory.Skipped==17552&&yearHistory.Days.Count==366,"Indexed annual totals");
+        queryWatch.Restart();
+        for(int n=0;n<10;n++)
+            storage.QueryHistory(start.Date,start.Date.AddDays(30),null,0,0,8,yearHistory.Revision);
+        queryWatch.Stop();
+        Console.WriteLine("SQLITE HISTORY QUERY BENCHMARK rows=100000 annualMs="+yearMs+" tenMonthQueriesMs="+queryWatch.ElapsedMilliseconds);
+        var stale=new SqliteReminderStore(db); var staleDoc=stale.Load(out warning,out safe); Assert(safe,"Stale test load");
+        loaded.Reminders[50000].Title="Изменено";
+        watch.Restart(); storage.Save(loaded); watch.Stop(); long save=watch.ElapsedMilliseconds;
+        bool refused=false; try { stale.Save(staleDoc); } catch(IOException) { refused=true; }
+        bool staleHistory=false;
+        try { storage.QueryHistory(start.Date,start.Date.AddDays(2),null,7,7,7,history.Revision); }
+        catch(IOException) {staleHistory=true;}
+        Assert(staleHistory,"Mixed history revisions accepted");
+        Console.WriteLine("PASS: indexed history period, day and series aggregates, bounded pages, active exclusion, revision checks");
+        Assert(refused,"Stale writer accepted");
+        // Transaction cannot acquire a write lock; retry after release must work.
+        loaded.Reminders[50001].Title="Повтор";
+        using(var blocked=new ReminderSqlConnection(db,2))
+        {
+            blocked.Exec("BEGIN IMMEDIATE;");
+            refused=false; try { storage.Save(loaded); } catch(IOException) { refused=true; }
+            Assert(refused,"Competing writer accepted");
+            blocked.Exec("ROLLBACK;");
+        }
+        var check=new SqliteReminderStore(db); var persisted=check.Load(out warning,out safe);
+        Assert(safe&&persisted.Reminders[50001].SameState(document.Reminders[50001]),"Failed save changed stored row");
+        storage.Save(loaded);
+        loaded.Reminders.RemoveAt(loaded.Reminders.Count-1);
+        loaded.Reminders.Add(HistoryItem("replacement","once",start.AddYears(10)));
+        storage.Save(loaded);
+        persisted=check.Load(out warning,out safe);
+        Assert(safe&&persisted.Reminders.Count==loaded.Reminders.Count&&persisted.Reminders[50000].Title=="Изменено"&&
+            persisted.Reminders[50001].Title=="Повтор"&&persisted.Reminders[persisted.Reminders.Count-1].Id=="replacement","SQLite reopen mismatch");
+        // Invalid or duplicate source must never replace/create a database.
+        refused=false; try { SqliteReminderStore.CreateFromJson(json,db); } catch(IOException) { refused=true; }
+        Assert(refused,"Existing database overwritten");
+        string bad=Path.Combine(folder,"bad.json"), target=Path.Combine(folder,"bad.sqlite");
+        File.WriteAllText(bad,"{invalid"); refused=false;
+        try { SqliteReminderStore.CreateFromJson(bad,target); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&!File.Exists(target),"Corrupt source migrated");
+        var duplicate=new ReminderDocument(); duplicate.Reminders.Add(HistoryItem("same","once",start)); duplicate.Reminders.Add(HistoryItem("same","once",start));
+        refused=false; try { SqliteReminderStore.Create(target,duplicate); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&!File.Exists(target),"Duplicate ID silently dropped");
+        File.WriteAllText(target,"broken"); var corrupt=new SqliteReminderStore(target);
+        corrupt.Load(out warning,out safe); Assert(!safe&&warning!=null,"Corrupt DB accepted");
+        refused=false; try { corrupt.Save(document); } catch(InvalidOperationException) { refused=true; }
+        Assert(refused&&File.ReadAllText(target)=="broken","Corrupt DB overwritten");
+        using(var sha=System.Security.Cryptography.SHA256.Create())
+        using(var f=File.OpenRead(json)) Assert(Convert.ToBase64String(sha.ComputeHash(f))==originalHash,"Migration modified source JSON");
+        Console.WriteLine("SQLITE HISTORY BENCHMARK rows="+document.Reminders.Count+" bytes="+new FileInfo(db).Length+" migrationMs="+migration+" loadMs="+read+" updateMs="+save);
+        Console.WriteLine("PASS: SQLite migration, all row fields, incremental write, stale writer, busy retry, add/delete, invalid source/duplicate/corruption and intact JSON");
+    }
+
+    private static void SqliteProfileTransition()
+    {
+        string root=Path.Combine(ConfigStore.DirectoryPath,"sqlite-transition");
+        DateTime due=new DateTime(2026,1,1,8,0,0);
+        Func<string,ReminderDocument> fixture=delegate(string title) {
+            var result=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(due)};
+            var row=HistoryItem("stable-id","once",due); row.Title=title; result.Reminders.Add(row); return result;
+        };
+        string folder=Path.Combine(root,"normal"); Directory.CreateDirectory(folder);
+        string json=Path.Combine(folder,"reminders.json"), db=Path.Combine(folder,"reminders.sqlite");
+        var legacy=new JsonReminderStore(json); legacy.Save(fixture("Original"));
+        string original=File.ReadAllText(json);
+        var transition=new ReminderProfileTransition(folder);
+        ReminderDocument document;
+        var store=transition.Activate(out document);
+        Assert(transition.IsActivated&&document.Reminders[0].Title=="Original","Activation failed");
+        document.Reminders[0].Title="New SQLite value"; store.Save(document);
+        var reopened=new ReminderProfileTransition(folder);
+        reopened.Activate(out document);
+        Assert(document.Reminders[0].Title=="New SQLite value"&&File.ReadAllText(json)==original,"Restart migrated stale JSON");
+        legacy.Save(fixture("Legacy version edited"));
+        bool refused=false;
+        try { reopened.Activate(out document); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&File.ReadAllText(json).Contains("Legacy version edited"),"Legacy edit silently ignored");
+        string warning; bool safe;
+        Assert(new SqliteReminderStore(db).Load(out warning,out safe).Reminders[0].Title=="New SQLite value"&&safe,"Legacy edit touched DB");
+        // Emulate interruption after database publication, before activation marker.
+        folder=Path.Combine(root,"interrupted"); Directory.CreateDirectory(folder);
+        json=Path.Combine(folder,"reminders.json"); db=Path.Combine(folder,"reminders.sqlite");
+        legacy=new JsonReminderStore(json); legacy.Save(fixture("Recovery"));
+        SqliteReminderStore.CreateFromJson(json,db);
+        transition=new ReminderProfileTransition(folder);
+        transition.Activate(out document);
+        Assert(transition.IsActivated&&document.Reminders[0].Title=="Recovery","Verified interrupted migration not resumed");
+        // An unmarked but different database is never silently replaced or adopted.
+        folder=Path.Combine(root,"conflict"); Directory.CreateDirectory(folder);
+        json=Path.Combine(folder,"reminders.json"); db=Path.Combine(folder,"reminders.sqlite");
+        legacy=new JsonReminderStore(json); legacy.Save(fixture("JSON"));
+        SqliteReminderStore.Create(db,fixture("SQLite"));
+        transition=new ReminderProfileTransition(folder);
+        refused=false; try { transition.Activate(out document); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&!transition.IsActivated&&File.ReadAllText(json).Contains("JSON"),"Conflicting data adopted");
+        // Same rows but advanced revision is not a fresh migration artifact.
+        folder=Path.Combine(root,"advanced"); Directory.CreateDirectory(folder);
+        json=Path.Combine(folder,"reminders.json"); db=Path.Combine(folder,"reminders.sqlite");
+        new JsonReminderStore(json).Save(fixture("Same")); SqliteReminderStore.CreateFromJson(json,db);
+        store=new SqliteReminderStore(db); document=store.Load(out warning,out safe); store.Save(document);
+        transition=new ReminderProfileTransition(folder);
+        refused=false; try { transition.Activate(out document); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&!transition.IsActivated,"Advanced unmarked DB adopted");
+        // A missing active DB must never cause a new migration from old JSON.
+        folder=Path.Combine(root,"missing"); Directory.CreateDirectory(folder);
+        json=Path.Combine(folder,"reminders.json"); db=Path.Combine(folder,"reminders.sqlite");
+        new JsonReminderStore(json).Save(fixture("Old")); transition=new ReminderProfileTransition(folder);
+        transition.Activate(out document); File.Delete(db);
+        refused=false; try { transition.Activate(out document); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&!File.Exists(db)&&transition.IsActivated,"Missing DB recreated from old JSON");
+        folder=Path.Combine(root,"new"); transition=new ReminderProfileTransition(folder);
+        transition.Activate(out document);
+        Assert(transition.IsActivated&&document.Reminders.Count==0,"New empty profile not initialized");
+        folder=Path.Combine(root,"damaged"); Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder,"reminders.json.bak"),"recovery");
+        transition=new ReminderProfileTransition(folder);
+        refused=false; try { transition.Activate(out document); } catch(InvalidDataException) { refused=true; }
+        Assert(refused&&!transition.IsActivated&&!File.Exists(Path.Combine(folder,"reminders.sqlite")),"Recovery-only JSON silently lost");
+        // Corrupt marker fails closed.
+        folder=Path.Combine(root,"new"); File.WriteAllText(Path.Combine(folder,"reminders.sqlite.active"),"bad");
+        refused=false; try { new ReminderProfileTransition(folder).Activate(out document); } catch(InvalidDataException) { refused=true; }
+        Assert(refused,"Invalid marker accepted");
+        Console.WriteLine("PASS: SQLite profile activation, idempotent restart, legacy conflict, verified interrupted migration, unmarked/advanced conflict, missing DB, recovery-only source and bad marker");
+    }
+
+    private static void SqliteBackupAndRollback()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"sqlite-backup");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite"), raw=Path.Combine(folder,"snapshot.sqlite");
+        string portable=Path.Combine(folder,"portable.zip"), exported=Path.Combine(folder,"portable.json");
+        var original=new ReminderDocument { HistoryStartedLocal="2020-01-01T00:00:00" };
+        DateTime start=new DateTime(2020,1,1);
+        for(int i=0;i<100000;i++)
+        {
+            DateTime due=start.AddHours(i);
+            var row=HistoryItem("backup-"+i,"once",due);
+            row.Title="Сохранённое дело "+i; row.ParentId="series-"+(i%20); row.OccurrenceRepeat="hourly";
+            row.Active=false; row.TaskCompleted=i%3!=0; row.TaskSkipped=i%3==0;
+            row.OriginalDueLocal=row.DueLocal;
+            row.SkipReason=row.TaskSkipped?"dayEnded":null;
+            row.CompletedLocal=row.TaskSkipped?null:ReminderStore.ToValue(due.AddMinutes(5));
+            original.Reminders.Add(row);
+        }
+        SqliteReminderStore.Create(path,original);
+        var writer=new SqliteReminderStore(path);
+        string warning; bool safe;
+        var live=writer.Load(out warning,out safe);
+        Assert(safe,"Backup fixture load failed");
+        var stale=new SqliteReminderStore(path);
+        var staleDoc=stale.Load(out warning,out safe);
+        Assert(safe,"Stale backup fixture failed");
+        long rev=writer.CreateSnapshot(raw), portableRev;
+        var portableDoc=writer.ReadSnapshot(out portableRev);
+        Assert(rev==1&&portableRev==rev&&portableDoc.Reminders.Count==100000,"Snapshot not coherent");
+        Assert(!File.Exists(raw+"-journal")&&!File.Exists(raw+"-wal")&&!File.Exists(raw+"-shm"),"Snapshot requires sidecars");
+        BackupStore.ExportReminders(exported,portableDoc);
+        BackupStore.ExportAll(portable,new AppConfig { ShowWeather=false,ShowNetwork=false },portableDoc);
+        var json=BackupStore.ImportReminders(exported);
+        var zip=BackupStore.ReadReminderBackup(portable);
+        Assert(json.HistoryStartedLocal==original.HistoryStartedLocal&&zip.HistoryStartedLocal==original.HistoryStartedLocal&&
+            json.Reminders.Count==100000&&zip.Reminders.Count==100000,"Portable snapshot lost history");
+        for(int i=0;i<100000;i++) Assert(json.Reminders[i].SameState(original.Reminders[i])&&
+            zip.Reminders[i].SameState(original.Reminders[i]),"Portable snapshot row mismatch "+i);
+        live.Reminders[42].Title="Changed after backup";
+        writer.Save(live);
+        long newer;
+        Assert(stale.ReadSnapshot(out newer).Reminders[42].Title=="Changed after backup"&&newer>rev,
+            "Independent snapshot stale");
+        bool refused=false; try { stale.Save(staleDoc); } catch(IOException) { refused=true; }
+        Assert(refused,"Backup read refreshed stale writer revision");
+        // A snapshot made while another connection has an uncommitted change
+        // must contain only the committed state.
+        string during=Path.Combine(folder,"during-write.sqlite");
+        using(var blocked=new ReminderSqlConnection(path,2))
+        {
+            blocked.Exec("BEGIN IMMEDIATE; UPDATE metadata SET revision=999;");
+            long snap=writer.CreateSnapshot(during);
+            Assert(snap==newer,"Snapshot included uncommitted revision");
+            refused=false; try { writer.RestoreSnapshot(raw); } catch(IOException) { refused=true; }
+            Assert(refused,"Restore succeeded through competing lock");
+            blocked.Exec("ROLLBACK;");
+        }
+        long current;
+        Assert(writer.ReadSnapshot(out current).Reminders[42].Title=="Changed after backup"&&current==newer,
+            "Failed restore modified DB");
+        writer.RestoreSnapshot(raw);
+        var restored=writer.ReadSnapshot(out current);
+        Assert(current>newer&&restored.HistoryStartedLocal==original.HistoryStartedLocal&&restored.Reminders.Count==100000,
+            "Restore rewound revision or lost metadata");
+        for(int i=0;i<100000;i++) Assert(restored.Reminders[i].SameState(original.Reminders[i]),"Raw snapshot restore mismatch "+i);
+        refused=false; try { stale.Save(staleDoc); } catch(IOException) { refused=true; }
+        Assert(refused,"Rollback revived a stale writer");
+        restored.Reminders[1].Title="Changed again"; writer.Save(restored); writer.Save(zip);
+        Assert(writer.ReadSnapshot(out current).Reminders[1].SameState(original.Reminders[1]),"ZIP logical restore failed");
+        string bad=Path.Combine(folder,"corrupt.sqlite"); File.WriteAllText(bad,"broken");
+        long before=current;
+        refused=false; try { writer.RestoreSnapshot(bad); } catch(IOException) { refused=true; }
+        Assert(refused&&writer.ReadSnapshot(out current).Reminders[1].SameState(original.Reminders[1])&&current==before,
+            "Corrupt snapshot changed live state");
+        refused=false; try { writer.CreateSnapshot(raw); } catch(IOException) { refused=true; }
+        Assert(refused,"Existing snapshot overwritten");
+        refused=false; try { writer.CreateSnapshot(path); } catch(IOException) { refused=true; }
+        Assert(refused,"Live database targeted by backup");
+        Console.WriteLine("PASS: SQLite 100k online snapshot, committed-only backup, portable JSON/ZIP, transactional rollback, monotonic revision, stale writer, lock/corrupt backup rejection");
+    }
+
+    private static void SqliteStartupSelection()
+    {
+        string directory=Path.Combine(ConfigStore.DirectoryPath,"sqlite-startup-selection");
+        Directory.CreateDirectory(directory);
+        var document=new ReminderDocument();
+        document.Reminders.Add(HistoryItem("startup-selection","once",DateTime.Now.AddDays(1)));
+        string legacy=Path.Combine(directory,"reminders.json");
+        new JsonReminderStore(legacy).Save(document);
+        string original=File.ReadAllText(legacy);
+        Action unavailable=delegate { throw new DllNotFoundException("Test native library unavailable"); };
+        var fallback=SqliteProfileReminderStore.ForStartup(directory,unavailable);
+        Assert(fallback is JsonReminderStore,"Unavailable SQLite should retain legacy-only profile");
+        Assert(!File.Exists(Path.Combine(directory,"reminders.sqlite.active"))&&File.ReadAllText(legacy)==original,
+            "Fallback mutated profile");
+        var backend=SqliteProfileReminderStore.ForStartup(directory);
+        Assert(backend is SqliteProfileReminderStore,"System SQLite was not selected");
+        string warning; bool safe;
+        var loaded=backend.Load(out warning,out safe);
+        Assert(safe&&loaded.Reminders.Count==1&&loaded.Reminders[0].SameState(document.Reminders[0]),"Startup migration failed");
+        Assert(SqliteProfileReminderStore.ForStartup(directory,unavailable) is SqliteProfileReminderStore,
+            "Activated database must not fall back to JSON");
+        File.Delete(Path.Combine(directory,"reminders.sqlite.active"));
+        Assert(SqliteProfileReminderStore.ForStartup(directory,unavailable) is SqliteProfileReminderStore,
+            "Unmarked database must not fall back to JSON");
+        Assert(File.ReadAllText(legacy)==original,"Startup selection changed JSON");
+        Console.WriteLine("PASS: startup selects native SQLite; unavailable native library fallback only before activation");
+    }
+
+    private static void SqliteHistoryUi()
+    {
+        string directory=Path.Combine(ConfigStore.DirectoryPath,"sqlite-history-ui");
+        Directory.CreateDirectory(directory);
+        DateTime today=DateTime.Now.Date, from=today.AddDays(-220);
+        var document=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(from)};
+        for(int i=0;i<10000;i++)
+        {
+            var row=HistoryItem("ui-history-"+i,"once",from.AddMinutes(30L*i));
+            row.Active=false; row.TaskCompleted=i%2==0; row.TaskSkipped=i%2!=0;
+            row.CompletedLocal=row.TaskSkipped?null:ReminderStore.ToValue(from.AddMinutes(30L*i+1));
+            row.SkipReason=row.TaskSkipped?"manual":null;
+            row.ParentId="ui-series-"+(i%25); row.OccurrenceRepeat="daily";
+            document.Reminders.Add(row);
+        }
+        string json=Path.Combine(directory,"reminders.json");
+        new JsonReminderStore(json).Save(document);
+        byte[] legacy=File.ReadAllBytes(json);
+        IReminderStore previous=ReminderStore.SelectBackend(SqliteProfileReminderStore.ForStartup(directory));
+        MainWindow window=null;
+        try
+        {
+            Assert(ReminderStore.SupportsHistoryQueries,"Active profile lacks history");
+            window=Open();
+            MethodInfo reconcile=typeof(MainWindow).GetMethod("ReconcileReminderHistory",Private);
+            Assert((bool)reconcile.Invoke(window,new object[]{today.AddHours(12)}),"Active profile reconciliation");
+            MethodInfo handler=typeof(MainWindow).GetMethod("CreatePluginHistoryResult",Private);
+            var request=new PluginHistoryQuery {Sequence=1,From=from.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture),
+                Until=today.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture)};
+            Func<PluginHistoryResult> query=delegate {return (PluginHistoryResult)handler.Invoke(window,new object[]{request,today.AddHours(12)});};
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            var first=query(); watch.Stop(); long firstMs=watch.ElapsedMilliseconds;
+            Assert(first.Status=="ok"&&first.Completed==5000&&first.Skipped==5000&&first.Rows.Length==8&&
+                first.MoreRows&&first.MoreSeries&&first.HistoryStartedLocal==document.HistoryStartedLocal&&first.ReconciledUntil==request.Until,
+                "Active profile IPC history totals/coverage");
+            request.Revision=first.Revision; request.RowOffset=8; request.SeriesOffset=8;
+            var next=query();
+            Assert(next.Status=="ok"&&next.Revision==first.Revision&&next.Rows[0].Id=="ui-history-8","Active profile IPC continuation");
+            var live=(ReminderDocument)Get(window,"_reminderDocument");
+            Assert(ApplyTasks(window,"restore",DateTime.MinValue,live.Reminders[0].Copy()),"Active profile historical restore");
+            Assert(query().Status=="stale","History IPC accepted stale revision after restore");
+            request.Revision=null; request.RowOffset=0; request.SeriesOffset=0;
+            var refreshed=query();
+            Assert(refreshed.Status=="ok"&&refreshed.Completed==4999&&refreshed.Skipped==5000&&
+                refreshed.Rows[0].Id=="ui-history-1","History IPC did not reflect restore");
+            string warning; bool safe;
+            var persisted=ReminderStore.ReadPersisted(out warning,out safe);
+            Assert(safe&&!ReminderStore.IsTaskClosed(persisted.Reminders[0])&&persisted.Reminders[0].RestoredLocal!=null,
+                "Restore was not committed to SQLite");
+            Assert(Convert.ToBase64String(legacy)==Convert.ToBase64String(File.ReadAllBytes(json)),"Active profile changed legacy JSON");
+            Console.WriteLine("SQLITE HISTORY UI BENCHMARK rows=10000 firstYearQueryMs="+firstMs);
+            Console.WriteLine("PASS: active SQLite profile history IPC, coverage, paging, restore, stale revision and immutable migration source");
+        }
+        finally
+        {
+            if(window!=null)window.Close();
+            ReminderStore.SelectBackend(previous);
+        }
     }
 
     public static void Run()
@@ -838,6 +1488,16 @@ public static class DueReminderTests
         SkipTasks();
         ProjectedDeliveryAndRestart();
         ProjectedSnapshotLoad();
+        MovedSkipHistory();
+        MovedSkipWriteback();
+        HistoryRollover();
+        IntegratedHistoryRollover();
+        StorageScale();
+        SqliteStorage();
+        SqliteProfileTransition();
+        SqliteBackupAndRollback();
+        SqliteHistoryUi();
+        SqliteStartupSelection();
     }
 }
 '@

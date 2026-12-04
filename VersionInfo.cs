@@ -1,10 +1,10 @@
 // Shared assembly metadata for .NET Framework and .NET 8 build paths.
 using System.Reflection;
-[assembly: AssemblyVersion("2.29.0.0")]
-[assembly: AssemblyFileVersion("2.29.0.0")]
-[assembly: AssemblyInformationalVersion("2.29.0")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.29.0")]
+[assembly: AssemblyVersion("2.30.0.0")]
+[assembly: AssemblyFileVersion("2.30.0.0")]
+[assembly: AssemblyInformationalVersion("2.30.0")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.30.0")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Перестановка индикаторов нижней панели, удобный выбор времени напоминаний, выделение значимых изменений погоды и улучшение кнопок центра обновлений.")]
+    "SQLite по умолчанию, история выполненных и пропущенных напоминаний, статистика для «Моего дня», обновлённое окно напоминаний, исправление активации окон плагинов и дат перенесённых пропусков.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Reorder footer indicators, enter reminder times faster, highlight notable weather changes and improve update center buttons.")]
+    "SQLite by default, completed and skipped reminder history, MyDay statistics, updated reminders window, plugin foreground and postponed skip attribution fixes.")]

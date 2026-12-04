@@ -9,7 +9,7 @@ $env:APPSHELF_TEST_DATA = $temp
 $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
 try {
     $sources = @()
-    foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','WeatherProviders.cs','BackupManager.cs','VersionInfo.cs','SiteLinks.cs','WindowsIntegration.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
+    foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','SqliteReminderStore.cs','WeatherProviders.cs','BackupManager.cs','VersionInfo.cs','SiteLinks.cs','WindowsIntegration.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
         $text = [IO.File]::ReadAllText((Join-Path $root $file))
         if ($file -eq 'AppShelf.cs') {
             $anchor = 'Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppShelf"'
@@ -1328,7 +1328,7 @@ public static class Package6Tests
                         d.Width = d.MinWidth * s; d.Height = d.MinHeight * s;
                         ((FrameworkElement)d.Content).LayoutTransform = new ScaleTransform(s, s); Drain();
                         ScrollViewer scroll = Controls<ScrollViewer>(d)[0];
-                        string[] keys = new string[] { "appearance", "network", "weather", "time", "windows", "collections", "plugins", "data" };
+                        string[] keys = new string[] { "appearance", "weather", "time", "windows", "collections", "plugins", "data" };
                         Click(ButtonNamed(d, "Свернуть всё"));
                         foreach (string key in keys)
                             Assert(Body(d, key).Visibility == Visibility.Collapsed, "Collapse all missed " + key);
@@ -1605,7 +1605,7 @@ public static class Package6Tests
                 Call(w, "ShowRemindersWindow");
                 Window reminders = (Window)Get(w, "_remindersWindow");
                 Assert(reminders != null && reminders.Title == "AppShelf — Reminders" &&
-                    ButtonNamed(reminders, "+  Add reminder") != null, "English reminders missing");
+                    ButtonNamed(reminders, "+  Add") != null, "English reminders missing");
                 reminders.Close();
                 Assert(ReminderStore.RepeatLabel(new ReminderItem { Repeat = "daily" }) == "daily",
                     "English recurrence label missing");
@@ -1668,7 +1668,7 @@ public static class Package6Tests
         Case("settings accordion and saved navigation", delegate {
             Seed("normal", 1); MainWindow w = Open(); try {
                 settings = delegate(Window d) {
-                    string[] main = { "appearance", "network", "weather", "time", "windows", "collections", "plugins", "updates", "language", "data" };
+                    string[] main = { "appearance", "weather", "time", "windows", "collections", "plugins", "updates", "language", "data" };
                     string[] nested = { "appearance-tiles", "appearance-background", "appearance-panel" };
                     Dictionary<string, Button> headers = new Dictionary<string, Button>();
                     foreach (Button b in Controls<Button>(d))
@@ -1677,6 +1677,7 @@ public static class Package6Tests
                     foreach (string key in main) Assert(headers.ContainsKey(key), "Missing main section " + key);
                     foreach (string key in nested) Assert(headers.ContainsKey(key), "Missing nested subsection " + key);
                     Assert(!headers.ContainsKey("panel"), "Standalone Bottom panel section unexpectedly remains");
+                    Assert(!headers.ContainsKey("network") && !headers.ContainsKey("NetworkPluginSettings"), "Obsolete Network section remains");
                     List<Border> frames = new List<Border>(), subframes = new List<Border>(), dividers = new List<Border>();
                     foreach (Border border in Controls<Border>(d))
                     {
@@ -1692,9 +1693,9 @@ public static class Package6Tests
                         "Main accordion is not using the reference dark fill");
                     StackPanel rows = frames[0].Child as StackPanel;
                     StackPanel nestedRows = subframes.Count == 1 ? subframes[0].Child as StackPanel : null;
-                    Assert(rows != null && rows.Children.Count == 19 && nestedRows != null &&
-                        nestedRows.Children.Count == 5 && dividers.Count == 11,
-                        "Expected ten main sections and three nested Appearance subsections");
+                    Assert(rows != null && rows.Children.Count == 17 && nestedRows != null &&
+                        nestedRows.Children.Count == 5 && dividers.Count == 10,
+                        "Expected nine main sections and three nested Appearance subsections");
                     foreach (string key in main) {
                         StackPanel caption = Section(d, key).Content as StackPanel;
                         System.Windows.Shapes.Path chevron = caption == null ? null :
@@ -1708,17 +1709,17 @@ public static class Package6Tests
                             "Nested subsection chevron missing: " + key);
                     }
                     Assert(AccordionHeader(d, "appearance").Background != Brushes.Transparent &&
-                        AccordionHeader(d, "network").Background == Brushes.Transparent &&
+                        AccordionHeader(d, "plugins").Background == Brushes.Transparent &&
                         Body(d, "appearance-tiles").Visibility == Visibility.Visible &&
                         Body(d, "appearance-panel").Visibility == Visibility.Collapsed,
                         "Initial Appearance section/subsection selection is wrong");
-                    Click(headers["network"]);
-                    Assert(AccordionHeader(d, "network").Background != Brushes.Transparent &&
+                    Click(headers["plugins"]);
+                    Assert(AccordionHeader(d, "plugins").Background != Brushes.Transparent &&
                         Body(d, "appearance").Visibility == Visibility.Collapsed,
-                        "Main accordion did not switch to Network");
+                        "Main accordion did not switch to Plugins");
                     Click(headers["appearance"]);
                     Assert(AccordionHeader(d, "appearance").Background != Brushes.Transparent &&
-                        Body(d, "network").Visibility == Visibility.Collapsed,
+                        Body(d, "plugins").Visibility == Visibility.Collapsed,
                         "Main accordion did not return to Appearance");
                     Click(headers["appearance-panel"]);
                     Assert(Body(d, "appearance-panel").Visibility == Visibility.Visible &&
@@ -1749,12 +1750,12 @@ public static class Package6Tests
                     "Nested Bottom panel navigation was not persisted");
                 settings = delegate(Window d) {
                     Assert(Body(d, "appearance").Visibility == Visibility.Visible &&
-                        Body(d, "network").Visibility == Visibility.Collapsed &&
+                        Body(d, "plugins").Visibility == Visibility.Collapsed &&
                         Body(d, "appearance-panel").Visibility == Visibility.Visible,
                         "Reopen ignored the saved Bottom panel subsection");
                     Assert(Controls<CheckBox>(Body(d, "appearance-tiles")).Contains(Check(d, "Группировка приложений")) &&
                         Controls<CheckBox>(Body(d, "windows")).Contains(Check(d, "Не давать простаивать")) &&
-                        Controls<Button>(Body(d, "network")).Contains(ButtonWithTag(d, "NetworkPluginSettings")) &&
+                        Controls<Button>(Body(d, "plugins")).Contains(ButtonNamed(d, "Управление плагинами…")) &&
                         Controls<CheckBox>(Body(d, "weather")).Contains(Check(d, "Показывать погоду")) &&
                         Controls<CheckBox>(Body(d, "time")).Contains(Check(d, "Включить звуки")) &&
                         Controls<CheckBox>(Body(d, "collections")).Contains(Check(d, "Включить модуль «Подборки»")) &&
@@ -1971,8 +1972,16 @@ public static class Package6Tests
             ConfigStore.Save(config);
             MainWindow w = Open(); try {
                 settings = delegate(Window d) {
+                    Assert(Body(d, "plugins").Visibility == Visibility.Visible, "Legacy saved Network section must open Plugins");
+                };
+                Call(w, "ShowSettings");
+                settings = delegate(Window d) {
+                    Assert(Body(d, "plugins").Visibility == Visibility.Visible, "Legacy Network route must open Plugins");
+                };
+                Call(w, "ShowSettingsSection", "network");
+                settings = delegate(Window d) {
                     Assert(Body(d, "weather").Visibility == Visibility.Visible &&
-                        Body(d, "network").Visibility == Visibility.Collapsed &&
+                        Body(d, "plugins").Visibility == Visibility.Collapsed &&
                         Body(d, "windows").Visibility == Visibility.Collapsed,
                         "Weather entry point opened a stale settings section");
                 };
@@ -2653,9 +2662,10 @@ public static class Package6Tests
                 scroll.ScrollToEnd(); Drain();
                 Assert(scroll.VerticalOffset > 0, "Reminders scrollbar cannot scroll");
                 ScrollInput(scroll, "Reminders list");
-                Click(ButtonNamed(reminders, "Выбрать"));
+                Click(ButtonNamed(reminders, "История"));
+                Click(ButtonNamed(reminders, "Активные"));
                 scroll.UpdateLayout(); Drain();
-                ScrollInput(scroll, "Reminders list with selection toolbar");
+                ScrollInput(scroll, "Reminders list after switching history tab");
                 reminders.Close();
             } finally {
                 window.Close();

@@ -5,6 +5,82 @@
 
 ## [Unreleased]
 
+## [2.30.0] — 2026-12-04
+
+### Русский
+- SQLite по умолчанию с безопасной миграцией прежнего JSON, сохранением исходника и поддержкой резервного копирования/восстановления. История выполненных и пропущенных дел, учёт прошедших суток и API статистики для «Моего дня».
+- Обновлены вкладки и действия окна напоминаний; удалён устаревший раздел сетевых настроек. Исправлена активация окон плагинов и дата перенесённых пропусков, в том числе накопленных записей.
+- Перед обновлением сохраните резервную копию. Новая адаптивная нижняя панель и виджеты не входят в выпуск.
+
+### English
+- SQLite by default with safe legacy JSON migration, preservation of the original file, backup and restore. Completed/skipped history, past-day reconciliation and MyDay statistics API.
+- Updated reminder tabs and actions, removed obsolete Network settings section. Fixed plugin window activation and postponed skip dates, including existing history.
+- Back up before updating. The adaptive footer and new widgets are not included.
+
+## [2.30.0-beta.5] — 2026-12-04
+
+### Русский
+- Пропущенное перенесённое дело учитывается по исходному дню. Активные и выполненные дела сохраняют перенесённый срок. Исправление накопленной истории при запуске, без изменения идентификаторов и дублей; фактический срок сохраняется для восстановления.
+- Полная регрессия SQLite, снимков API и восстановления прошла. Перед обновлением сохраните резервную копию. Ручная проверка ещё требуется.
+
+### English
+- Forward-moved skipped tasks are counted on their original day. Active and completed tasks retain their scheduled date. Existing skips are corrected on startup without duplicate IDs; postponed deadlines are retained for restore.
+- Full regression passed, including SQLite history, API snapshots and restore. Back up before updating. Desktop verification pending.
+
+## [2.30.0-beta.4] — 2026-12-04
+
+### Русский
+- Вторая попытка исправить открытие окон плагинов за ядром: после успешной интерактивной команды выполняется адресная активация окна проверенного процесса, только если ядро всё ещё владеет foreground. Неоднозначные кандидаты и отказ Windows не блокируют команду.
+- Требуется ручная проверка окон «Сеть» и «Мой день». API и хранилище не менялись.
+
+### English
+- Second attempt to fix plugin windows opening behind AppShelf: after a successful interactive command, activate the validated process window only if the host still owns the foreground. Ambiguous candidates and Windows denial do not block the command.
+- Desktop verification with Network and MyDay remains required. API and storage unchanged.
+
+## [2.30.0-beta.3] — 2026-12-04
+
+### Русский
+- При явной команде пользователя ядро передаёт разрешение Windows на активацию окна проверенному процессу плагина, если ядро находится на переднем плане. Фоновые операции не запрашивают разрешение; отказ Windows не блокирует команду.
+- Первый этап исправления открытия окон плагинов за ядром. Требуется ручная проверка «Сети» и «Моего дня», включая режим поверх остальных окон.
+- API, SQLite и данные напоминаний не изменены. Перед обновлением сохраните резервную копию.
+
+### English
+- Hand off Windows foreground permission to the validated plugin process on interactive window, settings or widget commands while AppShelf owns the foreground. Background polling is unchanged; denial does not block the command.
+- First attempt to address plugin windows opening behind AppShelf; desktop verification with Network and MyDay remains necessary, including always-on-top mode.
+- Plugin API, SQLite and reminder data unchanged. Back up before updating.
+
+## [2.30.0-beta.2] — 2026-12-03
+
+### Русский
+- Компактная верхняя панель напоминаний: вкладки «Активные» и «История» с подчёркиванием выбранного раздела вместо заблокированной кнопки, действия справа, компактная кнопка обновления с подсказкой.
+- При узком окне действия переносятся ниже вкладок. Уменьшены лишние отступы; фильтр истории и все прежние операции сохранены.
+- Удалён устаревший раздел «Сеть — плагин» из настроек ядра; управление через «Плагины». Старое направление навигации перенаправляется в «Плагины», миграция сетевых настроек сохранена.
+- Хранилище SQLite, исторический API и правила напоминаний не изменены. Ручная визуальная приёмка требуется.
+
+### English
+- Compact reminders toolbar: underlined Active and History navigation instead of a disabled selected button, right-aligned actions and an icon refresh button with tooltip.
+- Actions move below tabs in narrow windows. Reduced spacing, with existing history filters and operations preserved.
+- Removed the redundant Network plugin section from core settings; manage it via Plugins. Legacy navigation redirects to Plugins; settings migration is preserved.
+- SQLite storage, historical API and reminder rules unchanged. Desktop visual acceptance pending.
+
+## [2.30.0-beta.1] — 2026-12-03
+
+### Русский
+- Напоминания и история разделены на вкладки; выполненные и пропущенные дела остаются в истории, без автоматического удаления. Фильтры и порционное отображение.
+- Автоматический учёт незавершённых дел за прошедшие сутки и допустимых пропущенных срабатываний за время выключенного ПК. Сохраняются идентификаторы, известные сроки, причины пропуска и время выполнения; неполная старая история не выдаётся за достоверную.
+- При штатном запуске используется системная SQLite без дополнительных DLL в поставке. Миграция сохраняет исходный JSON, действующая база становится источником истины. Переносимые JSON/ZIP, резервирование и транзакционное восстановление поддерживаются.
+- Исторический API с отдельным разрешением плагина: статистика по дням, периодам и сериям, постраничное чтение, контроль ревизии и границы учёта. Интерфейс статистики MyDay 0.2.0 будет отдельным выпуском.
+- **Перед обновлением сделайте резервную копию.** Не запускайте старый EXE на уже мигрировавшем профиле для обычной работы: прежний JSON не содержит новых изменений. Для возврата используйте подготовленный комплект передачи актуальных напоминаний старой версии и инструкцию из этого комплекта; сохраняйте копию профиля.
+- Предрелизная полная регрессия 29/29, резервирование 70/70; 100 тыс. синтетических строк: запрос годовой статистики 16 мс, полная загрузка 1,61 с. Реальная пользовательская приёмка Windows 10/11, длительная нагрузка и проверка перехода на собственном профиле ещё не выполнены. Это бета, не стабильный выпуск.
+
+### English
+- Separate active reminders and history tabs; retain completed and skipped tasks without automatic deletion, with filters and incremental display.
+- Account for unfinished tasks from past local days and eligible missed recurrence slots while the PC was offline. Preserve identities and known timestamps and reasons; incomplete legacy history is not represented as complete.
+- Use system SQLite at normal startup without shipping additional DLLs. Preserve original JSON during migration; the activated database is authoritative. Portable JSON/ZIP backups and transactional restoration remain supported.
+- Opt-in plugin history API with period, day and series statistics, paging, revisions and coverage boundaries. The MyDay 0.2.0 statistics UI is a separate release.
+- **Back up before updating.** Do not resume normal work in an older EXE against a migrated profile: the original JSON lacks subsequent changes. For downgrade, export the current reminder handoff bundle and follow its instructions, retaining a profile backup.
+- Pre-release full regression 29/29, backup 70/70; synthetic 100k rows: annual query 16 ms, full load 1.61 s. Real Windows 10/11 desktop acceptance, extended load and personal-profile transition testing remain pending. This is a beta, not a stable release.
+
 ## [2.29.0] — 2026-12-03
 
 ### Русский

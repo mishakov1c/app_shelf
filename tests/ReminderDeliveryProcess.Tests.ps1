@@ -12,7 +12,7 @@ $previous = $env:APPSHELF_DELIVERY_DATA
 $env:APPSHELF_DELIVERY_DATA = $temp
 $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
 try {
-    $sources = foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','WeatherProviders.cs','BackupManager.cs','VersionInfo.cs','SiteLinks.cs','WindowsIntegration.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
+    $sources = foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','SqliteReminderStore.cs','WeatherProviders.cs','BackupManager.cs','VersionInfo.cs','SiteLinks.cs','WindowsIntegration.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
         $text = [IO.File]::ReadAllText((Join-Path $root $file))
         if ($file -eq 'AppShelf.cs') {
             $anchor = 'Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppShelf"'
@@ -45,13 +45,17 @@ public static class DeliveryProcessCheck {
     static DispatcherTimer timer;
     static int result = 1;
     static bool handled;
+    static string originalJson;
     static DateTime firstVisible;
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     static void Assert(bool ok, string why) { if (!ok) throw new Exception(why); }
     static ReminderDocument Load() {
         string warning; bool safe;
-        ReminderDocument doc = ReminderStore.Load(out warning, out safe);
+        Assert(ReminderStore.UsesProfileDatabase, "Real startup did not select SQLite");
+        Assert(File.Exists(Path.Combine(ConfigStore.DirectoryPath,"reminders.sqlite.active")), "Activation marker missing");
+        Assert(File.ReadAllText(ReminderStore.FilePath)==originalJson,"Frozen migration JSON changed");
+        ReminderDocument doc = ReminderStore.ReadPersisted(out warning, out safe);
         Assert(safe && warning == null, "Reminder load failed: " + warning);
         return doc;
     }
@@ -170,8 +174,24 @@ public static class DeliveryProcessCheck {
             doc.Reminders.Add(new ReminderItem { Id = "daily-process", Title = "Isolated daily delivery",
                 Active = true, Repeat = "daily", DueLocal = ReminderStore.ToValue(
                     stage == "on-time" ? DateTime.Now.AddSeconds(2) : DateTime.Now.AddMinutes(-40)) });
-            ReminderStore.Save(doc);
+            if(stage=="late-tray")
+            {
+                // Seed an actual legacy profile before its first production launch.
+                new JsonReminderStore(ReminderStore.FilePath).Save(doc);
+            }
+            else
+            {
+                // Each subsequent scenario resets through the active backend,
+                // not by editing the now-frozen migration source.
+                var seed=SqliteProfileReminderStore.ForStartup(expected);
+                Assert(seed is SqliteProfileReminderStore,"SQLite seed unavailable");
+                string warning; bool safe;
+                seed.Load(out warning,out safe);
+                Assert(safe,"SQLite seed load failed: "+warning);
+                seed.Save(doc);
+            }
         }
+        originalJson=File.ReadAllText(ReminderStore.FilePath);
         began = DateTime.Now;
         timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         timer.Tick += Tick; timer.Start();

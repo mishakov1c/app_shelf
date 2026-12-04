@@ -25,6 +25,12 @@ $allowed = @{
         '"Русский"',
         '"Язык / Language"'
     )
+    # The portable handoff README is deliberately bilingual regardless of UI
+    # language; both paragraphs are written together and tested by BackupReliability.
+    'BackupManager.cs' = @(
+        '"AppShelf — передача напоминаний старой версии / reminder handoff\r\n"',
+        '"RU: Закройте текущий AppShelf полностью. Запустите старую версию и до работы с напоминаниями импортируйте AppShelf-reminders.json через её настройки резервирования. Старый EXE не читает SQLite и может отбросить новые поля истории. Снимок reminders.sqlite хранит полные данные на момент экспорта. Это не автоматический откат EXE или всего профиля. Не заменяйте им открытую базу. При возврате к новой версии изменения в старом JSON вызовут конфликт; потребуется сверка двух источников. Не удаляйте SQLite, маркер активации и исходный JSON. Если после подготовки вы изменили напоминания, подготовьте новый комплект.\r\n\r\n"'
+    )
     'WeatherProviders.cs' = @(
         '"н/д"',
         '"гроза"',

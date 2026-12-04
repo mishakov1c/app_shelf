@@ -134,7 +134,7 @@ namespace AppShelf
             @"\A(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\z",
             RegexOptions.CultureInvariant);
         private static readonly HashSet<string> Capabilities = new HashSet<string>(
-            new[] { "command", "window", "background", "settings", "notification", "widget", "reminders.read", "reminders.write" },
+            new[] { "command", "window", "background", "settings", "notification", "widget", "reminders.read", "reminders.write", "reminders.history" },
             StringComparer.Ordinal);
 
         internal PluginPackageStore(string profileRoot)
@@ -255,6 +255,8 @@ namespace AppShelf
                     Reject(LocalizeText("Неизвестная или повторяющаяся возможность плагина.", "Unknown or duplicate plugin capability."));
             if (seen.Contains("reminders.write") && !seen.Contains("reminders.read"))
                 Reject(LocalizeText("Изменение напоминаний требует разрешения на чтение.", "Reminder write access requires read access."));
+            if (seen.Contains("reminders.history") && !seen.Contains("reminders.read"))
+                Reject(LocalizeText("История напоминаний требует разрешения на чтение.", "Reminder history requires read access."));
             ValidateBackupPaths(manifest.BackupFiles);
             if (manifest.Update != null && (manifest.Update.Provider != "github" ||
                 manifest.Update.Repository == null || !Regex.IsMatch(manifest.Update.Repository,

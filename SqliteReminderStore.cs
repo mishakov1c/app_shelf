@@ -1,0 +1,872 @@
+// Isolated SQLite backend. Do not activate it for production profiles until
+// migration, restore and the complete AppShelf lifecycle are accepted.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.Serialization.Json;
+using System.Text;
+
+namespace AppShelf
+{
+    internal sealed class ReminderHistoryRevisionException : IOException
+    {
+        internal ReminderHistoryRevisionException() : base("Reminder history revision changed.") { }
+    }
+
+    internal sealed class ReminderSqlException : IOException
+    {
+        internal readonly int ResultCode;
+        internal ReminderSqlException(int code,string message) : base(message) { ResultCode=code; }
+        internal bool IsPhysicalCorruption { get { return (ResultCode&255)==11||(ResultCode&255)==26; } }
+    }
+
+    internal sealed class ReminderSqlConnection : IDisposable
+    {
+        private const string Dll = "winsqlite3.dll";
+        private IntPtr handle;
+        internal IntPtr Handle { get { return handle; } }
+        internal const int Row=100, Done=101;
+
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int sqlite3_open_v2(byte[] path,out IntPtr db,int flags,IntPtr vfs);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int sqlite3_close(IntPtr db);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern IntPtr sqlite3_errmsg(IntPtr db);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int sqlite3_exec(IntPtr db,byte[] sql,IntPtr callback,IntPtr arg,IntPtr error);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_prepare_v2(IntPtr db,byte[] sql,int bytes,out IntPtr stmt,IntPtr tail);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_finalize(IntPtr stmt);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_step(IntPtr stmt);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_reset(IntPtr stmt);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_bind_text(IntPtr stmt,int index,byte[] text,int bytes,IntPtr destroy);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_bind_int64(IntPtr stmt,int index,long value);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_bind_null(IntPtr stmt,int index);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_bind_blob(IntPtr stmt,int index,byte[] value,int bytes,IntPtr destroy);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern long sqlite3_column_int64(IntPtr stmt,int column);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern IntPtr sqlite3_column_text(IntPtr stmt,int column);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern IntPtr sqlite3_column_blob(IntPtr stmt,int column);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int sqlite3_column_bytes(IntPtr stmt,int column);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern IntPtr sqlite3_backup_init(IntPtr dest,byte[] destName,IntPtr source,byte[] sourceName);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int sqlite3_backup_step(IntPtr backup,int pages);
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int sqlite3_backup_finish(IntPtr backup);
+        internal void CopyTo(ReminderSqlConnection destination)
+        {
+            IntPtr backup=sqlite3_backup_init(destination.Handle,Utf8("main"),handle,Utf8("main"));
+            if(backup==IntPtr.Zero) throw new IOException("SQLite backup init: "+Text(sqlite3_errmsg(destination.Handle),-1));
+            int rc=0, finish;
+            try { rc=sqlite3_backup_step(backup,-1); }
+            finally { finish=sqlite3_backup_finish(backup); }
+            destination.Check(rc,Done);
+            destination.Check(finish);
+        }
+        internal static byte[] Utf8(string s) { return Encoding.UTF8.GetBytes(s+"\0"); }
+        internal static string Text(IntPtr p,int length)
+        {
+            if(p==IntPtr.Zero) return null;
+            if(length<0) { length=0; while(Marshal.ReadByte(p,length)!=0) length++; }
+            byte[] bytes=new byte[length]; Marshal.Copy(p,bytes,0,length);
+            return Encoding.UTF8.GetString(bytes);
+        }
+        internal void Check(int rc,int expected=0)
+        {
+            if(rc!=expected) throw new ReminderSqlException(rc,"SQLite "+rc+": "+(handle==IntPtr.Zero?"":Text(sqlite3_errmsg(handle),-1)));
+        }
+        internal ReminderSqlConnection(string path,int flags)
+        {
+            int rc=sqlite3_open_v2(Utf8(path),out handle,flags,IntPtr.Zero);
+            if(rc!=0) { try { Check(rc); } finally { Dispose(); } }
+            try { Exec("PRAGMA busy_timeout=1000;"); }
+            catch { Dispose(); throw; }
+        }
+        internal void Exec(string sql) { Check(sqlite3_exec(handle,Utf8(sql),IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)); }
+        internal ReminderSqlStatement Prepare(string sql) { return new ReminderSqlStatement(this,sql); }
+        public void Dispose()
+        {
+            if(handle!=IntPtr.Zero) { int rc=sqlite3_close(handle); Check(rc); handle=IntPtr.Zero; }
+        }
+    }
+
+    internal sealed class ReminderSqlStatement : IDisposable
+    {
+        private readonly ReminderSqlConnection db;
+        private IntPtr stmt;
+        private static readonly IntPtr Transient=new IntPtr(-1);
+        internal ReminderSqlStatement(ReminderSqlConnection db,string sql)
+        {
+            this.db=db;
+            db.Check(ReminderSqlConnection.sqlite3_prepare_v2(db.Handle,ReminderSqlConnection.Utf8(sql),-1,out stmt,IntPtr.Zero));
+        }
+        internal void Bind(int i,string s)
+        {
+            if(s==null) db.Check(ReminderSqlConnection.sqlite3_bind_null(stmt,i));
+            else { byte[] b=ReminderSqlConnection.Utf8(s); db.Check(ReminderSqlConnection.sqlite3_bind_text(stmt,i,b,b.Length-1,Transient)); }
+        }
+        internal void Bind(int i,long n) { db.Check(ReminderSqlConnection.sqlite3_bind_int64(stmt,i,n)); }
+        internal void Bind(int i,byte[] b) { db.Check(ReminderSqlConnection.sqlite3_bind_blob(stmt,i,b,b.Length,Transient)); }
+        internal bool Next()
+        {
+            int rc=ReminderSqlConnection.sqlite3_step(stmt);
+            if(rc==ReminderSqlConnection.Row) return true;
+            db.Check(rc,ReminderSqlConnection.Done); return false;
+        }
+        internal void Run()
+        {
+            db.Check(ReminderSqlConnection.sqlite3_step(stmt),ReminderSqlConnection.Done);
+            db.Check(ReminderSqlConnection.sqlite3_reset(stmt));
+        }
+        internal long Number(int i) { return ReminderSqlConnection.sqlite3_column_int64(stmt,i); }
+        internal string StringValue(int i)
+        {
+            IntPtr p=ReminderSqlConnection.sqlite3_column_text(stmt,i);
+            return ReminderSqlConnection.Text(p,ReminderSqlConnection.sqlite3_column_bytes(stmt,i));
+        }
+        internal byte[] Blob(int i)
+        {
+            IntPtr p=ReminderSqlConnection.sqlite3_column_blob(stmt,i);
+            int n=ReminderSqlConnection.sqlite3_column_bytes(stmt,i);
+            if(p==IntPtr.Zero||n<=0) throw new InvalidDataException("Empty reminder payload.");
+            byte[] b=new byte[n]; Marshal.Copy(p,b,0,n); return b;
+        }
+        public void Dispose() { if(stmt!=IntPtr.Zero) { ReminderSqlConnection.sqlite3_finalize(stmt); stmt=IntPtr.Zero; } }
+    }
+
+    // Only closed occurrences contribute; the boundary is not a claim that rollover is caught up.
+    internal sealed class ReminderHistoryCount
+    {
+        internal string Key;
+        internal long Completed, Skipped;
+    }
+    internal sealed class ReminderHistoryPage
+    {
+        internal long Revision, Completed, Skipped;
+        internal string HistoryStartedLocal;
+        internal readonly List<ReminderHistoryCount> Days=new List<ReminderHistoryCount>();
+        internal readonly List<ReminderHistoryCount> Series=new List<ReminderHistoryCount>();
+        internal readonly List<ReminderItem> Rows=new List<ReminderItem>();
+        internal bool MoreRows, MoreSeries;
+    }
+
+    internal sealed class SqliteReminderStore : IReminderStore
+    {
+        private const string Schema="CREATE TABLE metadata(id INTEGER PRIMARY KEY CHECK(id=1),schema_version INTEGER NOT NULL,revision INTEGER NOT NULL,document_version INTEGER NOT NULL,history_started TEXT);"+
+            "CREATE TABLE reminders(id TEXT PRIMARY KEY NOT NULL,ordinal INTEGER NOT NULL,due TEXT NOT NULL,status INTEGER NOT NULL,series TEXT,payload BLOB NOT NULL);"+
+            "CREATE INDEX reminders_due ON reminders(due,status); CREATE INDEX reminders_series ON reminders(series,due);";
+        private readonly string path;
+        private readonly object gate=new object();
+        private Dictionary<string,Entry> snapshot;
+        private long revision;
+        private int version;
+        private string boundary;
+        internal bool IsInitialRevision { get { lock(gate) return snapshot!=null&&revision==1; } }
+        private sealed class Entry
+        {
+            internal readonly ReminderItem Item;
+            internal readonly int Ordinal;
+            internal Entry(ReminderItem item,int ordinal) { Item=item.Copy(); Ordinal=ordinal; }
+        }
+        internal SqliteReminderStore(string path) { this.path=Path.GetFullPath(path); }
+
+        private static int Status(ReminderItem item) { return item.TaskSkipped?2:ReminderStore.IsTaskCompleted(item)?1:0; }
+        private static string Series(ReminderItem item) { return !String.IsNullOrEmpty(item.ParentId)?item.ParentId:item.Repeat=="once"?null:item.Id; }
+        private static Dictionary<string,Entry> Capture(ReminderDocument document,Dictionary<string,Entry> previous)
+        {
+            if(document==null||document.Reminders==null||document.Version!=1||!ReminderStore.ValidHistoryBoundary(document))
+                throw new InvalidDataException("Unsupported reminder document.");
+            var entries=new Dictionary<string,Entry>(document.Reminders.Count,StringComparer.Ordinal);
+            for(int i=0;i<document.Reminders.Count;i++)
+            {
+                ReminderItem item=document.Reminders[i];
+                if(!ReminderStore.IsValid(item)||entries.ContainsKey(item.Id))
+                    throw new InvalidDataException("Invalid or duplicate reminder ID.");
+                Entry old;
+                entries.Add(item.Id,previous!=null&&previous.TryGetValue(item.Id,out old)&&old.Ordinal==i&&old.Item.SameState(item)
+                    ?old:new Entry(item,i));
+            }
+            return entries;
+        }
+        private static byte[] Serialize(ReminderItem item,DataContractJsonSerializer serializer)
+        {
+            using(var stream=new MemoryStream()) { serializer.WriteObject(stream,item); return stream.ToArray(); }
+        }
+        private static ReminderItem Deserialize(byte[] bytes,DataContractJsonSerializer serializer)
+        {
+            using(var stream=new MemoryStream(bytes,false)) return (ReminderItem)serializer.ReadObject(stream);
+        }
+        private static void WriteChanges(ReminderSqlConnection db,Dictionary<string,Entry> previous,Dictionary<string,Entry> next)
+        {
+            if(previous!=null)
+            using(var delete=db.Prepare("DELETE FROM reminders WHERE id=?1"))
+            foreach(var pair in previous)
+            {
+                if(next.ContainsKey(pair.Key)) continue;
+                delete.Bind(1,pair.Key); delete.Run();
+            }
+            var serializer=new DataContractJsonSerializer(typeof(ReminderItem));
+            // INSERT OR REPLACE is supported by old Windows SQLite versions.
+            using(var write=db.Prepare("INSERT OR REPLACE INTO reminders(id,ordinal,due,status,series,payload) VALUES(?1,?2,?3,?4,?5,?6)"))
+            foreach(var pair in next)
+            {
+                Entry old;
+                if(previous!=null&&previous.TryGetValue(pair.Key,out old)&&Object.ReferenceEquals(old,pair.Value)) continue;
+                var item=pair.Value.Item;
+                write.Bind(1,item.Id); write.Bind(2,pair.Value.Ordinal); write.Bind(3,item.DueLocal);
+                write.Bind(4,Status(item)); write.Bind(5,Series(item)); write.Bind(6,Serialize(item,serializer)); write.Run();
+            }
+        }
+        private static long Metadata(ReminderSqlConnection db,out int documentVersion,out string history)
+        {
+            using(var read=db.Prepare("SELECT schema_version,revision,document_version,history_started FROM metadata WHERE id=1"))
+            {
+                if(!read.Next()||read.Number(0)!=1||read.Number(1)<1||read.Number(2)!=1)
+                    throw new InvalidDataException("Unsupported reminder database schema.");
+                long rev=read.Number(1); documentVersion=(int)read.Number(2); history=read.StringValue(3);
+                return rev;
+            }
+        }
+        private static ReminderDocument ReadDocument(ReminderSqlConnection db,out long rev)
+        {
+            int v; string h; rev=Metadata(db,out v,out h);
+            var document=new ReminderDocument { Version=v,HistoryStartedLocal=h };
+            var serializer=new DataContractJsonSerializer(typeof(ReminderItem));
+            using(var read=db.Prepare("SELECT id,ordinal,due,status,series,payload FROM reminders ORDER BY ordinal"))
+            while(read.Next())
+            {
+                ReminderItem item=Deserialize(read.Blob(5),serializer);
+                if(!ReminderStore.IsValid(item)||item.Id!=read.StringValue(0)||read.Number(1)!=document.Reminders.Count||
+                    item.DueLocal!=read.StringValue(2)||Status(item)!=read.Number(3)||Series(item)!=read.StringValue(4))
+                    throw new InvalidDataException("Reminder database row is inconsistent.");
+                document.Reminders.Add(item);
+            }
+            return document;
+        }
+
+        // Explicit preparation only. No implicit creation, deletion or fallback
+        // when a database already exists or a JSON source cannot be read safely.
+        internal static void CreateFromJson(string jsonPath,string dbPath)
+        {
+            string warning; bool safe;
+            if(!File.Exists(jsonPath)) throw new FileNotFoundException("Migration source missing.",jsonPath);
+            ReminderDocument document=new JsonReminderStore(jsonPath).Load(out warning,out safe);
+            if(!safe) throw new InvalidDataException(warning);
+            Create(dbPath,document);
+        }
+        internal static void Create(string dbPath,ReminderDocument document)
+        {
+            Create(dbPath,document,1);
+        }
+        internal static void Create(string dbPath,ReminderDocument document,long initialRevision)
+        {
+            if(initialRevision<1) throw new ArgumentOutOfRangeException("initialRevision");
+            var entries=Capture(document,null);
+            dbPath=Path.GetFullPath(dbPath);
+            if(File.Exists(dbPath)) throw new IOException("Reminder database already exists.");
+            Directory.CreateDirectory(Path.GetDirectoryName(dbPath));
+            string temp=dbPath+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try
+            {
+                using(var db=new ReminderSqlConnection(temp,6))
+                {
+                    db.Exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                    db.Exec(Schema);
+                    using(var write=db.Prepare("INSERT INTO metadata VALUES(1,1,?1,?2,?3)"))
+                    { write.Bind(1,initialRevision); write.Bind(2,document.Version); write.Bind(3,document.HistoryStartedLocal); write.Run(); }
+                    WriteChanges(db,null,entries); db.Exec("COMMIT;");
+                }
+                using(var verify=new ReminderSqlConnection(temp,1))
+                {
+                    long rev; var loaded=ReadDocument(verify,out rev);
+                    Capture(loaded,null);
+                    if(rev!=initialRevision||loaded.Version!=document.Version||loaded.HistoryStartedLocal!=document.HistoryStartedLocal||
+                        loaded.Reminders.Count!=document.Reminders.Count) throw new InvalidDataException("Migration verification failed.");
+                    for(int i=0;i<loaded.Reminders.Count;i++)
+                        if(!loaded.Reminders[i].SameState(document.Reminders[i])) throw new InvalidDataException("Migration row differs.");
+                    using(var integrity=verify.Prepare("PRAGMA integrity_check"))
+                        if(!integrity.Next()||integrity.StringValue(0)!="ok"||integrity.Next()) throw new InvalidDataException("Migration integrity check failed.");
+                }
+                // No overwrite even if another process created the destination.
+                File.Move(temp,dbPath);
+            }
+            finally
+            {
+                foreach(string suffix in new[]{"","-journal","-wal","-shm"})
+                    try { if(File.Exists(temp+suffix)) File.Delete(temp+suffix); } catch(Exception e) { ConfigStore.Log(e); }
+            }
+        }
+        public ReminderDocument Load(out string warning,out bool safeToSave)
+        {
+            lock(gate)
+            {
+                snapshot=null; warning=null; safeToSave=false;
+                try
+                {
+                    using(var db=new ReminderSqlConnection(path,1))
+                    {
+                        db.Exec("BEGIN;");
+                        long rev; var document=ReadDocument(db,out rev);
+                        var loaded=Capture(document,null);
+                        db.Exec("COMMIT;");
+                        revision=rev; version=document.Version; boundary=document.HistoryStartedLocal;
+                        snapshot=loaded; safeToSave=true; return document;
+                    }
+                }
+                catch(Exception e)
+                {
+                    snapshot=null; safeToSave=false; ConfigStore.Log(e);
+                    warning=UiLanguage.T("Не удалось прочитать SQLite. Запись запрещена. ","Could not read SQLite. Saving is disabled. ")+e.Message;
+                    return new ReminderDocument();
+                }
+            }
+        }
+        // Portable backup readers must never refresh the writer's expected
+        // revision or clear its cached state. Read on a separate connection.
+        internal long ReadRevision()
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                int v; string h;
+                return Metadata(db,out v,out h);
+            }
+        }
+
+        internal ReminderDocument ReadSnapshot(out long snapshotRevision)
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                db.Exec("BEGIN;");
+                var document=ReadDocument(db,out snapshotRevision);
+                Capture(document,null);
+                db.Exec("COMMIT;");
+                return document;
+            }
+        }
+
+        // All aggregates and pages are read in one transaction; continuations require its revision.
+        internal ReminderHistoryPage QueryHistory(DateTime from,DateTime until,string seriesId,
+            int rowOffset,int seriesOffset,int pageSize,long? expectedRevision)
+        {
+            if(from.TimeOfDay!=TimeSpan.Zero||until.TimeOfDay!=TimeSpan.Zero||
+                until<=from||(until-from).TotalDays>366)
+                throw new ArgumentOutOfRangeException("until");
+            if(rowOffset<0||seriesOffset<0||pageSize<1||pageSize>100)
+                throw new ArgumentOutOfRangeException("pageSize");
+            if(seriesId!=null&&(String.IsNullOrWhiteSpace(seriesId)||seriesId.Length>128||seriesId.IndexOf('\0')>=0))
+                throw new ArgumentException("Invalid series ID.","seriesId");
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                db.Exec("BEGIN;");
+                int v; string h; long rev=Metadata(db,out v,out h);
+                if(expectedRevision.HasValue&&expectedRevision.Value!=rev)
+                    throw new ReminderHistoryRevisionException();
+                if((rowOffset!=0||seriesOffset!=0)&&!expectedRevision.HasValue)
+                    throw new ArgumentException("A continuation requires a revision.");
+                if(!ReminderStore.ValidHistoryBoundary(new ReminderDocument {HistoryStartedLocal=h}))
+                    throw new InvalidDataException("Invalid reminder history boundary.");
+                var result=new ReminderHistoryPage {Revision=rev,HistoryStartedLocal=h};
+                string condition=" WHERE due>=?1 AND due<?2 AND status IN (1,2)"+
+                    (seriesId==null?"":" AND series=?3");
+                string fromValue=ReminderStore.ToValue(from), untilValue=ReminderStore.ToValue(until);
+                Action<ReminderSqlStatement> bind=delegate(ReminderSqlStatement read) {
+                    read.Bind(1,fromValue); read.Bind(2,untilValue);
+                    if(seriesId!=null) read.Bind(3,seriesId);
+                };
+                int limitIndex=seriesId==null?3:4, offsetIndex=limitIndex+1;
+                string paging=" LIMIT ?"+limitIndex.ToString(CultureInfo.InvariantCulture)+
+                    " OFFSET ?"+offsetIndex.ToString(CultureInfo.InvariantCulture);
+                string counts=",SUM(CASE WHEN status=1 THEN 1 ELSE 0 END),SUM(CASE WHEN status=2 THEN 1 ELSE 0 END)";
+                using(var read=db.Prepare("SELECT substr(due,1,10)"+counts+" FROM reminders"+condition+" GROUP BY 1 ORDER BY 1"))
+                {
+                    bind(read);
+                    while(read.Next())
+                    {
+                        var day=new ReminderHistoryCount {Key=read.StringValue(0),Completed=read.Number(1),Skipped=read.Number(2)};
+                        result.Days.Add(day); result.Completed+=day.Completed; result.Skipped+=day.Skipped;
+                    }
+                }
+                using(var read=db.Prepare("SELECT series"+counts+" FROM reminders"+condition+
+                    " AND series IS NOT NULL GROUP BY series ORDER BY series"+paging))
+                {
+                    bind(read); read.Bind(limitIndex,pageSize+1); read.Bind(offsetIndex,seriesOffset);
+                    while(read.Next())
+                    {
+                        if(result.Series.Count==pageSize) {result.MoreSeries=true; break;}
+                        result.Series.Add(new ReminderHistoryCount {Key=read.StringValue(0),Completed=read.Number(1),Skipped=read.Number(2)});
+                    }
+                }
+                var serializer=new DataContractJsonSerializer(typeof(ReminderItem));
+                using(var read=db.Prepare("SELECT id,due,status,series,payload FROM reminders"+condition+
+                    " ORDER BY due,id"+paging))
+                {
+                    bind(read); read.Bind(limitIndex,pageSize+1); read.Bind(offsetIndex,rowOffset);
+                    while(read.Next())
+                    {
+                        if(result.Rows.Count==pageSize) {result.MoreRows=true; break;}
+                        var item=Deserialize(read.Blob(4),serializer);
+                        if(!ReminderStore.IsValid(item)||item.Id!=read.StringValue(0)||item.DueLocal!=read.StringValue(1)||
+                            Status(item)!=read.Number(2)||Series(item)!=read.StringValue(3))
+                            throw new InvalidDataException("Reminder history row is inconsistent.");
+                        result.Rows.Add(item);
+                    }
+                }
+                db.Exec("COMMIT;");
+                return result;
+            }
+        }
+
+        private static ReminderDocument ReadVerifiedDatabase(string filename,out long snapshotRevision)
+        {
+            using(var db=new ReminderSqlConnection(filename,1))
+            {
+                db.Exec("BEGIN;");
+                var document=ReadDocument(db,out snapshotRevision);
+                Capture(document,null);
+                using(var integrity=db.Prepare("PRAGMA integrity_check"))
+                    if(!integrity.Next()||integrity.StringValue(0)!="ok"||integrity.Next())
+                        throw new InvalidDataException("Reminder snapshot integrity check failed.");
+                db.Exec("COMMIT;");
+                return document;
+            }
+        }
+
+        // A standalone, validated SQLite snapshot, not a raw copy of an open
+        // database. Never overwrite an existing backup or the live database.
+        internal long CreateSnapshot(string destination)
+        {
+            destination=Path.GetFullPath(destination);
+            if(String.Equals(destination,path,StringComparison.OrdinalIgnoreCase)||File.Exists(destination))
+                throw new IOException("Reminder snapshot destination already exists.");
+            Directory.CreateDirectory(Path.GetDirectoryName(destination));
+            string temp=destination+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try
+            {
+                lock(gate)
+                {
+                    long expected;
+                    using(var source=new ReminderSqlConnection(path,1))
+                    {
+                        source.Exec("BEGIN;");
+                        int v; string h;
+                        expected=Metadata(source,out v,out h);
+                        using(var target=new ReminderSqlConnection(temp,6))
+                        {
+                            target.Exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;");
+                            source.CopyTo(target);
+                            // Ensure a standalone rollback-journal database even
+                            // if a future source uses WAL.
+                            target.Exec("PRAGMA journal_mode=DELETE;");
+                        }
+                        source.Exec("COMMIT;");
+                    }
+                    long actual;
+                    ReadVerifiedDatabase(temp,out actual);
+                    if(actual!=expected) throw new InvalidDataException("Reminder snapshot revision mismatch.");
+                    if(File.Exists(temp+"-wal")||File.Exists(temp+"-shm")||File.Exists(temp+"-journal"))
+                        throw new IOException("Reminder snapshot has unresolved sidecar files.");
+                    File.Move(temp,destination);
+                    return actual;
+                }
+            }
+            finally
+            {
+                foreach(string suffix in new[]{"","-journal","-wal","-shm"})
+                    try { if(File.Exists(temp+suffix)) File.Delete(temp+suffix); } catch(Exception e) { ConfigStore.Log(e); }
+            }
+        }
+
+        // Restore logical data through the current writer transaction. Do not
+        // replace the live database file or rewind its revision: other loaded
+        // writers must continue to detect stale state after rollback.
+        internal void RestoreSnapshot(string filename)
+        {
+            filename=Path.GetFullPath(filename);
+            if(String.Equals(filename,path,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Cannot restore a database from itself.");
+            long ignored;
+            ReminderDocument restored=ReadVerifiedDatabase(filename,out ignored);
+            Save(restored);
+        }
+
+        public void Save(ReminderDocument document)
+        {
+            lock(gate)
+            {
+                if(snapshot==null) throw new InvalidOperationException("Load a valid reminder database before saving.");
+                var next=Capture(document,snapshot);
+                using(var db=new ReminderSqlConnection(path,2))
+                {
+                    db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                    int actualVersion; string actualBoundary;
+                    long actualRevision=Metadata(db,out actualVersion,out actualBoundary);
+                    if(actualRevision!=revision||actualVersion!=version||actualBoundary!=boundary)
+                        throw new IOException("Reminder database changed. Reload required.");
+                    WriteChanges(db,snapshot,next);
+                    long newRevision=checked(revision+1);
+                    using(var write=db.Prepare("UPDATE metadata SET revision=?1,document_version=?2,history_started=?3 WHERE id=1"))
+                    {
+                        write.Bind(1,newRevision); write.Bind(2,document.Version); write.Bind(3,document.HistoryStartedLocal); write.Run();
+                    }
+                    db.Exec("COMMIT;");
+                    snapshot=next; revision=newRevision; version=document.Version; boundary=document.HistoryStartedLocal;
+                }
+            }
+        }
+    }
+
+    // Explicit profile transition protocol. Kept disconnected from ReminderStore
+    // until backup/restore supports the SQLite source of truth.
+    internal sealed class ReminderProfileTransition
+    {
+        private readonly string jsonPath, databasePath, markerPath, lockPath;
+        internal ReminderProfileTransition(string folder)
+        {
+            folder=Path.GetFullPath(folder);
+            jsonPath=Path.Combine(folder,"reminders.json");
+            databasePath=Path.Combine(folder,"reminders.sqlite");
+            markerPath=Path.Combine(folder,"reminders.sqlite.active");
+            lockPath=Path.Combine(folder,"reminders.sqlite.migration.lock");
+        }
+        private static string Fingerprint(Stream stream)
+        {
+            stream.Position=0;
+            using(var hash=System.Security.Cryptography.SHA256.Create())
+                return Convert.ToBase64String(hash.ComputeHash(stream));
+        }
+        private static bool SameDocument(ReminderDocument a,ReminderDocument b)
+        {
+            if(a==null||b==null||a.Version!=b.Version||a.HistoryStartedLocal!=b.HistoryStartedLocal||
+                a.Reminders.Count!=b.Reminders.Count) return false;
+            for(int i=0;i<a.Reminders.Count;i++) if(!a.Reminders[i].SameState(b.Reminders[i])) return false;
+            return true;
+        }
+        private FileStream Lock()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(jsonPath));
+            return new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+        }
+        private FileStream OpenSource()
+        {
+            try { return new FileStream(jsonPath,FileMode.Open,FileAccess.Read,FileShare.Read); }
+            catch(FileNotFoundException) { return null; }
+        }
+        private static string SourceToken(FileStream source)
+        {
+            return source==null?"absent":"sha256:"+Fingerprint(source);
+        }
+        private ReminderDocument ReadSource(FileStream source)
+        {
+            // Never migrate an empty profile while a known fallback exists.
+            if(source==null)
+            {
+                if(File.Exists(jsonPath+".bak")||File.Exists(jsonPath+".tmp"))
+                    throw new InvalidDataException("Original JSON missing but recovery files exist.");
+                return new ReminderDocument();
+            }
+            source.Position=0;
+            var document=(ReminderDocument)new DataContractJsonSerializer(typeof(ReminderDocument)).ReadObject(source);
+            if(document==null||document.Reminders==null||document.Version!=1||!ReminderStore.ValidHistoryBoundary(document))
+                throw new InvalidDataException("Invalid migration source.");
+            var ids=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var item in document.Reminders)
+                if(!ReminderStore.IsValid(item)||!ids.Add(item.Id))
+                    throw new InvalidDataException("Invalid or duplicate migration row.");
+            return document;
+        }
+        private void PublishMarker(string token)
+        {
+            string temp=markerPath+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try
+            {
+                byte[] bytes=Encoding.UTF8.GetBytes("AppShelf reminder SQLite profile v1\n"+token+"\n");
+                using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                { output.Write(bytes,0,bytes.Length); output.Flush(true); }
+                File.Move(temp,markerPath);
+            }
+            finally { if(File.Exists(temp)) File.Delete(temp); }
+        }
+        private string ReadMarker()
+        {
+            using(var input=new FileStream(markerPath,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                if(input.Length>256||input.Length==0) throw new InvalidDataException("Invalid SQLite profile marker.");
+                using(var reader=new StreamReader(input,Encoding.UTF8,false))
+                {
+                    string version=reader.ReadLine(), token=reader.ReadLine();
+                    if(version!="AppShelf reminder SQLite profile v1"||String.IsNullOrEmpty(token)||
+                        (token!="absent"&&!token.StartsWith("sha256:",StringComparison.Ordinal))||reader.ReadLine()!=null)
+                        throw new InvalidDataException("Invalid SQLite profile marker.");
+                    return token;
+                }
+            }
+        }
+        private SqliteReminderStore OpenVerified(out ReminderDocument document)
+        {
+            var store=new SqliteReminderStore(databasePath);
+            string warning; bool safe;
+            document=store.Load(out warning,out safe);
+            if(!safe) throw new InvalidDataException(warning);
+            return store;
+        }
+        // Source and destination are preserved on all failures. A DB left after
+        // interruption before marker publication may be adopted only if it
+        // still has initial revision and is exactly equal to the current JSON.
+        internal SqliteReminderStore Activate(out ReminderDocument document)
+        {
+            using(Lock())
+            using(var source=OpenSource())
+            {
+                string token=SourceToken(source);
+                if(File.Exists(markerPath))
+                {
+                    if(ReadMarker()!=token) throw new InvalidDataException("Legacy JSON changed after SQLite activation. Manual reconciliation required.");
+                    return OpenVerified(out document);
+                }
+                ReminderDocument original=ReadSource(source);
+                if(!File.Exists(databasePath)) SqliteReminderStore.Create(databasePath,original);
+                var store=OpenVerified(out document);
+                if(!store.IsInitialRevision||!SameDocument(original,document))
+                    throw new InvalidDataException("Unmarked SQLite database differs from JSON. Both sources preserved.");
+                PublishMarker(token);
+                return store;
+            }
+        }
+        internal bool IsActivated { get { return File.Exists(markerPath); } }
+        // Keep the legacy JSON read-locked while checking its fingerprint and
+        // executing a database operation. A legacy EXE is not changed by this
+        // protocol; the normal per-user application mutex is still required.
+        internal T WithActiveProfile<T>(Func<T> action)
+        {
+            using(Lock())
+            using(var source=OpenSource())
+            {
+                if(!File.Exists(markerPath)||ReadMarker()!=SourceToken(source))
+                    throw new InvalidDataException("Legacy JSON changed or activation marker is missing. Manual reconciliation required.");
+                if(!File.Exists(databasePath)) throw new FileNotFoundException("Active reminder database missing.",databasePath);
+                return action();
+            }
+        }
+        // Only an explicitly selected, validated portable archive may repair
+        // a missing or physically corrupt activated database. A lock, access
+        // error, unknown schema, sidecar or legacy conflict is NOT corruption.
+        private void ValidateRecoveryMarker(FileStream source)
+        {
+            if(!File.Exists(markerPath)||ReadMarker()!=SourceToken(source))
+                throw new InvalidDataException("Recovery requires a valid activation marker and unchanged legacy JSON.");
+            foreach(string suffix in new[]{"-journal","-wal","-shm"})
+                if(File.Exists(databasePath+suffix)) throw new IOException("Unresolved SQLite sidecar ("+suffix+"); preserve database and sidecars for manual recovery.");
+        }
+        private bool NeedsRecovery()
+        {
+            if(!File.Exists(databasePath)) return true;
+            try
+            {
+                long revision;
+                new SqliteReminderStore(databasePath).ReadSnapshot(out revision);
+                return false;
+            }
+            catch(ReminderSqlException error)
+            {
+                if(!error.IsPhysicalCorruption) throw;
+                return true;
+            }
+        }
+        internal bool CanRecover()
+        {
+            using(Lock())
+            using(var source=OpenSource())
+            {
+                ValidateRecoveryMarker(source);
+                return NeedsRecovery();
+            }
+        }
+        internal void Recover(ReminderDocument document,string safetyDirectory)
+        {
+            using(Lock())
+            using(var source=OpenSource())
+            {
+                ValidateRecoveryMarker(source);
+                if(!NeedsRecovery()) throw new InvalidOperationException("Database is readable; use normal restore.");
+                Directory.CreateDirectory(safetyDirectory);
+                string candidate=databasePath+".repair-"+Guid.NewGuid().ToString("N")+".tmp";
+                string retained=databasePath+".damaged-"+Guid.NewGuid().ToString("N");
+                try
+                {
+                    // A repaired DB gets a fresh high revision instead of
+                    // restarting at 1. Old live writers must not be reused.
+                    SqliteReminderStore.Create(candidate,document,DateTime.UtcNow.Ticks);
+                    File.Copy(markerPath,Path.Combine(safetyDirectory,"reminders.sqlite.active"),false);
+                    if(File.Exists(databasePath))
+                    {
+                        using(var input=new FileStream(databasePath,FileMode.Open,FileAccess.Read,FileShare.Read))
+                        using(var output=new FileStream(Path.Combine(safetyDirectory,"reminders.sqlite.damaged"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                        { input.CopyTo(output); output.Flush(true); }
+                        // Replacement is on the same volume. Retain the
+                        // damaged original locally as well as in safetyDirectory.
+                        File.Replace(candidate,databasePath,retained,true);
+                    }
+                    else
+                    {
+                        File.WriteAllText(Path.Combine(safetyDirectory,"reminders.sqlite.missing.txt"),"Active database was missing before archive recovery.");
+                        File.Move(candidate,databasePath);
+                    }
+                    // No fallible work after the atomic publication.
+                }
+                finally
+                {
+                    try { if(File.Exists(candidate)) File.Delete(candidate); } catch(Exception e) { ConfigStore.Log(e); }
+                }
+            }
+        }
+        internal string DatabasePath { get { return databasePath; } }
+    }
+
+    // Application-facing backend, used by the actual facade and backup
+    // integration tests. No fallback to a stale JSON after activation.
+    internal sealed class SqliteProfileReminderStore : IProfileReminderStore
+    {
+        private readonly ReminderProfileTransition transition;
+        private readonly object gate=new object();
+        private SqliteReminderStore writer;
+        internal SqliteProfileReminderStore(string directory) { transition=new ReminderProfileTransition(directory); }
+
+        private static void ProbeNativeSqlite()
+        {
+            using(var source=new ReminderSqlConnection(":memory:",6))
+            using(var target=new ReminderSqlConnection(":memory:",6))
+            {
+                source.Exec("CREATE TABLE probe(value INTEGER); INSERT INTO probe VALUES(1);");
+                source.CopyTo(target);
+                using(var check=target.Prepare("SELECT value FROM probe"))
+                    if(!check.Next()||check.Number(0)!=1||check.Next())
+                        throw new InvalidDataException("System SQLite probe failed.");
+            }
+        }
+        internal static IReminderStore ForStartup(string directory)
+        {
+            return ForStartup(directory,ProbeNativeSqlite);
+        }
+        internal static IReminderStore ForStartup(string directory,Action probe)
+        {
+            var backend=new SqliteProfileReminderStore(directory);
+            try { probe(); return backend; }
+            catch(Exception error)
+            {
+                if(!(error is DllNotFoundException)&&!(error is EntryPointNotFoundException)&&!(error is BadImageFormatException))
+                    throw;
+                ConfigStore.Log(error);
+                // An unsupported system may continue using a legacy JSON-only
+                // profile, but never fall back if any SQLite artifact exists.
+                try
+                {
+                    foreach(string artifact in Directory.EnumerateFileSystemEntries(directory,"reminders.sqlite*"))
+                        return backend;
+                }
+                catch(DirectoryNotFoundException) { }
+                catch(Exception inspectionError) { ConfigStore.Log(inspectionError); return backend; }
+                return new JsonReminderStore(Path.Combine(directory,"reminders.json"));
+            }
+        }
+        private static ReminderDocument Failed(Exception e,out string warning,out bool safeToSave)
+        {
+            ConfigStore.Log(e); safeToSave=false;
+            warning=UiLanguage.T("Хранилище напоминаний недоступно. Запись запрещена. ","Reminder storage is unavailable. Saving is disabled. ")+e.Message;
+            return new ReminderDocument();
+        }
+        public ReminderDocument Load(out string warning,out bool safeToSave)
+        {
+            lock(gate)
+            {
+                writer=null;
+                try
+                {
+                    ReminderDocument document;
+                    writer=transition.Activate(out document);
+                    warning=null; safeToSave=true; return document;
+                }
+                catch(Exception e) { return Failed(e,out warning,out safeToSave); }
+            }
+        }
+        public ReminderDocument ReadPersisted(out string warning,out bool safeToSave)
+        {
+            lock(gate)
+            {
+                try
+                {
+                    var document=transition.WithActiveProfile(delegate {
+                        long rev; return new SqliteReminderStore(transition.DatabasePath).ReadSnapshot(out rev);
+                    });
+                    warning=null; safeToSave=true; return document;
+                }
+                catch(Exception e) { return Failed(e,out warning,out safeToSave); }
+            }
+        }
+        internal ReminderHistoryPage QueryHistory(DateTime from,DateTime until,string seriesId,
+            int rowOffset,int seriesOffset,int pageSize,long? expectedRevision)
+        {
+            lock(gate) return transition.WithActiveProfile(delegate {
+                return new SqliteReminderStore(transition.DatabasePath).QueryHistory(from,until,seriesId,
+                    rowOffset,seriesOffset,pageSize,expectedRevision);
+            });
+        }
+        public string Signature()
+        {
+            lock(gate) return transition.WithActiveProfile(delegate {
+                return "sqlite-v1:"+new SqliteReminderStore(transition.DatabasePath).ReadRevision().ToString(CultureInfo.InvariantCulture);
+            });
+        }
+        public void Save(ReminderDocument document)
+        {
+            lock(gate)
+            {
+                if(writer==null) throw new InvalidOperationException("Load a valid reminder profile before saving.");
+                transition.WithActiveProfile(delegate { writer.Save(document); return true; });
+            }
+        }
+        public void CreateSnapshot(string destination)
+        {
+            lock(gate) transition.WithActiveProfile(delegate {
+                return new SqliteReminderStore(transition.DatabasePath).CreateSnapshot(destination);
+            });
+        }
+        public void RestoreSnapshot(string filename)
+        {
+            lock(gate)
+            {
+                if(writer==null) throw new InvalidOperationException("Load a valid reminder profile before restoring.");
+                transition.WithActiveProfile(delegate { writer.RestoreSnapshot(filename); return true; });
+            }
+        }
+        public bool CanRecover()
+        {
+            lock(gate) return writer==null&&transition.CanRecover();
+        }
+        public void Recover(ReminderDocument document,string safetyDirectory)
+        {
+            lock(gate)
+            {
+                if(writer!=null) throw new InvalidOperationException("Restart AppShelf before database repair.");
+                transition.Recover(document,safetyDirectory);
+                // Remain write-disabled until a normal restart loads repaired rows.
+            }
+        }
+    }
+}
