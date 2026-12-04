@@ -232,11 +232,17 @@ namespace AppShelf
         private Action _refreshAutomaticUpdateWindow;
         private string AutomaticUpdateStatePath { get { return Path.Combine(ConfigStore.DirectoryPath, "update-monitor.json"); } }
 
+        private static bool NotifyNewPlugins(AppConfig c)
+        {
+            // Respect an existing user's decision to disable notifications.
+            return c.AutoNotifyNewPlugins ?? (c.AutoNotifyUpdates != false);
+        }
+
         private static string AutomaticPolicy(AppConfig c)
         {
             return (c.AutoCheckCoreUpdates != false) + "|" + (c.AutoCheckPluginUpdates != false) + "|" +
                 (c.AutoCheckUpdatesAtStartup != false) + "|" + (c.AutoNotifyUpdates != false) + "|" +
-                AppUpdate.AutoState.Interval(c.AutoUpdateIntervalHours) + "|" + c.CheckBetaUpdates + "|" + c.AutoCheckPluginPreviews;
+                AppUpdate.AutoState.Interval(c.AutoUpdateIntervalHours) + "|" + c.CheckBetaUpdates + "|" + c.AutoCheckPluginPreviews + "|" + NotifyNewPlugins(c);
         }
 
         private void EnsureAutomaticUpdateState()
@@ -315,6 +321,41 @@ namespace AppShelf
             RefreshAutomaticUpdateWindow();
         }
 
+        private void ObserveNewCatalogPlugins(AppUpdate.CatalogResult observation, bool notify)
+        {
+            if (!_canSave || _automaticUpdateState == null) return;
+            List<string> previous = _automaticUpdateState.KnownCatalogIds;
+            List<AppUpdate.CatalogEntry> added;
+            try
+            {
+                added = _automaticUpdateState.ObserveCatalog(observation);
+                if (Object.ReferenceEquals(previous, _automaticUpdateState.KnownCatalogIds)) return;
+                // Save before notifying; if storage is unavailable, fail closed
+                // rather than announcing the same plugin at every restart.
+                AppUpdate.SaveAutoState(AutomaticUpdateStatePath, _automaticUpdateState, true);
+            }
+            catch (Exception error)
+            {
+                _automaticUpdateState.KnownCatalogIds = previous;
+                ConfigStore.Log(error);
+                return;
+            }
+            if (!notify || added.Count == 0) return;
+            string message = String.Join("\n", added.ConvertAll(delegate(AppUpdate.CatalogEntry item) {
+                return UiLanguage.T(item.NameRu, item.NameEn);
+            }).ToArray());
+            if (message.Length > 190) message = message.Substring(0, 189) + "…";
+            message += UiLanguage.T("\nПодробнее: каталог плагинов.", "\nDetails: plugin catalog.");
+            try
+            {
+                if (!DeliverNotification(new NotificationRequest(NotificationKind.NewPlugin, 6000,
+                    UiLanguage.T("AppShelf · Новые плагины", "AppShelf · New plugins"), message,
+                    added.ConvertAll(delegate(AppUpdate.CatalogEntry item) { return item.Id; }).ToArray())))
+                    ShowStatusMessage(UiLanguage.T("Новые плагины в каталоге: ", "New plugins in catalog: ") + added.Count);
+            }
+            catch (Exception error) { ConfigStore.Log(error); }
+        }
+
         private async Task RunAutomaticUpdateCheck(bool manual)
         {
             if (_automaticUpdateBusy || _automaticUpdateStopped || (!manual && !_canSave)) return;
@@ -324,6 +365,8 @@ namespace AppShelf
             bool core = manual || snapshot.AutoCheckCoreUpdates != false;
             bool plugins = manual || snapshot.AutoCheckPluginUpdates != false;
             int inventory = _automaticPluginGeneration;
+            int muteGeneration = _notificationMuteGeneration;
+            AppUpdate.CatalogResult catalogObservation = null;
             CancellationTokenSource cancel = new CancellationTokenSource();
             _automaticUpdateCancel = cancel;
             _automaticUpdateBusy = true;
@@ -356,6 +399,14 @@ namespace AppShelf
                         snapshot.CheckBetaUpdates, snapshot.AutoCheckPluginPreviews, targets,
                         checkCore, checkPlugins, cancel.Token);
                     if (inventoryFailed) result.Failed++;
+                    // Reuse the plugin auto-check cadence. Do not fetch release
+                    // feeds for catalog entries, or add them to update counts.
+                    if (!manual && plugins)
+                    {
+                        cancel.Token.ThrowIfCancellationRequested();
+                        try { catalogObservation = AppUpdate.ReadPluginCatalog(); }
+                        catch (Exception error) { ConfigStore.Log(error); }
+                    }
                     return result;
                 });
                 if (_automaticUpdateStopped || cancel.IsCancellationRequested) return;
@@ -378,6 +429,9 @@ namespace AppShelf
                 _automaticUpdateBatch = batch;
                 DateTime now = DateTime.UtcNow;
                 _automaticUpdateState.Complete(batch, now);
+                if (!manual && plugins && !_automaticInventoryChanged)
+                    ObserveNewCatalogPlugins(catalogObservation, NotifyNewPlugins(snapshot) &&
+                        !_notificationsMuted && muteGeneration == _notificationMuteGeneration);
                 if (!manual && snapshot.AutoNotifyUpdates != false)
                 {
                     List<AppUpdate.UpdateNotice> notices = _automaticUpdateState.Pending(batch, now);
@@ -814,6 +868,8 @@ namespace AppShelf
             StackPanel notificationSettings = UpdateSettingsCard(settingsPanel, "UpdateSettingsNotifications", "bell",
                 UiLanguage.T("Уведомления", "Notifications"));
             CheckBox notify = option(notificationSettings, UiLanguage.T("Уведомлять о новых версиях", "Notify about new versions"), _config.AutoNotifyUpdates != false, "AutoUpdateNotify");
+            CheckBox newPlugins = option(notificationSettings, UiLanguage.T("Уведомлять о новых плагинах в каталоге", "Notify about new plugins in the catalog"), NotifyNewPlugins(_config), "AutoNotifyNewPlugins");
+            newPlugins.ToolTip = UiLanguage.T("В рамках автоматической проверки плагинов.", "During automatic plugin checks.");
             StackPanel previewSettings = UpdateSettingsCard(settingsPanel, "UpdateSettingsPreviews", "preview",
                 UiLanguage.T("Предварительные версии", "Pre-releases"));
             CheckBox beta = option(previewSettings, UiLanguage.T("Бета-версии AppShelf", "AppShelf beta releases"), _config.CheckBetaUpdates, "AutoUpdateBeta");
@@ -878,6 +934,7 @@ namespace AppShelf
                 settingsPanel.IsEnabled = !coreBusy && !pluginBusy;
                 bool enabled = core.IsChecked == true || plugins.IsChecked == true;
                 interval.IsEnabled = startup.IsEnabled = notify.IsEnabled = enabled;
+                newPlugins.IsEnabled = plugins.IsChecked == true;
                 DateTime? last = AppUpdate.AutoState.Time(_automaticUpdateState.LastSuccessTicks);
                 string checkedAt = UiLanguage.T("Последняя успешная проверка: ", "Last successful check: ") + (last.HasValue ? last.Value.ToLocalTime().ToString("g") : UiLanguage.T("ещё не было", "not yet"));
                 status.Text = checkedAt;
@@ -955,6 +1012,7 @@ namespace AppShelf
                 AppConfig next = _config.Copy();
                 next.AutoCheckCoreUpdates = core.IsChecked == true; next.AutoCheckPluginUpdates = plugins.IsChecked == true;
                 next.AutoCheckUpdatesAtStartup = startup.IsChecked == true; next.AutoNotifyUpdates = notify.IsChecked == true;
+                next.AutoNotifyNewPlugins = newPlugins.IsChecked == true;
                 next.AutoUpdateIntervalHours = (int)((ComboBoxItem)interval.SelectedItem).Tag;
                 next.CheckBetaUpdates = beta.IsChecked == true; next.AutoCheckPluginPreviews = previews.IsChecked == true;
                 bool changedPolicy = AutomaticPolicy(next) != AutomaticPolicy(_config);

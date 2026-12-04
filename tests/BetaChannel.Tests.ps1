@@ -366,8 +366,25 @@ namespace AppShelf
             try
             {
                 string path = Path.Combine(root, "state.json");
-                AppUpdate.SaveAutoState(path, state);
+                var seed = AppUpdate.ReadCatalogWithCache(Path.Combine(root, "catalog"), delegate { throw new IOException("offline"); }, now);
+                Assert(state.ObserveCatalog(seed).Count == 0 && state.KnownCatalogIds == null, "Seed must not initialize known catalog");
+                var firstCatalog = new AppUpdate.CatalogResult { Entries = seed.Entries, CheckedUtc = now };
+                Assert(state.ObserveCatalog(firstCatalog).Count == 0 && state.KnownCatalogIds.Count == seed.Entries.Length, "First online observation is silent");
+                var entry = new AppUpdate.CatalogEntry { Id = "appshelf.future", Repository = "mishakov1c/app_shelf_future", NameRu = "Новый", NameEn = "New",
+                    DescriptionRu = "Описание", DescriptionEn = "Description", MinCore = "1.0.0" };
+                var changed = new List<AppUpdate.CatalogEntry>(seed.Entries); changed.Add(entry);
+                var observation = new AppUpdate.CatalogResult { Entries = changed.ToArray(), CheckedUtc = now.AddHours(1), FromCache = true };
+                Assert(state.ObserveCatalog(observation).Count == 0 && !state.KnownCatalogIds.Contains(entry.Id), "Cache must not discover new ID");
+                observation.FromCache = false; observation.Error = "offline";
+                Assert(state.ObserveCatalog(observation).Count == 0 && !state.KnownCatalogIds.Contains(entry.Id), "Error must not discover new ID");
+                observation.Error = null;
+                Assert(state.ObserveCatalog(observation).Count == 1 && state.KnownCatalogIds.Contains(entry.Id), "New compatible ID not discovered");
+                entry.NameEn = "Renamed";
+                Assert(state.ObserveCatalog(observation).Count == 0, "Rename is not new plugin");
+                Assert(state.ObserveCatalog(firstCatalog).Count == 0 && state.ObserveCatalog(observation).Count == 0, "Removed and returned ID repeated");
+                AppUpdate.SaveAutoState(path, state, true);
                 var restored = AppUpdate.LoadAutoState(path);
+                Assert(restored.KnownCatalogIds.Contains(entry.Id) && restored.ObserveCatalog(observation).Count == 0, "Known catalog IDs lost on restart");
                 Assert(restored.LastSuccessTicks == state.LastSuccessTicks && restored.RetryTicks == state.RetryTicks &&
                     restored.Pending(batch, now).Count == 0, "restart persists scheduling and deduplication");
                 int requests = 0;

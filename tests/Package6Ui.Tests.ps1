@@ -1924,6 +1924,8 @@ public static class Package6Tests
                     CheckBox plugins = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdatePlugins"));
                     CheckBox startup = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdateStartup"));
                     CheckBox notify = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdateNotify"));
+                    CheckBox newPlugins = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoNotifyNewPlugins"));
+                    Assert(newPlugins != null && newPlugins.IsChecked == true && newPlugins.IsEnabled, "New plugin notification default missing");
                     CheckBox previews = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdatePreviews"));
                     ComboBox interval = Controls<ComboBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdateInterval"));
                     Assert(Controls<Border>(d).Exists(x => Object.Equals(x.Tag, "UpdateSettingsSummary") && x.IsVisible) &&
@@ -1938,13 +1940,13 @@ public static class Package6Tests
                         notify.IsChecked == true && previews.IsChecked == false && (int)((ComboBoxItem)interval.SelectedItem).Tag == 24,
                         "Automatic update defaults incorrect");
                     core.IsChecked = false; plugins.IsChecked = false; Drain();
-                    Assert(!interval.IsEnabled && !startup.IsEnabled && !notify.IsEnabled, "Disabled sources did not disable cadence controls");
+                    Assert(!interval.IsEnabled && !startup.IsEnabled && !notify.IsEnabled && !newPlugins.IsEnabled, "Disabled sources did not disable cadence controls");
                     plugins.IsChecked = true; Drain();
-                    interval.SelectedIndex = 2; startup.IsChecked = false; previews.IsChecked = true;
+                    interval.SelectedIndex = 2; startup.IsChecked = false; previews.IsChecked = true; newPlugins.IsChecked = false;
                     Click(ButtonNamed(d, "Сохранить настройки"));
                     AppConfig saved = Load();
                     Assert(saved.AutoCheckCoreUpdates == false && saved.AutoCheckPluginUpdates == true &&
-                        saved.AutoUpdateIntervalHours == 6 && saved.AutoCheckUpdatesAtStartup == false && saved.AutoCheckPluginPreviews,
+                        saved.AutoUpdateIntervalHours == 6 && saved.AutoCheckUpdatesAtStartup == false && saved.AutoCheckPluginPreviews && saved.AutoNotifyNewPlugins == false,
                         "Automatic settings not persisted");
                     // Manual check includes the core even when its automatic source is off.
                     automaticCoreCalls = 0; manualCoreCalls = 0;

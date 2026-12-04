@@ -1192,6 +1192,8 @@ namespace AppShelf
         public bool? AutoCheckUpdatesAtStartup = true;
         [DataMember(Name = "autoNotifyUpdates", EmitDefaultValue = false)]
         public bool? AutoNotifyUpdates = true;
+        [DataMember(Name = "autoNotifyNewPlugins", EmitDefaultValue = false)]
+        public bool? AutoNotifyNewPlugins;
         [DataMember(Name = "autoUpdateIntervalHours", EmitDefaultValue = false)]
         public int AutoUpdateIntervalHours = 24;
         [DataMember(Name = "autoCheckPluginPreviews", EmitDefaultValue = false)]
