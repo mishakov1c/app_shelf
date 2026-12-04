@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.32.0-beta.1] — 2026-12-04
+
+### Русский
+- В менеджере плагинов добавлена вкладка «Каталог»: Сеть, Буфер обмена, Мой день. Двуязычные описания, поиск, состояние установки, версии и переход к репозиторию.
+- Официальный JSON загружается при открытии каталога; при недоступности источника используется сохранённый или встроенный список с явным уведомлением. Стабильные версии предпочтительны, Preview обозначены отдельно.
+- Скачивание и явная установка через общий проверенный механизм пакетов, с проверкой идентификатора, совместимости и целостности. Новые плагины не включаются автоматически; установленные обновляются прежним способом.
+- Полная автоматическая регрессия пройдена. Требуется ручная проверка онлайн-загрузки в приложении, скачивания и установки. Перед обновлением сохраните резервную копию. Новые виджеты не входят в выпуск.
+
+### English
+- Added a Catalog tab to the plugin manager: Network, Clipboard and My Day. Bilingual descriptions, search, installation status, release versions and repository links.
+- Official JSON is fetched on catalog opening; cached or bundled entries are explicitly marked when the source is unavailable. Stable versions are preferred and previews clearly marked.
+- Download and explicit installation reuse the existing validated package acquisition path with identity, compatibility and integrity checks. New plugins are not enabled automatically; existing plugins retain their update path.
+- Automated regression passed. Desktop acceptance of live catalog loading, downloads and installation remains required. Back up before updating. New widgets are not included.
+
 ## [2.31.0] — 2026-12-04
 
 ### Русский
