@@ -855,7 +855,7 @@ public static class WeatherTests
             }
             finally { window.Close(); }
         });
-        Case("weather source menu is available in all three bottom-panel modes", delegate {
+        Case("weather source menu remains available for migrated profiles and adaptive overflow", delegate {
             MainWindow window = Window();
             try {
                 Func<ContextMenu,bool> hasChoices = delegate(ContextMenu menu) {
@@ -869,40 +869,50 @@ public static class WeatherTests
                     }
                     return met && open;
                 };
-                Border detailedWeather = (Border)Get(window, "_weatherChip");
-                Assert(hasChoices(detailedWeather.ContextMenu),
-                    "Detailed weather chip has no provider choices");
-                RightClickWeather(window, detailedWeather, "detailed");
-                AppConfig compact = ((AppConfig)Get(window, "_config")).Copy();
-                compact.BottomPanelMode = "compact";
-                Assert((bool)Call(window, "SaveConfigChanges", compact, false), "Cannot save compact mode");
-                Call(window, "ApplyBottomPanelMode");
-                WrapPanel favorites = (WrapPanel)Get(window, "_bottomCompactItems");
-                bool compactHasWeather = false;
-                foreach (UIElement element in favorites.Children) {
-                    Button button = element as Button;
-                    if (button != null && hasChoices(button.ContextMenu)) {
-                        compactHasWeather = true;
-                        RightClickWeather(window, button, "compact");
+                foreach (string legacyMode in new[] { "detailed", "compact", "categories" }) {
+                    AppConfig config = ((AppConfig)Get(window, "_config")).Copy();
+                    config.BottomPanelMode = legacyMode;
+                    config.ShowWeather = true;
+                    config.BottomPanelFavorites = new List<string> { "weather", "reminders", "countdown" };
+                    config.BottomPanelCategories = new List<string> { "weather", "time" };
+                    Assert((bool)Call(window, "SaveConfigChanges", config, false), "Cannot save legacy fixture");
+                    Call(window, "ApplyBottomPanelMode");
+                    WrapPanel strip = (WrapPanel)Get(window, "_bottomCompactItems");
+                    Button weather = null;
+                    foreach (UIElement element in strip.Children) {
+                        Button button = element as Button;
+                        if (button != null && MainWindow.GetBottomOrderKey(button) == "weather") {
+                            Assert(weather == null, "Duplicate weather indicator"); weather = button;
+                        }
                     }
+                    Assert(weather != null && hasChoices(weather.ContextMenu), legacyMode + ": weather provider choices lost");
+                    RightClickWeather(window, weather, legacyMode + " migrated to adaptive footer");
+                    Assert(weather.Parent == strip, "Provider selection replaced the adaptive card");
+                    Button overflow = null;
+                    foreach (UIElement element in strip.Children) {
+                        Button button = element as Button;
+                        if (button != null && Object.Equals(button.Tag, "AdaptiveFooterOverflow")) overflow = button;
+                    }
+                    Assert(overflow != null, "Overflow button missing");
+                    // Arrange the real strip narrowly enough to hide all cards, while keeping the overflow accessible.
+                    strip.Measure(new Size(1,40)); strip.Arrange(new Rect(0,0,1,40));
+                    Assert(overflow.Visibility == Visibility.Visible && weather.Visibility == Visibility.Hidden,
+                        "Weather did not enter overflow");
+                    overflow.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    ContextMenu source = weather.ContextMenu;
+                    // Hidden weather retains its real command menu; open/close it at the overflow anchor.
+                    source.PlacementTarget = overflow; source.IsOpen = true;
+                    Assert(hasChoices(source), "Hidden weather lost provider choices");
+                    foreach (object part in source.Items) {
+                        MenuItem item = part as MenuItem;
+                        if (item == null || Convert.ToString(item.Header) != "Open-Meteo") continue;
+                        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
+                    }
+                    Assert(((AppConfig)Get(window,"_config")).WeatherProvider == "openmeteo",
+                        "Hidden weather provider action did not save");
+                    source.IsOpen = false; source.ClearValue(ContextMenu.PlacementTargetProperty);
+                    strip.InvalidateMeasure(); strip.InvalidateArrange(); Drain();
                 }
-                Assert(compactHasWeather, "Compact favorite weather button has no provider menu");
-                AppConfig categories = ((AppConfig)Get(window, "_config")).Copy();
-                categories.BottomPanelMode = "categories";
-                Assert((bool)Call(window, "SaveConfigChanges", categories, false), "Cannot save category mode");
-                Call(window, "ApplyBottomPanelMode");
-                Panel tabs = (Panel)Get(window, "_bottomCategoryTabs");
-                Button weatherTab = (Button)tabs.Children[1];
-                Assert(hasChoices(weatherTab.ContextMenu),
-                    "Weather category tab has no provider menu");
-                RightClickWeather(window, weatherTab, "categories");
-                Set(window, "_bottomOpenCategory", "weather");
-                Call(window, "RefreshBottomCategoryDetails");
-                WrapPanel details = (WrapPanel)Get(window, "_bottomCategoryDetails");
-                Assert(details.Children.Count == 1 &&
-                    hasChoices(((Button)details.Children[0]).ContextMenu),
-                    "Expanded weather category button has no provider menu");
-                RightClickWeather(window, (Button)details.Children[0], "expanded categories");
             }
             finally { window.Close(); }
         });
