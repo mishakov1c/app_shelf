@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.32.0",
+      "body": "### Русский\r\n- В менеджере плагинов появился каталог официальных публичных плагинов: «Сеть», «Буфер обмена» и «Мой день». Поиск, описания RU/EN, состояние установки, выбор стабильных и предварительных версий, ссылки на репозитории.\r\n- Каталог загружается по запросу; при отсутствии сети используются локальный кеш или встроенный список с явным уведомлением. Новые официальные записи можно добавлять без пересборки приложения.\r\n- Скачивание и установка используют существующую проверку пакетов, идентификатора, совместимости и целостности. Новые плагины не включаются автоматически; обновления установленных плагинов выполняются прежним способом.\r\n- Интерфейс: текстовые вкладки с подчёркиванием, компактные карточки и пиктограммы, подсказка поиска, контролы высотой 32 DIP, адаптивное размещение действий.\r\n- Beta.2 прошла автоматическую регрессию и принята пользователем. Перед обновлением рекомендуется резервная копия. Новая система уведомлений, Mute, звуковые профили и новые виджеты не входят в этот выпуск.\r\n\r\n### English\r\n- Added an official public plugin catalog to the plugin manager: Network, Clipboard and My Day. Search, bilingual descriptions, installation status, stable/preview version selection and repository links.\r\n- Catalog loads on demand, with explicit cached or bundled fallback when offline. New official entries can be added without rebuilding the application.\r\n- Downloads and installations reuse existing package, identity, compatibility and integrity validation. Newly installed plugins are not enabled automatically; existing plugin updates retain their previous workflow.\r\n- Underlined tabs, compact cards and icons, search placeholder, 32 DIP controls and adaptive action layout.\r\n- Beta.2 passed automated regression and was accepted by the user. Back up before updating. New notification system, mute mode, sound profiles and new widgets are not included.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1076224,
+          "digest": "sha256:fb0603bfd06f0288c12b3967df1fe1e0a661286d48fc0d1fdfb857edda9e925d",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.32.0/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 22001,
+          "digest": "sha256:3d404440087799e8feece27588d1ff13ac73b0ff6f2333f5ab292456616e20e6",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.32.0/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 19416,
+          "digest": "sha256:6668bfa32ef6bcf40faed872e3fc8bc1d2a0bf7aad35ee42da9b5fd98fdc054c",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.32.0/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.32.0-beta.2",
       "body": "### Русский\r\n- По замечаниям к первой бете переработан внешний вид менеджера: текстовые вкладки с подчёркиванием активной вкладки, компактные карточки каталога с пиктограммами, поиск с подсказкой.\r\n- Поля и кнопки каталога высотой 32 DIP, промежутки между действиями 8 DIP; выбор версии и действия выровнены в одну строку, в узком окне кнопки переносятся ниже.\r\n- Сохранены функции каталога из beta.1, правила проверки пакетов, скачивания, установки и обновлений. Полная автоматическая регрессия с проверками геометрии прошла; требуется ручная приёмка внешнего вида и функций каталога. Перед обновлением сохраните резервную копию.\r\n\r\n### English\r\n- Refined plugin manager following beta.1 feedback: underlined text tabs, compact catalog cards with icons and a search placeholder.\r\n- Catalog controls are 32 DIP high with 8 DIP spacing between actions; the version selector and actions share a row, with actions moving below in narrow windows.\r\n- Preserves beta.1 catalog functionality, validation, downloads, installation and updates. Automated regression including layout checks passed; visual and functional desktop acceptance remains required. Back up before updating.",
       "draft": false,
