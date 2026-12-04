@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [2.31.0-beta.1] — 2026-12-04
+
+### Русский
+- Единая компактная однострочная нижняя панель с автоматическим расчётом вместимости. Кнопка «Ещё N» появляется только при переполнении; скрытые индикаторы сохраняют команды и порядок и возвращаются при расширении окна.
+- Удалены старые режимы, кнопка «Подробнее», строка состояния и соответствующая настройка; сокращены вертикальные отступы. Прежние настройки видимости и порядка мигрируют в новую панель.
+- Включены все исправления стабильной 2.30.0, включая SQLite, историю и активацию окон плагинов. Новые виджеты не входят в выпуск. Перед обновлением сохраните резервную копию; требуется ручная приёмка панели.
+
+### English
+- Single adaptive one-row footer with measured capacity. More N appears only when needed; hidden indicators retain their actions and order and return as the window grows.
+- Removed legacy modes, Details button and status row/settings; reduced vertical spacing. Existing visibility and order preferences migrate to the new panel.
+- Includes all AppShelf 2.30.0 stable fixes, including SQLite history and plugin window activation. New widgets are deferred. Back up before updating; desktop footer acceptance is pending.
+
 ## [2.30.0] — 2026-12-04
 
 ### Русский
