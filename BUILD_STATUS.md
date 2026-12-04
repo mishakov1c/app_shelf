@@ -5,10 +5,10 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47262128533) · release-beta: AppShelf 2.30.0-beta.3 · 2026-12-04 03:50 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47269059460) · release-beta: AppShelf 2.30.0-beta.4 · 2026-12-04 04:46 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47262128533) · release-beta: AppShelf 2.30.0-beta.3 · 2026-12-04 03:50 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47152421883) · docs: plan adaptive single-row footer for AppShelf 2.31.0 · 2026-12-03 16:35 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47266270110) · Reduce footer and canvas bottom padding and repair WPF test name coll… · 2026-12-04 04:23 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47269044180) · Document second plugin foreground repair for beta.4 · 2026-12-04 04:46 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47266270110) · Reduce footer and canvas bottom padding and repair WPF test name coll… · 2026-12-04 04:23 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | Мой день — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47257377554) · release-preview: MyDayPlugin 0.2.1 · 2026-12-04 03:12 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Мой день — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47257947422) · docs: prioritize window activation, auto-open and MyDay widgets befor… · 2026-12-04 03:16 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Буфер обмена — публикация stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46901617418) · release: ClipboardPlugin 0.5.6 stable · 2026-12-02 14:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf_clipboard/actions) |
