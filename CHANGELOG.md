@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [2.30.0] — 2026-12-04
+
+### Русский
+- SQLite по умолчанию с безопасной миграцией прежнего JSON, сохранением исходника и поддержкой резервного копирования/восстановления. История выполненных и пропущенных дел, учёт прошедших суток и API статистики для «Моего дня».
+- Обновлены вкладки и действия окна напоминаний; удалён устаревший раздел сетевых настроек. Исправлена активация окон плагинов и дата перенесённых пропусков, в том числе накопленных записей.
+- Перед обновлением сохраните резервную копию. Новая адаптивная нижняя панель и виджеты не входят в выпуск.
+
+### English
+- SQLite by default with safe legacy JSON migration, preservation of the original file, backup and restore. Completed/skipped history, past-day reconciliation and MyDay statistics API.
+- Updated reminder tabs and actions, removed obsolete Network settings section. Fixed plugin window activation and postponed skip dates, including existing history.
+- Back up before updating. The adaptive footer and new widgets are not included.
+
 ## [2.30.0-beta.5] — 2026-12-04
 
 ### Русский
