@@ -272,15 +272,16 @@ public static class Ui218Probe
             string json = "{\"version\":5,\"items\":[],\"groups\":[],\"bottomPanelMode\":\"categories\",\"showWeather\":false,\"showPomodoro\":true,\"showCountdownTimer\":true,\"rdpKeepAwake\":false}";
             File.WriteAllText(ConfigStore.FilePath, json);
             MainWindow w = Open(); try {
-                Layout(w,3);
-                Assert(FooterKeys(w).Contains("pomodoro") && FooterKeys(w).Contains("countdown") && FooterKeys(w).Contains("reminders"),"Legacy default categories lost time indicators");
+                Layout(w,2);
+                Assert(FooterKeys(w).Contains("timers") && FooterKeys(w).Contains("reminders"),"Legacy default categories lost time indicators");
                 Assert(File.ReadAllText(ConfigStore.FilePath) == json, "Load rewrote JSON");
             } finally { w.Close(); }
         });
         foreach (int count in new int[] { 1, 2, 3 }) { int wanted = count;
             Case("adaptive indicator settings, reopen and restart count=" + count, delegate {
-                Seed(); MainWindow w = Open();
-                string[] keys = {"reminders","countdown","pomodoro"};
+                Seed(); AppConfig config = Load(); config.RdpKeepAwake = true; ConfigStore.Save(config);
+                MainWindow w = Open();
+                string[] keys = {"reminders","timers","rdp"};
                 try {
                     Settings(w, delegate(Window d) {
                         for (int i=0;i<keys.Length;i++) Indicator(d,keys[i]).IsChecked=i<wanted;
@@ -288,7 +289,7 @@ public static class Ui218Probe
                         Click(d,"Сохранить");
                     });
                     Layout(w,wanted);
-                    Assert(Live(w).ShowPomodoro && Live(w).ShowCountdownTimer != false,"Hiding indicators disabled modules");
+                    Assert(Live(w).ShowPomodoro && Live(w).ShowCountdownTimer != false && Live(w).RdpKeepAwake,"Hiding indicators disabled modules");
                     Assert(Load().BottomPanelMode=="compact","Migrated mode not saved");
                     for(int i=0;i<keys.Length;i++)Assert(Load().BottomPanelFavorites.Contains(keys[i])==(i<wanted),"Indicator choice not saved");
                     Settings(w, delegate(Window d) {
@@ -309,9 +310,9 @@ public static class Ui218Probe
                     for(int i=0;i<3;i++)if((mask&(1<<i))!=0)Live(w).BottomPanelCategories.Add(Categories[i]);
                     Call(w,"ApplyBottomPanelMode");
                     List<string> keys=FooterKeys(w);
-                    Assert(keys.Count==((mask&1)!=0?1:0)+((mask&2)!=0?1:0)+((mask&4)!=0?3:0),"Legacy category subset count mismatch");
+                    Assert(keys.Count==((mask&1)!=0?1:0)+((mask&2)!=0?1:0)+((mask&4)!=0?2:0),"Legacy category subset count mismatch");
                     Assert(keys.Contains("rdp")==((mask&1)!=0)&&keys.Contains("weather")==((mask&2)!=0)&&
-                        keys.Contains("pomodoro")==((mask&4)!=0)&&keys.Contains("countdown")==((mask&4)!=0)&&keys.Contains("reminders")==((mask&4)!=0),"Wrong category visibility");
+                        keys.Contains("timers")==((mask&4)!=0)&&keys.Contains("reminders")==((mask&4)!=0),"Wrong category visibility");
                     Assert(Live(w).ShowNetwork&&Live(w).ShowWeather&&Live(w).ShowPomodoro&&Live(w).RdpKeepAwake,"Module flag changed");
                 }
             }finally{w.Close();}
@@ -320,15 +321,15 @@ public static class Ui218Probe
             Seed();MainWindow w=Open();
             try{
                 string before=File.ReadAllText(ConfigStore.FilePath);
-                Settings(w,delegate(Window d){Indicator(d,"countdown").IsChecked=false;Indicator(d,"pomodoro").IsChecked=false;Click(d,"Отмена");});
-                Layout(w,3);Assert(File.ReadAllText(ConfigStore.FilePath)==before,"Cancelled selection saved");
+                Settings(w,delegate(Window d){Indicator(d,"timers").IsChecked=false;Click(d,"Отмена");});
+                Layout(w,2);Assert(File.ReadAllText(ConfigStore.FilePath)==before,"Cancelled selection saved");
                 int errors=SaveErrors;
                 using(FileStream locked=new FileStream(ConfigStore.FilePath,FileMode.Open,FileAccess.Read,FileShare.Read))
-                    Settings(w,delegate(Window d){Indicator(d,"countdown").IsChecked=false;Indicator(d,"pomodoro").IsChecked=false;Click(d,"Сохранить");});
+                    Settings(w,delegate(Window d){Indicator(d,"timers").IsChecked=false;Click(d,"Сохранить");});
                 Assert(SaveErrors==errors+1,"Save failure not reported");
-                Layout(w,3);Assert(File.ReadAllText(ConfigStore.FilePath)==before,"Rejected selection saved");
+                Layout(w,2);Assert(File.ReadAllText(ConfigStore.FilePath)==before,"Rejected selection saved");
                 foreach(List<string> invalid in new List<string>[]{new List<string>(),new List<string>{"unknown"}}){
-                    Live(w).BottomPanelCategories=invalid;Call(w,"ApplyBottomPanelMode");Layout(w,3);
+                    Live(w).BottomPanelCategories=invalid;Call(w,"ApplyBottomPanelMode");Layout(w,2);
                 }
             }finally{w.Close();}
         });
