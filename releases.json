@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.33.0-beta.2",
+      "body": "### Русский\r\n- Одно окно «Таймеры» с вкладками обычного таймера и Помодоро, один индикатор в нижней панели. Отсчёты независимы, переключение вкладок и закрытие окна не останавливают их. Переход из уведомления выбирает соответствующую вкладку.\r\n- Обычный таймер: поле ЧЧ:ММ:СС, ввод и вставка с клавиатуры, стрелки и колесо мыши, быстрые интервалы 10 с/1/5/10/15/30 мин.\r\n- Помодоро: числовые поля и пресеты, «Сброс этапа», «Следующий этап», «Начать заново» и явные состояния запуска, паузы и готовности. Сохранение интервалов обновляет незапущенный этап; текущий запущенный или приостановленный отсчёт сохраняется.\r\n- Нативные уведомления Windows по умолчанию используют постоянную идентичность AUMID/CLSID работающего приложения. Для диагностики доступен `--legacy-notifications`; запуск завершённого приложения из старого уведомления не поддерживается. Проверка на ПК пользователя обязательна.\r\n- Поддержка явного флага плагина для скрытия заголовка простого индикатора при наличии значения, для NetworkPlugin 1.2.4 Preview. Заголовок сохраняется в подсказке, доступности и меню переполнения; старые плагины совместимы.\r\n- Полная автоматическая регрессия: 31 скрипт, Countdown 44/44, Package6Ui 97/97, StartupSound 56/56, аудит 36/36, UI218 26/26. Релизный CI повторяет проверки. Перед обновлением сохраните резервную копию; требуется ручная приёмка beta.2.\r\n\r\n### English\r\n- A single Timers window with Countdown and Pomodoro tabs and one footer indicator. Both timers run independently when switching tabs or closing the window. Notifications select the corresponding tab.\r\n- Countdown: HH:MM:SS editor with keyboard and paste input, arrow and mouse-wheel controls, quick presets of 10 sec/1/5/10/15/30 min.\r\n- Pomodoro: numeric fields and presets, Reset phase, Next phase, Restart cycle and explicit ready, running and paused states. Saving intervals updates an idle phase and preserves a running or paused countdown.\r\n- Native Windows notifications use a durable AUMID/CLSID identity by default while the app is running. Diagnostic `--legacy-notifications` is available; stale notifications cannot launch an exited app. Desktop acceptance is required.\r\n- Supports an opt-in compact indicator title flag for NetworkPlugin 1.2.4 Preview. Titles remain available in tooltips, accessibility and overflow; existing plugins remain compatible.\r\n- Full automated regression passed 31 scripts, Countdown 44/44, Package6Ui 97/97, StartupSound 56/56, independent audit 36/36 and UI218 26/26. Release CI repeats validation. Back up before updating; beta.2 requires desktop acceptance.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1125376,
+          "digest": "sha256:65352edb0b9505577aae991673fd711d47153a68fd75b8843a3c585ca633fac9",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.33.0-beta.2/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 22072,
+          "digest": "sha256:60236d88b21a9923def7d0ff4925976e457f71cb6ffe6a10c07e91f660cf54d4",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.33.0-beta.2/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 19483,
+          "digest": "sha256:f3c7aa5e709951f6cc184acd17a8a2885829ae79f2bcb8a7f9c183ea05effdbf",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.33.0-beta.2/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.33.0-beta.1",
       "body": "### Русский\r\n- Единая служба уведомлений, типизированные действия, глобальный режим «Не беспокоить» на текущий сеанс, звуковые профили с выбором звука, предпросмотром и громкостью; уведомления о появлении новых плагинов.\r\n- Экспериментальные системные уведомления Windows с переходом к конкретному источнику доступны только при запуске `AppShelf.exe --native-toast-trial`. Для проверки полностью завершите AppShelf через трей, затем запустите установленный EXE с этим аргументом. Обычный запуск сохраняет прежний транспорт NotifyIcon.\r\n- Временная регистрация COM/AUMID принадлежит только пробному сеансу; при штатном завершении удаляются собственные ключи и история. Принудительное завершение может оставить временные ключи. Активация после выхода не запускает приложение. Постоянная идентичность и нативный транспорт по умолчанию не входят в бету.\r\n- Полная регрессия предыдущего функционально идентичного коммита: 31 скрипт, StartupSound 55/55, Package6Ui 96/96, аудит 36/36; процессный тест устаревшей активации прошёл. Релизный CI повторно проверяет сборку и обновления. Ручная проверка реальной активации Windows остаётся обязательной. Перед обновлением сохраните резервную копию.\r\n\r\n### English\r\n- Unified notification service, typed actions, session-wide mute, sound profiles with sound selection, preview and volume, and notifications about newly available plugins.\r\n- Experimental native Windows notifications with source-specific activation are opt-in via `AppShelf.exe --native-toast-trial`. Exit AppShelf via its tray menu before starting the installed EXE with this argument. Normal startup retains the legacy NotifyIcon transport.\r\n- The COM/AUMID registration belongs to the trial session only; normal shutdown removes its own keys and history. Forced termination may leave temporary keys. Stale activation does not launch the application. Durable identity and default native delivery are excluded from this beta.\r\n- The preceding functionally identical commit passed 31 regression scripts, StartupSound 55/55, Package6Ui 96/96 and independent audit 36/36, including the stale activation process test. Release CI repeats validation and update checks. Real Windows activation requires desktop acceptance. Back up before updating.",
       "draft": false,
