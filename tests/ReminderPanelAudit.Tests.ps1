@@ -369,7 +369,16 @@ public static class IndependentAudit
                     Convert.ToString(((ComboBoxItem)candidate.Items[2]).Tag) == "detailed"),
                     "Obsolete bottom panel mode selector returned");
                 ListBox favorites = Controls<ListBox>(d)[0];
-                foreach (ListBoxItem row in favorites.Items) ((CheckBox)row.Content).IsChecked = false;
+                int timerRows = 0;
+                foreach (ListBoxItem row in favorites.Items)
+                {
+                    CheckBox check = (CheckBox)row.Content;
+                    string key = Convert.ToString(check.Tag);
+                    Assert(key != "countdown" && key != "pomodoro", "Legacy timer row exposed in settings");
+                    if (key == "timers") timerRows++;
+                    check.IsChecked = false;
+                }
+                Assert(timerRows == 1, "Expected exactly one timer settings row");
                 for (int i = 0; i < favorites.Items.Count; i++)
                 {
                     CheckBox check = (CheckBox)((ListBoxItem)favorites.Items[i]).Content;
@@ -378,18 +387,20 @@ public static class IndependentAudit
                 }
                 while (favorites.SelectedIndex > 0) Click(Button(d, "↑ Выше"));
                 foreach (ListBoxItem row in favorites.Items)
-                    if (Convert.ToString(((CheckBox)row.Content).Tag) == "countdown") ((CheckBox)row.Content).IsChecked = true;
+                    if (Convert.ToString(((CheckBox)row.Content).Tag) == "timers") ((CheckBox)row.Content).IsChecked = true;
                 Click(Button(d, "Сохранить"));
             };
             Call(w, "ShowSettings");
             string warning; bool safe;
             AppConfig loaded = ConfigStore.Load(out warning, out safe);
             Assert(loaded.BottomPanelMode == "compact" && loaded.BottomPanelFavorites.Contains("reminders") &&
-                loaded.BottomPanelFavorites.Contains("countdown") &&
-                loaded.BottomPanelFavorites.IndexOf("reminders") < loaded.BottomPanelFavorites.IndexOf("countdown"),
+                loaded.BottomPanelFavorites.Contains("timers") &&
+                !loaded.BottomPanelFavorites.Contains("countdown") && !loaded.BottomPanelFavorites.Contains("pomodoro") &&
+                loaded.BottomPanelFavorites.IndexOf("reminders") < loaded.BottomPanelFavorites.IndexOf("timers"),
                 "Settings dialog lost indicator order");
             List<FrameworkElement> cards = FooterCards(w);
             Assert(cards.Count == 2 && MainWindow.GetBottomOrderKey(cards[0]) == "reminders" &&
+                MainWindow.GetBottomOrderKey(cards[1]) == "timers" &&
                 ((TextBlock)((Button)cards[0]).Content).Text == ((TextBlock)Get(w, "_remindersChipText")).Text,
                 "Adaptive display differs from saved order");
             ContextMenu menu = ((Border)Get(w, "_footerBorder")).ContextMenu;
@@ -489,7 +500,7 @@ public static class IndependentAudit
             AppConfig data = (AppConfig)Get(w, "_config");
             data.BottomPanelMode = mode; data.ShowNetwork = true; data.ShowWeather = true;
             data.ShowPomodoro = true; data.ShowCountdownTimer = true; data.RdpKeepAwake = true;
-            data.BottomPanelFavorites = new List<string> { "reminders", "countdown", "weather", "route" };
+            data.BottomPanelFavorites = new List<string> { "reminders", "countdown", "weather", "pomodoro", "route" };
             data.BottomPanelCategories = new List<string> { "weather", "time" };
             ((TextBlock)Get(w, "_weather")).Text = "Длинный прогноз погоды: облачно, сильный ветер, продолжительные осадки";
             Call(w, "UpdateMonitorVisibility");
@@ -512,7 +523,10 @@ public static class IndependentAudit
                 stripBounds.Right <= muteBounds.Left + 0.5 && border.ActualHeight <= 42.5,
                 "Mute clipped, overlapping indicators or expanding footer");
             List<FrameworkElement> cards = FooterCards(w);
-            Assert(cards.Count == (mode == "compact" ? 3 : mode == "categories" ? 4 : 5), "Legacy visibility migration mismatch");
+            string expectedKeys = mode == "compact" ? "reminders,timers,weather" :
+                mode == "categories" ? "weather,timers,reminders" : "weather,timers,rdp,reminders";
+            string actualKeys = String.Join(",", cards.ConvertAll(card => MainWindow.GetBottomOrderKey(card)).ToArray());
+            Assert(actualKeys == expectedKeys, "Legacy visibility and order migration mismatch: " + actualKeys + " expected " + expectedKeys);
             Button overflow = Controls<Button>(strip).Find(x => Object.Equals(x.Tag, "AdaptiveFooterOverflow"));
             Assert(overflow != null, "Overflow control missing");
             bool hidden = false;
