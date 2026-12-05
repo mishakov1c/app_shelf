@@ -450,6 +450,11 @@ namespace AppShelf
             RenamedExecutableChecks();
             Assert(!AppUpdate.CanInstallPlugin("1.1.0-beta.1","1.0.0"),"plugin versions remain numeric; prerelease uses GitHub flag");
             Assert(AppUpdate.CompareReleaseVersions("2.24.0-beta.10", "2.24.0-beta.2") > 0, "numeric beta order");
+            Assert(AppUpdate.CompareReleaseVersions("2.33.0-beta.2", "2.33.0-beta.1") > 0, "2.33.0 beta upgrade order");
+            Assert(Select(true, Entry("2.33.0-beta.1", true, false), Entry("2.33.0-beta.2", true, false),
+                Entry("2.32.0", false, false)).VersionText == "2.33.0-beta.2", "2.33.0 beta upgrade selection");
+            Assert(Select(false, Entry("2.33.0-beta.2", true, false), Entry("2.32.0", false, false)).VersionText == "2.32.0",
+                "2.33.0 beta must not replace stable channel");
             Assert(AppUpdate.CompareReleaseVersions("2.24.0", "2.24.0-beta.999") > 0, "final beats beta");
             Assert(AppUpdate.CompareReleaseVersions("2.25.0-beta.1", "2.24.0") > 0, "next beta beats previous stable");
             Assert(AppUpdate.CompareReleaseVersions("2.23.0", "2.24.0-beta.1") < 0, "no downgrade");

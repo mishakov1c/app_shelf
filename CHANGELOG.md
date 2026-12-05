@@ -5,6 +5,25 @@
 
 ## [Unreleased]
 
+## [2.33.0-beta.2] — 2026-12-05
+
+### Русский
+- Одно окно «Таймеры» с вкладками обычного таймера и Помодоро, один индикатор в нижней панели. Отсчёты независимы, переключение вкладок и закрытие окна не останавливают их. Переход из уведомления выбирает соответствующую вкладку.
+- Обычный таймер: поле ЧЧ:ММ:СС, ввод и вставка с клавиатуры, стрелки и колесо мыши, быстрые интервалы 10 с/1/5/10/15/30 мин.
+- Помодоро: числовые поля и пресеты, «Сброс этапа», «Следующий этап», «Начать заново» и явные состояния запуска, паузы и готовности. Сохранение интервалов обновляет незапущенный этап; текущий запущенный или приостановленный отсчёт сохраняется.
+- Нативные уведомления Windows по умолчанию используют постоянную идентичность AUMID/CLSID работающего приложения. Для диагностики доступен `--legacy-notifications`; запуск завершённого приложения из старого уведомления не поддерживается. Проверка на ПК пользователя обязательна.
+- Поддержка явного флага плагина для скрытия заголовка простого индикатора при наличии значения, для NetworkPlugin 1.2.4 Preview. Заголовок сохраняется в подсказке, доступности и меню переполнения; старые плагины совместимы.
+- Полная автоматическая регрессия: 31 скрипт, Countdown 44/44, Package6Ui 97/97, StartupSound 56/56, аудит 36/36, UI218 26/26. Релизный CI повторяет проверки. Перед обновлением сохраните резервную копию; требуется ручная приёмка beta.2.
+
+### English
+- A single Timers window with Countdown and Pomodoro tabs and one footer indicator. Both timers run independently when switching tabs or closing the window. Notifications select the corresponding tab.
+- Countdown: HH:MM:SS editor with keyboard and paste input, arrow and mouse-wheel controls, quick presets of 10 sec/1/5/10/15/30 min.
+- Pomodoro: numeric fields and presets, Reset phase, Next phase, Restart cycle and explicit ready, running and paused states. Saving intervals updates an idle phase and preserves a running or paused countdown.
+- Native Windows notifications use a durable AUMID/CLSID identity by default while the app is running. Diagnostic `--legacy-notifications` is available; stale notifications cannot launch an exited app. Desktop acceptance is required.
+- Supports an opt-in compact indicator title flag for NetworkPlugin 1.2.4 Preview. Titles remain available in tooltips, accessibility and overflow; existing plugins remain compatible.
+- Full automated regression passed 31 scripts, Countdown 44/44, Package6Ui 97/97, StartupSound 56/56, independent audit 36/36 and UI218 26/26. Release CI repeats validation. Back up before updating; beta.2 requires desktop acceptance.
+
+
 ## [2.33.0-beta.1] — 2026-12-05
 
 ### Русский
