@@ -1200,14 +1200,15 @@ public static class Package6Tests
         });
         Case("bottom indicator closes its own tool window only", delegate {
             Seed("normal", 1); MainWindow w = Open(); try {
-                Call(w, "ToggleBottomModuleWindow", "countdown");
-                Assert(Get(w, "_countdownWindow") != null, "Countdown window not opened");
-                Call(w, "ToggleBottomModuleWindow", "countdown");
-                Assert(Get(w, "_countdownWindow") == null, "Second click did not close countdown");
-                Call(w, "ToggleBottomModuleWindow", "pomodoro");
-                Assert(Get(w, "_pomodoroWindow") != null, "Pomodoro not opened");
-                Call(w, "ToggleBottomModuleWindow", "pomodoro");
-                Assert(Get(w, "_pomodoroWindow") == null, "Pomodoro not closed");
+                Live(w).ShowPomodoro = true;
+                Call(w, "ToggleBottomModuleWindow", "timers");
+                Window timers = (Window)Get(w, "_timersWindow");
+                Assert(timers != null, "Timers window not opened");
+                Call(w, "ShowPomodoroWindow");
+                Assert(Object.ReferenceEquals(timers, Get(w, "_timersWindow")) &&
+                    ((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_pomodoroTab"), "Pomodoro did not select the existing window");
+                Call(w, "ToggleBottomModuleWindow", "timers");
+                Assert(Get(w, "_timersWindow") == null, "Second click did not close shared timer window");
             } finally { w.Close(); }
         });
         foreach (double scale in new double[] { 1, 1.25, 1.5 }) { double s = scale;
@@ -1727,14 +1728,15 @@ public static class Package6Tests
                     WindowSizeStore.CanonicalTitle("AppShelf — Updates", 660) == "AppShelf — обновления",
                     "Locale changed persisted dialog-size identities");
                 Call(w, "ToggleBottomModuleWindow", "countdown");
-                Window countdown = (Window)Get(w, "_countdownWindow");
-                Assert(countdown != null && countdown.Title == "AppShelf — Timer" &&
+                Window countdown = (Window)Get(w, "_timersWindow");
+                Assert(countdown != null && countdown.Title == "AppShelf — Timers" &&
                     ButtonNamed(countdown, "Start") != null && ButtonNamed(countdown, "Reset") != null,
                     "English countdown missing");
                 Call(w, "ToggleBottomModuleWindow", "countdown");
+                Live(w).ShowPomodoro = true;
                 Call(w, "ToggleBottomModuleWindow", "pomodoro");
-                Window pomodoro = (Window)Get(w, "_pomodoroWindow");
-                Assert(pomodoro != null && pomodoro.Title == "AppShelf — Pomodoro" &&
+                Window pomodoro = (Window)Get(w, "_timersWindow");
+                Assert(pomodoro != null && pomodoro.Title == "AppShelf — Timers" &&
                     ButtonNamed(pomodoro, "Next phase") != null, "English Pomodoro missing");
                 Call(w, "ToggleBottomModuleWindow", "pomodoro");
                 Call(w, "ShowRemindersWindow");

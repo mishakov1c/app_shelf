@@ -185,7 +185,7 @@ public static class ConfigTests
     private static void Pomodoro(MainWindow window)
     {
         Call(window, "ShowPomodoroWindow");
-        Window dialog = (Window)Get(window, "_pomodoroWindow");
+        Window dialog = (Window)Get(window, "_timersWindow");
         TextBox work = TimerControl<TextBox>(dialog, "PomodoroWork");
         TextBox shortBreak = TimerControl<TextBox>(dialog, "PomodoroShort");
         TextBox longBreak = TimerControl<TextBox>(dialog, "PomodoroLong");

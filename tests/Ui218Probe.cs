@@ -173,7 +173,7 @@ public static class Ui218Probe
         if (kind == "collections") return new CollectionsWindow(w);
         if (kind == "countdown" || kind == "pomodoro") {
             Call(w, kind == "countdown" ? "ShowCountdownWindow" : "ShowPomodoroWindow");
-            return (Window)Get(w, kind == "countdown" ? "_countdownWindow" : "_pomodoroWindow");
+            return (Window)Get(w, "_timersWindow");
         }
         if (kind == "reminder-list") {
             Call(w, "ShowRemindersWindow"); return (Window)Get(w, "_remindersWindow");
@@ -348,6 +348,16 @@ public static class Ui218Probe
                 Restart(k, width.ToString(CultureInfo.InvariantCulture), height.ToString(CultureInfo.InvariantCulture));
             });
         }
+        Case("timer tabs share one persisted window size", delegate {
+            Seed(); MainWindow w = Open();
+            try {
+                WithWindow(w, "countdown", delegate(Window d) { d.Width = 650; d.Height = 580; Drain(); });
+                WithWindow(w, "pomodoro", delegate(Window d) {
+                    Near(d.Width, 650, "Pomodoro width differs from shared window");
+                    Near(d.Height, 580, "Pomodoro height differs from shared window");
+                });
+            } finally { w.Close(); }
+        });
         Case("same-title reminders are independent and collection field keys ignore names", delegate {
             Seed(); MainWindow w = Open();
             try {
@@ -384,12 +394,12 @@ public static class Ui218Probe
             Seed(); MainWindow w = Open();
             try {
                 WithWindow(w, "countdown", delegate(Window d) {
-                    d.Width = 560; d.Height = 440; Drain();
+                    d.Width = 600; d.Height = 560; Drain();
                     d.WindowState = closingState; Drain();
                 });
                 WithWindow(w, "countdown", delegate(Window d) {
-                    Near(d.Width, 560, "Maximized width persisted instead of restore width");
-                    Near(d.Height, 440, "Maximized height persisted instead of restore height");
+                    Near(d.Width, 600, "Maximized width persisted instead of restore width");
+                    Near(d.Height, 560, "Maximized height persisted instead of restore height");
                     Assert(d.WindowState == WindowState.Normal, "Window state persisted");
                 });
             } finally { w.Close(); }

@@ -357,6 +357,7 @@ namespace AppShelf
                 case "AppShelf — Add website": return "AppShelf — Добавить сайт";
                 case "AppShelf — Website address": return "AppShelf — Адрес сайта";
                 case "AppShelf — About": return "AppShelf — О программе";
+                case "AppShelf — Timers": return "AppShelf — Таймеры";
                 case "AppShelf — Timer": return "AppShelf — таймер";
                 case "AppShelf — Pomodoro": return "AppShelf — Помодоро";
                 case "AppShelf — Background gallery": return "AppShelf — галерея фонов";

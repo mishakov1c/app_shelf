@@ -3003,7 +3003,10 @@ namespace AppShelf
         private DispatcherTimer _pomodoroTimer;
         private DispatcherTimer _countdownTimer;
         private CountdownTimerEngine _countdownEngine;
-        private Window _countdownWindow;
+        private Window _timersWindow;
+        private TabControl _timerTabs;
+        private TabItem _countdownTab;
+        private TabItem _pomodoroTab;
         private TextBlock _countdownClock;
         private TextBlock _countdownStage;
         private Button _countdownToggle;
@@ -3019,7 +3022,6 @@ namespace AppShelf
         private int _completedPomodoros;
         private TimeSpan _pomodoroRemaining;
         private DateTime _pomodoroDeadlineUtc;
-        private Window _pomodoroWindow;
         private TextBlock _pomodoroClock;
         private TextBlock _pomodoroStage;
         private Button _pomodoroToggle;
@@ -4741,20 +4743,23 @@ namespace AppShelf
         // Other entry points keep their existing activate-or-open behaviour.
         private void ToggleBottomModuleWindow(string key)
         {
-            // During the indicator-only integration both legacy windows remain available.
-            // The unified tabbed host will replace this routing before the beta is published.
-            if (key == "timers")
+            if (key == "timers" || key == "countdown" || key == "pomodoro")
             {
-                if (_countdownWindow != null && _countdownWindow.IsVisible) key = "countdown";
-                else if (_pomodoroWindow != null && _pomodoroWindow.IsVisible) key = "pomodoro";
-                else if (_config.ShowCountdownTimer == false || (_config.ShowPomodoro &&
-                    (_pomodoroRunning || _pomodoroPaused) && !_countdownEngine.Running && !_countdownEngine.Paused)) key = "pomodoro";
-                else key = "countdown";
-                if (!BottomIndicatorEnabled(key)) return;
+                if (_timersWindow != null && _timersWindow.IsVisible &&
+                    (key == "timers" || _timerTabs.SelectedItem == (key == "pomodoro" ? _pomodoroTab : _countdownTab)))
+                {
+                    _timersWindow.Close();
+                    return;
+                }
+                if (key == "timers")
+                    key = _config.ShowCountdownTimer == false || (_config.ShowPomodoro &&
+                        (_pomodoroRunning || _pomodoroPaused) && !_countdownEngine.Running && !_countdownEngine.Paused)
+                        ? "pomodoro" : "countdown";
+                if (key == "pomodoro") ShowPomodoroWindow();
+                else ShowCountdownWindow();
+                return;
             }
             Window opened = key == "weather" ? (Window)_forecastWindow :
-                key == "pomodoro" ? _pomodoroWindow :
-                key == "countdown" ? _countdownWindow :
                 key == "reminders" ? _remindersWindow : null;
             if (opened != null && opened.IsVisible)
             {
@@ -4763,8 +4768,6 @@ namespace AppShelf
             }
             if (IsLegacyNetworkKey(key)) return;
             if (key == "weather") ShowForecastWindow();
-            else if (key == "pomodoro") ShowPomodoroWindow();
-            else if (key == "countdown") ShowCountdownWindow();
             else if (key == "rdp") ShowSettingsSection("windows");
             else ShowRemindersWindow();
         }
@@ -7772,10 +7775,11 @@ namespace AppShelf
                 if (_countdownTimer != null) { _countdownTimer.Stop(); _countdownTimer = null; }
                 if (_countdownEngine != null)
                     _countdownEngine.Reset(_countdownEngine.DurationSeconds);
-                if (_countdownWindow != null) _countdownWindow.Close();
+                UpdateTimerTabsAvailability();
                 UpdateCountdownUi();
                 return;
             }
+            UpdateTimerTabsAvailability();
             if (_countdownTimer == null && _weatherTimer != null)
             {
                 _countdownTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
@@ -7870,7 +7874,7 @@ namespace AppShelf
                     !Int32.TryParse(_countdownSeconds.Text, out sec) || sec < 0 || sec > 59 ||
                     h + m + sec == 0)
                 {
-                    MessageBox.Show(_countdownWindow, UiLanguage.T("Укажи время от 00:00:01 до 23:59:59.", "Enter a duration from 00:00:01 to 23:59:59."),
+                    MessageBox.Show(_timersWindow, UiLanguage.T("Укажи время от 00:00:01 до 23:59:59.", "Enter a duration from 00:00:01 to 23:59:59."),
                         UiLanguage.T("AppShelf · Таймер", "AppShelf · Timer"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
@@ -7895,24 +7899,111 @@ namespace AppShelf
 
         private void ShowCountdownWindow()
         {
-            if (_config.ShowCountdownTimer == false) return;
-            if (_countdownWindow != null)
+            if (_config.ShowCountdownTimer != false) ShowTimersWindow(false);
+        }
+
+        private void ShowTimersWindow(bool pomodoro)
+        {
+            if (_timersWindow == null)
             {
-                if (_countdownWindow.WindowState == WindowState.Minimized)
-                    _countdownWindow.WindowState = WindowState.Normal;
-                _countdownWindow.Activate();
+                Window dialog = new Window
+                {
+                    Title = UiLanguage.T("AppShelf — Таймеры", "AppShelf — Timers"), Owner = this,
+                    Width = 620, Height = 560, MinWidth = 560, MinHeight = 540,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner
+                };
+                FluentUi.PrepareWindow(dialog);
+                _timersWindow = dialog;
+                _timerTabs = new TabControl { Background = dialog.Background, Foreground = WhiteBrush,
+                    BorderThickness = new Thickness(0), Margin = new Thickness(12, 8, 12, 8),
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+                _timerTabs.ItemContainerStyle = TimerTabStyle();
+                _countdownTab = new TabItem { Header = UiLanguage.T("Обычный таймер", "Countdown"),
+                    Tag = "countdown", Content = BuildCountdownPage() };
+                _pomodoroTab = new TabItem { Header = UiLanguage.T("Помодоро", "Pomodoro"),
+                    Tag = "pomodoro", Content = BuildPomodoroPage(dialog) };
+                _timerTabs.Items.Add(_countdownTab);
+                _timerTabs.Items.Add(_pomodoroTab);
+                dialog.Content = _timerTabs;
+                dialog.Closed += delegate
+                {
+                    _timersWindow = null;
+                    _timerTabs = null;
+                    _countdownTab = null;
+                    _pomodoroTab = null;
+                    _countdownClock = null;
+                    _countdownStage = null;
+                    _countdownToggle = null;
+                    _countdownHours = null;
+                    _countdownMinutes = null;
+                    _countdownSeconds = null;
+                    _countdownDurationPicker = null;
+                    _countdownPresets = null;
+                    _pomodoroClock = null;
+                    _pomodoroStage = null;
+                    _pomodoroToggle = null;
+                };
+                UpdateCountdownUi();
+                UpdatePomodoroUi();
+            }
+            UpdateTimerTabsAvailability();
+            if (_timersWindow == null) return;
+            _timerTabs.SelectedItem = pomodoro ? _pomodoroTab : _countdownTab;
+            if (_timersWindow.WindowState == WindowState.Minimized)
+                _timersWindow.WindowState = WindowState.Normal;
+            if (!_timersWindow.IsVisible) _timersWindow.Show();
+            _timersWindow.Activate();
+        }
+
+        private void UpdateTimerTabsAvailability()
+        {
+            if (_timersWindow == null) return;
+            bool countdown = _config.ShowCountdownTimer != false;
+            bool pomodoro = _config.ShowPomodoro;
+            if (!countdown && !pomodoro)
+            {
+                _timersWindow.Close();
                 return;
             }
-            Window dialog = new Window
-            {
-                Title = UiLanguage.T("AppShelf — таймер", "AppShelf — Timer"), Owner = this, Width = 540, Height = 450,
-                MinWidth = 500, MinHeight = 430,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner
-            };
-            FluentUi.PrepareWindow(dialog);
-            _countdownWindow = dialog;
-            StackPanel panel = new StackPanel { Margin = new Thickness(22) };
-            dialog.Content = panel;
+            _countdownTab.Visibility = countdown ? Visibility.Visible : Visibility.Collapsed;
+            _pomodoroTab.Visibility = pomodoro ? Visibility.Visible : Visibility.Collapsed;
+            _countdownTab.IsEnabled = countdown;
+            _pomodoroTab.IsEnabled = pomodoro;
+            if (!countdown) _timerTabs.SelectedItem = _pomodoroTab;
+            else if (!pomodoro) _timerTabs.SelectedItem = _countdownTab;
+        }
+
+        private static Style TimerTabStyle()
+        {
+            Style style = new Style(typeof(TabItem));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, MutedBrush));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+            style.Setters.Add(new Setter(Control.BorderBrushProperty, Brushes.Transparent));
+            style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(12, 8, 12, 7)));
+            ControlTemplate template = new ControlTemplate(typeof(TabItem));
+            FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border));
+            border.SetValue(Border.BorderThicknessProperty, new Thickness(0, 0, 0, 2));
+            border.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush") {
+                RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            border.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") {
+                RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            border.SetBinding(Border.PaddingProperty, new System.Windows.Data.Binding("Padding") {
+                RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            FrameworkElementFactory header = new FrameworkElementFactory(typeof(ContentPresenter));
+            header.SetValue(ContentPresenter.ContentSourceProperty, "Header");
+            border.AppendChild(header);
+            template.VisualTree = border;
+            style.Setters.Add(new Setter(Control.TemplateProperty, template));
+            Trigger selected = new Trigger { Property = TabItem.IsSelectedProperty, Value = true };
+            selected.Setters.Add(new Setter(Control.ForegroundProperty, WhiteBrush));
+            selected.Setters.Add(new Setter(Control.BorderBrushProperty, AccentBrush));
+            style.Triggers.Add(selected);
+            return style;
+        }
+
+        private FrameworkElement BuildCountdownPage()
+        {
+            StackPanel panel = new StackPanel { Margin = new Thickness(10, 16, 10, 10) };
             TextBlock heading = Text(UiLanguage.T("ТАЙМЕР ОБРАТНОГО ОТСЧЁТА", "COUNTDOWN TIMER"), 11, AccentBrush);
             heading.FontWeight = FontWeights.SemiBold;
             heading.Margin = new Thickness(0, 0, 0, 8);
@@ -7949,20 +8040,7 @@ namespace AppShelf
             TextBlock soundHint = Text(UiLanguage.T("Звук настраивается в общих настройках AppShelf.", "Sound is configured in AppShelf settings."), 11, MutedBrush);
             soundHint.Margin = new Thickness(0, 12, 0, 0);
             panel.Children.Add(soundHint);
-            dialog.Closed += delegate
-            {
-                _countdownWindow = null;
-                _countdownClock = null;
-                _countdownStage = null;
-                _countdownToggle = null;
-                _countdownHours = null;
-                _countdownMinutes = null;
-                _countdownSeconds = null;
-                _countdownDurationPicker = null;
-                _countdownPresets = null;
-            };
-            UpdateCountdownUi();
-            dialog.Show();
+            return panel;
         }
 
         private string PomodoroPhaseName()
@@ -8080,23 +8158,12 @@ namespace AppShelf
 
         private void ShowPomodoroWindow()
         {
-            if (_pomodoroWindow != null)
-            {
-                if (_pomodoroWindow.WindowState == WindowState.Minimized)
-                    _pomodoroWindow.WindowState = WindowState.Normal;
-                _pomodoroWindow.Activate();
-                return;
-            }
-            Window dialog = new Window
-            {
-                Title = UiLanguage.T("AppShelf — Помодоро", "AppShelf — Pomodoro"), Owner = this, Width = 580, Height = 510,
-                MinWidth = 540, MinHeight = 500,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner
-            };
-            FluentUi.PrepareWindow(dialog);
-            _pomodoroWindow = dialog;
-            StackPanel panel = new StackPanel { Margin = new Thickness(22) };
-            dialog.Content = panel;
+            if (_config.ShowPomodoro) ShowTimersWindow(true);
+        }
+
+        private FrameworkElement BuildPomodoroPage(Window dialog)
+        {
+            StackPanel panel = new StackPanel { Margin = new Thickness(10, 16, 10, 10) };
             TextBlock focusCaption = Text(UiLanguage.T("ТАЙМЕР ФОКУСА", "FOCUS TIMER"), 11, AccentBrush);
             focusCaption.FontWeight = FontWeights.SemiBold;
             focusCaption.Margin = new Thickness(0, 0, 0, 9);
@@ -8169,15 +8236,7 @@ namespace AppShelf
                 ShowStatusMessage(UiLanguage.T("Интервалы Помодоро сохранены.", "Pomodoro intervals saved."));
             };
             panel.Children.Add(apply);
-            dialog.Closed += delegate
-            {
-                _pomodoroWindow = null;
-                _pomodoroClock = null;
-                _pomodoroStage = null;
-                _pomodoroToggle = null;
-            };
-            UpdatePomodoroUi();
-            dialog.Show();
+            return panel;
         }
 
         private static bool TryTimerPart(string text, int minimum, int maximum, out int value)

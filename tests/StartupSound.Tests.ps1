@@ -699,14 +699,15 @@ public static class StartupSoundTests
                 w.Hide();
                 Assert(session.TryActivate(tokens[1]), "Native click rejected while muted");
                 Drain();
-                Window pomodoro = (Window)Get(w, "_pomodoroWindow");
+                Window pomodoro = (Window)Get(w, "_timersWindow");
                 Assert(w.IsVisible && pomodoro != null && pomodoro.IsVisible &&
-                    Get(w, "_countdownWindow") == null, "B did not route to Pomodoro");
-                pomodoro.Close();
+                    ((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_pomodoroTab"), "B did not route to Pomodoro");
                 Assert(session.TryActivate(tokens[0]), "A click rejected");
                 Drain();
-                Window countdown = (Window)Get(w, "_countdownWindow");
-                Assert(countdown != null && countdown.IsVisible && !session.TryActivate(tokens[0]), "A route or duplicate handling failed");
+                Window countdown = (Window)Get(w, "_timersWindow");
+                Assert(Object.ReferenceEquals(countdown, pomodoro) && countdown.IsVisible &&
+                    ((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_countdownTab") &&
+                    !session.TryActivate(tokens[0]), "A route or duplicate handling failed");
                 countdown.Close();
                 Call(w, "SetNotificationsMuted", false);
                 outcome = NativeNotificationDelivery.Unavailable;
@@ -719,7 +720,7 @@ public static class StartupSoundTests
                 Assert((bool)Call(w, "DeliverNotification", a, false), "Final submission failed");
                 Assert(session.TryActivate(tokens[4]), "Queued click missing");
                 w.Close(); Drain();
-                Assert(!w.IsVisible && Get(w, "_countdownWindow") == null &&
+                Assert(!w.IsVisible && Get(w, "_timersWindow") == null &&
                     !session.TryActivate(tokens[4]), "Queued click reopened closed application");
             } finally { if (w.IsVisible) w.Close(); if (session != null) session.Dispose(); }
         });
@@ -852,17 +853,19 @@ public static class StartupSoundTests
                 Live(w).ShowPomodoro = true; Live(w).ShowCountdownTimer = true;
                 w.Hide(); Drain();
                 Call(w, "NavigateNotification", new NotificationRequest(NotificationKind.Countdown, 6000, "Timer", "Done")); Drain();
-                Window countdown = (Window)Get(w, "_countdownWindow");
-                Assert(w.IsVisible && countdown != null && countdown.IsVisible && Get(w, "_pomodoroWindow") == null,
+                Window countdown = (Window)Get(w, "_timersWindow");
+                Assert(w.IsVisible && countdown != null && countdown.IsVisible &&
+                    ((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_countdownTab"),
                     "Identified countdown did not open the correct window");
                 countdown.WindowState = WindowState.Minimized;
                 Call(w, "NavigateNotification", new NotificationRequest(NotificationKind.Countdown, 6000, "Timer", "Done")); Drain();
-                Assert(Object.ReferenceEquals(countdown, Get(w, "_countdownWindow")) && countdown.WindowState != WindowState.Minimized,
+                Assert(Object.ReferenceEquals(countdown, Get(w, "_timersWindow")) && countdown.WindowState != WindowState.Minimized,
                     "Countdown click did not activate the existing window");
-                countdown.Close();
                 Call(w, "NavigateNotification", new NotificationRequest(NotificationKind.Pomodoro, 6000, "Pomodoro", "Done")); Drain();
-                Window pomodoro = (Window)Get(w, "_pomodoroWindow");
-                Assert(pomodoro != null && pomodoro.IsVisible && !(bool)Get(w, "_pomodoroRunning"), "Pomodoro click started a timer or lost window");
+                Window pomodoro = (Window)Get(w, "_timersWindow");
+                Assert(Object.ReferenceEquals(pomodoro, countdown) && pomodoro.IsVisible &&
+                    ((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_pomodoroTab") &&
+                    !(bool)Get(w, "_pomodoroRunning"), "Pomodoro click started a timer or lost window");
                 pomodoro.Close();
                 Call(w, "NavigateNotification", new NotificationRequest(NotificationKind.Reminder, 8000, "Reminder", "Old", "missing")); Drain();
                 Window reminders = (Window)Get(w, "_remindersWindow");
@@ -870,7 +873,7 @@ public static class StartupSoundTests
                 reminders.Close();
                 Live(w).ShowCountdownTimer = false;
                 Call(w, "NavigateNotification", new NotificationRequest(NotificationKind.Countdown, 6000, "Timer", "Old")); Drain();
-                Assert(Get(w, "_countdownWindow") == null, "Disabled timer reopened");
+                Assert(Get(w, "_timersWindow") == null, "Disabled timer reopened");
             } finally { w.Close(); }
         });
         Case("unidentified balloon click restores shell without opening or acting on a guessed target", delegate {
@@ -884,7 +887,7 @@ public static class StartupSoundTests
                 Call(w, "SetNotificationsMuted", true);
                 Call(w, "OnNotificationBalloonClicked", tray, EventArgs.Empty); Drain();
                 Assert(w.IsVisible && w.ShowInTaskbar && (bool)Get(w, "_notificationsMuted"), "Real tray handler failed to restore shell");
-                Assert(Get(w, "_countdownWindow") == null && Get(w, "_pomodoroWindow") == null &&
+                Assert(Get(w, "_timersWindow") == null &&
                     Get(w, "_remindersWindow") == null && Get(w, "_automaticUpdateWindow") == null &&
                     !(bool)Get(w, "_automaticPluginManagerOpen"), "Legacy click guessed a target");
                 w.WindowState = WindowState.Minimized; Drain();

@@ -19,7 +19,7 @@ try {
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Storage isolation anchor missing.' }
             $text = $text.Replace($anchor, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
             $text = $text.Replace('DateTime.UtcNow', 'CountdownTests.UtcNow')
-            $pattern = 'MessageBox.Show\(_countdownWindow, UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\),\s*UiLanguage\.T\("AppShelf · Таймер", "AppShelf · Timer"\), MessageBoxButton.OK, MessageBoxImage.Warning\);'
+            $pattern = 'MessageBox.Show\(_timersWindow, UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\),\s*UiLanguage\.T\("AppShelf · Таймер", "AppShelf · Timer"\), MessageBoxButton.OK, MessageBoxImage.Warning\);'
             if ([regex]::Matches($text, $pattern).Count -ne 1) { throw 'Countdown validation boundary missing.' }
             $text = [regex]::Replace($text, $pattern, 'CountdownTests.Warnings++;')
             $pattern = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\) \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
@@ -76,11 +76,15 @@ public static class CountdownTests
     private static void Drain() { Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(delegate {})); }
     private static AppConfig Live(MainWindow w) { return (AppConfig)Get(w, "_config"); }
     private static CountdownTimerEngine Engine(MainWindow w) { return (CountdownTimerEngine)Get(w, "_countdownEngine"); }
-    private static Window Dialog(MainWindow w) { return (Window)Get(w, "_countdownWindow"); }
+    private static Window Dialog(MainWindow w) { return (Window)Get(w, "_timersWindow"); }
     private static AppConfig Load() { string warning; bool safe; AppConfig c = ConfigStore.Load(out warning, out safe); Assert(safe && warning == null, "Config rejected: " + warning); return c; }
     private static List<T> Controls<T>(DependencyObject root) where T : DependencyObject
     {
         List<T> result = new List<T>(); if (root is T) result.Add((T)root);
+        TabControl tabs = root as TabControl;
+        if (tabs != null && tabs.SelectedContent is DependencyObject) {
+            result.AddRange(Controls<T>((DependencyObject)tabs.SelectedContent)); return result;
+        }
         foreach (object child in LogicalTreeHelper.GetChildren(root)) if (child is DependencyObject) result.AddRange(Controls<T>((DependencyObject)child)); return result;
     }
     private static Button ButtonNamed(Window d, string text) { foreach (Button b in Controls<Button>(d)) if (Convert.ToString(b.Content) == text) return b; throw new Exception("Missing button: " + text); }
@@ -211,7 +215,9 @@ public static class CountdownTests
         Case("disable, reenable, cancel and settings sound toggle", delegate {
             MainWindow w = Open(false); try { Show(w); Fill(w, "0", "1", "0"); Click(ButtonNamed(Dialog(w), "Старт")); DispatcherTimer old = (DispatcherTimer)Get(w, "_countdownTimer");
                 EditSettings(w, false, delegate(Window d) { Check(d, "Показывать обычный таймер").IsChecked = false; }); Assert(Engine(w).Running && old.IsEnabled, "Cancel disabled timer");
-                EditSettings(w, true, delegate(Window d) { Check(d, "Показывать обычный таймер").IsChecked = false; }); Assert(!old.IsEnabled && Get(w, "_countdownTimer") == null && Dialog(w) == null && !Engine(w).Running && ((FrameworkElement)Get(w, "_countdownChip")).Visibility == Visibility.Collapsed, "Disable did not stop/close/hide module");
+                EditSettings(w, true, delegate(Window d) { Check(d, "Показывать обычный таймер").IsChecked = false; }); Assert(!old.IsEnabled && Get(w, "_countdownTimer") == null && Dialog(w) != null &&
+                    ((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_pomodoroTab") &&
+                    ((TabItem)Get(w, "_countdownTab")).Visibility == Visibility.Collapsed && !Engine(w).Running && ((FrameworkElement)Get(w, "_countdownChip")).Visibility == Visibility.Collapsed, "Disable did not stop/close/hide module");
                 EditSettings(w, true, delegate(Window d) { Check(d, "Показывать обычный таймер").IsChecked = true; Check(d, "Звук завершения обычного таймера").IsChecked = false; });
                 DispatcherTimer current = (DispatcherTimer)Get(w, "_countdownTimer"); Assert(current != null && current.IsEnabled && !Object.ReferenceEquals(current, old) && Load().CountdownSoundEnabled == false, "Reenable/sound save failed");
                 EditSettings(w, true, delegate(Window d) {}); Assert(Object.ReferenceEquals(current, Get(w, "_countdownTimer")), "Unrelated settings created another dispatcher");
@@ -251,10 +257,42 @@ public static class CountdownTests
                 Assert(quick.IsEnabled, "Presets not restored after reset");
             } finally { w.Close(); }
         });
+        Case("one timer window, independent tabs and drafts", delegate {
+            MainWindow w = Open(false); try {
+                Show(w);
+                Window dialog = Dialog(w);
+                TabControl tabs = (TabControl)Get(w, "_timerTabs");
+                Assert(tabs.Items.Count == 2 && tabs.SelectedItem == Get(w, "_countdownTab"), "Countdown tab missing");
+                Fill(w, "00", "02", "30");
+                Call(w, "ShowPomodoroWindow"); Drain();
+                Assert(Object.ReferenceEquals(dialog, Dialog(w)) && tabs.SelectedItem == Get(w, "_pomodoroTab"),
+                    "Pomodoro opened another window");
+                TextBox work = Controls<TextBox>(dialog).Find(x => Object.Equals(x.Tag, "PomodoroWork"));
+                work.Text = "42";
+                Call(w, "TogglePomodoro");
+                DateTime deadline = (DateTime)Get(w, "_pomodoroDeadlineUtc");
+                tabs.SelectedItem = Get(w, "_countdownTab"); Drain();
+                Assert(((TextBox)Get(w, "_countdownMinutes")).Text == "02" &&
+                    ((TextBox)Get(w, "_countdownSeconds")).Text == "30", "Switching lost countdown draft");
+                Click(ButtonNamed(dialog, "Старт"));
+                Assert(Engine(w).Running && Engine(w).DurationSeconds == 150 &&
+                    (bool)Get(w, "_pomodoroRunning"), "Timers did not run independently");
+                tabs.SelectedItem = Get(w, "_pomodoroTab"); Drain();
+                Assert(work.Text == "42" && (DateTime)Get(w, "_pomodoroDeadlineUtc") == deadline,
+                    "Switching lost Pomodoro draft or deadline");
+                dialog.Close();
+                Assert(Dialog(w) == null && Engine(w).Running && (bool)Get(w, "_pomodoroRunning"),
+                    "Closing shared window stopped an engine");
+                Call(w, "ShowPomodoroWindow"); Drain();
+                Assert(Dialog(w) != null && ((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_pomodoroTab") &&
+                    Engine(w).Running && (DateTime)Get(w, "_pomodoroDeadlineUtc") == deadline,
+                    "Reopening lost engine state or selected tab");
+            } finally { w.Close(); }
+        });
         Case("Pomodoro presets and numeric stepper do not reset current phase", delegate {
             MainWindow w = Open(false); try {
                 Call(w, "ShowPomodoroWindow"); Drain();
-                Window d = (Window)Get(w, "_pomodoroWindow");
+                Window d = (Window)Get(w, "_timersWindow");
                 TextBox work = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroWork"));
                 TextBox shortBreak = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroShort"));
                 TextBox longBreak = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroLong"));
@@ -275,7 +313,7 @@ public static class CountdownTests
         Case("Pomodoro reset phase, skip and restart cycle have distinct semantics", delegate {
             MainWindow w = Open(false); try {
                 Call(w, "ShowPomodoroWindow"); Drain();
-                Window d = (Window)Get(w, "_pomodoroWindow");
+                Window d = (Window)Get(w, "_timersWindow");
                 Live(w).PomodoroWorkMinutes = 1;
                 Call(w, "RestartPomodoroCycle");
                 Assert((TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromMinutes(1), "Initial work duration");
@@ -300,7 +338,7 @@ public static class CountdownTests
         Case("Pomodoro save applies ready duration immediately but preserves paused remainder", delegate {
             MainWindow w = Open(false); try {
                 Call(w, "ShowPomodoroWindow"); Drain();
-                Window d = (Window)Get(w, "_pomodoroWindow");
+                Window d = (Window)Get(w, "_timersWindow");
                 TextBox work = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroWork"));
                 work.Text = "1"; Click(ButtonNamed(d, "Сохранить интервалы"));
                 Assert((TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromMinutes(1), "Ready duration not updated");
@@ -322,6 +360,11 @@ public static class CountdownTests
                 TextBlock hint = Controls<TextBlock>(d)[Controls<TextBlock>(d).Count - 1]; Rect h = hint.TransformToAncestor(d).TransformBounds(new Rect(hint.RenderSize));
                 Assert(h.Bottom <= d.RenderSize.Height - 10, "Sound hint clipped: " + h + " in " + d.RenderSize); InsideClient(hint, d);
                 foreach (Button b in Controls<Button>(d)) { Rect r = b.TransformToAncestor(d).TransformBounds(new Rect(b.RenderSize)); Assert(b.IsVisible && r.Bottom <= d.RenderSize.Height - 10, "Buttons clipped"); }
+                Call(w, "ShowPomodoroWindow"); Drain();
+                Assert(Object.ReferenceEquals(d, Dialog(w)), "Layout switched to another window");
+                Picture(d, "pomodoro-" + s.ToString(System.Globalization.CultureInfo.InvariantCulture) + (min ? "-min" : ""));
+                foreach (TextBox box in Controls<TextBox>(d)) { Assert(box.IsVisible, "Pomodoro input hidden"); InsideClient(box, d); }
+                foreach (Button button in Controls<Button>(d)) { Assert(button.IsVisible, "Pomodoro action hidden"); InsideClient(button, d); }
             } finally { w.Close(); }
         }); }
         Console.WriteLine("Countdown scenarios passed=" + passed + "; failed=" + failed); app.Shutdown(); if (failed != 0) throw new Exception("Countdown failures: " + failed);
