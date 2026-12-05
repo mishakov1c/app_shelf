@@ -2409,9 +2409,21 @@ public static class Package6Tests
                         Assert(favorites.Items[1]==first&&favorites.SelectedIndex==1,"Down lost selection");
                         Click(ButtonNamed(d,"↑ Выше"));
                         Assert(favorites.Items[0]==first&&check.IsChecked==true,"Up lost checkbox");
-                        ScrollViewer sc=Visual<ScrollViewer>(favorites);sc.ScrollToEnd();Drain();
-                        Assert(sc.ScrollableHeight>0&&sc.VerticalOffset>0,"Indicators do not scroll");
-                        sc.ScrollToHome();Drain();Picture(d,"adaptive-settings-"+s.ToString(CultureInfo.InvariantCulture));
+                        ScrollViewer sc=Visual<ScrollViewer>(favorites);
+                        Assert(favorites.Items.Count==4,"Unexpected number of built-in indicators after timer migration");
+                        var last=(ListBoxItem)favorites.Items[favorites.Items.Count-1];
+                        favorites.ScrollIntoView(last);Drain();
+                        Inside(last,sc,"Last indicator at normal list height");
+                        // Four indicators may fit without scrolling. Constrain the viewport
+                        // explicitly to keep the actual overflow regression meaningful.
+                        double originalHeight=favorites.Height;
+                        favorites.Height=60;d.UpdateLayout();Drain();
+                        Assert(sc.ScrollableHeight>0,"Constrained indicator list must overflow");
+                        sc.ScrollToEnd();Drain();
+                        Assert(sc.VerticalOffset>0,"Indicators do not scroll when overflowing");
+                        Inside(last,sc,"Last indicator after scrolling");
+                        sc.ScrollToHome();favorites.Height=originalHeight;d.UpdateLayout();Drain();
+                        Picture(d,"adaptive-settings-"+s.ToString(CultureInfo.InvariantCulture));
                         d.Height=d.MinHeight*s;Drain();
                         Inside(ButtonNamed(d,"Сохранить"),(FrameworkElement)d.Content,"Save at minimum size");
                         Inside(ButtonNamed(d,"Отмена"),(FrameworkElement)d.Content,"Cancel at minimum size");
