@@ -169,16 +169,30 @@ public static class ConfigTests
     private static void Click(Button button) { button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
     private static string[] Shortcuts() { string[] files = Directory.GetFiles(ConfigStore.ShortcutsDirectory); Array.Sort(files); return files; }
     private static bool SameFiles(string[] a, string[] b) { return String.Join("|", a) == String.Join("|", b); }
+    private static T TimerControl<T>(DependencyObject root, string tag) where T : FrameworkElement
+    {
+        T match = root as T;
+        if (match != null && Object.Equals(match.Tag, tag)) return match;
+        foreach (object child in LogicalTreeHelper.GetChildren(root))
+        {
+            DependencyObject node = child as DependencyObject;
+            if (node == null) continue;
+            T found = TimerControl<T>(node, tag);
+            if (found != null) return found;
+        }
+        return null;
+    }
     private static void Pomodoro(MainWindow window)
     {
         Call(window, "ShowPomodoroWindow");
         Window dialog = (Window)Get(window, "_pomodoroWindow");
-        StackPanel panel = (StackPanel)dialog.Content;
-        WrapPanel row = (WrapPanel)panel.Children[5];
-        ((TextBox)((StackPanel)row.Children[0]).Children[1]).Text = "55";
-        ((TextBox)((StackPanel)row.Children[1]).Children[1]).Text = "8";
-        ((TextBox)((StackPanel)row.Children[2]).Children[1]).Text = "18";
-        Click((Button)panel.Children[6]);
+        TextBox work = TimerControl<TextBox>(dialog, "PomodoroWork");
+        TextBox shortBreak = TimerControl<TextBox>(dialog, "PomodoroShort");
+        TextBox longBreak = TimerControl<TextBox>(dialog, "PomodoroLong");
+        Button apply = TimerControl<Button>(dialog, "PomodoroSaveIntervals");
+        Assert(work != null && shortBreak != null && longBreak != null && apply != null, "Missing Pomodoro controls");
+        work.Text = "55"; shortBreak.Text = "8"; longBreak.Text = "18";
+        Click(apply);
     }
     private static void Operation(string name, Action<MainWindow> change, Action<MainWindow> verify)
     {

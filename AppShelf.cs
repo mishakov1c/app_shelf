@@ -8055,6 +8055,7 @@ namespace AppShelf
             }
             panel.Children.Add(presets);
             Button apply = ActionButton(UiLanguage.T("Сохранить интервалы", "Save intervals"), false);
+            apply.Tag = "PomodoroSaveIntervals";
             apply.IsEnabled = _canSave;
             apply.Margin = new Thickness(0, 9, 0, 4);
             apply.Click += delegate

@@ -103,6 +103,13 @@ public static class CountdownTests
         w.SourceInitialized -= (EventHandler)Delegate.CreateDelegate(typeof(EventHandler), w, typeof(MainWindow).GetMethod("OnWindowSourceInitialized", Private));
         w.ShowInTaskbar = false; w.Show(); Drain(); return w;
     }
+    private static bool UnchangedTimerPart(string actual, string original, int maximum)
+    {
+        int a, b;
+        if (Int32.TryParse(original, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out b) && b >= 0 && b <= maximum)
+            return Int32.TryParse(actual, out a) && a == b;
+        return actual == original;
+    }
     private static void Fill(MainWindow w, string h, string m, string s)
     {
         ((TextBox)Get(w, "_countdownHours")).Text = h; ((TextBox)Get(w, "_countdownMinutes")).Text = m; ((TextBox)Get(w, "_countdownSeconds")).Text = s;
@@ -155,7 +162,7 @@ public static class CountdownTests
             e.Reset(20); Assert(!e.Running && !e.Paused && !e.Completed && e.RemainingAt(Now).TotalSeconds == 20 && !e.Advance(Now.AddDays(1)), "Reset did not cancel old deadline");
         });
         foreach (string input in new string[] { "0|0|0", "24|0|0", "0|60|0", "0|0|60", "-1|0|1", "x|0|1", "|0|1", "0|0|1.5" }) { string invalid = input; Case("UI invalid input preserved " + invalid, delegate {
-            MainWindow w = Open(false); try { Show(w); string[] fields = invalid.Split('|'); Fill(w, fields[0], fields[1], fields[2]); int warnings = Warnings; Click(ButtonNamed(Dialog(w), "Старт")); Assert(Warnings == warnings + 1 && !Engine(w).Running && ((TextBox)Get(w, "_countdownHours")).Text == fields[0] && ((TextBox)Get(w, "_countdownSeconds")).Text == fields[2], "Invalid input started/was lost"); } finally { w.Close(); }
+            MainWindow w = Open(false); try { Show(w); string[] fields = invalid.Split('|'); Fill(w, fields[0], fields[1], fields[2]); int warnings = Warnings; Click(ButtonNamed(Dialog(w), "Старт")); Assert(Warnings == warnings + 1 && !Engine(w).Running && UnchangedTimerPart(((TextBox)Get(w, "_countdownHours")).Text, fields[0], 23) && UnchangedTimerPart(((TextBox)Get(w, "_countdownMinutes")).Text, fields[1], 59) && UnchangedTimerPart(((TextBox)Get(w, "_countdownSeconds")).Text, fields[2], 59), "Invalid input started/was lost"); } finally { w.Close(); }
         }); }
         Case("UI start, pause, continue, reset and locked duration fields", delegate {
             MainWindow w = Open(false); try { Show(w); Fill(w, "1", "2", "3"); Click(ButtonNamed(Dialog(w), "Старт")); Assert(Engine(w).DurationSeconds == 3723 && Load().CountdownDurationSeconds == 3723, "Hours/minutes/seconds or persistence incorrect");
