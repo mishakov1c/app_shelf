@@ -1336,6 +1336,7 @@ public static class Package6Tests
         });
         Case("closing module windows preserves running timers and background services", delegate {
             Seed("normal", 1); MainWindow w = Open(); try {
+                Live(w).ShowPomodoro = true;
                 DispatcherTimer[] timers = new DispatcherTimer[] {
                     new DispatcherTimer { Interval = TimeSpan.FromHours(1) },
                     new DispatcherTimer { Interval = TimeSpan.FromHours(1) },
