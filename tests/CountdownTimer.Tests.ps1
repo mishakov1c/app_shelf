@@ -222,6 +222,49 @@ public static class CountdownTests
             c.ShowCountdownTimer = false; c.CountdownSoundEnabled = false; c.CountdownDurationSeconds = 86399; ConfigStore.Save(c); c = Load(); Assert(c.ShowCountdownTimer == false && c.CountdownSoundEnabled == false && c.CountdownDurationSeconds == 86399 && c.Version == 5, "New config roundtrip failed");
             string zip = Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "countdown.zip"); BackupStore.ExportAll(zip, c, new ReminderDocument()); ConfigStore.Save(new AppConfig()); BackupStore.RestoreAll(zip); c = Load(); Assert(c.ShowCountdownTimer == false && c.CountdownSoundEnabled == false && c.CountdownDurationSeconds == 86399, "ZIP lost countdown settings");
         });
+        Case("duration picker paste, presets and stepper keep draft separate from running timer", delegate {
+            MainWindow w = Open(false); try {
+                Show(w); Window d = Dialog(w);
+                Button quick = Controls<Button>(d).Find(x => Object.Equals(x.Tag, "CountdownPreset600"));
+                Assert(quick != null, "Missing quick duration");
+                Click(quick);
+                Assert(((TextBox)Get(w, "_countdownHours")).Text == "00" &&
+                    ((TextBox)Get(w, "_countdownMinutes")).Text == "10" &&
+                    ((TextBox)Get(w, "_countdownSeconds")).Text == "00" && !Engine(w).Running &&
+                    Engine(w).DurationSeconds == 300, "Preset started timer or changed saved duration");
+                Assert((bool)Call(w, "TryPasteCountdownDuration", "01:02:03"), "Full paste rejected");
+                Assert(!(bool)Call(w, "TryPasteCountdownDuration", "99:02:03") &&
+                    !(bool)Call(w, "TryPasteCountdownDuration", "00:00:00") &&
+                    ((TextBox)Get(w, "_countdownHours")).Text == "01" &&
+                    ((TextBox)Get(w, "_countdownSeconds")).Text == "03", "Invalid paste replaced draft");
+                Click(ButtonNamed(d, "Старт"));
+                Assert(Engine(w).DurationSeconds == 3723 && !quick.IsEnabled &&
+                    !(bool)Call(w, "TryPasteCountdownDuration", "00:00:10"), "Running duration was editable");
+                Click(ButtonNamed(d, "Сброс"));
+                Assert(quick.IsEnabled, "Presets not restored after reset");
+            } finally { w.Close(); }
+        });
+        Case("Pomodoro presets and numeric stepper do not reset current phase", delegate {
+            MainWindow w = Open(false); try {
+                Call(w, "ShowPomodoroWindow"); Drain();
+                Window d = (Window)Get(w, "_pomodoroWindow");
+                TextBox work = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroWork"));
+                TextBox shortBreak = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroShort"));
+                TextBox longBreak = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroLong"));
+                Assert(work != null && shortBreak != null && longBreak != null, "Missing Pomodoro numeric controls");
+                Call(w, "TogglePomodoro");
+                DateTime deadline = (DateTime)Get(w, "_pomodoroDeadlineUtc");
+                Click(Controls<Button>(d).Find(x => Object.Equals(x.Tag, "PomodoroPreset50")));
+                Assert(work.Text == "50" && shortBreak.Text == "10" && longBreak.Text == "30" &&
+                    Live(w).PomodoroWorkMinutes == 25, "Preset mutated saved intervals");
+                Click(Controls<Button>(d).Find(x => Object.Equals(x.Tag, "PomodoroWorkUp")));
+                Assert(work.Text == "51", "Stepper did not increment");
+                Click(ButtonNamed(d, "Сохранить интервалы"));
+                Assert(Live(w).PomodoroWorkMinutes == 51 && Live(w).PomodoroShortMinutes == 10 &&
+                    Live(w).PomodoroLongMinutes == 30 && (bool)Get(w, "_pomodoroRunning") &&
+                    (DateTime)Get(w, "_pomodoroDeadlineUtc") == deadline, "Save interrupted current phase");
+            } finally { w.Close(); }
+        });
         foreach (bool minimum in new bool[] { false, true }) foreach (double scale in new double[] { 1, 1.25, 1.5 }) { bool min = minimum; double s = scale; Case("real WPF layout scale=" + s + " minimum=" + min, delegate {
             MainWindow w = Open(false); try { Show(w); Window d = Dialog(w); d.Width = (min ? d.MinWidth : d.Width) * s; d.Height = (min ? d.MinHeight : d.Height) * s; ((FrameworkElement)d.Content).LayoutTransform = new ScaleTransform(s, s); Drain();
                 Picture(d, "countdown-" + s.ToString(System.Globalization.CultureInfo.InvariantCulture) + (min ? "-min" : ""));

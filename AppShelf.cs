@@ -3009,6 +3009,8 @@ namespace AppShelf
         private TextBox _countdownHours;
         private TextBox _countdownMinutes;
         private TextBox _countdownSeconds;
+        private FrameworkElement _countdownDurationPicker;
+        private WrapPanel _countdownPresets;
         private DispatcherTimer _rdpTimer;
         private bool _pomodoroRunning;
         private int _pomodoroPhase; // 0 = work, 1 = short break, 2 = long break
@@ -7785,6 +7787,8 @@ namespace AppShelf
             if (_countdownHours != null) _countdownHours.IsEnabled = editable;
             if (_countdownMinutes != null) _countdownMinutes.IsEnabled = editable;
             if (_countdownSeconds != null) _countdownSeconds.IsEnabled = editable;
+            if (_countdownDurationPicker != null) _countdownDurationPicker.IsEnabled = editable;
+            if (_countdownPresets != null) _countdownPresets.IsEnabled = editable;
         }
 
         private void ToggleCountdown()
@@ -7848,8 +7852,8 @@ namespace AppShelf
             }
             Window dialog = new Window
             {
-                Title = UiLanguage.T("AppShelf — таймер", "AppShelf — Timer"), Owner = this, Width = 460, Height = 380,
-                MinWidth = 425, MinHeight = 360,
+                Title = UiLanguage.T("AppShelf — таймер", "AppShelf — Timer"), Owner = this, Width = 540, Height = 450,
+                MinWidth = 500, MinHeight = 430,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             FluentUi.PrepareWindow(dialog);
@@ -7874,18 +7878,21 @@ namespace AppShelf
             reset.Click += delegate { ResetCountdown(); };
             buttons.Children.Add(reset);
             panel.Children.Add(buttons);
-            TextBlock hint = Text(UiLanguage.T("Длительность (часы / минуты / секунды):", "Duration (hours / minutes / seconds):"), 12, MutedBrush);
+            TextBlock hint = Text(UiLanguage.T("Длительность (ЧЧ:ММ:СС)", "Duration (HH:MM:SS)"), 12, MutedBrush);
             hint.Margin = new Thickness(0, 7, 0, 5);
             panel.Children.Add(hint);
-            WrapPanel fields = new WrapPanel();
-            panel.Children.Add(fields);
-            int duration = _countdownEngine.DurationSeconds;
-            _countdownHours = PomodoroNumberBox(fields, UiLanguage.T("Часы", "Hours"), duration / 3600);
-            _countdownMinutes = PomodoroNumberBox(fields, UiLanguage.T("Минуты", "Minutes"), duration / 60 % 60);
-            _countdownSeconds = PomodoroNumberBox(fields, UiLanguage.T("Секунды", "Seconds"), duration % 60);
-            _countdownHours.MaxLength = 2;
-            _countdownMinutes.MaxLength = 2;
-            _countdownSeconds.MaxLength = 2;
+            _countdownDurationPicker = CreateCountdownDurationPicker(_countdownEngine.DurationSeconds);
+            panel.Children.Add(_countdownDurationPicker);
+            _countdownPresets = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+            foreach (int seconds in new int[] { 10, 60, 300, 600, 900, 1800 })
+            {
+                int selected = seconds;
+                Button preset = TimerPresetButton(seconds < 60 ? seconds + UiLanguage.T(" сек", " sec") :
+                    (seconds / 60) + UiLanguage.T(" мин", " min"), "CountdownPreset" + seconds,
+                    delegate { SetCountdownDraft(selected); });
+                _countdownPresets.Children.Add(preset);
+            }
+            panel.Children.Add(_countdownPresets);
             TextBlock soundHint = Text(UiLanguage.T("Звук настраивается в общих настройках AppShelf.", "Sound is configured in AppShelf settings."), 11, MutedBrush);
             soundHint.Margin = new Thickness(0, 12, 0, 0);
             panel.Children.Add(soundHint);
@@ -7898,6 +7905,8 @@ namespace AppShelf
                 _countdownHours = null;
                 _countdownMinutes = null;
                 _countdownSeconds = null;
+                _countdownDurationPicker = null;
+                _countdownPresets = null;
             };
             UpdateCountdownUi();
             dialog.Show();
@@ -7997,8 +8006,8 @@ namespace AppShelf
             }
             Window dialog = new Window
             {
-                Title = UiLanguage.T("AppShelf — Помодоро", "AppShelf — Pomodoro"), Owner = this, Width = 475, Height = 410,
-                MinWidth = 435, MinHeight = 380,
+                Title = UiLanguage.T("AppShelf — Помодоро", "AppShelf — Pomodoro"), Owner = this, Width = 540, Height = 480,
+                MinWidth = 500, MinHeight = 450,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             FluentUi.PrepareWindow(dialog);
@@ -8029,9 +8038,22 @@ namespace AppShelf
             panel.Children.Add(Text(UiLanguage.T("Интервалы, минут (применяются после сброса или к следующему этапу):", "Intervals in minutes (apply after reset or to the next phase):"), 12, MutedBrush));
             WrapPanel settingRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 3) };
             panel.Children.Add(settingRow);
-            TextBox work = PomodoroNumberBox(settingRow, UiLanguage.T("Работа", "Work"), _config.PomodoroWorkMinutes);
-            TextBox shortBreak = PomodoroNumberBox(settingRow, UiLanguage.T("Короткий", "Short"), _config.PomodoroShortMinutes);
-            TextBox longBreak = PomodoroNumberBox(settingRow, UiLanguage.T("Длинный", "Long"), _config.PomodoroLongMinutes);
+            TextBox work = PomodoroNumberBox(settingRow, UiLanguage.T("Работа", "Work"), _config.PomodoroWorkMinutes, 240, "PomodoroWork");
+            TextBox shortBreak = PomodoroNumberBox(settingRow, UiLanguage.T("Короткий", "Short"), _config.PomodoroShortMinutes, 120, "PomodoroShort");
+            TextBox longBreak = PomodoroNumberBox(settingRow, UiLanguage.T("Длинный", "Long"), _config.PomodoroLongMinutes, 120, "PomodoroLong");
+            WrapPanel presets = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            foreach (int[] preset in new[] { new[] { 25, 5, 15 }, new[] { 50, 10, 30 }, new[] { 15, 3, 10 } })
+            {
+                int[] selected = preset;
+                string label = String.Join(" / ", Array.ConvertAll(selected, x => x.ToString(CultureInfo.InvariantCulture)));
+                presets.Children.Add(TimerPresetButton(label, "PomodoroPreset" + selected[0], delegate
+                {
+                    work.Text = selected[0].ToString(CultureInfo.InvariantCulture);
+                    shortBreak.Text = selected[1].ToString(CultureInfo.InvariantCulture);
+                    longBreak.Text = selected[2].ToString(CultureInfo.InvariantCulture);
+                }));
+            }
+            panel.Children.Add(presets);
             Button apply = ActionButton(UiLanguage.T("Сохранить интервалы", "Save intervals"), false);
             apply.IsEnabled = _canSave;
             apply.Margin = new Thickness(0, 9, 0, 4);
@@ -8065,13 +8087,175 @@ namespace AppShelf
             dialog.Show();
         }
 
-        private static TextBox PomodoroNumberBox(WrapPanel parent, string name, int value)
+        private static bool TryTimerPart(string text, int minimum, int maximum, out int value)
+        {
+            return Int32.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value) &&
+                value >= minimum && value <= maximum;
+        }
+
+        private static void StepTimerPart(TextBox input, int minimum, int maximum, int delta, bool pad)
+        {
+            int number;
+            if (!input.IsEnabled || !TryTimerPart(input.Text, minimum, maximum, out number)) return;
+            input.Focus();
+            input.Text = Math.Max(minimum, Math.Min(maximum, number + delta)).ToString(pad ? "D2" : "D", CultureInfo.InvariantCulture);
+            input.SelectAll();
+        }
+
+        private static Button TimerStepButton(string label, string description, Action step)
+        {
+            Button button = ActionButton(label, false);
+            button.FontSize = 11; button.MinHeight = 0; button.MinWidth = 0;
+            button.Padding = new Thickness(0); button.Margin = new Thickness(0);
+            button.Focusable = false; button.ToolTip = description;
+            System.Windows.Automation.AutomationProperties.SetName(button, description);
+            button.Click += delegate { step(); };
+            return button;
+        }
+
+        private static Button TimerPresetButton(string label, string tag, Action select)
+        {
+            Button button = ActionButton(label, false);
+            button.Tag = tag; button.MinHeight = 28; button.MinWidth = 0;
+            button.FontSize = 12; button.Padding = new Thickness(8, 3, 8, 3);
+            button.Click += delegate { select(); };
+            return button;
+        }
+
+        private static TextBox TimerPartInput(string label, int value, int minimum, int maximum, bool pad)
+        {
+            TextBox input = new TextBox { Text = value.ToString(pad ? "D2" : "D", CultureInfo.InvariantCulture),
+                MinWidth = 0, MaxLength = maximum.ToString(CultureInfo.InvariantCulture).Length,
+                TextAlignment = TextAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(4, 3, 4, 3), ToolTip = label };
+            System.Windows.Automation.AutomationProperties.SetName(input, label);
+            input.GotKeyboardFocus += delegate { input.SelectAll(); };
+            input.LostKeyboardFocus += delegate
+            {
+                int number;
+                if (pad && TryTimerPart(input.Text, minimum, maximum, out number))
+                    input.Text = number.ToString("D2", CultureInfo.InvariantCulture);
+            };
+            input.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key != Key.Up && e.Key != Key.Down) return;
+                StepTimerPart(input, minimum, maximum, e.Key == Key.Up ? 1 : -1, pad); e.Handled = true;
+            };
+            input.PreviewMouseWheel += delegate(object sender, MouseWheelEventArgs e)
+            {
+                if (e.Delta == 0) return;
+                StepTimerPart(input, minimum, maximum, e.Delta > 0 ? 1 : -1, pad); e.Handled = true;
+            };
+            return input;
+        }
+
+        private void SetCountdownDraft(int duration)
+        {
+            if (_countdownHours == null || _countdownMinutes == null || _countdownSeconds == null ||
+                _countdownEngine.Running || _countdownEngine.Paused) return;
+            _countdownHours.Text = (duration / 3600).ToString("D2", CultureInfo.InvariantCulture);
+            _countdownMinutes.Text = (duration / 60 % 60).ToString("D2", CultureInfo.InvariantCulture);
+            _countdownSeconds.Text = (duration % 60).ToString("D2", CultureInfo.InvariantCulture);
+        }
+
+        private bool TryPasteCountdownDuration(string text)
+        {
+            if (String.IsNullOrWhiteSpace(text) || _countdownEngine.Running || _countdownEngine.Paused) return false;
+            string[] parts = text.Trim().Split(':');
+            int h, m, sec;
+            if (parts.Length != 3 || !TryTimerPart(parts[0], 0, 23, out h) ||
+                !TryTimerPart(parts[1], 0, 59, out m) || !TryTimerPart(parts[2], 0, 59, out sec) ||
+                h + m + sec == 0) return false;
+            SetCountdownDraft(h * 3600 + m * 60 + sec);
+            return true;
+        }
+
+        private FrameworkElement CreateCountdownDurationPicker(int duration)
+        {
+            Border frame = new Border { HorizontalAlignment = HorizontalAlignment.Left,
+                Background = TileBrush, BorderBrush = StrokeBrush, BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(5, 2, 4, 2), MinHeight = 40 };
+            Grid row = new Grid();
+            frame.Child = row;
+            for (int i = 0; i < 6; i++)
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(i == 5 ? 24 : i % 2 == 0 ? 52 : 11) });
+            string[] labels = { UiLanguage.T("Часы", "Hours"), UiLanguage.T("Минуты", "Minutes"), UiLanguage.T("Секунды", "Seconds") };
+            int[] limits = { 23, 59, 59 };
+            TextBox[] parts = new TextBox[3];
+            int active = 2;
+            for (int i = 0; i < 3; i++)
+            {
+                int index = i;
+                TextBox input = TimerPartInput(labels[i], i == 0 ? duration / 3600 : i == 1 ? duration / 60 % 60 : duration % 60, 0, limits[i], true);
+                input.Tag = "CountdownPart" + i;
+                input.FontSize = 19; input.Background = Brushes.Transparent; input.BorderThickness = new Thickness(0);
+                input.ToolTip = labels[i] + UiLanguage.T(". Стрелки и колесо меняют значение, Enter запускает. Вставьте ЧЧ:ММ:СС целиком.", ". Use arrows or wheel, Enter starts. Paste full HH:MM:SS.");
+                parts[i] = input;
+                Grid.SetColumn(input, i * 2); row.Children.Add(input);
+                if (i < 2)
+                {
+                    TextBlock colon = Text(":", 19, WhiteBrush);
+                    colon.VerticalAlignment = VerticalAlignment.Center; colon.HorizontalAlignment = HorizontalAlignment.Center;
+                    Grid.SetColumn(colon, i * 2 + 1); row.Children.Add(colon);
+                }
+                input.GotKeyboardFocus += delegate { active = index; };
+                input.PreviewTextInput += delegate(object sender, TextCompositionEventArgs e)
+                {
+                    if (e.Text != null && e.Text.IndexOf(':') >= 0)
+                    {
+                        if (e.Text == ":" && index < 2) { parts[index + 1].Focus(); parts[index + 1].SelectAll(); }
+                        else TryPasteCountdownDuration(e.Text);
+                        e.Handled = true;
+                    }
+                };
+                DataObject.AddPastingHandler(input, delegate(object sender, DataObjectPastingEventArgs e)
+                {
+                    string pasted = e.DataObject.GetDataPresent(DataFormats.UnicodeText) ?
+                        e.DataObject.GetData(DataFormats.UnicodeText) as string : null;
+                    if (pasted != null && pasted.IndexOf(':') >= 0)
+                    { TryPasteCountdownDuration(pasted); e.CancelCommand(); }
+                });
+                input.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+                {
+                    if (e.Key == Key.Enter) { ToggleCountdown(); e.Handled = true; return; }
+                    if (Keyboard.Modifiers != ModifierKeys.None) return;
+                    int next = index;
+                    if (e.Key == Key.Left && (input.SelectionLength == input.Text.Length || input.CaretIndex == 0)) next--;
+                    if (e.Key == Key.Right && (input.SelectionLength == input.Text.Length || input.CaretIndex == input.Text.Length)) next++;
+                    if (next >= 0 && next < 3 && next != index) { parts[next].Focus(); parts[next].SelectAll(); e.Handled = true; }
+                };
+            }
+            _countdownHours = parts[0]; _countdownMinutes = parts[1]; _countdownSeconds = parts[2];
+            Grid arrows = new Grid();
+            arrows.RowDefinitions.Add(new RowDefinition()); arrows.RowDefinitions.Add(new RowDefinition());
+            Button up = TimerStepButton("▴", UiLanguage.T("Увеличить выбранный разряд", "Increase selected part"),
+                delegate { StepTimerPart(parts[active], 0, limits[active], 1, true); });
+            Button down = TimerStepButton("▾", UiLanguage.T("Уменьшить выбранный разряд", "Decrease selected part"),
+                delegate { StepTimerPart(parts[active], 0, limits[active], -1, true); });
+            up.Tag = "CountdownPartUp"; down.Tag = "CountdownPartDown";
+            Grid.SetRow(down, 1); arrows.Children.Add(up); arrows.Children.Add(down);
+            Grid.SetColumn(arrows, 5); row.Children.Add(arrows);
+            return frame;
+        }
+
+        private static TextBox PomodoroNumberBox(WrapPanel parent, string name, int value, int maximum, string tag)
         {
             StackPanel column = new StackPanel { Margin = new Thickness(0, 0, 13, 0) };
             column.Children.Add(Text(name, 12, MutedBrush));
-            TextBox input = new TextBox { Width = 80, Height = 27,
-                Padding = new Thickness(4, 3, 4, 3), Text = value.ToString() };
-            column.Children.Add(input);
+            Grid part = new Grid { Width = 108, Height = 36 };
+            part.ColumnDefinitions.Add(new ColumnDefinition()); part.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            part.RowDefinitions.Add(new RowDefinition()); part.RowDefinitions.Add(new RowDefinition());
+            TextBox input = TimerPartInput(name + UiLanguage.T(" (минуты)", " (minutes)"), value, 1, maximum, false);
+            input.Tag = tag;
+            Grid.SetRowSpan(input, 2); part.Children.Add(input);
+            Button up = TimerStepButton("▴", UiLanguage.T("Увеличить: ", "Increase: ") + name,
+                delegate { StepTimerPart(input, 1, maximum, 1, false); });
+            Button down = TimerStepButton("▾", UiLanguage.T("Уменьшить: ", "Decrease: ") + name,
+                delegate { StepTimerPart(input, 1, maximum, -1, false); });
+            up.Tag = tag + "Up"; down.Tag = tag + "Down";
+            Grid.SetColumn(up, 1); Grid.SetColumn(down, 1); Grid.SetRow(down, 1);
+            part.Children.Add(up); part.Children.Add(down);
+            column.Children.Add(part);
             parent.Children.Add(column);
             return input;
         }
