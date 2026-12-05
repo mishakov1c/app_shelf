@@ -2233,8 +2233,8 @@ public static class Package6Tests
                     Assert(FooterStrip(w).IsVisible && FooterOverflow(w) != null, "Adaptive strip missing");
                     Assert(FooterCard(w, "weather") != null == (legacy != "compact"), "Weather visibility not migrated");
                     Assert((FooterCard(w, "reminders") != null) == (legacy != "categories"), "Reminder visibility not migrated");
-                    Assert((FooterCard(w, "countdown") != null) == (legacy != "categories"), "Timer visibility not migrated");
-                    Assert((FooterCard(w, "pomodoro") != null) == (legacy == null || legacy == "detailed"), "Pomodoro visibility not migrated");
+                    Assert((FooterCard(w, "timers") != null) == (legacy != "categories"), "Unified timer visibility not migrated");
+                    Assert(FooterCard(w, "pomodoro") == null && FooterCard(w, "countdown") == null, "Legacy timer cards duplicated");
                     var before = FooterCards(w).ConvertAll(x => MainWindow.GetBottomOrderKey(x));
                     settings = delegate(Window d) {
                         Assert(Controls<ComboBox>(Body(d, "appearance-panel")).Count == 0, "Obsolete mode selector remains");
@@ -2343,7 +2343,7 @@ public static class Package6Tests
                 List<string> draft = (List<string>)Get(w, "_bottomOrderDraft");
                 Assert(draft.IndexOf(plugin) + 1 == draft.IndexOf("weather"), "Plugin not inserted before built-in");
                 w.UpdateLayout(); Drain();
-                Border countdown = find("countdown");
+                Border countdown = find("timers");
                 Button countdownCard = (Button)countdown.Child;
                 DataObject moveWeather = new DataObject("AppShelf.BottomOrder", "weather");
                 Point right = new Point(countdownCard.ActualWidth - 1, 1);
@@ -2353,14 +2353,14 @@ public static class Package6Tests
                 Drag(countdownCard, moveWeather, DragDrop.PreviewDragLeaveEvent);
                 Assert(countdown.BorderBrush == Brushes.Transparent, "Insertion preview remained after leave");
                 Assert(Drag(countdownCard, moveWeather, DragDrop.PreviewDropEvent, right).Effects == DragDropEffects.Move &&
-                    draft.IndexOf("weather") == draft.IndexOf("countdown") + 1, "Built-in not inserted after built-in");
+                    draft.IndexOf("weather") == draft.IndexOf("timers") + 1, "Built-in not inserted after built-in");
                 Assert(Drag(w, moveWeather, DragDrop.PreviewDropEvent).Effects == DragDropEffects.None,
                     "Footer payload accepted outside the editor");
                 Assert(Drag((Button)find("weather").Child, moveWeather, DragDrop.PreviewDragOverEvent).Effects == DragDropEffects.None,
                     "Self-drop accepted");
                 Assert(Load().BottomIndicatorOrder == null, "Drag persisted without Done");
                 Assert((bool)Call(w, "SaveBottomOrderDraft") && Load().BottomIndicatorOrder.IndexOf("weather") ==
-                    Load().BottomIndicatorOrder.IndexOf("countdown") + 1, "Routed drag order not saved");
+                    Load().BottomIndicatorOrder.IndexOf("timers") + 1, "Routed drag order not saved");
             } finally { w.Close(); }
         });
         Case("footer reorder draft persists hidden cards and restart", delegate {
@@ -2427,14 +2427,41 @@ public static class Package6Tests
                     ((CheckBox)((ListBoxItem)list.Items[0]).Content).IsChecked=false;
                     Click(ButtonNamed(d,"Сохранить"));
                 };Call(w,"ShowSettingsSection","appearance-panel");
-                Assert(Load().BottomPanelMode=="compact"&&!Load().BottomPanelFavorites.Contains("pomodoro")&&
+                Assert(Load().BottomPanelMode=="compact"&&!Load().BottomPanelFavorites.Contains("timers")&&
                     Load().BottomPanelFavorites.Contains("reminders"),"Settings failed to save indicators");
                 settings=delegate(Window d){
                     ListBox list=Controls<ListBox>(Body(d,"appearance-panel"))[0];
                     foreach(ListBoxItem row in list.Items)
-                        if((string)((CheckBox)row.Content).Tag=="pomodoro")
+                        if((string)((CheckBox)row.Content).Tag=="timers")
                             Assert(((CheckBox)row.Content).IsChecked==false,"Unchecked indicator not persisted");
                 };Call(w,"ShowSettingsSection","appearance-panel");
+            }finally{w.Close();}
+        });
+        Case("unified timers indicator migrates both keys and reflects independent states",delegate{
+            Seed("normal",1);AppConfig data=Load();
+            data.ShowPomodoro=true;data.ShowCountdownTimer=true;data.BottomPanelMode="compact";
+            data.BottomPanelFavorites=new List<string>{"countdown","reminders","pomodoro"};
+            data.BottomIndicatorOrder=new List<string>{"pomodoro","reminders","countdown"};
+            ConfigStore.Save(data);
+            MainWindow w=Open();try{
+                var timerCard=(Button)FooterCard(w,"timers");
+                Assert(timerCard!=null&&FooterCard(w,"countdown")==null&&FooterCard(w,"pomodoro")==null,"Duplicate timer cards");
+                Assert(MainWindow.GetBottomOrderKey(FooterCards(w)[0])=="timers","First timer position lost");
+                Assert(Load().BottomIndicatorOrder.Count==2&&Load().BottomIndicatorOrder[0]=="timers","Legacy order not normalized");
+                var label=(TextBlock)timerCard.Content;
+                Assert(label.Text=="Таймеры","Idle timer indicator must not show a countdown");
+                Call(w,"ToggleBottomModuleWindow","countdown");Call(w,"ToggleCountdown");Drain();
+                Assert(label.Text.StartsWith("Таймер: ")&&label.Text.Contains("▶"),"Active countdown absent");
+                Set(w,"_pomodoroRemaining",TimeSpan.FromMinutes(3));Set(w,"_pomodoroPaused",true);
+                Call(w,"UpdatePomodoroUi");Drain();
+                Assert(label.Text.StartsWith("Т ")&&label.Text.Contains(" · П 03:00 ⏸")&&label.Text.Contains("▶"),"Concurrent timer states missing");
+                var overflow=MainWindow.CreateBottomOverflowLabel(timerCard,"Fallback");
+                Call(w,"ResetCountdown");Drain();
+                Assert(label.Text.StartsWith("Помодоро: ")&&label.Text.Contains("03:00 ⏸")&&overflow.Text==label.Text,"Paused phase or overflow stale");
+                Live(w).ShowPomodoro=false;Call(w,"ApplyBottomPanelMode");Drain();
+                Assert(FooterCard(w,"timers")==timerCard&&label.Text=="Таймеры","Disabled Pomodoro leaked into indicator");
+                Live(w).ShowCountdownTimer=false;Call(w,"ApplyBottomPanelMode");Drain();
+                Assert(FooterCard(w,"timers")==null,"Both disabled timers still visible");
             }finally{w.Close();}
         });
         Case("single footer row, overflow prefix, live text and identity",delegate{
@@ -2446,9 +2473,9 @@ public static class Package6Tests
                 ((TextBlock)Get(w,"_rdpStatus")).Text="RDP: Test interface";
                 ((TextBlock)Get(w,"_weather")).Text=forecast;
                 ((TextBlock)Get(w,"_remindersChipText")).Text=reminder;
-                ((TextBlock)Get(w,"_pomodoro")).Text="Помодоро: Работа 04:32 ▶";
+                Set(w,"_pomodoroPaused",true); Set(w,"_pomodoroRemaining",TimeSpan.FromMinutes(4));
                 Call(w,"ApplyBottomPanelMode");w.Width=w.MinWidth;Drain();w.UpdateLayout();
-                var cards=FooterCards(w);Assert(cards.Count==5,"Missing built-ins");
+                var cards=FooterCards(w);Assert(cards.Count==4,"Missing built-ins or duplicate timers");
                 Assert(FooterStrip(w).ActualHeight<=40.5&&FooterOverflow(w).IsVisible,"Footer wrapped or lacks overflow");
                 bool hidden=false;foreach(FrameworkElement card in cards){
                     if(!card.IsVisible)hidden=true;else {Assert(!hidden,"Overflow did not preserve prefix");Inside(card,FooterStrip(w),"Visible indicator");}

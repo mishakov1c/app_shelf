@@ -2998,6 +2998,7 @@ namespace AppShelf
         private Border _pomodoroChip;
         private Border _countdownChip;
         private TextBlock _countdownText;
+        private TextBlock _timersText;
         private Border _rdpChip;
         private DispatcherTimer _pomodoroTimer;
         private DispatcherTimer _countdownTimer;
@@ -3688,6 +3689,7 @@ namespace AppShelf
             _weather.MaxWidth = 310;
             _pomodoro = Text(UiLanguage.T("Помодоро: 25:00", "Pomodoro: 25:00"), 12, WhiteBrush);
             _countdownText = Text(UiLanguage.T("Таймер: 00:05:00", "Timer: 00:05:00"), 12, WhiteBrush);
+            _timersText = Text(UiLanguage.T("Таймеры", "Timers"), 12, WhiteBrush);
             _rdpStatus = Text(UiLanguage.T("RDP: проверяем…", "RDP: checking…"), 12, MutedBrush);
             _weatherChip = FluentUi.Chip(_weather, FluentUi.Amber, true);
             _pomodoroChip = FluentUi.Chip(_pomodoro, FluentUi.Green, true);
@@ -4284,7 +4286,7 @@ namespace AppShelf
 
         private static readonly string[] BottomPanelKeys = new string[]
         {
-            "network1", "network2", "route", "weather", "pomodoro", "countdown", "rdp", "reminders"
+            "network1", "network2", "route", "weather", "timers", "rdp", "reminders"
         };
 
         // The order editor is hosted in the footer itself. It uses a draft so
@@ -4292,7 +4294,7 @@ namespace AppShelf
         private static readonly DependencyProperty BottomOrderKeyProperty =
             DependencyProperty.RegisterAttached("BottomOrderKey", typeof(string), typeof(MainWindow),
                 new PropertyMetadata(null));
-        private static readonly string[] DefaultBottomOrder = { "weather", "pomodoro", "countdown", "rdp", "reminders" };
+        private static readonly string[] DefaultBottomOrder = { "weather", "timers", "rdp", "reminders" };
         private const string BottomOrderDragFormat = "AppShelf.BottomOrder";
         private StackPanel _bottomOrderEditor;
         private WrapPanel _bottomOrderCards;
@@ -4334,12 +4336,17 @@ namespace AppShelf
         internal static string PluginBottomOrderKey(string pluginId, string widgetId)
         { return "plugin:" + pluginId + "/" + widgetId; }
 
+        // Preserve the first former timer position and collapse duplicate legacy IDs.
+        private static string NormalizeTimerIndicatorKey(string key)
+        { return key == "pomodoro" || key == "countdown" ? "timers" : key; }
+
         internal static List<string> NormalizeBottomIndicatorOrder(List<string> keys)
         {
             if (keys == null) return null;
             List<string> result = new List<string>();
-            foreach (string key in keys)
+            foreach (string rawKey in keys)
             {
+                string key = NormalizeTimerIndicatorKey(rawKey);
                 if (result.Count >= 128) break;
                 if (String.IsNullOrEmpty(key) || key.Length > 512 || result.Contains(key)) continue;
                 if (Array.IndexOf(DefaultBottomOrder, key) >= 0 || key == "updates" ||
@@ -4374,8 +4381,11 @@ namespace AppShelf
         {
             List<string> result = new List<string>();
             if (saved != null)
-                foreach (string key in saved)
+                foreach (string rawKey in saved)
+                {
+                    string key = known.Contains("timers") ? NormalizeTimerIndicatorKey(rawKey) : rawKey;
                     if (known.Contains(key) && !result.Contains(key)) result.Add(key);
+                }
             foreach (string key in known)
                 if (!result.Contains(key)) result.Add(key);
             return result;
@@ -4648,6 +4658,7 @@ namespace AppShelf
             switch (key)
             {
                 case "weather": return UiLanguage.T("Погода", "Weather");
+                case "timers": return UiLanguage.T("Таймеры", "Timers");
                 case "pomodoro": return UiLanguage.T("Помодоро", "Pomodoro");
                 case "countdown": return UiLanguage.T("Таймер", "Timer");
                 case "rdp": return "RDP";
@@ -4690,8 +4701,9 @@ namespace AppShelf
             }
             else
                 choices = config.BottomPanelFavorites ?? (IList<string>)new string[] { "route", "weather", "countdown", "reminders" };
-            foreach (string key in choices)
+            foreach (string rawKey in choices)
             {
+                string key = NormalizeTimerIndicatorKey(rawKey);
                 if (Array.IndexOf(BottomPanelKeys, key) >= 0 && !result.Contains(key))
                     result.Add(key);
             }
@@ -4704,6 +4716,7 @@ namespace AppShelf
             {
                 case "network1": case "network2": case "route": return false;
                 case "weather": return _config.ShowWeather;
+                case "timers": return _config.ShowPomodoro || _config.ShowCountdownTimer != false;
                 case "pomodoro": return _config.ShowPomodoro;
                 case "countdown": return _config.ShowCountdownTimer != false;
                 case "rdp": return _config.RdpKeepAwake;
@@ -4716,6 +4729,7 @@ namespace AppShelf
             switch (key)
             {
                 case "weather": return _weather;
+                case "timers": return _timersText;
                 case "pomodoro": return _pomodoro;
                 case "countdown": return _countdownText;
                 case "rdp": return _rdpStatus;
@@ -4727,6 +4741,17 @@ namespace AppShelf
         // Other entry points keep their existing activate-or-open behaviour.
         private void ToggleBottomModuleWindow(string key)
         {
+            // During the indicator-only integration both legacy windows remain available.
+            // The unified tabbed host will replace this routing before the beta is published.
+            if (key == "timers")
+            {
+                if (_countdownWindow != null && _countdownWindow.IsVisible) key = "countdown";
+                else if (_pomodoroWindow != null && _pomodoroWindow.IsVisible) key = "pomodoro";
+                else if (_config.ShowCountdownTimer == false || (_config.ShowPomodoro &&
+                    (_pomodoroRunning || _pomodoroPaused) && !_countdownEngine.Running && !_countdownEngine.Paused)) key = "pomodoro";
+                else key = "countdown";
+                if (!BottomIndicatorEnabled(key)) return;
+            }
             Window opened = key == "weather" ? (Window)_forecastWindow :
                 key == "pomodoro" ? _pomodoroWindow :
                 key == "countdown" ? _countdownWindow :
@@ -4754,7 +4779,7 @@ namespace AppShelf
                 Foreground = WhiteBrush,
                 TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
                 TextTrimming = multiline ? TextTrimming.None : TextTrimming.CharacterEllipsis,
-                MaxWidth = compact ? (multiline ? 210 : 145) : 310
+                MaxWidth = compact ? (multiline || key == "timers" ? 210 : 145) : 310
             };
             label.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Text")
             {
@@ -4884,6 +4909,7 @@ namespace AppShelf
             if (_bottomPanelLayout == null || _config == null) return;
             // Preserve existing plugin instances and detach only obsolete built-ins.
             List<string> selected = BottomPanelFavorites(_config);
+            UpdateTimersIndicator();
             List<UIElement> obsolete = new List<UIElement>();
             foreach (UIElement child in _bottomCompactItems.Children)
             {
@@ -5042,7 +5068,17 @@ namespace AppShelf
         private void AttachBottomIndicatorMenu(FrameworkElement indicator, string key, bool compact)
         {
             ContextMenu menu = key == "weather" ? CreateWeatherContextMenu() : new ContextMenu();
-            if (key != "weather")
+            if (key == "timers")
+            {
+                MenuItem timer = MenuAction(UiLanguage.T("Обычный таймер", "Countdown"), delegate { ShowCountdownWindow(); });
+                timer.IsEnabled = _config.ShowCountdownTimer != false;
+                MenuItem pomodoro = MenuAction(UiLanguage.T("Помодоро", "Pomodoro"), delegate { ShowPomodoroWindow(); });
+                pomodoro.IsEnabled = _config.ShowPomodoro;
+                menu.Items.Add(timer);
+                menu.Items.Add(pomodoro);
+                menu.Opened += delegate { timer.IsEnabled = _config.ShowCountdownTimer != false; pomodoro.IsEnabled = _config.ShowPomodoro; };
+            }
+            else if (key != "weather")
                 menu.Items.Add(MenuAction(UiLanguage.T("Открыть: ", "Open: ") + BottomIndicatorName(key),
                     delegate { ToggleBottomModuleWindow(key); }));
             if (compact)
@@ -7769,6 +7805,21 @@ namespace AppShelf
                 (seconds % 60).ToString("00");
         }
 
+        private void UpdateTimersIndicator()
+        {
+            if (_timersText == null || _countdownEngine == null) return;
+            bool countdownActive = _config.ShowCountdownTimer != false && (_countdownEngine.Running || _countdownEngine.Paused);
+            bool pomodoroActive = _config.ShowPomodoro && (_pomodoroRunning || _pomodoroPaused);
+            string countdown = CountdownClock(_countdownEngine.RemainingAt(DateTime.UtcNow)) + (_countdownEngine.Paused ? " ⏸" : " ▶");
+            int seconds = Math.Max(0, (int)Math.Ceiling(PomodoroRemainingNow().TotalSeconds));
+            string pomodoro = (seconds / 60).ToString("00") + ":" + (seconds % 60).ToString("00") + (_pomodoroPaused ? " ⏸" : " ▶");
+            if (countdownActive && pomodoroActive)
+                _timersText.Text = UiLanguage.T("Т ", "T ") + countdown + UiLanguage.T(" · П ", " · P ") + pomodoro;
+            else if (countdownActive) _timersText.Text = UiLanguage.T("Таймер: ", "Timer: ") + countdown;
+            else if (pomodoroActive) _timersText.Text = UiLanguage.T("Помодоро: ", "Pomodoro: ") + PomodoroPhaseName() + " " + pomodoro;
+            else _timersText.Text = UiLanguage.T("Таймеры", "Timers");
+        }
+
         private void UpdateCountdownUi()
         {
             if (_countdownEngine == null) return;
@@ -7790,6 +7841,7 @@ namespace AppShelf
             if (_countdownSeconds != null) _countdownSeconds.IsEnabled = editable;
             if (_countdownDurationPicker != null) _countdownDurationPicker.IsEnabled = editable;
             if (_countdownPresets != null) _countdownPresets.IsEnabled = editable;
+            UpdateTimersIndicator();
         }
 
         private void ToggleCountdown()
@@ -7975,6 +8027,7 @@ namespace AppShelf
             if (_pomodoroToggle != null)
                 _pomodoroToggle.Content = _pomodoroRunning ? UiLanguage.T("Пауза", "Pause") :
                     _pomodoroPaused ? UiLanguage.T("Продолжить", "Resume") : UiLanguage.T("Старт", "Start");
+            UpdateTimersIndicator();
         }
 
         private void TogglePomodoro()
