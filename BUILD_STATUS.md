@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47483395041) · release-beta: AppShelf 2.33.0-beta.1 · 2026-12-05 05:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47495243016) · release-beta: AppShelf 2.33.0-beta.2 · 2026-12-05 07:40 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47483395041) · release-beta: AppShelf 2.33.0-beta.1 · 2026-12-05 05:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47494415151) · test: run full regression for the unified tabbed timer window · 2026-12-05 07:30 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
