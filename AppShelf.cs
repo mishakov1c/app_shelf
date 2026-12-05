@@ -9657,7 +9657,7 @@ namespace AppShelf
             try
             {
                 MainWindow window = new MainWindow(WindowsStartup.IsTrayLaunch(), true);
-                if (NativeToastTrialHost.IsTrial(Environment.GetCommandLineArgs()))
+                if (NativeToastTrialHost.UseNative(Environment.GetCommandLineArgs()))
                 {
                     try
                     {
@@ -9665,13 +9665,13 @@ namespace AppShelf
                         trial = new NativeToastTrialHost(delegate(string token) {
                             NativeNotificationSession current = Interlocked.CompareExchange(ref session, null, null);
                             return current != null && current.TryActivate(token);
-                        });
+                        }, !NativeToastTrialHost.IsTrial(Environment.GetCommandLineArgs()));
                         Interlocked.Exchange(ref session, window.AttachNativeNotifications(trial.Send));
                     }
                     catch (Exception error)
                     {
                         if (trial != null) { trial.Dispose(); trial = null; }
-                        ConfigStore.Log(new InvalidOperationException("Native notification trial unavailable; using legacy transport.", error));
+                        ConfigStore.Log(new InvalidOperationException("Native notification registration unavailable; using legacy transport.", error));
                     }
                 }
                 app.Run(window);

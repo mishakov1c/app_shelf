@@ -540,8 +540,98 @@ namespace AppShelf
         }
     }
 
-    // Opt-in live integration. Unique session identity, no permanent product
-    // AUMID, no cold-start navigation, no replacement of existing keys.
+    // Fixed product identity, retained across normal exit and EXE moves.
+    // Operates on the caller's HKCU Classes root; tests supply a private root.
+    internal static class NativeToastIdentity
+    {
+        internal const string AppId = "AppShelf.Desktop";
+        internal static readonly Guid ClassId = new Guid("0b73e04e-8dc6-4c08-a7a4-bc86fbf38d95");
+        internal const string OwnerName = "AppShelfNativeOwner";
+        internal const string OwnerValue = "AppShelf.NativeToast.v1";
+        internal static string AppKey { get { return @"AppUserModelId\" + AppId; } }
+        internal static string ClassKey { get { return @"CLSID\" + ClassId.ToString("B"); } }
+
+        private static void CheckOwner(RegistryKey root, string path)
+        {
+            using (RegistryKey key = root.OpenSubKey(path))
+                if (key != null && !String.Equals(key.GetValue(OwnerName, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string,
+                    OwnerValue, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Foreign native notification registration: " + path);
+        }
+
+        private static void EnsureKey(RegistryKey root, string path, Stack<Action> undo)
+        {
+            using (RegistryKey key = root.OpenSubKey(path))
+                if (key != null) return;
+            using (RegistryKey key = root.CreateSubKey(path))
+            {
+                if (key == null) throw new IOException("Could not create native notification registration.");
+                undo.Push(delegate { root.DeleteSubKeyTree(path, false); });
+            }
+        }
+
+        private static void SetString(RegistryKey root, string path, string name, string value, Stack<Action> undo)
+        {
+            using (RegistryKey key = root.OpenSubKey(path, true))
+            {
+                if (key == null) throw new IOException("Missing native notification registration.");
+                object old = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                if (old != null && key.GetValueKind(name) != RegistryValueKind.String)
+                    throw new InvalidOperationException("Unexpected notification registration value type.");
+                if (String.Equals(old as string, value, StringComparison.Ordinal)) return;
+                undo.Push(delegate
+                {
+                    using (RegistryKey restore = root.OpenSubKey(path, true))
+                    {
+                        if (restore == null) throw new IOException("Cannot roll back native notification registration.");
+                        if (old == null) restore.DeleteValue(name, false);
+                        else restore.SetValue(name, old, RegistryValueKind.String);
+                    }
+                });
+                key.SetValue(name, value, RegistryValueKind.String);
+            }
+        }
+
+        internal static void Ensure(RegistryKey root, string exe, Action initialize)
+        {
+            if (root == null) throw new ArgumentNullException("root");
+            if (initialize == null) throw new ArgumentNullException("initialize");
+            string command = NativeToastTrialHost.LocalServerCommand(exe);
+            CheckOwner(root, AppKey);
+            CheckOwner(root, ClassKey);
+            // Refuse an unexpected activator even on a marked registration.
+            using (RegistryKey key = root.OpenSubKey(AppKey))
+            {
+                object old = key == null ? null : key.GetValue("CustomActivator", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                if (old != null && !String.Equals(old as string, ClassId.ToString("B"), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Unexpected native notification activator.");
+            }
+            Stack<Action> undo = new Stack<Action>();
+            try
+            {
+                EnsureKey(root, ClassKey, undo);
+                SetString(root, ClassKey, OwnerName, OwnerValue, undo);
+                string server = ClassKey + @"\LocalServer32";
+                EnsureKey(root, server, undo);
+                SetString(root, server, "", command, undo);
+                EnsureKey(root, AppKey, undo);
+                SetString(root, AppKey, OwnerName, OwnerValue, undo);
+                SetString(root, AppKey, "DisplayName", "AppShelf", undo);
+                SetString(root, AppKey, "CustomActivator", ClassId.ToString("B"), undo);
+                initialize();
+                undo.Clear();
+            }
+            catch
+            {
+                while (undo.Count > 0)
+                    try { undo.Pop()(); } catch (Exception error) { ConfigStore.Log(error); }
+                throw;
+            }
+        }
+    }
+
+    // Default durable identity, or the older opt-in GUID-scoped trial.
+    // No cold-start navigation, no modification of Windows sound/notification settings.
     internal sealed class NativeToastTrialHost : IDisposable
     {
         internal const string TrialArgument = "--native-toast-trial";
@@ -549,7 +639,7 @@ namespace AppShelf
         private readonly string appId, appKey, comKey, marker;
         private readonly NativeToastActivationCallback callback;
         private NativeToastClassRegistration registration;
-        private bool ownsApp, ownsCom;
+        private bool ownsApp, ownsCom, durableReady;
         private WinRtNotificationSender sender;
 
         internal static string LocalServerCommand(string exe)
@@ -564,23 +654,43 @@ namespace AppShelf
             return args != null && args.Length == 2 && args[1] == TrialArgument;
         }
 
+        internal static bool UseNative(string[] args)
+        {
+            if (args != null)
+                for (int i = 1; i < args.Length; i++)
+                    if (args[i] == "--legacy-notifications") return false;
+            return true;
+        }
+
         internal static bool IsInactiveActivation(string[] args)
         {
             // COM can append -Embedding. Never start AppShelf in this mode.
             return args != null && args.Length >= 2 && args[1] == ActivationArgument;
         }
 
-        internal NativeToastTrialHost(Func<string, bool> activate)
+        internal NativeToastTrialHost(Func<string, bool> activate, bool durable)
         {
-            Guid clsid = Guid.NewGuid();
+            Guid clsid = durable ? NativeToastIdentity.ClassId : Guid.NewGuid();
             marker = clsid.ToString("N");
-            appId = "AppShelf.NativeTrial." + marker;
+            appId = durable ? NativeToastIdentity.AppId : "AppShelf.NativeTrial." + marker;
             appKey = @"Software\Classes\AppUserModelId\" + appId;
             comKey = @"Software\Classes\CLSID\" + clsid.ToString("B");
             callback = new NativeToastActivationCallback(appId, activate);
             try
             {
-                string command = LocalServerCommand(Process.GetCurrentProcess().MainModule.FileName);
+                string exe = Process.GetCurrentProcess().MainModule.FileName;
+                if (durable)
+                {
+                    using (RegistryKey classes = Registry.CurrentUser.OpenSubKey(@"Software\Classes", true))
+                        NativeToastIdentity.Ensure(classes, exe, delegate
+                        {
+                            registration = new NativeToastClassRegistration(clsid, callback);
+                            sender = new WinRtNotificationSender(appId);
+                        });
+                    durableReady = true;
+                    return;
+                }
+                string command = LocalServerCommand(exe);
                 using (RegistryKey existing = Registry.CurrentUser.OpenSubKey(comKey))
                     if (existing != null) throw new InvalidOperationException("Native trial CLSID collision.");
                 using (RegistryKey existing = Registry.CurrentUser.OpenSubKey(appKey))
@@ -635,7 +745,7 @@ namespace AppShelf
                 registration = null;
                 try
                 {
-                    if (ownsApp)
+                    if (ownsApp || durableReady)
                     {
                         Type manager = WinRtNotificationSender.Resolve("Windows.UI.Notifications.ToastNotificationManager", "Windows.UI");
                         object history = manager.GetProperty("History").GetValue(null, null);
@@ -646,7 +756,7 @@ namespace AppShelf
                 catch (Exception error) { ConfigStore.Log(error); }
                 try { RemoveOwnKey(appKey, ownsApp); } catch (Exception error) { ConfigStore.Log(error); }
                 try { RemoveOwnKey(comKey, ownsCom); } catch (Exception error) { ConfigStore.Log(error); }
-                ownsApp = ownsCom = false;
+                ownsApp = ownsCom = durableReady = false;
             }
         }
     }

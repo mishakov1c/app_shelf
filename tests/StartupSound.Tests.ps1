@@ -785,6 +785,56 @@ public static class StartupSoundTests
             try { NativeToastTrialHost.LocalServerCommand(path + "\""); } catch (ArgumentException) { rejected = true; }
             Assert(rejected, "Unquoted server path accepted");
         });
+        Case("durable notification identity preserves settings and rolls back owned changes", delegate {
+            string path = @"Software\AppShelf.Tests\NativeIdentity-" + Guid.NewGuid().ToString("N");
+            string first = Path.Combine(ConfigStore.DirectoryPath, "Old location", "AppShelf.exe");
+            string moved = Path.Combine(ConfigStore.DirectoryPath, "New location", "AppShelf.exe");
+            try
+            {
+                using (Microsoft.Win32.RegistryKey root = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(path))
+                {
+                    int initialized = 0;
+                    bool rejected = false;
+                    try { NativeToastIdentity.Ensure(root, first, delegate { throw new IOException("Injected startup failure"); }); }
+                    catch (IOException) { rejected = true; }
+                    using (Microsoft.Win32.RegistryKey key = root.OpenSubKey(NativeToastIdentity.AppKey))
+                        Assert(rejected && key == null, "Failed install left app registration");
+                    using (Microsoft.Win32.RegistryKey key = root.OpenSubKey(NativeToastIdentity.ClassKey))
+                        Assert(key == null, "Failed install left COM registration");
+                    NativeToastIdentity.Ensure(root, first, delegate { initialized++; });
+                    using (Microsoft.Win32.RegistryKey key = root.OpenSubKey(NativeToastIdentity.AppKey, true))
+                    {
+                        Assert((string)key.GetValue(NativeToastIdentity.OwnerName) == NativeToastIdentity.OwnerValue &&
+                            (string)key.GetValue("CustomActivator") == NativeToastIdentity.ClassId.ToString("B"), "Incorrect durable identity");
+                        key.SetValue("UnrelatedValue", "keep");
+                    }
+                    rejected = false;
+                    try { NativeToastIdentity.Ensure(root, moved, delegate { throw new IOException("Injected moved EXE failure"); }); }
+                    catch (IOException) { rejected = true; }
+                    using (Microsoft.Win32.RegistryKey key = root.OpenSubKey(NativeToastIdentity.ClassKey + @"\LocalServer32"))
+                        Assert(rejected && (string)key.GetValue("") == NativeToastTrialHost.LocalServerCommand(first), "Failed move did not roll back");
+                    NativeToastIdentity.Ensure(root, moved, delegate { initialized++; });
+                    NativeToastIdentity.Ensure(root, moved, delegate { initialized++; });
+                    using (Microsoft.Win32.RegistryKey key = root.OpenSubKey(NativeToastIdentity.ClassKey + @"\LocalServer32"))
+                        Assert((string)key.GetValue("") == NativeToastTrialHost.LocalServerCommand(moved), "Moved executable not registered");
+                    using (Microsoft.Win32.RegistryKey key = root.OpenSubKey(NativeToastIdentity.AppKey))
+                        Assert((string)key.GetValue("UnrelatedValue") == "keep", "Unrelated data overwritten");
+                    Assert(initialized == 3, "Unexpected initialization count");
+                    using (Microsoft.Win32.RegistryKey key = root.OpenSubKey(NativeToastIdentity.ClassKey, true))
+                        key.SetValue(NativeToastIdentity.OwnerName, "foreign");
+                    rejected = false;
+                    try { NativeToastIdentity.Ensure(root, first, delegate { initialized++; }); }
+                    catch (InvalidOperationException) { rejected = true; }
+                    using (Microsoft.Win32.RegistryKey key = root.OpenSubKey(NativeToastIdentity.ClassKey + @"\LocalServer32"))
+                        Assert(rejected && initialized == 3 && (string)key.GetValue("") == NativeToastTrialHost.LocalServerCommand(moved), "Foreign registration changed");
+                }
+            }
+            finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(path, false); }
+            Assert(NativeToastTrialHost.UseNative(new[] { first }) &&
+                NativeToastTrialHost.UseNative(new[] { first, "--tray" }) &&
+                !NativeToastTrialHost.UseNative(new[] { first, "--tray", "--legacy-notifications" }),
+                "Default/escape hatch transport policy incorrect");
+        });
         Case("notification navigation requires identified request", delegate {
             NotificationKind[] kinds = { NotificationKind.CoreUpdate, NotificationKind.PluginUpdate, NotificationKind.MixedUpdates,
                 NotificationKind.NewPlugin, NotificationKind.Reminder, NotificationKind.Countdown, NotificationKind.Pomodoro, NotificationKind.Plugin };

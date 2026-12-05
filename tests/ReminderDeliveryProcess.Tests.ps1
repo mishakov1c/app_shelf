@@ -214,7 +214,7 @@ public static class DeliveryProcessCheck {
     foreach ($stage in @('late-tray','recover-ack','after-ack','on-time','snooze','after-snooze')) {
         $out = Join-Path $temp ($stage + '.out')
         $err = Join-Path $temp ($stage + '.err')
-        $arguments = @($stage)
+        $arguments = @($stage, '--legacy-notifications')
         if ($stage -ne 'on-time' -and $stage -ne 'snooze') { $arguments += '--tray' }
         $process = Start-Process -FilePath $options.OutputAssembly -ArgumentList $arguments -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
         $handle = $process.Handle
