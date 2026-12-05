@@ -5,6 +5,21 @@
 
 ## [Unreleased]
 
+## [2.33.0-beta.1] — 2026-12-05
+
+### Русский
+- Единая служба уведомлений, типизированные действия, глобальный режим «Не беспокоить» на текущий сеанс, звуковые профили с выбором звука, предпросмотром и громкостью; уведомления о появлении новых плагинов.
+- Экспериментальные системные уведомления Windows с переходом к конкретному источнику доступны только при запуске `AppShelf.exe --native-toast-trial`. Для проверки полностью завершите AppShelf через трей, затем запустите установленный EXE с этим аргументом. Обычный запуск сохраняет прежний транспорт NotifyIcon.
+- Временная регистрация COM/AUMID принадлежит только пробному сеансу; при штатном завершении удаляются собственные ключи и история. Принудительное завершение может оставить временные ключи. Активация после выхода не запускает приложение. Постоянная идентичность и нативный транспорт по умолчанию не входят в бету.
+- Полная регрессия предыдущего функционально идентичного коммита: 31 скрипт, StartupSound 55/55, Package6Ui 96/96, аудит 36/36; процессный тест устаревшей активации прошёл. Релизный CI повторно проверяет сборку и обновления. Ручная проверка реальной активации Windows остаётся обязательной. Перед обновлением сохраните резервную копию.
+
+### English
+- Unified notification service, typed actions, session-wide mute, sound profiles with sound selection, preview and volume, and notifications about newly available plugins.
+- Experimental native Windows notifications with source-specific activation are opt-in via `AppShelf.exe --native-toast-trial`. Exit AppShelf via its tray menu before starting the installed EXE with this argument. Normal startup retains the legacy NotifyIcon transport.
+- The COM/AUMID registration belongs to the trial session only; normal shutdown removes its own keys and history. Forced termination may leave temporary keys. Stale activation does not launch the application. Durable identity and default native delivery are excluded from this beta.
+- The preceding functionally identical commit passed 31 regression scripts, StartupSound 55/55, Package6Ui 96/96 and independent audit 36/36, including the stale activation process test. Release CI repeats validation and update checks. Real Windows activation requires desktop acceptance. Back up before updating.
+
+
 ## [2.32.0] — 2026-12-04
 
 ### Русский
