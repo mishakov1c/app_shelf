@@ -786,6 +786,22 @@ public static class Package6Tests
                     PluginWidgetView.CompactIndicatorText("Network", "Network: 572 ms") == "572 ms" &&
                     PluginWidgetView.CompactIndicatorText("Network", "Network unavailable") == "Network unavailable",
                     "Exact duplicate removal lost information");
+                PluginWidget compactWidget = new PluginWidget { Id = "country", Title = "Exit country", Kind = "indicator",
+                    HideIndicatorTitle = true, Elements = new[] { new PluginWidgetElement { Type = "text", Label = "SE · Sweden" },
+                    new PluginWidgetElement { Type = "action", Label = "Details", CommandId = "open" } } };
+                Border valueOnly = PluginWidgetView.Create(compactWidget, delegate(string id) {
+                    Assert(id == "open", "Value-only indicator lost action"); return Task.FromResult(true);
+                });
+                Assert(Controls<WrapPanel>(valueOnly).Exists(x => x.Children.Count == 1 &&
+                    ((TextBlock)x.Children[0]).Text == "SE · Sweden"), "Opt-in compact indicator still has title");
+                Assert(Convert.ToString(((Button)valueOnly.Child).ToolTip).Contains("Exit country") &&
+                    PluginWidgetView.IndicatorSummary(compactWidget).Contains("Exit country"), "Title lost from tooltip/overflow");
+                compactWidget.HideIndicatorTitle = false;
+                compactWidget.Elements[0].Label = "Unavailable";
+                Border unavailable = PluginWidgetView.Create(compactWidget, null);
+                Assert(Controls<WrapPanel>(unavailable).Exists(x => x.Children.Count == 2 &&
+                    ((TextBlock)x.Children[0]).Text == "Exit country" && ((TextBlock)x.Children[1]).Text == "Unavailable"),
+                    "Ordinary indicator lost title");
                 Click(primary); Drain(); Assert(indicatorCalls == 1, "Indicator action not invoked");
                 List<Button> buttons = Controls<Button>(view);
                 Assert(buttons.Count == 2 && buttons[0].IsEnabled && !Controls<Button>(indicator)[0].IsEnabled,

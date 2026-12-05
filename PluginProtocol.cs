@@ -36,6 +36,7 @@ namespace AppShelf
         [DataMember(Name = "elements", IsRequired = true)] public PluginWidgetElement[] Elements { get; set; }
         [DataMember(Name = "layouts", EmitDefaultValue = false)] public PluginWidgetLayout[] Layouts { get; set; }
         [DataMember(Name = "defaultSize", EmitDefaultValue = false)] public string DefaultSize { get; set; }
+        [DataMember(Name = "hideIndicatorTitle", EmitDefaultValue = false)] public bool HideIndicatorTitle { get; set; }
 
         internal string PreferredSize { get { return DefaultSize ?? (Kind == "tile" ? "quarter" : "full"); } }
         internal bool SupportsSize(string size)

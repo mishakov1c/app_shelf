@@ -43,7 +43,7 @@ namespace AppShelf
             }
 
             // A simple indicator has one label, optionally one whole-surface action.
-            // Keep richer widgets on the existing layout; no protocol changes.
+            // Keep richer widgets on the existing layout; optional hint applies only to simple indicators.
             PluginWidgetElement simpleText = null;
             if (indicator)
             {
@@ -57,6 +57,7 @@ namespace AppShelf
                 if (visibleCount != 1) simpleText = null;
             }
             bool compact = simpleText != null;
+            bool hideTitle = compact && widget.HideIndicatorTitle && !String.IsNullOrWhiteSpace(simpleText.Label);
             TextBlock title = Literal(widget.Title, indicator ? 12 : tile ? 13 : 15, FluentUi.Foreground);
             title.FontWeight = FontWeights.SemiBold;
             title.Margin = compact ? new Thickness(0, 0, 6, 0) : new Thickness(0, 0, 0, indicator ? 4 : 8);
@@ -65,7 +66,7 @@ namespace AppShelf
             if (compact)
             {
                 title.MaxWidth = 200;
-                elements.Children.Add(title);
+                if (!hideTitle) elements.Children.Add(title);
                 frame.ToolTip = widget.Title + "\n" + simpleText.Label;
             }
             else body.Children.Add(title);
@@ -82,7 +83,7 @@ namespace AppShelf
                 switch (element.Type)
                 {
                     case "text":
-                        view = Literal(compact ? CompactIndicatorText(widget.Title, element.Label) : element.Label, 12, FluentUi.Secondary);
+                        view = Literal(compact ? CompactIndicatorText(widget.Title, element.Label) : element.Label, 12, hideTitle ? FluentUi.Foreground : FluentUi.Secondary);
                         break;
                     case "metric":
                         view = Metric(element, tile, indicator);
@@ -1151,6 +1152,7 @@ namespace AppShelf
             }
             bool same = !entry.Stale && entry.ProcessId == snapshot.ProcessId && entry.Version == version &&
                 entry.Title == widget.Title && Compatible(entry, widget) && Compatible(entry, entry.Snapshot) &&
+                entry.Snapshot.HideIndicatorTitle == widget.HideIndicatorTitle &&
                 SameElements(SelectedLayout(entry, entry.Snapshot).Elements, SelectedLayout(entry, widget).Elements);
             entry.ProcessId = snapshot.ProcessId;
             entry.Version = version;
