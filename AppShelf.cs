@@ -3013,6 +3013,7 @@ namespace AppShelf
         private WrapPanel _countdownPresets;
         private DispatcherTimer _rdpTimer;
         private bool _pomodoroRunning;
+        private bool _pomodoroPaused;
         private int _pomodoroPhase; // 0 = work, 1 = short break, 2 = long break
         private int _completedPomodoros;
         private TimeSpan _pomodoroRemaining;
@@ -7938,6 +7939,7 @@ namespace AppShelf
             {
                 bool workFinished = _pomodoroPhase == 0;
                 _pomodoroRunning = false;
+                _pomodoroPaused = false;
                 if (workFinished)
                 {
                     _completedPomodoros++;
@@ -7963,26 +7965,38 @@ namespace AppShelf
             string clock = (seconds / 60).ToString("00") + ":" + (seconds % 60).ToString("00");
             if (_pomodoro != null)
                 _pomodoro.Text = UiLanguage.T("Помодоро: ", "Pomodoro: ") + PomodoroPhaseName() + " " + clock +
-                    (_pomodoroRunning ? " ▶" : " ⏸");
+                    (_pomodoroRunning ? " ▶" : _pomodoroPaused ? " ⏸" : "");
             if (_pomodoroClock != null) _pomodoroClock.Text = clock;
             if (_pomodoroStage != null)
-                _pomodoroStage.Text = PomodoroPhaseName() + UiLanguage.T(" · завершено рабочих этапов: ", " · completed work phases: ") + _completedPomodoros;
+                _pomodoroStage.Text = PomodoroPhaseName() + " · " +
+                    (_pomodoroRunning ? UiLanguage.T("идёт отсчёт", "running") :
+                    _pomodoroPaused ? UiLanguage.T("пауза", "paused") : UiLanguage.T("готов к запуску", "ready")) +
+                    UiLanguage.T(" · завершено: ", " · completed: ") + _completedPomodoros;
             if (_pomodoroToggle != null)
-                _pomodoroToggle.Content = _pomodoroRunning ? UiLanguage.T("Пауза", "Pause") : UiLanguage.T("Старт", "Start");
+                _pomodoroToggle.Content = _pomodoroRunning ? UiLanguage.T("Пауза", "Pause") :
+                    _pomodoroPaused ? UiLanguage.T("Продолжить", "Resume") : UiLanguage.T("Старт", "Start");
         }
 
         private void TogglePomodoro()
         {
+            if (!_config.ShowPomodoro) return;
             if (_pomodoroRunning)
             {
+                if (DateTime.UtcNow >= _pomodoroDeadlineUtc)
+                {
+                    TickPomodoro();
+                    return;
+                }
                 _pomodoroRemaining = PomodoroRemainingNow();
                 _pomodoroRunning = false;
+                _pomodoroPaused = true;
             }
             else
             {
                 if (_pomodoroRemaining <= TimeSpan.Zero) _pomodoroRemaining = PomodoroPhaseDuration();
                 _pomodoroDeadlineUtc = DateTime.UtcNow + _pomodoroRemaining;
                 _pomodoroRunning = true;
+                _pomodoroPaused = false;
             }
             UpdatePomodoroUi();
         }
@@ -7990,8 +8004,24 @@ namespace AppShelf
         private void ResetPomodoro(bool skip)
         {
             _pomodoroRunning = false;
+            _pomodoroPaused = false;
+            // Skipping work does not count as a completed work phase.
             if (skip) _pomodoroPhase = _pomodoroPhase == 0 ? 1 : 0;
             _pomodoroRemaining = PomodoroPhaseDuration();
+            UpdatePomodoroUi();
+        }
+
+        private void RestartPomodoroCycle()
+        {
+            _pomodoroPhase = 0;
+            _completedPomodoros = 0;
+            ResetPomodoro(false);
+        }
+
+        private void ApplyPomodoroIntervalsToIdlePhase()
+        {
+            if (!_pomodoroRunning && !_pomodoroPaused)
+                _pomodoroRemaining = PomodoroPhaseDuration();
             UpdatePomodoroUi();
         }
 
@@ -8006,8 +8036,8 @@ namespace AppShelf
             }
             Window dialog = new Window
             {
-                Title = UiLanguage.T("AppShelf — Помодоро", "AppShelf — Pomodoro"), Owner = this, Width = 540, Height = 480,
-                MinWidth = 500, MinHeight = 450,
+                Title = UiLanguage.T("AppShelf — Помодоро", "AppShelf — Pomodoro"), Owner = this, Width = 580, Height = 510,
+                MinWidth = 540, MinHeight = 500,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             FluentUi.PrepareWindow(dialog);
@@ -8029,13 +8059,21 @@ namespace AppShelf
             _pomodoroToggle = ActionButton(UiLanguage.T("Старт", "Start"), true);
             _pomodoroToggle.Click += delegate { TogglePomodoro(); };
             buttons.Children.Add(_pomodoroToggle);
-            Button reset = ActionButton(UiLanguage.T("Сброс", "Reset"), false);
+            Button reset = ActionButton(UiLanguage.T("Сброс этапа", "Reset phase"), false);
+            reset.ToolTip = UiLanguage.T("Остановить и вернуть текущий этап к полной длительности.", "Stop and restore the full duration of the current phase.");
             reset.Click += delegate { ResetPomodoro(false); };
             buttons.Children.Add(reset);
             Button skip = ActionButton(UiLanguage.T("Следующий этап", "Next phase"), false);
+            skip.ToolTip = UiLanguage.T("Пропустить этап без зачёта работы. Следующий этап запускается вручную.", "Skip without counting work. Start the next phase manually.");
             skip.Click += delegate { ResetPomodoro(true); };
             buttons.Children.Add(skip);
-            panel.Children.Add(Text(UiLanguage.T("Интервалы, минут (применяются после сброса или к следующему этапу):", "Intervals in minutes (apply after reset or to the next phase):"), 12, MutedBrush));
+            Button restart = ActionButton(UiLanguage.T("Начать заново", "Restart cycle"), false);
+            restart.ToolTip = UiLanguage.T("Остановить отсчёт, вернуться к работе и обнулить число завершённых этапов.", "Stop, return to work and clear completed phases.");
+            restart.Click += delegate { RestartPomodoroCycle(); };
+            buttons.Children.Add(restart);
+            TextBlock intervalHint = Text(UiLanguage.T("Интервалы, минут. Для незапущенного этапа — сразу; для отсчёта на ходу или паузе — после сброса или на следующем этапе.", "Intervals, minutes. Apply immediately when ready; while running or paused, after reset or at the next phase."), 12, MutedBrush);
+            intervalHint.TextWrapping = TextWrapping.Wrap;
+            panel.Children.Add(intervalHint);
             WrapPanel settingRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 3) };
             panel.Children.Add(settingRow);
             TextBox work = PomodoroNumberBox(settingRow, UiLanguage.T("Работа", "Work"), _config.PomodoroWorkMinutes, 240, "PomodoroWork");
@@ -8074,6 +8112,7 @@ namespace AppShelf
                 pending.PomodoroShortMinutes = sb;
                 pending.PomodoroLongMinutes = lb;
                 if (!SaveConfigChanges(pending)) return;
+                ApplyPomodoroIntervalsToIdlePhase();
                 ShowStatusMessage(UiLanguage.T("Интервалы Помодоро сохранены.", "Pomodoro intervals saved."));
             };
             panel.Children.Add(apply);

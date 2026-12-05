@@ -272,6 +272,49 @@ public static class CountdownTests
                     (DateTime)Get(w, "_pomodoroDeadlineUtc") == deadline, "Save interrupted current phase");
             } finally { w.Close(); }
         });
+        Case("Pomodoro reset phase, skip and restart cycle have distinct semantics", delegate {
+            MainWindow w = Open(false); try {
+                Call(w, "ShowPomodoroWindow"); Drain();
+                Window d = (Window)Get(w, "_pomodoroWindow");
+                Live(w).PomodoroWorkMinutes = 1;
+                Call(w, "RestartPomodoroCycle");
+                Assert((TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromMinutes(1), "Initial work duration");
+                Click(ButtonNamed(d, "Старт")); Now = Now.AddMinutes(1); Call(w, "TickPomodoro");
+                Assert((int)Get(w, "_pomodoroPhase") == 1 && (int)Get(w, "_completedPomodoros") == 1 &&
+                    !(bool)Get(w, "_pomodoroRunning") && !(bool)Get(w, "_pomodoroPaused"), "Completed work not advanced");
+                TextBox work = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroWork"));
+                work.Text = "25"; Click(ButtonNamed(d, "Сохранить интервалы"));
+                Click(ButtonNamed(d, "Сброс этапа"));
+                Assert((int)Get(w, "_pomodoroPhase") == 1 && (int)Get(w, "_completedPomodoros") == 1 &&
+                    (TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromMinutes(5), "Reset changed phase or count");
+                Click(ButtonNamed(d, "Начать заново"));
+                Assert((int)Get(w, "_pomodoroPhase") == 0 && (int)Get(w, "_completedPomodoros") == 0 &&
+                    (TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromMinutes(25) &&
+                    !(bool)Get(w, "_pomodoroRunning") && !(bool)Get(w, "_pomodoroPaused"), "Restart did not restore fresh work");
+                Click(ButtonNamed(d, "Следующий этап"));
+                Assert((int)Get(w, "_pomodoroPhase") == 1 && (int)Get(w, "_completedPomodoros") == 0, "Skipped work counted");
+                Click(ButtonNamed(d, "Следующий этап"));
+                Assert((int)Get(w, "_pomodoroPhase") == 0, "Skipped break did not return to work");
+            } finally { w.Close(); }
+        });
+        Case("Pomodoro save applies ready duration immediately but preserves paused remainder", delegate {
+            MainWindow w = Open(false); try {
+                Call(w, "ShowPomodoroWindow"); Drain();
+                Window d = (Window)Get(w, "_pomodoroWindow");
+                TextBox work = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroWork"));
+                work.Text = "1"; Click(ButtonNamed(d, "Сохранить интервалы"));
+                Assert((TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromMinutes(1), "Ready duration not updated");
+                Click(ButtonNamed(d, "Старт")); Now = Now.AddSeconds(10); Click(ButtonNamed(d, "Пауза"));
+                Assert((bool)Get(w, "_pomodoroPaused") && (TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromSeconds(50), "Pause failed");
+                work.Text = "25"; Click(ButtonNamed(d, "Сохранить интервалы"));
+                Assert((TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromSeconds(50) && (bool)Get(w, "_pomodoroPaused"), "Save changed paused remainder");
+                Click(ButtonNamed(d, "Продолжить"));
+                Assert((DateTime)Get(w, "_pomodoroDeadlineUtc") == Now.AddSeconds(50), "Resume did not retain pause");
+                Click(ButtonNamed(d, "Сброс этапа"));
+                Assert((TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromMinutes(25) &&
+                    !(bool)Get(w, "_pomodoroPaused") && !(bool)Get(w, "_pomodoroRunning"), "Reset did not apply new duration");
+            } finally { w.Close(); }
+        });
         foreach (bool minimum in new bool[] { false, true }) foreach (double scale in new double[] { 1, 1.25, 1.5 }) { bool min = minimum; double s = scale; Case("real WPF layout scale=" + s + " minimum=" + min, delegate {
             MainWindow w = Open(false); try { Show(w); Window d = Dialog(w); d.Width = (min ? d.MinWidth : d.Width) * s; d.Height = (min ? d.MinHeight : d.Height) * s; ((FrameworkElement)d.Content).LayoutTransform = new ScaleTransform(s, s); Drain();
                 Picture(d, "countdown-" + s.ToString(System.Globalization.CultureInfo.InvariantCulture) + (min ? "-min" : ""));
