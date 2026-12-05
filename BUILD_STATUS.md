@@ -8,13 +8,13 @@
 | AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47495243016) · release-beta: AppShelf 2.33.0-beta.2 · 2026-12-05 07:40 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47494415151) · test: run full regression for the unified tabbed timer window · 2026-12-05 07:30 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47497851227) · docs: defer TimePicker stepper visual polish · 2026-12-05 08:11 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47494415151) · test: run full regression for the unified tabbed timer window · 2026-12-05 07:30 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | Мой день — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47275783718) · release: MyDayPlugin 0.2.3 · 2026-12-04 05:41 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Мой день — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47296339149) · docs: update agreed plugin priorities after AppShelf 2.31.0 · 2026-12-04 08:18 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Буфер обмена — публикация stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46901617418) · release: ClipboardPlugin 0.5.6 stable · 2026-12-02 14:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf_clipboard/actions) |
 | Буфер обмена — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46901617781) · release: ClipboardPlugin 0.5.6 stable · 2026-12-02 14:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf_clipboard/actions) |
-| Сеть — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_network/actions/runs/47153167479) · release-preview: NetworkPlugin 1.2.3 · 2026-12-03 16:39 UTC | [Actions](https://github.com/mishakov1c/app_shelf_network/actions) |
-| Сеть — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_network/actions/runs/47492121594) · test: prepare NetworkPlugin 1.2.4 candidate and verify upgrade from 1… · 2026-12-05 07:03 UTC | [Actions](https://github.com/mishakov1c/app_shelf_network/actions) |
+| Сеть — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_network/actions/runs/47497530488) · release-preview: NetworkPlugin 1.2.4 · 2026-12-05 08:08 UTC | [Actions](https://github.com/mishakov1c/app_shelf_network/actions) |
+| Сеть — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_network/actions/runs/47497530488) · release-preview: NetworkPlugin 1.2.4 · 2026-12-05 08:08 UTC | [Actions](https://github.com/mishakov1c/app_shelf_network/actions) |
 
 Источник: последние 100 запусков каждого публичного репозитория. «—» означает отсутствие подходящего запуска в этом окне, а не успех. Статус релизного workflow не заменяет проверку опубликованного файла.
 
