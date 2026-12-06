@@ -169,16 +169,35 @@ public static class PluginRuntimeTests {
             store.Install(bg2,delegate { return true; },bg,runtime.BeforePackageCommit);
             Assert(Exited(second),"update stopped old process");
             State(runtime,bg,"idle");
+            // 2.33.0: an update preserves the user enable state; the runtime restarts the plugin.
+            Assert(runtime.State(bg).RestartPending,"update restart expected");
             Assert(store.ReadInstalled(bg).Version=="2.0.0","new version");
-            Assert(!store.List().Find(delegate(InstalledPlugin p){return p.Id==bg;}).Enabled,"update disabled");
+            Assert(store.IsEnabled(bg) && store.List().Find(delegate(InstalledPlugin p){return p.Id==bg;}).Enabled,"update keeps enable state");
             Assert(File.Exists(Path.Combine(data,"started")),"update kept data");
-            runtime.SetEnabledAsync(bg,true).GetAwaiter().GetResult(); State(runtime,bg,"running");
+            Assert(runtime.StartUpdatedAsync(bg).GetAwaiter().GetResult(),"automatic restart attempted");
+            State(runtime,bg,"running");
             int third=Pid(data);
+            Assert(third!=second && !runtime.State(bg).RestartPending,"automatic restart replaced the process");
+            // A failed automatic restart is reported once and never retried automatically.
+            string bg3=Package(root,exe,bg,"3.0.0",true);
+            File.WriteAllText(Path.Combine(data,"mode"),"hello-hang");
+            store.Install(bg3,delegate { return true; },bg,runtime.BeforePackageCommit);
+            State(runtime,bg,"idle");
+            Assert(runtime.State(bg).RestartPending,"second update restart expected");
+            try { runtime.StartUpdatedAsync(bg).GetAwaiter().GetResult(); throw new Exception("failed automatic restart accepted"); }
+            catch(TimeoutException) { count++; }
+            State(runtime,bg,"error");
+            Assert(!runtime.State(bg).RestartPending,"failed restart clears the expectation");
+            runtime.StartBackgroundsAsync().GetAwaiter().GetResult();
+            State(runtime,bg,"error");
+            File.Delete(Path.Combine(data,"mode"));
+            runtime.StartAsync(bg,true).GetAwaiter().GetResult(); State(runtime,bg,"running");
+            int recovered=Pid(data);
             File.WriteAllText(Path.Combine(data,"mode"),"crash");
             runtime.CheckHealthAsync().GetAwaiter().GetResult(); State(runtime,bg,"error");
-            Assert(Exited(third),"crash process exited");
+            Assert(Exited(recovered),"crash process exited");
             runtime.StartBackgroundsAsync().GetAwaiter().GetResult();
-            Assert(Pid(data)==third,"no automatic retry");
+            Assert(Pid(data)==recovered,"no automatic retry");
             File.Delete(Path.Combine(data,"mode"));
             runtime.StartAsync(bg,true).GetAwaiter().GetResult(); State(runtime,bg,"running");
             int fourth=Pid(data);
@@ -192,6 +211,12 @@ public static class PluginRuntimeTests {
             int fifth=Pid(data);
             runtime.SetEnabledAsync(bg,false).GetAwaiter().GetResult();
             Assert(Exited(fifth),"disable stopped process"); State(runtime,bg,"idle");
+            // A disabled plugin stays disabled through an update; nothing is started.
+            store.Install(Package(root,exe,bg,"4.0.0",true),delegate { return true; },bg,runtime.BeforePackageCommit);
+            Assert(store.ReadInstalled(bg).Version=="4.0.0","disabled update installed");
+            Assert(!runtime.StartUpdatedAsync(bg).GetAwaiter().GetResult(),"disabled update not restarted");
+            State(runtime,bg,"idle");
+            Assert(Exited(Pid(data)),"disabled update started no process");
             File.WriteAllText(Path.Combine(data,"mode"),"hello-hang");
             try { runtime.SetEnabledAsync(bg,true).GetAwaiter().GetResult(); throw new Exception("hung hello accepted"); }
             catch(TimeoutException) { count++; }

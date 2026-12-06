@@ -446,6 +446,8 @@ namespace AppShelf
         internal string Version { get; set; }
         internal int ProcessId { get; set; }
         internal PluginCommand[] Commands { get; set; }
+        // An update stopped the process and the enabled plugin is expected to restart.
+        internal bool RestartPending { get; set; }
     }
 
     internal sealed class PluginDelivery
@@ -556,6 +558,7 @@ namespace AppShelf
             internal string Status = "idle";
             internal string Error;
             internal DateTime LastNoticeUtc;
+            internal bool RestartPending;
         }
 
         private sealed class Reservation : IDisposable
@@ -619,7 +622,7 @@ namespace AppShelf
                 if (!slots.TryGetValue(id, out slot)) return new PluginRuntimeState { Status = "idle" };
                 if (slot.Status == "running" && slot.Child != null && slot.Child.HasExited)
                     return new PluginRuntimeState { Status = "error", Error = PluginPackageStore.LocalizeText("Процесс плагина завершился.", "Plugin process exited.") };
-                return new PluginRuntimeState { Status = slot.Status, Error = slot.Error,
+                return new PluginRuntimeState { Status = slot.Status, Error = slot.Error, RestartPending = slot.RestartPending,
                     Version = slot.Child == null ? null : slot.Child.Manifest.Version,
                     ProcessId = slot.Child == null ? 0 : slot.Child.ProcessId,
                     Commands = slot.Status == "running" && slot.Child != null ?
@@ -638,7 +641,13 @@ namespace AppShelf
 
         private void SetState(Slot slot, string state, string error = null)
         {
-            lock (sync) { slot.Status = state; slot.Error = error; }
+            lock (sync)
+            {
+                slot.Status = state; slot.Error = error;
+                // Any terminal start outcome closes the expected restart window;
+                // an error or a running process must not stay marked as starting.
+                if (state == "running" || state == "error") slot.RestartPending = false;
+            }
         }
 
         private void CheckOpen()
@@ -850,7 +859,12 @@ namespace AppShelf
             return Run(delegate
             {
                 Slot slot = GetSlot(id);
-                if (!enabled) StopSlot(slot);
+                if (!enabled)
+                {
+                    // A user-initiated disable ends any expected post-update restart.
+                    lock (sync) slot.RestartPending = false;
+                    StopSlot(slot);
+                }
                 store.SetEnabled(id, enabled);
                 if (enabled)
                 {
@@ -880,8 +894,34 @@ namespace AppShelf
         {
             operations.Wait(lifetime.Token);
             Reservation reservation = new Reservation(operations);
-            try { CheckOpen(); StopSlot(GetSlot(id)); return reservation; }
+            try
+            {
+                CheckOpen();
+                Slot slot = GetSlot(id);
+                StopSlot(slot);
+                // The stop is temporary for an update: an enabled plugin is expected
+                // to restart, so the compact footer may show a starting state.
+                lock (sync) slot.RestartPending = true;
+                return reservation;
+            }
             catch { reservation.Dispose(); throw; }
+        }
+
+        // After a successful update, restore the user's pre-update enable state.
+        // Mirrors startup scanning: only background-capable plugins are started
+        // automatically, a failed start is reported once and is never retried
+        // automatically, and a disabled plugin stays disabled.
+        internal async Task<bool> StartUpdatedAsync(string id)
+        {
+            Slot slot = GetSlot(id);
+            if (!store.IsEnabled(id))
+            {
+                lock (sync) slot.RestartPending = false;
+                return false;
+            }
+            try { await Run(delegate { StartCore(id, false, true); }).ConfigureAwait(false); }
+            finally { lock (sync) slot.RestartPending = false; }
+            return true;
         }
 
         internal async Task StartBackgroundsAsync()

@@ -807,7 +807,8 @@ namespace AppShelf
                                     pluginStatus.Text = await PluginManagerWindow.RunOnlineUpdate(dialog, store, GetPluginRuntime(),
                                         _config.BackupDirectory, BackupAutomation.BeforeUpdateEnabled(_config), plugin,
                                         delegate(string message) { pluginStatus.Text = message; },
-                                        delegate(PluginManifest installed) { updatedPlugins[installed.Id] = installed.Version; });
+                                        delegate(PluginManifest installed) { updatedPlugins[installed.Id] = installed.Version; },
+                                        HandlePluginUpdateRestart);
                                 }
                                 catch (Exception error) { ConfigStore.Log(error); pluginStatus.Text = error.Message; }
                                 finally

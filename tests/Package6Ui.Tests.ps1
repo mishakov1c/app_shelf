@@ -91,6 +91,7 @@ public static class Package6Tests
     private static Action<Window> settings;
     private static Action<Window> backup, automaticUpdates;
     private static int onlineUpdateOutcome;
+    private static int onlineUpdateInstalls;
     private static string MakeUpdateFixture(string id, string version)
     {
         string path = Path.Combine(ConfigStore.DirectoryPath, id + "-" + version + ".asplugin");
@@ -104,13 +105,21 @@ public static class Package6Tests
         return path;
     }
     internal static Task<string> RunTestOnlineUpdate(Window owner, PluginPackageStore store, PluginRuntime runtime,
-        string backupRoot, bool backupBeforeUpdate, InstalledPlugin plugin, Action<string> report, Action<PluginManifest> installed)
+        string backupRoot, bool backupBeforeUpdate, InstalledPlugin plugin, Action<string> report, Action<PluginManifest> installed,
+        Action<string, Exception> restarted)
     {
         if (onlineUpdateOutcome != 1) return Task.FromResult(onlineUpdateOutcome == 2 ? "Downloaded only" : "Canceled");
-        PluginManifest result = store.Install(MakeUpdateFixture(plugin.Id, "1.1.0"), delegate { return true; },
+        // Each simulated update installs a strictly newer fixture version.
+        string fixtureVersion = "1." + (System.Threading.Interlocked.Increment(ref onlineUpdateInstalls)) + ".0";
+        PluginManifest result = store.Install(MakeUpdateFixture(plugin.Id, fixtureVersion), delegate { return true; },
             plugin.Id, runtime.BeforePackageCommit);
         installed(result);
-        return Task.FromResult("Installed");
+        // Mirror the production follow-up for the automatic post-update restart.
+        Exception failure = null;
+        try { runtime.StartUpdatedAsync(result.Id).GetAwaiter().GetResult(); }
+        catch (Exception error) { failure = error; }
+        if (restarted != null) restarted(result.Id, failure);
+        return Task.FromResult(failure == null ? "Installed and restarted" : "Installed, restart failed");
     }
     private static int automaticCoreCalls, manualCoreCalls;
     private static System.Threading.ManualResetEvent automaticCheckGate;
@@ -178,6 +187,16 @@ public static class Package6Tests
         List<T> list = new List<T>(); if (root is T) list.Add((T)root);
         foreach (object child in LogicalTreeHelper.GetChildren(root)) if (child is DependencyObject) list.AddRange(Controls<T>((DependencyObject)child));
         return list;
+    }
+    // The compact indicator tooltip lives on the chip border inside the indicator host.
+    private static string BorderToolTip(DependencyObject root)
+    {
+        foreach (Border border in Controls<Border>(root))
+        {
+            string tip = border.ToolTip as string;
+            if (tip != null) return tip;
+        }
+        return null;
     }
     private static Button ButtonNamed(Window w, string text)
     {
@@ -718,6 +737,69 @@ public static class Package6Tests
             Click((MenuItem)item.ContextMenu.Items[1]);
             Assert(workspace.IndicatorHost.Visibility == Visibility.Collapsed && workspace.CaptureIndicators() == null &&
                 changes == 2, "Indicator removal did not collapse bottom strip");
+        });
+        Case("compact footer status for restarting and failed plugin indicators", delegate {
+            PluginRuntimeState state = new PluginRuntimeState { Status = "running", Version = "1.0.0", ProcessId = 42 };
+            PluginWidget first = new PluginWidget { Id = "net", Kind = "indicator", Title = "Network",
+                Elements = new[] { new PluginWidgetElement { Type = "text", Label = "Германия" } } };
+            PluginWidget second = new PluginWidget { Id = "net2", Kind = "indicator", Title = "Скорость",
+                Elements = new[] { new PluginWidgetElement { Type = "metric", Label = "Down", Value = "12 Мбит/с" } } };
+            PluginWidgetSnapshot snapshot = new PluginWidgetSnapshot { Version = "1.0.0", ProcessId = 42, Widgets = new[] { first, second } };
+            PluginWidgetWorkspace workspace = new PluginWidgetWorkspace(delegate { return state; },
+                delegate { return Task.FromResult(snapshot); }, delegate { return Task.FromResult(true); }, delegate {});
+            workspace.ConfigureAutomaticRefresh(delegate { return Task.FromResult(snapshot); });
+            Assert(workspace.AddIndicator("appshelf.network", "1.0.0", snapshot, "net") &&
+                workspace.AddIndicator("appshelf.network", "1.0.0", snapshot, "net2"), "Indicators not added");
+            WrapPanel panel = workspace.IndicatorHost;
+            Window window = new Window { Width = 540, Height = 180, Content = panel, ShowInTaskbar = false };
+            try {
+                window.Show(); Drain();
+                ContentControl firstHost = (ContentControl)panel.Children[0];
+                ContentControl secondHost = (ContentControl)panel.Children[1];
+                double liveContentHeight = firstHost.DesiredSize.Height;
+                Assert(Controls<TextBlock>(firstHost).Exists(delegate(TextBlock t) { return t.Text == "Германия"; }), "Live value missing");
+                // Update in progress: both indicators show a compact starting status, detail in the tooltip.
+                state.Status = "idle"; state.RestartPending = true;
+                workspace.InvalidateStopped(); Drain();
+                Assert(Controls<TextBlock>(firstHost).Exists(delegate(TextBlock t) { return t.Text == "Запуск…"; }) &&
+                    Controls<TextBlock>(secondHost).Exists(delegate(TextBlock t) { return t.Text == "Запуск…"; }),
+                    "Restarting indicators missing compact starting status");
+                string startingTip = BorderToolTip(firstHost);
+                Assert(startingTip != null && startingTip.StartsWith("Network") && startingTip.Contains("обновляется"),
+                    "Starting tooltip detail missing: " + startingTip);
+                // The status chip never grows past the live chip and never adds scrollbars:
+                // the production strip keeps one fixed row height.
+                Assert(firstHost.DesiredSize.Height <= liveContentHeight + 2,
+                    "Compact status grew the indicator: " + firstHost.DesiredSize.Height + " vs " + liveContentHeight);
+                foreach (ScrollViewer scroll in Controls<ScrollViewer>(firstHost))
+                {
+                    Assert(scroll.DesiredSize.Height <= 70, "Indicator exceeded the bounded row height");
+                    Assert(scroll.ComputedVerticalScrollBarVisibility != Visibility.Visible, "Compact status added a scrollbar");
+                }
+                TextBlock startingOverflow = MainWindow.CreateBottomOverflowLabel(firstHost, "Fallback"); Drain();
+                Assert(startingOverflow.Text == "Network · Запуск…", "Overflow lost compact starting status: " + startingOverflow.Text);
+                // Failure replaces the starting label with a compact error status and runtime detail.
+                state.Status = "error"; state.Error = "handshake timeout"; state.RestartPending = false;
+                workspace.InvalidateStopped(); Drain();
+                Assert(Controls<TextBlock>(firstHost).Exists(delegate(TextBlock t) { return t.Text == "Ошибка"; }) &&
+                    Controls<TextBlock>(secondHost).Exists(delegate(TextBlock t) { return t.Text == "Ошибка"; }),
+                    "Failed restart missing compact error status");
+                string errorTip = BorderToolTip(firstHost);
+                Assert(errorTip != null && errorTip.Contains("handshake timeout"), "Error tooltip missing runtime detail: " + errorTip);
+                Assert(firstHost.DesiredSize.Height <= liveContentHeight + 2, "Error status grew the indicator");
+                // A repeated pass with the same state does not re-render the chip.
+                workspace.InvalidateStopped(); Drain();
+                Assert(Controls<TextBlock>(firstHost).Exists(delegate(TextBlock t) { return t.Text == "Ошибка"; }), "Steady error status lost");
+                // Successful restart restores live data automatically.
+                state.Status = "running"; state.Error = null;
+                workspace.InvalidateStopped();
+                workspace.RefreshVisibleAsync(delegate { return false; }, delegate { return true; }).GetAwaiter().GetResult(); Drain();
+                Assert(Controls<TextBlock>(firstHost).Exists(delegate(TextBlock t) { return t.Text == "Германия"; }) &&
+                    Controls<TextBlock>(secondHost).Exists(delegate(TextBlock t) { return t.Text == "12 Мбит/с"; }),
+                    "Live values not restored after restart");
+                TextBlock restoredOverflow = MainWindow.CreateBottomOverflowLabel(firstHost, "Fallback"); Drain();
+                Assert(restoredOverflow.Text == "Network · Германия", "Overflow did not restore live value");
+            } finally { window.Close(); }
         });
         Case("shared dark selection controls apply to unstyled dialogs", delegate {
             ComboBox combo = new ComboBox { MinHeight = 32 };
@@ -1997,7 +2079,7 @@ public static class Package6Tests
                 typeof(MainWindow).GetMethod("ShowAutomaticUpdateWindow", Private).Invoke(w, new object[] { w });
             } finally { w.Close(); }
         });
-        Case("update center offers explicit enable only after successful installation", delegate {
+        Case("update center restarts enabled plugins and offers enable for disabled ones", delegate {
             Seed("normal", 1); MainWindow w = Open();
             const string id = "example.updatecenter";
             PluginPackageStore store = new PluginPackageStore(ConfigStore.DirectoryPath);
@@ -2013,15 +2095,24 @@ public static class Package6Tests
                     Assert(enable() == null && store.List().Find(x => x.Id == id).Enabled, "Cancel changed state");
                     onlineUpdateOutcome = 2; Click(details());
                     Assert(enable() == null && store.List().Find(x => x.Id == id).Enabled, "Download-only changed state");
+                    // 2.33.0: an enabled plugin keeps its user state through an update, so the
+                    // center reports it enabled again instead of offering a manual shortcut.
                     onlineUpdateOutcome = 1; Click(details());
-                    Assert(enable() != null && !store.List().Find(x => x.Id == id).Enabled &&
-                        store.List().Find(x => x.Id == id).Manifest.Version == "1.1.0", "Updated plugin was not disabled or enable shortcut absent");
+                    Assert(enable() == null && store.List().Find(x => x.Id == id).Enabled,
+                        "Enabled plugin lost its state through the update");
+                    Assert(Controls<TextBlock>(d).Exists(x => Object.Equals(x.Tag, "CenterPluginActivationState:" + id) &&
+                        x.Text.Contains("Включён")), "Enabled result missing after automatic restart");
+                    // A plugin disabled before the update stays disabled and keeps the shortcut.
+                    store.SetEnabled(id, false);
+                    onlineUpdateOutcome = 1; Click(details());
+                    Assert(enable() != null && !store.List().Find(x => x.Id == id).Enabled,
+                        "Disabled update lost the enable shortcut");
                     Click(enable());
                     Stopwatch wait = Stopwatch.StartNew();
                     while (enable() != null && wait.ElapsedMilliseconds < 5000) { Drain(); System.Threading.Thread.Sleep(10); }
                     Assert(enable() == null && store.List().Find(x => x.Id == id).Enabled, "Manual enable did not persist");
                     Assert(Controls<TextBlock>(d).Exists(x => Object.Equals(x.Tag, "CenterPluginActivationState:" + id) &&
-                        x.Text.Contains("Включён")), "Enabled result missing");
+                        x.Text.Contains("Включён")), "Enabled result missing after manual enable");
                 };
                 Call(w, "ShowAutomaticUpdateWindow", w);
             } finally { onlineUpdateOutcome = 0; w.Close(); store.Remove(id); }

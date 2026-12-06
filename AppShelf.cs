@@ -8191,15 +8191,30 @@ namespace AppShelf
             restart.ToolTip = UiLanguage.T("Остановить отсчёт, вернуться к работе и обнулить число завершённых этапов.", "Stop, return to work and clear completed phases.");
             restart.Click += delegate { RestartPomodoroCycle(); };
             buttons.Children.Add(restart);
-            TextBlock intervalHint = Text(UiLanguage.T("Интервалы, минут. Для незапущенного этапа — сразу; для отсчёта на ходу или паузе — после сброса или на следующем этапе.", "Intervals, minutes. Apply immediately when ready; while running or paused, after reset or at the next phase."), 12, MutedBrush);
+            // The intervals card visually separates phase control from interval settings.
+            Border intervalsCard = new Border
+            {
+                Background = TileBrush, BorderBrush = StrokeBrush, BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 10, 12, 11),
+                Margin = new Thickness(0, 16, 0, 0)
+            };
+            intervalsCard.Tag = "PomodoroIntervalsCard";
+            StackPanel intervals = new StackPanel();
+            intervalsCard.Child = intervals;
+            TextBlock intervalsCaption = Text(UiLanguage.T("ИНТЕРВАЛЫ, МИНУТЫ", "INTERVALS, MINUTES"), 11, AccentBrush);
+            intervalsCaption.FontWeight = FontWeights.SemiBold;
+            intervalsCaption.Margin = new Thickness(1, 0, 1, 4);
+            intervals.Children.Add(intervalsCaption);
+            TextBlock intervalHint = Text(UiLanguage.T("Сохранение применяется к незапущенному этапу; идущий отсчёт не прерывается.", "Saving applies to a phase that has not started; a running countdown is not interrupted."), 11, MutedBrush);
             intervalHint.TextWrapping = TextWrapping.Wrap;
-            panel.Children.Add(intervalHint);
-            WrapPanel settingRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 3) };
-            panel.Children.Add(settingRow);
+            intervalHint.Margin = new Thickness(1, 0, 1, 9);
+            intervals.Children.Add(intervalHint);
+            WrapPanel settingRow = new WrapPanel();
+            intervals.Children.Add(settingRow);
             TextBox work = PomodoroNumberBox(settingRow, UiLanguage.T("Работа", "Work"), _config.PomodoroWorkMinutes, 240, "PomodoroWork");
             TextBox shortBreak = PomodoroNumberBox(settingRow, UiLanguage.T("Короткий", "Short"), _config.PomodoroShortMinutes, 120, "PomodoroShort");
             TextBox longBreak = PomodoroNumberBox(settingRow, UiLanguage.T("Длинный", "Long"), _config.PomodoroLongMinutes, 120, "PomodoroLong");
-            WrapPanel presets = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            WrapPanel presets = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
             foreach (int[] preset in new[] { new[] { 25, 5, 15 }, new[] { 50, 10, 30 }, new[] { 15, 3, 10 } })
             {
                 int[] selected = preset;
@@ -8211,11 +8226,11 @@ namespace AppShelf
                     longBreak.Text = selected[2].ToString(CultureInfo.InvariantCulture);
                 }));
             }
-            panel.Children.Add(presets);
+            intervals.Children.Add(presets);
             Button apply = ActionButton(UiLanguage.T("Сохранить интервалы", "Save intervals"), false);
             apply.Tag = "PomodoroSaveIntervals";
             apply.IsEnabled = _canSave;
-            apply.Margin = new Thickness(0, 9, 0, 4);
+            apply.Margin = new Thickness(0, 11, 0, 0);
             apply.Click += delegate
             {
                 int w, sb, lb;
@@ -8235,7 +8250,8 @@ namespace AppShelf
                 ApplyPomodoroIntervalsToIdlePhase();
                 ShowStatusMessage(UiLanguage.T("Интервалы Помодоро сохранены.", "Pomodoro intervals saved."));
             };
-            panel.Children.Add(apply);
+            intervals.Children.Add(apply);
+            panel.Children.Add(intervalsCard);
             return panel;
         }
 
@@ -8254,12 +8270,67 @@ namespace AppShelf
             input.SelectAll();
         }
 
-        private static Button TimerStepButton(string label, string description, Action step)
+        // Vector chevrons avoid font-dependent triangle glyphs and stay crisp at any DPI.
+        private static FrameworkElement StepChevron(bool up)
         {
-            Button button = ActionButton(label, false);
-            button.FontSize = 11; button.MinHeight = 0; button.MinWidth = 0;
-            button.Padding = new Thickness(0); button.Margin = new Thickness(0);
-            button.Focusable = false; button.ToolTip = description;
+            return new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse(up ? "M 2.5,10.5 L 8,5 L 13.5,10.5" : "M 2.5,5 L 8,10.5 L 13.5,5"),
+                Width = 13, Height = 13, Stretch = Stretch.Uniform,
+                Stroke = MutedBrush, StrokeThickness = 1.7,
+                StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+            };
+        }
+
+        // Compact stepper chrome mirroring the shared button palette: a 6 DIP radius
+        // fits the small plate, hover raises the surface, press dims, disable fades.
+        private static ControlTemplate StepButtonTemplate()
+        {
+            ControlTemplate template = new ControlTemplate(typeof(Button));
+            FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border));
+            border.Name = "Chrome";
+            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            border.SetBinding(Border.BackgroundProperty,
+                new System.Windows.Data.Binding("Background") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            border.SetBinding(Border.BorderBrushProperty,
+                new System.Windows.Data.Binding("BorderBrush") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            FrameworkElementFactory content = new FrameworkElementFactory(typeof(ContentPresenter));
+            content.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            content.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            border.AppendChild(content);
+            template.VisualTree = border;
+            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, FluentUi.SurfaceHover, "Chrome"));
+            template.Triggers.Add(hover);
+            // IsPressedProperty is inherited from ButtonBase and is reachable via Button.
+            Trigger pressed = new Trigger { Property = Button.IsPressedProperty, Value = true };
+            pressed.Setters.Add(new Setter(Border.OpacityProperty, 0.77, "Chrome"));
+            template.Triggers.Add(pressed);
+            Trigger disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+            disabled.Setters.Add(new Setter(Border.OpacityProperty, 0.45, "Chrome"));
+            template.Triggers.Add(disabled);
+            return template;
+        }
+
+        // Keyboard control stays in the text input; the accent border marks which
+        // input the steppers currently affect whenever that input holds focus.
+        private static void HighlightStepPair(bool active, params Button[] steps)
+        {
+            foreach (Button step in steps)
+                step.BorderBrush = active ? AccentBrush : StrokeBrush;
+        }
+
+        private static Button TimerStepButton(bool up, string description, Action step)
+        {
+            Button button = new Button
+            {
+                Content = StepChevron(up), Template = StepButtonTemplate(),
+                MinHeight = 17, MinWidth = 0, Width = 22,
+                Padding = new Thickness(0), Margin = new Thickness(0),
+                Focusable = false, ToolTip = description, Cursor = Cursors.Hand,
+                Background = TileBrush, BorderBrush = StrokeBrush, BorderThickness = new Thickness(1)
+            };
             System.Windows.Automation.AutomationProperties.SetName(button, description);
             button.Click += delegate { step(); };
             return button;
@@ -8380,33 +8451,45 @@ namespace AppShelf
             _countdownHours = parts[0]; _countdownMinutes = parts[1]; _countdownSeconds = parts[2];
             Grid arrows = new Grid();
             arrows.RowDefinitions.Add(new RowDefinition()); arrows.RowDefinitions.Add(new RowDefinition());
-            Button up = TimerStepButton("▴", UiLanguage.T("Увеличить выбранный разряд", "Increase selected part"),
+            Button up = TimerStepButton(true, UiLanguage.T("Увеличить выбранный разряд", "Increase selected part"),
                 delegate { StepTimerPart(parts[active], 0, limits[active], 1, true); });
-            Button down = TimerStepButton("▾", UiLanguage.T("Уменьшить выбранный разряд", "Decrease selected part"),
+            Button down = TimerStepButton(false, UiLanguage.T("Уменьшить выбранный разряд", "Decrease selected part"),
                 delegate { StepTimerPart(parts[active], 0, limits[active], -1, true); });
             up.Tag = "CountdownPartUp"; down.Tag = "CountdownPartDown";
+            up.Margin = new Thickness(1, 0, 1, 1); down.Margin = new Thickness(1, 1, 1, 0);
             Grid.SetRow(down, 1); arrows.Children.Add(up); arrows.Children.Add(down);
             Grid.SetColumn(arrows, 5); row.Children.Add(arrows);
+            // One stepper pair serves all three inputs: mark it active while any
+            // part holds the keyboard focus, mirroring the tracked active part.
+            frame.GotKeyboardFocus += delegate { HighlightStepPair(true, up, down); };
+            frame.LostKeyboardFocus += delegate { if (!frame.IsKeyboardFocusWithin) HighlightStepPair(false, up, down); };
             return frame;
         }
 
         private static TextBox PomodoroNumberBox(WrapPanel parent, string name, int value, int maximum, string tag)
         {
-            StackPanel column = new StackPanel { Margin = new Thickness(0, 0, 13, 0) };
-            column.Children.Add(Text(name, 12, MutedBrush));
+            StackPanel column = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
+            // A clear gap between the caption and the field keeps the three columns readable.
+            TextBlock caption = Text(name, 12, MutedBrush);
+            caption.Margin = new Thickness(1, 0, 1, 6);
+            column.Children.Add(caption);
             Grid part = new Grid { Width = 108, Height = 36 };
-            part.ColumnDefinitions.Add(new ColumnDefinition()); part.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            part.ColumnDefinitions.Add(new ColumnDefinition()); part.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
             part.RowDefinitions.Add(new RowDefinition()); part.RowDefinitions.Add(new RowDefinition());
             TextBox input = TimerPartInput(name + UiLanguage.T(" (минуты)", " (minutes)"), value, 1, maximum, false);
             input.Tag = tag;
             Grid.SetRowSpan(input, 2); part.Children.Add(input);
-            Button up = TimerStepButton("▴", UiLanguage.T("Увеличить: ", "Increase: ") + name,
+            Button up = TimerStepButton(true, UiLanguage.T("Увеличить: ", "Increase: ") + name,
                 delegate { StepTimerPart(input, 1, maximum, 1, false); });
-            Button down = TimerStepButton("▾", UiLanguage.T("Уменьшить: ", "Decrease: ") + name,
+            Button down = TimerStepButton(false, UiLanguage.T("Уменьшить: ", "Decrease: ") + name,
                 delegate { StepTimerPart(input, 1, maximum, -1, false); });
             up.Tag = tag + "Up"; down.Tag = tag + "Down";
+            up.Margin = new Thickness(1, 0, 1, 1); down.Margin = new Thickness(1, 1, 1, 0);
             Grid.SetColumn(up, 1); Grid.SetColumn(down, 1); Grid.SetRow(down, 1);
             part.Children.Add(up); part.Children.Add(down);
+            // Accent border while this field holds keyboard focus.
+            input.GotKeyboardFocus += delegate { HighlightStepPair(true, up, down); };
+            input.LostKeyboardFocus += delegate { HighlightStepPair(false, up, down); };
             column.Children.Add(part);
             parent.Children.Add(column);
             return input;

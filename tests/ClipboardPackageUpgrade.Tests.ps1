@@ -48,7 +48,8 @@ public static class ClipboardPackageUpgradeTests {
    // Sentinels prove installer opacity/byte preservation, not SQLite migration or old executable behavior.
    store.SetEnabled(id,true);
     Assert(store.Install(package,delegate{return true;},id,null,backup,true).Version=="0.5.3","actual candidate upgrade");
-   Assert(!store.List()[0].Enabled,"upgrade disabled until explicit enable");
+   // 2.33.0: the upgrade preserves the explicit enable state; the host restarts the plugin automatically.
+   Assert(store.List()[0].Enabled,"upgrade keeps the explicit user enable state");
    for(int i=0;i<names.Length;i++)Assert(Hash(Path.Combine(data,names[i]))==hashes[i],"upgrade changed "+names[i]);
    string[] previous=Directory.GetFiles(Path.Combine(backup,"BeforePluginUpdate"),"*.asplugin");
    Assert(previous.Length==1,"previous package backup");

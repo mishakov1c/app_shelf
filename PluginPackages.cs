@@ -515,6 +515,13 @@ namespace AppShelf
                         UpdateJournal journal = new UpdateJournal { Id = manifest.Id, Token = token,
                             OldVersion = previous.Version, NewVersion = manifest.Version, Reinstall = previous.Version == manifest.Version };
                         WriteJournal(journal);
+                        // The user's enable choice is a persistent state, separate from the
+                        // temporary process stop performed for the package swap. Carry it to
+                        // the approved staged version instead of silently disabling the
+                        // plugin; recovery paths restore or discard the whole tree atomically.
+                        string enabledFlag = Path.Combine(target, "enabled.flag");
+                        bool enabledBefore = File.Exists(enabledFlag) && new FileInfo(enabledFlag).Length == 0;
+                        if (enabledBefore) PreserveEnabledFlag(stage);
                         pendingId = manifest.Id;
                         try
                         {
@@ -1145,6 +1152,26 @@ namespace AppShelf
                     b.Manifest == null ? b.Id : b.Manifest.DisplayName);
             });
             return result;
+            }
+        }
+
+        // Mirror SetEnabled's on-disk marker for the approved staged version so an
+        // update keeps the user's enable state across the atomic directory swap.
+        private static void PreserveEnabledFlag(string directory)
+        {
+            using (FileStream output = new FileStream(Path.Combine(directory, "enabled.flag"),
+                FileMode.Create, FileAccess.Write, FileShare.None))
+                output.Flush(true);
+        }
+
+        // The user's persistent enable choice, without approval or manifest checks;
+        // callers that need an executable must still use ReadEnabled.
+        internal bool IsEnabled(string id)
+        {
+            lock (CommitGate)
+            {
+                string flag = Path.Combine(Child(InstalledRoot, id), "enabled.flag");
+                return File.Exists(flag) && new FileInfo(flag).Length == 0;
             }
         }
 
