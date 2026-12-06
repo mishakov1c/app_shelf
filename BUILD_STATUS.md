@@ -6,7 +6,7 @@
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
 | AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47648403645) · release-beta: AppShelf 2.33.0-beta.3 · 2026-12-06 12:17 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — stable | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47652027770) · release: AppShelf 2.33.0 · 2026-12-06 12:56 UTC | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47649202606) · docs: record verified AppShelf 2.33.0-beta.3 publication · 2026-12-06 12:25 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | Мой день — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47275783718) · release: MyDayPlugin 0.2.3 · 2026-12-04 05:41 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
