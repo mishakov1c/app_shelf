@@ -14,7 +14,7 @@ My Day 0.1.5 supports skip/restore with a compatible AppShelf host; AppShelf 2.2
 
 ClipboardPlugin requires Windows x64. / Для ClipboardPlugin необходима Windows x64.
 
-NetworkPlugin 1.0.3 is stable; VPN/TUN and exit-country features are optional preview features in 1.2.1. Exit-country lookup is opt-in, measured via Cloudflare; a measured route does not guarantee all traffic uses VPN. / NetworkPlugin 1.0.3 — стабильный; функции VPN/TUN и страны выхода доступны в предварительной 1.2.1. Определение страны включается отдельно и использует Cloudflare; измеренный маршрут не гарантирует прохождение всего трафика через VPN.
+NetworkPlugin 1.2.4 is stable; VPN/TUN and exit-country diagnostics remain opt-in. Exit-country lookup is measured via Cloudflare; a measured route does not guarantee all traffic uses VPN. / NetworkPlugin 1.2.4 — стабильный; функции VPN/TUN и страны выхода остаются опциональными. Определение страны использует Cloudflare; измеренный маршрут не гарантирует прохождение всего трафика через VPN.
 
 ### API examples / Примеры API
 

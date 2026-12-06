@@ -97,6 +97,7 @@ $allowed = @{
         '"AppShelf — Добавить сайт"',
         '"AppShelf — Адрес сайта"',
         '"AppShelf — О программе"',
+        '"AppShelf — Таймеры"',
         '"AppShelf — таймер"',
         '"AppShelf — Помодоро"',
         '"AppShelf — галерея фонов"',

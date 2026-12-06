@@ -91,6 +91,7 @@ public static class Package6Tests
     private static Action<Window> settings;
     private static Action<Window> backup, automaticUpdates;
     private static int onlineUpdateOutcome;
+    private static int onlineUpdateInstalls;
     private static string MakeUpdateFixture(string id, string version)
     {
         string path = Path.Combine(ConfigStore.DirectoryPath, id + "-" + version + ".asplugin");
@@ -104,13 +105,21 @@ public static class Package6Tests
         return path;
     }
     internal static Task<string> RunTestOnlineUpdate(Window owner, PluginPackageStore store, PluginRuntime runtime,
-        string backupRoot, bool backupBeforeUpdate, InstalledPlugin plugin, Action<string> report, Action<PluginManifest> installed)
+        string backupRoot, bool backupBeforeUpdate, InstalledPlugin plugin, Action<string> report, Action<PluginManifest> installed,
+        Action<string, Exception> restarted)
     {
         if (onlineUpdateOutcome != 1) return Task.FromResult(onlineUpdateOutcome == 2 ? "Downloaded only" : "Canceled");
-        PluginManifest result = store.Install(MakeUpdateFixture(plugin.Id, "1.1.0"), delegate { return true; },
+        // Each simulated update installs a strictly newer fixture version.
+        string fixtureVersion = "1." + (System.Threading.Interlocked.Increment(ref onlineUpdateInstalls)) + ".0";
+        PluginManifest result = store.Install(MakeUpdateFixture(plugin.Id, fixtureVersion), delegate { return true; },
             plugin.Id, runtime.BeforePackageCommit);
         installed(result);
-        return Task.FromResult("Installed");
+        // Mirror the production follow-up for the automatic post-update restart.
+        Exception failure = null;
+        try { runtime.StartUpdatedAsync(result.Id).GetAwaiter().GetResult(); }
+        catch (Exception error) { failure = error; }
+        if (restarted != null) restarted(result.Id, failure);
+        return Task.FromResult(failure == null ? "Installed and restarted" : "Installed, restart failed");
     }
     private static int automaticCoreCalls, manualCoreCalls;
     private static System.Threading.ManualResetEvent automaticCheckGate;
@@ -178,6 +187,16 @@ public static class Package6Tests
         List<T> list = new List<T>(); if (root is T) list.Add((T)root);
         foreach (object child in LogicalTreeHelper.GetChildren(root)) if (child is DependencyObject) list.AddRange(Controls<T>((DependencyObject)child));
         return list;
+    }
+    // The compact indicator tooltip lives on the chip border inside the indicator host.
+    private static string BorderToolTip(DependencyObject root)
+    {
+        foreach (Border border in Controls<Border>(root))
+        {
+            string tip = border.ToolTip as string;
+            if (tip != null) return tip;
+        }
+        return null;
     }
     private static Button ButtonNamed(Window w, string text)
     {
@@ -719,6 +738,69 @@ public static class Package6Tests
             Assert(workspace.IndicatorHost.Visibility == Visibility.Collapsed && workspace.CaptureIndicators() == null &&
                 changes == 2, "Indicator removal did not collapse bottom strip");
         });
+        Case("compact footer status for restarting and failed plugin indicators", delegate {
+            PluginRuntimeState state = new PluginRuntimeState { Status = "running", Version = "1.0.0", ProcessId = 42 };
+            PluginWidget first = new PluginWidget { Id = "net", Kind = "indicator", Title = "Network",
+                Elements = new[] { new PluginWidgetElement { Type = "text", Label = "Германия" } } };
+            PluginWidget second = new PluginWidget { Id = "net2", Kind = "indicator", Title = "Скорость",
+                Elements = new[] { new PluginWidgetElement { Type = "metric", Label = "Down", Value = "12 Мбит/с" } } };
+            PluginWidgetSnapshot snapshot = new PluginWidgetSnapshot { Version = "1.0.0", ProcessId = 42, Widgets = new[] { first, second } };
+            PluginWidgetWorkspace workspace = new PluginWidgetWorkspace(delegate { return state; },
+                delegate { return Task.FromResult(snapshot); }, delegate { return Task.FromResult(true); }, delegate {});
+            workspace.ConfigureAutomaticRefresh(delegate { return Task.FromResult(snapshot); });
+            Assert(workspace.AddIndicator("appshelf.network", "1.0.0", snapshot, "net") &&
+                workspace.AddIndicator("appshelf.network", "1.0.0", snapshot, "net2"), "Indicators not added");
+            WrapPanel panel = workspace.IndicatorHost;
+            Window window = new Window { Width = 540, Height = 180, Content = panel, ShowInTaskbar = false };
+            try {
+                window.Show(); Drain();
+                ContentControl firstHost = (ContentControl)panel.Children[0];
+                ContentControl secondHost = (ContentControl)panel.Children[1];
+                double liveContentHeight = firstHost.DesiredSize.Height;
+                Assert(Controls<TextBlock>(firstHost).Exists(delegate(TextBlock t) { return t.Text == "Германия"; }), "Live value missing");
+                // Update in progress: both indicators show a compact starting status, detail in the tooltip.
+                state.Status = "idle"; state.RestartPending = true;
+                workspace.InvalidateStopped(); Drain();
+                Assert(Controls<TextBlock>(firstHost).Exists(delegate(TextBlock t) { return t.Text == "Запуск…"; }) &&
+                    Controls<TextBlock>(secondHost).Exists(delegate(TextBlock t) { return t.Text == "Запуск…"; }),
+                    "Restarting indicators missing compact starting status");
+                string startingTip = BorderToolTip(firstHost);
+                Assert(startingTip != null && startingTip.StartsWith("Network") && startingTip.Contains("обновляется"),
+                    "Starting tooltip detail missing: " + startingTip);
+                // The status chip never grows past the live chip and never adds scrollbars:
+                // the production strip keeps one fixed row height.
+                Assert(firstHost.DesiredSize.Height <= liveContentHeight + 2,
+                    "Compact status grew the indicator: " + firstHost.DesiredSize.Height + " vs " + liveContentHeight);
+                foreach (ScrollViewer scroll in Controls<ScrollViewer>(firstHost))
+                {
+                    Assert(scroll.DesiredSize.Height <= 70, "Indicator exceeded the bounded row height");
+                    Assert(scroll.ComputedVerticalScrollBarVisibility != Visibility.Visible, "Compact status added a scrollbar");
+                }
+                TextBlock startingOverflow = MainWindow.CreateBottomOverflowLabel(firstHost, "Fallback"); Drain();
+                Assert(startingOverflow.Text == "Network · Запуск…", "Overflow lost compact starting status: " + startingOverflow.Text);
+                // Failure replaces the starting label with a compact error status and runtime detail.
+                state.Status = "error"; state.Error = "handshake timeout"; state.RestartPending = false;
+                workspace.InvalidateStopped(); Drain();
+                Assert(Controls<TextBlock>(firstHost).Exists(delegate(TextBlock t) { return t.Text == "Ошибка"; }) &&
+                    Controls<TextBlock>(secondHost).Exists(delegate(TextBlock t) { return t.Text == "Ошибка"; }),
+                    "Failed restart missing compact error status");
+                string errorTip = BorderToolTip(firstHost);
+                Assert(errorTip != null && errorTip.Contains("handshake timeout"), "Error tooltip missing runtime detail: " + errorTip);
+                Assert(firstHost.DesiredSize.Height <= liveContentHeight + 2, "Error status grew the indicator");
+                // A repeated pass with the same state does not re-render the chip.
+                workspace.InvalidateStopped(); Drain();
+                Assert(Controls<TextBlock>(firstHost).Exists(delegate(TextBlock t) { return t.Text == "Ошибка"; }), "Steady error status lost");
+                // Successful restart restores live data automatically.
+                state.Status = "running"; state.Error = null;
+                workspace.InvalidateStopped();
+                workspace.RefreshVisibleAsync(delegate { return false; }, delegate { return true; }).GetAwaiter().GetResult(); Drain();
+                Assert(Controls<TextBlock>(firstHost).Exists(delegate(TextBlock t) { return t.Text == "Германия"; }) &&
+                    Controls<TextBlock>(secondHost).Exists(delegate(TextBlock t) { return t.Text == "12 Мбит/с"; }),
+                    "Live values not restored after restart");
+                TextBlock restoredOverflow = MainWindow.CreateBottomOverflowLabel(firstHost, "Fallback"); Drain();
+                Assert(restoredOverflow.Text == "Network · Германия", "Overflow did not restore live value");
+            } finally { window.Close(); }
+        });
         Case("shared dark selection controls apply to unstyled dialogs", delegate {
             ComboBox combo = new ComboBox { MinHeight = 32 };
             combo.Items.Add("First"); combo.Items.Add("Second"); combo.SelectedIndex = 0;
@@ -786,6 +868,22 @@ public static class Package6Tests
                     PluginWidgetView.CompactIndicatorText("Network", "Network: 572 ms") == "572 ms" &&
                     PluginWidgetView.CompactIndicatorText("Network", "Network unavailable") == "Network unavailable",
                     "Exact duplicate removal lost information");
+                PluginWidget compactWidget = new PluginWidget { Id = "country", Title = "Exit country", Kind = "indicator",
+                    HideIndicatorTitle = true, Elements = new[] { new PluginWidgetElement { Type = "text", Label = "SE · Sweden" },
+                    new PluginWidgetElement { Type = "action", Label = "Details", CommandId = "open" } } };
+                Border valueOnly = PluginWidgetView.Create(compactWidget, delegate(string id) {
+                    Assert(id == "open", "Value-only indicator lost action"); return Task.FromResult(true);
+                });
+                Assert(Controls<WrapPanel>(valueOnly).Exists(x => x.Children.Count == 1 &&
+                    ((TextBlock)x.Children[0]).Text == "SE · Sweden"), "Opt-in compact indicator still has title");
+                Assert(Convert.ToString(((Button)valueOnly.Child).ToolTip).Contains("Exit country") &&
+                    PluginWidgetView.IndicatorSummary(compactWidget).Contains("Exit country"), "Title lost from tooltip/overflow");
+                compactWidget.HideIndicatorTitle = false;
+                compactWidget.Elements[0].Label = "Unavailable";
+                Border unavailable = PluginWidgetView.Create(compactWidget, null);
+                Assert(Controls<WrapPanel>(unavailable).Exists(x => x.Children.Count == 2 &&
+                    ((TextBlock)x.Children[0]).Text == "Exit country" && ((TextBlock)x.Children[1]).Text == "Unavailable"),
+                    "Ordinary indicator lost title");
                 Click(primary); Drain(); Assert(indicatorCalls == 1, "Indicator action not invoked");
                 List<Button> buttons = Controls<Button>(view);
                 Assert(buttons.Count == 2 && buttons[0].IsEnabled && !Controls<Button>(indicator)[0].IsEnabled,
@@ -1184,14 +1282,15 @@ public static class Package6Tests
         });
         Case("bottom indicator closes its own tool window only", delegate {
             Seed("normal", 1); MainWindow w = Open(); try {
-                Call(w, "ToggleBottomModuleWindow", "countdown");
-                Assert(Get(w, "_countdownWindow") != null, "Countdown window not opened");
-                Call(w, "ToggleBottomModuleWindow", "countdown");
-                Assert(Get(w, "_countdownWindow") == null, "Second click did not close countdown");
-                Call(w, "ToggleBottomModuleWindow", "pomodoro");
-                Assert(Get(w, "_pomodoroWindow") != null, "Pomodoro not opened");
-                Call(w, "ToggleBottomModuleWindow", "pomodoro");
-                Assert(Get(w, "_pomodoroWindow") == null, "Pomodoro not closed");
+                Live(w).ShowPomodoro = true;
+                Call(w, "ToggleBottomModuleWindow", "timers");
+                Window timers = (Window)Get(w, "_timersWindow");
+                Assert(timers != null, "Timers window not opened");
+                Call(w, "ShowPomodoroWindow");
+                Assert(Object.ReferenceEquals(timers, Get(w, "_timersWindow")) &&
+                    ((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_pomodoroTab"), "Pomodoro did not select the existing window");
+                Call(w, "ToggleBottomModuleWindow", "timers");
+                Assert(Get(w, "_timersWindow") == null, "Second click did not close shared timer window");
             } finally { w.Close(); }
         });
         foreach (double scale in new double[] { 1, 1.25, 1.5 }) { double s = scale;
@@ -1320,6 +1419,7 @@ public static class Package6Tests
         });
         Case("closing module windows preserves running timers and background services", delegate {
             Seed("normal", 1); MainWindow w = Open(); try {
+                Live(w).ShowPomodoro = true;
                 DispatcherTimer[] timers = new DispatcherTimer[] {
                     new DispatcherTimer { Interval = TimeSpan.FromHours(1) },
                     new DispatcherTimer { Interval = TimeSpan.FromHours(1) },
@@ -1710,14 +1810,15 @@ public static class Package6Tests
                     WindowSizeStore.CanonicalTitle("AppShelf — Updates", 660) == "AppShelf — обновления",
                     "Locale changed persisted dialog-size identities");
                 Call(w, "ToggleBottomModuleWindow", "countdown");
-                Window countdown = (Window)Get(w, "_countdownWindow");
-                Assert(countdown != null && countdown.Title == "AppShelf — Timer" &&
+                Window countdown = (Window)Get(w, "_timersWindow");
+                Assert(countdown != null && countdown.Title == "AppShelf — Timers" &&
                     ButtonNamed(countdown, "Start") != null && ButtonNamed(countdown, "Reset") != null,
                     "English countdown missing");
                 Call(w, "ToggleBottomModuleWindow", "countdown");
+                Live(w).ShowPomodoro = true;
                 Call(w, "ToggleBottomModuleWindow", "pomodoro");
-                Window pomodoro = (Window)Get(w, "_pomodoroWindow");
-                Assert(pomodoro != null && pomodoro.Title == "AppShelf — Pomodoro" &&
+                Window pomodoro = (Window)Get(w, "_timersWindow");
+                Assert(pomodoro != null && pomodoro.Title == "AppShelf — Timers" &&
                     ButtonNamed(pomodoro, "Next phase") != null, "English Pomodoro missing");
                 Call(w, "ToggleBottomModuleWindow", "pomodoro");
                 Call(w, "ShowRemindersWindow");
@@ -1924,6 +2025,8 @@ public static class Package6Tests
                     CheckBox plugins = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdatePlugins"));
                     CheckBox startup = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdateStartup"));
                     CheckBox notify = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdateNotify"));
+                    CheckBox newPlugins = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoNotifyNewPlugins"));
+                    Assert(newPlugins != null && newPlugins.IsChecked == true && newPlugins.IsEnabled, "New plugin notification default missing");
                     CheckBox previews = Controls<CheckBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdatePreviews"));
                     ComboBox interval = Controls<ComboBox>(d).Find(x => Object.Equals(x.Tag, "AutoUpdateInterval"));
                     Assert(Controls<Border>(d).Exists(x => Object.Equals(x.Tag, "UpdateSettingsSummary") && x.IsVisible) &&
@@ -1938,13 +2041,13 @@ public static class Package6Tests
                         notify.IsChecked == true && previews.IsChecked == false && (int)((ComboBoxItem)interval.SelectedItem).Tag == 24,
                         "Automatic update defaults incorrect");
                     core.IsChecked = false; plugins.IsChecked = false; Drain();
-                    Assert(!interval.IsEnabled && !startup.IsEnabled && !notify.IsEnabled, "Disabled sources did not disable cadence controls");
+                    Assert(!interval.IsEnabled && !startup.IsEnabled && !notify.IsEnabled && !newPlugins.IsEnabled, "Disabled sources did not disable cadence controls");
                     plugins.IsChecked = true; Drain();
-                    interval.SelectedIndex = 2; startup.IsChecked = false; previews.IsChecked = true;
+                    interval.SelectedIndex = 2; startup.IsChecked = false; previews.IsChecked = true; newPlugins.IsChecked = false;
                     Click(ButtonNamed(d, "Сохранить настройки"));
                     AppConfig saved = Load();
                     Assert(saved.AutoCheckCoreUpdates == false && saved.AutoCheckPluginUpdates == true &&
-                        saved.AutoUpdateIntervalHours == 6 && saved.AutoCheckUpdatesAtStartup == false && saved.AutoCheckPluginPreviews,
+                        saved.AutoUpdateIntervalHours == 6 && saved.AutoCheckUpdatesAtStartup == false && saved.AutoCheckPluginPreviews && saved.AutoNotifyNewPlugins == false,
                         "Automatic settings not persisted");
                     // Manual check includes the core even when its automatic source is off.
                     automaticCoreCalls = 0; manualCoreCalls = 0;
@@ -1976,7 +2079,7 @@ public static class Package6Tests
                 typeof(MainWindow).GetMethod("ShowAutomaticUpdateWindow", Private).Invoke(w, new object[] { w });
             } finally { w.Close(); }
         });
-        Case("update center offers explicit enable only after successful installation", delegate {
+        Case("update center restarts enabled plugins and offers enable for disabled ones", delegate {
             Seed("normal", 1); MainWindow w = Open();
             const string id = "example.updatecenter";
             PluginPackageStore store = new PluginPackageStore(ConfigStore.DirectoryPath);
@@ -1992,15 +2095,24 @@ public static class Package6Tests
                     Assert(enable() == null && store.List().Find(x => x.Id == id).Enabled, "Cancel changed state");
                     onlineUpdateOutcome = 2; Click(details());
                     Assert(enable() == null && store.List().Find(x => x.Id == id).Enabled, "Download-only changed state");
+                    // 2.33.0: an enabled plugin keeps its user state through an update, so the
+                    // center reports it enabled again instead of offering a manual shortcut.
                     onlineUpdateOutcome = 1; Click(details());
-                    Assert(enable() != null && !store.List().Find(x => x.Id == id).Enabled &&
-                        store.List().Find(x => x.Id == id).Manifest.Version == "1.1.0", "Updated plugin was not disabled or enable shortcut absent");
+                    Assert(enable() == null && store.List().Find(x => x.Id == id).Enabled,
+                        "Enabled plugin lost its state through the update");
+                    Assert(Controls<TextBlock>(d).Exists(x => Object.Equals(x.Tag, "CenterPluginActivationState:" + id) &&
+                        x.Text.Contains("Включён")), "Enabled result missing after automatic restart");
+                    // A plugin disabled before the update stays disabled and keeps the shortcut.
+                    store.SetEnabled(id, false);
+                    onlineUpdateOutcome = 1; Click(details());
+                    Assert(enable() != null && !store.List().Find(x => x.Id == id).Enabled,
+                        "Disabled update lost the enable shortcut");
                     Click(enable());
                     Stopwatch wait = Stopwatch.StartNew();
                     while (enable() != null && wait.ElapsedMilliseconds < 5000) { Drain(); System.Threading.Thread.Sleep(10); }
                     Assert(enable() == null && store.List().Find(x => x.Id == id).Enabled, "Manual enable did not persist");
                     Assert(Controls<TextBlock>(d).Exists(x => Object.Equals(x.Tag, "CenterPluginActivationState:" + id) &&
-                        x.Text.Contains("Включён")), "Enabled result missing");
+                        x.Text.Contains("Включён")), "Enabled result missing after manual enable");
                 };
                 Call(w, "ShowAutomaticUpdateWindow", w);
             } finally { onlineUpdateOutcome = 0; w.Close(); store.Remove(id); }
@@ -2214,8 +2326,8 @@ public static class Package6Tests
                     Assert(FooterStrip(w).IsVisible && FooterOverflow(w) != null, "Adaptive strip missing");
                     Assert(FooterCard(w, "weather") != null == (legacy != "compact"), "Weather visibility not migrated");
                     Assert((FooterCard(w, "reminders") != null) == (legacy != "categories"), "Reminder visibility not migrated");
-                    Assert((FooterCard(w, "countdown") != null) == (legacy != "categories"), "Timer visibility not migrated");
-                    Assert((FooterCard(w, "pomodoro") != null) == (legacy == null || legacy == "detailed"), "Pomodoro visibility not migrated");
+                    Assert((FooterCard(w, "timers") != null) == (legacy != "categories"), "Unified timer visibility not migrated");
+                    Assert(FooterCard(w, "pomodoro") == null && FooterCard(w, "countdown") == null, "Legacy timer cards duplicated");
                     var before = FooterCards(w).ConvertAll(x => MainWindow.GetBottomOrderKey(x));
                     settings = delegate(Window d) {
                         Assert(Controls<ComboBox>(Body(d, "appearance-panel")).Count == 0, "Obsolete mode selector remains");
@@ -2324,7 +2436,7 @@ public static class Package6Tests
                 List<string> draft = (List<string>)Get(w, "_bottomOrderDraft");
                 Assert(draft.IndexOf(plugin) + 1 == draft.IndexOf("weather"), "Plugin not inserted before built-in");
                 w.UpdateLayout(); Drain();
-                Border countdown = find("countdown");
+                Border countdown = find("timers");
                 Button countdownCard = (Button)countdown.Child;
                 DataObject moveWeather = new DataObject("AppShelf.BottomOrder", "weather");
                 Point right = new Point(countdownCard.ActualWidth - 1, 1);
@@ -2334,14 +2446,14 @@ public static class Package6Tests
                 Drag(countdownCard, moveWeather, DragDrop.PreviewDragLeaveEvent);
                 Assert(countdown.BorderBrush == Brushes.Transparent, "Insertion preview remained after leave");
                 Assert(Drag(countdownCard, moveWeather, DragDrop.PreviewDropEvent, right).Effects == DragDropEffects.Move &&
-                    draft.IndexOf("weather") == draft.IndexOf("countdown") + 1, "Built-in not inserted after built-in");
+                    draft.IndexOf("weather") == draft.IndexOf("timers") + 1, "Built-in not inserted after built-in");
                 Assert(Drag(w, moveWeather, DragDrop.PreviewDropEvent).Effects == DragDropEffects.None,
                     "Footer payload accepted outside the editor");
                 Assert(Drag((Button)find("weather").Child, moveWeather, DragDrop.PreviewDragOverEvent).Effects == DragDropEffects.None,
                     "Self-drop accepted");
                 Assert(Load().BottomIndicatorOrder == null, "Drag persisted without Done");
                 Assert((bool)Call(w, "SaveBottomOrderDraft") && Load().BottomIndicatorOrder.IndexOf("weather") ==
-                    Load().BottomIndicatorOrder.IndexOf("countdown") + 1, "Routed drag order not saved");
+                    Load().BottomIndicatorOrder.IndexOf("timers") + 1, "Routed drag order not saved");
             } finally { w.Close(); }
         });
         Case("footer reorder draft persists hidden cards and restart", delegate {
@@ -2390,9 +2502,21 @@ public static class Package6Tests
                         Assert(favorites.Items[1]==first&&favorites.SelectedIndex==1,"Down lost selection");
                         Click(ButtonNamed(d,"↑ Выше"));
                         Assert(favorites.Items[0]==first&&check.IsChecked==true,"Up lost checkbox");
-                        ScrollViewer sc=Visual<ScrollViewer>(favorites);sc.ScrollToEnd();Drain();
-                        Assert(sc.ScrollableHeight>0&&sc.VerticalOffset>0,"Indicators do not scroll");
-                        sc.ScrollToHome();Drain();Picture(d,"adaptive-settings-"+s.ToString(CultureInfo.InvariantCulture));
+                        ScrollViewer sc=Visual<ScrollViewer>(favorites);
+                        Assert(favorites.Items.Count==4,"Unexpected number of built-in indicators after timer migration");
+                        var last=(ListBoxItem)favorites.Items[favorites.Items.Count-1];
+                        favorites.ScrollIntoView(last);Drain();
+                        Inside(last,sc,"Last indicator at normal list height");
+                        // Four indicators may fit without scrolling. Constrain the viewport
+                        // explicitly to keep the actual overflow regression meaningful.
+                        double originalHeight=favorites.Height;
+                        favorites.Height=60;d.UpdateLayout();Drain();
+                        Assert(sc.ScrollableHeight>0,"Constrained indicator list must overflow");
+                        sc.ScrollToEnd();Drain();
+                        Assert(sc.VerticalOffset>0,"Indicators do not scroll when overflowing");
+                        Inside(last,sc,"Last indicator after scrolling");
+                        sc.ScrollToHome();favorites.Height=originalHeight;d.UpdateLayout();Drain();
+                        Picture(d,"adaptive-settings-"+s.ToString(CultureInfo.InvariantCulture));
                         d.Height=d.MinHeight*s;Drain();
                         Inside(ButtonNamed(d,"Сохранить"),(FrameworkElement)d.Content,"Save at minimum size");
                         Inside(ButtonNamed(d,"Отмена"),(FrameworkElement)d.Content,"Cancel at minimum size");
@@ -2408,14 +2532,41 @@ public static class Package6Tests
                     ((CheckBox)((ListBoxItem)list.Items[0]).Content).IsChecked=false;
                     Click(ButtonNamed(d,"Сохранить"));
                 };Call(w,"ShowSettingsSection","appearance-panel");
-                Assert(Load().BottomPanelMode=="compact"&&!Load().BottomPanelFavorites.Contains("pomodoro")&&
+                Assert(Load().BottomPanelMode=="compact"&&!Load().BottomPanelFavorites.Contains("timers")&&
                     Load().BottomPanelFavorites.Contains("reminders"),"Settings failed to save indicators");
                 settings=delegate(Window d){
                     ListBox list=Controls<ListBox>(Body(d,"appearance-panel"))[0];
                     foreach(ListBoxItem row in list.Items)
-                        if((string)((CheckBox)row.Content).Tag=="pomodoro")
+                        if((string)((CheckBox)row.Content).Tag=="timers")
                             Assert(((CheckBox)row.Content).IsChecked==false,"Unchecked indicator not persisted");
                 };Call(w,"ShowSettingsSection","appearance-panel");
+            }finally{w.Close();}
+        });
+        Case("unified timers indicator migrates both keys and reflects independent states",delegate{
+            Seed("normal",1);AppConfig data=Load();
+            data.ShowPomodoro=true;data.ShowCountdownTimer=true;data.BottomPanelMode="compact";
+            data.BottomPanelFavorites=new List<string>{"countdown","reminders","pomodoro"};
+            data.BottomIndicatorOrder=new List<string>{"pomodoro","reminders","countdown"};
+            ConfigStore.Save(data);
+            MainWindow w=Open();try{
+                var timerCard=(Button)FooterCard(w,"timers");
+                Assert(timerCard!=null&&FooterCard(w,"countdown")==null&&FooterCard(w,"pomodoro")==null,"Duplicate timer cards");
+                Assert(MainWindow.GetBottomOrderKey(FooterCards(w)[0])=="timers","First timer position lost");
+                Assert(Load().BottomIndicatorOrder.Count==2&&Load().BottomIndicatorOrder[0]=="timers","Legacy order not normalized");
+                var label=(TextBlock)timerCard.Content;
+                Assert(label.Text=="Таймеры","Idle timer indicator must not show a countdown");
+                Call(w,"ToggleBottomModuleWindow","countdown");Call(w,"ToggleCountdown");Drain();
+                Assert(label.Text.StartsWith("Таймер: ")&&label.Text.Contains("▶"),"Active countdown absent");
+                Set(w,"_pomodoroRemaining",TimeSpan.FromMinutes(3));Set(w,"_pomodoroPaused",true);
+                Call(w,"UpdatePomodoroUi");Drain();
+                Assert(label.Text.StartsWith("Т ")&&label.Text.Contains(" · П 03:00 ⏸")&&label.Text.Contains("▶"),"Concurrent timer states missing");
+                var overflow=MainWindow.CreateBottomOverflowLabel(timerCard,"Fallback");
+                Call(w,"ResetCountdown");Drain();
+                Assert(label.Text.StartsWith("Помодоро: ")&&label.Text.Contains("03:00 ⏸")&&overflow.Text==label.Text,"Paused phase or overflow stale");
+                Live(w).ShowPomodoro=false;Call(w,"ApplyBottomPanelMode");Drain();
+                Assert(FooterCard(w,"timers")==timerCard&&label.Text=="Таймеры","Disabled Pomodoro leaked into indicator");
+                Live(w).ShowCountdownTimer=false;Call(w,"ApplyBottomPanelMode");Drain();
+                Assert(FooterCard(w,"timers")==null,"Both disabled timers still visible");
             }finally{w.Close();}
         });
         Case("single footer row, overflow prefix, live text and identity",delegate{
@@ -2427,9 +2578,9 @@ public static class Package6Tests
                 ((TextBlock)Get(w,"_rdpStatus")).Text="RDP: Test interface";
                 ((TextBlock)Get(w,"_weather")).Text=forecast;
                 ((TextBlock)Get(w,"_remindersChipText")).Text=reminder;
-                ((TextBlock)Get(w,"_pomodoro")).Text="Помодоро: Работа 04:32 ▶";
+                Set(w,"_pomodoroPaused",true); Set(w,"_pomodoroRemaining",TimeSpan.FromMinutes(4));
                 Call(w,"ApplyBottomPanelMode");w.Width=w.MinWidth;Drain();w.UpdateLayout();
-                var cards=FooterCards(w);Assert(cards.Count==5,"Missing built-ins");
+                var cards=FooterCards(w);Assert(cards.Count==4,"Missing built-ins or duplicate timers");
                 Assert(FooterStrip(w).ActualHeight<=40.5&&FooterOverflow(w).IsVisible,"Footer wrapped or lacks overflow");
                 bool hidden=false;foreach(FrameworkElement card in cards){
                     if(!card.IsVisible)hidden=true;else {Assert(!hidden,"Overflow did not preserve prefix");Inside(card,FooterStrip(w),"Visible indicator");}

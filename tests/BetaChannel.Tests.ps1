@@ -366,8 +366,33 @@ namespace AppShelf
             try
             {
                 string path = Path.Combine(root, "state.json");
-                AppUpdate.SaveAutoState(path, state);
+                var seed = AppUpdate.ReadCatalogWithCache(Path.Combine(root, "catalog"), delegate { throw new IOException("offline"); }, now);
+                Assert(state.ObserveCatalog(seed).Count == 0 && state.KnownCatalogIds == null, "Seed must not initialize known catalog");
+                var firstCatalog = new AppUpdate.CatalogResult { Entries = seed.Entries, CheckedUtc = now };
+                Assert(state.ObserveCatalog(firstCatalog).Count == 0 && state.KnownCatalogIds.Count == seed.Entries.Length, "First online observation is silent");
+                var entry = new AppUpdate.CatalogEntry { Id = "appshelf.future", Repository = "mishakov1c/app_shelf_future", NameRu = "\u041d\u043e\u0432\u044b\u0439", NameEn = "New",
+                    DescriptionRu = "\u041e\u043f\u0438\u0441\u0430\u043d\u0438\u0435", DescriptionEn = "Description", MinCore = "1.0.0" };
+                var changed = new System.Collections.Generic.List<AppUpdate.CatalogEntry>(seed.Entries); changed.Add(entry);
+                var observation = new AppUpdate.CatalogResult { Entries = changed.ToArray(), CheckedUtc = now.AddHours(1), FromCache = true };
+                Assert(state.ObserveCatalog(observation).Count == 0 && !state.KnownCatalogIds.Contains(entry.Id), "Cache must not discover new ID");
+                observation.FromCache = false; observation.Error = "offline";
+                Assert(state.ObserveCatalog(observation).Count == 0 && !state.KnownCatalogIds.Contains(entry.Id), "Error must not discover new ID");
+                observation.Error = null;
+                Assert(AppUpdate.ValidateCatalog(new AppUpdate.CatalogDocument { Schema = 1, Plugins = observation.Entries }) != null, "New catalog fixture must be valid");
+                Assert(entry.Compatible, "Compatible fixture rejected by installed assembly version " + AppUpdate.InstalledVersion());
+                Assert(state.ObserveCatalog(observation).Count == 1 && state.KnownCatalogIds.Contains(entry.Id), "New compatible ID not discovered");
+                entry.NameEn = "Renamed";
+                Assert(state.ObserveCatalog(observation).Count == 0, "Rename is not new plugin");
+                Assert(state.ObserveCatalog(firstCatalog).Count == 0 && state.ObserveCatalog(observation).Count == 0, "Removed and returned ID repeated");
+                var incompatible = new AppUpdate.CatalogEntry { Id = "appshelf.future-incompatible", Repository = "mishakov1c/app_shelf_future_incompatible",
+                    NameRu = "Future", NameEn = "Future", DescriptionRu = "Requires newer core", DescriptionEn = "Requires newer core", MinCore = "99999.0.0" };
+                changed.Add(incompatible);
+                var incompatibleObservation = new AppUpdate.CatalogResult { Entries = changed.ToArray(), CheckedUtc = now.AddHours(2) };
+                Assert(!incompatible.Compatible && state.ObserveCatalog(incompatibleObservation).Count == 0 &&
+                    state.KnownCatalogIds.Contains(incompatible.Id), "Incompatible catalog ID must be remembered without a notification");
+                AppUpdate.SaveAutoState(path, state, true);
                 var restored = AppUpdate.LoadAutoState(path);
+                Assert(restored.KnownCatalogIds.Contains(entry.Id) && restored.ObserveCatalog(observation).Count == 0, "Known catalog IDs lost on restart");
                 Assert(restored.LastSuccessTicks == state.LastSuccessTicks && restored.RetryTicks == state.RetryTicks &&
                     restored.Pending(batch, now).Count == 0, "restart persists scheduling and deduplication");
                 int requests = 0;
@@ -425,6 +450,11 @@ namespace AppShelf
             RenamedExecutableChecks();
             Assert(!AppUpdate.CanInstallPlugin("1.1.0-beta.1","1.0.0"),"plugin versions remain numeric; prerelease uses GitHub flag");
             Assert(AppUpdate.CompareReleaseVersions("2.24.0-beta.10", "2.24.0-beta.2") > 0, "numeric beta order");
+            Assert(AppUpdate.CompareReleaseVersions("2.33.0-beta.2", "2.33.0-beta.1") > 0, "2.33.0 beta upgrade order");
+            Assert(Select(true, Entry("2.33.0-beta.1", true, false), Entry("2.33.0-beta.2", true, false),
+                Entry("2.32.0", false, false)).VersionText == "2.33.0-beta.2", "2.33.0 beta upgrade selection");
+            Assert(Select(false, Entry("2.33.0-beta.2", true, false), Entry("2.32.0", false, false)).VersionText == "2.32.0",
+                "2.33.0 beta must not replace stable channel");
             Assert(AppUpdate.CompareReleaseVersions("2.24.0", "2.24.0-beta.999") > 0, "final beats beta");
             Assert(AppUpdate.CompareReleaseVersions("2.25.0-beta.1", "2.24.0") > 0, "next beta beats previous stable");
             Assert(AppUpdate.CompareReleaseVersions("2.23.0", "2.24.0-beta.1") < 0, "no downgrade");
@@ -467,7 +497,8 @@ namespace AppShelf
     foreach ($reference in @('System.dll','System.Core.dll','System.Runtime.Serialization.dll','System.Xml.dll')) {
         [void]$parameters.ReferencedAssemblies.Add($reference)
     }
-    $result = $provider.CompileAssemblyFromSource($parameters, [string[]]@($source, $harness))
+    $versionSource = [IO.File]::ReadAllText((Join-Path $root 'VersionInfo.cs'))
+    $result = $provider.CompileAssemblyFromSource($parameters, [string[]]@($source, $harness, $versionSource))
     if ($result.Errors.HasErrors) { throw ($result.Errors | Out-String) }
     $count = $result.CompiledAssembly.GetType('AppShelf.BetaChannelTests').GetMethod('Run').Invoke($null, $null)
     Write-Host "Beta channel: $count passed."

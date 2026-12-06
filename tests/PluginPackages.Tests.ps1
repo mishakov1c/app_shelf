@@ -170,7 +170,7 @@ public static class PluginPackageTests {
             string v2 = Manifest("1.1.0", id, 1).Replace("\"capabilities\"", "\"nameRu\":\"Russian name\",\"nameEn\":\"English name\",\"capabilities\"");
             var updated = Install(store, Package(root, v2, null, true));
             Assert(updated.Id == id && updated.Name == "Hello" && updated.DisplayName == "Russian name", "explicit Russian display metadata, identity unchanged");
-            Assert(!store.List()[0].Enabled && store.List()[0].Manifest.DisplayName == "Russian name", "disabled package localized without starting");
+            Assert(store.List()[0].Enabled && store.List()[0].Manifest.DisplayName == "Russian name", "localized update keeps the user enable state");
             Assert(File.ReadAllText(data) == "keep", "localized package update preserves user data");
             PluginPackageStore.LocalizeText = delegate(string ru, string en) { return en; };
             Assert(store.ReadInstalled(id).DisplayName == "English name", "explicit English display metadata");
@@ -229,11 +229,24 @@ public static class PluginPackageTests {
                 digest = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
             Assert(store.Install(verifiedUpdate, delegate { return true; }, "example.hello", null, null, false, digest).Version == "1.1.0", "verified update");
             Assert(File.ReadAllText(data) == "keep", "update preserved data");
-            Assert(!store.List()[0].Enabled, "new version disabled");
+            // 2.33.0: an update preserves the user's enable choice; it no longer disables the plugin.
+            Assert(store.IsEnabled("example.hello") && store.List()[0].Enabled, "update keeps the user enable state");
             store.Remove("example.hello");
             Assert(File.ReadAllText(data) == "keep", "remove preserved data");
             Assert(!Directory.Exists(Path.Combine(root, "Plugins", "Installed", "example.hello")), "code removed");
             Assert(Directory.GetDirectories(Path.Combine(root, "Plugins", "Installed")).Length == 0, "no staging leftovers");
+            // 2.33.0 auto-restart preparation: the update carries the user's enable choice
+            // in both directions, while a first installation still stays disabled.
+            var choice = new PluginPackageStore(Path.Combine(root, "choice-profile"));
+            string cid = "example.choice";
+            Install(choice, Package(root, Manifest("1.0.0", cid, 1), null, true));
+            Assert(!choice.IsEnabled(cid) && !choice.List()[0].Enabled, "first install stays disabled");
+            choice.SetEnabled(cid, true);
+            Install(choice, Package(root, Manifest("1.1.0", cid, 1), null, true));
+            Assert(choice.IsEnabled(cid) && choice.List()[0].Enabled && choice.ReadInstalled(cid).Version == "1.1.0", "enabled update carries enable state");
+            choice.SetEnabled(cid, false);
+            Install(choice, Package(root, Manifest("1.2.0", cid, 1), null, true));
+            Assert(!choice.IsEnabled(cid) && !choice.List()[0].Enabled && choice.ReadInstalled(cid).Version == "1.2.0", "disabled update stays disabled");
             foreach(string scenario in new[]{"before","between","after","cleanup","missing","badjournal"}) Recovery(root,scenario);
             foreach(string scenario in new[]{"before","between","after","cleanup","cleaned","missing","badjournal"}) Recovery(root,"reinstall-"+scenario);
             BackupChecks(root);

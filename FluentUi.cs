@@ -357,6 +357,7 @@ namespace AppShelf
                 case "AppShelf — Add website": return "AppShelf — Добавить сайт";
                 case "AppShelf — Website address": return "AppShelf — Адрес сайта";
                 case "AppShelf — About": return "AppShelf — О программе";
+                case "AppShelf — Timers": return "AppShelf — Таймеры";
                 case "AppShelf — Timer": return "AppShelf — таймер";
                 case "AppShelf — Pomodoro": return "AppShelf — Помодоро";
                 case "AppShelf — Background gallery": return "AppShelf — галерея фонов";
@@ -1165,7 +1166,9 @@ namespace AppShelf
         // Vector icons keep the overflow menu readable without icon fonts or external assets.
         public static FrameworkElement MenuGlyph(string kind)
         {
-            string geometry = kind == "bell" ?
+            string geometry = kind == "bell-off" ?
+                "M 9,2 C 6,2 5,4 5,7 L 5,11 L 3,13 L 15,13 L 13,11 L 13,7 C 13,4 12,2 9,2 Z M 7,15 L 11,15 M 2,2 L 16,16" :
+                kind == "bell" ?
                 "M 9,2 C 6,2 5,4 5,7 L 5,11 L 3,13 L 15,13 L 13,11 L 13,7 C 13,4 12,2 9,2 Z M 7,15 L 11,15" :
                 kind == "folder" ?
                 "M 2,5 L 7,5 L 9,7 L 17,7 L 17,16 L 2,16 Z M 12,10 L 12,14 M 10,12 L 14,12" :

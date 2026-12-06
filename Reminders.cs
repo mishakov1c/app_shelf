@@ -2204,7 +2204,7 @@ namespace AppShelf
 
         private void ShowDueReminderAlert()
         {
-            if (_reminderAlertWindow != null) return;
+            if (_reminderAlertWindow != null && !_notificationsMuted) return;
             if (_pendingReminderIds.Count == 0) return;
             // Decide what may be displayed only at actual delivery. Pending
             // snoozes may not bypass quiet hours after a restart.
@@ -2236,14 +2236,22 @@ namespace AppShelf
                 UpdateReminderList();
                 return;
             }
+            if (_notificationsMuted)
+            {
+                // Suppress delivery, never complete or skip the task. The
+                // committed pending occurrence remains actionable in the list.
+                _dismissedReminderAlertIds.UnionWith(ids);
+                UpdateReminderList();
+                return;
+            }
             _openReminderAlertIds.UnionWith(ids);
-            NotificationAudio.PlayReminder(_config);
+            PlayNotificationSound(NotificationKind.Reminder);
             try
             {
-                if (_trayIcon != null)
-                    _trayIcon.ShowBalloonTip(8000, UiLanguage.T("AppShelf · Напоминание", "AppShelf · Reminder"),
-                        titles.Count == 1 ? titles[0] : UiLanguage.T("Сработало напоминаний: ", "Reminders triggered: ") + titles.Count,
-                        System.Windows.Forms.ToolTipIcon.Info);
+                DeliverNotification(new NotificationRequest(NotificationKind.Reminder, 8000,
+                    UiLanguage.T("AppShelf · Напоминание", "AppShelf · Reminder"),
+                    titles.Count == 1 ? titles[0] : UiLanguage.T("Сработало напоминаний: ", "Reminders triggered: ") + titles.Count,
+                    ids.ToArray()), false);
             }
             catch (Exception error) { ConfigStore.Log(error); }
 

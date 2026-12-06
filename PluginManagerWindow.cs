@@ -27,6 +27,7 @@ namespace AppShelf
         private readonly Func<InstalledPlugin, Func<Task>> prepareEnable;
         private readonly Action<Window, bool, string> placeWidget;
         private readonly Func<bool> canPlaceWidget;
+        private readonly Action<string, Exception> restartNotifier;
         private List<PluginBackupItem> recovered = new List<PluginBackupItem>();
         private readonly DispatcherTimer stateTimer;
         private readonly List<Action> stateUpdates = new List<Action>();
@@ -49,7 +50,8 @@ namespace AppShelf
         internal Func<AppUpdate.CatalogEntry, AppUpdate.PluginCheckResult> CatalogReleaseReader = AppUpdate.CheckCatalogReleases;
 
         internal PluginManagerWindow(Window owner, PluginPackageStore packages, PluginRuntime controller, string selectedBackupRoot = null, Func<InstalledPlugin, Func<Task>> beforeEnable = null,
-            Action<Window, bool, string> placement = null, Func<bool> widgetPlacementAvailable = null, bool archiveBeforeUpdate = true)
+            Action<Window, bool, string> placement = null, Func<bool> widgetPlacementAvailable = null, bool archiveBeforeUpdate = true,
+            Action<string, Exception> updateRestarted = null)
         {
             store = packages;
             runtime = controller;
@@ -58,6 +60,7 @@ namespace AppShelf
             prepareEnable = beforeEnable;
             placeWidget = placement;
             canPlaceWidget = widgetPlacementAvailable;
+            restartNotifier = updateRestarted;
             Owner = owner;
             Title = UiLanguage.T("AppShelf — Плагины", "AppShelf — Plugins");
             Width = 760; Height = 580; MinWidth = 480; MinHeight = 360;
@@ -144,6 +147,15 @@ namespace AppShelf
             stateTimer.Tick += delegate { UpdateStates(); };
             Closed += delegate { closed = true; stateTimer.Stop(); };
             Refresh(); stateTimer.Start();
+        }
+
+        internal void OpenNotificationCatalog(string[] ids)
+        {
+            if (busy || closed) return;
+            // One ID can be located by the existing search; multiple new
+            // entries open the unfiltered catalog without hiding any of them.
+            catalogSearch.Text = ids != null && ids.Length == 1 ? ids[0] ?? "" : "";
+            SelectCatalog(true);
         }
 
         private void SelectCatalog(bool selected)
@@ -322,7 +334,7 @@ namespace AppShelf
             try
             {
                 status.Text = await AcquireRelease(this, store, runtime, backupRoot, backupBeforeUpdate, entry.Id, release, downloadOnly,
-                    delegate(string message) { status.Text = message; });
+                    delegate(string message) { status.Text = message; }, null, restartNotifier);
             }
             catch (Exception error) { status.Text = UiLanguage.T("Не удалось получить плагин: ", "Could not acquire plugin: ") + error.Message; }
             finally
@@ -807,13 +819,14 @@ namespace AppShelf
             try
             {
                 status.Text = await RunOnlineUpdate(this, store, runtime, backupRoot, backupBeforeUpdate, plugin,
-                    delegate(string message) { status.Text = message; });
+                    delegate(string message) { status.Text = message; }, null, restartNotifier);
             }
             finally { busy = false; install.IsEnabled = true; rows.IsEnabled = true; catalogHeader.IsEnabled = true; catalogRows.IsEnabled = true; Refresh(); RenderCatalog(); }
         }
 
         internal static async Task<string> RunOnlineUpdate(Window owner, PluginPackageStore store, PluginRuntime runtime,
-            string backupRoot, bool backupBeforeUpdate, InstalledPlugin plugin, Action<string> report, Action<PluginManifest> installed = null)
+            string backupRoot, bool backupBeforeUpdate, InstalledPlugin plugin, Action<string> report, Action<PluginManifest> installed = null,
+            Action<string, Exception> restarted = null)
         {
             try
             {
@@ -833,7 +846,7 @@ namespace AppShelf
                 if (chosen == null) { return UiLanguage.T("Обновление отменено.", "Update canceled."); }
                 if (!downloadOnly && !AppUpdate.CanInstallPlugin(chosen.Version, plugin.Manifest.Version))
                     throw new InvalidDataException(UiLanguage.T("Установка более старой версии запрещена.", "Installing an older version is blocked."));
-                return await AcquireRelease(owner, store, runtime, backupRoot, backupBeforeUpdate, plugin.Id, chosen, downloadOnly, report, installed);
+                return await AcquireRelease(owner, store, runtime, backupRoot, backupBeforeUpdate, plugin.Id, chosen, downloadOnly, report, installed, restarted);
             }
             catch (AppUpdate.GithubRateLimitException error) { return UiLanguage.T("GitHub временно ограничил запросы. Повторите после ", "GitHub temporarily limited requests. Try again after ") + error.RetryUtc.ToLocalTime().ToString("g") + "."; }
             catch (Exception error) { return UiLanguage.T("Не удалось обновить плагин: ", "Could not update plugin: ") + error.Message; }
@@ -841,7 +854,7 @@ namespace AppShelf
 
         private static async Task<string> AcquireRelease(Window owner, PluginPackageStore store, PluginRuntime runtime,
             string backupRoot, bool backupBeforeUpdate, string expectedId, AppUpdate.PluginRelease chosen, bool downloadOnly,
-            Action<string> report, Action<PluginManifest> installed = null)
+            Action<string> report, Action<PluginManifest> installed = null, Action<string, Exception> restarted = null)
         {
             string folder = null;
             try
@@ -872,13 +885,10 @@ namespace AppShelf
                     return UiLanguage.T("Пакет скачан и проверен, без установки: ", "Package downloaded and verified, without installation: ") + destination;
                 }
                 PluginManifest manifest = await InstallPackageAsync(owner, store, runtime, backupRoot, backupBeforeUpdate, path, expectedId, chosen);
-                if (manifest != null && installed != null)
-                {
-                    installed(manifest);
-                    return UiLanguage.T("Установлен ", "Installed ") + manifest.DisplayName + " " + manifest.Version +
-                        UiLanguage.T(". Плагин отключён после обновления.", ". Plugin disabled after update.");
-                }
-                return InstallStatus(manifest);
+                if (manifest == null) return UiLanguage.T("Установка отменена.", "Installation canceled.");
+                string completion = await CompleteInstallAsync(store, runtime, manifest, restarted);
+                if (installed != null) installed(manifest);
+                return UiLanguage.T("Установлен ", "Installed ") + manifest.DisplayName + " " + manifest.Version + UiLanguage.T(". ", ". ") + completion;
             }
             finally
             {
@@ -886,9 +896,28 @@ namespace AppShelf
             }
         }
 
-        private static string InstallStatus(PluginManifest manifest)
+        // Restore the user's pre-update enable state after a successful installation.
+        // A first installation stays disabled; an enabled plugin restarts automatically;
+        // a failed automatic start keeps the plugin enabled for a manual restart.
+        // The await stays on the caller's UI context: the restart callback owns UI state.
+        private static async Task<string> CompleteInstallAsync(PluginPackageStore store, PluginRuntime runtime,
+            PluginManifest manifest, Action<string, Exception> restarted)
         {
-            return manifest == null ? UiLanguage.T("Установка отменена.", "Installation canceled.") : UiLanguage.T("Установлен ", "Installed ") + manifest.DisplayName + " " + manifest.Version + UiLanguage.T(". Включите его переключателем в списке.", ". Enable it using the switch in the list.");
+            Exception failure = null;
+            bool attempted = false;
+            try { attempted = await runtime.StartUpdatedAsync(manifest.Id); }
+            catch (Exception error) { failure = error; }
+            if (restarted != null)
+            {
+                try { restarted(manifest.Id, failure); }
+                catch (Exception callback) { ConfigStore.Log(callback); }
+            }
+            if (failure != null)
+                return UiLanguage.T("Плагин включён, но не запустился автоматически: ", "The plugin is enabled but did not start automatically: ") +
+                    failure.Message + UiLanguage.T(" Запустите его вручную.", " Start it manually.");
+            if (!attempted)
+                return UiLanguage.T("Плагин остался выключенным; включите его переключателем в списке.", "The plugin remains disabled; enable it using the switch in the list.");
+            return UiLanguage.T("Плагин снова включён; индикаторы обновятся автоматически.", "The plugin is enabled again; indicators refresh automatically.");
         }
 
         // Confirmation applies to the validated staged bytes, not to a second read.
@@ -922,7 +951,7 @@ namespace AppShelf
                             UiLanguage.T("\nВозможности: ", "\nCapabilities: ") + CapabilityLabels(candidate.Capabilities) +
                             UiLanguage.T("\n\nПлагин — сторонняя программа с правами вашей учётной записи. ", "\n\nA plugin is a third-party program running with your account's permissions. ") +
                             UiLanguage.T("Устанавливайте только пакеты из доверенных источников. ", "Install packages only from trusted sources. ") +
-                            UiLanguage.T("После установки или обновления плагин будет отключён.\n\nДоверять этому пакету и установить его?", "The plugin will be disabled after installation or updating.\n\nTrust and install this package?"),
+                            UiLanguage.T("Новый плагин после установки будет выключен; обновление ранее включённого плагина запустит его снова.\n\nДоверять этому пакету и установить его?", "A newly installed plugin stays disabled; updating a previously enabled plugin restarts it.\n\nTrust and install this package?"),
                             UiLanguage.T("AppShelf — Доверие к плагину", "AppShelf — Trust plugin"), MessageBoxButton.YesNo,
                             MessageBoxImage.Warning) == MessageBoxResult.Yes;
                     }));
@@ -937,7 +966,13 @@ namespace AppShelf
             if (busy) return;
             busy = true; install.IsEnabled = false; rows.IsEnabled = false; catalogHeader.IsEnabled = false; catalogRows.IsEnabled = false;
             status.Text = UiLanguage.T("Проверка пакета…", "Validating package…");
-            try { status.Text = InstallStatus(await InstallCoreAsync(path, expectedId, null)); }
+            try
+            {
+                PluginManifest manifest = await InstallCoreAsync(path, expectedId, null);
+                status.Text = manifest == null ? UiLanguage.T("Установка отменена.", "Installation canceled.") :
+                    UiLanguage.T("Установлен ", "Installed ") + manifest.DisplayName + " " + manifest.Version + UiLanguage.T(". ", ". ") +
+                    await CompleteInstallAsync(store, runtime, manifest, restartNotifier);
+            }
             catch (Exception error) { status.Text = UiLanguage.T("Не удалось установить пакет: ", "Could not install package: ") + error.Message; }
             finally { busy = false; install.IsEnabled = true; rows.IsEnabled = true; catalogHeader.IsEnabled = true; catalogRows.IsEnabled = true; Refresh(); RenderCatalog(); }
         }
@@ -1140,6 +1175,7 @@ namespace AppShelf
             {
                 try
                 {
+                    int muteGeneration = _notificationMuteGeneration;
                     List<PluginDelivery> deliveries = await runtime.CheckHealthAsync();
                     if (_pluginRuntimeStopping) return;
                     if (_pluginWidgets != null)
@@ -1149,8 +1185,11 @@ namespace AppShelf
                             delegate { return !_pluginRuntimeStopping && IsVisible && WindowState != WindowState.Minimized; });
                         if (_pluginRuntimeStopping) return;
                     }
-                    foreach (PluginDelivery delivery in deliveries)
-                        if (_pluginNotices.Count < 12) _pluginNotices.Enqueue(delivery);
+                    // Discard a batch spanning a mute transition; no stale
+                    // queued notification may leak out after unmuting.
+                    if (!_notificationsMuted && muteGeneration == _notificationMuteGeneration)
+                        foreach (PluginDelivery delivery in deliveries)
+                            if (_pluginNotices.Count < 12) _pluginNotices.Enqueue(delivery);
                     if (_pluginNotices.Count > 0 && _pluginNoticeTimer != null && !_pluginNoticeTimer.IsEnabled)
                     {
                         DeliverPluginNotice();
@@ -1216,6 +1255,12 @@ namespace AppShelf
         private void DeliverPluginNotice()
         {
             if (_pluginRuntimeStopping) return;
+            if (_notificationsMuted)
+            {
+                _pluginNotices.Clear();
+                if (_pluginNoticeTimer != null) _pluginNoticeTimer.Stop();
+                return;
+            }
             while (_pluginNotices.Count != 0)
             {
                 PluginDelivery item = _pluginNotices.Dequeue();
@@ -1227,9 +1272,8 @@ namespace AppShelf
                 if (message.Length > 255) message = message.Substring(0, 254) + "…";
                 try
                 {
-                    if (_trayIcon != null && _trayIcon.Visible && _trayIcon.Icon != null)
-                        _trayIcon.ShowBalloonTip(6000, title, message, Forms.ToolTipIcon.Info);
-                    else ShowStatusMessage(title + ": " + message);
+                    if (!DeliverNotification(new NotificationRequest(NotificationKind.Plugin, 6000, title, message, item.Id)))
+                        ShowStatusMessage(title + ": " + message);
                 }
                 catch (Exception error) { ConfigStore.Log(error); }
                 // Keep the timer running for one more tick to guarantee a gap even
@@ -1240,18 +1284,72 @@ namespace AppShelf
             if (_pluginNoticeTimer != null) _pluginNoticeTimer.Stop();
         }
 
+        // Footer and notification follow-up for the automatic post-update plugin
+        // restart; invoked from install flows, normally on the UI dispatcher.
+        private void HandlePluginUpdateRestart(string id, Exception error)
+        {
+            // Install flows may resume on a worker context; UI state needs the dispatcher.
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(delegate { HandlePluginUpdateRestart(id, error); }));
+                return;
+            }
+            HandlePluginUpdateRestartOnDispatcher(id, error);
+        }
+
+        private async void HandlePluginUpdateRestartOnDispatcher(string id, Exception error)
+        {
+            try
+            {
+                if (_pluginRuntimeStopping) return;
+                if (error != null)
+                {
+                    // A closed dialog may take its status line with it; the
+                    // notification keeps a failed restart visible for manual action.
+                    try
+                    {
+                        if (!DeliverNotification(new NotificationRequest(NotificationKind.Plugin, 8000,
+                            UiLanguage.T("AppShelf · Обновление плагина", "AppShelf · Plugin update"),
+                            UiLanguage.T("Не удалось автоматически запустить обновлённый плагин. Откройте менеджер плагинов и запустите его вручную.", "Could not start the updated plugin automatically. Open the plugin manager and start it manually."), id), false))
+                            ShowStatusMessage(UiLanguage.T("Не удалось автоматически запустить обновлённый плагин.", "Could not start the updated plugin automatically."));
+                    }
+                    catch (Exception delivery) { ConfigStore.Log(delivery); }
+                }
+                if (_pluginWidgets != null && !_pluginRuntimeStopping)
+                {
+                    // Restore live indicator data immediately after a successful start.
+                    _pluginWidgets.InvalidateStopped();
+                    await _pluginWidgets.RefreshVisibleAsync(
+                        delegate { return !_pluginRuntimeStopping && WidgetsInFreeLayout() && IsVisible && WindowState != WindowState.Minimized; },
+                        delegate { return !_pluginRuntimeStopping && IsVisible && WindowState != WindowState.Minimized; });
+                }
+            }
+            catch (Exception failure) { ConfigStore.Log(failure); }
+        }
+
         private void ShowPluginManager(Window owner)
         {
+            ShowPluginManagerSection(owner, false, null);
+        }
+
+        private void ShowPluginManagerSection(Window owner, bool catalog, string[] ids)
+        {
+            if (_automaticPluginManagerOpen) return;
             try
             {
                 PluginManagerWindow manager = null;
                 manager = new PluginManagerWindow(owner, new PluginPackageStore(ConfigStore.DirectoryPath), GetPluginRuntime(), _config.BackupDirectory,
                     delegate(InstalledPlugin plugin) { return PrepareNetworkPluginEnable(manager, plugin); },
                     delegate(Window dialogOwner, bool indicator, string id) { ShowPluginWidgetPickerFor(dialogOwner, indicator, id); },
-                    delegate { return WidgetsInFreeLayout(); }, BackupAutomation.BeforeUpdateEnabled(_config));
+                    delegate { return WidgetsInFreeLayout(); }, BackupAutomation.BeforeUpdateEnabled(_config),
+                    HandlePluginUpdateRestart);
                 _automaticPluginManagerOpen = true;
                 InvalidateAutomaticPluginResults();
-                try { manager.ShowDialog(); }
+                try
+                {
+                    if (catalog) manager.OpenNotificationCatalog(ids);
+                    manager.ShowDialog();
+                }
                 finally
                 {
                     _automaticPluginManagerOpen = false;

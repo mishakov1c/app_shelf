@@ -532,7 +532,7 @@ namespace AppShelf
             catch (Exception error) { ConfigStore.Log(error); return null; }
         }
 
-        private static void SaveCache(string path, CachedFeed value)
+        private static void SaveCache(string path, CachedFeed value, bool strict = false)
         {
             string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -546,7 +546,7 @@ namespace AppShelf
                 if (File.Exists(path)) File.Replace(temp, path, null);
                 else File.Move(temp, path);
             }
-            catch (Exception error) { ConfigStore.Log(error); }
+            catch (Exception error) { ConfigStore.Log(error); if (strict) throw; }
             finally { try { if (File.Exists(temp)) File.Delete(temp); } catch { } }
         }
 
@@ -1099,6 +1099,29 @@ namespace AppShelf
         {
             [DataMember] internal long AnchorTicks, LastAttemptTicks, LastSuccessTicks, RetryTicks, SnoozeTicks;
             [DataMember] internal Dictionary<string, string> Seen = new Dictionary<string, string>(StringComparer.Ordinal);
+            // null means no successful online observation yet. Keep the union
+            // of known IDs, including entries removed and later restored.
+            [DataMember(EmitDefaultValue = false)] internal List<string> KnownCatalogIds;
+
+            internal List<CatalogEntry> ObserveCatalog(CatalogResult result)
+            {
+                List<CatalogEntry> added = new List<CatalogEntry>();
+                if (result == null || result.FromCache || result.Bundled ||
+                    !result.CheckedUtc.HasValue || !String.IsNullOrEmpty(result.Error)) return added;
+                ValidateCatalog(new CatalogDocument { Schema = 1, Plugins = result.Entries });
+                bool first = KnownCatalogIds == null;
+                HashSet<string> known = new HashSet<string>(KnownCatalogIds ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+                List<string> next = new List<string>(KnownCatalogIds ?? new List<string>());
+                foreach (CatalogEntry entry in result.Entries)
+                    if (known.Add(entry.Id))
+                    {
+                        next.Add(entry.Id);
+                        if (!first && entry.Compatible) added.Add(entry);
+                    }
+                if (next.Count > 4096) throw new InvalidDataException("Known catalog ID limit exceeded.");
+                KnownCatalogIds = next;
+                return added;
+            }
 
             internal static DateTime? Time(long ticks)
             {
@@ -1209,13 +1232,13 @@ namespace AppShelf
             return new AutoState();
         }
 
-        internal static void SaveAutoState(string path, AutoState state)
+        internal static void SaveAutoState(string path, AutoState state, bool strict = false)
         {
             using (MemoryStream output = new MemoryStream())
             {
                 new DataContractJsonSerializer(typeof(AutoState)).WriteObject(output, state);
                 SaveCache(path, new CachedFeed { CheckedUtcTicks = state.LastAttemptTicks,
-                    Json = Encoding.UTF8.GetString(output.ToArray()) });
+                    Json = Encoding.UTF8.GetString(output.ToArray()) }, strict);
             }
         }
 

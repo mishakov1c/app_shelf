@@ -5,6 +5,76 @@
 
 ## [Unreleased]
 
+## [2.33.0] — 2026-12-06
+
+### Русский
+- Единая система уведомлений: типизированные события с безопасной маршрутизацией клика, глобальный режим «Не беспокоить» на сеанс (кнопка в нижней панели и меню трея), звуковые профили с выбором, предпросмотром и громкостью, уведомления о новых плагинах каталога.
+- Нативные уведомления Windows включены по умолчанию: постоянная идентичность AUMID/CLSID работающего приложения, переход к конкретному источнику. Для диагностики доступен `--legacy-notifications`; запуск завершённого приложения из старого уведомления не поддерживается.
+- Одно окно «Таймеры» с вкладками обычного таймера и Помодоро и одним индикатором нижней панели. Отсчёты независимы; уведомления открывают соответствующую вкладку. Обычный таймер: ЧЧ:ММ:СС с клавиатурой, вставкой, стрелками, колесом и пресетами.
+- Помодоро: числовые поля, пресеты, «Сброс этапа», «Следующий этап», «Начать заново» и явные состояния; сохранение интервалов не прерывает текущий отсчёт.
+- Кнопки-стрелки полей времени переработаны: векторные шевроны, общая палитра AppShelf, удобная область нажатия, состояния наведения, нажатия, недоступности и акцентная рамка активного разряда. Блок интервалов Помодоро выделен в карточку с выровненными полями и компактным пояснением.
+- Обновление плагина сохраняет пользовательское состояние «включён»: включённый плагин запускается автоматически, выключенные остаются выключенными, первая установка без изменений. При ошибке запуска — уведомление и доступный ручной запуск. Индикаторы при перезапуске показывают компактные статусы «Запуск…»/«Ошибка» с подробностями в подсказке и восстанавливают данные автоматически.
+- Совместимость с NetworkPlugin 1.2.4 (стабильный). Бета-версии прошли ручную приёмку; полная автоматическая регрессия и релизный CI повторяют проверки перед публикацией. Перед обновлением рекомендуется резервная копия.
+
+### English
+- Unified notification system: typed events with safe click routing, session-wide Do not disturb (footer button and tray menu), sound profiles with selection, preview and volume, and notifications about new catalog plugins.
+- Native Windows notifications are enabled by default with a durable AUMID/CLSID identity while the app is running and source-specific activation. Diagnostic `--legacy-notifications` is available; stale notifications cannot launch an exited app.
+- A single Timers window with Countdown and Pomodoro tabs and one footer indicator. Both timers run independently; notifications select the corresponding tab. Countdown: HH:MM:SS with keyboard, paste, arrows, wheel and presets.
+- Pomodoro: numeric fields, presets, Reset phase, Next phase, Restart cycle and explicit states; saving intervals does not interrupt the current countdown.
+- Restyled time steppers: vector chevrons, the shared AppShelf palette, a comfortable hit area, hover, press, disabled and focused-part states. Pomodoro intervals moved into a separate card with aligned fields and a compact explanation.
+- Plugin updates keep the user's enabled state: an enabled plugin starts automatically, disabled plugins stay disabled and first installs are unchanged. A failed start shows a notification and keeps manual start available. Footer indicators show compact Starting/Error states with details in the tooltip and restore live data automatically.
+- NetworkPlugin 1.2.4 (stable) compatible. Beta versions passed desktop acceptance; full automated regression and release CI repeat validation before publication. Backing up before updating is recommended.
+
+## [2.33.0-beta.3] — 2026-12-06
+
+### Русский
+- Кнопки увеличения и уменьшения полей времени переработаны: векторные шевроны вместо текстовых треугольников, единая палитра AppShelf, удобная область нажатия, состояния наведения, нажатия, недоступности и акцентная рамка активного разряда. Управление клавиатурой, мышью и колесом сохранено.
+- Блок интервалов Помодоро выделен в отдельную карточку с подзаголовком «Интервалы, минуты», увеличенными отступами подписей «Работа», «Короткий», «Длинный», выровненными полями и компактным пояснением. Управление этапом и настройки интервалов визуально разделены; поведение таймеров и правила применения интервалов не изменились.
+- Обновление плагина сохраняет пользовательское состояние «включён» отдельно от временной остановки для замены пакета. Включённый плагин запускается автоматически после успешного обновления; выключенные остаются выключенными, первая установка — без изменений. Ошибка запуска показывает уведомление, плагин остаётся доступен для ручного запуска; повторных экземпляров и автоматических перезапусков нет.
+- Нижняя панель при остановке и перезапуске плагина показывает компактные статусы: «Запуск…» во время обновления, «Ошибка» с подробностями в подсказке. Актуальные данные индикаторов восстанавливаются автоматически; высота строки и вместимость панели не меняются, длинный текст недоступности в панель не выводится.
+- Полная автоматическая регрессия: 31 скрипт, Countdown 45/45, Package6Ui 98/98, PluginPackages 166, PluginRuntime 92, StartupSound 56/56, аудит 36/36, UI218 26/26; совместимость NetworkPlugin подтверждена. Релизный CI повторяет проверки. Перед обновлением сохраните резервную копию; требуется ручная приёмка beta.3.
+
+### English
+- Restyled time steppers: vector chevrons instead of text triangles, the shared AppShelf palette, a comfortable hit area, distinct hover, press, disabled and focused-part states. Keyboard, mouse and wheel behavior is unchanged.
+- Pomodoro intervals moved into a separate card with an "Intervals, minutes" caption, wider gaps above the Work, Short and Long labels, aligned fields and a compact explanation. Phase controls and interval settings are visually separated; timer behavior and interval rules are unchanged.
+- Plugin updates keep the user's enabled state separately from the temporary stop for the package swap. An enabled plugin starts automatically after a successful update; disabled plugins stay disabled and first installs are unchanged. A failed start shows a notification and the plugin remains manually startable; no duplicate processes and no automatic retry loops.
+- The footer shows compact states while a plugin is stopped or restarting: "Starting…" during updates and "Error" with details in the tooltip. Live indicator data is restored automatically; the row height and panel capacity are unchanged and long unavailability text never enters the strip.
+- Full automated regression passed: 31 scripts, Countdown 45/45, Package6Ui 98/98, PluginPackages 166, PluginRuntime 92, StartupSound 56/56, independent audit 36/36 and UI218 26/26; NetworkPlugin compatibility verified. Release CI repeats validation. Back up before updating; beta.3 requires desktop acceptance.
+
+## [2.33.0-beta.2] — 2026-12-05
+
+### Русский
+- Одно окно «Таймеры» с вкладками обычного таймера и Помодоро, один индикатор в нижней панели. Отсчёты независимы, переключение вкладок и закрытие окна не останавливают их. Переход из уведомления выбирает соответствующую вкладку.
+- Обычный таймер: поле ЧЧ:ММ:СС, ввод и вставка с клавиатуры, стрелки и колесо мыши, быстрые интервалы 10 с/1/5/10/15/30 мин.
+- Помодоро: числовые поля и пресеты, «Сброс этапа», «Следующий этап», «Начать заново» и явные состояния запуска, паузы и готовности. Сохранение интервалов обновляет незапущенный этап; текущий запущенный или приостановленный отсчёт сохраняется.
+- Нативные уведомления Windows по умолчанию используют постоянную идентичность AUMID/CLSID работающего приложения. Для диагностики доступен `--legacy-notifications`; запуск завершённого приложения из старого уведомления не поддерживается. Проверка на ПК пользователя обязательна.
+- Поддержка явного флага плагина для скрытия заголовка простого индикатора при наличии значения, для NetworkPlugin 1.2.4 Preview. Заголовок сохраняется в подсказке, доступности и меню переполнения; старые плагины совместимы.
+- Полная автоматическая регрессия: 31 скрипт, Countdown 44/44, Package6Ui 97/97, StartupSound 56/56, аудит 36/36, UI218 26/26. Релизный CI повторяет проверки. Перед обновлением сохраните резервную копию; требуется ручная приёмка beta.2.
+
+### English
+- A single Timers window with Countdown and Pomodoro tabs and one footer indicator. Both timers run independently when switching tabs or closing the window. Notifications select the corresponding tab.
+- Countdown: HH:MM:SS editor with keyboard and paste input, arrow and mouse-wheel controls, quick presets of 10 sec/1/5/10/15/30 min.
+- Pomodoro: numeric fields and presets, Reset phase, Next phase, Restart cycle and explicit ready, running and paused states. Saving intervals updates an idle phase and preserves a running or paused countdown.
+- Native Windows notifications use a durable AUMID/CLSID identity by default while the app is running. Diagnostic `--legacy-notifications` is available; stale notifications cannot launch an exited app. Desktop acceptance is required.
+- Supports an opt-in compact indicator title flag for NetworkPlugin 1.2.4 Preview. Titles remain available in tooltips, accessibility and overflow; existing plugins remain compatible.
+- Full automated regression passed 31 scripts, Countdown 44/44, Package6Ui 97/97, StartupSound 56/56, independent audit 36/36 and UI218 26/26. Release CI repeats validation. Back up before updating; beta.2 requires desktop acceptance.
+
+
+## [2.33.0-beta.1] — 2026-12-05
+
+### Русский
+- Единая служба уведомлений, типизированные действия, глобальный режим «Не беспокоить» на текущий сеанс, звуковые профили с выбором звука, предпросмотром и громкостью; уведомления о появлении новых плагинов.
+- Экспериментальные системные уведомления Windows с переходом к конкретному источнику доступны только при запуске `AppShelf.exe --native-toast-trial`. Для проверки полностью завершите AppShelf через трей, затем запустите установленный EXE с этим аргументом. Обычный запуск сохраняет прежний транспорт NotifyIcon.
+- Временная регистрация COM/AUMID принадлежит только пробному сеансу; при штатном завершении удаляются собственные ключи и история. Принудительное завершение может оставить временные ключи. Активация после выхода не запускает приложение. Постоянная идентичность и нативный транспорт по умолчанию не входят в бету.
+- Полная регрессия предыдущего функционально идентичного коммита: 31 скрипт, StartupSound 55/55, Package6Ui 96/96, аудит 36/36; процессный тест устаревшей активации прошёл. Релизный CI повторно проверяет сборку и обновления. Ручная проверка реальной активации Windows остаётся обязательной. Перед обновлением сохраните резервную копию.
+
+### English
+- Unified notification service, typed actions, session-wide mute, sound profiles with sound selection, preview and volume, and notifications about newly available plugins.
+- Experimental native Windows notifications with source-specific activation are opt-in via `AppShelf.exe --native-toast-trial`. Exit AppShelf via its tray menu before starting the installed EXE with this argument. Normal startup retains the legacy NotifyIcon transport.
+- The COM/AUMID registration belongs to the trial session only; normal shutdown removes its own keys and history. Forced termination may leave temporary keys. Stale activation does not launch the application. Durable identity and default native delivery are excluded from this beta.
+- The preceding functionally identical commit passed 31 regression scripts, StartupSound 55/55, Package6Ui 96/96 and independent audit 36/36, including the stale activation process test. Release CI repeats validation and update checks. Real Windows activation requires desktop acceptance. Back up before updating.
+
+
 ## [2.32.0] — 2026-12-04
 
 ### Русский

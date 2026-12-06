@@ -13,7 +13,7 @@ namespace AppShelf
 {
     internal static class PluginWidgetView
     {
-        internal static Border Create(PluginWidget widget, Func<string, Task> invoke, List<Button> indicatorActions = null)
+        internal static Border Create(PluginWidget widget, Func<string, Task> invoke, List<Button> indicatorActions = null, string statusDetail = null)
         {
             if (widget == null) throw new ArgumentNullException("widget");
             bool indicator = widget.Kind == "indicator";
@@ -43,7 +43,7 @@ namespace AppShelf
             }
 
             // A simple indicator has one label, optionally one whole-surface action.
-            // Keep richer widgets on the existing layout; no protocol changes.
+            // Keep richer widgets on the existing layout; optional hint applies only to simple indicators.
             PluginWidgetElement simpleText = null;
             if (indicator)
             {
@@ -57,6 +57,7 @@ namespace AppShelf
                 if (visibleCount != 1) simpleText = null;
             }
             bool compact = simpleText != null;
+            bool hideTitle = compact && widget.HideIndicatorTitle && !String.IsNullOrWhiteSpace(simpleText.Label);
             TextBlock title = Literal(widget.Title, indicator ? 12 : tile ? 13 : 15, FluentUi.Foreground);
             title.FontWeight = FontWeights.SemiBold;
             title.Margin = compact ? new Thickness(0, 0, 6, 0) : new Thickness(0, 0, 0, indicator ? 4 : 8);
@@ -65,8 +66,10 @@ namespace AppShelf
             if (compact)
             {
                 title.MaxWidth = 200;
-                elements.Children.Add(title);
-                frame.ToolTip = widget.Title + "\n" + simpleText.Label;
+                if (!hideTitle) elements.Children.Add(title);
+                // A compact status keeps the visible label short; the full host
+                // explanation stays reachable through the tooltip.
+                frame.ToolTip = widget.Title + "\n" + (statusDetail ?? simpleText.Label);
             }
             else body.Children.Add(title);
             body.Children.Add(elements);
@@ -82,7 +85,7 @@ namespace AppShelf
                 switch (element.Type)
                 {
                     case "text":
-                        view = Literal(compact ? CompactIndicatorText(widget.Title, element.Label) : element.Label, 12, FluentUi.Secondary);
+                        view = Literal(compact ? CompactIndicatorText(widget.Title, element.Label) : element.Label, 12, hideTitle ? FluentUi.Foreground : FluentUi.Secondary);
                         break;
                     case "metric":
                         view = Metric(element, tile, indicator);
@@ -135,7 +138,7 @@ namespace AppShelf
                 frame.Child = null;
                 Button primary = new Button { Content = body, Style = FluentUi.BottomCategoryButtonStyle(),
                     Padding = new Thickness(8, 4, 8, 4), MinHeight = 26, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    IsEnabled = invoke != null, ToolTip = compact ? widget.Title + "\n" + simpleText.Label + "\n" + singleAction.Label : singleAction.Label, Tag = command };
+                    IsEnabled = invoke != null, ToolTip = compact ? widget.Title + "\n" + (statusDetail ?? simpleText.Label) + "\n" + singleAction.Label : singleAction.Label, Tag = command };
                 AutomationProperties.SetName(primary, widget.Title + " — " + singleAction.Label);
                 primary.Click += async delegate
                 {
@@ -1020,6 +1023,7 @@ namespace AppShelf
                 !FindSpace(entry.Group, size, entry, out row, out column)) return false;
             if (size == entry.Size) return true;
             Position(entry, entry.Group, size, row, column);
+            // Only group widgets are resized; indicator entries never reach this path.
             if (entry.Stale) Unavailable(entry, UiLanguage.T("Виджет недоступен. Обновите его.", "Widget unavailable. Refresh it."));
             else Render(entry, entry.Snapshot);
             changed();
@@ -1045,10 +1049,10 @@ namespace AppShelf
             }
         }
 
-        private void Display(Placement entry, PluginWidget widget, Func<string, Task> action)
+        private void Display(Placement entry, PluginWidget widget, Func<string, Task> action, string statusDetail = null)
         {
             List<Button> indicatorActions = entry.Group == null ? new List<Button>() : null;
-            Border view = PluginWidgetView.Create(widget, action, indicatorActions);
+            Border view = PluginWidgetView.Create(widget, action, indicatorActions, statusDetail);
             if (entry.Group == null)
             {
                 MainWindow.SetBottomIndicatorSummary(entry.Host, PluginWidgetView.IndicatorSummary(widget));
@@ -1132,11 +1136,70 @@ namespace AppShelf
                     new PluginWidgetElement { Type = "text", Label = message } } }, null);
         }
 
+        // Compact footer status: a short label keeps the one-row panel height and
+        // capacity unchanged, while the full host explanation stays in the tooltip.
+        private void UnavailableStatus(Placement entry, string message, string status)
+        {
+            if (entry.Group != null) { Unavailable(entry, message); return; }
+            if (entry.Stale && entry.UnavailableMessage == message) return;
+            entry.Stale = true;
+            entry.UnavailableMessage = message;
+            entry.Revision++;
+            Display(entry, new PluginWidget { Id = entry.WidgetId, Title = entry.Title, Kind = "indicator",
+                Elements = new[] { new PluginWidgetElement { Type = "text", Label = status } } }, null, message);
+        }
+
+        // Short indicator status from the live runtime state. Returns null when no
+        // transitional state applies; the caller supplies the generic fallback.
+        private string IndicatorRuntimeStatus(string pluginId, out string message)
+        {
+            message = null;
+            PluginRuntimeState current = state(pluginId);
+            if (current == null) return null;
+            if (current.RestartPending)
+            {
+                message = UiLanguage.T("Плагин обновляется и будет запущен автоматически.", "The plugin is being updated and will restart automatically.");
+                return UiLanguage.T("Запуск…", "Starting…");
+            }
+            if (current.Status == "starting")
+            {
+                message = UiLanguage.T("Плагин запускается.", "The plugin is starting.");
+                return UiLanguage.T("Запуск…", "Starting…");
+            }
+            if (current.Status == "error")
+            {
+                message = UiLanguage.T("Плагин не запущен.", "The plugin is not running.") +
+                    (String.IsNullOrWhiteSpace(current.Error) ? "" : " " + current.Error);
+                return UiLanguage.T("Ошибка", "Error");
+            }
+            return null;
+        }
+
+        // The adaptive footer never grows for a stopped or restarting plugin:
+        // indicators show a compact status with the full explanation in the tooltip.
+        private void UnavailableIndicator(Placement entry, string fallback)
+        {
+            string message;
+            string status = IndicatorRuntimeStatus(entry.PluginId, out message);
+            if (status == null) { status = UiLanguage.T("Недоступен", "Unavailable"); message = fallback; }
+            UnavailableStatus(entry, message, status);
+        }
+
         internal void InvalidateStopped()
         {
             foreach (Placement entry in entries)
-                if (!entry.Stale && !Current(state(entry.PluginId), entry.Version, entry.ProcessId))
+            {
+                if (entry.Group == null)
+                {
+                    // A restart transition changes the compact status of an already
+                    // stale indicator; the per-message guard below keeps repeated
+                    // ticks from re-rendering the same state.
+                    if (Current(state(entry.PluginId), entry.Version, entry.ProcessId)) continue;
+                    UnavailableIndicator(entry, UiLanguage.T("Плагин недоступен. Запустите его и обновите виджет.", "Plugin unavailable. Start it and refresh the widget."));
+                }
+                else if (!entry.Stale && !Current(state(entry.PluginId), entry.Version, entry.ProcessId))
                     Unavailable(entry, UiLanguage.T("Плагин недоступен. Запустите его и обновите виджет.", "Plugin unavailable. Start it and refresh the widget."));
+            }
         }
 
         private void ApplySnapshot(Placement entry, PluginWidgetSnapshot snapshot)
@@ -1146,11 +1209,14 @@ namespace AppShelf
             string version = snapshot.Version ?? entry.Version;
             if (widget == null || !Current(state(entry.PluginId), version, snapshot.ProcessId))
             {
-                Unavailable(entry, UiLanguage.T("Виджет недоступен в текущем сеансе плагина.", "Widget is unavailable in the current plugin session."));
+                string session = UiLanguage.T("Виджет недоступен в текущем сеансе плагина.", "Widget is unavailable in the current plugin session.");
+                if (entry.Group == null) UnavailableIndicator(entry, session);
+                else Unavailable(entry, session);
                 return;
             }
             bool same = !entry.Stale && entry.ProcessId == snapshot.ProcessId && entry.Version == version &&
                 entry.Title == widget.Title && Compatible(entry, widget) && Compatible(entry, entry.Snapshot) &&
+                entry.Snapshot.HideIndicatorTitle == widget.HideIndicatorTitle &&
                 SameElements(SelectedLayout(entry, entry.Snapshot).Elements, SelectedLayout(entry, widget).Elements);
             entry.ProcessId = snapshot.ProcessId;
             entry.Version = version;
@@ -1159,7 +1225,9 @@ namespace AppShelf
             entry.Snapshot = widget;
             if (!Compatible(entry, widget))
             {
-                Unavailable(entry, entry.Group == null ? UiLanguage.T("Индикатор больше не поддерживается.", "Indicator is no longer supported.") : UiLanguage.T("Размер больше не поддерживается. Выберите другой размер и обновите.", "Size is no longer supported. Choose another size and refresh."));
+                if (entry.Group == null)
+                    UnavailableStatus(entry, UiLanguage.T("Индикатор больше не поддерживается.", "Indicator is no longer supported."), UiLanguage.T("Недоступен", "Unavailable"));
+                else Unavailable(entry, UiLanguage.T("Размер больше не поддерживается. Выберите другой размер и обновите.", "Size is no longer supported. Choose another size and refresh."));
                 return;
             }
             if (!same) Render(entry, widget);
@@ -1179,7 +1247,12 @@ namespace AppShelf
             catch (Exception error)
             {
                 ConfigStore.Log(error);
-                if (entries.Contains(entry)) Unavailable(entry, UiLanguage.T("Не удалось обновить виджет.", "Could not refresh widget."));
+                if (entries.Contains(entry))
+                {
+                    string refresh = UiLanguage.T("Не удалось обновить виджет.", "Could not refresh widget.");
+                    if (entry.Group == null) UnavailableStatus(entry, refresh, UiLanguage.T("Ошибка", "Error"));
+                    else Unavailable(entry, refresh);
+                }
             }
             finally { entry.Busy = false; }
         }
@@ -1214,10 +1287,15 @@ namespace AppShelf
                     // One initial activation is allowed for a restored placement only.
                     if (!running && !activate)
                     {
+                        string manual = UiLanguage.T("Плагин недоступен. Обновите виджет вручную.", "Plugin unavailable. Refresh the widget manually.");
                         foreach (Placement p in batch)
                         {
                             p.RestorePending = false;
-                            if (!p.Stale) Unavailable(p, UiLanguage.T("Плагин недоступен. Обновите виджет вручную.", "Plugin unavailable. Refresh the widget manually."));
+                            // Indicators re-evaluate their compact status even when stale:
+                            // a restart failure must replace the starting label. The
+                            // per-message guard avoids redundant re-renders.
+                            if (p.Group == null) UnavailableIndicator(p, manual);
+                            else if (!p.Stale) Unavailable(p, manual);
                         }
                         continue;
                     }
@@ -1232,7 +1310,12 @@ namespace AppShelf
                         bool report = batch.Exists(delegate(Placement p) { return !p.Stale || p.UnavailableMessage != UiLanguage.T("Не удалось обновить виджет.", "Could not refresh widget."); });
                         if (report) ConfigStore.Log(error);
                         foreach (Placement p in batch)
-                            if (entries.Contains(p)) Unavailable(p, UiLanguage.T("Не удалось обновить виджет.", "Could not refresh widget."));
+                        {
+                            if (!entries.Contains(p)) continue;
+                            string refresh = UiLanguage.T("Не удалось обновить виджет.", "Could not refresh widget.");
+                            if (p.Group == null) UnavailableStatus(p, refresh, UiLanguage.T("Ошибка", "Error"));
+                            else Unavailable(p, refresh);
+                        }
                     }
                     finally { foreach (Placement p in batch) p.Busy = false; }
                 }

@@ -1,10 +1,10 @@
 // Shared assembly metadata for .NET Framework and .NET 8 build paths.
 using System.Reflection;
-[assembly: AssemblyVersion("2.32.0.0")]
-[assembly: AssemblyFileVersion("2.32.0.0")]
-[assembly: AssemblyInformationalVersion("2.32.0")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.32.0")]
+[assembly: AssemblyVersion("2.33.0.0")]
+[assembly: AssemblyFileVersion("2.33.0.0")]
+[assembly: AssemblyInformationalVersion("2.33.0")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.33.0")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Встроенный каталог официальных плагинов: поиск, просмотр версий, скачивание и установка с проверкой пакетов. Резервный список при отсутствии сети. Компактные карточки, вкладки с подчёркиванием и контролы высотой 32 DIP. Новые плагины не включаются автоматически.")]
+    "Единая система уведомлений с режимом «Не беспокоить» и звуковыми профилями, нативные уведомления Windows по умолчанию, окно «Таймеры» с обычным таймером и Помодоро, аккуратные поля времени и интервалы Помодоро, автоматический запуск включённого плагина после обновления и компактные индикаторы при перезапуске. Совместимость с NetworkPlugin 1.2.4. Бета-версии прошли ручную приёмку.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Built-in official plugin catalog: search, version browsing, download and validated installation. Offline fallback, compact cards, underlined tabs and 32 DIP controls. Newly installed plugins are not enabled automatically.")]
+    "Unified notification system with Do not disturb and sound profiles, native Windows notifications by default, a Timers window with countdown and Pomodoro, polished time steppers and Pomodoro intervals, automatic restart of enabled plugins after updates and compact footer indicators during restarts. NetworkPlugin 1.2.4 compatible. Beta versions passed desktop acceptance.")]
