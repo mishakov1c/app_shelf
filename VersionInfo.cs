@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.33.0.0")]
 [assembly: AssemblyFileVersion("2.33.0.0")]
-[assembly: AssemblyInformationalVersion("2.33.0-beta.2")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.33.0-beta.2")]
+[assembly: AssemblyInformationalVersion("2.33.0-beta.3")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.33.0-beta.3")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Единое окно и индикатор «Таймеры», удобный ввод ЧЧ:ММ:СС, новые пресеты и понятное управление этапами Помодоро. Нативные уведомления Windows включены по умолчанию; доступен режим --legacy-notifications. Поддержка компактных индикаторов сетевого плагина 1.2.4 Preview. Перед обновлением сохраните резервную копию; требуется ручная приёмка.")]
+    "Аккуратные кнопки-стрелки полей времени, перекомпонованные интервалы Помодоро, автоматический запуск включённого плагина после обновления и компактные состояния индикаторов при перезапуске. Перед обновлением сохраните резервную копию; требуется ручная приёмка.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Unified Timers window and indicator, HH:MM:SS input, presets and clearer Pomodoro phase controls. Native Windows notifications are enabled by default; --legacy-notifications is available. Supports compact NetworkPlugin 1.2.4 Preview indicators. Back up before updating; desktop acceptance remains required.")]
+    "Polished time steppers, recomposed Pomodoro interval settings, automatic restart of enabled plugins after updates and compact footer indicator states during restarts. Back up before updating; desktop acceptance remains required.")]
