@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -256,11 +257,50 @@ namespace AppShelf
         }
     }
 
+    // Keeps only a bounded tail of plugin stderr and exposes exception-like tokens.
+    // Raw plugin text is never written to logs, so user data cannot leak there.
+    internal sealed class PluginStderrSummary
+    {
+        private const int MaxCharacters = 4096;
+        private readonly object gate = new object();
+        private readonly StringBuilder tail = new StringBuilder();
+
+        internal void Append(byte[] buffer, int count)
+        {
+            if (buffer == null || count <= 0) return;
+            string text = Encoding.UTF8.GetString(buffer, 0, count);
+            lock (gate)
+            {
+                tail.Append(text);
+                if (tail.Length > MaxCharacters) tail.Remove(0, tail.Length - MaxCharacters);
+            }
+        }
+
+        internal string Tokens
+        {
+            get
+            {
+                string text;
+                lock (gate) text = tail.ToString();
+                MatchCollection matches = Regex.Matches(text,
+                    @"\b[A-Za-z_][A-Za-z0-9_.]{0,60}(?:Exception|Error)\b");
+                List<string> result = new List<string>();
+                foreach (Match match in matches)
+                {
+                    if (result.Count == 3) break;
+                    if (!result.Contains(match.Value)) result.Add(match.Value);
+                }
+                return result.Count == 0 ? null : String.Join(", ", result.ToArray());
+            }
+        }
+    }
+
     internal sealed class PluginChild
     {
         private readonly NativePluginProcess process;
         private readonly PluginJob job;
         private readonly PluginProtocolSession session;
+        private readonly PluginStderrSummary stderr = new PluginStderrSummary();
         private readonly int timeout;
         private readonly object stopGate = new object();
         private bool stopped;
@@ -271,8 +311,13 @@ namespace AppShelf
         internal PluginCommand[] Commands { get; private set; }
         internal int ProcessId { get; private set; }
         internal PluginManifest Manifest { get; private set; }
+        internal string StderrSummary { get { return stderr.Tokens; } }
 
         internal PluginChild(PluginManifest manifest, string executable, int timeoutMs)
+            : this(manifest, executable, timeoutMs, SystemPluginTimeSource.Instance) { }
+
+        internal PluginChild(PluginManifest manifest, string executable, int timeoutMs,
+            IPluginTimeSource timeSource)
         {
             timeout = timeoutMs;
             Manifest = manifest;
@@ -282,8 +327,8 @@ namespace AppShelf
                 process = new NativePluginProcess(executable, job);
                 ProcessId = process.Id;
                 session = new PluginProtocolSession(process.Input, process.Output,
-                    ForceTerminate, manifest.Id, manifest.Version, manifest.Capabilities);
-                DrainErrors(process.Error);
+                    ForceTerminate, manifest.Id, manifest.Version, manifest.Capabilities, timeSource);
+                DrainErrors(process.Error, stderr);
             }
             catch
             {
@@ -293,11 +338,19 @@ namespace AppShelf
             }
         }
 
-        private static async void DrainErrors(Stream stream)
+        private static async void DrainErrors(Stream stream, PluginStderrSummary summary)
         {
-            // Bound memory and avoid copying plugin-controlled diagnostic/private text to host logs.
+            // Bound memory and never copy plugin-controlled diagnostic text to host logs.
             byte[] buffer = new byte[4096];
-            try { while (await stream.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false) != 0) { } }
+            try
+            {
+                while (true)
+                {
+                    int read = await stream.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false);
+                    if (read == 0) break;
+                    summary.Append(buffer, read);
+                }
+            }
             catch (Exception) { }
         }
 
@@ -306,20 +359,34 @@ namespace AppShelf
             get { try { return process.HasExited; } catch (InvalidOperationException) { return true; } }
         }
 
-        internal void Initialize(PluginManifest manifest, string data, CancellationToken cancel, string locale = "ru-RU")
+        internal void Initialize(PluginManifest manifest, string data, CancellationToken cancel, string locale = "ru-RU",
+            int extraTimeoutMs = 0)
         {
+            int startupTimeout = ExtendedTimeout(extraTimeoutMs);
             PluginResponse hello = session.HelloAsync(
                 locale,
-                data, timeout, cancel).GetAwaiter().GetResult();
+                data, startupTimeout, cancel).GetAwaiter().GetResult();
             Commands = hello.Commands ?? new PluginCommand[0];
             if (Array.IndexOf(manifest.Capabilities, "background") >= 0)
-                session.StartBackgroundAsync(timeout, cancel).GetAwaiter().GetResult();
+                session.StartBackgroundAsync(startupTimeout, cancel).GetAwaiter().GetResult();
             ready = true;
+        }
+
+        private int ExtendedTimeout(int extraTimeoutMs)
+        {
+            if (extraTimeoutMs <= 0) return timeout;
+            long total = (long)timeout + extraTimeoutMs;
+            return total > 60000 ? 60000 : (int)total;
         }
 
         internal void Ping(CancellationToken cancel)
         {
-            session.PingAsync(timeout, cancel).GetAwaiter().GetResult();
+            Ping(cancel, 0);
+        }
+
+        internal void Ping(CancellationToken cancel, int extraTimeoutMs)
+        {
+            session.PingAsync(ExtendedTimeout(extraTimeoutMs), cancel).GetAwaiter().GetResult();
         }
 
         internal void Invoke(string id, CancellationToken cancel)
@@ -439,6 +506,126 @@ namespace AppShelf
         internal PluginWidget[] Widgets { get; set; }
     }
 
+    internal sealed class PluginResumeReport
+    {
+        internal int Checked;
+        internal int Recovered;
+        internal int Failed;
+        internal int SkippedDisabled;
+        internal int SkippedNotRunning;
+        internal int SkippedUpdate;
+    }
+
+    // One bounded line per lifecycle event. Normal successful requests are never logged.
+    internal sealed class PluginDiagnosticEvent
+    {
+        internal DateTime TimestampUtc;
+        internal string Kind;
+        internal string PluginId;
+        internal string Version;
+        internal int ProcessId;
+        internal string Method;
+        internal string ExceptionType;
+        internal string Message;
+        internal string Detail;
+        internal int TimeoutMilliseconds;
+        internal long DurationMilliseconds;
+        internal long SleptMilliseconds;
+        internal bool AfterSleep;
+        internal bool Suspended;
+        internal string RecoveryResult;
+        internal string Stderr;
+        internal string PowerState;
+    }
+
+    internal static class PluginDiagnosticLog
+    {
+        internal const string FileName = "plugin-diagnostics.log";
+        internal const int MaxBytes = 256 * 1024;
+        private static readonly object gate = new object();
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
+
+        private static string Clean(string value, int max)
+        {
+            if (String.IsNullOrEmpty(value)) return "-";
+            StringBuilder text = new StringBuilder(Math.Min(value.Length, max));
+            foreach (char c in value)
+            {
+                if (text.Length >= max) break;
+                if (c == '\r' || c == '\n' || c == '\t' || c == '|') text.Append(' ');
+                else if (!Char.IsControl(c)) text.Append(c);
+            }
+            return text.Length == 0 ? "-" : text.ToString();
+        }
+
+        internal static string Format(PluginDiagnosticEvent item)
+        {
+            if (item == null) return null;
+            DateTime moment = item.TimestampUtc == default(DateTime) ? DateTime.UtcNow : item.TimestampUtc;
+            StringBuilder line = new StringBuilder();
+            line.Append('[').Append(moment.ToString("yyyy-MM-ddTHH:mm:ss.fffZ")).Append("] ");
+            line.Append(Clean(item.Kind, 32));
+            line.Append(" | plugin=").Append(Clean(item.PluginId, 80));
+            line.Append('/').Append(Clean(item.Version, 40));
+            if (item.ProcessId > 0) line.Append(" pid=").Append(item.ProcessId);
+            if (!String.IsNullOrEmpty(item.Method)) line.Append(" | method=").Append(Clean(item.Method, 40));
+            if (item.TimeoutMilliseconds > 0) line.Append(" | timeout=").Append(item.TimeoutMilliseconds).Append("ms");
+            if (item.DurationMilliseconds > 0) line.Append(" | duration=").Append(item.DurationMilliseconds).Append("ms");
+            if (item.SleptMilliseconds > 0) line.Append(" | slept=").Append(item.SleptMilliseconds).Append("ms");
+            line.Append(" | afterSleep=").Append(item.AfterSleep ? "yes" : "no");
+            line.Append(" | suspended=").Append(item.Suspended ? "yes" : "no");
+            if (!String.IsNullOrEmpty(item.PowerState)) line.Append(" | power=").Append(Clean(item.PowerState, 20));
+            if (!String.IsNullOrEmpty(item.ExceptionType)) line.Append(" | exception=").Append(Clean(item.ExceptionType, 80));
+            if (!String.IsNullOrEmpty(item.Detail)) line.Append(" | detail=").Append(Clean(item.Detail, 300));
+            if (!String.IsNullOrEmpty(item.RecoveryResult)) line.Append(" | recovery=").Append(Clean(item.RecoveryResult, 40));
+            if (!String.IsNullOrEmpty(item.Stderr)) line.Append(" | stderr=").Append(Clean(item.Stderr, 240));
+            if (!String.IsNullOrEmpty(item.Message)) line.Append(" | message=").Append(Clean(item.Message, 300));
+            return line.ToString();
+        }
+
+        internal static void Write(string path, PluginDiagnosticEvent item)
+        {
+            string line = Format(item);
+            if (String.IsNullOrEmpty(path) || String.IsNullOrEmpty(line)) return;
+            lock (gate)
+            {
+                string directory = Path.GetDirectoryName(path);
+                if (!String.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+                byte[] bytes = Utf8.GetBytes(line + Environment.NewLine);
+                bool mayAppend = true;
+                try
+                {
+                    if (File.Exists(path) && new FileInfo(path).Length + bytes.Length > MaxBytes)
+                    {
+                        bool rotated = false;
+                        try
+                        {
+                            File.Copy(path, path + ".1", true);
+                            File.WriteAllText(path, String.Empty, Utf8);
+                            rotated = true;
+                        }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                        if (!rotated)
+                        {
+                            // A locked previous file must not turn the log into an
+                            // unbounded append. Truncate or drop this event instead.
+                            try { File.WriteAllText(path, String.Empty, Utf8); }
+                            catch (IOException) { mayAppend = false; }
+                            catch (UnauthorizedAccessException) { mayAppend = false; }
+                        }
+                    }
+                }
+                catch (IOException) { mayAppend = false; }
+                catch (UnauthorizedAccessException) { mayAppend = false; }
+                if (!mayAppend) return;
+                try { File.AppendAllText(path, line + Environment.NewLine, Utf8); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+
     internal sealed class PluginRuntimeState
     {
         internal string Status { get; set; }
@@ -448,6 +635,10 @@ namespace AppShelf
         internal PluginCommand[] Commands { get; set; }
         // An update stopped the process and the enabled plugin is expected to restart.
         internal bool RestartPending { get; set; }
+        internal bool Recoverable { get; set; }
+        internal bool AfterSleep { get; set; }
+        internal string FaultMethod { get; set; }
+        internal DateTime? FaultAtUtc { get; set; }
     }
 
     internal sealed class PluginDelivery
@@ -554,11 +745,24 @@ namespace AppShelf
     {
         private sealed class Slot
         {
+            internal string Id;
             internal PluginChild Child;
             internal string Status = "idle";
             internal string Error;
             internal DateTime LastNoticeUtc;
             internal bool RestartPending;
+            internal bool RunningBeforeSuspend;
+            internal bool TransientRecovery;
+            internal bool RecoveryAttempted;
+            internal bool RecoveryScheduled;
+            internal long RecoveryEpoch;
+            internal string FaultMethod;
+            internal string FaultExceptionType;
+            internal bool FaultAfterSleep;
+            internal DateTime? FaultAtUtc;
+            internal int FaultProcessId;
+            internal string FaultVersion;
+            internal string FaultStderr;
         }
 
         private sealed class Reservation : IDisposable
@@ -576,11 +780,23 @@ namespace AppShelf
         private readonly int timeout;
         private readonly string locale;
         private readonly Func<int, bool, Action> prepareForeground;
+        private readonly IPluginTimeSource timeSource;
+        private readonly Action<PluginDiagnosticEvent> diagnostics;
         private readonly object sync = new object();
         private readonly SemaphoreSlim operations = new SemaphoreSlim(1, 1);
         private readonly Dictionary<string, Slot> slots = new Dictionary<string, Slot>(StringComparer.Ordinal);
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private bool closing;
+        private bool suspended;
+        private long suspendTotal = Int64.MinValue;
+        private long resumeGeneration;
+        private long lastResumeWorking = Int64.MinValue;
+        private long lastResumeTotal = Int64.MinValue;
+        internal const long ResumeGraceWindowMilliseconds = 15000;
+        internal int ResumeProbeExtraMilliseconds = 10000;
+        internal int AutoRecoveryDelayMilliseconds = 1000;
+        // Invoked after a successful automatic recovery, on a worker thread.
+        internal Action<string> PluginRecovered;
 
         internal PluginRuntime(PluginPackageStore store, int timeoutMs = 5000)
             : this(store, timeoutMs, "ru-RU") { }
@@ -589,12 +805,48 @@ namespace AppShelf
             : this(store, timeoutMs, locale, PluginForeground.Begin) { }
 
         internal PluginRuntime(PluginPackageStore store, int timeoutMs, string locale, Func<int, bool, Action> prepareForeground)
+            : this(store, timeoutMs, locale, prepareForeground, SystemPluginTimeSource.Instance, null) { }
+
+        internal PluginRuntime(PluginPackageStore store, int timeoutMs, string locale,
+            Func<int, bool, Action> prepareForeground, IPluginTimeSource timeSource,
+            Action<PluginDiagnosticEvent> diagnostics)
         {
             if (timeoutMs < 100 || timeoutMs > 60000) throw new ArgumentOutOfRangeException("timeoutMs");
             if (prepareForeground == null) throw new ArgumentNullException("prepareForeground");
+            if (timeSource == null) throw new ArgumentNullException("timeSource");
             this.store = store; timeout = timeoutMs;
             this.locale = String.Equals(locale, "en-US", StringComparison.OrdinalIgnoreCase) ? "en-US" : "ru-RU";
             this.prepareForeground = prepareForeground;
+            this.timeSource = timeSource;
+            this.diagnostics = diagnostics;
+        }
+
+        internal bool IsSuspended
+        {
+            get
+            {
+                lock (sync)
+                {
+                    // A missed Resume broadcast must not pause plugin background work
+                    // forever. Total time includes sleep, so only a long gap is used.
+                    if (suspended && suspendTotal != Int64.MinValue &&
+                        timeSource.TotalMilliseconds - suspendTotal >= 120000) suspended = false;
+                    return suspended;
+                }
+            }
+        }
+
+        internal bool IsResumeGraceActive
+        {
+            get
+            {
+                lock (sync)
+                {
+                    if (lastResumeWorking == Int64.MinValue) return false;
+                    long elapsed = timeSource.WorkingMilliseconds - lastResumeWorking;
+                    return elapsed >= 0 && elapsed <= ResumeGraceWindowMilliseconds;
+                }
+            }
         }
 
         private Action PrepareInteractiveWindow(PluginChild child, PluginManifest manifest, bool settings, string command)
@@ -609,7 +861,7 @@ namespace AppShelf
             lock (sync)
             {
                 Slot slot;
-                if (!slots.TryGetValue(id, out slot)) { slot = new Slot(); slots.Add(id, slot); }
+                if (!slots.TryGetValue(id, out slot)) { slot = new Slot { Id = id }; slots.Add(id, slot); }
                 return slot;
             }
         }
@@ -621,8 +873,13 @@ namespace AppShelf
                 Slot slot;
                 if (!slots.TryGetValue(id, out slot)) return new PluginRuntimeState { Status = "idle" };
                 if (slot.Status == "running" && slot.Child != null && slot.Child.HasExited)
-                    return new PluginRuntimeState { Status = "error", Error = PluginPackageStore.LocalizeText("Процесс плагина завершился.", "Plugin process exited.") };
+                    return new PluginRuntimeState { Status = "error", Error = PluginPackageStore.LocalizeText("Процесс плагина завершился.", "Plugin process exited."),
+                        Version = slot.Child.Manifest.Version, ProcessId = slot.Child.ProcessId,
+                        Recoverable = slot.TransientRecovery, AfterSleep = slot.FaultAfterSleep,
+                        FaultMethod = slot.FaultMethod, FaultAtUtc = slot.FaultAtUtc };
                 return new PluginRuntimeState { Status = slot.Status, Error = slot.Error, RestartPending = slot.RestartPending,
+                    Recoverable = slot.TransientRecovery, AfterSleep = slot.FaultAfterSleep,
+                    FaultMethod = slot.FaultMethod, FaultAtUtc = slot.FaultAtUtc,
                     Version = slot.Child == null ? null : slot.Child.Manifest.Version,
                     ProcessId = slot.Child == null ? 0 : slot.Child.ProcessId,
                     Commands = slot.Status == "running" && slot.Child != null ?
@@ -647,6 +904,7 @@ namespace AppShelf
                 // Any terminal start outcome closes the expected restart window;
                 // an error or a running process must not stay marked as starting.
                 if (state == "running" || state == "error") slot.RestartPending = false;
+                if (state == "running") slot.TransientRecovery = false;
             }
         }
 
@@ -671,11 +929,135 @@ namespace AppShelf
 
         private void FailSlot(Slot slot, Exception error)
         {
+            PluginChild child;
+            string status, id, version, stderr;
+            int pid;
+            lock (sync)
+            {
+                child = slot.Child;
+                status = slot.Status;
+                id = slot.Id;
+                version = child == null ? slot.FaultVersion : child.Manifest.Version;
+                pid = child == null ? slot.FaultProcessId : child.ProcessId;
+                stderr = child == null ? slot.FaultStderr : child.StderrSummary;
+            }
+            PluginRequestTimeoutException timeout = error as PluginRequestTimeoutException;
+            bool crossedSleep = timeout != null && timeout.CrossedSleep;
+            bool resumeGrace = IsResumeGraceActive;
+            bool relatedToWake = crossedSleep || resumeGrace;
+            bool wasRunning = status == "running" && child != null;
+            bool enabled = false;
+            try { enabled = store.IsEnabled(id); }
+            catch (Exception) { }
+            bool transient = wasRunning && enabled && !(error is PluginRemoteException) &&
+                !(error is InvalidDataException) && !(error is InvalidOperationException) &&
+                !(error is ArgumentException) && relatedToWake;
+            lock (sync)
+            {
+                slot.TransientRecovery = transient;
+                if (timeout != null) slot.FaultMethod = timeout.Method;
+                slot.FaultExceptionType = error.GetType().Name;
+                slot.FaultAfterSleep = relatedToWake;
+                slot.FaultAtUtc = DateTime.UtcNow;
+                slot.FaultProcessId = pid;
+                slot.FaultVersion = version;
+                slot.FaultStderr = stderr;
+            }
+            string message = LocalizeFault(error, relatedToWake, status == "starting");
             try { StopSlot(slot); }
-            finally { SetState(slot, "error", error.Message); }
+            finally
+            {
+                SetState(slot, "error", message);
+                LogDiagnostic(new PluginDiagnosticEvent
+                {
+                    TimestampUtc = DateTime.UtcNow,
+                    Kind = "fault",
+                    PluginId = id,
+                    Version = version,
+                    ProcessId = pid,
+                    Method = timeout == null ? null : timeout.Method,
+                    ExceptionType = error.GetType().Name,
+                    Message = message,
+                    Detail = error is PluginRemoteException ? null : error.Message,
+                    TimeoutMilliseconds = timeout == null ? 0 : timeout.TimeoutMilliseconds,
+                    DurationMilliseconds = timeout == null ? 0 : timeout.WorkingMilliseconds,
+                    SleptMilliseconds = timeout == null ? 0 : timeout.SleptMilliseconds,
+                    AfterSleep = relatedToWake,
+                    PowerState = relatedToWake ? (crossedSleep ? "slept" : "resume-grace") : null,
+                    RecoveryResult = transient ? "scheduled" : "not-attempted",
+                    Stderr = stderr
+                });
+                if (transient) ScheduleTransientRecovery(slot);
+            }
         }
 
-        private void StartCore(string id, bool restart, bool backgroundOnly)
+        private void SafeFailSlot(Slot slot, Exception error)
+        {
+            try { FailSlot(slot, error); }
+            catch (Exception stopError)
+            {
+                LogDiagnostic(new PluginDiagnosticEvent
+                {
+                    TimestampUtc = DateTime.UtcNow, Kind = "fault", PluginId = slot.Id,
+                    ExceptionType = stopError.GetType().Name,
+                    Message = "stop failed after " + error.GetType().Name,
+                    RecoveryResult = "not-attempted"
+                });
+            }
+        }
+
+        private static bool IsRecoverableIpcError(Exception error)
+        {
+            if (error == null || error is PluginRemoteException || error is InvalidDataException ||
+                error is InvalidOperationException && !(error is ObjectDisposedException) ||
+                error is ArgumentException) return false;
+            return error is PluginRequestTimeoutException || error is EndOfStreamException ||
+                error is IOException || error is ObjectDisposedException;
+        }
+
+        private static string LocalizeFault(Exception error, bool afterSleep, bool starting)
+        {
+            PluginRequestTimeoutException timeout = error as PluginRequestTimeoutException;
+            if (timeout != null)
+            {
+                if (starting) return PluginPackageStore.LocalizeText(
+                    "Плагин не ответил при запуске.", "The plugin did not respond during startup.");
+                if (afterSleep) return PluginPackageStore.LocalizeText(
+                    "Плагин не ответил после пробуждения.", "The plugin did not respond after wake.");
+                return PluginPackageStore.LocalizeText(
+                    "Плагин не ответил вовремя.", "The plugin did not respond in time.");
+            }
+            if (error is PluginRemoteException) return PluginPackageStore.LocalizeText(
+                "Плагин отклонил операцию.", "The plugin rejected the operation.");
+            if (error is EndOfStreamException) return PluginPackageStore.LocalizeText(
+                "Соединение с плагином потеряно.", "The plugin connection was lost.");
+            if (error is IOException) return starting
+                ? PluginPackageStore.LocalizeText("Соединение с плагином потеряно при запуске.", "The plugin connection was lost during startup.")
+                : PluginPackageStore.LocalizeText("Соединение с плагином потеряно.", "The plugin connection was lost.");
+            if (error is InvalidDataException) return PluginPackageStore.LocalizeText(
+                "Плагин нарушил протокол.", "The plugin violated the protocol.");
+            if (error is UnauthorizedAccessException) return PluginPackageStore.LocalizeText(
+                "Нет доступа к файлам или процессу плагина.", "Access to the plugin files or process was denied.");
+            if (error is OperationCanceledException) return PluginPackageStore.LocalizeText(
+                "Запуск или запрос плагина отменён.", "The plugin start or request was cancelled.");
+            return PluginPackageStore.LocalizeText(
+                "Плагин остановлен из-за ошибки.", "The plugin was stopped because of an error.");
+        }
+
+        private void LogDiagnostic(PluginDiagnosticEvent item)
+        {
+            Action<PluginDiagnosticEvent> sink = diagnostics;
+            if (sink == null || item == null) return;
+            try
+            {
+                if (item.TimestampUtc == default(DateTime)) item.TimestampUtc = DateTime.UtcNow;
+                item.Suspended = IsSuspended;
+                sink(item);
+            }
+            catch (Exception) { }
+        }
+
+        private void StartCore(string id, bool restart, bool backgroundOnly, int startupGraceMs = 0)
         {
             CheckOpen();
             Slot slot = GetSlot(id);
@@ -698,15 +1080,316 @@ namespace AppShelf
                 lock (sync)
                 {
                     if (closing) throw new OperationCanceledException();
-                    child = new PluginChild(manifest, executable, timeout);
+                    child = new PluginChild(manifest, executable, timeout, timeSource);
                     slot.Child = child; // track before any handshake or wait
                 }
-                child.Initialize(manifest, data, lifetime.Token, locale);
+                child.Initialize(manifest, data, lifetime.Token, locale, startupGraceMs);
                 CheckOpen();
                 if (child.HasExited) throw new IOException(PluginPackageStore.LocalizeText("Процесс плагина завершился при запуске.", "Plugin process exited during startup."));
                 SetState(slot, "running");
             }
             catch (Exception error) { FailSlot(slot, error); throw; }
+        }
+
+        private void NotifyRecovered(string id)
+        {
+            Action<string> handler = PluginRecovered;
+            if (handler == null) return;
+            lock (sync) { if (closing) return; }
+            try { handler(id); }
+            catch (Exception) { }
+        }
+
+        internal void NotifySuspend()
+        {
+            int running = 0;
+            lock (sync)
+            {
+                if (closing) return;
+                suspended = true;
+                suspendTotal = timeSource.TotalMilliseconds;
+                foreach (Slot slot in slots.Values)
+                {
+                    slot.RunningBeforeSuspend = slot.Status == "running" && slot.Child != null && !slot.Child.HasExited;
+                    slot.RecoveryAttempted = false;
+                    // An error that already existed before this sleep is not a
+                    // post-wake recovery candidate.
+                    if (!slot.RunningBeforeSuspend) slot.TransientRecovery = false;
+                    if (slot.RunningBeforeSuspend) running++;
+                }
+            }
+            LogDiagnostic(new PluginDiagnosticEvent
+            {
+                TimestampUtc = DateTime.UtcNow, Kind = "power", PowerState = "suspend",
+                Message = "running=" + running.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                RecoveryResult = "not-attempted"
+            });
+        }
+
+        internal void NotifyResume()
+        {
+            int running = 0;
+            lock (sync)
+            {
+                if (closing) return;
+                long now = timeSource.WorkingMilliseconds;
+                long nowTotal = timeSource.TotalMilliseconds;
+                // Coalesce duplicate resume broadcasts during the same transition.
+                // A real new suspend always clears this guard, even for a short sleep.
+                if (!suspended && lastResumeTotal != Int64.MinValue && nowTotal >= lastResumeTotal &&
+                    nowTotal - lastResumeTotal < 5000) return;
+                suspended = false;
+                suspendTotal = Int64.MinValue;
+                resumeGeneration++;
+                lastResumeWorking = now;
+                lastResumeTotal = nowTotal;
+                foreach (Slot slot in slots.Values)
+                {
+                    slot.RecoveryAttempted = false;
+                    slot.RecoveryScheduled = false;
+                    slot.RecoveryEpoch = resumeGeneration;
+                    if (slot.Status == "running" && slot.Child != null && !slot.Child.HasExited) running++;
+                }
+            }
+            LogDiagnostic(new PluginDiagnosticEvent
+            {
+                TimestampUtc = DateTime.UtcNow, Kind = "power", PowerState = "resume",
+                Message = "running=" + running.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                RecoveryResult = "not-attempted"
+            });
+        }
+
+        // One bounded post-wake recovery attempt for a transient transport fault.
+        private void ScheduleTransientRecovery(Slot slot)
+        {
+            long epoch;
+            lock (sync)
+            {
+                if (closing || slot.RecoveryAttempted || slot.RecoveryScheduled || !slot.TransientRecovery) return;
+                slot.RecoveryScheduled = true;
+                slot.RecoveryEpoch = resumeGeneration;
+                epoch = slot.RecoveryEpoch;
+            }
+            Task.Run(async delegate
+            {
+                try
+                {
+                    await Task.Delay(Math.Max(0, AutoRecoveryDelayMilliseconds), lifetime.Token).ConfigureAwait(false);
+                    bool recovered = RecoverSlotAsync(slot, epoch).GetAwaiter().GetResult();
+                    if (recovered) NotifyRecovered(slot.Id);
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception error)
+                {
+                    lock (sync) { slot.Error = LocalizeFault(error, false, false); }
+                    LogDiagnostic(new PluginDiagnosticEvent
+                    {
+                        TimestampUtc = DateTime.UtcNow, Kind = "recovery", PluginId = slot.Id,
+                        ExceptionType = error.GetType().Name, Message = LocalizeFault(error, false, false),
+                        RecoveryResult = "failed"
+                    });
+                }
+                finally { lock (sync) { if (slot.RecoveryEpoch == epoch) slot.RecoveryScheduled = false; } }
+            });
+        }
+
+        // Called by the UI after SystemEvents.PowerModeChanged(Resume); also usable by tests.
+        internal Task<PluginResumeReport> RecoverAfterResumeAsync()
+        {
+            return Task.Run(delegate
+            {
+                PluginResumeReport report = new PluginResumeReport();
+                List<string> recoveredIds = new List<string>();
+                operations.Wait(lifetime.Token);
+                try
+                {
+                    CheckOpen();
+                    List<Slot> candidates;
+                    lock (sync)
+                    {
+                        candidates = new List<Slot>();
+                        foreach (Slot slot in slots.Values)
+                        {
+                            if (slot.RecoveryAttempted) continue;
+                            if (slot.RestartPending || slot.Status == "starting" || slot.Status == "stopping")
+                            {
+                                report.SkippedUpdate++;
+                                continue;
+                            }
+                            bool running = slot.Status == "running" && slot.Child != null && !slot.Child.HasExited;
+                            bool eligible = running || (slot.TransientRecovery &&
+                                (slot.RunningBeforeSuspend || slot.FaultAfterSleep));
+                            if (!eligible)
+                            {
+                                report.SkippedNotRunning++;
+                                continue;
+                            }
+                            slot.RecoveryAttempted = true;
+                            slot.RecoveryEpoch = resumeGeneration;
+                            candidates.Add(slot);
+                        }
+                    }
+                    foreach (Slot slot in candidates)
+                    {
+                        if (lifecycleCancelled()) break;
+                        if (RecoverSlotUnderGate(slot, report)) recoveredIds.Add(slot.Id);
+                    }
+                }
+                finally { operations.Release(); }
+                foreach (string id in recoveredIds) NotifyRecovered(id);
+                LogDiagnostic(new PluginDiagnosticEvent
+                {
+                    TimestampUtc = DateTime.UtcNow, Kind = "resume",
+                    Message = "checked=" + report.Checked + " recovered=" + report.Recovered +
+                        " failed=" + report.Failed + " disabled=" + report.SkippedDisabled +
+                        " update=" + report.SkippedUpdate,
+                    RecoveryResult = report.Failed == 0 ? "complete" : "partial"
+                });
+                return report;
+            });
+        }
+
+        private bool lifecycleCancelled()
+        {
+            lock (sync) return closing;
+        }
+
+        private Task<bool> RecoverSlotAsync(Slot slot, long epoch)
+        {
+            return Task.Run(delegate
+            {
+                operations.Wait(lifetime.Token);
+                try
+                {
+                    CheckOpen();
+                    lock (sync)
+                    {
+                        if (slot.RecoveryEpoch != epoch || slot.RecoveryAttempted || !slot.TransientRecovery) return false;
+                        slot.RecoveryAttempted = true;
+                    }
+                    PluginResumeReport report = new PluginResumeReport();
+                    return RecoverSlotUnderGate(slot, report);
+                }
+                finally { operations.Release(); }
+            });
+        }
+
+        // Runs under the operations gate. Never invokes the UI callback here.
+        private bool RecoverSlotUnderGate(Slot slot, PluginResumeReport report)
+        {
+            string id;
+            PluginChild child;
+            bool running;
+            lock (sync)
+            {
+                id = slot.Id;
+                child = slot.Child;
+                running = slot.Status == "running" && child != null && !child.HasExited;
+            }
+            if (running)
+            {
+                try
+                {
+                    child.Ping(lifetime.Token, ResumeProbeExtraMilliseconds);
+                    report.Checked++;
+                    lock (sync) slot.TransientRecovery = false;
+                    return false;
+                }
+                catch (PluginRemoteException error)
+                {
+                    SafeFailSlot(slot, error);
+                    report.Failed++;
+                    LogRecovery(id, error, "failed");
+                    return false;
+                }
+                catch (Exception error)
+                {
+                    SafeFailSlot(slot, error);
+                    if (!IsRecoverableIpcError(error)) { report.Failed++; LogRecovery(id, error, "failed"); return false; }
+                }
+            }
+            if (lifecycleCancelled()) { report.SkippedNotRunning++; return false; }
+            bool enabled = false;
+            try { enabled = store.IsEnabled(id); }
+            catch (Exception) { }
+            if (!enabled)
+            {
+                report.SkippedDisabled++;
+                lock (sync) { slot.TransientRecovery = false; }
+                if (slot.Child == null && slot.Status == "error") SetState(slot, "idle");
+                return false;
+            }
+            lock (sync)
+            {
+                if (slot.RestartPending)
+                {
+                    report.SkippedUpdate++;
+                    return false;
+                }
+            }
+            try
+            {
+                // A new IPC session is created by the regular start path. The old
+                // transport was already destroyed; no request is replayed.
+                StartCore(id, true, false, ResumeProbeExtraMilliseconds);
+                report.Recovered++;
+                lock (sync) slot.TransientRecovery = false;
+                LogRecovery(id, null, "success");
+                return true;
+            }
+            catch (Exception error)
+            {
+                report.Failed++;
+                string message = LocalizeFault(error, false, false) + " " +
+                    PluginPackageStore.LocalizeText("Автоматический перезапуск не удался.", "Automatic restart failed.");
+                lock (sync) slot.Error = message;
+                LogRecovery(id, error, "failed");
+                return false;
+            }
+        }
+
+        private void LogRecovery(string id, Exception error, string result)
+        {
+            string version = null;
+            int pid = 0;
+            lock (sync)
+            {
+                Slot slot;
+                if (slots.TryGetValue(id, out slot))
+                {
+                    version = slot.Child == null ? slot.FaultVersion : slot.Child.Manifest.Version;
+                    pid = slot.Child == null ? slot.FaultProcessId : slot.Child.ProcessId;
+                }
+            }
+            LogDiagnostic(new PluginDiagnosticEvent
+            {
+                TimestampUtc = DateTime.UtcNow, Kind = "recovery", PluginId = id, Version = version,
+                ProcessId = pid, ExceptionType = error == null ? null : error.GetType().Name,
+                Message = error == null ? null : LocalizeFault(error, false, false),
+                Detail = error == null || error is PluginRemoteException ? null : error.Message,
+                RecoveryResult = result
+            });
+        }
+
+        // Explicit user retry from an error indicator. Serialized with updates and
+        // idempotent: a second click cannot create a second process.
+        internal Task RetryAsync(string id)
+        {
+            return Run(delegate
+            {
+                Slot slot = GetSlot(id);
+                string executable;
+                PluginManifest manifest = store.ReadEnabled(id, out executable);
+                if (slot.Status == "starting" || slot.Status == "stopping") return;
+                if (slot.Status == "running" && slot.Child != null && !slot.Child.HasExited &&
+                    slot.Child.Manifest.Version == manifest.Version) return;
+                lock (sync)
+                {
+                    slot.TransientRecovery = false;
+                    slot.RecoveryAttempted = false;
+                }
+                StartCore(id, true, false);
+            });
         }
 
         private Task Run(Action action)
@@ -862,7 +1545,12 @@ namespace AppShelf
                 if (!enabled)
                 {
                     // A user-initiated disable ends any expected post-update restart.
-                    lock (sync) slot.RestartPending = false;
+                    lock (sync)
+                    {
+                        slot.RestartPending = false;
+                        slot.TransientRecovery = false;
+                        slot.RecoveryAttempted = true;
+                    }
                     StopSlot(slot);
                 }
                 store.SetEnabled(id, enabled);
@@ -885,7 +1573,13 @@ namespace AppShelf
 
         internal Task RemoveAsync(string id)
         {
-            return Run(delegate { StopSlot(GetSlot(id)); store.Remove(id); });
+            return Run(delegate
+            {
+                Slot slot = GetSlot(id);
+                lock (sync) { slot.TransientRecovery = false; slot.RecoveryAttempted = true; }
+                StopSlot(slot);
+                store.Remove(id);
+            });
         }
 
         // Called on the installer worker AFTER trust confirmation, before package swap.
@@ -954,6 +1648,7 @@ namespace AppShelf
             Func<PluginReminderAction, CancellationToken, PluginReminderResult> apply = null,
             Func<PluginHistoryQuery,CancellationToken,PluginHistoryResult> history = null)
         {
+            if (IsSuspended) return Task.FromResult(true);
             return Task.Run(delegate
             {
                 if (!operations.Wait(0)) return;
@@ -994,6 +1689,7 @@ namespace AppShelf
             return Task.Run(delegate
             {
                 List<PluginDelivery> deliveries = new List<PluginDelivery>();
+                if (IsSuspended) return deliveries;
                 if (!operations.Wait(0)) return deliveries; // no accumulated timer work
                 try
                 {
@@ -1041,6 +1737,7 @@ namespace AppShelf
             {
                 if (closing) return;
                 closing = true;
+                PluginRecovered = null;
                 foreach (Slot slot in slots.Values)
                     if (slot.Child != null) children.Add(slot.Child);
             }

@@ -257,6 +257,7 @@ namespace AppShelf
             internal string PluginId, Version, WidgetId, Title, Kind, Size;
             internal int ProcessId, Revision, Row, Column;
             internal bool Busy, Stale, RestorePending, ActionBusy;
+            internal bool RetryShown;
             internal string UnavailableMessage;
             internal ContentControl Host;
             internal WidgetGroup Group;
@@ -288,8 +289,12 @@ namespace AppShelf
         private bool refreshing;
         private int refreshCursor;
         private Func<string, string, bool, Task<PluginWidgetSnapshot>> automaticRead;
+        private Func<string, Task> retryPlugin;
+        private Action openPluginManager;
         internal const string GroupDragFormat = "AppShelf.WidgetGroup";
         internal const string WidgetDragFormat = "AppShelf.Widget";
+        internal const string RetryCommand = "__retry";
+        private const string ManagerMenuTag = "__pluginManager";
         internal WrapPanel Surface { get; private set; }
         internal bool HasWidgets { get { return groups.Count != 0; } }
         internal WrapPanel IndicatorHost { get; private set; }
@@ -1101,6 +1106,15 @@ namespace AppShelf
             automaticRead = reader;
         }
 
+        // Optional recovery actions keep the compact error indicator actionable.
+        internal void ConfigureRecovery(Func<string, Task> retry, Action openManager)
+        {
+            retryPlugin = retry;
+            openPluginManager = openManager;
+            foreach (Placement entry in entries) entry.UnavailableMessage = null;
+            InvalidateStopped();
+        }
+
         private static bool Compatible(Placement entry, PluginWidget widget)
         { return entry.Group == null ? widget.Kind == "indicator" : widget.SupportsSize(entry.Size); }
 
@@ -1112,6 +1126,7 @@ namespace AppShelf
             entry.Snapshot = widget;
             entry.Stale = false;
             entry.UnavailableMessage = null;
+            entry.RetryShown = false;
             int revision = ++entry.Revision;
             Display(entry, SelectedLayout(entry, widget), async delegate(string command)
             {
@@ -1130,6 +1145,7 @@ namespace AppShelf
             if (entry.Stale && entry.UnavailableMessage == message) return;
             entry.Stale = true;
             entry.UnavailableMessage = message;
+            entry.RetryShown = false;
             entry.Revision++;
             Display(entry, new PluginWidget { Id = entry.WidgetId,
                 Title = entry.Title, Kind = entry.Group == null ? "indicator" : entry.Size == "quarter" ? "tile" : "card", Elements = new[] {
@@ -1141,9 +1157,10 @@ namespace AppShelf
         private void UnavailableStatus(Placement entry, string message, string status)
         {
             if (entry.Group != null) { Unavailable(entry, message); return; }
-            if (entry.Stale && entry.UnavailableMessage == message) return;
+            if (entry.Stale && entry.UnavailableMessage == message && !entry.RetryShown) return;
             entry.Stale = true;
             entry.UnavailableMessage = message;
+            entry.RetryShown = false;
             entry.Revision++;
             Display(entry, new PluginWidget { Id = entry.WidgetId, Title = entry.Title, Kind = "indicator",
                 Elements = new[] { new PluginWidgetElement { Type = "text", Label = status } } }, null, message);
@@ -1151,9 +1168,10 @@ namespace AppShelf
 
         // Short indicator status from the live runtime state. Returns null when no
         // transitional state applies; the caller supplies the generic fallback.
-        private string IndicatorRuntimeStatus(string pluginId, out string message)
+        private string IndicatorRuntimeStatus(string pluginId, out string message, out bool canRetry)
         {
             message = null;
+            canRetry = false;
             PluginRuntimeState current = state(pluginId);
             if (current == null) return null;
             if (current.RestartPending)
@@ -1169,7 +1187,8 @@ namespace AppShelf
             if (current.Status == "error")
             {
                 message = UiLanguage.T("Плагин не запущен.", "The plugin is not running.") +
-                    (String.IsNullOrWhiteSpace(current.Error) ? "" : " " + current.Error);
+                    (String.IsNullOrWhiteSpace(current.Error) ? "" : "\n" + current.Error);
+                canRetry = retryPlugin != null;
                 return UiLanguage.T("Ошибка", "Error");
             }
             return null;
@@ -1180,9 +1199,95 @@ namespace AppShelf
         private void UnavailableIndicator(Placement entry, string fallback)
         {
             string message;
-            string status = IndicatorRuntimeStatus(entry.PluginId, out message);
+            bool canRetry;
+            string status = IndicatorRuntimeStatus(entry.PluginId, out message, out canRetry);
             if (status == null) { status = UiLanguage.T("Недоступен", "Unavailable"); message = fallback; }
-            UnavailableStatus(entry, message, status);
+            if (canRetry && entry.Group == null) RetryUnavailableStatus(entry, message, status);
+            else UnavailableStatus(entry, message, status);
+        }
+
+        // A failed indicator stays compact but its whole surface becomes a single
+        // Start action. The context menu also exposes the same action and the manager.
+        private void RetryUnavailableStatus(Placement entry, string message, string status)
+        {
+            if (entry.Stale && entry.UnavailableMessage == message && entry.RetryShown) return;
+            entry.Stale = true;
+            entry.UnavailableMessage = message;
+            entry.RetryShown = true;
+            entry.Revision++;
+            PluginWidget widget = new PluginWidget
+            {
+                Id = entry.WidgetId, Title = entry.Title, Kind = "indicator",
+                Elements = new[]
+                {
+                    new PluginWidgetElement { Type = "text", Label = status },
+                    new PluginWidgetElement { Type = "action",
+                        Label = UiLanguage.T("Запустить", "Start"), CommandId = RetryCommand }
+                }
+            };
+            Display(entry, widget, delegate(string command)
+            {
+                if (String.Equals(command, RetryCommand, StringComparison.Ordinal)) return RetryIndicator(entry);
+                return Task.FromResult(false);
+            }, message);
+            AddPluginManagerItem(entry);
+        }
+
+        private void AddPluginManagerItem(Placement entry)
+        {
+            if (openPluginManager == null || entry.Host == null || entry.Host.ContextMenu == null) return;
+            ContextMenu menu = entry.Host.ContextMenu;
+            foreach (object item in menu.Items)
+            {
+                MenuItem existing = item as MenuItem;
+                if (existing != null && Object.Equals(existing.Tag, ManagerMenuTag)) return;
+            }
+            menu.Items.Add(new Separator());
+            MenuItem manager = new MenuItem
+            {
+                Header = UiLanguage.T("Менеджер плагинов", "Plugin manager"),
+                Tag = ManagerMenuTag
+            };
+            manager.Click += delegate { if (openPluginManager != null) openPluginManager(); };
+            menu.Items.Add(manager);
+        }
+
+        private async Task RetryIndicator(Placement entry)
+        {
+            if (entry.Group != null || entry.ActionBusy || retryPlugin == null || !entries.Contains(entry)) return;
+            entry.ActionBusy = true;
+            try
+            {
+                await retryPlugin(entry.PluginId);
+                PluginRuntimeState current = state(entry.PluginId);
+                if (current != null && current.Status == "running")
+                {
+                    // Start a fresh read under the runtime gate; never reuse stale widget data.
+                    try
+                    {
+                        PluginWidgetSnapshot snapshot = await read(entry.PluginId, null, true);
+                        ApplySnapshot(entry, snapshot);
+                    }
+                    catch (Exception error)
+                    {
+                        ConfigStore.Log(error);
+                        UnavailableIndicator(entry, UiLanguage.T("Плагин запущен, но виджет пока недоступен.",
+                            "The plugin started but its widget is not available yet."));
+                    }
+                }
+                else
+                {
+                    UnavailableIndicator(entry, UiLanguage.T("Плагин не запущен. Проверьте причину и повторите.",
+                        "The plugin is not running. Check the reason and try again."));
+                }
+            }
+            catch (Exception error)
+            {
+                ConfigStore.Log(error);
+                UnavailableIndicator(entry, UiLanguage.T("Не удалось запустить плагин.",
+                    "Could not start the plugin."));
+            }
+            finally { entry.ActionBusy = false; }
         }
 
         internal void InvalidateStopped()
@@ -1250,7 +1355,7 @@ namespace AppShelf
                 if (entries.Contains(entry))
                 {
                     string refresh = UiLanguage.T("Не удалось обновить виджет.", "Could not refresh widget.");
-                    if (entry.Group == null) UnavailableStatus(entry, refresh, UiLanguage.T("Ошибка", "Error"));
+                    if (entry.Group == null) UnavailableIndicator(entry, refresh);
                     else Unavailable(entry, refresh);
                 }
             }
@@ -1313,7 +1418,7 @@ namespace AppShelf
                         {
                             if (!entries.Contains(p)) continue;
                             string refresh = UiLanguage.T("Не удалось обновить виджет.", "Could not refresh widget.");
-                            if (p.Group == null) UnavailableStatus(p, refresh, UiLanguage.T("Ошибка", "Error"));
+                            if (p.Group == null) UnavailableIndicator(p, refresh);
                             else Unavailable(p, refresh);
                         }
                     }
@@ -1368,6 +1473,8 @@ namespace AppShelf
                 delegate { return _canSave && WidgetsInFreeLayout(); });
             _pluginWidgets.ConfigureAutomaticRefresh(delegate(string id, string version, bool activate)
             { return GetPluginRuntime().ReadWidgetSnapshotAsync(id, version, activate, true); });
+            _pluginWidgets.ConfigureRecovery(delegate(string id) { return GetPluginRuntime().RetryAsync(id); },
+                delegate { ShowPluginManager(this); });
             _pluginWidgets.ConfigureIndicatorEditing(delegate { return _canSave; });
             _pluginWidgets.RestoreLayout(_config.WidgetGroups, _config.WidgetIndicators);
             return _pluginWidgets.Surface;

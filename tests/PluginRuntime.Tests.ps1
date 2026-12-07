@@ -42,6 +42,11 @@ public static class FakePlugin {
                 if(request.CommandId=="decline") { reply.Ok=false; reply.Error="declined"; }
                 else File.WriteAllText(Path.Combine(data,"invoked"),request.CommandId);
             } else if(method=="syncReminders") {
+                string syncMode=File.Exists(Path.Combine(data,"mode")) ? File.ReadAllText(Path.Combine(data,"mode")) : "";
+                if(syncMode=="block-sync-once" && !File.Exists(Path.Combine(data,"sync-blocked"))) {
+                    File.WriteAllText(Path.Combine(data,"sync-blocked"),"yes");
+                    for(int i=0;i<1500 && !File.Exists(Path.Combine(data,"sync-release"));i++) Thread.Sleep(20);
+                }
                 File.WriteAllText(Path.Combine(data,"reminder-page"),request.ReminderPage.Total.ToString());
                 reply.ReminderRevision=request.ReminderPage.Revision;
             } else if(method=="pollReminderActions") {
@@ -68,7 +73,14 @@ public static class FakePlugin {
             } else if (method=="ping") {
                 string mode=File.Exists(Path.Combine(data,"mode")) ? File.ReadAllText(Path.Combine(data,"mode")) : "";
                 if(mode=="crash") Environment.Exit(13);
-                if(mode=="hang") Thread.Sleep(Timeout.Infinite);
+                if(mode=="hang") {
+                    File.WriteAllText(Path.Combine(data,"hang-blocked"),"yes");
+                    Thread.Sleep(Timeout.Infinite);
+                }
+                if(mode=="block-ping-once" && !File.Exists(Path.Combine(data,"ping-blocked"))) {
+                    File.WriteAllText(Path.Combine(data,"ping-blocked"),"yes");
+                    for(int i=0;i<1500 && !File.Exists(Path.Combine(data,"ping-release"));i++) Thread.Sleep(20);
+                }
             } else if (method=="shutdown") {
                 File.WriteAllText(Path.Combine(data,"shutdown"),"yes");
                 PluginFrame.Write(output,reply); return;
@@ -92,7 +104,9 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using AppShelf;
 public static class PluginRuntimeTests {
     static int count;
@@ -109,22 +123,100 @@ public static class PluginRuntimeTests {
         }
         return filename;
     }
+    static void InstallTest(PluginPackageStore store,string root,string exe,string id,bool background) {
+        Exception last=null;
+        for(int attempt=0;attempt<6;attempt++) {
+            string package=Package(root,exe,id,"1.0.0",background);
+            try {
+                store.Install(package,delegate{return true;});
+                return;
+            } catch(IOException error) { last=error; Thread.Sleep(300); }
+            finally { try { File.Delete(package); } catch(IOException) { } }
+        }
+        throw new Exception("Could not install "+id,last);
+    }
+    static PluginManifest RetryInstall(PluginPackageStore store,string package,Func<PluginManifest,bool> confirm,
+        string expectedId=null,Func<string,IDisposable> beforeCommit=null) {
+        Exception last=null;
+        for(int attempt=0;attempt<5;attempt++) {
+            try { return store.Install(package,confirm,expectedId,beforeCommit); }
+            catch(IOException error) { last=error; Thread.Sleep(300); }
+        }
+        throw new Exception("Could not install package after retries",last);
+    }
     static int Pid(string data) { return Int32.Parse(File.ReadAllText(Path.Combine(data,"pid"))); }
     static bool Exited(int pid) {
         try { using(Process p=Process.GetProcessById(pid)) return p.WaitForExit(3000); }
         catch(ArgumentException) { return true; }
+    }
+    sealed class FakeClock : IPluginTimeSource {
+        long working, total;
+        public long WorkingMilliseconds { get { return Interlocked.Read(ref working); } }
+        public long TotalMilliseconds { get { return Interlocked.Read(ref total); } }
+        internal void Advance(long ms) { Interlocked.Add(ref working,ms); Interlocked.Add(ref total,ms); }
+        internal void Sleep(long ms) { Interlocked.Add(ref total,ms); }
+    }
+    static void Delete(string path) { if(File.Exists(path)) File.Delete(path); }
+    static string Mode(string data) {
+        string path=Path.Combine(data,"mode");
+        return File.Exists(path)?File.ReadAllText(path):"";
+    }
+    static void SetMode(string data,string mode) { File.WriteAllText(Path.Combine(data,"mode"),mode); }
+    static void WaitFile(string path,int milliseconds) {
+        Stopwatch watch=Stopwatch.StartNew();
+        while(watch.ElapsedMilliseconds<milliseconds) {
+            if(File.Exists(path)) return;
+            Thread.Sleep(20);
+        }
+        throw new Exception("Timed out waiting for "+Path.GetFileName(path));
+    }
+    static void WaitStatus(PluginRuntime runtime,string id,string status,int milliseconds) {
+        Stopwatch watch=Stopwatch.StartNew();
+        while(watch.ElapsedMilliseconds<milliseconds) {
+            if(runtime.State(id).Status==status) return;
+            Thread.Sleep(20);
+        }
+        throw new Exception("Timed out waiting for "+id+" "+status+"; got "+runtime.State(id).Status+": "+runtime.State(id).Error);
+    }
+    static void WaitRunningPid(PluginRuntime runtime,string id,int oldPid,int milliseconds) {
+        Stopwatch watch=Stopwatch.StartNew();
+        while(watch.ElapsedMilliseconds<milliseconds) {
+            PluginRuntimeState state=runtime.State(id);
+            if(state.Status=="running" && state.ProcessId>0 && state.ProcessId!=oldPid) return;
+            Thread.Sleep(20);
+        }
+        throw new Exception("Timed out waiting for recovery of "+id);
+    }
+    static void WaitErrorContains(PluginRuntime runtime,string id,string text,int milliseconds) {
+        Stopwatch watch=Stopwatch.StartNew();
+        while(watch.ElapsedMilliseconds<milliseconds) {
+            PluginRuntimeState state=runtime.State(id);
+            if(state.Status=="error" && state.Error!=null && state.Error.Contains(text)) return;
+            Thread.Sleep(20);
+        }
+        throw new Exception("Timed out waiting for error text "+text+"; got "+runtime.State(id).Error);
+    }
+    static void WaitPidChange(string data,int oldPid,int milliseconds) {
+        Stopwatch watch=Stopwatch.StartNew();
+        while(watch.ElapsedMilliseconds<milliseconds) {
+            try { if(Pid(data)!=oldPid) return; } catch(IOException) { }
+            catch(FormatException) { }
+            Thread.Sleep(20);
+        }
+        throw new Exception("Timed out waiting for a new plugin process");
     }
     static void State(PluginRuntime runtime,string id,string expected) {
         PluginRuntimeState state=runtime.State(id);
         Assert(state.Status==expected,id+" expected "+expected+" got "+state.Status+": "+state.Error);
     }
     public static void Run(string root,string exe) {
+        PluginPackageStore.LocalizeText = delegate(string russian,string english) { return english; };
         PluginPackageStore store=new PluginPackageStore(root);
         string bg="test.background", fg="test.foreground";
         string bg1=Package(root,exe,bg,"1.0.0",true), bg2=Package(root,exe,bg,"2.0.0",true);
         string fg1=Package(root,exe,fg,"1.0.0",false);
-        store.Install(bg1,delegate { return true; });
-        store.Install(fg1,delegate { return true; });
+        RetryInstall(store,bg1,delegate { return true; });
+        RetryInstall(store,fg1,delegate { return true; });
         string data=store.GetDataDirectory(bg), fgData=store.GetDataDirectory(fg);
         store.SetEnabled(bg,true); store.SetEnabled(fg,true);
         int last=0, foreground=0;
@@ -164,9 +256,9 @@ public static class PluginRuntimeTests {
             int second=Pid(data);
             Assert(first!=second && Exited(first),"restart replaced process");
             Assert(File.Exists(Path.Combine(data,"shutdown")),"graceful shutdown");
-            Assert(store.Install(bg2,delegate { return false; },bg,runtime.BeforePackageCommit)==null,"cancel update");
+            Assert(RetryInstall(store,bg2,delegate { return false; },bg,runtime.BeforePackageCommit)==null,"cancel update");
             Assert(Pid(data)==second && runtime.State(bg).Status=="running","cancel kept process");
-            store.Install(bg2,delegate { return true; },bg,runtime.BeforePackageCommit);
+            RetryInstall(store,bg2,delegate { return true; },bg,runtime.BeforePackageCommit);
             Assert(Exited(second),"update stopped old process");
             State(runtime,bg,"idle");
             // 2.33.0: an update preserves the user enable state; the runtime restarts the plugin.
@@ -181,7 +273,7 @@ public static class PluginRuntimeTests {
             // A failed automatic restart is reported once and never retried automatically.
             string bg3=Package(root,exe,bg,"3.0.0",true);
             File.WriteAllText(Path.Combine(data,"mode"),"hello-hang");
-            store.Install(bg3,delegate { return true; },bg,runtime.BeforePackageCommit);
+            RetryInstall(store,bg3,delegate { return true; },bg,runtime.BeforePackageCommit);
             State(runtime,bg,"idle");
             Assert(runtime.State(bg).RestartPending,"second update restart expected");
             try { runtime.StartUpdatedAsync(bg).GetAwaiter().GetResult(); throw new Exception("failed automatic restart accepted"); }
@@ -212,7 +304,7 @@ public static class PluginRuntimeTests {
             runtime.SetEnabledAsync(bg,false).GetAwaiter().GetResult();
             Assert(Exited(fifth),"disable stopped process"); State(runtime,bg,"idle");
             // A disabled plugin stays disabled through an update; nothing is started.
-            store.Install(Package(root,exe,bg,"4.0.0",true),delegate { return true; },bg,runtime.BeforePackageCommit);
+            RetryInstall(store,Package(root,exe,bg,"4.0.0",true),delegate { return true; },bg,runtime.BeforePackageCommit);
             Assert(store.ReadInstalled(bg).Version=="4.0.0","disabled update installed");
             Assert(!runtime.StartUpdatedAsync(bg).GetAwaiter().GetResult(),"disabled update not restarted");
             State(runtime,bg,"idle");
@@ -270,7 +362,7 @@ public static class PluginRuntimeTests {
             runtime.StartAsync(fg,true).GetAwaiter().GetResult(); foreground=Pid(fgData);
             runtime.RemoveAsync(fg).GetAwaiter().GetResult();
             Assert(Exited(foreground) && File.Exists(Path.Combine(fgData,"hello")),"remove stopped process and kept data");
-            store.Install(fg1,delegate {return true;},null,runtime.BeforePackageCommit);
+            RetryInstall(store,fg1,delegate {return true;},null,runtime.BeforePackageCommit);
             runtime.SetEnabledAsync(fg,true).GetAwaiter().GetResult(); State(runtime,fg,"idle");
             PluginWidgetSnapshot activated=runtime.ReadWidgetSnapshotAsync(fg,"1.0.0",true).GetAwaiter().GetResult(); foreground=Pid(fgData);
             Assert(activated.ProcessId==foreground && activated.Widgets.Length==1,"explicit widget selection activates idle plugin");
@@ -282,7 +374,7 @@ public static class PluginRuntimeTests {
             Assert(File.ReadAllText(Path.Combine(fgData,"locale"))=="en-US","selected handshake locale");
         }
         string writerId="test.reminders";
-        store.Install(Package(root,exe,writerId,"1.0.0",false),delegate{return true;});
+        RetryInstall(store,Package(root,exe,writerId,"1.0.0",false),delegate{return true;});
         store.SetEnabled(writerId,true);
         using(PluginRuntime writer=new PluginRuntime(store,1500)) {
             writer.StartAsync(writerId).GetAwaiter().GetResult();
@@ -302,7 +394,7 @@ public static class PluginRuntimeTests {
             Assert(applied==1 && !writer.HasReminderReaders(),"disabled writer not polled");
         }
         string historyId="test.history";
-        store.Install(Package(root,exe,historyId,"1.0.0",false),delegate{return true;});
+        RetryInstall(store,Package(root,exe,historyId,"1.0.0",false),delegate{return true;});
         store.SetEnabled(historyId,true);
         using(var runtime=new PluginRuntime(store,1500)) {
             runtime.StartAsync(historyId).GetAwaiter().GetResult();
@@ -318,6 +410,239 @@ public static class PluginRuntimeTests {
             runtime.SyncReminderReadersAsync(snap,null,history).GetAwaiter().GetResult();
             Assert(queries==1,"disabled history reader not polled");
         }
+
+        // ---- sleep/resume, bounded recovery and lifecycle diagnostics ----
+        string sleepId="test.sleep", secondId="test.sleep2";
+        foreach(string id in new[]{sleepId,secondId}) {
+            InstallTest(store,root,exe,id,true);
+            store.SetEnabled(id,true);
+        }
+        string sleepData=store.GetDataDirectory(sleepId);
+        string secondData=store.GetDataDirectory(secondId);
+        FakeClock sleepClock=new FakeClock();
+        var events=new List<PluginDiagnosticEvent>();
+        Action<PluginDiagnosticEvent> sink=delegate(PluginDiagnosticEvent item){ lock(events) events.Add(item); };
+        var recoveredIds=new List<string>();
+        Action<string> recoveredSink=delegate(string id){ lock(recoveredIds) recoveredIds.Add(id); };
+        using(PluginRuntime sleepRuntime=new PluginRuntime(store,1000,"ru-RU",
+            delegate(int pid,bool windowCommand){ return (Action)null; },sleepClock,sink)) {
+            sleepRuntime.AutoRecoveryDelayMilliseconds=300;
+            sleepRuntime.ResumeProbeExtraMilliseconds=500;
+            sleepRuntime.PluginRecovered=recoveredSink;
+            sleepRuntime.StartAsync(sleepId).GetAwaiter().GetResult();
+            sleepRuntime.StartAsync(secondId).GetAwaiter().GetResult();
+            State(sleepRuntime,sleepId,"running"); State(sleepRuntime,secondId,"running");
+
+            // A request in flight before sleep and a deliberately slow reply after
+            // wake must not be killed by the expired relative timer.
+            SetMode(sleepData,"block-ping-once");
+            Delete(Path.Combine(sleepData,"ping-blocked")); Delete(Path.Combine(sleepData,"ping-release"));
+            int slowPid=Pid(sleepData);
+            Task<List<PluginDelivery>> slow=sleepRuntime.CheckHealthAsync();
+            WaitFile(Path.Combine(sleepData,"ping-blocked"),2000);
+            sleepRuntime.NotifySuspend();
+            sleepClock.Sleep(8L*60*60*1000);
+            sleepRuntime.NotifyResume();
+            Thread.Sleep(700);
+            sleepClock.Advance(4000);
+            File.WriteAllText(Path.Combine(sleepData,"ping-release"),"yes");
+            slow.GetAwaiter().GetResult();
+            State(sleepRuntime,sleepId,"running");
+            Assert(Pid(sleepData)==slowPid && !Exited(slowPid),"slow post-wake reply replaced the process");
+            lock(events) Assert(events.FindAll(delegate(PluginDiagnosticEvent item){return item.Kind=="fault";}).Count==0,
+                "slow post-wake reply was logged as a fault");
+            Delete(Path.Combine(sleepData,"mode"));
+            Delete(Path.Combine(sleepData,"ping-blocked")); Delete(Path.Combine(sleepData,"ping-release"));
+
+            // A response that is slow after wake is still within the post-wake
+            // grace; a new request that then hangs is a transient transport fault.
+            sleepRuntime.NotifySuspend();
+            sleepClock.Sleep(8L*60*60*1000);
+            sleepRuntime.NotifyResume();
+            SetMode(sleepData,"block-ping-once");
+            Delete(Path.Combine(sleepData,"ping-blocked")); Delete(Path.Combine(sleepData,"ping-release"));
+            int faultPid=Pid(sleepData);
+            Task<List<PluginDelivery>> timed=sleepRuntime.CheckHealthAsync();
+            WaitFile(Path.Combine(sleepData,"ping-blocked"),2000);
+            sleepClock.Advance(2000);
+            timed.GetAwaiter().GetResult();
+            WaitStatus(sleepRuntime,sleepId,"error",3000);
+            PluginRuntimeState transient=sleepRuntime.State(sleepId);
+            Assert(transient.Recoverable && transient.AfterSleep,"sleep timeout not marked recoverable");
+            Assert(Exited(faultPid),"timed-out plugin process was not terminated");
+            WaitRunningPid(sleepRuntime,sleepId,faultPid,8000);
+            int recoveredPid=Pid(sleepData);
+            Assert(!Exited(recoveredPid),"automatically recovered process is not running");
+            lock(recoveredIds) Assert(recoveredIds.Contains(sleepId),"recovery callback missing");
+            lock(events) {
+                Assert(events.Exists(delegate(PluginDiagnosticEvent item){
+                    return item.Kind=="fault" && item.PluginId==sleepId && item.Method=="ping" &&
+                        item.AfterSleep && item.ExceptionType=="PluginRequestTimeoutException" &&
+                        item.RecoveryResult=="scheduled"; }),"fault diagnostics missing");
+                Assert(events.Exists(delegate(PluginDiagnosticEvent item){
+                    return item.Kind=="recovery" && item.PluginId==sleepId && item.RecoveryResult=="success"; }),
+                    "successful recovery diagnostics missing");
+            }
+
+            // Two running plugins are checked after the next wake without duplicates.
+            sleepClock.Advance(6000);
+            sleepRuntime.NotifyResume();
+            PluginResumeReport multiple=sleepRuntime.RecoverAfterResumeAsync().GetAwaiter().GetResult();
+            Assert(multiple.Checked>=2,"multiple running plugins were not checked");
+            State(sleepRuntime,sleepId,"running"); State(sleepRuntime,secondId,"running");
+            Assert(!Exited(Pid(secondData)),"healthy second plugin was disturbed");
+
+            // A failed automatic restart stays an explicit error and is not retried.
+            sleepRuntime.NotifySuspend();
+            sleepClock.Sleep(8L*60*60*1000);
+            sleepRuntime.NotifyResume();
+            SetMode(sleepData,"block-ping-once");
+            Delete(Path.Combine(sleepData,"ping-blocked")); Delete(Path.Combine(sleepData,"ping-release"));
+            int failPid=Pid(sleepData);
+            Task<List<PluginDelivery>> failing=sleepRuntime.CheckHealthAsync();
+            WaitFile(Path.Combine(sleepData,"ping-blocked"),2000);
+            sleepClock.Advance(2000);
+            failing.GetAwaiter().GetResult();
+            WaitStatus(sleepRuntime,sleepId,"error",3000);
+            SetMode(sleepData,"hello-hang");
+            WaitPidChange(sleepData,failPid,3000);
+            sleepClock.Advance(2000);
+            WaitErrorContains(sleepRuntime,sleepId,"Automatic restart failed.",8000);
+            Assert(Exited(failPid),"failed recovery left the old process alive");
+            int hungRecovery=Pid(sleepData);
+            Assert(Exited(hungRecovery),"hung recovery process was not terminated");
+            Thread.Sleep(1200);
+            Assert(Exited(hungRecovery) && Pid(sleepData)==hungRecovery,"failed recovery retried automatically");
+            Delete(Path.Combine(sleepData,"mode"));
+            sleepRuntime.RetryAsync(sleepId).GetAwaiter().GetResult();
+            State(sleepRuntime,sleepId,"running");
+            int manualPid=Pid(sleepData);
+            Assert(manualPid!=hungRecovery && !Exited(manualPid),"manual retry did not start a new process");
+
+            // A plugin disabled by the user is never restarted after wake.
+            sleepRuntime.AutoRecoveryDelayMilliseconds=2000;
+            sleepRuntime.StartAsync(sleepId).GetAwaiter().GetResult();
+            State(sleepRuntime,sleepId,"running");
+            int recoveredBefore;
+            lock(recoveredIds) recoveredBefore=recoveredIds.Count;
+            sleepRuntime.NotifySuspend();
+            sleepClock.Sleep(8L*60*60*1000);
+            sleepRuntime.NotifyResume();
+            SetMode(sleepData,"block-ping-once");
+            Delete(Path.Combine(sleepData,"ping-blocked")); Delete(Path.Combine(sleepData,"ping-release"));
+            int offPid=Pid(sleepData);
+            Task<List<PluginDelivery>> offHealth=sleepRuntime.CheckHealthAsync();
+            WaitFile(Path.Combine(sleepData,"ping-blocked"),2000);
+            sleepClock.Advance(2000);
+            offHealth.GetAwaiter().GetResult();
+            WaitStatus(sleepRuntime,sleepId,"error",3000);
+            sleepRuntime.SetEnabledAsync(sleepId,false).GetAwaiter().GetResult();
+            Thread.Sleep(1200);
+            State(sleepRuntime,sleepId,"idle");
+            Assert(Exited(offPid),"disabled plugin process is still running");
+            lock(recoveredIds) Assert(recoveredIds.Count==recoveredBefore,"disabled plugin was recovered");
+            sleepRuntime.AutoRecoveryDelayMilliseconds=300;
+
+            // A plugin that was already in error before sleep is not recovered.
+            sleepClock.Advance(20000);
+            sleepRuntime.SetEnabledAsync(sleepId,true).GetAwaiter().GetResult();
+            State(sleepRuntime,sleepId,"running");
+            SetMode(sleepData,"hang");
+            Delete(Path.Combine(sleepData,"hang-blocked"));
+            Task<List<PluginDelivery>> preHealth=sleepRuntime.CheckHealthAsync();
+            WaitFile(Path.Combine(sleepData,"hang-blocked"),2000);
+            sleepClock.Advance(2000);
+            preHealth.GetAwaiter().GetResult();
+            WaitStatus(sleepRuntime,sleepId,"error",3000);
+            Assert(!sleepRuntime.State(sleepId).Recoverable,"pre-sleep fault marked recoverable");
+            int prePid=Pid(sleepData);
+            sleepRuntime.NotifySuspend();
+            sleepClock.Sleep(8L*60*60*1000);
+            sleepRuntime.NotifyResume();
+            PluginResumeReport preReport=sleepRuntime.RecoverAfterResumeAsync().GetAwaiter().GetResult();
+            State(sleepRuntime,sleepId,"error");
+            Assert(preReport.Recovered==0 && Exited(prePid),"pre-sleep error plugin was recovered");
+            Delete(Path.Combine(sleepData,"mode"));
+            sleepRuntime.RetryAsync(sleepId).GetAwaiter().GetResult();
+            State(sleepRuntime,sleepId,"running");
+
+            // An update reservation keeps the slot out of resume recovery; the
+            // normal post-update start then creates exactly one process.
+            sleepRuntime.StartAsync(sleepId).GetAwaiter().GetResult();
+            int updatePid=Pid(sleepData);
+            IDisposable reservation=sleepRuntime.BeforePackageCommit(sleepId);
+            sleepClock.Advance(6000);
+            sleepRuntime.NotifySuspend();
+            sleepRuntime.NotifyResume();
+            Task<PluginResumeReport> updateRecovery=sleepRuntime.RecoverAfterResumeAsync();
+            Thread.Sleep(150);
+            reservation.Dispose();
+            PluginResumeReport updateReport=updateRecovery.GetAwaiter().GetResult();
+            Assert(updateReport.SkippedUpdate>0,"update slot entered resume recovery");
+            Assert(Exited(updatePid),"update stop was not confirmed");
+            Assert(sleepRuntime.State(sleepId).RestartPending,"update restart marker lost");
+            Assert(sleepRuntime.StartUpdatedAsync(sleepId).GetAwaiter().GetResult(),"updated plugin not restarted");
+            WaitStatus(sleepRuntime,sleepId,"running",3000);
+            Assert(!Exited(Pid(sleepData)),"updated plugin process is not running");
+        }
+
+        // Reminder snapshots resume on the new session exactly once; same revision
+        // is not resent and the completed action is not applied twice.
+        string reminderId="test.reminders";
+        store.SetEnabled(reminderId,true);
+        string reminderData=store.GetDataDirectory(reminderId);
+        Delete(Path.Combine(reminderData,"mode"));
+        Delete(Path.Combine(reminderData,"ping-blocked")); Delete(Path.Combine(reminderData,"ping-release"));
+        Delete(Path.Combine(reminderData,"sync-blocked")); Delete(Path.Combine(reminderData,"sync-release"));
+        FakeClock reminderClock=new FakeClock();
+        using(PluginRuntime reminderRuntime=new PluginRuntime(store,1000,"ru-RU",
+            delegate(int pid,bool windowCommand){ return (Action)null; },reminderClock,null)) {
+            reminderRuntime.AutoRecoveryDelayMilliseconds=300;
+            reminderRuntime.ResumeProbeExtraMilliseconds=500;
+            reminderRuntime.StartAsync(reminderId).GetAwaiter().GetResult();
+            reminderRuntime.NotifySuspend();
+            reminderClock.Sleep(8L*60*60*1000);
+            reminderRuntime.NotifyResume();
+            SetMode(reminderData,"block-ping-once");
+            int reminderPid=Pid(reminderData);
+            Task<List<PluginDelivery>> reminderHealth=reminderRuntime.CheckHealthAsync();
+            WaitFile(Path.Combine(reminderData,"ping-blocked"),2000);
+            reminderClock.Advance(2000);
+            reminderHealth.GetAwaiter().GetResult();
+            WaitStatus(reminderRuntime,reminderId,"error",3000);
+            WaitRunningPid(reminderRuntime,reminderId,reminderPid,8000);
+            File.Delete(Path.Combine(reminderData,"mode"));
+            PluginReminderSnapshot snapshot=new PluginReminderSnapshot { Revision="sleep-rev",Date="2026-12-02",
+                Available=true,Rows=new[]{new PluginReminderRow{Id="sleep-row",Title="Sleep task",
+                    DueLocal="2026-12-02T12:00:00",Repeat="once",Scheduled=true}} };
+            int applied=0;
+            Func<PluginReminderAction,CancellationToken,PluginReminderResult> apply=delegate(PluginReminderAction action,CancellationToken cancel){
+                applied++;return new PluginReminderResult{Sequence=action.Sequence,Status="ok"};
+            };
+            reminderRuntime.SyncReminderReadersAsync(snapshot,apply).GetAwaiter().GetResult();
+            Assert(applied==1 && File.ReadAllText(Path.Combine(reminderData,"reminder-page"))=="1",
+                "reminder snapshot was not restored on the new session");
+            reminderRuntime.SyncReminderReadersAsync(snapshot,apply).GetAwaiter().GetResult();
+            Assert(applied==1,"reminder action was applied twice after recovery");
+        }
+
+        // Bounded diagnostic formatting and rotation; normal requests are not logged.
+        PluginDiagnosticEvent sample=new PluginDiagnosticEvent { TimestampUtc=DateTime.UtcNow, Kind="fault",
+            PluginId="test",Version="1.0.0",ProcessId=42,Method="ping",TimeoutMilliseconds=1000,
+            DurationMilliseconds=1001,SleptMilliseconds=8000,AfterSleep=true,
+            ExceptionType="PluginRequestTimeoutException",Message="first\r\nsecond|line",Stderr="TimeoutException" };
+        string diagnosticLine=PluginDiagnosticLog.Format(sample);
+        Assert(diagnosticLine.IndexOf('\n')<0 && diagnosticLine.IndexOf("plugin=test/1.0.0")>=0 &&
+            diagnosticLine.IndexOf("method=ping")>=0 && diagnosticLine.IndexOf("slept=8000")>=0 &&
+            diagnosticLine.IndexOf("exception=PluginRequestTimeoutException")>=0,"diagnostic line format");
+        string diagnosticPath=Path.Combine(root,"plugin-diagnostics.log");
+        for(int i=0;i<3000;i++) PluginDiagnosticLog.Write(diagnosticPath,sample);
+        long diagnosticSize=new FileInfo(diagnosticPath).Length;
+        Assert(diagnosticSize<=PluginDiagnosticLog.MaxBytes+4096,"diagnostic log is not bounded: "+diagnosticSize);
+        Assert(File.Exists(diagnosticPath+".1"),"diagnostic log was not rotated");
+        lock(events) Assert(!events.Exists(delegate(PluginDiagnosticEvent item){return item.Kind=="fault" && item.PluginId==secondId;}),
+            "normal request polluted the diagnostic log");
+
         Console.WriteLine("PASS: "+count+" real plugin lifecycle checks");
     }
 }

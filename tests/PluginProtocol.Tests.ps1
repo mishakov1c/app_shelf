@@ -32,6 +32,16 @@ public static class PluginProtocolTests {
     static PluginProtocolSession Session(Stream send, Stream receive, Action abort, params string[] caps) {
         return new PluginProtocolSession(send, receive, abort, "example.hello", "1.0.0", caps);
     }
+    static PluginProtocolSession Session(Stream send, Stream receive, Action abort, IPluginTimeSource clock, params string[] caps) {
+        return new PluginProtocolSession(send, receive, abort, "example.hello", "1.0.0", caps, clock);
+    }
+    sealed class FakeClock : IPluginTimeSource {
+        long working, total;
+        public long WorkingMilliseconds { get { return Interlocked.Read(ref working); } }
+        public long TotalMilliseconds { get { return Interlocked.Read(ref total); } }
+        internal void AdvanceWorking(long ms) { Interlocked.Add(ref working, ms); }
+        internal void Sleep(long ms) { Interlocked.Add(ref total, ms); }
+    }
     static byte[] Raw(byte[] bytes) {
         byte[] result = new byte[bytes.Length+4];
         int n=bytes.Length; result[0]=(byte)n; result[1]=(byte)(n>>8);
@@ -43,6 +53,14 @@ public static class PluginProtocolTests {
         internal readonly ManualResetEvent Entered = new ManualResetEvent(false);
         public override int Read(byte[] buffer, int offset, int count) {
             Entered.Set(); Released.WaitOne(5000); return 0;
+        }
+    }
+    sealed class DelayedFrames : MemoryStream {
+        internal readonly ManualResetEvent Released = new ManualResetEvent(false);
+        internal readonly ManualResetEvent Entered = new ManualResetEvent(false);
+        internal DelayedFrames(byte[] bytes) : base(bytes) { }
+        public override int Read(byte[] buffer, int offset, int count) {
+            Entered.Set(); Released.WaitOne(5000); return base.Read(buffer, offset, count);
         }
     }
     static PluginWidget[] Widgets() {
@@ -343,6 +361,58 @@ public static class PluginProtocolTests {
             Reject<OperationCanceledException>(delegate { op.GetAwaiter().GetResult(); },"canceled");
             Assert(canceled.Failed,"cancel abort");
         }
+
+        // A relative timer that would have expired during OS sleep fires immediately
+        // on wake. Working time must keep the request alive and release the reply.
+        FakeClock sleepClock=new FakeClock();
+        int sleepAborts=0;
+        DelayedFrames delayedFrames=new DelayedFrames(Frames(Hello()).ToArray());
+        PluginProtocolSession sleepSession=Session(new MemoryStream(),delayedFrames,
+            delegate { Interlocked.Increment(ref sleepAborts); }, sleepClock, "window");
+        Task<PluginResponse> sleeping=sleepSession.HelloAsync("ru-RU","data",1000,none);
+        Assert(delayedFrames.Entered.WaitOne(1000),"sleep request entered");
+        sleepClock.Sleep(8L*60*60*1000);
+        Thread.Sleep(700);
+        Assert(!sleeping.IsCompleted,"cross-sleep request timed out early");
+        delayedFrames.Released.Set();
+        Assert(sleeping.GetAwaiter().GetResult().Ok && !sleepSession.Failed && sleepAborts==0,
+            "cross-sleep request completed");
+
+        // After a detected sleep one bounded post-wake grace is allowed; a real hang
+        // beyond it still terminates the process.
+        FakeClock graceClock=new FakeClock();
+        int graceAborts=0;
+        BlockingRead graceBlock=new BlockingRead();
+        PluginProtocolSession graceSession=Session(new MemoryStream(),graceBlock,
+            delegate { Interlocked.Increment(ref graceAborts); graceBlock.Released.Set(); }, graceClock, "window");
+        Task<PluginResponse> gracePending=graceSession.HelloAsync("ru-RU","data",1000,none);
+        Assert(graceBlock.Entered.WaitOne(1000),"grace request entered");
+        graceClock.Sleep(8L*60*60*1000);
+        Thread.Sleep(700);
+        graceClock.AdvanceWorking(20000);
+        try { gracePending.GetAwaiter().GetResult(); throw new Exception("grace timeout accepted"); }
+        catch(PluginRequestTimeoutException error) {
+            Assert(error.CrossedSleep && error.ResumeGraceApplied && error.Method=="hello" &&
+                error.SleptMilliseconds>=8L*60*60*1000-30000,"timeout carries sleep diagnostics");
+            count++;
+        }
+        Assert(graceSession.Failed && graceAborts==1,"grace timeout aborted");
+
+        FakeClock hangClock=new FakeClock();
+        int hangAborts=0;
+        BlockingRead hangBlock=new BlockingRead();
+        PluginProtocolSession hangSession=Session(new MemoryStream(),hangBlock,
+            delegate { Interlocked.Increment(ref hangAborts); hangBlock.Released.Set(); }, hangClock, "window");
+        Task<PluginResponse> hangPending=hangSession.HelloAsync("ru-RU","data",1000,none);
+        Assert(hangBlock.Entered.WaitOne(1000),"working-time hang entered");
+        hangClock.AdvanceWorking(1500);
+        Thread.Sleep(700);
+        try { hangPending.GetAwaiter().GetResult(); throw new Exception("real hang accepted"); }
+        catch(PluginRequestTimeoutException error) {
+            Assert(!error.CrossedSleep && !error.ResumeGraceApplied,"real hang must not use sleep grace");
+            count++;
+        }
+        Assert(hangSession.Failed && hangAborts==1,"real hang remains bounded");
         Console.WriteLine("PASS: " + count + " plugin protocol checks");
     }
 }}

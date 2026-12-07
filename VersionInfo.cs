@@ -1,10 +1,10 @@
 // Shared assembly metadata for .NET Framework and .NET 8 build paths.
 using System.Reflection;
-[assembly: AssemblyVersion("2.33.0.0")]
-[assembly: AssemblyFileVersion("2.33.0.0")]
-[assembly: AssemblyInformationalVersion("2.33.0")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.33.0")]
+[assembly: AssemblyVersion("2.33.1.0")]
+[assembly: AssemblyFileVersion("2.33.1.0")]
+[assembly: AssemblyInformationalVersion("2.33.1-beta.1")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.33.1-beta.1")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Единая система уведомлений с режимом «Не беспокоить» и звуковыми профилями, нативные уведомления Windows по умолчанию, окно «Таймеры» с обычным таймером и Помодоро, аккуратные поля времени и интервалы Помодоро, автоматический запуск включённого плагина после обновления и компактные индикаторы при перезапуске. Совместимость с NetworkPlugin 1.2.4. Бета-версии прошли ручную приёмку.")]
+    "Устойчивость плагинов после сна Windows: рабочие дедлайны IPC не истекают во сне, ограниченная автоматическая перезагрузка включённых плагинов после пробуждения, запуск из индикатора ошибки и диагностический журнал жизненного цикла. Совместимость с NetworkPlugin 1.2.4 и MyDayPlugin 0.2.3.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Unified notification system with Do not disturb and sound profiles, native Windows notifications by default, a Timers window with countdown and Pomodoro, polished time steppers and Pomodoro intervals, automatic restart of enabled plugins after updates and compact footer indicators during restarts. NetworkPlugin 1.2.4 compatible. Beta versions passed desktop acceptance.")]
+    "Plugin resilience after Windows sleep: IPC deadlines count working time only, one bounded automatic restart of enabled plugins after wake, Start from the error indicator, and lifecycle diagnostics. NetworkPlugin 1.2.4 and MyDayPlugin 0.2.3 compatible.")]

@@ -1096,6 +1096,8 @@ namespace AppShelf
         private DispatcherTimer _pluginNoticeTimer;
         private readonly Queue<PluginDelivery> _pluginNotices = new Queue<PluginDelivery>();
         private bool _pluginRuntimeStopping;
+        private bool _pluginResumeInProgress;
+        private PowerModeChangedEventHandler _pluginPowerHandler;
 
         private Func<Task> PrepareNetworkPluginEnable(Window owner, InstalledPlugin plugin)
         {
@@ -1162,7 +1164,8 @@ namespace AppShelf
         private PluginRuntime GetPluginRuntime()
         {
             if (_pluginRuntime == null)
-                _pluginRuntime = new PluginRuntime(new PluginPackageStore(ConfigStore.DirectoryPath), 5000, UiLanguage.Current);
+                _pluginRuntime = new PluginRuntime(new PluginPackageStore(ConfigStore.DirectoryPath), 5000,
+                    UiLanguage.Current, PluginForeground.Begin, SystemPluginTimeSource.Instance, PluginDiagnostics.Write);
             return _pluginRuntime;
         }
 
@@ -1170,9 +1173,17 @@ namespace AppShelf
         {
             if (_pluginHealthTimer != null) return;
             PluginRuntime runtime = GetPluginRuntime();
+            runtime.PluginRecovered = HandlePluginRecovered;
+            try
+            {
+                _pluginPowerHandler = OnPluginPowerModeChanged;
+                Microsoft.Win32.SystemEvents.PowerModeChanged += _pluginPowerHandler;
+            }
+            catch (Exception error) { ConfigStore.Log(error); }
             _pluginHealthTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
             _pluginHealthTimer.Tick += async delegate
             {
+                if (_pluginRuntimeStopping || _pluginResumeInProgress || runtime.IsSuspended) return;
                 try
                 {
                     int muteGeneration = _notificationMuteGeneration;
@@ -1204,7 +1215,8 @@ namespace AppShelf
             _pluginReminderTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _pluginReminderTimer.Tick += async delegate
             {
-                if (_pluginRuntimeStopping || _pluginReminderSyncBusy || !runtime.HasReminderReaders()) return;
+                if (_pluginRuntimeStopping || _pluginResumeInProgress || runtime.IsSuspended ||
+                    _pluginReminderSyncBusy || !runtime.HasReminderReaders()) return;
                 _pluginReminderSyncBusy = true;
                 try
                 {
@@ -1241,15 +1253,83 @@ namespace AppShelf
             catch (Exception error) { ConfigStore.Log(error); }
         }
 
+        private void OnPluginPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (_pluginRuntimeStopping) return;
+            try
+            {
+                if (e.Mode == PowerModes.Suspend)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (!_pluginRuntimeStopping) GetPluginRuntime().NotifySuspend();
+                    }));
+                }
+                else if (e.Mode == PowerModes.Resume)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate { BeginPluginResumeRecovery(); }));
+                }
+            }
+            catch (Exception error) { ConfigStore.Log(error); }
+        }
+
+        private async void BeginPluginResumeRecovery()
+        {
+            if (_pluginRuntimeStopping || _pluginResumeInProgress) return;
+            _pluginResumeInProgress = true;
+            try
+            {
+                PluginRuntime runtime = GetPluginRuntime();
+                runtime.NotifyResume();
+                await runtime.RecoverAfterResumeAsync();
+                if (_pluginRuntimeStopping) return;
+                await RefreshPluginIndicatorsAfterRecovery();
+            }
+            catch (Exception error) { ConfigStore.Log(error); }
+            finally { _pluginResumeInProgress = false; }
+        }
+
+        private void HandlePluginRecovered(string id)
+        {
+            if (_pluginRuntimeStopping) return;
+            Dispatcher.BeginInvoke(new Action(delegate { RefreshPluginIndicatorsAfterRecoverySafe(); }));
+        }
+
+        private async void RefreshPluginIndicatorsAfterRecoverySafe()
+        {
+            try { await RefreshPluginIndicatorsAfterRecovery(); }
+            catch (Exception error) { ConfigStore.Log(error); }
+        }
+
+        private async Task RefreshPluginIndicatorsAfterRecovery()
+        {
+            if (_pluginRuntimeStopping || _pluginWidgets == null) return;
+            // Restore live indicator content immediately after a successful recovery.
+            _pluginWidgets.InvalidateStopped();
+            await _pluginWidgets.RefreshVisibleAsync(
+                delegate { return !_pluginRuntimeStopping && WidgetsInFreeLayout() && IsVisible && WindowState != WindowState.Minimized; },
+                delegate { return !_pluginRuntimeStopping && IsVisible && WindowState != WindowState.Minimized; });
+        }
+
         private void StopPluginRuntime()
         {
             _pluginRuntimeStopping = true;
+            if (_pluginPowerHandler != null)
+            {
+                try { Microsoft.Win32.SystemEvents.PowerModeChanged -= _pluginPowerHandler; }
+                catch (Exception error) { ConfigStore.Log(error); }
+                _pluginPowerHandler = null;
+            }
             if (_pluginWidgets != null) _pluginWidgets.Clear();
             if (_pluginHealthTimer != null) _pluginHealthTimer.Stop();
             if (_pluginReminderTimer != null) _pluginReminderTimer.Stop();
             if (_pluginNoticeTimer != null) _pluginNoticeTimer.Stop();
             _pluginNotices.Clear();
-            if (_pluginRuntime != null) _pluginRuntime.Dispose();
+            if (_pluginRuntime != null)
+            {
+                _pluginRuntime.PluginRecovered = null;
+                _pluginRuntime.Dispose();
+            }
         }
 
         private void DeliverPluginNotice()
@@ -1363,6 +1443,20 @@ namespace AppShelf
                 AppDialog.Show(owner, UiLanguage.T("Не удалось открыть менеджер плагинов:\n", "Could not open the plugin manager:\n") + error.Message,
                     UiLanguage.T("AppShelf — Плагины", "AppShelf — Plugins"), MessageBoxButton.OK, MessageBoxImage.Error);
             }
+        }
+    }
+
+    // Bounded lifecycle diagnostics; never contains clipboard, reminder or VPN data.
+    internal static class PluginDiagnostics
+    {
+        internal static void Write(PluginDiagnosticEvent item)
+        {
+            try
+            {
+                PluginDiagnosticLog.Write(
+                    Path.Combine(ConfigStore.DirectoryPath, PluginDiagnosticLog.FileName), item);
+            }
+            catch (Exception) { }
         }
     }
 }

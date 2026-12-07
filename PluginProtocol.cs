@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
@@ -303,11 +304,81 @@ namespace AppShelf
         internal PluginRemoteException(string message) : base(message) { }
     }
 
+    // Time used for IPC deadlines. Working time excludes OS sleep/hibernation;
+    // total time (biased tick count) includes it. Tests can inject a controlled clock.
+    internal interface IPluginTimeSource
+    {
+        long WorkingMilliseconds { get; }
+        long TotalMilliseconds { get; }
+    }
+
+    internal sealed class SystemPluginTimeSource : IPluginTimeSource
+    {
+        internal static readonly SystemPluginTimeSource Instance = new SystemPluginTimeSource();
+        private static bool unbiasedUnavailable;
+
+        [DllImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool QueryUnbiasedInterruptTime(out ulong unbiasedTime);
+
+        [DllImport("kernel32.dll")]
+        private static extern ulong GetTickCount64();
+
+        public long WorkingMilliseconds
+        {
+            get
+            {
+                if (!unbiasedUnavailable)
+                {
+                    try
+                    {
+                        ulong value;
+                        if (QueryUnbiasedInterruptTime(out value)) return (long)(value / 10000UL);
+                    }
+                    catch (EntryPointNotFoundException) { unbiasedUnavailable = true; }
+                    catch (DllNotFoundException) { unbiasedUnavailable = true; }
+                }
+                return (long)GetTickCount64();
+            }
+        }
+
+        public long TotalMilliseconds { get { return (long)GetTickCount64(); } }
+    }
+
+    // A timeout carries enough host-generated detail for diagnostics and for
+    // distinguishing a deadline that merely crossed OS sleep from a live hang.
+    internal sealed class PluginRequestTimeoutException : TimeoutException
+    {
+        internal string Method { get; private set; }
+        internal int TimeoutMilliseconds { get; private set; }
+        internal long WorkingMilliseconds { get; private set; }
+        internal long SleptMilliseconds { get; private set; }
+        internal bool ResumeGraceApplied { get; private set; }
+        internal bool CrossedSleep
+        {
+            get { return SleptMilliseconds >= PluginProtocolSession.SleepThresholdMilliseconds; }
+        }
+
+        internal PluginRequestTimeoutException(string method, int timeoutMilliseconds,
+            long workingMilliseconds, long sleptMilliseconds, bool resumeGraceApplied)
+            : base("Plugin request timed out.")
+        {
+            Method = method;
+            TimeoutMilliseconds = timeoutMilliseconds;
+            WorkingMilliseconds = workingMilliseconds;
+            SleptMilliseconds = sleptMilliseconds;
+            ResumeGraceApplied = resumeGraceApplied;
+        }
+    }
+
     // Exactly one request in flight. Transport owner must terminate/close the child
     // on abort, including a child blocked in a read/write. Never reuse a failed stream.
     internal sealed class PluginProtocolSession
     {
         internal const int ApiVersion = 1;
+        internal const int PollMilliseconds = 500;
+        internal const int SleepThresholdMilliseconds = 2000;
+        internal const int ResumeGraceMilliseconds = 15000;
         private readonly Stream send;
         private readonly Stream receive;
         private readonly Action abortTransport;
@@ -315,6 +386,7 @@ namespace AppShelf
         private readonly string expectedVersion;
         private readonly HashSet<string> capabilities;
         private readonly HashSet<string> commands = new HashSet<string>(StringComparer.Ordinal);
+        private readonly IPluginTimeSource timeSource;
         private static readonly Regex CommandId = new Regex(@"\A[a-z][a-z0-9_.-]{0,63}\z", RegexOptions.CultureInvariant);
         private int busy;
         private int failed;
@@ -325,13 +397,21 @@ namespace AppShelf
 
         internal PluginProtocolSession(Stream send, Stream receive, Action abortTransport,
             string pluginId, string pluginVersion, IEnumerable<string> declaredCapabilities)
+            : this(send, receive, abortTransport, pluginId, pluginVersion,
+                declaredCapabilities, SystemPluginTimeSource.Instance) { }
+
+        internal PluginProtocolSession(Stream send, Stream receive, Action abortTransport,
+            string pluginId, string pluginVersion, IEnumerable<string> declaredCapabilities,
+            IPluginTimeSource timeSource)
         {
             if (send == null || !send.CanWrite || receive == null || !receive.CanRead ||
                 abortTransport == null || String.IsNullOrWhiteSpace(pluginId) ||
-                String.IsNullOrWhiteSpace(pluginVersion) || declaredCapabilities == null)
+                String.IsNullOrWhiteSpace(pluginVersion) || declaredCapabilities == null ||
+                timeSource == null)
                 throw new ArgumentException("Invalid plugin connection.");
             this.send = send; this.receive = receive; this.abortTransport = abortTransport;
             expectedId = pluginId; expectedVersion = pluginVersion;
+            this.timeSource = timeSource;
             capabilities = new HashSet<string>(declaredCapabilities, StringComparer.Ordinal);
         }
 
@@ -696,6 +776,11 @@ namespace AppShelf
                 cancel.ThrowIfCancellationRequested();
                 request.ApiVersion = ApiVersion;
                 request.Id = checked(++nextId);
+                long startedWorking = timeSource.WorkingMilliseconds;
+                long startedTotal = timeSource.TotalMilliseconds;
+                long deadline = startedWorking + timeoutMs;
+                if (deadline < startedWorking) deadline = Int64.MaxValue;
+                bool resumeGraceUsed = false;
                 // .NET Framework redirected pipes can block on synchronous IO. Run both
                 // directions on a worker, and abort the process on timeout/cancellation.
                 Task<PluginResponse> io = Task.Run(delegate
@@ -707,34 +792,68 @@ namespace AppShelf
                 });
                 try
                 {
-                    using (CancellationTokenSource timer = CancellationTokenSource.CreateLinkedTokenSource(cancel))
+                    while (true)
                     {
-                        Task delay = Task.Delay(timeoutMs, timer.Token);
-                        Task winner = await Task.WhenAny(io, delay).ConfigureAwait(false);
-                        if (winner != io)
+                        if (io.IsCompleted) break;
+                        long nowWorking = timeSource.WorkingMilliseconds;
+                        long remaining = deadline - nowWorking;
+                        if (remaining <= 0)
                         {
+                            if (io.IsCompleted) break;
+                            long totalNow = timeSource.TotalMilliseconds;
+                            long sleptNow = (totalNow - startedTotal) - (nowWorking - startedWorking);
+                            if (sleptNow < 0) sleptNow = 0;
                             Abort();
-                            // Observe eventual IO exceptions after the caller has returned.
                             ObserveFault(io);
                             cancel.ThrowIfCancellationRequested();
-                            throw new TimeoutException("Plugin request timed out.");
+                            throw new PluginRequestTimeoutException(request.Method, timeoutMs,
+                                nowWorking - startedWorking, sleptNow, resumeGraceUsed);
                         }
-                        timer.Cancel();
-                        PluginResponse reply = await io.ConfigureAwait(false);
-                        if (!reply.Ok)
+                        using (CancellationTokenSource timer = CancellationTokenSource.CreateLinkedTokenSource(cancel))
                         {
-                            if (request.Method == "hello" || request.Method == "shutdown") Abort();
-                            throw new PluginRemoteException(reply.Error);
+                            Task delay = Task.Delay((int)Math.Min(remaining, (long)PollMilliseconds), timer.Token);
+                            Task winner = await Task.WhenAny(io, delay).ConfigureAwait(false);
+                            timer.Cancel();
+                            if (Object.ReferenceEquals(winner, io) || io.IsCompleted) break;
+                            cancel.ThrowIfCancellationRequested();
+
+                            // The biased Windows timer may fire immediately after wake
+                            // even though no working time was consumed. Count only awake
+                            // time against the deadline and allow one bounded post-wake
+                            // grace period for a slow but healthy plugin.
+                            long afterWorking = timeSource.WorkingMilliseconds;
+                            long afterTotal = timeSource.TotalMilliseconds;
+                            long slept = (afterTotal - startedTotal) - (afterWorking - startedWorking);
+                            if (slept < 0) slept = 0;
+                            if (!resumeGraceUsed && slept >= SleepThresholdMilliseconds)
+                            {
+                                resumeGraceUsed = true;
+                                deadline = afterWorking + ResumeGraceMilliseconds;
+                                if (deadline < afterWorking) deadline = Int64.MaxValue;
+                                continue;
+                            }
+                            if (afterWorking < deadline) continue;
+                            Abort();
+                            ObserveFault(io);
+                            cancel.ThrowIfCancellationRequested();
+                            throw new PluginRequestTimeoutException(request.Method, timeoutMs,
+                                afterWorking - startedWorking, slept, resumeGraceUsed);
                         }
-                        if (request.Method == "hello")
-                        {
-                            foreach (PluginCommand item in reply.Commands ?? new PluginCommand[0]) commands.Add(item.Id);
-                            ready = true;
-                        }
-                        else if (request.Method == "startBackground") backgroundStarted = true;
-                        else if (request.Method == "shutdown") stopped = true;
-                        return reply;
                     }
+                    PluginResponse reply = await io.ConfigureAwait(false);
+                    if (!reply.Ok)
+                    {
+                        if (request.Method == "hello" || request.Method == "shutdown") Abort();
+                        throw new PluginRemoteException(reply.Error);
+                    }
+                    if (request.Method == "hello")
+                    {
+                        foreach (PluginCommand item in reply.Commands ?? new PluginCommand[0]) commands.Add(item.Id);
+                        ready = true;
+                    }
+                    else if (request.Method == "startBackground") backgroundStarted = true;
+                    else if (request.Method == "shutdown") stopped = true;
+                    return reply;
                 }
                 catch (PluginRemoteException) { throw; }
                 catch (Exception) { Abort(); throw; }

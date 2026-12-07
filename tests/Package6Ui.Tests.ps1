@@ -801,6 +801,65 @@ public static class Package6Tests
                 Assert(restoredOverflow.Text == "Network · Германия", "Overflow did not restore live value");
             } finally { window.Close(); }
         });
+        Case("error indicator retries once and opens the plugin manager", delegate {
+            PluginRuntimeState state = new PluginRuntimeState { Status = "running", Version = "1.0.0", ProcessId = 42 };
+            PluginWidget indicator = new PluginWidget { Id = "net", Kind = "indicator", Title = "Network",
+                Elements = new[] { new PluginWidgetElement { Type = "text", Label = "Германия" } } };
+            PluginWidgetSnapshot snapshot = new PluginWidgetSnapshot { Version = "1.0.0", ProcessId = 42, Widgets = new[] { indicator } };
+            int retries = 0, managers = 0, reads = 0;
+            TaskCompletionSource<bool> gate = new TaskCompletionSource<bool>();
+            PluginWidgetWorkspace workspace = new PluginWidgetWorkspace(delegate { return state; },
+                delegate(string id, string version, bool activate) {
+                    Assert(activate && version == null, "retry must explicitly activate the current version");
+                    reads++;
+                    return Task.FromResult(snapshot);
+                }, delegate { return Task.FromResult(true); }, delegate {});
+            workspace.ConfigureRecovery(delegate(string id) {
+                Assert(id == "appshelf.network", "retry used the wrong plugin");
+                retries++;
+                state.Status = "starting";
+                return gate.Task;
+            }, delegate { managers++; });
+            Assert(workspace.AddIndicator("appshelf.network", "1.0.0", snapshot, "net"), "indicator not added");
+            WrapPanel panel = workspace.IndicatorHost;
+            Window window = new Window { Width = 540, Height = 180, Content = panel, ShowInTaskbar = false };
+            try {
+                window.Show(); Drain();
+                ContentControl host = (ContentControl)panel.Children[0];
+                double liveHeight = host.DesiredSize.Height;
+                state.Status = "error"; state.Error = "Plugin request timed out.";
+                workspace.InvalidateStopped(); Drain();
+                Assert(Controls<TextBlock>(host).Exists(delegate(TextBlock t) { return t.Text == "Ошибка"; }),
+                    "error indicator lost its compact status");
+                string tip = BorderToolTip(host);
+                Assert(tip != null && tip.Contains("Plugin request timed out."), "error tooltip lost the reason: " + tip);
+                Button retry = Controls<Button>(host).Find(delegate(Button button) { return Object.Equals(button.Tag, PluginWidgetWorkspace.RetryCommand); });
+                Assert(retry != null && retry.IsEnabled, "error indicator has no enabled Start action");
+                Click(retry); Click(retry);
+                Assert(retries == 1, "double click started the plugin twice");
+                host.ContextMenu.PlacementTarget = host; host.ContextMenu.IsOpen = true; Drain();
+                MenuItem startItem = null, managerItem = null;
+                foreach (object item in host.ContextMenu.Items) {
+                    MenuItem menu = item as MenuItem;
+                    if (menu == null) continue;
+                    string header = Convert.ToString(menu.Header);
+                    if (header.Contains("Запустить")) startItem = menu;
+                    if (header == "Менеджер плагинов") managerItem = menu;
+                }
+                Assert(startItem != null && managerItem != null, "error menu is missing Start or Plugin manager");
+                host.ContextMenu.IsOpen = false; Drain();
+                Click(managerItem);
+                Assert(managers == 1, "Plugin manager action did not run");
+                state.Status = "running"; state.Error = null;
+                gate.SetResult(true); Drain();
+                Assert(retries == 1 && reads == 1, "retry did not perform one fresh read");
+                Assert(Controls<TextBlock>(host).Exists(delegate(TextBlock t) { return t.Text == "Германия"; }),
+                    "live indicator was not restored after retry");
+                Assert(host.DesiredSize.Height <= liveHeight + 8, "error action grew the compact indicator");
+                foreach (ScrollViewer scroll in Controls<ScrollViewer>(host))
+                    Assert(scroll.DesiredSize.Height <= 70, "error action exceeded the bounded indicator row");
+            } finally { window.Close(); }
+        });
         Case("shared dark selection controls apply to unstyled dialogs", delegate {
             ComboBox combo = new ComboBox { MinHeight = 32 };
             combo.Items.Add("First"); combo.Items.Add("Second"); combo.SelectedIndex = 0;
