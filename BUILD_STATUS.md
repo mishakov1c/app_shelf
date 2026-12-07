@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47648403645) · release-beta: AppShelf 2.33.0-beta.3 · 2026-12-06 12:17 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/47744524658) · release-beta: AppShelf 2.33.1-beta.1 · 2026-12-07 03:45 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47648403645) · release-beta: AppShelf 2.33.0-beta.3 · 2026-12-06 12:17 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47652027770) · release: AppShelf 2.33.0 · 2026-12-06 12:56 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47652892500) · docs: record verified AppShelf 2.33.0 and NetworkPlugin 1.2.4 stable … · 2026-12-06 13:05 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47743632524) · test: run full regression for plugin sleep recovery · 2026-12-07 03:37 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
