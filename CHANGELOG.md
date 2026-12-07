@@ -5,6 +5,24 @@
 
 ## [Unreleased]
 
+## [2.33.1] — 2026-12-07
+
+### Русский
+- Устойчивость плагинов после сна Windows: дедлайны IPC считают только рабочее время, поэтому относительные таймеры, истёкшие во сне, больше не убивают живой плагин; после пробуждения допускается ограниченная пауза на замедленный ответ.
+- После пробуждения ядро проверяет ранее запущенные плагины и делает одну ограниченную попытку автоматического восстановления при транзиентном отказе IPC. Восстанавливаются только включённые пользователем плагины; ошибки до сна, отключённые плагины и обновления не перезапускаются автоматически.
+- Индикатор в состоянии «Ошибка» стал действием «Запустить»: показывает причину, запускает плагин по нажатию и открывает менеджер плагинов из контекстного меню. Повторные одновременные запуски блокируются, нижняя панель остаётся компактной.
+- Диагностический журнал жизненного цикла плагинов `plugin-diagnostics.log` (ограничен 256 КиБ с одной предыдущей копией): время, ID/версия, PID, метод и длительность IPC, тип исключения, связь со сном, результат восстановления и ограниченные токены stderr без пользовательских данных. Штатные запросы не журналируются.
+- Тексты ошибок локализованы для RU/EN. Основной сценарий проверен на реальном ноутбуке после сна: плагины работают, исходная ошибка не воспроизводится. Остальные сценарии покрыты автоматическими тестами.
+- Совместимость с NetworkPlugin 1.2.4 и MyDayPlugin 0.2.3. Перед обновлением рекомендуется резервная копия.
+
+### English
+- Plugin resilience after Windows sleep: IPC deadlines count working time only, so relative timers that expired during sleep no longer kill a live plugin; a bounded post-wake grace covers a slow reply.
+- After wake, the host checks previously running plugins and makes one bounded automatic recovery attempt for a transient IPC failure. Only user-enabled plugins are recovered; pre-sleep errors, disabled plugins and updates are never restarted automatically.
+- The Error indicator is now a Start action: it shows the reason, starts the plugin on click and opens the plugin manager from its context menu. Concurrent starts are blocked and the footer stays compact.
+- A bounded `plugin-diagnostics.log` (256 KiB plus one previous copy) records lifecycle events: time, ID/version, PID, IPC method and duration, exception type, sleep relation, recovery result and limited stderr exception tokens without user data. Routine requests are not logged.
+- User-facing error messages are localized RU/EN. The main scenario was accepted on a real laptop after sleep: plugins keep working and the original failure is not reproduced. Other scenarios are covered by automated tests.
+- NetworkPlugin 1.2.4 and MyDayPlugin 0.2.3 compatible. Backing up before updating is recommended.
+
 ## [2.33.1-beta.1] — 2026-12-07
 
 ### Русский
