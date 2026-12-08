@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.34.0-beta.1",
+      "body": "### Русский\r\n- Добавлена вкладка «Табата» в окне «Таймеры»: подготовка, интервалы работы и отдыха, раунды и циклы, прогресс, пауза, продолжение и сброс. Встроенный пресет 20/10 × 8 и именованные пользовательские пресеты.\r\n- Табата работает независимо от обычного таймера и Помодоро. Общий индикатор показывает все активные таймеры и при одновременной работе Табаты с другим таймером предлагает выбрать вкладку.\r\n- Порядок вкладок можно менять перетаскиванием за заголовки. Видна позиция вставки; порядок запоминается, выбранная вкладка и отсчёт сохраняются.\r\n- После последнего рабочего интервала тренировка завершается сразу. Между циклами используется только отдельный межцикловый отдых. Время сна Windows учитывается в отсчёте; пропущенные сигналы не проигрываются.\r\n- Различимые звуки начала работы, отдыха, нового цикла и финиша используют настройки звука обычного таймера и общий Mute. Только уведомление о финише открывает вкладку «Табата» по нажатию.\r\n\r\n### English\r\n- Added Tabata to Timers: preparation, work and rest intervals, rounds and cycles, progress, pause, resume and reset. Includes the built-in 20/10 × 8 preset and named user presets.\r\n- Tabata runs independently of Countdown and Pomodoro. The shared footer shows all active timers and offers a tab picker when Tabata is active alongside another timer.\r\n- Drag the tab headers to reorder them. An insertion marker shows the drop position; your order is saved without changing the selected tab or interrupting any timer.\r\n- A workout ends immediately after its last work interval. Between cycles, only the dedicated cycle rest applies. Time spent in Windows sleep counts toward the workout; missed sounds are not replayed.\r\n- Distinct work, rest, new-cycle and finish cues use Countdown sound preferences and global mute. The completion notification opens the Tabata tab when clicked.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1186816,
+          "digest": "sha256:3d131a8ea54a1c2fb4f4d709bf414717c161e71f19bba38058fcb9648d995ea0",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.0-beta.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23420,
+          "digest": "sha256:e843b975ee751b2eca254998d8e9c9f39766ead989db63b56f4ab7520b5da7e1",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.0-beta.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 20793,
+          "digest": "sha256:7079e31800ad9b1a03a93fa93f6034995dc5f815f39abd2b596056db9616d2cc",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.0-beta.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.33.1",
       "body": "### Русский\r\n- Устойчивость плагинов после сна Windows: дедлайны IPC считают только рабочее время, поэтому относительные таймеры, истёкшие во сне, больше не убивают живой плагин; после пробуждения допускается ограниченная пауза на замедленный ответ.\r\n- После пробуждения ядро проверяет ранее запущенные плагины и делает одну ограниченную попытку автоматического восстановления при транзиентном отказе IPC. Восстанавливаются только включённые пользователем плагины; ошибки до сна, отключённые плагины и обновления не перезапускаются автоматически.\r\n- Индикатор в состоянии «Ошибка» стал действием «Запустить»: показывает причину, запускает плагин по нажатию и открывает менеджер плагинов из контекстного меню. Повторные одновременные запуски блокируются, нижняя панель остаётся компактной.\r\n- Диагностический журнал жизненного цикла плагинов `plugin-diagnostics.log` (ограничен 256 КиБ с одной предыдущей копией): время, ID/версия, PID, метод и длительность IPC, тип исключения, связь со сном, результат восстановления и ограниченные токены stderr без пользовательских данных. Штатные запросы не журналируются.\r\n- Тексты ошибок локализованы для RU/EN. Основной сценарий проверен на реальном ноутбуке после сна: плагины работают, исходная ошибка не воспроизводится. Остальные сценарии покрыты автоматическими тестами.\r\n- Совместимость с NetworkPlugin 1.2.4 и MyDayPlugin 0.2.3. Перед обновлением рекомендуется резервная копия.\r\n\r\n### English\r\n- Plugin resilience after Windows sleep: IPC deadlines count working time only, so relative timers that expired during sleep no longer kill a live plugin; a bounded post-wake grace covers a slow reply.\r\n- After wake, the host checks previously running plugins and makes one bounded automatic recovery attempt for a transient IPC failure. Only user-enabled plugins are recovered; pre-sleep errors, disabled plugins and updates are never restarted automatically.\r\n- The Error indicator is now a Start action: it shows the reason, starts the plugin on click and opens the plugin manager from its context menu. Concurrent starts are blocked and the footer stays compact.\r\n- A bounded `plugin-diagnostics.log` (256 KiB plus one previous copy) records lifecycle events: time, ID/version, PID, IPC method and duration, exception type, sleep relation, recovery result and limited stderr exception tokens without user data. Routine requests are not logged.\r\n- User-facing error messages are localized RU/EN. The main scenario was accepted on a real laptop after sleep: plugins keep working and the original failure is not reproduced. Other scenarios are covered by automated tests.\r\n- NetworkPlugin 1.2.4 and MyDayPlugin 0.2.3 compatible. Backing up before updating is recommended.",
       "draft": false,
