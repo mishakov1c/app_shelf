@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.34.0",
+      "body": "### Русский\r\n- В окне «Таймеры» появилась Табата с подготовкой, интервалами работы и отдыха, раундами и циклами. Доступны встроенный пресет 20/10 × 8 и именованные пользовательские пресеты.\r\n- Табата, Таймер и Помодоро работают независимо и отображаются в общем индикаторе. Вкладки можно переставлять перетаскиванием, их порядок сохраняется. Сигналы этапов различаются и учитывают Mute; итоговое уведомление открывает Табату. Отсчёт учитывает сон Windows, пропущенные сигналы не проигрываются.\r\n- AppShelf проверяет плагины до возобновления фонового обмена после сна, даже если Windows присылает `Resume` с опозданием или не присылает его. Для отказавшего при пробуждении плагина предусмотрена одна попытка восстановления. Журнал фиксирует источник пробуждения, границы IPC-таймаута и решение о восстановлении.\r\n\r\n### English\r\n- Timers now includes Tabata with a warm-up, work and rest intervals, rounds, and cycles. Use the built-in 20/10 × 8 preset or save named presets.\r\n- Tabata, Countdown, and Pomodoro run independently and share a footer indicator. Drag their tabs to change the saved order. Tabata plays distinct stage cues subject to Mute, and the completion notification opens its tab. Time spent in Windows sleep counts toward the workout; missed cues are not replayed.\r\n- AppShelf checks plugins before resuming background requests after sleep, even if the Windows resume event is late or missing. A plugin that fails during wake gets one recovery attempt. The log records how wake was detected, IPC timeout timing, and the recovery decision.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1216512,
+          "digest": "sha256:80d93df29b56f4bfe3d2cdbf7ec48ba07a1eb2c58945ec233821e9316f6b4db8",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.0/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23674,
+          "digest": "sha256:466dfffa4ab8eb5133695cdc8a6224061620e2f6b5b5593d1c6e1a846fc5861b",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.0/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21083,
+          "digest": "sha256:45d04506ec46fb9e73a6e1f2876043f44ae17aaae76da6b937b1f68be05e7bd0",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.0/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.34.0-beta.1",
       "body": "### Русский\r\n- Добавлена вкладка «Табата» в окне «Таймеры»: подготовка, интервалы работы и отдыха, раунды и циклы, прогресс, пауза, продолжение и сброс. Встроенный пресет 20/10 × 8 и именованные пользовательские пресеты.\r\n- Табата работает независимо от обычного таймера и Помодоро. Общий индикатор показывает все активные таймеры и при одновременной работе Табаты с другим таймером предлагает выбрать вкладку.\r\n- Порядок вкладок можно менять перетаскиванием за заголовки. Видна позиция вставки; порядок запоминается, выбранная вкладка и отсчёт сохраняются.\r\n- После последнего рабочего интервала тренировка завершается сразу. Между циклами используется только отдельный межцикловый отдых. Время сна Windows учитывается в отсчёте; пропущенные сигналы не проигрываются.\r\n- Различимые звуки начала работы, отдыха, нового цикла и финиша используют настройки звука обычного таймера и общий Mute. Только уведомление о финише открывает вкладку «Табата» по нажатию.\r\n\r\n### English\r\n- Added Tabata to Timers: preparation, work and rest intervals, rounds and cycles, progress, pause, resume and reset. Includes the built-in 20/10 × 8 preset and named user presets.\r\n- Tabata runs independently of Countdown and Pomodoro. The shared footer shows all active timers and offers a tab picker when Tabata is active alongside another timer.\r\n- Drag the tab headers to reorder them. An insertion marker shows the drop position; your order is saved without changing the selected tab or interrupting any timer.\r\n- A workout ends immediately after its last work interval. Between cycles, only the dedicated cycle rest applies. Time spent in Windows sleep counts toward the workout; missed sounds are not replayed.\r\n- Distinct work, rest, new-cycle and finish cues use Countdown sound preferences and global mute. The completion notification opens the Tabata tab when clicked.",
       "draft": false,
