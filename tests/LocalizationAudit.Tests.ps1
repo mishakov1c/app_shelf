@@ -157,6 +157,10 @@ foreach ($file in @(Get-ChildItem -LiteralPath $root -Filter '*.cs' -File | Wher
         if ($literal -notmatch '[\u0400-\u04ff]') { continue }
         $start = [Math]::Max(0, $token.Index - 70)
         $prefix = $source.Substring($start, $token.Index - $start)
+        # This validation rejects the Russian built-in preset name even in an English session.
+        if ($file.Name -eq 'AppShelf.cs' -and $literal -ceq '"Табата"' -and
+            $prefix -match 'String\.Equals\(name,\s*$' -and
+            $source.Substring($token.Index + $token.Length) -match '^,\s*StringComparison\.OrdinalIgnoreCase\)') { continue }
         if ($prefix -match '(?:UiLanguage\.T|LocalizeText)\(\s*$') {
             $tail = $source.Substring($token.Index + $token.Length)
             $pair = [regex]::Match($tail, $pairTail)

@@ -28,6 +28,9 @@ try {
             $anchor = 'bool? savedSettings = dialog.ShowDialog();'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Settings boundary missing.' }
             $text = $text.Replace($anchor, 'bool? savedSettings = CountdownTests.Settings(dialog);')
+            $anchor = 'icon.ShowBalloonTip(notice.TimeoutMilliseconds, notice.Title, notice.Message, Forms.ToolTipIcon.Info);'
+            if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Legacy Tabata balloon boundary missing.' }
+            $text = $text.Replace($anchor, 'CountdownTests.TabataBalloons++;')
         }
         if ($file -eq 'WindowsIntegration.cs') {
             $anchor = 'Software\Microsoft\Windows\CurrentVersion\Run'
@@ -62,7 +65,7 @@ public static class CountdownTests
     public static DateTime Now = new DateTime(2031, 1, 1, 12, 0, 0, DateTimeKind.Utc);
     public static bool RealTime;
     public static DateTime UtcNow { get { return RealTime ? DateTime.UtcNow : Now; } }
-    public static int Sounds, Balloons, Warnings, Errors;
+    public static int Sounds, Balloons, TabataBalloons, Warnings, Errors;
     private static readonly List<TabataCue> TabataAudio = new List<TabataCue>();
     private static Func<bool> isTabataAudioCurrent;
     internal static void RecordTabataAudio(TabataCue cue, Func<bool> isCurrent)
@@ -247,6 +250,11 @@ public static class CountdownTests
                 Button start = Tagged<Button>(d, "TabataToggle"), add = Tagged<Button>(d, "TabataCreatePreset");
                 TextBox work = Tagged<TextBox>(d, "TabataWork"), name = Tagged<TextBox>(d, "TabataPresetName");
                 Assert(presets.SelectedIndex == 1 && work.Text == "20" && !edit.IsEnabled && !delete.IsEnabled, "Standard preset can be edited/deleted");
+                Click(Tagged<Button>(d, "TabataWorkUp"));
+                Assert(work.Text == "21", "Work stepper did not increase duration");
+                work.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, -120)
+                    { RoutedEvent = UIElement.PreviewMouseWheelEvent });
+                Assert(work.Text == "20", "Mouse wheel did not decrease duration");
                 work.Text = "0"; Click(start);
                 TabataTimerEngine timer = (TabataTimerEngine)Get(w, "_tabataEngine");
                 Assert(!timer.Active, "Invalid input started workout");
@@ -292,6 +300,7 @@ public static class CountdownTests
                 Assert(((TabItem)Get(w, "_tabataTab")).Header.Equals("Tabata") &&
                     ((TextBlock)Get(w, "_tabataStage")).Text == "Ready to start", "English Tabata labels missing");
                 Click(Tagged<Button>(d, "TabataToggle"));
+                Brush prepareColor = ((TextBlock)Get(w, "_tabataStage")).Foreground;
                 TabataTimerEngine timer = (TabataTimerEngine)Get(w, "_tabataEngine");
                 tick = (DispatcherTimer)Get(w, "_tabataTimer");
                 Call(w, "ShowCountdownWindow"); Drain();
@@ -309,10 +318,30 @@ public static class CountdownTests
                 tabata.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); footer.ContextMenu.IsOpen = false; Drain();
                 Assert(Dialog(w) != d && ((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_tabataTab") &&
                     ((TextBlock)Get(w, "_tabataClock")).Text == "00:18" && timer.Stage == TabataStage.Work, "Reopen lost current Tabata stage");
+                Assert(!Object.ReferenceEquals(prepareColor, ((TextBlock)Get(w, "_tabataStage")).Foreground) &&
+                    ((ProgressBar)Get(w, "_tabataProgress")).Maximum == 8, "Stage colors or round progress missing");
                 Assert(Engine(w).Running && (bool)Get(w, "_pomodoroRunning"), "Other timers stopped on Tabata catch-up");
             }
             finally { w.Close(); }
             Assert(tick != null && !tick.IsEnabled, "Tabata dispatcher survived exit");
+        });
+        Case("Tabata legacy fallback identifies its own click and disposes its tray sender", delegate
+        {
+            MainWindow w = Open(false);
+            try
+            {
+                int startingBalloons = TabataBalloons;
+                Call(w, "ToggleTabata", new TabataIntervals(1, 1, 1, 1, 0, 1));
+                Now = Now.AddSeconds(2);
+                Call(w, "TickTabata");
+                object icon = Get(w, "_tabataBalloonIcon");
+                Assert(icon != null && TabataBalloons == startingBalloons + 1 && Dialog(w) == null, "Legacy fallback was not sent");
+                icon.GetType().GetMethod("OnBalloonTipClicked", Private).Invoke(icon, null);
+                Drain();
+                Assert(Get(w, "_tabataBalloonIcon") == null && ((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_tabataTab"),
+                    "Legacy click did not open Tabata or release the tray sender");
+            }
+            finally { w.Close(); }
         });
         Case("Tabata cues, mute, no interval toast, one completion and identified notification click", delegate
         {
