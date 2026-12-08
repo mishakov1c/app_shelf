@@ -162,6 +162,131 @@ public static class CountdownTests
         return control;
     }
 
+    private static string TimerTabsOrder(TabControl tabs)
+    {
+        List<string> keys = new List<string>();
+        foreach (TabItem item in tabs.Items) keys.Add((string)item.Tag);
+        return String.Join(",", keys);
+    }
+
+    private static Point HeaderPoint(TabControl tabs, TabItem item, double fraction)
+    {
+        return item.TranslatePoint(new Point(item.ActualWidth * fraction, item.ActualHeight / 2), tabs);
+    }
+
+    private static void DragTimerTab(MainWindow w, string sourceField, string targetField, bool before, bool cancel = false)
+    {
+        TabControl tabs = (TabControl)Get(w, "_timerTabs");
+        TimerTabDrag drag = (TimerTabDrag)Get(w, "_timerTabDrag");
+        Point from = HeaderPoint(tabs, (TabItem)Get(w, sourceField), 0.5);
+        Point to = HeaderPoint(tabs, (TabItem)Get(w, targetField), before ? 0.2 : 0.8);
+        var layer = System.Windows.Documents.AdornerLayer.GetAdornerLayer(tabs);
+        Assert(drag.Begin(from), "Failed to hit tab header");
+        drag.Update(to);
+        Assert(layer != null && layer.GetAdorners(tabs) != null, "Missing insertion marker");
+        if (cancel) drag.Cancel();
+        drag.End(to);
+        Drain();
+        Assert(layer.GetAdorners(tabs) == null, "Insertion marker survived the gesture");
+    }
+
+    private static void TestTimerTabOrder()
+    {
+        Case("Timer tab drag: all six orders, selected tab, active engines, saved profile and cancellation", delegate
+        {
+            MainWindow w = Open(false);
+            try
+            {
+                Show(w); Click(ButtonNamed(Dialog(w), "Старт"));
+                Call(w, "ShowPomodoroWindow"); Call(w, "TogglePomodoro");
+                Call(w, "ShowTabataWindow"); Drain();
+                Click(Tagged<Button>(Dialog(w), "TabataToggle"));
+
+                TabControl tabs = (TabControl)Get(w, "_timerTabs");
+                object selected = tabs.SelectedItem;
+                Window dialog = Dialog(w);
+                TabataTimerEngine tabata = (TabataTimerEngine)Get(w, "_tabataEngine");
+                DateTime deadline = (DateTime)Get(w, "_pomodoroDeadlineUtc");
+                TimeSpan countdown = Engine(w).RemainingAt(Now), workout = tabata.RemainingAt(Now);
+                TextBox draft = Tagged<TextBox>(dialog, "TabataWork");
+                draft.Text = "46";
+                string[] orders = {
+                    "countdown,pomodoro,tabata", "countdown,tabata,pomodoro", "tabata,countdown,pomodoro",
+                    "tabata,pomodoro,countdown", "pomodoro,tabata,countdown", "pomodoro,countdown,tabata"
+                };
+                Assert(TimerTabsOrder(tabs) == orders[0] && Load().TimerTabOrder == null, "Default order did not preserve the legacy profile");
+                DragTimerTab(w, "_countdownTab", "_tabataTab", false, true);
+                Assert(TimerTabsOrder(tabs) == orders[0] && Load().TimerTabOrder == null && tabs.SelectedItem == selected,
+                    "Cancelling persisted, moved or selected a tab");
+                TimerTabDrag interaction = (TimerTabDrag)Get(w, "_timerTabDrag");
+                Point origin = HeaderPoint(tabs, (TabItem)Get(w, "_countdownTab"), 0.5);
+                Assert(interaction.Begin(origin), "Countdown header did not start a gesture");
+                interaction.End(new Point(origin.X, tabs.ActualHeight / 2));
+                Assert(TimerTabsOrder(tabs) == orders[0] && Load().TimerTabOrder == null && tabs.SelectedItem == selected,
+                    "Dropping outside the tab strip moved or selected a tab");
+
+                string[,] moves = {
+                    { "_tabataTab", "_pomodoroTab" }, { "_tabataTab", "_countdownTab" },
+                    { "_pomodoroTab", "_countdownTab" }, { "_pomodoroTab", "_tabataTab" },
+                    { "_countdownTab", "_tabataTab" }
+                };
+                for (int index = 0; index < moves.GetLength(0); index++)
+                {
+                    DragTimerTab(w, moves[index, 0], moves[index, 1], true);
+                    Assert(TimerTabsOrder(tabs) == orders[index + 1] && String.Join(",", Load().TimerTabOrder) == orders[index + 1],
+                        "Wrong view or persisted order after drop " + index);
+                    Assert(tabs.SelectedItem == selected && Dialog(w) == dialog && Tagged<TextBox>(dialog, "TabataWork") == draft &&
+                        draft.Text == "46" && tabata.Running && Engine(w).Running && (bool)Get(w, "_pomodoroRunning") &&
+                        tabata.RemainingAt(Now) == workout && Engine(w).RemainingAt(Now) == countdown &&
+                        (DateTime)Get(w, "_pomodoroDeadlineUtc") == deadline, "Drag disrupted a timer, draft or selected tab");
+                }
+                TabItem countdownTab = (TabItem)Get(w, "_countdownTab");
+                Point header = HeaderPoint(tabs, countdownTab, 0.5);
+                Assert(interaction.Begin(header), "Countdown header not clickable after drag");
+                interaction.End(new Point(header.X + 0.5, header.Y));
+                Assert(tabs.SelectedItem == countdownTab && TimerTabsOrder(tabs) == orders[5], "Click selected the wrong tab or began a drag");
+
+                DragTimerTab(w, "_tabataTab", "_pomodoroTab", true);
+                Assert(tabs.Items[0] == Get(w, "_tabataTab"), "Drag did not move Tabata to the first position");
+                Call(w, "NavigateNotification", new NotificationRequest(NotificationKind.Tabata, 1000, "Tabata", "Complete"));
+                Drain();
+                Assert(tabs.SelectedItem == Get(w, "_tabataTab"), "Tabata notification opened " + ((TabItem)tabs.SelectedItem).Tag);
+                Window firstDialog = Dialog(w);
+                firstDialog.Close();
+                Call(w, "ToggleBottomModuleWindow", "timers"); Drain();
+                Assert(((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_countdownTab"), "Footer matched a tab by index");
+            }
+            finally { w.Close(); }
+
+            w = Open(false, "ru", false);
+            try
+            {
+                Show(w);
+                var tabs = (TabControl)Get(w, "_timerTabs");
+                Assert(TimerTabsOrder(tabs) == "tabata,pomodoro,countdown" && tabs.SelectedItem == Get(w, "_countdownTab"),
+                    "Formatted order or stable destination lost after app restart");
+            }
+            finally { w.Close(); }
+        });
+        Case("Timer tab order repairs unknown, missing, null and duplicate identifiers; disabled tabs keep their place", delegate
+        {
+            File.WriteAllText(ConfigStore.FilePath, "{\"version\":5,\"items\":[],\"groups\":[],\"showWeather\":false," +
+                "\"showCountdownTimer\":false,\"showPomodoro\":true,\"minimizeToTray\":false," +
+                "\"timerTabOrder\":[null,\"unknown\",\"tabata\",\"tabata\"]}");
+            Assert(String.Join(",", Load().TimerTabOrder) == "tabata,countdown,pomodoro", "Damaged order repaired incorrectly");
+            MainWindow w = Open(false, "ru", false);
+            try
+            {
+                Call(w, "ShowPomodoroWindow"); Drain();
+                DragTimerTab(w, "_tabataTab", "_pomodoroTab", false);
+                TabControl tabs = (TabControl)Get(w, "_timerTabs");
+                Assert(TimerTabsOrder(tabs) == "pomodoro,countdown,tabata" && tabs.SelectedItem == Get(w, "_pomodoroTab") &&
+                    ((TabItem)Get(w, "_countdownTab")).Visibility == Visibility.Collapsed, "Hidden tab did not keep its position");
+            }
+            finally { w.Close(); }
+        });
+    }
+
     private static void TestTabata()
     {
         Case("Tabata standard: 10s prep, 8 work rounds, 7 rests, no final rest or deadline drift", delegate
@@ -686,6 +811,7 @@ public static class CountdownTests
             } finally { w.Close(); }
         }); }
         TestTabata();
+        TestTimerTabOrder();
         Console.WriteLine("Timer scenarios passed=" + passed + "; failed=" + failed); app.Shutdown(); if (failed != 0) throw new Exception("Timer failures: " + failed);
     }
 }

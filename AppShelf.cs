@@ -2,6 +2,7 @@
 // Compatible with C# 5 / .NET Framework 4.8 and .NET 8 WPF.
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -1017,6 +1018,7 @@ namespace AppShelf
             copy.BottomIndicatorOrder = BottomIndicatorOrder == null ? null : new List<string>(BottomIndicatorOrder);
             copy.BottomPanelCategories = BottomPanelCategories == null ? null : new List<string>(BottomPanelCategories);
             copy.TabataPresets = TabataPresets == null ? null : new List<TabataPreset>(TabataPresets);
+            copy.TimerTabOrder = TimerTabOrder == null ? null : new List<string>(TimerTabOrder);
             copy.Items = Items.ConvertAll(delegate(AppItem item) { return item == null ? null : item.Copy(); });
             return copy;
         }
@@ -1307,6 +1309,9 @@ namespace AppShelf
         [DataMember(Name = "tabataPreset", EmitDefaultValue = false)]
         internal string SelectedTabataPreset;
 
+        [DataMember(Name = "timerTabOrder", EmitDefaultValue = false)]
+        internal List<string> TimerTabOrder;
+
         [DataMember(Name = "rdpKeepAwake", EmitDefaultValue = false)]
         public bool RdpKeepAwake;
 
@@ -1532,6 +1537,7 @@ namespace AppShelf
                 if (data.SelectedTabataPreset != TabataPreset.StandardKey &&
                     (data.TabataPresets == null || !data.TabataPresets.Exists(preset => preset.Name == data.SelectedTabataPreset)))
                     data.SelectedTabataPreset = null;
+                if (data.TimerTabOrder != null) data.TimerTabOrder = TimerTabOrder.Normalize(data.TimerTabOrder);
                 return data;
             }
         }
@@ -3001,6 +3007,166 @@ namespace AppShelf
         }
     }
 
+    internal static class TimerTabOrder
+    {
+        private static readonly string[] Default = { "countdown", "pomodoro", "tabata" };
+
+        internal static List<string> Normalize(IEnumerable<string> order)
+        {
+            List<string> result = new List<string>();
+            if (order != null)
+                foreach (string key in order)
+                    if (Array.IndexOf(Default, key) >= 0 && !result.Contains(key)) result.Add(key);
+            foreach (string key in Default)
+                if (!result.Contains(key)) result.Add(key);
+            return result;
+        }
+    }
+
+    internal sealed class TimerTabDrag
+    {
+        private readonly TabControl _tabs;
+        private readonly Action<TabItem, TabItem, bool> _move;
+        private readonly InsertionMarker _marker;
+        private AdornerLayer _layer;
+        private Point _origin;
+        private TabItem _source, _target;
+        private bool _dragging, _before;
+
+        internal TimerTabDrag(TabControl tabs, Window owner, Action<TabItem, TabItem, bool> move)
+        {
+            _tabs = tabs;
+            _move = move;
+            _marker = new InsertionMarker(tabs);
+            tabs.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+            {
+                if (!Begin(e.GetPosition(tabs))) return;
+                if (tabs.CaptureMouse()) e.Handled = true;
+                else Cancel();
+            };
+            tabs.PreviewMouseMove += delegate(object sender, MouseEventArgs e)
+            {
+                if (_source != null && e.LeftButton == MouseButtonState.Pressed) Update(e.GetPosition(tabs));
+            };
+            tabs.PreviewMouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
+            {
+                if (_source == null) return;
+                e.Handled = true;
+                End(e.GetPosition(tabs));
+            };
+            tabs.LostMouseCapture += delegate { if (!tabs.IsMouseCaptured) Cancel(); };
+            owner.Deactivated += delegate { Cancel(); };
+            owner.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key != Key.Escape || _source == null) return;
+                Cancel();
+                e.Handled = true;
+            };
+        }
+
+        private Rect HeaderBounds(TabItem tab)
+        {
+            if (!tab.IsVisible || tab.ActualWidth <= 0 || tab.ActualHeight <= 0) return Rect.Empty;
+            return new Rect(tab.TranslatePoint(new Point(), _tabs), tab.RenderSize);
+        }
+
+        internal bool Begin(Point point)
+        {
+            foreach (TabItem tab in _tabs.Items)
+            {
+                if (!HeaderBounds(tab).Contains(point)) continue;
+                _source = tab;
+                _origin = point;
+                return true;
+            }
+            return false;
+        }
+
+        internal void Update(Point point)
+        {
+            if (_source == null) return;
+            if (!_dragging && Math.Abs(point.X - _origin.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(point.Y - _origin.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            _dragging = true;
+            _target = null;
+            Rect sourceBounds = HeaderBounds(_source);
+            if (point.Y >= sourceBounds.Top && point.Y < sourceBounds.Bottom && point.X >= 0 && point.X < _tabs.ActualWidth)
+            {
+                foreach (TabItem tab in _tabs.Items)
+                {
+                    Rect bounds = HeaderBounds(tab);
+                    if (bounds.IsEmpty) continue;
+                    _target = tab;
+                    _before = point.X < bounds.Left + bounds.Width / 2;
+                    if (_before || point.X <= bounds.Right) break;
+                }
+            }
+            if (_target == null) { ClearMarker(); return; }
+            Rect targetBounds = HeaderBounds(_target);
+            _marker.ShowAt(_before ? targetBounds.Left : targetBounds.Right, targetBounds.Top, targetBounds.Bottom);
+            if (_layer == null)
+            {
+                _layer = AdornerLayer.GetAdornerLayer(_tabs);
+                if (_layer != null) _layer.Add(_marker);
+            }
+        }
+
+        internal void End(Point point)
+        {
+            if (_source == null) return;
+            Update(point);
+            TabItem source = _source, target = _target;
+            bool before = _before, dragging = _dragging;
+            Cancel();
+            if (dragging)
+            {
+                if (target != null && source != target) _move(source, target, before);
+            }
+            else if (HeaderBounds(source).Contains(point))
+            {
+                _tabs.SelectedItem = source;
+                source.Focus();
+            }
+        }
+
+        internal void Cancel()
+        {
+            _source = _target = null;
+            _dragging = false;
+            ClearMarker();
+            if (_tabs.IsMouseCaptured) _tabs.ReleaseMouseCapture();
+        }
+
+        private void ClearMarker()
+        {
+            if (_layer == null) return;
+            _layer.Remove(_marker);
+            _layer = null;
+        }
+
+        private sealed class InsertionMarker : Adorner
+        {
+            private Point _top, _bottom;
+
+            internal InsertionMarker(UIElement element) : base(element) { IsHitTestVisible = false; }
+
+            internal void ShowAt(double x, double top, double bottom)
+            {
+                _top = new Point(Math.Max(2, x), top + 3);
+                _bottom = new Point(_top.X, bottom - 3);
+                InvalidateVisual();
+            }
+
+            protected override void OnRender(DrawingContext context)
+            {
+                Pen border = new Pen(SystemColors.HighlightTextBrush, 5);
+                Pen fill = new Pen(SystemColors.HighlightBrush, 3);
+                context.DrawLine(border, _top, _bottom);
+                context.DrawLine(fill, _top, _bottom);
+            }
+        }
+    }
+
     // Adaptive footer capacity. Widths include margins and are measured in WPF DIPs.
     // Keep a contiguous prefix of the user's order; never pack later cards ahead of it.
     internal static class BottomPanelCapacity
@@ -3214,6 +3380,8 @@ namespace AppShelf
         private readonly TabataTimerEngine _tabataEngine = new TabataTimerEngine();
         private DispatcherTimer _tabataTimer;
         private TabItem _tabataTab;
+        private ObservableCollection<TabItem> _orderedTimerTabs;
+        private TimerTabDrag _timerTabDrag;
         private TextBlock _tabataStage, _tabataClock, _tabataCounts;
         private ProgressBar _tabataProgress;
         private Button _tabataToggle;
@@ -8224,12 +8392,21 @@ namespace AppShelf
                     Tag = "pomodoro", Content = BuildPomodoroPage(dialog) };
                 _tabataTab = new TabItem { Header = UiLanguage.T("Табата", "Tabata"),
                     Tag = "tabata", Content = BuildTabataPage() };
-                _timerTabs.Items.Add(_countdownTab);
-                _timerTabs.Items.Add(_pomodoroTab);
-                _timerTabs.Items.Add(_tabataTab);
+                Dictionary<string, TabItem> tabsByKey = new Dictionary<string, TabItem>
+                {
+                    { "countdown", _countdownTab }, { "pomodoro", _pomodoroTab }, { "tabata", _tabataTab }
+                };
+                _orderedTimerTabs = new ObservableCollection<TabItem>();
+                foreach (string key in TimerTabOrder.Normalize(_config.TimerTabOrder))
+                    _orderedTimerTabs.Add(tabsByKey[key]);
+                _timerTabs.ItemsSource = _orderedTimerTabs;
+                _timerTabDrag = new TimerTabDrag(_timerTabs, dialog, MoveTimerTab);
                 dialog.Content = _timerTabs;
                 dialog.Closed += delegate
                 {
+                    _timerTabDrag.Cancel();
+                    _timerTabDrag = null;
+                    _orderedTimerTabs = null;
                     _timersWindow = null;
                     _timerTabs = null;
                     _countdownTab = null;
@@ -8255,11 +8432,51 @@ namespace AppShelf
                 UpdateTabataUi();
             }
             UpdateTimerTabsAvailability();
-            _timerTabs.SelectedItem = tab == "tabata" ? _tabataTab : tab == "pomodoro" ? _pomodoroTab : _countdownTab;
+            TabItem destination = tab == "tabata" ? _tabataTab : tab == "pomodoro" ? _pomodoroTab : _countdownTab;
+            _timerTabs.SelectedItem = destination;
             if (_timersWindow.WindowState == WindowState.Minimized)
                 _timersWindow.WindowState = WindowState.Normal;
             if (!_timersWindow.IsVisible) _timersWindow.Show();
             _timersWindow.Activate();
+            // Activation can restore focus to the previously clicked tab header.
+            if (_timerTabs.SelectedItem != destination)
+            {
+                _timerTabs.SelectedItem = destination;
+                destination.Focus();
+            }
+        }
+
+        private void MoveTimerTab(TabItem source, TabItem target, bool before)
+        {
+            List<TabItem> visible = new List<TabItem>();
+            foreach (TabItem tab in _orderedTimerTabs)
+                if (tab.Visibility == Visibility.Visible) visible.Add(tab);
+            if (source == target || !visible.Remove(source)) return;
+            int destination = visible.IndexOf(target);
+            if (destination < 0) return;
+            visible.Insert(destination + (before ? 0 : 1), source);
+
+            List<TabItem> desired = new List<TabItem>(_orderedTimerTabs);
+            bool changed = false;
+            for (int index = 0, next = 0; index < desired.Count; index++)
+            {
+                if (desired[index].Visibility != Visibility.Visible) continue;
+                TabItem reordered = visible[next++];
+                if (desired[index] != reordered) changed = true;
+                desired[index] = reordered;
+            }
+            if (!changed) return;
+            AppConfig pending = _config.Copy();
+            pending.TimerTabOrder = desired.ConvertAll(tab => (string)tab.Tag);
+            if (!SaveConfigChanges(pending)) return;
+
+            object selected = _timerTabs.SelectedItem;
+            for (int index = 0; index < desired.Count; index++)
+            {
+                int current = _orderedTimerTabs.IndexOf(desired[index]);
+                if (current != index) _orderedTimerTabs.Move(current, index);
+            }
+            _timerTabs.SelectedItem = selected;
         }
 
         private void UpdateTimerTabsAvailability()
