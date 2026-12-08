@@ -186,10 +186,13 @@ public static class ConfigTests
     {
         Call(window, "ShowPomodoroWindow");
         Window dialog = (Window)Get(window, "_timersWindow");
-        TextBox work = TimerControl<TextBox>(dialog, "PomodoroWork");
-        TextBox shortBreak = TimerControl<TextBox>(dialog, "PomodoroShort");
-        TextBox longBreak = TimerControl<TextBox>(dialog, "PomodoroLong");
-        Button apply = TimerControl<Button>(dialog, "PomodoroSaveIntervals");
+        TabControl tabs = (TabControl)dialog.Content;
+        Assert(tabs.SelectedItem == Get(window, "_pomodoroTab"), "Pomodoro did not open the correct tab");
+        DependencyObject page = (DependencyObject)tabs.SelectedContent;
+        TextBox work = TimerControl<TextBox>(page, "PomodoroWork");
+        TextBox shortBreak = TimerControl<TextBox>(page, "PomodoroShort");
+        TextBox longBreak = TimerControl<TextBox>(page, "PomodoroLong");
+        Button apply = TimerControl<Button>(page, "PomodoroSaveIntervals");
         Assert(work != null && shortBreak != null && longBreak != null && apply != null, "Missing Pomodoro controls");
         work.Text = "55"; shortBreak.Text = "8"; longBreak.Text = "18";
         Click(apply);

@@ -2627,8 +2627,10 @@ public static class Package6Tests
                 Live(w).ShowCountdownTimer=false;Call(w,"ApplyBottomPanelMode");Drain();
                 Assert(FooterCard(w,"timers")==timerCard&&label.Text=="Таймеры","Disabling Countdown and Pomodoro removed access to Tabata");
                 Click(timerCard);Drain();
+                Assert(Get(w,"_timersWindow")==null,"Click on an open Timers window did not close it");
+                Click(timerCard);Drain();
                 var tabs=(TabControl)Get(w,"_timerTabs");
-                Assert(tabs.SelectedItem==Get(w,"_tabataTab")&&
+                Assert(tabs!=null&&tabs.SelectedItem==Get(w,"_tabataTab")&&
                     ((TabItem)Get(w,"_countdownTab")).Visibility==Visibility.Collapsed&&
                     ((TabItem)Get(w,"_pomodoroTab")).Visibility==Visibility.Collapsed,
                     "Disabling Countdown and Pomodoro did not hide them or route the indicator to Tabata");
