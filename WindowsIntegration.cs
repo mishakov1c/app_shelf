@@ -901,8 +901,8 @@ namespace AppShelf
                         using (System.Media.SoundPlayer player = new System.Media.SoundPlayer(wave))
                         {
                             lock (CustomSoundGate)
-                                if (generation != customSoundGeneration || (preview && previewToken != previewGeneration) ||
-                                    (isCurrent != null && !isCurrent())) return;
+                                if (generation != customSoundGeneration || (preview && previewToken != previewGeneration)) return;
+                            if (isCurrent != null && !isCurrent()) return;
                             player.PlaySync();
                         }
                     }
