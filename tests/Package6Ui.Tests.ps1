@@ -200,7 +200,11 @@ public static class Package6Tests
     }
     private static Button ButtonNamed(Window w, string text)
     {
-        foreach (Button b in Controls<Button>(w)) if (Convert.ToString(b.Content) == text || (text == "+  Добавить" && b.Name == "AddItemButton")) return b;
+        TabControl tabs = w.Content as TabControl;
+        DependencyObject page = tabs == null ? w : tabs.SelectedContent as DependencyObject;
+        if (page != null)
+            foreach (Button b in Controls<Button>(page))
+                if (Convert.ToString(b.Content) == text || (text == "+  Добавить" && b.Name == "AddItemButton")) return b;
         throw new Exception("Button missing: " + text);
     }
     private static MenuItem Menu(ContextMenu menu, string text)
