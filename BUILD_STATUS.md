@@ -6,7 +6,7 @@
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
 | AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47996491068) · release-beta: AppShelf 2.33.2-beta.1 · 2026-12-08 05:43 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — stable | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/48009385392) · release: AppShelf 2.34.0 · 2026-12-08 07:17 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47830837680) · release: AppShelf 2.33.1 · 2026-12-07 13:27 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/48009385392) · release: AppShelf 2.34.0 · 2026-12-08 07:17 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47832420277) · docs: record AppShelf 2.33.1 stable publication · 2026-12-07 13:36 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/48000707190) · test: run full regression for AppShelf 2.34.0 with Tabata and plugin … · 2026-12-08 06:15 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | Мой день — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47999651840) · release-preview: MyDayPlugin 0.2.4 · 2026-12-08 06:07 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
