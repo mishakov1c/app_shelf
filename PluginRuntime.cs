@@ -514,6 +514,7 @@ namespace AppShelf
         internal int SkippedDisabled;
         internal int SkippedNotRunning;
         internal int SkippedUpdate;
+        internal bool AlreadyRunning;
     }
 
     // One bounded line per lifecycle event. Normal successful requests are never logged.
@@ -536,6 +537,12 @@ namespace AppShelf
         internal string RecoveryResult;
         internal string Stderr;
         internal string PowerState;
+        internal string Source;
+        internal int RequestId;
+        internal DateTime? RequestStartedUtc;
+        internal DateTime? RequestFinishedUtc;
+        internal string SlotBefore;
+        internal string SlotAfter;
     }
 
     internal static class PluginDiagnosticLog
@@ -575,6 +582,12 @@ namespace AppShelf
             line.Append(" | afterSleep=").Append(item.AfterSleep ? "yes" : "no");
             line.Append(" | suspended=").Append(item.Suspended ? "yes" : "no");
             if (!String.IsNullOrEmpty(item.PowerState)) line.Append(" | power=").Append(Clean(item.PowerState, 20));
+            if (!String.IsNullOrEmpty(item.Source)) line.Append(" | source=").Append(Clean(item.Source, 20));
+            if (item.RequestId > 0) line.Append(" | request=").Append(item.RequestId);
+            if (item.RequestStartedUtc.HasValue) line.Append(" | requestStart=").Append(item.RequestStartedUtc.Value.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"));
+            if (item.RequestFinishedUtc.HasValue) line.Append(" | requestFinish=").Append(item.RequestFinishedUtc.Value.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"));
+            if (!String.IsNullOrEmpty(item.SlotBefore) || !String.IsNullOrEmpty(item.SlotAfter))
+                line.Append(" | slot=").Append(Clean(item.SlotBefore, 20)).Append("->").Append(Clean(item.SlotAfter, 20));
             if (!String.IsNullOrEmpty(item.ExceptionType)) line.Append(" | exception=").Append(Clean(item.ExceptionType, 80));
             if (!String.IsNullOrEmpty(item.Detail)) line.Append(" | detail=").Append(Clean(item.Detail, 300));
             if (!String.IsNullOrEmpty(item.RecoveryResult)) line.Append(" | recovery=").Append(Clean(item.RecoveryResult, 40));
@@ -789,10 +802,15 @@ namespace AppShelf
         private bool closing;
         private bool suspended;
         private long suspendTotal = Int64.MinValue;
+        private DateTime? suspendStartedUtc;
         private long resumeGeneration;
         private long lastResumeWorking = Int64.MinValue;
         private long lastResumeTotal = Int64.MinValue;
+        private long lastSleepGap = Int64.MinValue;
+        private int recoveryRunning;
+        private bool recoveryScheduled;
         internal const long ResumeGraceWindowMilliseconds = 15000;
+        internal const long WakeGapThresholdMilliseconds = 2000;
         internal int ResumeProbeExtraMilliseconds = 10000;
         internal int AutoRecoveryDelayMilliseconds = 1000;
         // Invoked after a successful automatic recovery, on a worker thread.
@@ -819,21 +837,63 @@ namespace AppShelf
             this.prepareForeground = prepareForeground;
             this.timeSource = timeSource;
             this.diagnostics = diagnostics;
+            lastSleepGap = SampleGap();
+        }
+
+        private long SampleGap()
+        {
+            long gap = timeSource.TotalMilliseconds - timeSource.WorkingMilliseconds;
+            return gap < 0 ? 0 : gap;
         }
 
         internal bool IsSuspended
         {
-            get
+            get { lock (sync) return suspended; }
+        }
+
+        internal bool IsResumeRecoveryPending
+        {
+            get { lock (sync) return recoveryScheduled || recoveryRunning != 0; }
+        }
+
+        // Sleep advances total time but not working time. A growing difference is
+        // an actual wake even when PowerModeChanged(Resume) is late or missing.
+        // Returns true when this call observed a new wake and scheduled recovery.
+        internal bool DetectWake()
+        {
+            bool woke = false;
+            int running = 0;
+            long observedGap = 0;
+            lock (sync)
             {
-                lock (sync)
-                {
-                    // A missed Resume broadcast must not pause plugin background work
-                    // forever. Total time includes sleep, so only a long gap is used.
-                    if (suspended && suspendTotal != Int64.MinValue &&
-                        timeSource.TotalMilliseconds - suspendTotal >= 120000) suspended = false;
-                    return suspended;
-                }
+                if (closing) return false;
+                long gap = SampleGap();
+                long total = timeSource.TotalMilliseconds;
+                // A delivered Suspend without any Resume is also an actual wake once
+                // total time advanced; this path still runs the full resume flow.
+                bool suspendElapsed = suspended && suspendTotal != Int64.MinValue &&
+                    total - suspendTotal >= WakeGapThresholdMilliseconds;
+                if (!suspendElapsed && lastSleepGap != Int64.MinValue &&
+                    gap - lastSleepGap < WakeGapThresholdMilliseconds)
+                    return false;
+                // Without a delivered Suspend event the currently running slots are
+                // the pre-sleep candidates; capture them before any wake traffic.
+                running = SnapshotRunningBeforeSuspendLocked();
+                observedGap = gap;
+                woke = ResumeCoreLocked("gap", gap, true);
             }
+            if (woke)
+            {
+                LogDiagnostic(new PluginDiagnosticEvent
+                {
+                    TimestampUtc = DateTime.UtcNow, Kind = "power", PowerState = "wake-detected", Source = "gap",
+                    Message = "running=" + running.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                        " gap=" + observedGap.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    RecoveryResult = "not-attempted"
+                });
+                ScheduleResumeRecovery();
+            }
+            return woke;
         }
 
         internal bool IsResumeGraceActive
@@ -976,6 +1036,11 @@ namespace AppShelf
                     Version = version,
                     ProcessId = pid,
                     Method = timeout == null ? null : timeout.Method,
+                    RequestId = timeout == null ? 0 : timeout.RequestId,
+                    RequestStartedUtc = timeout == null ? (DateTime?)null : timeout.StartedUtc,
+                    RequestFinishedUtc = timeout == null ? (DateTime?)null : timeout.FinishedUtc,
+                    SlotBefore = status,
+                    SlotAfter = "error",
                     ExceptionType = error.GetType().Name,
                     Message = message,
                     Detail = error is PluginRemoteException ? null : error.Message,
@@ -1108,55 +1173,88 @@ namespace AppShelf
                 if (closing) return;
                 suspended = true;
                 suspendTotal = timeSource.TotalMilliseconds;
-                foreach (Slot slot in slots.Values)
-                {
-                    slot.RunningBeforeSuspend = slot.Status == "running" && slot.Child != null && !slot.Child.HasExited;
-                    slot.RecoveryAttempted = false;
-                    // An error that already existed before this sleep is not a
-                    // post-wake recovery candidate.
-                    if (!slot.RunningBeforeSuspend) slot.TransientRecovery = false;
-                    if (slot.RunningBeforeSuspend) running++;
-                }
+                suspendStartedUtc = DateTime.UtcNow;
+                lastSleepGap = SampleGap();
+                running = SnapshotRunningBeforeSuspendLocked();
             }
             LogDiagnostic(new PluginDiagnosticEvent
             {
-                TimestampUtc = DateTime.UtcNow, Kind = "power", PowerState = "suspend",
+                TimestampUtc = DateTime.UtcNow, Kind = "power", PowerState = "suspend", Source = "systemevents",
                 Message = "running=" + running.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 RecoveryResult = "not-attempted"
             });
         }
 
-        internal void NotifyResume()
+        private int SnapshotRunningBeforeSuspendLocked()
         {
             int running = 0;
+            foreach (Slot slot in slots.Values)
+            {
+                slot.RunningBeforeSuspend = slot.Status == "running" && slot.Child != null && !slot.Child.HasExited;
+                slot.RecoveryAttempted = false;
+                // An error that already existed before this sleep is not a
+                // post-wake recovery candidate.
+                if (!slot.RunningBeforeSuspend) slot.TransientRecovery = false;
+                if (slot.RunningBeforeSuspend) running++;
+            }
+            return running;
+        }
+
+        // Both the SystemEvents resume and the monotonic gap detector funnel into
+        // this single transition. Duplicate broadcasts never start a second cycle.
+        private bool ResumeCoreLocked(string source, long gap, bool force)
+        {
+            if (!force && !suspended && lastResumeTotal != Int64.MinValue) return false;
+            suspended = false;
+            suspendTotal = Int64.MinValue;
+            resumeGeneration++;
+            lastResumeWorking = timeSource.WorkingMilliseconds;
+            lastResumeTotal = timeSource.TotalMilliseconds;
+            lastSleepGap = gap != Int64.MinValue ? gap : SampleGap();
+            foreach (Slot slot in slots.Values)
+            {
+                slot.RecoveryAttempted = false;
+                slot.RecoveryScheduled = false;
+                slot.RecoveryEpoch = resumeGeneration;
+            }
+            return true;
+        }
+
+        internal bool NotifyResume()
+        {
+            bool resumed;
             lock (sync)
             {
-                if (closing) return;
-                long now = timeSource.WorkingMilliseconds;
-                long nowTotal = timeSource.TotalMilliseconds;
-                // Coalesce duplicate resume broadcasts during the same transition.
-                // A real new suspend always clears this guard, even for a short sleep.
-                if (!suspended && lastResumeTotal != Int64.MinValue && nowTotal >= lastResumeTotal &&
-                    nowTotal - lastResumeTotal < 5000) return;
-                suspended = false;
-                suspendTotal = Int64.MinValue;
-                resumeGeneration++;
-                lastResumeWorking = now;
-                lastResumeTotal = nowTotal;
-                foreach (Slot slot in slots.Values)
-                {
-                    slot.RecoveryAttempted = false;
-                    slot.RecoveryScheduled = false;
-                    slot.RecoveryEpoch = resumeGeneration;
-                    if (slot.Status == "running" && slot.Child != null && !slot.Child.HasExited) running++;
-                }
+                if (closing) return false;
+                resumed = ResumeCoreLocked("systemevents", Int64.MinValue, false);
             }
-            LogDiagnostic(new PluginDiagnosticEvent
+            int running;
+            lock (sync)
             {
-                TimestampUtc = DateTime.UtcNow, Kind = "power", PowerState = "resume",
-                Message = "running=" + running.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                RecoveryResult = "not-attempted"
-            });
+                running = 0;
+                foreach (Slot slot in slots.Values)
+                    if (slot.Status == "running" && slot.Child != null && !slot.Child.HasExited) running++;
+            }
+            if (resumed)
+            {
+                LogDiagnostic(new PluginDiagnosticEvent
+                {
+                    TimestampUtc = DateTime.UtcNow, Kind = "power", PowerState = "resume", Source = "systemevents",
+                    Message = "running=" + running.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    RecoveryResult = "not-attempted"
+                });
+                ScheduleResumeRecovery();
+            }
+            else
+            {
+                LogDiagnostic(new PluginDiagnosticEvent
+                {
+                    TimestampUtc = DateTime.UtcNow, Kind = "power", PowerState = "resume-duplicate", Source = "systemevents",
+                    Message = "running=" + running.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    RecoveryResult = "not-attempted"
+                });
+            }
+            return resumed;
         }
 
         // One bounded post-wake recovery attempt for a transient transport fault.
@@ -1193,49 +1291,87 @@ namespace AppShelf
             });
         }
 
-        // Called by the UI after SystemEvents.PowerModeChanged(Resume); also usable by tests.
+        // Unified post-wake recovery entry: SystemEvents, the gap detector and the
+        // UI funnel here. One run at a time; duplicates return immediately.
+        private void ScheduleResumeRecovery()
+        {
+            lock (sync)
+            {
+                if (closing || recoveryScheduled) return;
+                recoveryScheduled = true;
+            }
+            Task.Run(async delegate
+            {
+                try { await RecoverAfterResumeAsync().ConfigureAwait(false); }
+                catch (OperationCanceledException) { }
+                catch (Exception error)
+                {
+                    LogDiagnostic(new PluginDiagnosticEvent
+                    {
+                        TimestampUtc = DateTime.UtcNow, Kind = "recovery",
+                        ExceptionType = error.GetType().Name, Message = LocalizeFault(error, false, false),
+                        RecoveryResult = "failed"
+                    });
+                }
+                finally { lock (sync) recoveryScheduled = false; }
+            });
+        }
+
+        // Called by the UI after SystemEvents.PowerModeChanged(Resume), by the gap
+        // detector and by tests. Idempotent across concurrent callers.
         internal Task<PluginResumeReport> RecoverAfterResumeAsync()
         {
+            if (Interlocked.CompareExchange(ref recoveryRunning, 1, 0) != 0)
+                return Task.FromResult(new PluginResumeReport { AlreadyRunning = true });
             return Task.Run(delegate
             {
                 PluginResumeReport report = new PluginResumeReport();
                 List<string> recoveredIds = new List<string>();
-                operations.Wait(lifetime.Token);
                 try
                 {
-                    CheckOpen();
-                    List<Slot> candidates;
-                    lock (sync)
+                    operations.Wait(lifetime.Token);
+                    try
                     {
-                        candidates = new List<Slot>();
-                        foreach (Slot slot in slots.Values)
+                        CheckOpen();
+                        List<Slot> candidates;
+                        lock (sync)
                         {
-                            if (slot.RecoveryAttempted) continue;
-                            if (slot.RestartPending || slot.Status == "starting" || slot.Status == "stopping")
+                            candidates = new List<Slot>();
+                            foreach (Slot slot in slots.Values)
                             {
-                                report.SkippedUpdate++;
-                                continue;
+                                if (slot.RecoveryAttempted) continue;
+                                if (slot.RestartPending || slot.Status == "starting" || slot.Status == "stopping")
+                                {
+                                    report.SkippedUpdate++;
+                                    LogRecoveryScan(slot, "skipped-update");
+                                    continue;
+                                }
+                                bool running = slot.Status == "running" && slot.Child != null && !slot.Child.HasExited;
+                                bool faultDuringWakeWindow = slot.FaultAtUtc.HasValue && suspendStartedUtc.HasValue &&
+                                    slot.FaultAtUtc > suspendStartedUtc;
+                                bool eligible = running ||
+                                    (slot.RunningBeforeSuspend && (slot.TransientRecovery || faultDuringWakeWindow));
+                                if (!eligible)
+                                {
+                                    report.SkippedNotRunning++;
+                                    LogRecoveryScan(slot, "skipped-not-running");
+                                    continue;
+                                }
+                                slot.RecoveryAttempted = true;
+                                slot.RecoveryEpoch = resumeGeneration;
+                                candidates.Add(slot);
+                                LogRecoveryScan(slot, "included");
                             }
-                            bool running = slot.Status == "running" && slot.Child != null && !slot.Child.HasExited;
-                            bool eligible = running || (slot.TransientRecovery &&
-                                (slot.RunningBeforeSuspend || slot.FaultAfterSleep));
-                            if (!eligible)
-                            {
-                                report.SkippedNotRunning++;
-                                continue;
-                            }
-                            slot.RecoveryAttempted = true;
-                            slot.RecoveryEpoch = resumeGeneration;
-                            candidates.Add(slot);
+                        }
+                        foreach (Slot slot in candidates)
+                        {
+                            if (lifecycleCancelled()) break;
+                            if (RecoverSlotUnderGate(slot, report)) recoveredIds.Add(slot.Id);
                         }
                     }
-                    foreach (Slot slot in candidates)
-                    {
-                        if (lifecycleCancelled()) break;
-                        if (RecoverSlotUnderGate(slot, report)) recoveredIds.Add(slot.Id);
-                    }
+                    finally { operations.Release(); }
                 }
-                finally { operations.Release(); }
+                finally { Interlocked.Exchange(ref recoveryRunning, 0); }
                 foreach (string id in recoveredIds) NotifyRecovered(id);
                 LogDiagnostic(new PluginDiagnosticEvent
                 {
@@ -1246,6 +1382,24 @@ namespace AppShelf
                     RecoveryResult = report.Failed == 0 ? "complete" : "partial"
                 });
                 return report;
+            });
+        }
+
+        private void LogRecoveryScan(Slot slot, string result)
+        {
+            string version = null;
+            int pid = 0;
+            string status = null;
+            lock (sync)
+            {
+                status = slot.Status;
+                version = slot.Child == null ? slot.FaultVersion : slot.Child.Manifest.Version;
+                pid = slot.Child == null ? slot.FaultProcessId : slot.Child.ProcessId;
+            }
+            LogDiagnostic(new PluginDiagnosticEvent
+            {
+                TimestampUtc = DateTime.UtcNow, Kind = "recovery-scan", PluginId = slot.Id, Version = version,
+                ProcessId = pid, SlotBefore = status, RecoveryResult = result
             });
         }
 
@@ -1292,7 +1446,9 @@ namespace AppShelf
                 {
                     child.Ping(lifetime.Token, ResumeProbeExtraMilliseconds);
                     report.Checked++;
-                    lock (sync) slot.TransientRecovery = false;
+                    // A healthy probe closes this wake cycle; a later fault inside
+                    // the grace window still gets its one bounded restart.
+                    lock (sync) { slot.TransientRecovery = false; slot.RecoveryAttempted = false; }
                     return false;
                 }
                 catch (PluginRemoteException error)
@@ -1396,6 +1552,10 @@ namespace AppShelf
         {
             return Task.Run(delegate
             {
+                // Any operation, including an explicit user action immediately after
+                // wake, must see the wake grace even when the request starts after
+                // the actual resume and never crosses the sleep itself.
+                DetectWake();
                 operations.Wait(lifetime.Token);
                 try { CheckOpen(); action(); }
                 finally { operations.Release(); }
@@ -1648,7 +1808,8 @@ namespace AppShelf
             Func<PluginReminderAction, CancellationToken, PluginReminderResult> apply = null,
             Func<PluginHistoryQuery,CancellationToken,PluginHistoryResult> history = null)
         {
-            if (IsSuspended) return Task.FromResult(true);
+            if (DetectWake()) return Task.FromResult(true);
+            if (IsSuspended || IsResumeRecoveryPending) return Task.FromResult(true);
             return Task.Run(delegate
             {
                 if (!operations.Wait(0)) return;
@@ -1689,7 +1850,8 @@ namespace AppShelf
             return Task.Run(delegate
             {
                 List<PluginDelivery> deliveries = new List<PluginDelivery>();
-                if (IsSuspended) return deliveries;
+                if (DetectWake()) return deliveries;
+                if (IsSuspended || IsResumeRecoveryPending) return deliveries;
                 if (!operations.Wait(0)) return deliveries; // no accumulated timer work
                 try
                 {

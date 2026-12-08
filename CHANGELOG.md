@@ -5,6 +5,26 @@
 
 ## [Unreleased]
 
+## [2.33.2-beta.1] — 2026-12-08
+
+### Русский
+- Фактическое пробуждение определяется по росту разницы между временем, учитывающим сон, и рабочим монотонным временем; обнаружение не зависит только от своевременной доставки `PowerModeChanged(Resume)`.
+- Штатный Resume и альтернативное обнаружение пробуждения объединены в один поток: восстановление идемпотентно, запоздалые и повторные события Resume журналируются и не запускают второй цикл.
+- Фоновые health/reminder запросы после пробуждения не отправляются раньше проверки плагинов; снятие состояния Suspend всегда проходит через resume-путь, а не просто разрешает запросы.
+- Тайм-ауты сразу после фактического пробуждения классифицируются как связанные с пробуждением, даже если запрос не пересекал сон; учитываются плагины, работавшие до сна и отказавшие при пробуждении. Отключённые, обновляемые и ошибочные до сна плагины не восстанавливаются; попытка остаётся единственной.
+- Диагностический журнал дополнен: источник обнаружения пробуждения, дубликаты Resume, идентификатор и границы IPC-запроса, состояние слота до и после ошибки, причина включения или исключения плагина из восстановления. Ограничение размера и запрет пользовательских данных сохранены.
+- MyDayPlugin 0.2.4 отвечает на ping в протокольном потоке независимо от занятости WPF Dispatcher; бизнес-команды сохраняют прежний порядок. Совместимость с NetworkPlugin 1.2.4.
+- Добавлены управляемые по времени тесты: пробуждение без Resume, короткий и длительный сон, повторные события Resume, тайм-аут до Resume, остановка плагина во время Resume, несколько циклов, auto-open MyDay с заблокированным UI, отключённый/обновляемый/ошибочный до сна плагин, неудачное восстановление, обычный тайм-аут вне сна и отсутствие потерь/дублирования напоминаний.
+
+### English
+- Actual wake is detected from the growth of the difference between sleep-including and working monotonic time; detection no longer depends solely on timely `PowerModeChanged(Resume)` delivery.
+- The regular Resume and the alternative wake detector funnel into one idempotent recovery flow; late and duplicate Resume events are logged and never start a second cycle.
+- Background health/reminder requests are never sent after wake before plugins are checked; clearing the Suspend state always goes through the resume path instead of merely unpausing requests.
+- Timeouts immediately after an actual wake are classified as wake-related even when the request never crossed sleep; plugins that ran before sleep but failed during wake are included. Disabled, updating and pre-sleep-error plugins are never recovered, and the attempt remains single.
+- Lifecycle diagnostics now record the wake detection source, duplicate Resume events, IPC request id and boundaries, slot state before and after a fault, and the reason a plugin was included in or excluded from recovery. Size limits and the no-user-data rule are unchanged.
+- MyDayPlugin 0.2.4 answers ping on the protocol thread independently of a busy WPF dispatcher; business commands keep their existing ordering. NetworkPlugin 1.2.4 remains compatible.
+- Time-controlled tests cover wake without Resume, short and long sleep, duplicate Resume events, a timeout before Resume, plugin stopping during Resume, several cycles, MyDay auto-open with a blocked UI, disabled/updating/pre-sleep-error plugins, failed recovery, an ordinary timeout outside sleep, and reminders without loss or duplication.
+
 ## [2.33.1] — 2026-12-07
 
 ### Русский
