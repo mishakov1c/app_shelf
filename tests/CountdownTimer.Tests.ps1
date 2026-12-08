@@ -34,6 +34,9 @@ try {
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Registry isolation anchor missing.' }
             $text = $text.Replace($anchor, $key)
             $text = $text.Replace('System.Media.SystemSounds.Asterisk.Play();', 'CountdownTests.Sounds++;').Replace('System.Media.SystemSounds.Exclamation.Play();', 'CountdownTests.Sounds++;')
+            $anchor = 'QueueCustomSound(profile == "system" ? "timer" : profile, config.NotificationSoundVolume, false, cue, isCurrent);'
+            if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Tabata audio boundary missing.' }
+            $text = $text.Replace($anchor, 'CountdownTests.RecordTabataAudio(cue, isCurrent);')
         }
         $text = [regex]::Replace($text, '_trayIcon.ShowBalloonTip\([^;]+\);', 'CountdownTests.Balloons++;')
         $sources += $text.Replace('SiteLinks.FetchFavicon(site)', 'false')
@@ -60,6 +63,13 @@ public static class CountdownTests
     public static bool RealTime;
     public static DateTime UtcNow { get { return RealTime ? DateTime.UtcNow : Now; } }
     public static int Sounds, Balloons, Warnings, Errors;
+    private static readonly List<TabataCue> TabataAudio = new List<TabataCue>();
+    private static Func<bool> isTabataAudioCurrent;
+    internal static void RecordTabataAudio(TabataCue cue, Func<bool> isCurrent)
+    {
+        TabataAudio.Add(cue);
+        isTabataAudioCurrent = isCurrent;
+    }
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static int passed, failed;
     private static Action<Window> settings;
@@ -100,9 +110,11 @@ public static class CountdownTests
         bool saved = d.ShowDialog() == true; Drain(); if (error != null) throw error; return saved;
     }
     private static void EditSettings(MainWindow w, bool save, Action<Window> action) { settings = action; saveSettings = save; Call(w, "ShowSettings"); }
-    private static MainWindow Open(bool hidden)
+    private static MainWindow Open(bool hidden, string language = "ru", bool saveInitial = true)
     {
-        ConfigStore.Save(new AppConfig { ShowWeather = false, ShowNetwork = false, RdpKeepAwake = false, CountdownDurationSeconds = 300, MinimizeToTray = false });
+        if (saveInitial)
+            ConfigStore.Save(new AppConfig { ShowWeather = false, ShowNetwork = false, RdpKeepAwake = false,
+                CountdownDurationSeconds = 300, MinimizeToTray = false, InterfaceLanguage = language });
         ReminderStore.Save(new ReminderDocument()); MainWindow w = new MainWindow(hidden);
         w.SourceInitialized -= (EventHandler)Delegate.CreateDelegate(typeof(EventHandler), w, typeof(MainWindow).GetMethod("OnWindowSourceInitialized", Private));
         w.ShowInTaskbar = false; w.Show(); Drain(); return w;
@@ -139,6 +151,223 @@ public static class CountdownTests
     {
         DateTime previous = Now;
         try { test(); passed++; Console.WriteLine("PASS " + name); } catch (Exception ex) { failed++; Console.WriteLine("FAIL " + name + ": " + ex.Message); } finally { Now = previous; }
+    }
+    private static T Tagged<T>(Window window, string tag) where T : FrameworkElement
+    {
+        T control = Controls<T>(window).Find(item => Object.Equals(item.Tag, tag));
+        Assert(control != null, "Missing control " + tag);
+        return control;
+    }
+
+    private static void TestTabata()
+    {
+        Case("Tabata standard: 10s prep, 8 work rounds, 7 rests, no final rest or deadline drift", delegate
+        {
+            TabataTimerEngine timer = new TabataTimerEngine();
+            Assert(timer.Start(TabataIntervals.Standard, Now) == TabataCue.None && timer.Stage == TabataStage.Prepare, "Preparation missing");
+            int boundary = 10;
+            for (int round = 1; round <= 8; round++)
+            {
+                timer.Advance(Now.AddSeconds(boundary - 0.13));
+                Assert(timer.Advance(Now.AddSeconds(boundary + 0.19)) == TabataCue.Work &&
+                    timer.Stage == TabataStage.Work && timer.Round == round && timer.FinishedRounds == round - 1, "Work transition " + round);
+                Assert(timer.RemainingAt(Now.AddSeconds(boundary + 1)) == TimeSpan.FromSeconds(19), "Late ticks caused drift");
+                boundary += 20;
+                timer.Advance(Now.AddSeconds(boundary - 0.12));
+                Assert(timer.Advance(Now.AddSeconds(boundary + 0.1)) == (round == 8 ? TabataCue.Complete : TabataCue.Rest) &&
+                    timer.FinishedRounds == round, "Wrong transition after work " + round);
+                boundary += 10;
+            }
+            Assert(timer.Stage == TabataStage.Complete && !timer.Active && timer.Cycle == 1 &&
+                timer.RemainingAt(Now) == TimeSpan.Zero && timer.Advance(Now.AddDays(1)) == TabataCue.None, "Completion repeated or has remaining time");
+        });
+        Case("Tabata custom cycles, no preparation, wake in cycle rest or after completion", delegate
+        {
+            TabataTimerEngine timer = new TabataTimerEngine();
+            TabataIntervals settings = new TabataIntervals(2, 4, 1, 2, 0, 7);
+            Assert(timer.Start(settings, Now) == TabataCue.Work && timer.Stage == TabataStage.Work, "Zero preparation blocked work");
+            Assert(timer.Advance(Now.AddSeconds(4)) == TabataCue.None && timer.Stage == TabataStage.CycleRest &&
+                timer.RemainingAt(Now.AddSeconds(4)) == TimeSpan.FromSeconds(5) && timer.Round == 1 && timer.Cycle == 1, "Wake played stale cue or added normal rest");
+            timer.Advance(Now.AddSeconds(8.75));
+            Assert(timer.Advance(Now.AddSeconds(9)) == TabataCue.NewCycle && timer.Cycle == 2 &&
+                timer.Stage == TabataStage.Work && timer.FinishedRounds == 0, "New cycle did not start at the anchored deadline");
+            Assert(timer.Advance(Now.AddHours(1)) == TabataCue.Complete && timer.DelayedSample &&
+                timer.Advance(Now.AddHours(2)) == TabataCue.None, "Wake completion duplicated or misclassified");
+            timer.Start(new TabataIntervals(3, 9, 1, 1, 0, 60), Now);
+            Assert(timer.Advance(Now.AddSeconds(3)) == TabataCue.Complete, "Single round added trailing rest");
+        });
+        Case("Tabata pause, resume and reset at each timed stage; invalid intervals refused", delegate
+        {
+            TabataIntervals settings = new TabataIntervals(2, 3, 2, 2, 4, 6);
+            TabataStage[] stages = { TabataStage.Prepare, TabataStage.Work, TabataStage.Rest, TabataStage.CycleRest };
+            int[] reached = { 0, 4, 6, 11 };
+            for (int i = 0; i < stages.Length; i++)
+            {
+                TabataTimerEngine timer = new TabataTimerEngine();
+                timer.Start(settings, Now);
+                DateTime pause = Now.AddSeconds(reached[i] + 0.5);
+                timer.Advance(pause);
+                Assert(timer.Stage == stages[i], "Wrong stage before pause");
+                TimeSpan left = timer.RemainingAt(pause);
+                timer.Pause(pause);
+                DateTime resume = pause.AddHours(5);
+                Assert(timer.Paused && timer.Stage == stages[i] && timer.Advance(resume) == TabataCue.None &&
+                    timer.RemainingAt(resume) == left, "Paused stage advanced in sleep");
+                timer.Resume(resume);
+                Assert(timer.Running && timer.Stage == stages[i] &&
+                    timer.RemainingAt(resume.AddMilliseconds(250)) == left - TimeSpan.FromMilliseconds(250), "Resume lost elapsed time");
+                timer.Reset(TabataIntervals.Standard);
+                Assert(timer.Stage == TabataStage.Ready && !timer.Active && timer.RemainingAt(resume) == TimeSpan.FromSeconds(10) &&
+                    timer.Advance(resume.AddDays(1)) == TabataCue.None, "Reset retained the old deadline");
+            }
+            foreach (TabataIntervals invalid in new[] {
+                new TabataIntervals(0, 1, 1, 1, 0, 1), new TabataIntervals(1, 0, 1, 1, 0, 1),
+                new TabataIntervals(1, 1, 65, 1, 0, 1), new TabataIntervals(1, 1, 1, 0, 0, 1),
+                new TabataIntervals(1, 1, 1, 1, -1, 1), new TabataIntervals(1, 1, 1, 1, 0, 3600)
+            })
+            {
+                bool rejected = false;
+                try { new TabataTimerEngine().Start(invalid, Now); }
+                catch (ArgumentOutOfRangeException) { rejected = true; }
+                Assert(rejected, "Invalid training started");
+            }
+        });
+        Case("Tabata preset CRUD, invalid input, backward-compatible configuration and frozen training settings", delegate
+        {
+            File.WriteAllText(ConfigStore.FilePath, "{\"version\":5,\"items\":[],\"groups\":[],\"showWeather\":false," +
+                "\"interfaceLanguage\":\"ru\",\"minimizeToTray\":false,\"countdownDurationSeconds\":123}");
+            Assert(Load().TabataSettings == null && Load().CountdownDurationSeconds == 123, "Legacy profile changed");
+            MainWindow w = Open(false, "ru", false);
+            try
+            {
+                Call(w, "ShowTabataWindow"); Drain();
+                Window d = Dialog(w);
+                ComboBox presets = Tagged<ComboBox>(d, "TabataPresets");
+                Button edit = Tagged<Button>(d, "TabataEditPreset"), delete = Tagged<Button>(d, "TabataDeletePreset");
+                Button start = Tagged<Button>(d, "TabataToggle"), add = Tagged<Button>(d, "TabataCreatePreset");
+                TextBox work = Tagged<TextBox>(d, "TabataWork"), name = Tagged<TextBox>(d, "TabataPresetName");
+                Assert(presets.SelectedIndex == 1 && work.Text == "20" && !edit.IsEnabled && !delete.IsEnabled, "Standard preset can be edited/deleted");
+                work.Text = "0"; Click(start);
+                TabataTimerEngine timer = (TabataTimerEngine)Get(w, "_tabataEngine");
+                Assert(!timer.Active, "Invalid input started workout");
+                work.Text = "24"; name.Text = "Tabata"; Click(add);
+                Assert(Load().TabataPresets == null && presets.Items.Count == 2, "Reserved name overwrote the built-in preset");
+                name.Text = "Short"; Click(add);
+                Assert(Load().SelectedTabataPreset == "Short" && Load().TabataPresets[0].Intervals.Work == 24, "Create did not persist");
+                Click(start);
+                work.Text = "31"; name.Text = "Long"; Click(edit);
+                Assert(timer.Running && timer.Intervals.Work == 24 && Load().SelectedTabataPreset == "Long" &&
+                    Load().TabataPresets[0].Intervals.Work == 31, "Edit affected a live training or was not saved");
+                presets.SelectedIndex = 1; Drain();
+                Assert(work.Text == "20" && !edit.IsEnabled && !delete.IsEnabled &&
+                    Load().TabataPresets[0].Name == "Long" && timer.Intervals.Work == 24, "Standard selection changed training/preset");
+                presets.SelectedIndex = 2; Drain();
+                Click(Tagged<Button>(d, "TabataReset"));
+                Assert(timer.Stage == TabataStage.Ready && timer.Intervals.Work == 31 && work.Text == "31", "Reset used stale settings");
+                Click(delete);
+                Assert(presets.Items.Count == 2 && Load().TabataPresets.Count == 0 && Load().TabataSettings.Work == 31 &&
+                    Load().CountdownDurationSeconds == 123, "Deletion lost active intervals or old settings");
+                d.Close(); Call(w, "ShowTabataWindow"); Drain();
+                Assert(Tagged<TextBox>(Dialog(w), "TabataWork").Text == "31", "Reopen lost retained intervals");
+            }
+            finally { w.Close(); }
+            w = Open(false, "ru", false);
+            try
+            {
+                Call(w, "ShowTabataWindow"); Drain();
+                Assert(Tagged<TextBox>(Dialog(w), "TabataWork").Text == "31", "Restart lost saved intervals");
+            }
+            finally { w.Close(); }
+        });
+        Case("Three independent timers and compact footer, Tabata close/reopen and application exit", delegate
+        {
+            MainWindow w = Open(false, UiLanguage.English);
+            DispatcherTimer tick = null;
+            try
+            {
+                Show(w); Click(ButtonNamed(Dialog(w), "Start"));
+                Call(w, "ShowPomodoroWindow"); Call(w, "TogglePomodoro");
+                Call(w, "ShowTabataWindow"); Drain();
+                Window d = Dialog(w);
+                Assert(((TabItem)Get(w, "_tabataTab")).Header.Equals("Tabata") &&
+                    ((TextBlock)Get(w, "_tabataStage")).Text == "Ready to start", "English Tabata labels missing");
+                Click(Tagged<Button>(d, "TabataToggle"));
+                TabataTimerEngine timer = (TabataTimerEngine)Get(w, "_tabataEngine");
+                tick = (DispatcherTimer)Get(w, "_tabataTimer");
+                Call(w, "ShowCountdownWindow"); Drain();
+                Assert(Dialog(w) == d && timer.Running && Engine(w).Running && (bool)Get(w, "_pomodoroRunning"),
+                    "Timer tabs interrupted one another");
+                TextBlock label = (TextBlock)Get(w, "_timersText");
+                Assert(label.Text.StartsWith("T ") && label.Text.Contains(" · P ") && label.Text.Contains(" · Tb "), "Three active timers not shown together");
+                Button footer = Controls<Button>(w).Find(b => b.Content is TextBlock && ((TextBlock)b.Content).Text == label.Text);
+                Assert(footer != null && footer.MinHeight == 32, "Single-row button missing");
+                d.Close(); Now = Now.AddSeconds(12);
+                Call(w, "TickTabata");
+                Click(footer);
+                Assert(footer.ContextMenu.IsOpen, "Shared click did not offer all timers");
+                MenuItem tabata = (MenuItem)footer.ContextMenu.Items[2];
+                tabata.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); footer.ContextMenu.IsOpen = false; Drain();
+                Assert(Dialog(w) != d && ((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_tabataTab") &&
+                    ((TextBlock)Get(w, "_tabataClock")).Text == "00:18" && timer.Stage == TabataStage.Work, "Reopen lost current Tabata stage");
+                Assert(Engine(w).Running && (bool)Get(w, "_pomodoroRunning"), "Other timers stopped on Tabata catch-up");
+            }
+            finally { w.Close(); }
+            Assert(tick != null && !tick.IsEnabled, "Tabata dispatcher survived exit");
+        });
+        Case("Tabata cues, mute, no interval toast, one completion and identified notification click", delegate
+        {
+            MainWindow w = Open(false);
+            try
+            {
+                string token = null;
+                List<NotificationRequest> notices = new List<NotificationRequest>();
+                NativeNotificationSession session = w.AttachNativeNotifications(delegate(string ticket, NotificationRequest request)
+                {
+                    token = ticket; notices.Add(request); return NativeNotificationDelivery.Submitted;
+                });
+                TabataAudio.Clear();
+                Call(w, "ToggleTabata", new TabataIntervals(1, 1, 2, 2, 0, 1));
+                Assert(isTabataAudioCurrent(), "Fresh cue was invalidated");
+                TabataCue[] expected = { TabataCue.Work, TabataCue.Rest, TabataCue.Work, TabataCue.Rest, TabataCue.NewCycle,
+                    TabataCue.Rest, TabataCue.Work, TabataCue.Complete };
+                for (int i = 1; i < expected.Length; i++)
+                {
+                    Now = Now.AddSeconds(1); Call(w, "TickTabata");
+                    Assert(notices.Count == (i == expected.Length - 1 ? 1 : 0), "Notification emitted at wrong stage");
+                }
+                Assert(TabataAudio.Count == expected.Length, "Expected cue count differs");
+                for (int i = 0; i < expected.Length; i++)
+                    Assert(TabataAudio[i] == expected[i], "Cue order at " + i);
+                Assert(notices[0].Kind == NotificationKind.Tabata &&
+                    WinRtNotificationSender.BuildXml(token, notices[0]).Contains("silent=\"true\""), "Native notification adds its own sound");
+                Assert(session.TryActivate(token) && !session.TryActivate(token), "Activation ticket invalid or reused");
+                Drain();
+                Assert(((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_tabataTab") &&
+                    ((TextBlock)Get(w, "_tabataStage")).Text == "Завершено", "Notification did not open localized Tabata tab");
+                Call(w, "ResetTabata");
+                Assert(!isTabataAudioCurrent(), "Reset left an old cue queued");
+                TabataAudio.Clear();
+                Call(w, "SetNotificationsMuted", true);
+                Call(w, "ToggleTabata", new TabataIntervals(1, 1, 1, 1, 0, 1));
+                Now = Now.AddSeconds(1); Call(w, "TickTabata");
+                Assert(TabataAudio.Count == 0 && notices.Count == 1, "Mute allowed sound or completion");
+                Call(w, "SetNotificationsMuted", false);
+                Live(w).CountdownSoundProfile = "none";
+                Call(w, "ToggleTabata", new TabataIntervals(1, 1, 2, 1, 0, 1));
+                Assert(TabataAudio.Count == 0, "Silent audio profile was ignored");
+                Live(w).CountdownSoundProfile = "soft";
+                Now = Now.AddHours(4); Call(w, "TickTabata");
+                Call(w, "TickTabata");
+                Assert(notices.Count == 2 && TabataAudio.Count == 0, "Wake played old sounds or repeated completion");
+                for (int i = 0; i < 4; i++)
+                {
+                    byte[] wave = NotificationAudio.CreateCueWave("soft", 70, (TabataCue)(i + 1));
+                    Assert(wave.Length > 44 && (i == 0 || wave.Length >
+                        NotificationAudio.CreateCueWave("soft", 70, (TabataCue)i).Length), "Phase cues are not distinct");
+                }
+            }
+            finally { w.Close(); }
+        });
     }
     public static void Run()
     {
@@ -276,7 +505,9 @@ public static class CountdownTests
                 Show(w);
                 Window dialog = Dialog(w);
                 TabControl tabs = (TabControl)Get(w, "_timerTabs");
-                Assert(tabs.Items.Count == 2 && tabs.SelectedItem == Get(w, "_countdownTab"), "Countdown tab missing");
+                Assert(tabs.Items.Count == 3 && tabs.Items[0] == Get(w, "_countdownTab") &&
+                    tabs.Items[1] == Get(w, "_pomodoroTab") && tabs.Items[2] == Get(w, "_tabataTab") &&
+                    tabs.SelectedItem == Get(w, "_countdownTab"), "Shared timer tabs are missing or out of order");
                 Fill(w, "00", "02", "30");
                 Call(w, "ShowPomodoroWindow"); Drain();
                 Assert(Object.ReferenceEquals(dialog, Dialog(w)) && tabs.SelectedItem == Get(w, "_pomodoroTab"),
@@ -425,7 +656,8 @@ public static class CountdownTests
                 InsideClient(card, d);
             } finally { w.Close(); }
         }); }
-        Console.WriteLine("Countdown scenarios passed=" + passed + "; failed=" + failed); app.Shutdown(); if (failed != 0) throw new Exception("Countdown failures: " + failed);
+        TestTabata();
+        Console.WriteLine("Timer scenarios passed=" + passed + "; failed=" + failed); app.Shutdown(); if (failed != 0) throw new Exception("Timer failures: " + failed);
     }
 }
 '@
@@ -437,7 +669,7 @@ public static class CountdownTests
     $result = $provider.CompileAssemblyFromSource($options, [string[]]$sources)
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }
     $result.CompiledAssembly.GetType('CountdownTests').GetMethod('Run').Invoke($null, @())
-    "PASS isolated countdown tests; renders: $temp"
+    "PASS isolated timer tests; renders: $temp"
 } finally {
     $provider.Dispose()
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($key, $false)

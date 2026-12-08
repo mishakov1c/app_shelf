@@ -90,7 +90,7 @@ namespace AppShelf
     // without moving reminder, timer or update state into the transport.
     internal enum NotificationKind
     {
-        CoreUpdate, PluginUpdate, MixedUpdates, NewPlugin, Reminder, Countdown, Pomodoro, Plugin
+        CoreUpdate, PluginUpdate, MixedUpdates, NewPlugin, Reminder, Countdown, Pomodoro, Plugin, Tabata
     }
 
     // Navigation is intentionally separated from notification delivery.
@@ -98,7 +98,7 @@ namespace AppShelf
     // specific destination. An unidentified callback always opens the shell.
     internal enum NotificationDestination
     {
-        Main, CoreUpdates, PluginUpdates, UpdateCenter, Catalog, Reminders, Countdown, Pomodoro, Plugin
+        Main, CoreUpdates, PluginUpdates, UpdateCenter, Catalog, Reminders, Countdown, Pomodoro, Plugin, Tabata
     }
 
     internal static class NotificationNavigation
@@ -115,6 +115,7 @@ namespace AppShelf
                 case NotificationKind.Reminder: return NotificationDestination.Reminders;
                 case NotificationKind.Countdown: return NotificationDestination.Countdown;
                 case NotificationKind.Pomodoro: return NotificationDestination.Pomodoro;
+                case NotificationKind.Tabata: return NotificationDestination.Tabata;
                 case NotificationKind.Plugin: return NotificationDestination.Plugin;
                 default: return NotificationDestination.Main;
             }
@@ -356,7 +357,8 @@ namespace AppShelf
                 throw new ArgumentException("Invalid activation ticket.", "token");
             if (request == null) throw new ArgumentNullException("request");
             bool explicitSound = request.Kind == NotificationKind.Countdown ||
-                request.Kind == NotificationKind.Pomodoro || request.Kind == NotificationKind.Reminder;
+                request.Kind == NotificationKind.Pomodoro || request.Kind == NotificationKind.Reminder ||
+                request.Kind == NotificationKind.Tabata;
             return "<toast launch=\"" + token + "\"><visual><binding template=\"ToastGeneric\"><text>" +
                 EscapeText(request.Title, 256) + "</text><text>" + EscapeText(request.Message, 4096) +
                 "</text></binding></visual>" + (explicitSound ? "<audio silent=\"true\"/>" : "") + "</toast>";
@@ -803,6 +805,11 @@ namespace AppShelf
         // clicks; volume scales samples, never the system mixer.
         internal static byte[] CreateProfileWave(string profile, int volume)
         {
+            return CreateCueWave(profile, volume, TabataCue.None);
+        }
+
+        internal static byte[] CreateCueWave(string profile, int volume, TabataCue cue)
+        {
             const int rate = 22050;
             double[] notes;
             int noteMs, gapMs;
@@ -813,6 +820,19 @@ namespace AppShelf
                 case "timer": notes = new[] { 659.25, 880.0, 659.25, 880.0 }; noteMs = 190; gapMs = 90; break;
                 case "reminder": notes = new[] { 587.33, 783.99, 587.33, 783.99, 587.33 }; noteMs = 250; gapMs = 100; break;
                 default: throw new ArgumentException("Not a custom sound profile.", "profile");
+            }
+            if (cue != TabataCue.None)
+            {
+                double low = notes[0], high = notes[1];
+                switch (cue)
+                {
+                    case TabataCue.Work: notes = new[] { high }; break;
+                    case TabataCue.Rest: notes = new[] { high, low }; break;
+                    case TabataCue.NewCycle: notes = new[] { low, low, high }; break;
+                    case TabataCue.Complete: notes = new[] { low, high, low, high }; break;
+                }
+                noteMs = 120;
+                gapMs = 40;
             }
             int samples = rate * noteMs / 1000;
             int gap = rate * gapMs / 1000;
@@ -858,7 +878,8 @@ namespace AppShelf
         // One short custom cue at a time; no backlog. SoundPlayer.PlaySync
         // runs exclusively on a worker and never blocks the WPF dispatcher.
         // Mute cancels queued work; an already playing cue ends naturally.
-        private static void QueueCustomSound(string profile, int? volume, bool preview = false)
+        private static void QueueCustomSound(string profile, int? volume, bool preview = false,
+            TabataCue cue = TabataCue.None, Func<bool> isCurrent = null)
         {
             int level = NormalizeVolume(volume);
             if (level == 0) return;
@@ -876,11 +897,12 @@ namespace AppShelf
                 {
                     try
                     {
-                        using (MemoryStream wave = new MemoryStream(CreateProfileWave(profile, level), false))
+                        using (MemoryStream wave = new MemoryStream(CreateCueWave(profile, level, cue), false))
                         using (System.Media.SoundPlayer player = new System.Media.SoundPlayer(wave))
                         {
                             lock (CustomSoundGate)
-                                if (generation != customSoundGeneration || (preview && previewToken != previewGeneration)) return;
+                                if (generation != customSoundGeneration || (preview && previewToken != previewGeneration) ||
+                                    (isCurrent != null && !isCurrent())) return;
                             player.PlaySync();
                         }
                     }
@@ -960,6 +982,14 @@ namespace AppShelf
             if (!ShouldPlayCountdown(config) || PlayCustomOrSilent(config.CountdownSoundProfile, config.NotificationSoundVolume)) return;
             try { System.Media.SystemSounds.Asterisk.Play(); }
             catch (Exception) { }
+        }
+
+        internal static void PlayTabata(AppConfig config, TabataCue cue, Func<bool> isCurrent)
+        {
+            if (!ShouldPlayCountdown(config)) return;
+            string profile = NormalizeProfile(config.CountdownSoundProfile);
+            if (profile == "none") return;
+            QueueCustomSound(profile == "system" ? "timer" : profile, config.NotificationSoundVolume, false, cue, isCurrent);
         }
     }
 }
