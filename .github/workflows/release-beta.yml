@@ -100,7 +100,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: mishakov1c/app_shelf_network
-          ref: 0e13f7def613f50f53ab7c784b85b36469259d80
+          ref: 5faf6edebb9d4ad09c7468b57fa2b147176a8c9a
           path: .network-compat
           persist-credentials: false
 
@@ -111,11 +111,11 @@ jobs:
           & $exe -NoProfile -STA -ExecutionPolicy Bypass -File .network-compat/tests/NetworkRuntime.Tests.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE"
           if ($LASTEXITCODE -ne 0) { throw "Independent NetworkPlugin compatibility failed" }
 
-      - name: Verify public update feeds and real downloads independently of REST cooldown
+      - name: Verify public update feeds, real downloads and installed official plugins
         shell: pwsh
         run: |
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/ManualReleaseNetwork.Tests.ps1 -Run
+          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/ManualReleaseNetwork.Tests.ps1 -Run -VerifyInstalledPlugins
           if ($LASTEXITCODE -ne 0) { throw "Public update feed network acceptance failed" }
 
       - name: Verify release executable

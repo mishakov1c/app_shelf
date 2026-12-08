@@ -1,10 +1,10 @@
 // Shared assembly metadata for .NET Framework and .NET 8 build paths.
 using System.Reflection;
-[assembly: AssemblyVersion("2.33.1.0")]
-[assembly: AssemblyFileVersion("2.33.1.0")]
-[assembly: AssemblyInformationalVersion("2.33.1")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.33.1")]
+[assembly: AssemblyVersion("2.34.0.0")]
+[assembly: AssemblyFileVersion("2.34.0.0")]
+[assembly: AssemblyInformationalVersion("2.34.0-beta.1")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.34.0-beta.1")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Устойчивость плагинов после сна Windows: рабочие дедлайны IPC не истекают во сне, ограниченная автоматическая перезагрузка включённых плагинов после пробуждения, запуск из индикатора ошибки и диагностический журнал жизненного цикла. Совместимость с NetworkPlugin 1.2.4 и MyDayPlugin 0.2.3. Ручная приёмка на реальном ноутбуке после сна пройдена.")]
+    "Табата — третья вкладка окна «Таймеры». Интервалы можно сохранять в именованные пресеты; три таймера работают независимо, отображаются в общем индикаторе, а порядок вкладок меняется перетаскиванием. Различимые сигналы этапов, Mute и уведомление с переходом на вкладку после финиша.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Plugin resilience after Windows sleep: IPC deadlines count working time only, one bounded automatic restart of enabled plugins after wake, Start from the error indicator, and lifecycle diagnostics. NetworkPlugin 1.2.4 and MyDayPlugin 0.2.3 compatible. Real-laptop acceptance after sleep passed.")]
+    "Tabata is the third tab in Timers. Save settings as named presets, run all three timers independently and drag their headers to reorder the tabs. Shared footer indicator, distinct stage cues, global mute, and a completion notification that opens the Tabata tab.")]

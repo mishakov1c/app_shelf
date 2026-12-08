@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+## [2.34.0-beta.1] — 2026-12-08
+
+### Русский
+- Добавлена вкладка «Табата» в окне «Таймеры»: подготовка, интервалы работы и отдыха, раунды и циклы, прогресс, пауза, продолжение и сброс. Встроенный пресет 20/10 × 8 и именованные пользовательские пресеты.
+- Табата работает независимо от обычного таймера и Помодоро. Общий индикатор показывает все активные таймеры и при одновременной работе Табаты с другим таймером предлагает выбрать вкладку.
+- Порядок вкладок можно менять перетаскиванием за заголовки. Видна позиция вставки; порядок запоминается, выбранная вкладка и отсчёт сохраняются.
+- После последнего рабочего интервала тренировка завершается сразу. Между циклами используется только отдельный межцикловый отдых. Время сна Windows учитывается в отсчёте; пропущенные сигналы не проигрываются.
+- Различимые звуки начала работы, отдыха, нового цикла и финиша используют настройки звука обычного таймера и общий Mute. Только уведомление о финише открывает вкладку «Табата» по нажатию.
+
+### English
+- Added Tabata to Timers: preparation, work and rest intervals, rounds and cycles, progress, pause, resume and reset. Includes the built-in 20/10 × 8 preset and named user presets.
+- Tabata runs independently of Countdown and Pomodoro. The shared footer shows all active timers and offers a tab picker when Tabata is active alongside another timer.
+- Drag the tab headers to reorder them. An insertion marker shows the drop position; your order is saved without changing the selected tab or interrupting any timer.
+- A workout ends immediately after its last work interval. Between cycles, only the dedicated cycle rest applies. Time spent in Windows sleep counts toward the workout; missed sounds are not replayed.
+- Distinct work, rest, new-cycle and finish cues use Countdown sound preferences and global mute. The completion notification opens the Tabata tab when clicked.
+
 ## [2.33.1] — 2026-12-07
 
 ### Русский
