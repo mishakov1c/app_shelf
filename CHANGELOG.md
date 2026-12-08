@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [2.34.0]
+
+### Русский
+- В окне «Таймеры» появилась Табата с подготовкой, интервалами работы и отдыха, раундами и циклами. Доступны встроенный пресет 20/10 × 8 и именованные пользовательские пресеты.
+- Табата, Таймер и Помодоро работают независимо и отображаются в общем индикаторе. Вкладки можно переставлять перетаскиванием, их порядок сохраняется. Сигналы этапов различаются и учитывают Mute; итоговое уведомление открывает Табату. Отсчёт учитывает сон Windows, пропущенные сигналы не проигрываются.
+- AppShelf проверяет плагины до возобновления фонового обмена после сна, даже если Windows присылает `Resume` с опозданием или не присылает его. Для отказавшего при пробуждении плагина предусмотрена одна попытка восстановления. Журнал фиксирует источник пробуждения, границы IPC-таймаута и решение о восстановлении.
+
+### English
+- Timers now includes Tabata with a warm-up, work and rest intervals, rounds, and cycles. Use the built-in 20/10 × 8 preset or save named presets.
+- Tabata, Countdown, and Pomodoro run independently and share a footer indicator. Drag their tabs to change the saved order. Tabata plays distinct stage cues subject to Mute, and the completion notification opens its tab. Time spent in Windows sleep counts toward the workout; missed cues are not replayed.
+- AppShelf checks plugins before resuming background requests after sleep, even if the Windows resume event is late or missing. A plugin that fails during wake gets one recovery attempt. The log records how wake was detected, IPC timeout timing, and the recovery decision.
+
 ## [2.34.0-beta.1] — 2026-12-08
 
 ### Русский
@@ -20,6 +32,16 @@
 - Drag the tab headers to reorder them. An insertion marker shows the drop position; your order is saved without changing the selected tab or interrupting any timer.
 - A workout ends immediately after its last work interval. Between cycles, only the dedicated cycle rest applies. Time spent in Windows sleep counts toward the workout; missed sounds are not replayed.
 - Distinct work, rest, new-cycle and finish cues use Countdown sound preferences and global mute. The completion notification opens the Tabata tab when clicked.
+
+## [2.33.2-beta.1] — 2026-12-08
+
+### Русский
+- Исправлена проверка плагинов после сна Windows при задержанном или отсутствующем `Resume`: фоновый обмен возобновляется после проверки, отказавшие при пробуждении плагины получают одну попытку восстановления.
+- Диагностика дополнена источником пробуждения, дубликатами Resume, ID и временем IPC-запроса, состоянием плагина и решением о восстановлении.
+
+### English
+- Fixed plugin checks after Windows sleep when the resume event is late or missing. Background requests resume after the checks, and plugins that fail during wake get one recovery attempt.
+- Diagnostics now record the wake source, duplicate resume events, IPC request ID and timing, plugin state, and recovery decisions.
 
 ## [2.33.1] — 2026-12-07
 

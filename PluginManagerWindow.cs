@@ -1183,7 +1183,9 @@ namespace AppShelf
             _pluginHealthTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
             _pluginHealthTimer.Tick += async delegate
             {
-                if (_pluginRuntimeStopping || _pluginResumeInProgress || runtime.IsSuspended) return;
+                if (_pluginRuntimeStopping || _pluginResumeInProgress) return;
+                try { if (runtime.DetectWake()) return; } catch (Exception error) { ConfigStore.Log(error); }
+                if (runtime.IsSuspended || runtime.IsResumeRecoveryPending) return;
                 try
                 {
                     int muteGeneration = _notificationMuteGeneration;
@@ -1215,7 +1217,9 @@ namespace AppShelf
             _pluginReminderTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _pluginReminderTimer.Tick += async delegate
             {
-                if (_pluginRuntimeStopping || _pluginResumeInProgress || runtime.IsSuspended ||
+                if (_pluginRuntimeStopping || _pluginResumeInProgress) return;
+                try { if (runtime.DetectWake()) return; } catch (Exception error) { ConfigStore.Log(error); }
+                if (runtime.IsSuspended || runtime.IsResumeRecoveryPending ||
                     _pluginReminderSyncBusy || !runtime.HasReminderReaders()) return;
                 _pluginReminderSyncBusy = true;
                 try
@@ -1280,7 +1284,9 @@ namespace AppShelf
             try
             {
                 PluginRuntime runtime = GetPluginRuntime();
-                runtime.NotifyResume();
+                // The gap detector may already have processed this wake; a late or
+                // duplicate broadcast must not start a second recovery cycle.
+                if (!runtime.NotifyResume()) return;
                 await runtime.RecoverAfterResumeAsync();
                 if (_pluginRuntimeStopping) return;
                 await RefreshPluginIndicatorsAfterRecovery();

@@ -187,6 +187,14 @@ public static class PluginRuntimeTests {
         }
         throw new Exception("Timed out waiting for recovery of "+id);
     }
+    static void WaitRecoveryIdle(PluginRuntime runtime,int milliseconds) {
+        Stopwatch watch=Stopwatch.StartNew();
+        while(watch.ElapsedMilliseconds<milliseconds) {
+            if(!runtime.IsResumeRecoveryPending) return;
+            Thread.Sleep(20);
+        }
+        throw new Exception("Timed out waiting for resume recovery to finish");
+    }
     static void WaitErrorContains(PluginRuntime runtime,string id,string text,int milliseconds) {
         Stopwatch watch=Stopwatch.StartNew();
         while(watch.ElapsedMilliseconds<milliseconds) {
@@ -454,11 +462,79 @@ public static class PluginRuntimeTests {
             Delete(Path.Combine(sleepData,"mode"));
             Delete(Path.Combine(sleepData,"ping-blocked")); Delete(Path.Combine(sleepData,"ping-release"));
 
-            // A response that is slow after wake is still within the post-wake
-            // grace; a new request that then hangs is a transient transport fault.
+            // Wake detection must not depend on a timely PowerModeChanged(Resume):
+            // the first background tick after a long sleep has to detect the
+            // monotonic gap, defer the normal ping and run the resume probe.
+            SetMode(sleepData,"block-ping-once");
+            Delete(Path.Combine(sleepData,"ping-blocked")); Delete(Path.Combine(sleepData,"ping-release"));
+            int wakePid=Pid(sleepData);
+            sleepRuntime.NotifySuspend();
+            sleepClock.Sleep(8L*60*60*1000);
+            Task<List<PluginDelivery>> withoutResume=sleepRuntime.CheckHealthAsync();
+            Thread.Sleep(300);
+            Assert(withoutResume.IsCompleted,
+                "background tick waited for IPC before wake recovery without a Resume event");
+            WaitFile(Path.Combine(sleepData,"ping-blocked"),8000);
+            File.WriteAllText(Path.Combine(sleepData,"ping-release"),"yes");
+            withoutResume.GetAwaiter().GetResult();
+            WaitStatus(sleepRuntime,sleepId,"running",8000);
+            Assert(Pid(sleepData)==wakePid && !Exited(wakePid),
+                "wake recovery replaced a healthy process");
+            WaitRecoveryIdle(sleepRuntime,8000);
+            Delete(Path.Combine(sleepData,"mode"));
+            Delete(Path.Combine(sleepData,"ping-blocked")); Delete(Path.Combine(sleepData,"ping-release"));
+
+            // A short sleep below the gap threshold still uses the delivered
+            // Resume event and does not trigger a second wake cycle.
+            int shortPid=Pid(sleepData);
+            sleepRuntime.NotifySuspend();
+            sleepClock.Sleep(1000);
+            Assert(sleepRuntime.NotifyResume(),"short-sleep resume was ignored");
+            WaitRecoveryIdle(sleepRuntime,8000);
+            State(sleepRuntime,sleepId,"running");
+            Assert(Pid(sleepData)==shortPid && !sleepRuntime.DetectWake(),
+                "short sleep produced a duplicate wake cycle");
+
+            // A late or duplicate Resume after gap detection never starts a second
+            // recovery cycle or replaces a healthy process.
+            sleepRuntime.NotifySuspend();
+            sleepClock.Sleep(8L*60*60*1000);
+            Assert(sleepRuntime.DetectWake(),"gap detector missed a long sleep");
+            WaitRecoveryIdle(sleepRuntime,8000);
+            int duplicatePid=Pid(sleepData);
+            Assert(!sleepRuntime.NotifyResume(),"duplicate resume started a new cycle");
+            WaitRecoveryIdle(sleepRuntime,8000);
+            State(sleepRuntime,sleepId,"running");
+            Assert(Pid(sleepData)==duplicatePid && !Exited(duplicatePid),
+                "duplicate resume replaced a healthy process");
+            lock(events) Assert(events.Exists(delegate(PluginDiagnosticEvent item){
+                return item.Kind=="power" && item.PowerState=="resume-duplicate"; }),
+                "duplicate resume was not logged");
+
+            // A plugin that worked before sleep but failed during the wake window is
+            // recovered even when Resume arrives only after the IPC timeout.
+            int wakeFaultPid=Pid(sleepData);
+            sleepRuntime.NotifySuspend();
+            SetMode(sleepData,"hello-hang");
+            Task startWakeFault=sleepRuntime.StartAsync(sleepId,true);
+            WaitPidChange(sleepData,wakeFaultPid,3000);
+            sleepClock.Advance(2000);
+            try { startWakeFault.GetAwaiter().GetResult(); throw new Exception("wake-window start fault accepted"); }
+            catch(TimeoutException) { }
+            WaitStatus(sleepRuntime,sleepId,"error",3000);
+            Delete(Path.Combine(sleepData,"mode"));
+            Assert(sleepRuntime.NotifyResume(),"resume after a wake fault was ignored");
+            WaitRecoveryIdle(sleepRuntime,8000);
+            WaitStatus(sleepRuntime,sleepId,"running",8000);
+            int wakeRecoveredPid=Pid(sleepData);
+            Assert(wakeRecoveredPid!=wakeFaultPid && !Exited(wakeRecoveredPid),
+                "wake-window fault was not recovered by the late Resume");
+            // After a completed wake recovery, a new request that hangs is still a
+            // transient transport fault within the post-wake grace window.
             sleepRuntime.NotifySuspend();
             sleepClock.Sleep(8L*60*60*1000);
             sleepRuntime.NotifyResume();
+            WaitRecoveryIdle(sleepRuntime,8000);
             SetMode(sleepData,"block-ping-once");
             Delete(Path.Combine(sleepData,"ping-blocked")); Delete(Path.Combine(sleepData,"ping-release"));
             int faultPid=Pid(sleepData);
@@ -486,16 +562,21 @@ public static class PluginRuntimeTests {
 
             // Two running plugins are checked after the next wake without duplicates.
             sleepClock.Advance(6000);
-            sleepRuntime.NotifyResume();
-            PluginResumeReport multiple=sleepRuntime.RecoverAfterResumeAsync().GetAwaiter().GetResult();
-            Assert(multiple.Checked>=2,"multiple running plugins were not checked");
+            sleepRuntime.NotifySuspend();
+            sleepClock.Sleep(8L*60*60*1000);
+            Assert(sleepRuntime.DetectWake(),"gap detector missed a new wake cycle");
+            WaitRecoveryIdle(sleepRuntime,8000);
             State(sleepRuntime,sleepId,"running"); State(sleepRuntime,secondId,"running");
             Assert(!Exited(Pid(secondData)),"healthy second plugin was disturbed");
+            lock(events) Assert(events.FindAll(delegate(PluginDiagnosticEvent item){
+                return item.Kind=="recovery-scan" && item.RecoveryResult=="included"; }).Count>=2,
+                "multiple running plugins were not included in wake recovery");
 
             // A failed automatic restart stays an explicit error and is not retried.
             sleepRuntime.NotifySuspend();
             sleepClock.Sleep(8L*60*60*1000);
             sleepRuntime.NotifyResume();
+            WaitRecoveryIdle(sleepRuntime,8000);
             SetMode(sleepData,"block-ping-once");
             Delete(Path.Combine(sleepData,"ping-blocked")); Delete(Path.Combine(sleepData,"ping-release"));
             int failPid=Pid(sleepData);
@@ -528,6 +609,7 @@ public static class PluginRuntimeTests {
             sleepRuntime.NotifySuspend();
             sleepClock.Sleep(8L*60*60*1000);
             sleepRuntime.NotifyResume();
+            WaitRecoveryIdle(sleepRuntime,8000);
             SetMode(sleepData,"block-ping-once");
             Delete(Path.Combine(sleepData,"ping-blocked")); Delete(Path.Combine(sleepData,"ping-release"));
             int offPid=Pid(sleepData);
@@ -559,6 +641,7 @@ public static class PluginRuntimeTests {
             sleepRuntime.NotifySuspend();
             sleepClock.Sleep(8L*60*60*1000);
             sleepRuntime.NotifyResume();
+            WaitRecoveryIdle(sleepRuntime,8000);
             PluginResumeReport preReport=sleepRuntime.RecoverAfterResumeAsync().GetAwaiter().GetResult();
             State(sleepRuntime,sleepId,"error");
             Assert(preReport.Recovered==0 && Exited(prePid),"pre-sleep error plugin was recovered");
@@ -574,11 +657,11 @@ public static class PluginRuntimeTests {
             sleepClock.Advance(6000);
             sleepRuntime.NotifySuspend();
             sleepRuntime.NotifyResume();
-            Task<PluginResumeReport> updateRecovery=sleepRuntime.RecoverAfterResumeAsync();
-            Thread.Sleep(150);
             reservation.Dispose();
-            PluginResumeReport updateReport=updateRecovery.GetAwaiter().GetResult();
-            Assert(updateReport.SkippedUpdate>0,"update slot entered resume recovery");
+            WaitRecoveryIdle(sleepRuntime,8000);
+            lock(events) Assert(events.Exists(delegate(PluginDiagnosticEvent item){
+                return item.Kind=="recovery-scan" && item.PluginId==sleepId &&
+                    item.RecoveryResult=="skipped-update"; }),"update slot entered resume recovery");
             Assert(Exited(updatePid),"update stop was not confirmed");
             Assert(sleepRuntime.State(sleepId).RestartPending,"update restart marker lost");
             Assert(sleepRuntime.StartUpdatedAsync(sleepId).GetAwaiter().GetResult(),"updated plugin not restarted");
@@ -603,6 +686,7 @@ public static class PluginRuntimeTests {
             reminderRuntime.NotifySuspend();
             reminderClock.Sleep(8L*60*60*1000);
             reminderRuntime.NotifyResume();
+            WaitRecoveryIdle(reminderRuntime,8000);
             SetMode(reminderData,"block-ping-once");
             int reminderPid=Pid(reminderData);
             Task<List<PluginDelivery>> reminderHealth=reminderRuntime.CheckHealthAsync();

@@ -350,24 +350,31 @@ namespace AppShelf
     internal sealed class PluginRequestTimeoutException : TimeoutException
     {
         internal string Method { get; private set; }
+        internal int RequestId { get; private set; }
         internal int TimeoutMilliseconds { get; private set; }
         internal long WorkingMilliseconds { get; private set; }
         internal long SleptMilliseconds { get; private set; }
         internal bool ResumeGraceApplied { get; private set; }
+        internal DateTime StartedUtc { get; private set; }
+        internal DateTime FinishedUtc { get; private set; }
         internal bool CrossedSleep
         {
             get { return SleptMilliseconds >= PluginProtocolSession.SleepThresholdMilliseconds; }
         }
 
-        internal PluginRequestTimeoutException(string method, int timeoutMilliseconds,
-            long workingMilliseconds, long sleptMilliseconds, bool resumeGraceApplied)
+        internal PluginRequestTimeoutException(string method, int requestId, int timeoutMilliseconds,
+            long workingMilliseconds, long sleptMilliseconds, bool resumeGraceApplied,
+            DateTime startedUtc, DateTime finishedUtc)
             : base("Plugin request timed out.")
         {
             Method = method;
+            RequestId = requestId;
             TimeoutMilliseconds = timeoutMilliseconds;
             WorkingMilliseconds = workingMilliseconds;
             SleptMilliseconds = sleptMilliseconds;
             ResumeGraceApplied = resumeGraceApplied;
+            StartedUtc = startedUtc;
+            FinishedUtc = finishedUtc;
         }
     }
 
@@ -776,6 +783,7 @@ namespace AppShelf
                 cancel.ThrowIfCancellationRequested();
                 request.ApiVersion = ApiVersion;
                 request.Id = checked(++nextId);
+                DateTime requestStartedUtc = DateTime.UtcNow;
                 long startedWorking = timeSource.WorkingMilliseconds;
                 long startedTotal = timeSource.TotalMilliseconds;
                 long deadline = startedWorking + timeoutMs;
@@ -806,8 +814,9 @@ namespace AppShelf
                             Abort();
                             ObserveFault(io);
                             cancel.ThrowIfCancellationRequested();
-                            throw new PluginRequestTimeoutException(request.Method, timeoutMs,
-                                nowWorking - startedWorking, sleptNow, resumeGraceUsed);
+                            throw new PluginRequestTimeoutException(request.Method, request.Id, timeoutMs,
+                                nowWorking - startedWorking, sleptNow, resumeGraceUsed,
+                                requestStartedUtc, DateTime.UtcNow);
                         }
                         using (CancellationTokenSource timer = CancellationTokenSource.CreateLinkedTokenSource(cancel))
                         {
@@ -836,8 +845,9 @@ namespace AppShelf
                             Abort();
                             ObserveFault(io);
                             cancel.ThrowIfCancellationRequested();
-                            throw new PluginRequestTimeoutException(request.Method, timeoutMs,
-                                afterWorking - startedWorking, slept, resumeGraceUsed);
+                            throw new PluginRequestTimeoutException(request.Method, request.Id, timeoutMs,
+                                afterWorking - startedWorking, slept, resumeGraceUsed,
+                                requestStartedUtc, DateTime.UtcNow);
                         }
                     }
                     PluginResponse reply = await io.ConfigureAwait(false);
