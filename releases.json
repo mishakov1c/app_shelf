@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.34.1-beta.3",
+      "body": "- Автоматический обмен напоминаниями: изменения отправляются после короткой задержки, проверка облака при активном приложении — раз в минуту, в фоновом режиме — раз в 15 минут; повтор при восстановлении связи.\r\n- Ручной и автоматический обмен используют единый контроллер; сетевые операции не удерживают локальную блокировку, устаревшие снимки не перезаписывают изменения облака.\r\n- Компактные квадратные иконки редактирования, включения/выключения и удаления с подсказками; отдельные варианты Mail.ru, Nextcloud и WebDAV, понятный статус обмена.\r\n- Независимые логические ревизии названия, расписания и явного включения; удаление окончательное. Сохранены локальные исключения и история, несовместимое изменение расписания не уничтожает незавершённое срабатывание.\r\n- Старые облачные записи читаются без изменения; перед обменом обновите оба приложения до beta.3. Локальный Obsidian недоступен из GitHub-среды.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1305088,
+          "digest": "sha256:bf7a4bd972ce44d83841519bf1b86252e8cd2c568fb4a1319f9eeee29cf7872d",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.3/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23680,
+          "digest": "sha256:24ba325559bfad7b7f0ab1a9d9baa8dd06e6c55cbdeda86093e9ff5eb3e7c94e",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.3/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21081,
+          "digest": "sha256:9f4da391fd3043219c4153f6c45ccf3349535152dc4115c2234699e18f936cb3",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.3/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.34.1-beta.2",
       "body": "### Изменения\r\n- Исправлена потеря локальных исключений при синхронизации: серии с `ExcludedSlots` передают название, расписание и явное включение/выключение, а сами исключения остаются локальными. Конфликтующее изменение расписания или удалённая серия с локальными срабатываниями не применяется: запись сохраняется, пользователь видит причину конфликта, независимые записи синхронизируются, ревизия конфликта не подтверждается до разрешения.\r\n- Изменение расписания сохраняет закрытую историю срабатываний (выполненные и пропущенные записи). Конфликт создаётся только при незавершённом локальном срабатывании, потому что его действие относится к старому расписанию.\r\n- AppShelf принимает стандартный WebDAV `propstat/status`, используемый Mail.ru Облаком и Nextcloud; локальный стенд выявил несовместимость старого разбора.\r\n- Добавлен запуск с изолированным каталогом `--data-dir`: настройки, БД, журналы, резервные копии, плагины, кеш обновлений и временные данные не пересекаются с рабочим профилем. Тестовый экземпляр использует отдельный mutex, не регистрирует глобальную горячую клавишу и нативную COM-регистрацию, не меняет автозапуск и не устанавливает обновления. Резервные копии разрешены только внутри `<data-dir>\\Backups`; внешние пути и junction/символические ссылки отклоняются при загрузке и сохранении настроек. Корневой каталог профиля проверяется отдельно: завершающие разделители нормализуются, а путь с junction или символической ссылкой отклоняется, чтобы два экземпляра не открыли один физический каталог с разными mutex.\r\n- Подтверждён реальный первый обмен CI-сборки с локальным HTTPS WebDAV, повторная синхронизация не создаёт дублей, рабочий профиль не затронут; per-record конфликты и изоляция профиля покрыты регрессионными тестами.\r\n\r\n### English\r\n- Fixed loss of local occurrence exclusions: series with `ExcludedSlots` now sync title, schedule and explicit enablement while the exclusions stay local. A conflicting schedule change or a remote deletion with local occurrence actions is not applied: the record is preserved, the user sees the conflict reason, independent records still sync, and the conflicting revision stays unconfirmed until resolution.\r\n- A schedule change now preserves closed occurrence history (completed and skipped rows). A conflict is reported only for an unfinished local occurrence, whose pending action belongs to the old schedule.\r\n- AppShelf now accepts the standard WebDAV `propstat/status` used by Mail.ru Cloud and Nextcloud; the local lab exposed the old parser incompatibility.\r\n- Added the isolated `--data-dir`: settings, database, logs, backups, plugins, update cache and temporary data do not overlap the normal profile. The test instance uses a separate mutex, does not register a global hotkey or native COM integration, leaves autostart unchanged and refuses self-updates. Backups are limited to `<data-dir>\\Backups`; external paths and junctions/symlinks are rejected on load and save. The profile root itself is validated too: trailing separators are normalized and any junction or symbolic-link component is rejected, so two instances cannot open the same physical directory under different mutexes.\r\n- Verified a real first exchange of the CI build with the local HTTPS WebDAV, repeated sync without duplicates, and no changes to the normal profile; per-record conflicts and profile isolation are covered by regression tests.",
       "draft": false,
