@@ -1374,6 +1374,47 @@ public static class DueReminderTests
         Console.WriteLine("PASS: SQLite 100k online snapshot, committed-only backup, portable JSON/ZIP, transactional rollback, monotonic revision, stale writer, lock/corrupt backup rejection");
     }
 
+    private static void CommonSyncScheduleProjection()
+    {
+        DateTime due=new DateTime(2027,2,28,9,0,0);
+        var monthly=HistoryItem("monthly-legacy","monthly",due);
+        monthly.RepeatDay=31;
+        var first=ReminderSyncSeries.Project(monthly);
+        var advanced=ReminderStore.AfterOccurrence(monthly,due);
+        Assert(advanced.DueLocal=="2027-03-31T09:00:00"&&advanced.SyncAnchorLocal==monthly.DueLocal,
+            "Calendar cursor did not retain original sync anchor");
+        Assert(first.Encode()==ReminderSyncSeries.Project(advanced).Encode(),
+            "Local delivery became a synced schedule edit");
+        var disabled=ReminderStore.WithReminderEnabled(advanced,false);
+        Assert(!ReminderSyncSeries.Project(disabled).Active&&ReminderSyncSeries.Project(disabled).DueLocal==first.DueLocal,
+            "Projection confused user intent and schedule");
+        var edited=advanced.Copy(); edited.Title="New title";
+        ReminderStore.PreserveReminderIntent(edited,advanced);
+        Assert(edited.SyncAnchorLocal==first.DueLocal,"Title edit moved sync anchor");
+        edited.DueLocal=ReminderStore.ToValue(due.AddMonths(2).AddDays(2)); edited.RepeatDay=30;
+        ReminderStore.PreserveReminderIntent(edited,advanced);
+        Assert(edited.SyncAnchorLocal==edited.DueLocal,"Schedule edit kept stale anchor");
+        var once=HistoryItem("once-legacy","once",due);
+        var delivered=ReminderStore.AfterOccurrence(once,due);
+        Assert(ReminderSyncSeries.Project(once).Encode()==ReminderSyncSeries.Project(delivered).Encode(),
+            "Local one-off delivery changed synchronized intent");
+        var hourly=HistoryItem("hourly-legacy","hourly",due);
+        hourly.QuietHoursEnabled=true; hourly.QuietStartHour=22; hourly.QuietEndHour=8;
+        var dto=ReminderSyncSeries.Project(hourly);
+        Assert(dto.HourInterval==1&&dto.QuietStartHour==22&&dto.QuietEndHour==8,
+            "Legacy hourly default or quiet-hours mapping lost");
+        string payload=dto.Encode();
+        Assert(payload.Contains("\"hourInterval\":1")&&!payload.Contains("syncAnchorLocal")&&!payload.Contains("lastHandledLocal")&&
+            !payload.Contains("onceDeliveryConsumed")&&!payload.Contains("repeatHours"),"Wrong wire field mapping");
+        var ambiguous=once.Copy(); ambiguous.Active=false;
+        bool refused=false; try { ReminderSyncSeries.Project(ambiguous); } catch(InvalidDataException) { refused=true; }
+        Assert(refused,"Ambiguous inactive legacy reminder silently exported");
+        var child=once.Copy(); child.ParentId=monthly.Id;
+        refused=false; try { ReminderSyncSeries.Project(child); } catch(InvalidDataException) { refused=true; }
+        Assert(refused,"History row exported as separate reminder");
+        Console.WriteLine("PASS: compatible series projection, original calendar anchor and local delivery isolation");
+    }
+
     private static void ExplicitReminderEnableIntent()
     {
         DateTime due=new DateTime(2026,12,12,9,0,0);
@@ -1568,6 +1609,7 @@ public static class DueReminderTests
         SqliteBackupAndRollback();
         SqliteFirstSyncPreparation();
         ExplicitReminderEnableIntent();
+        CommonSyncScheduleProjection();
         SqliteHistoryUi();
         SqliteStartupSelection();
     }

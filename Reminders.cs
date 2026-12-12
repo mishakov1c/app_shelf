@@ -42,6 +42,11 @@ namespace AppShelf
         [DataMember(Name = "onceDeliveryConsumed", EmitDefaultValue = false)]
         public bool? OnceDeliveryConsumed;
 
+        // Stable lower bound for the common recurrence. DueLocal remains the
+        // local delivery cursor; legacy profiles start at their next known slot.
+        [DataMember(Name = "syncAnchorLocal", EmitDefaultValue = false)]
+        public string SyncAnchorLocal;
+
         // Calendar anchors survive clamping to a short month. Absent on legacy records.
         [DataMember(Name = "repeatDay", EmitDefaultValue = false)]
         public int? RepeatDay;
@@ -142,6 +147,7 @@ namespace AppShelf
             return other != null && Id == other.Id && Title == other.Title &&
                 DueLocal == other.DueLocal && Repeat == other.Repeat && Active == other.Active &&
                 ExplicitlyActive == other.ExplicitlyActive && OnceDeliveryConsumed == other.OnceDeliveryConsumed &&
+                SyncAnchorLocal == other.SyncAnchorLocal &&
                 RepeatDay == other.RepeatDay && RepeatMonth == other.RepeatMonth &&
                 RepeatWeekdays == other.RepeatWeekdays && RepeatHours == other.RepeatHours &&
                 QuietHoursEnabled == other.QuietHoursEnabled && QuietStartHour == other.QuietStartHour &&
@@ -157,6 +163,7 @@ namespace AppShelf
         {
             Title = other.Title; DueLocal = other.DueLocal; Repeat = other.Repeat;
             ExplicitlyActive = other.ExplicitlyActive; OnceDeliveryConsumed = other.OnceDeliveryConsumed;
+            SyncAnchorLocal = other.SyncAnchorLocal;
             Active = other.Active; RepeatDay = other.RepeatDay; RepeatMonth = other.RepeatMonth;
             RepeatWeekdays = other.RepeatWeekdays; RepeatHours = other.RepeatHours;
             QuietHoursEnabled = other.QuietHoursEnabled; QuietStartHour = other.QuietStartHour;
@@ -166,6 +173,64 @@ namespace AppShelf
             OriginalDueLocal = other.OriginalDueLocal; SkippedScheduledDueLocal = other.SkippedScheduledDueLocal; CompletedLocal = other.CompletedLocal;
             SkipReason = other.SkipReason; RestoredLocal = other.RestoredLocal; OccurrenceRepeat = other.OccurrenceRepeat;
             ExcludedSlots = other.ExcludedSlots == null ? null : (string[])other.ExcludedSlots.Clone();
+        }
+    }
+
+    // Wire projection only; not a cloud write. Preserve legacy data locally
+    // when a row cannot yet be represented without losing information.
+    [DataContract]
+    internal sealed class ReminderSyncSeries
+    {
+        [DataMember(Name = "id")] public string Id;
+        [DataMember(Name = "title")] public string Title;
+        [DataMember(Name = "dueLocal")] public string DueLocal;
+        [DataMember(Name = "repeat")] public string Repeat;
+        [DataMember(Name = "active")] public bool Active;
+        [DataMember(Name = "repeatDay")] public int? RepeatDay;
+        [DataMember(Name = "repeatMonth")] public int? RepeatMonth;
+        [DataMember(Name = "hourInterval")] public int? HourInterval;
+        [DataMember(Name = "repeatWeekdays")] public int? RepeatWeekdays;
+        [DataMember(Name = "quietStartHour")] public int? QuietStartHour;
+        [DataMember(Name = "quietEndHour")] public int? QuietEndHour;
+
+        internal static ReminderSyncSeries Project(ReminderItem row)
+        {
+            if (!ReminderStore.IsValid(row) || !String.IsNullOrEmpty(row.ParentId) ||
+                ReminderStore.IsTaskClosed(row))
+                throw new InvalidDataException("Not an open root reminder.");
+            if (!row.ExplicitlyActive.HasValue && !row.Active)
+                throw new InvalidDataException("Legacy reminder intent is ambiguous.");
+            if (row.Repeat == "once" && (row.Snoozed ||
+                (row.OriginalDueLocal != null && row.OriginalDueLocal != row.DueLocal)))
+                throw new InvalidDataException("One-off occurrence requires explicit exception mapping.");
+            string anchor = row.SyncAnchorLocal ?? row.DueLocal;
+            DateTime date, cursor;
+            if (!ReminderStore.TryParse(anchor, out date) || date.Second != 0 ||
+                !ReminderStore.TryParse(row.DueLocal, out cursor) || cursor.Second != 0)
+                throw new InvalidDataException("Unsupported sub-minute anchor; do not round its identity.");
+            int? day = row.Repeat == "monthly" || row.Repeat == "yearly"
+                ? (int?)(row.RepeatDay ?? date.Day) : null;
+            int? month = row.Repeat == "yearly" ? (int?)(row.RepeatMonth ?? date.Month) : null;
+            if ((month.HasValue && month.Value != date.Month) ||
+                (day.HasValue && date.Day != Math.Min(day.Value, DateTime.DaysInMonth(date.Year,date.Month))))
+                throw new InvalidDataException("Inconsistent calendar anchor.");
+            return new ReminderSyncSeries {
+                Id=row.Id, Title=row.Title, DueLocal=anchor, Repeat=row.Repeat,
+                Active=row.ExplicitlyActive ?? row.Active, RepeatDay=day, RepeatMonth=month,
+                HourInterval=row.Repeat=="hourly" ? (int?)ReminderStore.HourlyInterval(row) : null,
+                RepeatWeekdays=row.Repeat=="custom_weekdays" ? row.RepeatWeekdays : null,
+                QuietStartHour=row.Repeat=="hourly"&&row.QuietHoursEnabled ? row.QuietStartHour : null,
+                QuietEndHour=row.Repeat=="hourly"&&row.QuietHoursEnabled ? row.QuietEndHour : null
+            };
+        }
+
+        internal string Encode()
+        {
+            using (MemoryStream stream = new MemoryStream())
+            {
+                new DataContractJsonSerializer(typeof(ReminderSyncSeries)).WriteObject(stream,this);
+                return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+            }
         }
     }
 
@@ -375,6 +440,10 @@ namespace AppShelf
                  item.Repeat != "daily" && item.Repeat != "weekly" &&
                  item.Repeat != "monthly" && item.Repeat != "yearly" &&
                  !IsWeekdayRepeat(item.Repeat))) return false;
+            DateTime syncAnchor;
+            if (item.SyncAnchorLocal != null &&
+                (!String.IsNullOrEmpty(item.ParentId) || !TryParse(item.SyncAnchorLocal, out syncAnchor) ||
+                 (item.Repeat != "once" && syncAnchor > date))) return false;
             if (item.ExplicitlyActive == false && (item.Active || item.PendingAlert)) return false;
             if (item.TaskSkipped && (item.Active || item.Repeat != "once" || item.PendingAlert || item.TaskCompleted != false)) return false;
             DateTime metadataDate;
@@ -441,6 +510,7 @@ namespace AppShelf
         {
             if (!CanChangeReminderEnabled(item)) throw new InvalidOperationException("Only open root reminders can be enabled or disabled.");
             ReminderItem next = item.Copy();
+            if (next.SyncAnchorLocal == null) next.SyncAnchorLocal = item.DueLocal;
             if (item.Repeat == "once")
             {
                 // An inactive legacy one-off may already have fired. Never
@@ -462,6 +532,13 @@ namespace AppShelf
         {
             if (!String.IsNullOrEmpty(edited.ParentId)) return;
             edited.ExplicitlyActive = existing == null ? true : existing.ExplicitlyActive;
+            bool sameSchedule = existing != null && edited.Repeat == existing.Repeat &&
+                edited.DueLocal == existing.DueLocal && edited.RepeatDay == existing.RepeatDay &&
+                edited.RepeatMonth == existing.RepeatMonth && edited.RepeatWeekdays == existing.RepeatWeekdays &&
+                HourlyInterval(edited) == HourlyInterval(existing) &&
+                edited.QuietHoursEnabled == existing.QuietHoursEnabled &&
+                edited.QuietStartHour == existing.QuietStartHour && edited.QuietEndHour == existing.QuietEndHour;
+            edited.SyncAnchorLocal = sameSchedule ? existing.SyncAnchorLocal ?? existing.DueLocal : edited.DueLocal;
             if (edited.Repeat == "once")
             {
                 bool same = existing != null && existing.Repeat == "once" && existing.DueLocal == edited.DueLocal;
@@ -520,6 +597,8 @@ namespace AppShelf
             next.Snoozed = item.Snoozed || (item.Repeat == "once" && item.Active &&
                 !String.IsNullOrWhiteSpace(item.ParentId));
             if (date > now || !item.Active) return next;
+            if (String.IsNullOrEmpty(item.ParentId) && next.SyncAnchorLocal == null)
+                next.SyncAnchorLocal = item.DueLocal;
             if (item.Repeat == "once")
             {
                 next.Active = false;
@@ -1625,7 +1704,10 @@ namespace AppShelf
         private static void ApplyHistoryMetadata(ReminderItem row, string action, string previousDue, DateTime now)
         {
             if (String.IsNullOrEmpty(row.ParentId) && action == "reschedule")
+            {
                 row.OnceDeliveryConsumed = false;
+                if (row.SyncAnchorLocal == null) row.SyncAnchorLocal = previousDue;
+            }
             if (action == "reschedule" && row.OriginalDueLocal == null)
                 row.OriginalDueLocal = previousDue;
             row.CompletedLocal = action == "complete" ? ReminderStore.ToValue(now) : null;
