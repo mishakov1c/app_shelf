@@ -10,16 +10,17 @@
 ## [2.34.1-beta.2] — 2026-12-12
 
 ### Изменения
-- Исправлена потеря локальных исключений при синхронизации: серии с `ExcludedSlots` не выгружаются как обычные, а конфликтующее удалённое изменение расписания блокируется с сохранением локальных данных.
+- Исправлена потеря локальных исключений при синхронизации: серии с `ExcludedSlots` передают название, расписание и явное включение/выключение, а сами исключения остаются локальными. Конфликтующее изменение расписания или удалённая серия с локальными срабатываниями не применяется: запись сохраняется, пользователь видит причину конфликта, независимые записи синхронизируются, ревизия конфликта не подтверждается до разрешения.
 - AppShelf принимает стандартный WebDAV `propstat/status`, используемый Mail.ru Облаком и Nextcloud; локальный стенд выявил несовместимость старого разбора.
-- Добавлен запуск с изолированным каталогом `--data-dir`: настройки, БД, журналы, резервные копии, плагины, кеш обновлений и временные данные не пересекаются с рабочим профилем. Тестовый экземпляр использует отдельный mutex и может работать одновременно с основным; автозапуск Windows в этом режиме не изменяется.
-- Подтверждён реальный первый обмен опубликованного EXE с локальным HTTPS WebDAV, повторная синхронизация не создаёт дублей, рабочий профиль не затронут.
+- Добавлен запуск с изолированным каталогом `--data-dir`: настройки, БД, журналы, резервные копии, плагины, кеш обновлений и временные данные не пересекаются с рабочим профилем. Тестовый экземпляр использует отдельный mutex, не регистрирует глобальную горячую клавишу и нативную COM-регистрацию, не меняет автозапуск и не устанавливает обновления. Резервные копии разрешены только внутри `<data-dir>\Backups`; внешние пути и junction/символические ссылки отклоняются при загрузке и сохранении настроек.
+- Подтверждён реальный первый обмен CI-сборки с локальным HTTPS WebDAV, повторная синхронизация не создаёт дублей, рабочий профиль не затронут; per-record конфликты и изоляция профиля покрыты регрессионными тестами.
 
 ### English
-- Fixed loss of local occurrence exclusions: series with `ExcludedSlots` are not uploaded as ordinary series, and a conflicting remote schedule change is rejected while preserving local data.
+- Fixed loss of local occurrence exclusions: series with `ExcludedSlots` now sync title, schedule and explicit enablement while the exclusions stay local. A conflicting schedule change or a remote deletion with local occurrence actions is not applied: the record is preserved, the user sees the conflict reason, independent records still sync, and the conflicting revision stays unconfirmed until resolution.
 - AppShelf now accepts the standard WebDAV `propstat/status` used by Mail.ru Cloud and Nextcloud; the local lab exposed the old parser incompatibility.
-- Added the isolated `--data-dir`: settings, database, logs, backups, plugins, update cache and temporary data do not overlap the normal profile. The test instance uses a separate mutex and can run alongside the main one; Windows autostart is unchanged in this mode.
-- Verified a real first exchange of the published EXE with the local HTTPS WebDAV, repeated sync without duplicates, and no changes to the normal profile.
+- Added the isolated `--data-dir`: settings, database, logs, backups, plugins, update cache and temporary data do not overlap the normal profile. The test instance uses a separate mutex, does not register a global hotkey or native COM integration, leaves autostart unchanged and refuses self-updates. Backups are limited to `<data-dir>\Backups`; external paths and junctions/symlinks are rejected on load and save.
+- Verified a real first exchange of the CI build with the local HTTPS WebDAV, repeated sync without duplicates, and no changes to the normal profile; per-record conflicts and profile isolation are covered by regression tests.
+
 ## [2.34.1-beta.1] — 2026-12-12
 
 ### Изменения
