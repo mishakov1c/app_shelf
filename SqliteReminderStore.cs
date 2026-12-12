@@ -302,15 +302,796 @@ namespace AppShelf
         }
     }
 
+    // Windows DPAPI protects the provider secret at rest. The settings file
+    // never contains a usable password, and no secret is written to logs.
+    internal static class ReminderSyncSecret
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DataBlob { public int Size; public IntPtr Data; }
+
+        [DllImport("crypt32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CryptProtectData(ref DataBlob input, string description,
+            IntPtr entropy, IntPtr reserved, IntPtr prompt, int flags, out DataBlob output);
+
+        [DllImport("crypt32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CryptUnprotectData(ref DataBlob input, IntPtr description,
+            IntPtr entropy, IntPtr reserved, IntPtr prompt, int flags, out DataBlob output);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr LocalFree(IntPtr memory);
+
+        private const int UiForbidden = 1;
+
+        private static byte[] Transform(byte[] value, bool protect)
+        {
+            if (value == null || value.Length == 0) throw new ArgumentException("Empty secret.");
+            GCHandle pin = GCHandle.Alloc(value, GCHandleType.Pinned);
+            var input = new DataBlob { Size = value.Length, Data = pin.AddrOfPinnedObject() };
+            DataBlob output;
+            bool ok;
+            try
+            {
+                ok = protect
+                    ? CryptProtectData(ref input, "AppShelf reminder sync", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, UiForbidden, out output)
+                    : CryptUnprotectData(ref input, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, UiForbidden, out output);
+            }
+            finally { pin.Free(); }
+            if (!ok) throw new InvalidDataException("Windows cannot protect the sync password.");
+            try
+            {
+                var result = new byte[output.Size];
+                Marshal.Copy(output.Data, result, 0, output.Size);
+                return result;
+            }
+            finally { LocalFree(output.Data); }
+        }
+
+        internal static string Protect(string value)
+        {
+            return Convert.ToBase64String(Transform(new UTF8Encoding(false, true).GetBytes(value), true));
+        }
+
+        internal static string Unprotect(string value)
+        {
+            if (String.IsNullOrWhiteSpace(value)) throw new InvalidDataException("Sync password is missing.");
+            return new UTF8Encoding(false, true).GetString(Transform(Convert.FromBase64String(value), false));
+        }
+    }
+
+    [DataContract]
+    internal sealed class ReminderSyncSettings
+    {
+        [DataMember(Name = "version")] public int Version = 1;
+        [DataMember(Name = "provider")] public string Provider = "webdav";
+        [DataMember(Name = "folderUrl")] public string FolderUrl;
+        [DataMember(Name = "username")] public string Username;
+        [DataMember(Name = "protectedPassword")] public string ProtectedPassword;
+
+        internal static string FilePath
+        {
+            get { return Path.Combine(ConfigStore.DirectoryPath, "reminders-sync.json"); }
+        }
+
+        internal bool IsConfigured
+        {
+            get
+            {
+                return Version == 1 && !String.IsNullOrWhiteSpace(Provider) &&
+                    !String.IsNullOrWhiteSpace(FolderUrl) && !String.IsNullOrWhiteSpace(Username) &&
+                    !String.IsNullOrWhiteSpace(ProtectedPassword);
+            }
+        }
+
+        internal string Password
+        {
+            get { return ReminderSyncSecret.Unprotect(ProtectedPassword); }
+        }
+
+        internal IReminderSyncObjectStore CreateStore()
+        {
+            if (!IsConfigured) throw new InvalidDataException("Cloud synchronization is not configured.");
+            if (Provider == "webdav")
+                return new ReminderWebDavObjectStore(FolderUrl, Username, Password);
+            if (Provider == "yandex")
+                return new ReminderYandexDiskObjectStore(FolderUrl, Password);
+            throw new InvalidDataException("Unsupported cloud provider.");
+        }
+
+        internal static ReminderSyncSettings Load()
+        {
+            string path = FilePath;
+            if (!File.Exists(path)) return null;
+            try
+            {
+                var info = new FileInfo(path);
+                if (info.Length <= 0 || info.Length > 64 * 1024) throw new InvalidDataException("Invalid sync settings size.");
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    var settings = (ReminderSyncSettings)new DataContractJsonSerializer(typeof(ReminderSyncSettings)).ReadObject(stream);
+                    if (settings == null || settings.Version != 1) throw new InvalidDataException("Unsupported sync settings.");
+                    return settings;
+                }
+            }
+            catch (Exception error)
+            {
+                ConfigStore.Log(error);
+                return null;
+            }
+        }
+
+        internal void Save()
+        {
+            if (!IsConfigured) throw new InvalidDataException("Incomplete sync settings.");
+            Directory.CreateDirectory(ConfigStore.DirectoryPath);
+            byte[] bytes;
+            using (var stream = new MemoryStream())
+            {
+                new DataContractJsonSerializer(typeof(ReminderSyncSettings)).WriteObject(stream, this);
+                bytes = stream.ToArray();
+            }
+            string path = FilePath;
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush(true);
+                }
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception error) { ConfigStore.Log(error); }
+            }
+        }
+    }
+
+    // Provider primitive shared by WebDAV and Yandex Disk. A successful create
+    // is confirmed by an exact read-back in ReminderImmutableSyncTransport.
+    internal interface IReminderSyncObjectStore
+    {
+        IList<string> ListNames();
+        string Read(string name);
+        void CreateIfAbsent(string name, string content);
+    }
+
+    internal sealed class ReminderWebDavObjectStore : IReminderSyncObjectStore
+    {
+        private const int MaxInventoryBytes = 8 * 1024 * 1024;
+        private const int MaxObjectBytes = 1024 * 1024;
+        private readonly Uri folder;
+        private readonly string authorization;
+
+        internal ReminderWebDavObjectStore(string folderUrl, string username, string password)
+        {
+            Uri parsed;
+            if (!Uri.TryCreate(folderUrl == null ? null : folderUrl.Trim(), UriKind.Absolute, out parsed) ||
+                parsed.Scheme != Uri.UriSchemeHttps || !String.IsNullOrEmpty(parsed.UserInfo) ||
+                !String.IsNullOrEmpty(parsed.Query) || !String.IsNullOrEmpty(parsed.Fragment))
+                throw new InvalidDataException("A plain HTTPS folder URL is required.");
+            string text = parsed.AbsoluteUri;
+            if (!text.EndsWith("/", StringComparison.Ordinal)) text += "/";
+            folder = new Uri(text, UriKind.Absolute);
+            if (String.IsNullOrWhiteSpace(username) || username.IndexOf(':') >= 0 || String.IsNullOrEmpty(password))
+                throw new InvalidDataException("A WebDAV login and app password are required.");
+            authorization = "Basic " + Convert.ToBase64String(new UTF8Encoding(false, true).GetBytes(username + ":" + password));
+            NetworkTls.Configure();
+        }
+
+        public IList<string> ListNames()
+        {
+            var request = (HttpWebRequest)WebRequest.Create(folder);
+            request.Method = "PROPFIND";
+            request.Headers.Add("Depth", "1");
+            request.ContentType = "application/xml";
+            request.Accept = "application/xml";
+            request.Headers.Add("Authorization", authorization);
+            request.Timeout = 30000;
+            request.ReadWriteTimeout = 30000;
+            request.AllowAutoRedirect = false;
+            byte[] body = new UTF8Encoding(false).GetBytes(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/></d:prop></d:propfind>");
+            request.ContentLength = body.Length;
+            using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
+            string xml = ReadResponse(request, MaxInventoryBytes, new[] { 207 });
+            var document = new System.Xml.XmlDocument { XmlResolver = null };
+            var settings = new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null };
+            using (var reader = System.Xml.XmlReader.Create(new StringReader(xml), settings))
+                document.Load(reader);
+            var ns = new System.Xml.XmlNamespaceManager(document.NameTable);
+            ns.AddNamespace("d", "DAV:");
+            var root = document.DocumentElement;
+            if (root == null || root.LocalName != "multistatus" || root.NamespaceURI != "DAV:")
+                throw new InvalidDataException("Unexpected WebDAV inventory.");
+            var names = new List<string>();
+            bool folderSeen = false;
+            string basePath = folder.AbsolutePath.TrimEnd('/');
+            foreach (System.Xml.XmlNode node in document.SelectNodes("/d:multistatus/d:response", ns))
+            {
+                var hrefNode = node.SelectSingleNode("d:href", ns);
+                var statusNode = node.SelectSingleNode("d:status", ns);
+                var typeNode = node.SelectSingleNode("d:propstat/d:prop/d:resourcetype", ns);
+                if (hrefNode == null || statusNode == null || typeNode == null)
+                    throw new InvalidDataException("Incomplete WebDAV inventory.");
+                string status = statusNode.InnerText.Trim();
+                if (status.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Length < 2 ||
+                    status.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)[1] != "200")
+                    throw new InvalidDataException("Incomplete WebDAV inventory.");
+                Uri resolved;
+                if (!Uri.TryCreate(folder, hrefNode.InnerText.Trim(), out resolved) ||
+                    resolved.Scheme != folder.Scheme || resolved.Host != folder.Host ||
+                    resolved.Port != folder.Port || !String.IsNullOrEmpty(resolved.Query) ||
+                    !String.IsNullOrEmpty(resolved.Fragment))
+                    throw new InvalidDataException("Unexpected WebDAV href.");
+                bool collection = typeNode.SelectSingleNode("d:collection", ns) != null;
+                string path = resolved.AbsolutePath.TrimEnd('/');
+                if (path == basePath)
+                {
+                    if (!collection) throw new InvalidDataException("The sync URL is not a folder.");
+                    folderSeen = true;
+                    continue;
+                }
+                string prefix = basePath + "/";
+                if (!path.StartsWith(prefix, StringComparison.Ordinal))
+                    throw new InvalidDataException("Unexpected WebDAV folder entry.");
+                string name = path.Substring(prefix.Length);
+                if (name.Length == 0 || name.IndexOf('/') >= 0)
+                    throw new InvalidDataException("Unexpected WebDAV folder entry.");
+                if (name.StartsWith("ph1-") || name == ReminderSyncSpace.ObjectName)
+                {
+                    if (collection) throw new InvalidDataException("Unexpected WebDAV subfolder.");
+                    names.Add(name);
+                }
+            }
+            if (!folderSeen) throw new IOException("The WebDAV folder was not found. Create it in the cloud first.");
+            names.Sort(StringComparer.Ordinal);
+            return names.AsReadOnly();
+        }
+
+        public string Read(string name)
+        {
+            var request = (HttpWebRequest)WebRequest.Create(ObjectUrl(name));
+            request.Method = "GET";
+            request.Headers.Add("Authorization", authorization);
+            request.Timeout = 30000;
+            request.ReadWriteTimeout = 30000;
+            request.AllowAutoRedirect = false;
+            return ReadResponse(request, MaxObjectBytes, new[] { 200 });
+        }
+
+        public void CreateIfAbsent(string name, string content)
+        {
+            byte[] body = new UTF8Encoding(false, true).GetBytes(content);
+            if (body.Length > MaxObjectBytes) throw new InvalidDataException("Sync object is too large.");
+            var request = (HttpWebRequest)WebRequest.Create(ObjectUrl(name));
+            request.Method = "PUT";
+            request.Headers.Add("Authorization", authorization);
+            request.Headers.Add("If-None-Match", "*");
+            request.ContentType = "application/json";
+            request.Timeout = 30000;
+            request.ReadWriteTimeout = 30000;
+            request.AllowAutoRedirect = false;
+            request.ContentLength = body.Length;
+            using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
+            try
+            {
+                using (var response = (HttpWebResponse)request.GetResponse())
+                {
+                    int status = (int)response.StatusCode;
+                    if (status != 201 && status != 412) throw new IOException("Unexpected WebDAV write status " + status + ".");
+                }
+            }
+            catch (WebException error)
+            {
+                var response = error.Response as HttpWebResponse;
+                if (response != null && (int)response.StatusCode == 412)
+                {
+                    response.Dispose();
+                    return;
+                }
+                if (response != null) response.Dispose();
+                throw new IOException("Cloud write failed.", error);
+            }
+        }
+
+        private Uri ObjectUrl(string name)
+        {
+            if (!ReminderSyncWire.IsChangeName(name) && name != ReminderSyncSpace.ObjectName)
+                throw new InvalidDataException("Invalid sync object name.");
+            return new Uri(folder, Uri.EscapeDataString(name));
+        }
+
+        private static string ReadResponse(HttpWebRequest request, int limit, int[] expected)
+        {
+            try
+            {
+                using (var response = (HttpWebResponse)request.GetResponse())
+                {
+                    int status = (int)response.StatusCode;
+                    if (Array.IndexOf(expected, status) < 0) throw new IOException("Unexpected WebDAV status " + status + ".");
+                    if (response.ContentLength > limit) throw new InvalidDataException("Cloud response is too large.");
+                    using (var stream = response.GetResponseStream())
+                    using (var reader = new StreamReader(stream, new UTF8Encoding(false, true), true))
+                    {
+                        char[] buffer = new char[8192];
+                        var text = new StringBuilder();
+                        int read;
+                        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            text.Append(buffer, 0, read);
+                            if (text.Length > limit) throw new InvalidDataException("Cloud response is too large.");
+                        }
+                        return text.ToString();
+                    }
+                }
+            }
+            catch (WebException error)
+            {
+                var response = error.Response as HttpWebResponse;
+                if (response != null) response.Dispose();
+                throw new IOException("Cloud request failed.", error);
+            }
+        }
+    }
+
+    [DataContract] internal sealed class ReminderYandexList
+    {
+        [DataMember(Name = "type")] public string Type;
+        [DataMember(Name = "_embedded")] public ReminderYandexPage Embedded;
+    }
+    [DataContract] internal sealed class ReminderYandexPage
+    {
+        [DataMember(Name = "offset")] public int Offset;
+        [DataMember(Name = "total")] public int Total;
+        [DataMember(Name = "items")] public ReminderYandexItem[] Items;
+    }
+    [DataContract] internal sealed class ReminderYandexItem
+    {
+        [DataMember(Name = "name")] public string Name;
+        [DataMember(Name = "type")] public string Type;
+    }
+    [DataContract] internal sealed class ReminderYandexLink
+    {
+        [DataMember(Name = "method")] public string Method;
+        [DataMember(Name = "href")] public string Href;
+        [DataMember(Name = "templated")] public bool Templated;
+    }
+
+    internal sealed class ReminderYandexDiskObjectStore : IReminderSyncObjectStore
+    {
+        private const int MaxObjectBytes = 1024 * 1024;
+        private readonly string folder;
+        private readonly string authorization;
+        private const string Api = "https://cloud-api.yandex.net/v1/disk/resources";
+
+        internal ReminderYandexDiskObjectStore(string folder, string token)
+        {
+            if (String.IsNullOrWhiteSpace(folder) || !folder.StartsWith("disk:/", StringComparison.Ordinal) ||
+                folder.EndsWith("/", StringComparison.Ordinal) || folder.Length <= 6)
+                throw new InvalidDataException("A Yandex Disk folder like disk:/AppShelf is required.");
+            if (String.IsNullOrWhiteSpace(token) || token.IndexOfAny(new[] { ' ', '\r', '\n', '\t' }) >= 0)
+                throw new InvalidDataException("A Yandex Disk OAuth token is required.");
+            this.folder = folder;
+            authorization = "OAuth " + token;
+            NetworkTls.Configure();
+        }
+
+        public IList<string> ListNames()
+        {
+            var names = new List<string>();
+            int offset = 0;
+            while (true)
+            {
+                string url = Api + "?path=" + Uri.EscapeDataString(folder) + "&limit=100&offset=" +
+                    offset.ToString(CultureInfo.InvariantCulture) + "&sort=name";
+                var page = (ReminderYandexList)ReadJson(url, typeof(ReminderYandexList), null, new[] { 200 });
+                if (page.Type != "dir" || page.Embedded == null || page.Embedded.Offset != offset ||
+                    page.Embedded.Total < 0 || page.Embedded.Items == null || page.Embedded.Items.Length > 100)
+                    throw new InvalidDataException("Incomplete Yandex Disk inventory.");
+                foreach (var item in page.Embedded.Items)
+                {
+                    if (item == null || String.IsNullOrWhiteSpace(item.Name)) throw new InvalidDataException("Invalid Yandex Disk entry.");
+                    if (item.Name.StartsWith("ph1-") || item.Name == ReminderSyncSpace.ObjectName)
+                    {
+                        if (item.Type != "file") throw new InvalidDataException("Unexpected Yandex Disk subfolder.");
+                        names.Add(item.Name);
+                    }
+                }
+                offset += page.Embedded.Items.Length;
+                if (offset >= page.Embedded.Total) break;
+                if (page.Embedded.Items.Length == 0) throw new IOException("Incomplete Yandex Disk inventory.");
+            }
+            names.Sort(StringComparer.Ordinal);
+            return names.AsReadOnly();
+        }
+
+        public string Read(string name)
+        {
+            var link = Link("download", name, "GET");
+            return ReadText(link, MaxObjectBytes);
+        }
+
+        public void CreateIfAbsent(string name, string content)
+        {
+            var link = LinkRequest("upload", name, "overwrite=false");
+            HttpWebResponse response = null;
+            try
+            {
+                response = Request(link, "GET", null, null, new[] { 200, 409 });
+                if ((int)response.StatusCode == 409) return;
+                string body = ReadBody(response, 64 * 1024);
+                var linkInfo = (ReminderYandexLink)DecodeJson(body, typeof(ReminderYandexLink));
+                var upload = AllowedLink(linkInfo, "PUT");
+                byte[] bytes = new UTF8Encoding(false, true).GetBytes(content);
+                if (bytes.Length > MaxObjectBytes) throw new InvalidDataException("Sync object is too large.");
+                using (var put = Request(upload.Href, "PUT", bytes, "application/json", new[] { 201, 202, 409 }))
+                { }
+            }
+            finally { if (response != null) response.Dispose(); }
+        }
+
+        private ReminderYandexLink Link(string operation, string name, string method)
+        {
+            using (var response = Request(LinkRequest(operation, name, null), "GET", null, null, new[] { 200 }))
+            {
+                var info = (ReminderYandexLink)DecodeJson(ReadBody(response, 64 * 1024), typeof(ReminderYandexLink));
+                return AllowedLink(info, method);
+            }
+        }
+
+        private string LinkRequest(string operation, string name, string extra)
+        {
+            if (!ReminderSyncWire.IsChangeName(name) && name != ReminderSyncSpace.ObjectName)
+                throw new InvalidDataException("Invalid sync object name.");
+            string url = Api + "/" + operation + "?path=" + Uri.EscapeDataString(folder + "/" + name);
+            return extra == null ? url : url + "&" + extra;
+        }
+
+        private object ReadJson(string url, Type type, byte[] body, int[] expected)
+        {
+            using (var response = Request(url, "GET", body, null, expected))
+                return DecodeJson(ReadBody(response, 8 * 1024 * 1024), type);
+        }
+
+        private string ReadText(ReminderYandexLink link, int limit)
+        {
+            using (var response = Request(link.Href, "GET", null, null, new[] { 200 }))
+                return ReadBody(response, limit);
+        }
+
+        private static object DecodeJson(string json, Type type)
+        {
+            using (var stream = new MemoryStream(new UTF8Encoding(false, true).GetBytes(json)))
+                return new DataContractJsonSerializer(type).ReadObject(stream);
+        }
+
+        private HttpWebResponse Request(string url, string method, byte[] body, string contentType, int[] expected)
+        {
+            Uri uri;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || uri.Scheme != Uri.UriSchemeHttps)
+                throw new InvalidDataException("A secure Yandex Disk URL is required.");
+            var request = (HttpWebRequest)WebRequest.Create(uri);
+            request.Method = method;
+            request.Timeout = 30000;
+            request.ReadWriteTimeout = 30000;
+            request.AllowAutoRedirect = false;
+            if (uri.Host == "cloud-api.yandex.net")
+                request.Headers.Add("Authorization", authorization);
+            if (body != null)
+            {
+                request.ContentType = contentType ?? "application/octet-stream";
+                request.ContentLength = body.Length;
+                using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
+            }
+            try
+            {
+                var response = (HttpWebResponse)request.GetResponse();
+                if (expected != null && Array.IndexOf(expected, (int)response.StatusCode) < 0)
+                {
+                    response.Dispose();
+                    throw new IOException("Unexpected Yandex Disk status.");
+                }
+                return response;
+            }
+            catch (WebException error)
+            {
+                var response = error.Response as HttpWebResponse;
+                if (response != null)
+                {
+                    if (expected != null && Array.IndexOf(expected, (int)response.StatusCode) >= 0) return response;
+                    response.Dispose();
+                }
+                throw new IOException("Yandex Disk request failed.", error);
+            }
+        }
+
+        private static string ReadBody(HttpWebResponse response, int limit)
+        {
+            if (response.ContentLength > limit) throw new InvalidDataException("Cloud response is too large.");
+            using (var stream = response.GetResponseStream())
+            using (var reader = new StreamReader(stream, new UTF8Encoding(false, true), true))
+            {
+                char[] buffer = new char[8192];
+                var text = new StringBuilder();
+                int read;
+                while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    text.Append(buffer, 0, read);
+                    if (text.Length > limit) throw new InvalidDataException("Cloud response is too large.");
+                }
+                return text.ToString();
+            }
+        }
+
+        private static ReminderYandexLink AllowedLink(ReminderYandexLink info, string method)
+        {
+            Uri uri;
+            if (info == null || info.Method != method || info.Templated ||
+                !Uri.TryCreate(info.Href, UriKind.Absolute, out uri) || uri.Scheme != Uri.UriSchemeHttps ||
+                uri.Port != 443 || !String.IsNullOrEmpty(uri.UserInfo) ||
+                !(uri.Host.EndsWith(".yandex.ru", StringComparison.OrdinalIgnoreCase) ||
+                  uri.Host.EndsWith(".yandex.net", StringComparison.OrdinalIgnoreCase) ||
+                  uri.Host.EndsWith(".yandex.com", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Unexpected Yandex Disk link.");
+            return info;
+        }
+    }
+
+    internal static class ReminderSyncWire
+    {
+        private static readonly System.Text.RegularExpressions.Regex Format =
+            new System.Text.RegularExpressions.Regex("^ph1-[0-9a-f]{64}-[1-9][0-9]*\\.json$",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        internal static bool IsChangeName(string name) { return name != null && Format.IsMatch(name); }
+    }
+
+    internal sealed class ReminderImmutableSyncTransport
+    {
+        private readonly IReminderSyncObjectStore store;
+        internal ReminderImmutableSyncTransport(IReminderSyncObjectStore store) { this.store = store; }
+
+        internal IList<ReminderSyncEnvelope> ReadAll()
+        {
+            var result = new List<ReminderSyncEnvelope>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string name in store.ListNames())
+            {
+                if (name == ReminderSyncSpace.ObjectName) continue;
+                if (!ReminderSyncWire.IsChangeName(name)) continue;
+                if (!seen.Add(name)) throw new InvalidDataException("Duplicate sync object name.");
+                result.Add(ReminderSyncEnvelope.Decode(name, store.Read(name)));
+            }
+            return result.AsReadOnly();
+        }
+
+        internal void PutImmutable(ReminderSyncEnvelope envelope)
+        {
+            string name = envelope.ObjectName();
+            store.CreateIfAbsent(name, envelope.Encode());
+            if (!store.Read(name).Equals(envelope.Encode(), StringComparison.Ordinal))
+                throw new InvalidDataException("Conflicting immutable cloud object.");
+        }
+    }
+
+    [DataContract]
+    internal sealed class ReminderSyncSpace
+    {
+        internal const string ObjectName = "ph-space-v1.json";
+        [DataMember(Name = "schemaVersion")] public int SchemaVersion = 1;
+        [DataMember(Name = "spaceId")] public string SpaceId;
+
+        private static void Validate(string id)
+        {
+            Guid parsed;
+            if (String.IsNullOrWhiteSpace(id) || !Guid.TryParseExact(id, "D", out parsed) ||
+                parsed.ToString("D") != id)
+                throw new InvalidDataException("Invalid cloud space identity.");
+        }
+
+        internal static ReminderSyncSpace Decode(string json)
+        {
+            if (String.IsNullOrWhiteSpace(json) || json.Length > 1024) throw new InvalidDataException("Invalid space marker.");
+            var value = (ReminderSyncSpace)new DataContractJsonSerializer(typeof(ReminderSyncSpace))
+                .ReadObject(new MemoryStream(new UTF8Encoding(false, true).GetBytes(json)));
+            if (value == null || value.SchemaVersion != 1) throw new InvalidDataException("Unsupported space marker.");
+            Validate(value.SpaceId);
+            return value;
+        }
+
+        internal string Encode()
+        {
+            Validate(SpaceId);
+            using (var stream = new MemoryStream())
+            {
+                new DataContractJsonSerializer(typeof(ReminderSyncSpace)).WriteObject(stream, this);
+                return new UTF8Encoding(false, true).GetString(stream.ToArray());
+            }
+        }
+    }
+
+    internal sealed class ReminderSyncSpaceStore
+    {
+        private readonly IReminderSyncObjectStore store;
+        internal ReminderSyncSpaceStore(IReminderSyncObjectStore store) { this.store = store; }
+
+        internal ReminderSyncSpace Inspect()
+        {
+            var names = store.ListNames();
+            if (!names.Contains(ReminderSyncSpace.ObjectName)) return null;
+            return ReminderSyncSpace.Decode(store.Read(ReminderSyncSpace.ObjectName));
+        }
+
+        internal ReminderSyncSpace Confirm(ReminderSyncSpace expected)
+        {
+            var current = Inspect();
+            if (!Same(current, expected)) throw new IOException("Cloud space changed; preview again.");
+            if (current != null) return current;
+            var proposed = new ReminderSyncSpace { SpaceId = Guid.NewGuid().ToString("D") };
+            store.CreateIfAbsent(ReminderSyncSpace.ObjectName, proposed.Encode());
+            var confirmed = ReminderSyncSpace.Decode(store.Read(ReminderSyncSpace.ObjectName));
+            if (!Same(confirmed, proposed)) throw new IOException("Cloud space was connected elsewhere; preview again.");
+            return confirmed;
+        }
+
+        internal void RequireBound(string spaceId)
+        {
+            var current = Inspect();
+            if (current == null || !String.Equals(current.SpaceId, spaceId, StringComparison.Ordinal))
+                throw new IOException("Cloud space identity changed or is missing.");
+        }
+
+        private static bool Same(ReminderSyncSpace left, ReminderSyncSpace right)
+        {
+            if (left == null || right == null) return left == right;
+            return String.Equals(left.SpaceId, right.SpaceId, StringComparison.Ordinal);
+        }
+    }
+
+    internal sealed class ReminderSyncFirstPreview
+    {
+        internal readonly ReminderInitialSeriesSync Plan;
+        internal readonly ReminderSyncSpace ObservedSpace;
+        internal readonly string BackupPath;
+        internal int LocalAdditions { get { return Plan.Preview.DownloadIds.Count; } }
+        internal int RemoteAdditions { get { return Plan.Preview.UploadIds.Count; } }
+        internal int Matching { get { return Plan.Preview.MatchingIds.Count; } }
+        internal int RemoteDeletions;
+        internal int RemoteOccurrences;
+        internal IList<string> Conflicts { get { return Plan.Preview.Conflicts; } }
+        internal bool CanProceed { get { return Plan.Preview.CanProceed; } }
+
+        internal ReminderSyncFirstPreview(ReminderInitialSeriesSync plan, ReminderSyncSpace observed, string backup)
+        {
+            Plan = plan; ObservedSpace = observed; BackupPath = backup;
+        }
+    }
+
+    internal sealed class ReminderSyncApplyResult
+    {
+        internal int Applied, Added, Updated, Deleted, SkippedOccurrences;
+        internal bool Changed { get { return Applied > 0; } }
+    }
+
+    internal sealed class ReminderSyncPassResult
+    {
+        internal int Applied, Uploaded;
+        internal bool MorePending;
+        internal int SkippedOccurrences;
+    }
+
+    // Synchronous, UI-independent client. The caller owns the background
+    // thread and user confirmation; this class never creates a space by itself.
+    internal sealed class ReminderSyncClient
+    {
+        private readonly SqliteReminderStore store;
+        private readonly ReminderImmutableSyncTransport transport;
+        private readonly ReminderSyncSpaceStore spaces;
+        private static readonly object SyncGate = new object();
+
+        internal ReminderSyncClient(SqliteReminderStore store, IReminderSyncObjectStore objects)
+        {
+            if (store == null || objects == null) throw new ArgumentNullException();
+            this.store = store;
+            transport = new ReminderImmutableSyncTransport(objects);
+            spaces = new ReminderSyncSpaceStore(objects);
+        }
+
+        internal ReminderSyncFirstPreview PrepareFirstSync(string backupPath)
+        {
+            lock (SyncGate) { return PrepareFirstSyncLocked(backupPath); }
+        }
+
+        private ReminderSyncFirstPreview PrepareFirstSyncLocked(string backupPath)
+        {
+            if (String.IsNullOrWhiteSpace(backupPath)) throw new ArgumentException("backupPath");
+            if (store.HasSyncBinding()) throw new InvalidOperationException("This reminder database is already connected to a cloud space.");
+            var inventory = transport.ReadAll();
+            var observed = spaces.Inspect();
+            var plan = ReminderInitialSeriesSync.Prepare(store, backupPath, inventory);
+            int occurrences = 0, deletions = 0;
+            var latest = new Dictionary<string, ReminderSyncEnvelope>(StringComparer.Ordinal);
+            foreach (var entry in inventory)
+            {
+                string key = entry.Collection + "\n" + entry.RecordId;
+                ReminderSyncEnvelope old;
+                if (!latest.TryGetValue(key, out old) || Compare(entry, old) > 0) latest[key] = entry;
+            }
+            foreach (var entry in latest.Values)
+            {
+                if (entry.Collection == "reminder_occurrences") occurrences++;
+                else if (entry.Payload == null) deletions++;
+            }
+            var preview = new ReminderSyncFirstPreview(plan, observed, Path.GetFullPath(backupPath));
+            preview.RemoteOccurrences = occurrences;
+            preview.RemoteDeletions = deletions;
+            return preview;
+        }
+
+        internal ReminderDocument ConfirmFirstSync(ReminderSyncFirstPreview preview)
+        {
+            lock (SyncGate) { return ConfirmFirstSyncLocked(preview); }
+        }
+
+        private ReminderDocument ConfirmFirstSyncLocked(ReminderSyncFirstPreview preview)
+        {
+            if (preview == null || !Object.ReferenceEquals(preview.Plan.Store, store))
+                throw new InvalidOperationException("The preview belongs to another database.");
+            if (!preview.CanProceed) throw new InvalidOperationException("Resolve preview conflicts first.");
+            var identity = spaces.Confirm(preview.ObservedSpace);
+            var inventory = transport.ReadAll();
+            return preview.Plan.Confirm(store, inventory, identity.SpaceId);
+        }
+
+        internal ReminderSyncPassResult Synchronize()
+        {
+            lock (SyncGate) { return SynchronizeLocked(); }
+        }
+
+        private ReminderSyncPassResult SynchronizeLocked()
+        {
+            string spaceId = store.ReadSyncBinding();
+            if (String.IsNullOrEmpty(spaceId)) throw new InvalidOperationException("Confirm first sync before exchange.");
+            spaces.RequireBound(spaceId);
+            var inventory = transport.ReadAll();
+            var applied = store.ApplyRemoteSeries(inventory, spaceId);
+            var pending = store.ReadPendingChanges(100);
+            int uploaded = 0;
+            foreach (var envelope in pending)
+            {
+                transport.PutImmutable(envelope);
+                store.AcknowledgePending(envelope);
+                uploaded++;
+            }
+            return new ReminderSyncPassResult
+            {
+                Applied = applied.Applied,
+                Uploaded = uploaded,
+                MorePending = store.HasPendingChanges(),
+                SkippedOccurrences = applied.SkippedOccurrences
+            };
+        }
+
+        internal static int Compare(ReminderSyncEnvelope left, ReminderSyncEnvelope right)
+        {
+            int order = left.Counter.CompareTo(right.Counter);
+            return order != 0 ? order : StringComparer.Ordinal.Compare(left.DeviceId, right.DeviceId);
+        }
+    }
+
     // First sync confirmation token: bound to the exact database instance,
-    // verified local backup and immutable remote inventory. Still isolated
-    // from the UI and transport until occurrence exchange is implemented.
+    // verified local backup and immutable remote inventory.
     internal sealed class ReminderInitialSeriesSync
     {
         private readonly SqliteReminderStore owner;
         private readonly Dictionary<string,ReminderSyncEnvelope> inventory;
         internal readonly ReminderFirstSyncSeriesPreview Preview;
         private readonly ReminderDocument local;
+        internal SqliteReminderStore Store { get { return owner; } }
 
         private ReminderInitialSeriesSync(SqliteReminderStore owner,
             Dictionary<string,ReminderSyncEnvelope> inventory,ReminderFirstSyncSeriesPreview preview,ReminderDocument local)
@@ -385,6 +1166,14 @@ namespace AppShelf
         {
             if(!Object.ReferenceEquals(store,owner)||!Preview.CanProceed)
                 throw new InvalidOperationException("First sync requires an unambiguous preview for this database.");
+            return Confirm(store,currentRecords,Guid.NewGuid().ToString("D"));
+        }
+
+        internal ReminderDocument Confirm(SqliteReminderStore store,IEnumerable<ReminderSyncEnvelope> currentRecords,
+            string spaceId)
+        {
+            if(!Object.ReferenceEquals(store,owner)||!Preview.CanProceed)
+                throw new InvalidOperationException("First sync requires an unambiguous preview for this database.");
             var current=Capture(currentRecords);
             if(current.Count!=inventory.Count) throw new IOException("Remote inventory changed; preview again.");
             foreach(var pair in inventory)
@@ -397,7 +1186,7 @@ namespace AppShelf
             ReminderDocument backedUp=SqliteReminderStore.ReadVerifiedDatabase(Preview.BackupPath,out backupRevision);
             if(backupRevision!=Preview.Revision||!SameDocument(backedUp,local))
                 throw new IOException("Backup changed; preview again.");
-            return store.CommitInitialSeries(Preview.Revision,local,LatestSeries(inventory));
+            return store.CommitInitialSeries(Preview.Revision,local,LatestSeries(inventory),spaceId);
         }
     }
 
@@ -541,9 +1330,15 @@ namespace AppShelf
         public void Dispose() { if(stmt!=IntPtr.Zero) { ReminderSqlConnection.sqlite3_finalize(stmt); stmt=IntPtr.Zero; } }
     }
 
-    // Transaction-scoped sync journal. The live reminder writer is not wired
-    // to it yet. All writes must share the enclosing SQLite transaction with
-    // the domain mutation; this class never commits on its own.
+    // Transaction-scoped sync journal. All writes share the enclosing SQLite
+    // transaction with the domain mutation; this class never commits on its own.
+    internal sealed class ReminderSyncRecordRow
+    {
+        internal string Collection, RecordId, DeviceId, Payload;
+        internal long Counter;
+        internal int SchemaVersion;
+    }
+
     internal sealed class ReminderSqlSyncJournal
     {
         private readonly ReminderSqlConnection db;
@@ -553,7 +1348,32 @@ namespace AppShelf
             db.RequireTransaction();
             db.Exec("CREATE TABLE IF NOT EXISTS sync_clock(id INTEGER PRIMARY KEY CHECK(id=1),device_id TEXT NOT NULL,counter INTEGER NOT NULL CHECK(counter>=0));"+
                 "CREATE TABLE IF NOT EXISTS sync_records(collection TEXT NOT NULL,record_id TEXT NOT NULL,device_id TEXT NOT NULL,counter INTEGER NOT NULL,schema_version INTEGER NOT NULL,payload TEXT,PRIMARY KEY(collection,record_id));"+
-                "CREATE TABLE IF NOT EXISTS sync_outbox(device_id TEXT NOT NULL,counter INTEGER NOT NULL,collection TEXT NOT NULL,record_id TEXT NOT NULL,schema_version INTEGER NOT NULL,payload TEXT,PRIMARY KEY(device_id,counter));");
+                "CREATE TABLE IF NOT EXISTS sync_outbox(device_id TEXT NOT NULL,counter INTEGER NOT NULL,collection TEXT NOT NULL,record_id TEXT NOT NULL,schema_version INTEGER NOT NULL,payload TEXT,PRIMARY KEY(device_id,counter));"+
+                "CREATE TABLE IF NOT EXISTS sync_connection(id INTEGER PRIMARY KEY CHECK(id=1),space_id TEXT NOT NULL);");
+        }
+
+        internal string BoundSpaceId()
+        {
+            db.RequireTransaction();
+            using(var read=db.Prepare("SELECT space_id FROM sync_connection WHERE id=1"))
+                return read.Next()?read.StringValue(0):null;
+        }
+
+        internal void BindSpace(string spaceId)
+        {
+            db.RequireTransaction();
+            Guid parsed;
+            if(String.IsNullOrWhiteSpace(spaceId)||!Guid.TryParseExact(spaceId,"D",out parsed)||
+                parsed.ToString("D")!=spaceId)
+                throw new InvalidDataException("Invalid cloud space identity.");
+            using(var write=db.Prepare("INSERT INTO sync_connection(id,space_id) VALUES(1,?1)"))
+            { write.Bind(1,spaceId); write.Run(); }
+        }
+
+        internal void RequireSpace(string spaceId)
+        {
+            if(!String.Equals(BoundSpaceId(),spaceId,StringComparison.Ordinal))
+                throw new IOException("Database is not bound to this cloud space.");
         }
 
         internal void EnsureClock()
@@ -567,6 +1387,27 @@ namespace AppShelf
         {
             using(var read=db.Prepare("SELECT (SELECT COUNT(*) FROM sync_clock)+(SELECT COUNT(*) FROM sync_records)+(SELECT COUNT(*) FROM sync_outbox)"))
                 return !read.Next()||read.Number(0)!=0;
+        }
+
+        internal void ObserveCounter(long counter)
+        {
+            db.RequireTransaction();
+            if(counter<1) throw new InvalidDataException("Invalid remote revision.");
+            string deviceId; long clock=Clock(out deviceId);
+            WriteClock(deviceId,Math.Max(clock,counter));
+        }
+
+        internal IList<ReminderSyncRecordRow> Records()
+        {
+            db.RequireTransaction();
+            var result=new List<ReminderSyncRecordRow>();
+            using(var read=db.Prepare("SELECT collection,record_id,device_id,counter,schema_version,payload FROM sync_records ORDER BY collection,record_id"))
+            while(read.Next())
+                result.Add(new ReminderSyncRecordRow {
+                    Collection=read.StringValue(0),RecordId=read.StringValue(1),DeviceId=read.StringValue(2),
+                    Counter=read.Number(3),SchemaVersion=checked((int)read.Number(4)),Payload=read.StringValue(5)
+                });
+            return result.AsReadOnly();
         }
 
         private static ReminderSyncEnvelope Read(ReminderSqlStatement row)
@@ -1056,6 +1897,15 @@ namespace AppShelf
             filename=Path.GetFullPath(filename);
             if(String.Equals(filename,path,StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Cannot restore a database from itself.");
+            lock(gate)
+            using(var probe=new ReminderSqlConnection(path,2))
+            {
+                probe.Exec("BEGIN IMMEDIATE;");
+                var journal=new ReminderSqlSyncJournal(probe);
+                bool connected=journal.HasHistory();
+                probe.Exec("COMMIT;");
+                if(connected) throw new IOException("Full restore is unavailable while cloud sync is connected. Use the connected device to restore individual reminders.");
+            }
             long ignored;
             ReminderDocument restored=ReadVerifiedDatabase(filename,out ignored);
             Save(restored);
@@ -1065,7 +1915,7 @@ namespace AppShelf
         // tombstone/receipt state are all committed in the same transaction.
         // This is not called by the live application yet.
         internal ReminderDocument CommitInitialSeries(long expectedRevision,ReminderDocument expected,
-            IDictionary<string,ReminderSyncEnvelope> latest)
+            IDictionary<string,ReminderSyncEnvelope> latest,string spaceId)
         {
             lock(gate)
             using(var db=new ReminderSqlConnection(path,2))
@@ -1076,7 +1926,8 @@ namespace AppShelf
                 if(actualRevision!=expectedRevision||!ReminderInitialSeriesSync.SameDocument(current,expected))
                     throw new IOException("Local data changed; preview again.");
                 var journal=new ReminderSqlSyncJournal(db);
-                if(journal.HasHistory()) throw new InvalidOperationException("Initial sync has already been recorded.");
+                if(journal.HasHistory()||journal.BoundSpaceId()!=null)
+                    throw new InvalidOperationException("Initial sync has already been recorded.");
                 var byId=new Dictionary<string,ReminderItem>(StringComparer.Ordinal);
                 foreach(var item in current.Reminders) byId.Add(item.Id,item);
                 var additions=new List<ReminderItem>();
@@ -1112,6 +1963,7 @@ namespace AppShelf
                     journal.RecordLocal("reminders",row.Id,series.Encode());
                 }
                 journal.EnsureClock();
+                journal.BindSpace(spaceId);
                 ReminderDocument merged=current.Stage();
                 additions.Sort(delegate(ReminderItem a,ReminderItem b) { return StringComparer.Ordinal.Compare(a.Id,b.Id); });
                 merged.Reminders.AddRange(additions);
@@ -1125,6 +1977,231 @@ namespace AppShelf
                 snapshot=next; revision=newRevision; version=merged.Version; boundary=merged.HistoryStartedLocal;
                 return merged;
             }
+        }
+
+        // Live-writer integration: only the root series row is a sync record.
+        // Delivery, completion and skip remain local and never become edits.
+        private static void JournalLocalChanges(ReminderSqlSyncJournal journal,
+            Dictionary<string,Entry> previous,Dictionary<string,Entry> next)
+        {
+            foreach(var pair in previous)
+            {
+                if(next.ContainsKey(pair.Key)) continue;
+                if(!String.IsNullOrEmpty(pair.Value.Item.ParentId)) continue;
+                if(journal.Current("reminders",pair.Key)!=null)
+                    journal.RecordLocal("reminders",pair.Key,null);
+            }
+            foreach(var pair in next)
+            {
+                ReminderItem item=pair.Value.Item;
+                if(!String.IsNullOrEmpty(item.ParentId)||ReminderStore.IsTaskClosed(item)) continue;
+                string payload;
+                try { payload=ReminderSyncSeries.Project(item).Encode(); }
+                catch(InvalidDataException) { continue; }
+                ReminderSyncEnvelope current=journal.Current("reminders",item.Id);
+                if(current!=null&&current.Payload==payload) continue;
+                journal.RecordLocal("reminders",item.Id,payload);
+            }
+        }
+
+        internal bool HasSyncBinding()
+        {
+            return ReadSyncBinding()!=null;
+        }
+
+        internal string ReadSyncBinding()
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("BEGIN IMMEDIATE;");
+                var journal=new ReminderSqlSyncJournal(db);
+                string spaceId=journal.BoundSpaceId();
+                db.Exec("COMMIT;");
+                return spaceId;
+            }
+        }
+
+        internal IList<ReminderSyncEnvelope> ReadPendingChanges(int limit)
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("BEGIN IMMEDIATE;");
+                var journal=new ReminderSqlSyncJournal(db);
+                IList<ReminderSyncEnvelope> pending=journal.Pending(limit);
+                db.Exec("COMMIT;");
+                return pending;
+            }
+        }
+
+        internal bool HasPendingChanges()
+        {
+            return ReadPendingChanges(1).Count!=0;
+        }
+
+        internal void AcknowledgePending(ReminderSyncEnvelope receipt)
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                var journal=new ReminderSqlSyncJournal(db);
+                journal.Acknowledge(receipt);
+                db.Exec("COMMIT;");
+            }
+        }
+
+        // Applies the latest remote series changes as one transaction. A
+        // malformed change, an incomplete cloud history or an incompatible
+        // same-ID row aborts the whole batch without touching local data.
+        internal ReminderSyncApplyResult ApplyRemoteSeries(IEnumerable<ReminderSyncEnvelope> records,string spaceId)
+        {
+            var all=new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
+            if(records==null) throw new ArgumentNullException("records");
+            foreach(var entry in records)
+            {
+                if(entry==null) throw new InvalidDataException("Missing immutable envelope.");
+                string name=entry.ObjectName();
+                var exact=ReminderSyncEnvelope.Decode(name,entry.Encode());
+                if(exact.Collection=="reminders"&&exact.Payload!=null) ReminderSyncPayload.DecodeSeries(exact);
+                ReminderSyncEnvelope old;
+                if(all.TryGetValue(name,out old)&&!old.SameEnvelope(exact))
+                    throw new InvalidDataException("Conflicting immutable revision.");
+                all[name]=exact;
+            }
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                long actualRevision;
+                ReminderDocument current=ReadDocument(db,out actualRevision);
+                var journal=new ReminderSqlSyncJournal(db);
+                journal.RequireSpace(spaceId);
+                RequireCompleteHistory(journal,all);
+                var latest=new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
+                foreach(var entry in all.Values)
+                {
+                    string key=entry.Collection+"\n"+entry.RecordId;
+                    ReminderSyncEnvelope old;
+                    if(!latest.TryGetValue(key,out old)||ReminderSyncClient.Compare(entry,old)>0)
+                        latest[key]=entry;
+                }
+                var result=new ReminderSyncApplyResult();
+                var before=Capture(current,null);
+                foreach(var entry in latest.Values)
+                {
+                    if(entry.Collection=="reminder_occurrences")
+                    {
+                        journal.ObserveCounter(entry.Counter);
+                        result.SkippedOccurrences++;
+                        continue;
+                    }
+                    if(entry.Collection!="reminders") throw new InvalidDataException("Unsupported sync collection.");
+                    bool changed=false;
+                    if(journal.ApplyRemote(entry,delegate {
+                        changed=MergeRemoteSeries(current,entry,result);
+                    })) { if(changed) result.Applied++; }
+                }
+                if(result.Changed)
+                {
+                    var after=Capture(current,before);
+                    WriteChanges(db,before,after);
+                    long newRevision=checked(actualRevision+1);
+                    using(var update=db.Prepare("UPDATE metadata SET revision=?1 WHERE id=1"))
+                    { update.Bind(1,newRevision); update.Run(); }
+                    db.Exec("COMMIT;");
+                    snapshot=after; revision=newRevision; version=current.Version; boundary=current.HistoryStartedLocal;
+                }
+                else db.Exec("COMMIT;");
+                return result;
+            }
+        }
+
+        private static void RequireCompleteHistory(ReminderSqlSyncJournal journal,
+            Dictionary<string,ReminderSyncEnvelope> inventory)
+        {
+            var pendingNames=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var pending in journal.Pending(Int32.MaxValue)) pendingNames.Add(pending.ObjectName());
+            foreach(var record in journal.Records())
+            {
+                ReminderSyncEnvelope expected=new ReminderSyncEnvelope { Collection=record.Collection,
+                    RecordId=record.RecordId,DeviceId=record.DeviceId,Counter=record.Counter,
+                    SchemaVersion=record.SchemaVersion,Payload=record.Payload };
+                string name=expected.ObjectName();
+                ReminderSyncEnvelope found;
+                if(pendingNames.Contains(name)&&!inventory.TryGetValue(name,out found)) continue;
+                if(!inventory.TryGetValue(name,out found)||!expected.SameEnvelope(found))
+                    throw new IOException("Cloud history is incomplete or does not match the local journal.");
+            }
+        }
+
+        private static bool MergeRemoteSeries(ReminderDocument document,ReminderSyncEnvelope entry,
+            ReminderSyncApplyResult result)
+        {
+            int root=-1;
+            for(int i=0;i<document.Reminders.Count;i++)
+                if(document.Reminders[i].Id==entry.RecordId) { root=i; break; }
+            if(entry.Payload==null)
+            {
+                if(root<0) return false;
+                if(!String.IsNullOrEmpty(document.Reminders[root].ParentId))
+                    throw new InvalidDataException("Remote deletion conflicts with a local occurrence.");
+                for(int i=document.Reminders.Count-1;i>=0;i--)
+                {
+                    ReminderItem row=document.Reminders[i];
+                    if(row.Id==entry.RecordId||row.ParentId==entry.RecordId) document.Reminders.RemoveAt(i);
+                }
+                result.Deleted++;
+                return true;
+            }
+            ReminderSyncSeries series=ReminderSyncPayload.DecodeSeries(entry);
+            ReminderItem candidate=series.ToLocalCandidate();
+            if(root<0)
+            {
+                document.Reminders.Add(candidate);
+                result.Added++;
+                return true;
+            }
+            ReminderItem existing=document.Reminders[root];
+            if(!String.IsNullOrEmpty(existing.ParentId))
+                throw new InvalidDataException("Remote series conflicts with a local occurrence.");
+            bool sameSchedule=SameWireSchedule(existing,candidate);
+            ReminderItem merged;
+            bool childrenRemoved=false;
+            if(sameSchedule)
+            {
+                merged=existing.Copy();
+                merged.Title=candidate.Title;
+                merged.ExplicitlyActive=candidate.Active;
+                merged.SyncAnchorLocal=existing.SyncAnchorLocal??existing.DueLocal;
+                bool consumed=existing.Repeat=="once"&&existing.OnceDeliveryConsumed==true;
+                merged.Active=candidate.Active&&!consumed;
+                if(!candidate.Active) merged.PendingAlert=false;
+            }
+            else
+            {
+                merged=candidate;
+                for(int i=document.Reminders.Count-1;i>=0;i--)
+                    if(document.Reminders[i].ParentId==entry.RecordId)
+                    { document.Reminders.RemoveAt(i); childrenRemoved=true; }
+            }
+            if(merged.SameState(existing)&&!childrenRemoved) return false;
+            document.Reminders[root]=merged;
+            result.Updated++;
+            return true;
+        }
+
+        private static bool SameWireSchedule(ReminderItem left,ReminderItem right)
+        {
+            if(left.Repeat!=right.Repeat) return false;
+            string leftAnchor=left.SyncAnchorLocal??left.DueLocal;
+            if(leftAnchor!=right.DueLocal) return false;
+            if(left.RepeatDay!=right.RepeatDay||left.RepeatMonth!=right.RepeatMonth||
+                left.RepeatWeekdays!=right.RepeatWeekdays) return false;
+            if(ReminderStore.HourlyInterval(left)!=ReminderStore.HourlyInterval(right)) return false;
+            return left.QuietHoursEnabled==right.QuietHoursEnabled&&
+                left.QuietStartHour==right.QuietStartHour&&left.QuietEndHour==right.QuietEndHour;
         }
 
         public void Save(ReminderDocument document)
@@ -1141,6 +2218,8 @@ namespace AppShelf
                     if(actualRevision!=revision||actualVersion!=version||actualBoundary!=boundary)
                         throw new IOException("Reminder database changed. Reload required.");
                     WriteChanges(db,snapshot,next);
+                    var journal=new ReminderSqlSyncJournal(db);
+                    if(journal.HasHistory()) JournalLocalChanges(journal,snapshot,next);
                     long newRevision=checked(revision+1);
                     using(var write=db.Prepare("UPDATE metadata SET revision=?1,document_version=?2,history_started=?3 WHERE id=1"))
                     {
@@ -1447,6 +2526,14 @@ namespace AppShelf
                 return new SqliteReminderStore(transition.DatabasePath).QueryHistory(from,until,seriesId,
                     rowOffset,seriesOffset,pageSize,expectedRevision);
             });
+        }
+        internal T WithSyncWriter<T>(Func<SqliteReminderStore,T> action)
+        {
+            lock(gate)
+            {
+                if(writer==null) throw new InvalidOperationException("Load a valid reminder profile before synchronization.");
+                return transition.WithActiveProfile(delegate { return action(writer); });
+            }
         }
         public string Signature()
         {

@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -849,6 +850,13 @@ namespace AppShelf
             if(storage==null) throw new ArgumentNullException("storage");
             IReminderStore previous=Storage; Storage=storage; return previous;
         }
+
+        internal static T WithSyncWriter<T>(Func<SqliteReminderStore,T> action)
+        {
+            var profile=Storage as SqliteProfileReminderStore;
+            if(profile==null) throw new InvalidOperationException("Cloud synchronization requires the SQLite reminder store.");
+            return profile.WithSyncWriter(action);
+        }
         internal static bool UsesProfileDatabase { get { return Storage is IProfileReminderStore; } }
         internal static ReminderDocument ReadPersisted(out string warning,out bool safeToSave)
         {
@@ -1232,6 +1240,15 @@ namespace AppShelf
         private bool _showReminderHistory;
         private int _reminderHistoryFilter;
         private int _reminderHistoryLimit = 100;
+        private Window _reminderSyncWindow;
+        private Button _reminderSyncConfirm;
+        private TextBlock _reminderSyncStatus;
+        private TextBlock _reminderSyncPreview;
+        private ReminderSyncFirstPreview _reminderSyncPrepared;
+        private ReminderSyncSettings _reminderSyncSettings;
+        private DispatcherTimer _reminderSyncTimer;
+        private DispatcherTimer _reminderSyncInitialTimer;
+        private int _reminderSyncBusy;
 
         private void InitializeReminders()
         {
@@ -1265,6 +1282,7 @@ namespace AppShelf
             _remindersTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
             _remindersTimer.Tick += delegate { ProcessReminderTick(); };
             _remindersTimer.Start();
+            StartReminderSyncTimer();
             ProcessReminderTick();
         }
 
@@ -2812,6 +2830,11 @@ namespace AppShelf
                 Width = 16, Height = 16, Stretch = Stretch.Uniform };
             refresh.Click += delegate { UpdateReminderList(); };
             actions.Children.Add(refresh);
+            Button sync = ActionButton(UiLanguage.T("Синхронизация…", "Sync…"), false);
+            sync.Margin = new Thickness(6, 0, 0, 0);
+            sync.ToolTip = UiLanguage.T("Подключить облако и синхронизировать напоминания", "Connect a cloud and synchronize reminders");
+            sync.Click += delegate { ShowReminderSyncWindow(); };
+            actions.Children.Add(sync);
             // Measure the two groups at their natural widths. Move the actions
             // as a group to row two when the available width is insufficient.
             Action arrangeToolbar = delegate
@@ -3451,6 +3474,396 @@ namespace AppShelf
             };
             dialog.Loaded += delegate { title.Focus(); title.CaretIndex = title.Text.Length; };
             dialog.ShowDialog();
+        }
+
+        private void StartReminderSyncTimer()
+        {
+            if (_reminderSyncTimer != null) return;
+            _reminderSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
+            _reminderSyncTimer.Tick += delegate { TryBackgroundReminderSync(false); };
+            _reminderSyncTimer.Start();
+            _reminderSyncInitialTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+            _reminderSyncInitialTimer.Tick += delegate
+            {
+                _reminderSyncInitialTimer.Stop();
+                _reminderSyncInitialTimer = null;
+                TryBackgroundReminderSync(false);
+            };
+            _reminderSyncInitialTimer.Start();
+        }
+
+        // Never let a failed cloud request block the local reminder UI.
+        private void TryBackgroundReminderSync(bool manual)
+        {
+            if (_remindersShuttingDown || Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
+            ReminderSyncSettings settings;
+            try { settings = ReminderSyncSettings.Load(); }
+            catch (Exception error) { ConfigStore.Log(error); Interlocked.Exchange(ref _reminderSyncBusy, 0); return; }
+            if (settings == null || !settings.IsConfigured)
+            {
+                Interlocked.Exchange(ref _reminderSyncBusy, 0);
+                return;
+            }
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    bool connected = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
+                    {
+                        return store.HasSyncBinding();
+                    });
+                    if (!connected)
+                    {
+                        if (manual) SetReminderSyncStatus(UiLanguage.T("Сначала подключите облако.", "Connect a cloud first."), false);
+                        return;
+                    }
+                    var result = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
+                    {
+                        return new ReminderSyncClient(store, settings.CreateStore()).Synchronize();
+                    });
+                    ReloadRemindersAfterCloudSync();
+                    string text = UiLanguage.T("Синхронизировано. Получено: ", "Synchronized. Received: ") + result.Applied +
+                        UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".";
+                    if (result.SkippedOccurrences > 0)
+                        text += UiLanguage.T(" Действия отдельных срабатываний этого устройства не переносятся.", " This device does not exchange single-occurrence actions yet.");
+                    if (result.MorePending)
+                        text += UiLanguage.T(" Остались неотправленные изменения; повторите синхронизацию.", " Some changes are still pending; retry the sync.");
+                    SetReminderSyncStatus(text, true);
+                }
+                catch (Exception error)
+                {
+                    ConfigStore.Log(error);
+                    SetReminderSyncStatus(UiLanguage.T("Синхронизация не выполнена: ", "Synchronization failed: ") + error.Message, false);
+                }
+                finally { Interlocked.Exchange(ref _reminderSyncBusy, 0); }
+            });
+        }
+
+        private void ReloadRemindersAfterCloudSync()
+        {
+            string warning;
+            bool safe;
+            ReminderDocument loaded = ReminderStore.ReadPersisted(out warning, out safe);
+            if (!safe || loaded == null) return;
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                _reminderDocument = loaded;
+                _remindersCanSave = true;
+                RefreshReminderViewsAfterMutation();
+            }));
+        }
+
+        private void SetReminderSyncStatus(string text, bool success)
+        {
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (_reminderSyncStatus == null) return;
+                _reminderSyncStatus.Text = text;
+                _reminderSyncStatus.Foreground = success ? WhiteBrush : new SolidColorBrush(Color.FromRgb(240, 148, 148));
+            }));
+        }
+
+        private static string ReminderSyncBackupPath()
+        {
+            string folder = Path.Combine(ConfigStore.DirectoryPath, "reminders-sync");
+            Directory.CreateDirectory(folder);
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            string path = Path.Combine(folder, "before-first-sync-" + stamp + ".sqlite");
+            for (int n = 2; File.Exists(path); n++)
+                path = Path.Combine(folder, "before-first-sync-" + stamp + "-" + n + ".sqlite");
+            return path;
+        }
+
+        private ReminderSyncSettings ReadReminderSyncForm(ComboBox provider, TextBox folder, TextBox login,
+            PasswordBox secret, ReminderSyncSettings existing)
+        {
+            string providerId = provider.SelectedIndex == 2 ? "yandex" : "webdav";
+            string url = (folder.Text ?? "").Trim();
+            string user = providerId == "yandex" ? "yandex" : (login.Text ?? "").Trim();
+            if (String.IsNullOrWhiteSpace(url)) throw new InvalidDataException(UiLanguage.T("Укажите адрес папки в облаке.", "Enter the cloud folder URL."));
+            string protectedPassword = null;
+            string password = secret.Password;
+            if (!String.IsNullOrEmpty(password)) protectedPassword = ReminderSyncSecret.Protect(password);
+            else if (existing != null && existing.Provider == providerId &&
+                existing.FolderUrl == url && existing.Username == user)
+                protectedPassword = existing.ProtectedPassword;
+            if (String.IsNullOrWhiteSpace(protectedPassword))
+                throw new InvalidDataException(providerId == "yandex"
+                    ? UiLanguage.T("Укажите OAuth-токен Яндекс Диска.", "Enter the Yandex Disk OAuth token.")
+                    : UiLanguage.T("Укажите пароль приложения WebDAV.", "Enter the WebDAV app password."));
+            var settings = new ReminderSyncSettings
+            {
+                Version = 1, Provider = providerId, FolderUrl = url, Username = user,
+                ProtectedPassword = protectedPassword
+            };
+            settings.CreateStore(); // Validate URL/login/secret before saving.
+            return settings;
+        }
+
+        private void ShowReminderSyncWindow()
+        {
+            if (_reminderSyncWindow != null)
+            {
+                _reminderSyncWindow.Activate();
+                return;
+            }
+            bool[] connectionState = new bool[1];
+            try { connectionState[0] = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.HasSyncBinding(); }); }
+            catch (Exception error) { ConfigStore.Log(error); }
+            ReminderSyncSettings existing = ReminderSyncSettings.Load();
+
+            Window dialog = NewReminderWindow(UiLanguage.T("Синхронизация напоминаний", "Reminder synchronization"), 600, 610);
+            dialog.MinHeight = 430;
+            dialog.Owner = this;
+            _reminderSyncWindow = dialog;
+            DockPanel root = new DockPanel { Margin = new Thickness(18) };
+            dialog.Content = root;
+            ScrollViewer scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            FluentUi.StyleSettingsScroll(scroll);
+            root.Children.Add(scroll);
+            StackPanel body = new StackPanel();
+            scroll.Content = body;
+
+            TextBlock title = Text(UiLanguage.T("Синхронизация напоминаний", "Reminder synchronization"), 23, WhiteBrush);
+            title.FontWeight = FontWeights.Bold;
+            body.Children.Add(title);
+            TextBlock help = Text(UiLanguage.T(
+                "Личное облако без регистрации в AppShelf. Создайте папку в облаке и укажите её HTTPS-адрес WebDAV. Перед первым объединением создаётся проверенная резервная копия базы напоминаний.",
+                "Use your own cloud without AppShelf registration. Create a folder in the cloud and enter its HTTPS WebDAV URL. A verified reminder database backup is created before the first merge."), 12, MutedBrush);
+            help.TextWrapping = TextWrapping.Wrap;
+            help.Margin = new Thickness(0, 6, 0, 12);
+            body.Children.Add(help);
+
+            TextBlock providerLabel = Text(UiLanguage.T("Провайдер", "Provider"), 12, MutedBrush);
+            body.Children.Add(providerLabel);
+            ComboBox provider = new ComboBox { MinHeight = 33, Margin = new Thickness(0, 3, 0, 10) };
+            provider.Items.Add(UiLanguage.T("Mail.ru Облако (WebDAV)", "Mail.ru Cloud (WebDAV)"));
+            provider.Items.Add(UiLanguage.T("Nextcloud или другой WebDAV", "Nextcloud or another WebDAV"));
+            provider.Items.Add(UiLanguage.T("Яндекс Диск (OAuth-токен)", "Yandex Disk (OAuth token)"));
+            provider.SelectedIndex = existing != null && existing.Provider == "yandex" ? 2 : 1;
+            body.Children.Add(provider);
+
+            TextBlock folderLabel = Text(UiLanguage.T("Папка WebDAV", "WebDAV folder"), 12, MutedBrush);
+            body.Children.Add(folderLabel);
+            TextBox folder = new TextBox { MinHeight = 30, Margin = new Thickness(0, 3, 0, 10) };
+            folder.Text = existing == null ? "" : existing.FolderUrl;
+            body.Children.Add(folder);
+
+            TextBlock loginLabel = Text(UiLanguage.T("Логин", "Login"), 12, MutedBrush);
+            body.Children.Add(loginLabel);
+            TextBox login = new TextBox { MinHeight = 30, Margin = new Thickness(0, 3, 0, 10) };
+            login.Text = existing == null || existing.Provider == "yandex" ? "" : existing.Username;
+            body.Children.Add(login);
+
+            TextBlock secretLabel = Text(UiLanguage.T("Пароль приложения или токен", "App password or token"), 12, MutedBrush);
+            body.Children.Add(secretLabel);
+            PasswordBox secret = new PasswordBox { MinHeight = 30, Margin = new Thickness(0, 3, 0, 4) };
+            body.Children.Add(secret);
+            TextBlock secretHint = Text(existing == null
+                ? UiLanguage.T("Пароль хранится локально и защищён Windows DPAPI.", "The password is stored locally and protected by Windows DPAPI.")
+                : UiLanguage.T("Оставьте поле пустым, чтобы сохранить прежний пароль.", "Leave empty to keep the saved password."), 11, MutedBrush);
+            secretHint.TextWrapping = TextWrapping.Wrap;
+            body.Children.Add(secretHint);
+
+            Action updateProvider = delegate
+            {
+                bool yandex = provider.SelectedIndex == 2;
+                login.IsEnabled = !yandex;
+                secretLabel.Text = yandex ? UiLanguage.T("OAuth-токен", "OAuth token") : UiLanguage.T("Пароль приложения", "App password");
+                folderLabel.Text = yandex ? UiLanguage.T("Папка на Диске", "Disk folder") : UiLanguage.T("Папка WebDAV", "WebDAV folder");
+                folder.ToolTip = yandex ? "disk:/AppShelf" : "https://webdav.cloud.mail.ru/AppShelf/";
+            };
+            provider.SelectionChanged += delegate { updateProvider(); };
+            updateProvider();
+
+            _reminderSyncStatus = Text(connectionState[0] ? UiLanguage.T("Облако уже подключено.", "The cloud is already connected.") : "", 12, MutedBrush);
+            _reminderSyncStatus.TextWrapping = TextWrapping.Wrap;
+            _reminderSyncStatus.Margin = new Thickness(0, 12, 0, 4);
+            body.Children.Add(_reminderSyncStatus);
+            _reminderSyncPreview = Text("", 12, MutedBrush);
+            _reminderSyncPreview.TextWrapping = TextWrapping.Wrap;
+            _reminderSyncPreview.Margin = new Thickness(0, 0, 0, 8);
+            body.Children.Add(_reminderSyncPreview);
+
+            WrapPanel buttons = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            body.Children.Add(buttons);
+            Button preview = ActionButton(connectionState[0]
+                ? UiLanguage.T("Проверить подключение", "Check connection")
+                : UiLanguage.T("Проверить и показать объединение", "Preview merge"), true);
+            preview.Margin = new Thickness(0, 0, 6, 6);
+            buttons.Children.Add(preview);
+            _reminderSyncConfirm = ActionButton(UiLanguage.T("Подключить и объединить", "Connect and merge"), false);
+            _reminderSyncConfirm.Margin = new Thickness(0, 0, 6, 6);
+            _reminderSyncConfirm.IsEnabled = false;
+            buttons.Children.Add(_reminderSyncConfirm);
+            Button synchronize = ActionButton(UiLanguage.T("Синхронизировать сейчас", "Synchronize now"), false);
+            synchronize.Margin = new Thickness(0, 0, 6, 6);
+            synchronize.IsEnabled = connectionState[0];
+            buttons.Children.Add(synchronize);
+            Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
+            close.Margin = new Thickness(0, 0, 0, 6);
+            close.Click += delegate { dialog.Close(); };
+            buttons.Children.Add(close);
+
+            Action<bool> setBusy = delegate(bool busy)
+            {
+                if (_reminderSyncWindow == null || _reminderSyncConfirm == null || _reminderSyncStatus == null) return;
+                preview.IsEnabled = !busy;
+                synchronize.IsEnabled = !busy && connectionState[0];
+                _reminderSyncConfirm.IsEnabled = !busy && !connectionState[0] && _reminderSyncPrepared != null && _reminderSyncPrepared.CanProceed;
+                if (busy) _reminderSyncStatus.Text = UiLanguage.T("Выполняется…", "Working…");
+            };
+
+            preview.Click += delegate
+            {
+                ReminderSyncSettings configured;
+                try { configured = ReadReminderSyncForm(provider, folder, login, secret, existing); }
+                catch (Exception error) { _reminderSyncStatus.Text = error.Message; return; }
+                if (connectionState[0])
+                {
+                    setBusy(true);
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        try
+                        {
+                            var result = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
+                            {
+                                return new ReminderSyncClient(store, configured.CreateStore()).Synchronize();
+                            });
+                            configured.Save(); _reminderSyncSettings = configured;
+                            SetReminderSyncStatus(UiLanguage.T("Подключение работает. Получено: ", "Connection works. Received: ") +
+                                result.Applied + UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".", true);
+                            ReloadRemindersAfterCloudSync();
+                        }
+                        catch (Exception error)
+                        {
+                            ConfigStore.Log(error);
+                            SetReminderSyncStatus(UiLanguage.T("Проверка не удалась: ", "Check failed: ") + error.Message, false);
+                        }
+                        finally { Dispatcher.BeginInvoke(new Action(delegate { setBusy(false); })); }
+                    });
+                    return;
+                }
+                string backup = ReminderSyncBackupPath();
+                setBusy(true);
+                _reminderSyncPrepared = null;
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try
+                    {
+                        var prepared = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
+                        {
+                            return new ReminderSyncClient(store, configured.CreateStore()).PrepareFirstSync(backup);
+                        });
+                        configured.Save(); _reminderSyncSettings = configured;
+                        Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            _reminderSyncPrepared = prepared;
+                            _reminderSyncPreview.Text = UiLanguage.T("Будет добавлено на этом ПК: ", "Added on this PC: ") + prepared.LocalAdditions +
+                                UiLanguage.T(". Будет отправлено в облако: ", ". Uploaded to the cloud: ") + prepared.RemoteAdditions +
+                                UiLanguage.T(". Совпадает: ", ". Matching: ") + prepared.Matching +
+                                UiLanguage.T(". Удалений в облаке: ", ". Remote deletions: ") + prepared.RemoteDeletions +
+                                UiLanguage.T(". Конфликтов: ", ". Conflicts: ") + prepared.Conflicts.Count + "." +
+                                UiLanguage.T("\nРезервная копия: ", "\nBackup: ") + prepared.BackupPath;
+                            if (prepared.Conflicts.Count != 0)
+                                _reminderSyncPreview.Text += UiLanguage.T("\nОбъединение заблокировано. Разрешите конфликты вручную.", "\nMerge is blocked. Resolve the conflicts manually.");
+                            if (prepared.RemoteOccurrences != 0)
+                                _reminderSyncPreview.Text += UiLanguage.T("\nВ облаке есть действия отдельных срабатываний; они не переносятся на Windows и останутся только на Android.", "\nCloud single-occurrence actions are not transferred to Windows and remain Android-only.");
+                            setBusy(false);
+                        }));
+                    }
+                    catch (Exception error)
+                    {
+                        ConfigStore.Log(error);
+                        SetReminderSyncStatus(UiLanguage.T("Не удалось построить предварительный просмотр: ", "Could not build the preview: ") + error.Message, false);
+                        Dispatcher.BeginInvoke(new Action(delegate { setBusy(false); }));
+                    }
+                });
+            };
+
+            _reminderSyncConfirm.Click += delegate
+            {
+                ReminderSyncFirstPreview prepared = _reminderSyncPrepared;
+                ReminderSyncSettings configured = _reminderSyncSettings;
+                if (prepared == null || configured == null || !prepared.CanProceed) return;
+                setBusy(true);
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try
+                    {
+                        ReminderDocument merged = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
+                        {
+                            var client = new ReminderSyncClient(store, configured.CreateStore());
+                            var document = client.ConfirmFirstSync(prepared);
+                            // Upload local rows after the additive merge; a failed
+                            // upload leaves the durable outbox for the next pass.
+                            try { client.Synchronize(); } catch (Exception uploadError) { ConfigStore.Log(uploadError); }
+                            return document;
+                        });
+                        Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            _reminderDocument = merged;
+                            _remindersCanSave = true;
+                            RefreshReminderViewsAfterMutation();
+                            _reminderSyncPreview.Text = UiLanguage.T("Первое объединение выполнено. Резервная копия сохранена.", "The first merge is complete. The backup is saved.");
+                            _reminderSyncStatus.Text = UiLanguage.T("Облако подключено.", "The cloud is connected.");
+                            _reminderSyncStatus.Foreground = WhiteBrush;
+                            _reminderSyncConfirm.IsEnabled = false;
+                            connectionState[0] = true;
+                            synchronize.IsEnabled = true;
+                            setBusy(false);
+                        }));
+                    }
+                    catch (Exception error)
+                    {
+                        ConfigStore.Log(error);
+                        SetReminderSyncStatus(UiLanguage.T("Объединение не выполнено: ", "Merge failed: ") + error.Message, false);
+                        Dispatcher.BeginInvoke(new Action(delegate { setBusy(false); }));
+                    }
+                });
+            };
+
+            synchronize.Click += delegate
+            {
+                ReminderSyncSettings configured;
+                try { configured = ReadReminderSyncForm(provider, folder, login, secret, existing); }
+                catch (Exception error) { _reminderSyncStatus.Text = error.Message; return; }
+                setBusy(true);
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try
+                    {
+                        var result = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
+                        {
+                            return new ReminderSyncClient(store, configured.CreateStore()).Synchronize();
+                        });
+                        configured.Save(); _reminderSyncSettings = configured;
+                        ReloadRemindersAfterCloudSync();
+                        string text = UiLanguage.T("Синхронизировано. Получено: ", "Synchronized. Received: ") + result.Applied +
+                            UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".";
+                        if (result.SkippedOccurrences > 0)
+                            text += UiLanguage.T(" Действия отдельных срабатываний не переносятся на Windows.", " Single-occurrence actions are not transferred to Windows.");
+                        if (result.MorePending) text += UiLanguage.T(" Повторите синхронизацию.", " Synchronize again.");
+                        SetReminderSyncStatus(text, true);
+                    }
+                    catch (Exception error)
+                    {
+                        ConfigStore.Log(error);
+                        SetReminderSyncStatus(UiLanguage.T("Синхронизация не выполнена: ", "Synchronization failed: ") + error.Message, false);
+                    }
+                    finally { Dispatcher.BeginInvoke(new Action(delegate { setBusy(false); })); }
+                });
+            };
+
+            dialog.Closed += delegate
+            {
+                _reminderSyncWindow = null;
+                _reminderSyncConfirm = null;
+                _reminderSyncStatus = null;
+                _reminderSyncPreview = null;
+                _reminderSyncPrepared = null;
+            };
+            dialog.Show();
         }
     }
 }

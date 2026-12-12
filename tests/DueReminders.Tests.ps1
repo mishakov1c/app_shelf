@@ -1541,6 +1541,159 @@ public static class DueReminderTests
         Console.WriteLine("PASS: confirmed first-sync additive merge, backup intact, atomic journal and stale preview rejection");
     }
 
+    private static void CloudSyncCore()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-core");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite");
+        long ignoredRevision;
+        var due=new DateTime(2027,3,1,9,0,0);
+        var daily=HistoryItem("pc-daily","daily",due);
+        var once=HistoryItem("pc-once","once",due.AddHours(2));
+        var document=new ReminderDocument { HistoryStartedLocal="2026-12-01T00:00:00" };
+        document.Reminders.Add(daily); document.Reminders.Add(once);
+        SqliteReminderStore.Create(path,document);
+        var store=new SqliteReminderStore(path);
+        var cloud=new FakeSyncStore();
+        var client=new ReminderSyncClient(store,cloud);
+        string backup=Path.Combine(folder,"before-first-sync.sqlite");
+        var preview=client.PrepareFirstSync(backup);
+        Assert(File.Exists(backup)&&preview.CanProceed&&preview.RemoteAdditions==2&&
+            preview.LocalAdditions==0&&preview.RemoteDeletions==0,"First sync preview lost local additions");
+        var merged=client.ConfirmFirstSync(preview);
+        Assert(merged.Reminders.Count==2&&store.ReadSyncBinding()!=null&&
+            cloud.Names().Contains(ReminderSyncSpace.ObjectName),"First sync did not bind the cloud space atomically");
+        var uploaded=client.Synchronize();
+        Assert(uploaded.Uploaded==2&&!store.HasPendingChanges()&&cloud.ChangeCount()==2,
+            "Initial upload did not acknowledge both local reminders");
+        string space=store.ReadSyncBinding();
+
+        var live=store.ReadSnapshot(out ignoredRevision);
+        var localDaily=live.Reminders.Find(delegate(ReminderItem row){ return row.Id==daily.Id; });
+        localDaily.Title="Local edited title";
+        store.Save(live);
+        var pending=store.ReadPendingChanges(10);
+        Assert(pending.Count==1&&pending[0].RecordId==daily.Id&&pending[0].Payload.Contains("Local edited title"),
+            "Local edit did not enter the durable outbox");
+        client.Synchronize();
+        Assert(!store.HasPendingChanges()&&cloud.ChangeCount()==3,"Local edit was not uploaded");
+
+        // Delivery and completion are local and must not create a cloud edit.
+        live=store.ReadSnapshot(out ignoredRevision);
+        int index=live.Reminders.FindIndex(delegate(ReminderItem row){ return row.Id==once.Id; });
+        live.Reminders[index]=ReminderStore.AfterOccurrence(live.Reminders[index],due.AddHours(2));
+        store.Save(live);
+        Assert(!store.HasPendingChanges(),"One-off delivery became a synchronized change");
+        live=store.ReadSnapshot(out ignoredRevision);
+        index=live.Reminders.FindIndex(delegate(ReminderItem row){ return row.Id==once.Id; });
+        live.Reminders[index].TaskCompleted=true; live.Reminders[index].CompletedLocal=ReminderStore.ToValue(due.AddHours(2));
+        store.Save(live);
+        Assert(!store.HasPendingChanges(),"Task completion became a synchronized change");
+
+        // A newer remote edit changes only the shared fields and preserves the
+        // local delivery state of the same one-off reminder.
+        var phoneOnce=HistoryItem(once.Id,"once",due.AddHours(2));
+        phoneOnce.Title="Phone title";
+        var remoteEdit=new ReminderSyncEnvelope { Collection="reminders",RecordId=once.Id,DeviceId="phone",
+            Counter=50,SchemaVersion=1,Payload=ReminderSyncSeries.Project(phoneOnce).Encode() };
+        cloud.Put(remoteEdit);
+        var applied=client.Synchronize();
+        Assert(applied.Applied==1,"Remote edit was not applied");
+        live=store.ReadSnapshot(out ignoredRevision);
+        var onceRow=live.Reminders.Find(delegate(ReminderItem row){ return row.Id==once.Id; });
+        Assert(onceRow.Title=="Phone title"&&!onceRow.Active&&onceRow.OnceDeliveryConsumed==true&&onceRow.TaskCompleted==true,
+            "Remote title edit replayed a delivered one-off reminder");
+
+        // A newer remote tombstone removes the local series explicitly.
+        var remoteDelete=new ReminderSyncEnvelope { Collection="reminders",RecordId=daily.Id,DeviceId="phone",
+            Counter=51,SchemaVersion=1,Payload=null };
+        cloud.Put(remoteDelete);
+        client.Synchronize();
+        live=store.ReadSnapshot(out ignoredRevision);
+        Assert(live.Reminders.Find(delegate(ReminderItem row){ return row.Id==daily.Id; })==null,
+            "Remote deletion did not remove the local reminder");
+
+        // Missing acknowledged history must block the exchange before mutation.
+        string missing=cloud.FindObjectForRecord(daily.Id,false);
+        Assert(missing!=null,"Acknowledged tombstone was not found");
+        string removed=cloud.Remove(missing);
+        bool refused=false;
+        try { client.Synchronize(); } catch(IOException) { refused=true; }
+        Assert(refused,"Incomplete cloud history was accepted");
+        cloud.PutRaw(missing,removed);
+
+        // Single-occurrence actions remain Android-only and must not be treated
+        // as corruption or silently applied to a different local model.
+        var occurrence=new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId="occ-test",DeviceId="phone",
+            Counter=60,SchemaVersion=1,Payload="{\"id\":\"occ-test\",\"seriesId\":\"pc-daily\",\"originalSlot\":\"2027-03-01T09:00:00\",\"state\":\"skipped\",\"effectiveLocal\":null}" };
+        cloud.Put(occurrence);
+        var skipped=client.Synchronize();
+        Assert(skipped.SkippedOccurrences==1,"Occurrence action was not reported as unsupported");
+
+        // A different space marker must not silently receive local history.
+        string marker=cloud.Read(ReminderSyncSpace.ObjectName);
+        cloud.PutRaw(ReminderSyncSpace.ObjectName,
+            new ReminderSyncSpace { SpaceId=Guid.NewGuid().ToString("D") }.Encode());
+        refused=false;
+        try { client.Synchronize(); } catch(IOException) { refused=true; }
+        Assert(refused,"A different cloud space was accepted");
+        cloud.PutRaw(ReminderSyncSpace.ObjectName,marker);
+        Assert(store.ReadSyncBinding()==space,"Cloud space binding changed after a rejected request");
+
+        string secret=ReminderSyncSecret.Protect("app-password");
+        Assert(secret!="app-password"&&ReminderSyncSecret.Unprotect(secret)=="app-password",
+            "DPAPI round trip failed");
+        Assert(ignoredRevision>0,"Snapshot revision missing");
+        Console.WriteLine("PASS: cloud sync preview, verified backup, journal, merge, deletion, stale history and space binding");
+    }
+
+    private sealed class FakeSyncStore : IReminderSyncObjectStore
+    {
+        private readonly Dictionary<string,string> files=new Dictionary<string,string>(StringComparer.Ordinal);
+        public IList<string> Names()
+        {
+            var result=new List<string>(files.Keys); result.Sort(StringComparer.Ordinal); return result;
+        }
+        public IList<string> ListNames() { return Names(); }
+        public string Read(string name)
+        {
+            string value;
+            if(!files.TryGetValue(name,out value)) throw new IOException("Missing fake object.");
+            return value;
+        }
+        public void CreateIfAbsent(string name,string content)
+        {
+            string existing;
+            if(files.TryGetValue(name,out existing))
+            {
+                if(existing!=content) throw new InvalidDataException("Conflicting fake object.");
+                return;
+            }
+            files[name]=content;
+        }
+        public void Put(ReminderSyncEnvelope envelope) { files[envelope.ObjectName()]=envelope.Encode(); }
+        public void PutRaw(string name,string content) { files[name]=content; }
+        public string Remove(string name)
+        {
+            string value=files[name]; files.Remove(name); return value;
+        }
+        public int ChangeCount()
+        {
+            int count=0; foreach(string name in files.Keys) if(ReminderSyncWire.IsChangeName(name)) count++;
+            return count;
+        }
+        public string FindObjectForRecord(string id,bool live)
+        {
+            foreach(var pair in files)
+            {
+                if(!ReminderSyncWire.IsChangeName(pair.Key)) continue;
+                var envelope=ReminderSyncEnvelope.Decode(pair.Key,pair.Value);
+                if(envelope.RecordId==id&&((envelope.Payload==null)!=live)) return pair.Key;
+            }
+            return null;
+        }
+    }
+
     private static void PocketHubSeriesWirePayload()
     {
         var e=new ReminderSyncEnvelope { Collection="reminders",RecordId="phone-123",DeviceId="abc",
@@ -1854,6 +2007,7 @@ public static class DueReminderTests
         SqliteSyncJournalTransactions();
         PocketHubSeriesWirePayload();
         SqliteConfirmedInitialSeriesMerge();
+        CloudSyncCore();
         ExplicitReminderEnableIntent();
         CommonSyncScheduleProjection();
         SqliteHistoryUi();
