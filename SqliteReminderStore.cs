@@ -493,6 +493,21 @@ namespace AppShelf
             }
         }
 
+        // The initial sync preview must be built from the exact verified
+        // backup, never independently read from a moving live database.
+        // No cloud access or write to the live profile occurs here.
+        internal ReminderDocument PrepareFirstSyncSnapshot(string destination,out long snapshotRevision)
+        {
+            lock(gate)
+            {
+                long captured=CreateSnapshot(destination);
+                ReminderDocument document=ReadVerifiedDatabase(destination,out snapshotRevision);
+                if(snapshotRevision!=captured||ReadRevision()!=captured)
+                    throw new IOException("Reminder database changed during sync preparation. Preview again.");
+                return document;
+            }
+        }
+
         // Restore logical data through the current writer transaction. Do not
         // replace the live database file or rewind its revision: other loaded
         // writers must continue to detect stale state after rollback.

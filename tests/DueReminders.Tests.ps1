@@ -1374,6 +1374,37 @@ public static class DueReminderTests
         Console.WriteLine("PASS: SQLite 100k online snapshot, committed-only backup, portable JSON/ZIP, transactional rollback, monotonic revision, stale writer, lock/corrupt backup rejection");
     }
 
+    private static void SqliteFirstSyncPreparation()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"sqlite-first-sync");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite"), backup=Path.Combine(folder,"before-sync.sqlite");
+        var original=new ReminderDocument { HistoryStartedLocal="2026-12-01T00:00:00" };
+        var first=HistoryItem("existing-pc-id","daily",new DateTime(2026,12,12,9,0,0));
+        var second=HistoryItem("another-pc-id","once",new DateTime(2026,12,12,11,0,0));
+        first.Title=second.Title="Same title, distinct reminders";
+        original.Reminders.Add(first); original.Reminders.Add(second);
+        SqliteReminderStore.Create(path,original);
+        var store=new SqliteReminderStore(path);
+        long revision;
+        var prepared=store.PrepareFirstSyncSnapshot(backup,out revision);
+        Assert(revision==1&&prepared.Reminders.Count==2&&File.Exists(backup),
+            "First sync did not create a coherent backup");
+        Assert(prepared.Reminders[0].SameState(first)&&prepared.Reminders[1].SameState(second),
+            "First sync preparation changed reminders");
+        long actual;
+        var backedUp=new SqliteReminderStore(backup).ReadSnapshot(out actual);
+        Assert(actual==revision&&backedUp.Reminders[0].SameState(first)&&backedUp.Reminders[1].SameState(second),
+            "Backup must contain the preview's exact data");
+        bool refused=false;
+        try { store.PrepareFirstSyncSnapshot(backup,out actual); } catch(IOException) { refused=true; }
+        Assert(refused,"First sync overwrote an existing backup");
+        var unchanged=store.ReadSnapshot(out actual);
+        Assert(actual==revision&&unchanged.Reminders[0].SameState(first)&&unchanged.Reminders[1].SameState(second),
+            "Failed first-sync preparation modified live reminders");
+        Console.WriteLine("PASS: first-sync verified backup and immutable preview source");
+    }
+
     private static void SqliteStartupSelection()
     {
         string directory=Path.Combine(ConfigStore.DirectoryPath,"sqlite-startup-selection");
@@ -1496,6 +1527,7 @@ public static class DueReminderTests
         SqliteStorage();
         SqliteProfileTransition();
         SqliteBackupAndRollback();
+        SqliteFirstSyncPreparation();
         SqliteHistoryUi();
         SqliteStartupSelection();
     }
