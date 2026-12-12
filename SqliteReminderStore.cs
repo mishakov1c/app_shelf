@@ -974,13 +974,14 @@ namespace AppShelf
 
     internal sealed class ReminderSyncConflict
     {
-        internal string RecordId, Reason;
-        internal ReminderSyncConflict(string id,string reason) { RecordId=id; Reason=reason; }
+        internal string RecordId, Code, Reason;
+        internal ReminderSyncConflict(string id,string code,string reason) { RecordId=id; Code=code; Reason=reason; }
     }
 
     internal sealed class ReminderSyncConflictException : Exception
     {
-        internal ReminderSyncConflictException(string message) : base(message) { }
+        internal readonly string Code;
+        internal ReminderSyncConflictException(string code,string message) : base(message) { Code=code; }
     }
 
     internal sealed class ReminderSyncApplyResult
@@ -2131,7 +2132,7 @@ namespace AppShelf
                     {
                         // Keep the local record and its journal revision. Other
                         // independent records still apply in this transaction.
-                        result.Conflicts.Add(new ReminderSyncConflict(entry.RecordId,conflict.Message));
+                        result.Conflicts.Add(new ReminderSyncConflict(entry.RecordId,conflict.Code,conflict.Message));
                     }
                 }
                 if(result.Changed)
@@ -2189,13 +2190,13 @@ namespace AppShelf
                 if(root<0)
                 {
                     if(HasLocalOccurrenceData(document,entry.RecordId))
-                        throw new ReminderSyncConflictException("Remote deletion conflicts with local occurrence history.");
+                        throw new ReminderSyncConflictException("delete","Remote deletion conflicts with local occurrence history.");
                     return false;
                 }
                 if(!String.IsNullOrEmpty(document.Reminders[root].ParentId))
-                    throw new ReminderSyncConflictException("Remote deletion conflicts with a local occurrence.");
+                    throw new ReminderSyncConflictException("occurrence","Remote deletion conflicts with a local occurrence.");
                 if(HasLocalOccurrenceData(document,entry.RecordId))
-                    throw new ReminderSyncConflictException("Remote deletion conflicts with local occurrence actions.");
+                    throw new ReminderSyncConflictException("delete","Remote deletion conflicts with local occurrence actions.");
                 for(int i=document.Reminders.Count-1;i>=0;i--)
                 {
                     ReminderItem row=document.Reminders[i];
@@ -2214,11 +2215,11 @@ namespace AppShelf
             }
             ReminderItem existing=document.Reminders[root];
             if(!String.IsNullOrEmpty(existing.ParentId))
-                throw new ReminderSyncConflictException("Remote series conflicts with a local occurrence.");
+                throw new ReminderSyncConflictException("occurrence","Remote series conflicts with a local occurrence.");
             bool sameSchedule=SameWireSchedule(existing,candidate);
             if(!sameSchedule&&(ReminderSyncSeries.IsLocalOnly(existing)||
                 (existing.ExcludedSlots!=null&&existing.ExcludedSlots.Length!=0)))
-                throw new ReminderSyncConflictException("Remote schedule change conflicts with local occurrence actions.");
+                throw new ReminderSyncConflictException("schedule","Remote schedule change conflicts with local occurrence actions.");
             ReminderItem merged;
             bool childrenRemoved=false;
             if(sameSchedule)

@@ -1626,7 +1626,7 @@ public static class DueReminderTests
         cloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId=b.Id,DeviceId="phone",
             Counter=21,SchemaVersion=1,Payload=ReminderSyncSeries.Project(title).Encode() });
         var first=client.Synchronize();
-        Assert(first.ConflictCount==1&&first.Applied==1,
+        Assert(first.ConflictCount==1&&first.Applied==1&&first.Conflicts[0].Code=="schedule",
             "One conflicting series blocked an independent incoming record");
         long afterFirst; var firstLive=store.ReadSnapshot(out afterFirst);
         var conflictRow=firstLive.Reminders.Find(delegate(ReminderItem row){return row.Id==a.Id;});
@@ -1643,7 +1643,7 @@ public static class DueReminderTests
         cloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId=a.Id,DeviceId="phone",
             Counter=30,SchemaVersion=1,Payload=null });
         var deletion=client.Synchronize();
-        Assert(deletion.ConflictCount==1,"Remote deletion was applied over local exclusions");
+        Assert(deletion.ConflictCount==1&&deletion.Conflicts[0].Code=="delete","Remote deletion was applied over local exclusions");
         long afterDelete; var still=store.ReadSnapshot(out afterDelete);
         Assert(still.Reminders.Find(delegate(ReminderItem row){return row.Id==a.Id;})!=null,
             "Conflicting deletion removed local series");

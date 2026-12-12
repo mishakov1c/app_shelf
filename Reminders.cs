@@ -3505,6 +3505,20 @@ namespace AppShelf
                 UiLanguage.T(". Локальные записи сохранены без изменений", ". Local records were kept unchanged");
             if (shown > 0) text += ": " + ids;
             if (result.Conflicts.Count > shown) text += "…";
+            string reason = "";
+            switch (result.Conflicts[0].Code)
+            {
+                case "schedule":
+                    reason = UiLanguage.T("Изменено расписание, локальные исключения сохранены.", "Schedule changed; local exclusions were preserved.");
+                    break;
+                case "delete":
+                    reason = UiLanguage.T("Удалённая серия содержит локальные срабатывания.", "The remote series has local occurrence actions.");
+                    break;
+                case "occurrence":
+                    reason = UiLanguage.T("Конфликт с локальным отдельным срабатыванием.", "Conflict with a local occurrence.");
+                    break;
+            }
+            if (reason.Length != 0) text += " " + reason;
             return text + ".";
         }
 
