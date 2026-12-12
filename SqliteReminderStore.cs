@@ -302,6 +302,105 @@ namespace AppShelf
         }
     }
 
+    // First sync confirmation token: bound to the exact database instance,
+    // verified local backup and immutable remote inventory. Still isolated
+    // from the UI and transport until occurrence exchange is implemented.
+    internal sealed class ReminderInitialSeriesSync
+    {
+        private readonly SqliteReminderStore owner;
+        private readonly Dictionary<string,ReminderSyncEnvelope> inventory;
+        internal readonly ReminderFirstSyncSeriesPreview Preview;
+        private readonly ReminderDocument local;
+
+        private ReminderInitialSeriesSync(SqliteReminderStore owner,
+            Dictionary<string,ReminderSyncEnvelope> inventory,ReminderFirstSyncSeriesPreview preview,ReminderDocument local)
+        {
+            this.owner=owner; this.inventory=inventory; Preview=preview; this.local=local;
+        }
+
+        private static Dictionary<string,ReminderSyncEnvelope> Capture(IEnumerable<ReminderSyncEnvelope> records)
+        {
+            if(records==null) throw new ArgumentNullException("records");
+            var copy=new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
+            foreach(var entry in records)
+            {
+                if(entry==null) throw new InvalidDataException("Missing immutable envelope.");
+                string name=entry.ObjectName();
+                var exact=ReminderSyncEnvelope.Decode(name,entry.Encode());
+                if(exact.Collection=="reminders"&&exact.Payload!=null) ReminderSyncPayload.DecodeSeries(exact);
+                ReminderSyncEnvelope old;
+                if(copy.TryGetValue(name,out old)&&!old.SameEnvelope(exact))
+                    throw new InvalidDataException("Conflicting immutable revision.");
+                copy[name]=exact;
+            }
+            return copy;
+        }
+
+        private static Dictionary<string,ReminderSyncEnvelope> LatestSeries(Dictionary<string,ReminderSyncEnvelope> all)
+        {
+            var result=new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
+            foreach(var entry in all.Values)
+            {
+                if(entry.Collection!="reminders") continue;
+                ReminderSyncEnvelope old;
+                if(!result.TryGetValue(entry.RecordId,out old)||entry.Counter>old.Counter||
+                    (entry.Counter==old.Counter&&StringComparer.Ordinal.Compare(entry.DeviceId,old.DeviceId)>0))
+                    result[entry.RecordId]=entry;
+            }
+            return result;
+        }
+
+        internal static ReminderInitialSeriesSync Prepare(SqliteReminderStore store,string backup,
+            IEnumerable<ReminderSyncEnvelope> records)
+        {
+            var all=Capture(records);
+            var live=new List<ReminderSyncSeries>();
+            var deleted=new List<string>();
+            int occurrences=0;
+            foreach(var entry in all.Values)
+                if(entry.Collection=="reminder_occurrences") occurrences++;
+            foreach(var entry in LatestSeries(all).Values)
+            {
+                if(entry.Payload==null) deleted.Add(entry.RecordId);
+                else live.Add(ReminderSyncPayload.DecodeSeries(entry));
+            }
+            var preview=ReminderFirstSyncSeriesPreview.Prepare(store,backup,live,deleted,occurrences);
+            long revision;
+            var local=SqliteReminderStore.ReadVerifiedDatabase(preview.BackupPath,out revision);
+            if(revision!=preview.Revision||store.ReadRevision()!=revision)
+                throw new IOException("Preview backup changed.");
+            return new ReminderInitialSeriesSync(store,all,preview,local);
+        }
+
+        internal static bool SameDocument(ReminderDocument a,ReminderDocument b)
+        {
+            if(a.Version!=b.Version||a.HistoryStartedLocal!=b.HistoryStartedLocal||a.Reminders.Count!=b.Reminders.Count)
+                return false;
+            for(int i=0;i<a.Reminders.Count;i++)
+                if(!a.Reminders[i].SameState(b.Reminders[i])) return false;
+            return true;
+        }
+
+        internal ReminderDocument Confirm(SqliteReminderStore store,IEnumerable<ReminderSyncEnvelope> currentRecords)
+        {
+            if(!Object.ReferenceEquals(store,owner)||!Preview.CanProceed)
+                throw new InvalidOperationException("First sync requires an unambiguous preview for this database.");
+            var current=Capture(currentRecords);
+            if(current.Count!=inventory.Count) throw new IOException("Remote inventory changed; preview again.");
+            foreach(var pair in inventory)
+            {
+                ReminderSyncEnvelope found;
+                if(!current.TryGetValue(pair.Key,out found)||!pair.Value.SameEnvelope(found))
+                    throw new IOException("Remote inventory changed; preview again.");
+            }
+            long backupRevision;
+            ReminderDocument backedUp=SqliteReminderStore.ReadVerifiedDatabase(Preview.BackupPath,out backupRevision);
+            if(backupRevision!=Preview.Revision||!SameDocument(backedUp,local))
+                throw new IOException("Backup changed; preview again.");
+            return store.CommitInitialSeries(Preview.Revision,local,LatestSeries(inventory));
+        }
+    }
+
     internal sealed class ReminderSqlException : IOException
     {
         internal readonly int ResultCode;
@@ -455,6 +554,19 @@ namespace AppShelf
             db.Exec("CREATE TABLE IF NOT EXISTS sync_clock(id INTEGER PRIMARY KEY CHECK(id=1),device_id TEXT NOT NULL,counter INTEGER NOT NULL CHECK(counter>=0));"+
                 "CREATE TABLE IF NOT EXISTS sync_records(collection TEXT NOT NULL,record_id TEXT NOT NULL,device_id TEXT NOT NULL,counter INTEGER NOT NULL,schema_version INTEGER NOT NULL,payload TEXT,PRIMARY KEY(collection,record_id));"+
                 "CREATE TABLE IF NOT EXISTS sync_outbox(device_id TEXT NOT NULL,counter INTEGER NOT NULL,collection TEXT NOT NULL,record_id TEXT NOT NULL,schema_version INTEGER NOT NULL,payload TEXT,PRIMARY KEY(device_id,counter));");
+        }
+
+        internal void EnsureClock()
+        {
+            db.RequireTransaction();
+            string deviceId; long counter=Clock(out deviceId);
+            WriteClock(deviceId,counter);
+        }
+
+        internal bool HasHistory()
+        {
+            using(var read=db.Prepare("SELECT (SELECT COUNT(*) FROM sync_clock)+(SELECT COUNT(*) FROM sync_records)+(SELECT COUNT(*) FROM sync_outbox)"))
+                return !read.Next()||read.Number(0)!=0;
         }
 
         private static ReminderSyncEnvelope Read(ReminderSqlStatement row)
@@ -861,7 +973,7 @@ namespace AppShelf
             }
         }
 
-        private static ReminderDocument ReadVerifiedDatabase(string filename,out long snapshotRevision)
+        internal static ReminderDocument ReadVerifiedDatabase(string filename,out long snapshotRevision)
         {
             using(var db=new ReminderSqlConnection(filename,1))
             {
@@ -947,6 +1059,72 @@ namespace AppShelf
             long ignored;
             ReminderDocument restored=ReadVerifiedDatabase(filename,out ignored);
             Save(restored);
+        }
+
+        // Add-only first sync. Remote domain rows, local bootstrap and
+        // tombstone/receipt state are all committed in the same transaction.
+        // This is not called by the live application yet.
+        internal ReminderDocument CommitInitialSeries(long expectedRevision,ReminderDocument expected,
+            IDictionary<string,ReminderSyncEnvelope> latest)
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                long actualRevision;
+                ReminderDocument current=ReadDocument(db,out actualRevision);
+                if(actualRevision!=expectedRevision||!ReminderInitialSeriesSync.SameDocument(current,expected))
+                    throw new IOException("Local data changed; preview again.");
+                var journal=new ReminderSqlSyncJournal(db);
+                if(journal.HasHistory()) throw new InvalidOperationException("Initial sync has already been recorded.");
+                var byId=new Dictionary<string,ReminderItem>(StringComparer.Ordinal);
+                foreach(var item in current.Reminders) byId.Add(item.Id,item);
+                var additions=new List<ReminderItem>();
+                foreach(var entry in latest.Values)
+                {
+                    if(entry.Collection!="reminders") throw new InvalidDataException("Unsupported initial sync collection.");
+                    ReminderItem existing;
+                    byId.TryGetValue(entry.RecordId,out existing);
+                    if(entry.Payload==null)
+                    {
+                        if(existing!=null) throw new InvalidDataException("Deletion conflicts with local reminder.");
+                    }
+                    else
+                    {
+                        ReminderSyncSeries series=ReminderSyncPayload.DecodeSeries(entry);
+                        ReminderItem candidate=series.ToLocalCandidate();
+                        if(existing!=null)
+                        {
+                            // Preserve exact local state and delivery cursor.
+                            if(ReminderSyncSeries.Project(existing).Encode()!=ReminderSyncSeries.Project(candidate).Encode())
+                                throw new InvalidDataException("Same-ID conflict.");
+                        }
+                        else additions.Add(candidate);
+                    }
+                    journal.ApplyRemote(entry,delegate { });
+                }
+                foreach(var row in current.Reminders)
+                {
+                    if(!String.IsNullOrEmpty(row.ParentId)||ReminderStore.IsTaskClosed(row)||latest.ContainsKey(row.Id))
+                        continue;
+                    ReminderSyncSeries series=ReminderSyncSeries.Project(row);
+                    series.ToLocalCandidate();
+                    journal.RecordLocal("reminders",row.Id,series.Encode());
+                }
+                journal.EnsureClock();
+                ReminderDocument merged=current.Stage();
+                additions.Sort(delegate(ReminderItem a,ReminderItem b) { return StringComparer.Ordinal.Compare(a.Id,b.Id); });
+                merged.Reminders.AddRange(additions);
+                var previous=Capture(current,null);
+                var next=Capture(merged,previous);
+                WriteChanges(db,previous,next);
+                long newRevision=checked(actualRevision+1);
+                using(var update=db.Prepare("UPDATE metadata SET revision=?1 WHERE id=1"))
+                { update.Bind(1,newRevision); update.Run(); }
+                db.Exec("COMMIT;");
+                snapshot=next; revision=newRevision; version=merged.Version; boundary=merged.HistoryStartedLocal;
+                return merged;
+            }
         }
 
         public void Save(ReminderDocument document)

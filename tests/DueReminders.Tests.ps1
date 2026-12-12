@@ -1485,6 +1485,62 @@ public static class DueReminderTests
         Console.WriteLine("PASS: first-sync verified backup and immutable preview source");
     }
 
+    private static void SqliteConfirmedInitialSeriesMerge()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"sqlite-confirmed-first-sync");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite");
+        var doc=new ReminderDocument();
+        var due=new DateTime(2027,2,28,9,0,0);
+        var pc=HistoryItem("pc-existing","daily",due);
+        var shared=HistoryItem("shared-existing","monthly",due); shared.RepeatDay=31;
+        var closed=HistoryItem("history-existing","once",due.AddDays(-1)); closed.Active=false; closed.TaskCompleted=true;
+        doc.Reminders.Add(pc); doc.Reminders.Add(shared); doc.Reminders.Add(closed);
+        SqliteReminderStore.Create(path,doc);
+        var store=new SqliteReminderStore(path);
+        var phone=HistoryItem("phone-existing","once",due.AddHours(2)); phone.Title=pc.Title;
+        var remote=new ReminderSyncEnvelope { Collection="reminders",RecordId=phone.Id,DeviceId="phone",
+            Counter=1,SchemaVersion=1,Payload=ReminderSyncSeries.Project(phone).Encode() };
+        var matching=new ReminderSyncEnvelope { Collection="reminders",RecordId=shared.Id,DeviceId="phone",
+            Counter=2,SchemaVersion=1,Payload=ReminderSyncSeries.Project(shared).Encode() };
+        var tombstone=new ReminderSyncEnvelope { Collection="reminders",RecordId="already-deleted",DeviceId="phone",
+            Counter=3,SchemaVersion=1,Payload=null };
+        var inventory=new[]{remote,matching,tombstone};
+        string backup=Path.Combine(folder,"before.sqlite");
+        var plan=ReminderInitialSeriesSync.Prepare(store,backup,inventory);
+        Assert(plan.Preview.CanProceed&&plan.Preview.UploadIds.Count==1&&plan.Preview.DownloadIds.Count==1&&
+            plan.Preview.MatchingIds.Count==1&&plan.Preview.RetainedLocalRows==1,"Incorrect initial plan");
+        bool refused=false;
+        try { plan.Confirm(store,new[]{remote,matching}); } catch(IOException) { refused=true; }
+        Assert(refused&&store.ReadRevision()==1,"Stale remote preview changed database");
+        refused=false;
+        try { plan.Confirm(new SqliteReminderStore(path),inventory); } catch(InvalidOperationException) { refused=true; }
+        Assert(refused&&store.ReadRevision()==1,"Confirmation token accepted different store");
+        var merged=plan.Confirm(store,inventory);
+        Assert(merged.Reminders.Count==4&&merged.Reminders[0].SameState(pc)&&
+            merged.Reminders[1].SameState(shared)&&merged.Reminders[2].SameState(closed)&&
+            merged.Reminders[3].Id==phone.Id&&merged.Reminders[3].Title==pc.Title,
+            "Confirmed first merge modified existing local data or lost same-title reminder");
+        long revision;
+        var snap=new SqliteReminderStore(backup).ReadSnapshot(out revision);
+        Assert(revision==1&&ReminderInitialSeriesSync.SameDocument(snap,doc),"First merge changed recovery backup");
+        var live=new SqliteReminderStore(path).ReadSnapshot(out revision);
+        Assert(revision==2&&ReminderInitialSeriesSync.SameDocument(live,merged),"First merge did not persist");
+        using(var db=new ReminderSqlConnection(path,2))
+        {
+            db.Exec("BEGIN IMMEDIATE;");
+            var journal=new ReminderSqlSyncJournal(db);
+            Assert(journal.Pending(10).Count==1&&journal.Pending(10)[0].RecordId==pc.Id&&
+                journal.Pending(10)[0].Counter>3&&journal.Current("reminders",tombstone.RecordId).Payload==null&&
+                journal.Current("reminders",phone.Id).SameEnvelope(remote),"Atomic initial journal lost data or echoed remote");
+            db.Exec("ROLLBACK;");
+        }
+        refused=false;
+        try { plan.Confirm(store,inventory); } catch(IOException) { refused=true; }
+        Assert(refused&&store.ReadRevision()==2,"Preview was reusable after merge");
+        Console.WriteLine("PASS: confirmed first-sync additive merge, backup intact, atomic journal and stale preview rejection");
+    }
+
     private static void PocketHubSeriesWirePayload()
     {
         var e=new ReminderSyncEnvelope { Collection="reminders",RecordId="phone-123",DeviceId="abc",
@@ -1790,6 +1846,7 @@ public static class DueReminderTests
         ImmutableSyncEnvelope();
         SqliteSyncJournalTransactions();
         PocketHubSeriesWirePayload();
+        SqliteConfirmedInitialSeriesMerge();
         ExplicitReminderEnableIntent();
         CommonSyncScheduleProjection();
         SqliteHistoryUi();
