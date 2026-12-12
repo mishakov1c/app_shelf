@@ -2255,15 +2255,15 @@ public static class DueReminderTests
         try
         {
             CreateJunction(junction,junctionTarget);
-            bool rejected=false;
+            bool junctionRejected=false;
             try { AppProfile.Configure(junction); }
-            catch(ArgumentException) { rejected=true; }
-            Assert(rejected,"A junction data directory was accepted as a separate profile");
+            catch(ArgumentException) { junctionRejected=true; }
+            Assert(junctionRejected,"A junction data directory was accepted as a separate profile");
             Directory.CreateDirectory(Path.Combine(junctionTarget,"profile"));
-            rejected=false;
+            junctionRejected=false;
             try { AppProfile.Configure(Path.Combine(junction,"profile")); }
-            catch(ArgumentException) { rejected=true; }
-            Assert(rejected,"A data directory below a junction was accepted as a separate profile");
+            catch(ArgumentException) { junctionRejected=true; }
+            Assert(junctionRejected,"A data directory below a junction was accepted as a separate profile");
         }
         finally
         {
