@@ -1485,6 +1485,44 @@ public static class DueReminderTests
         Console.WriteLine("PASS: first-sync verified backup and immutable preview source");
     }
 
+    private static void ImmutableSyncEnvelope()
+    {
+        // Known SHA-256("abc") fixture, independent of the Windows encoder.
+        string expected="ph1-ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad-42.json";
+        var change=new ReminderSyncEnvelope { Collection="reminders", RecordId="r-123", DeviceId="abc",
+            Counter=42, SchemaVersion=1, Payload="{\"title\":\"Проверка / \\\"строка\\\"\",\"active\":true}" };
+        Assert(change.ObjectName()==expected,"Immutable object name differed from PocketHub protocol");
+        Assert(change.SameEnvelope(ReminderSyncEnvelope.Decode(expected,change.Encode())),
+            "Wire envelope changed exact payload or identity during round-trip");
+        // Phone encoding uses another field order. Preserve the payload as a
+        // string, do not reserialize it as an object or normalize its spaces.
+        string fromPhone="{\"collection\":\"reminders\",\"recordId\":\"r-123\",\"deviceId\":\"abc\",\"counter\":42,\"schemaVersion\":1,\"payload\":null}";
+        var deletion=ReminderSyncEnvelope.Decode(expected,fromPhone);
+        Assert(deletion.Payload==null&&deletion.Counter==42,"Remote tombstone could not be decoded");
+        Assert(deletion.SameEnvelope(ReminderSyncEnvelope.Decode(expected,deletion.Encode())),
+            "Tombstone changed during round-trip");
+        Assert(!change.SameEnvelope(deletion),"Different payloads at one immutable revision were accepted as equal");
+        foreach(string bad in new[]{
+            fromPhone.Replace("42","\"42\""),
+            fromPhone.Replace("42","42.0"),
+            fromPhone.Replace("\"schemaVersion\":1","\"schemaVersion\":2"),
+            fromPhone.Replace(",\"payload\":null",""),
+            fromPhone.Replace("\"counter\":42","\"counter\":42,\"counter\":42")
+        })
+        {
+            bool refused=false;
+            try { ReminderSyncEnvelope.Decode(expected,bad); }
+            catch(InvalidDataException) { refused=true; }
+            catch(System.Xml.XmlException) { refused=true; }
+            Assert(refused,"Invalid immutable envelope was accepted: "+bad);
+        }
+        bool wrongName=false;
+        try { ReminderSyncEnvelope.Decode(expected.Replace("-42.json","-43.json"),fromPhone); }
+        catch(InvalidDataException) { wrongName=true; }
+        Assert(wrongName,"Object name mismatch accepted");
+        Console.WriteLine("PASS: PocketHub immutable envelope naming, exact payload, tombstone and strict validation");
+    }
+
     private static void SqliteFirstSyncSeriesPreview()
     {
         string folder=Path.Combine(ConfigStore.DirectoryPath,"sqlite-series-preview");
@@ -1654,6 +1692,7 @@ public static class DueReminderTests
         SqliteBackupAndRollback();
         SqliteFirstSyncPreparation();
         SqliteFirstSyncSeriesPreview();
+        ImmutableSyncEnvelope();
         ExplicitReminderEnableIntent();
         CommonSyncScheduleProjection();
         SqliteHistoryUi();

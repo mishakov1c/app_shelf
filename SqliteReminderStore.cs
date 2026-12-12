@@ -112,6 +112,115 @@ namespace AppShelf
         }
     }
 
+    // Common immutable envelope used by Windows and PocketHub. Keep the
+    // payload text exact: two objects with the same revision must never be
+    // considered equal merely because their decoded schedules look alike.
+    [System.Runtime.Serialization.DataContract]
+    internal sealed class ReminderSyncEnvelope
+    {
+        [System.Runtime.Serialization.DataMember(Name="collection")] public string Collection;
+        [System.Runtime.Serialization.DataMember(Name="recordId")] public string RecordId;
+        [System.Runtime.Serialization.DataMember(Name="deviceId")] public string DeviceId;
+        [System.Runtime.Serialization.DataMember(Name="counter")] public long Counter;
+        [System.Runtime.Serialization.DataMember(Name="schemaVersion")] public int SchemaVersion;
+        [System.Runtime.Serialization.DataMember(Name="payload")] public string Payload;
+
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false,true);
+
+        private void Validate()
+        {
+            if((Collection!="reminders"&&Collection!="reminder_occurrences")||
+                String.IsNullOrWhiteSpace(RecordId)||String.IsNullOrWhiteSpace(DeviceId)||
+                Counter<1||SchemaVersion!=1||(Payload!=null&&String.IsNullOrWhiteSpace(Payload)))
+                throw new InvalidDataException("Invalid immutable reminder envelope.");
+        }
+
+        internal string ObjectName()
+        {
+            Validate();
+            using(var sha=System.Security.Cryptography.SHA256.Create())
+            {
+                var hash=new StringBuilder(64);
+                foreach(byte b in sha.ComputeHash(Utf8.GetBytes(DeviceId)))
+                    hash.Append(b.ToString("x2",CultureInfo.InvariantCulture));
+                return "ph1-"+hash+"-"+Counter.ToString(CultureInfo.InvariantCulture)+".json";
+            }
+        }
+
+        internal bool SameEnvelope(ReminderSyncEnvelope other)
+        {
+            return other!=null&&Collection==other.Collection&&RecordId==other.RecordId&&
+                DeviceId==other.DeviceId&&Counter==other.Counter&&SchemaVersion==other.SchemaVersion&&Payload==other.Payload;
+        }
+
+        internal string Encode()
+        {
+            Validate();
+            using(var stream=new MemoryStream())
+            {
+                new DataContractJsonSerializer(typeof(ReminderSyncEnvelope)).WriteObject(stream,this);
+                return Utf8.GetString(stream.ToArray());
+            }
+        }
+
+        // Use the JSON reader's primitive type tags instead of accepting
+        // coerced types such as "42", arrays, or floating-point counters.
+        internal static ReminderSyncEnvelope Decode(string name,string json)
+        {
+            var result=new ReminderSyncEnvelope();
+            var seen=new HashSet<string>(StringComparer.Ordinal);
+            using(var reader=JsonReaderWriterFactory.CreateJsonReader(Utf8.GetBytes(json),
+                System.Xml.XmlDictionaryReaderQuotas.Max))
+            {
+                reader.MoveToContent();
+                if(reader.NodeType!=System.Xml.XmlNodeType.Element||reader.LocalName!="root"||
+                    reader.GetAttribute("type")!="object")
+                    throw new InvalidDataException("Expected a JSON object.");
+                reader.ReadStartElement();
+                while(reader.MoveToContent()==System.Xml.XmlNodeType.Element)
+                {
+                    string field=reader.LocalName, type=reader.GetAttribute("type");
+                    if(!seen.Add(field)) throw new InvalidDataException("Duplicate envelope field.");
+                    switch(field)
+                    {
+                        case "collection":
+                        case "recordId":
+                        case "deviceId":
+                            if(type!="string") throw new InvalidDataException("Expected text field.");
+                            string value=reader.ReadElementContentAsString();
+                            if(field=="collection") result.Collection=value;
+                            else if(field=="recordId") result.RecordId=value;
+                            else result.DeviceId=value;
+                            break;
+                        case "counter":
+                        case "schemaVersion":
+                            if(type!="number") throw new InvalidDataException("Expected integer field.");
+                            long n;
+                            if(!Int64.TryParse(reader.ReadElementContentAsString(),NumberStyles.None,
+                                CultureInfo.InvariantCulture,out n))
+                                throw new InvalidDataException("Invalid integer field.");
+                            if(field=="counter") result.Counter=n;
+                            else if(n==1) result.SchemaVersion=1;
+                            else throw new InvalidDataException("Unsupported schema.");
+                            break;
+                        case "payload":
+                            if(type!="string"&&type!="null") throw new InvalidDataException("Invalid payload type.");
+                            string payload=reader.ReadElementContentAsString();
+                            result.Payload=type=="null"?null:payload;
+                            break;
+                        default: throw new InvalidDataException("Unsupported envelope field.");
+                    }
+                }
+                reader.ReadEndElement();
+                if(seen.Count!=6||reader.MoveToContent()!=System.Xml.XmlNodeType.None)
+                    throw new InvalidDataException("Incomplete immutable envelope.");
+            }
+            if(!String.Equals(result.ObjectName(),name,StringComparison.Ordinal))
+                throw new InvalidDataException("Object name does not match revision.");
+            return result;
+        }
+    }
+
     internal sealed class ReminderSqlException : IOException
     {
         internal readonly int ResultCode;
