@@ -194,6 +194,19 @@ namespace AppShelf
         [DataMember(Name = "quietStartHour")] public int? QuietStartHour;
         [DataMember(Name = "quietEndHour")] public int? QuietEndHour;
 
+        // Local delivery history and unmapped occurrence actions stay on this
+        // device. They are never converted into an invented series edit.
+        internal static bool IsLocalOnly(ReminderItem row)
+        {
+            if (row == null) return true;
+            if (!String.IsNullOrEmpty(row.ParentId)) return true;
+            if (row.ExcludedSlots != null && row.ExcludedSlots.Length != 0) return true;
+            if (row.Repeat == "once" && (row.Snoozed ||
+                (row.OriginalDueLocal != null && row.OriginalDueLocal != row.DueLocal))) return true;
+            if (!row.ExplicitlyActive.HasValue && !row.Active) return true;
+            return false;
+        }
+
         internal static ReminderSyncSeries Project(ReminderItem row)
         {
             if (!ReminderStore.IsValid(row) || !String.IsNullOrEmpty(row.ParentId) ||
@@ -1346,6 +1359,8 @@ namespace AppShelf
         {
             _remindersShuttingDown = true;
             if (_remindersTimer != null) _remindersTimer.Stop();
+            if (_reminderSyncTimer != null) _reminderSyncTimer.Stop();
+            if (_reminderSyncInitialTimer != null) _reminderSyncInitialTimer.Stop();
             if (_remindersWindow != null) _remindersWindow.Close();
             if (_reminderAlertWindow != null) _reminderAlertWindow.Close();
         }

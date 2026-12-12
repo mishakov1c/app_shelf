@@ -55,10 +55,10 @@ namespace AppShelf
             foreach(ReminderItem row in local.Reminders)
             {
                 allLocal.Add(row.Id);
-                if(!String.IsNullOrEmpty(row.ParentId)||ReminderStore.IsTaskClosed(row))
+                if(!String.IsNullOrEmpty(row.ParentId)||ReminderStore.IsTaskClosed(row)||
+                    ReminderSyncSeries.IsLocalOnly(row))
                 {
                     plan.RetainedLocalRows++;
-                    if(!ReminderStore.IsTaskClosed(row)) plan.conflicts.Add("Open detached occurrence: "+row.Id);
                     continue;
                 }
                 try
@@ -1958,7 +1958,8 @@ namespace AppShelf
                 }
                 foreach(var row in current.Reminders)
                 {
-                    if(!String.IsNullOrEmpty(row.ParentId)||ReminderStore.IsTaskClosed(row)||latest.ContainsKey(row.Id))
+                    if(!String.IsNullOrEmpty(row.ParentId)||ReminderStore.IsTaskClosed(row)||
+                        ReminderSyncSeries.IsLocalOnly(row)||latest.ContainsKey(row.Id))
                         continue;
                     ReminderSyncSeries series=ReminderSyncSeries.Project(row);
                     series.ToLocalCandidate();

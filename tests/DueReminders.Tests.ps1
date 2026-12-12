@@ -1541,6 +1541,38 @@ public static class DueReminderTests
         Console.WriteLine("PASS: confirmed first-sync additive merge, backup intact, atomic journal and stale preview rejection");
     }
 
+    private static void CloudSyncLocalOnlyRows()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-local-only");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite");
+        var due=new DateTime(2027,4,1,9,0,0);
+        var valid=HistoryItem("valid-root","daily",due);
+        var snoozed=HistoryItem("snoozed-root","once",due.AddHours(1));
+        snoozed.Snoozed=true;
+        var child=HistoryItem("detached-child","once",due.AddHours(2));
+        child.ParentId=valid.Id;
+        var document=new ReminderDocument { HistoryStartedLocal="2026-12-01T00:00:00" };
+        document.Reminders.Add(valid); document.Reminders.Add(snoozed); document.Reminders.Add(child);
+        SqliteReminderStore.Create(path,document);
+        var store=new SqliteReminderStore(path);
+        var cloud=new FakeSyncStore();
+        var client=new ReminderSyncClient(store,cloud);
+        var preview=client.PrepareFirstSync(Path.Combine(folder,"before.sqlite"));
+        Assert(preview.CanProceed&&preview.RemoteAdditions==1&&preview.Plan.Preview.RetainedLocalRows==2,
+            "Local-only occurrence actions blocked or leaked into the first sync");
+        client.ConfirmFirstSync(preview);
+        client.Synchronize();
+        Assert(cloud.ChangeCount()==1,"Local-only occurrence was uploaded as a series");
+        long revision;
+        var merged=store.ReadSnapshot(out revision);
+        Assert(revision==2&&merged.Reminders.Count==3&&
+            merged.Reminders.Find(delegate(ReminderItem row){return row.Id=="snoozed-root";})!=null&&
+            merged.Reminders.Find(delegate(ReminderItem row){return row.Id=="detached-child";})!=null,
+            "First sync dropped local-only occurrence data");
+        Console.WriteLine("PASS: local-only snooze and detached occurrence stay on Windows without blocking sync");
+    }
+
     private static void CloudSyncCore()
     {
         string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-core");
@@ -2007,6 +2039,7 @@ public static class DueReminderTests
         SqliteSyncJournalTransactions();
         PocketHubSeriesWirePayload();
         SqliteConfirmedInitialSeriesMerge();
+        CloudSyncLocalOnlyRows();
         CloudSyncCore();
         ExplicitReminderEnableIntent();
         CommonSyncScheduleProjection();
