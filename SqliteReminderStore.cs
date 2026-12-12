@@ -516,6 +516,7 @@ namespace AppShelf
             {
                 var hrefNode = node.SelectSingleNode("d:href", ns);
                 var statusNode = node.SelectSingleNode("d:status", ns);
+                if (statusNode == null) statusNode = node.SelectSingleNode("d:propstat/d:status", ns);
                 var typeNode = node.SelectSingleNode("d:propstat/d:prop/d:resourcetype", ns);
                 if (hrefNode == null || statusNode == null || typeNode == null)
                     throw new InvalidDataException("Incomplete WebDAV inventory.");
