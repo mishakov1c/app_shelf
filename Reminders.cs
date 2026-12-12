@@ -224,6 +224,44 @@ namespace AppShelf
             };
         }
 
+        // A remote record is only a candidate until the separately confirmed
+        // sync transaction. No delivery state or local history comes from the wire.
+        internal ReminderItem ToLocalCandidate()
+        {
+            if ((Repeat != "monthly" && Repeat != "yearly" && RepeatDay.HasValue) ||
+                (Repeat != "yearly" && RepeatMonth.HasValue) ||
+                (Repeat == "hourly" ? !HourInterval.HasValue : HourInterval.HasValue) ||
+                (Repeat != "custom_weekdays" && RepeatWeekdays.HasValue) ||
+                (QuietStartHour.HasValue != QuietEndHour.HasValue) ||
+                (Repeat != "hourly" && QuietStartHour.HasValue))
+                throw new InvalidDataException("Unsupported series field combination.");
+            var row = new ReminderItem {
+                Id = Id, Title = Title, DueLocal = DueLocal, SyncAnchorLocal = DueLocal,
+                Repeat = Repeat, Active = Active, ExplicitlyActive = Active,
+                OnceDeliveryConsumed = Repeat == "once" ? (bool?)false : null,
+                TaskCompleted = Repeat == "once" ? (bool?)false : null,
+                RepeatDay = RepeatDay, RepeatMonth = RepeatMonth, RepeatHours = HourInterval,
+                RepeatWeekdays = RepeatWeekdays, QuietHoursEnabled = QuietStartHour.HasValue,
+                QuietStartHour = QuietStartHour, QuietEndHour = QuietEndHour
+            };
+            // Also validates date precision, calendar anchors, rule and identity.
+            Project(row);
+            if (row.QuietHoursEnabled)
+            {
+                DateTime anchor;
+                ReminderStore.TryParse(row.DueLocal, out anchor);
+                bool reachable = false;
+                for (int n = 0; n < 24; n++)
+                {
+                    int hour = (anchor.Hour + n * HourInterval.Value) % 24;
+                    if (!ReminderStore.IsQuietHour(row, new DateTime(2000,1,1,hour,0,0)))
+                        reachable = true;
+                }
+                if (!reachable) throw new InvalidDataException("Hourly schedule has no allowed slot.");
+            }
+            return row;
+        }
+
         internal string Encode()
         {
             using (MemoryStream stream = new MemoryStream())

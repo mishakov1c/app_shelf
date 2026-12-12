@@ -1485,6 +1485,51 @@ public static class DueReminderTests
         Console.WriteLine("PASS: first-sync verified backup and immutable preview source");
     }
 
+    private static void SqliteFirstSyncSeriesPreview()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"sqlite-series-preview");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite");
+        var due=new DateTime(2027,2,28,9,0,0);
+        var pc=HistoryItem("pc-only","daily",due);
+        var shared=HistoryItem("shared","monthly",due); shared.RepeatDay=31;
+        var history=HistoryItem("local-history","once",due.AddDays(-1));
+        history.Active=false; history.TaskCompleted=true;
+        var doc=new ReminderDocument();
+        doc.Reminders.Add(pc); doc.Reminders.Add(shared); doc.Reminders.Add(history);
+        SqliteReminderStore.Create(path,doc);
+        var store=new SqliteReminderStore(path);
+        var phone=new ReminderSyncSeries { Id="phone-only", Title=pc.Title, DueLocal=pc.DueLocal,
+            Repeat="once", Active=false };
+        var candidate=phone.ToLocalCandidate();
+        Assert(candidate.ExplicitlyActive==false&&!ReminderStore.IsTaskClosed(candidate)&&
+            !candidate.Active&&candidate.OnceDeliveryConsumed==false,"Remote disabled one-off became completed or enabled");
+        var same=ReminderSyncSeries.Project(shared);
+        var clean=ReminderFirstSyncSeriesPreview.Prepare(store,Path.Combine(folder,"clean.sqlite"),
+            new[]{phone,same},new string[0],0);
+        Assert(clean.CanProceed&&clean.UploadIds.Count==1&&clean.UploadIds[0]==pc.Id&&
+            clean.DownloadIds.Count==1&&clean.DownloadIds[0]==phone.Id&&clean.MatchingIds.Count==1&&
+            clean.RetainedLocalRows==1&&clean.Revision==1&&File.Exists(clean.BackupPath),
+            "Nonempty profiles did not produce an additive preview");
+        same.Title="Changed elsewhere";
+        var conflict=ReminderFirstSyncSeriesPreview.Prepare(store,Path.Combine(folder,"conflict.sqlite"),
+            new[]{phone,same},new[]{pc.Id},1);
+        Assert(!conflict.CanProceed&&conflict.Conflicts.Count==3&&conflict.UploadIds.Count==0,
+            "Same-ID changes, deletion or unmapped occurrence did not block merge");
+        var invalid=new ReminderSyncSeries { Id="bad", Title="Bad", DueLocal=pc.DueLocal,
+            Repeat="hourly", Active=true, HourInterval=24, QuietStartHour=8, QuietEndHour=10 };
+        var blocked=ReminderFirstSyncSeriesPreview.Prepare(store,Path.Combine(folder,"invalid.sqlite"),
+            new[]{invalid},new[]{history.Id},0);
+        Assert(!blocked.CanProceed&&blocked.Conflicts.Count==2&&blocked.DownloadIds.Count==0,
+            "Invalid schedule or local history deletion did not block merge");
+        long revision;
+        var unchanged=store.ReadSnapshot(out revision);
+        Assert(revision==1&&unchanged.Reminders.Count==3&&unchanged.Reminders[0].SameState(pc)&&
+            unchanged.Reminders[1].SameState(shared)&&unchanged.Reminders[2].SameState(history),
+            "Read-only preview changed the live database");
+        Console.WriteLine("PASS: first-sync additive series preview, conflicting records, tombstones and retained history");
+    }
+
     private static void SqliteStartupSelection()
     {
         string directory=Path.Combine(ConfigStore.DirectoryPath,"sqlite-startup-selection");
@@ -1608,6 +1653,7 @@ public static class DueReminderTests
         SqliteProfileTransition();
         SqliteBackupAndRollback();
         SqliteFirstSyncPreparation();
+        SqliteFirstSyncSeriesPreview();
         ExplicitReminderEnableIntent();
         CommonSyncScheduleProjection();
         SqliteHistoryUi();

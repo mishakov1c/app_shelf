@@ -15,6 +15,103 @@ namespace AppShelf
         internal ReminderHistoryRevisionException() : base("Reminder history revision changed.") { }
     }
 
+    // Read-only, first-connection series inventory comparison. This is a
+    // conservative planning stage, not an apply API or a completed sync.
+    // Until exception mapping is implemented, an unsupported live occurrence
+    // blocks confirmation instead of allowing an apparently successful merge.
+    internal sealed class ReminderFirstSyncSeriesPreview
+    {
+        internal readonly long Revision;
+        internal readonly string BackupPath;
+        private readonly List<string> upload = new List<string>(), download = new List<string>(),
+            matching = new List<string>(), conflicts = new List<string>();
+        internal IList<string> UploadIds { get { return upload.AsReadOnly(); } }
+        internal IList<string> DownloadIds { get { return download.AsReadOnly(); } }
+        internal IList<string> MatchingIds { get { return matching.AsReadOnly(); } }
+        internal IList<string> Conflicts { get { return conflicts.AsReadOnly(); } }
+        internal int RetainedLocalRows { get; private set; }
+        internal bool CanProceed { get { return conflicts.Count == 0; } }
+
+        private ReminderFirstSyncSeriesPreview(long revision,string backup)
+        {
+            Revision=revision; BackupPath=backup;
+        }
+
+        internal static ReminderFirstSyncSeriesPreview Prepare(SqliteReminderStore store,string backup,
+            IEnumerable<ReminderSyncSeries> remoteSeries,IEnumerable<string> remoteDeletedIds,int remoteOccurrenceCount)
+        {
+            if(remoteSeries==null||remoteDeletedIds==null||remoteOccurrenceCount<0)
+                throw new ArgumentException("A complete remote inventory is required.");
+            long revision;
+            ReminderDocument local=store.PrepareFirstSyncSnapshot(backup,out revision);
+            var plan=new ReminderFirstSyncSeriesPreview(revision,Path.GetFullPath(backup));
+            var allLocal=new HashSet<string>(StringComparer.Ordinal);
+            var localWire=new Dictionary<string,string>(StringComparer.Ordinal);
+            var remoteIds=new HashSet<string>(StringComparer.Ordinal);
+            var deleted=new HashSet<string>(StringComparer.Ordinal);
+            if(remoteOccurrenceCount!=0) plan.conflicts.Add("Remote occurrence mapping is not supported yet.");
+            foreach(ReminderItem row in local.Reminders)
+            {
+                allLocal.Add(row.Id);
+                if(!String.IsNullOrEmpty(row.ParentId)||ReminderStore.IsTaskClosed(row))
+                {
+                    plan.RetainedLocalRows++;
+                    if(!ReminderStore.IsTaskClosed(row)) plan.conflicts.Add("Open detached occurrence: "+row.Id);
+                    continue;
+                }
+                try
+                {
+                    if(row.ExcludedSlots!=null&&row.ExcludedSlots.Length!=0)
+                        throw new InvalidDataException("Unmapped occurrence exclusions.");
+                    ReminderSyncSeries series=ReminderSyncSeries.Project(row);
+                    ReminderSyncSeries canonical=ReminderSyncSeries.Project(series.ToLocalCandidate());
+                    localWire.Add(row.Id,canonical.Encode());
+                }
+                catch(InvalidDataException) { plan.conflicts.Add("Unsupported local reminder: "+row.Id); }
+            }
+            foreach(string id in remoteDeletedIds)
+            {
+                if(String.IsNullOrWhiteSpace(id)||!deleted.Add(id))
+                    plan.conflicts.Add("Invalid or duplicate remote deletion.");
+                else if(allLocal.Contains(id))
+                    plan.conflicts.Add("Remote deletion conflicts with local data: "+id);
+            }
+            foreach(ReminderSyncSeries series in remoteSeries)
+            {
+                if(series==null||String.IsNullOrWhiteSpace(series.Id)||!remoteIds.Add(series.Id))
+                {
+                    plan.conflicts.Add("Invalid or duplicate remote reminder."); continue;
+                }
+                if(deleted.Contains(series.Id))
+                {
+                    plan.conflicts.Add("Remote reminder and deletion share an ID: "+series.Id); continue;
+                }
+                string canonical;
+                try { canonical=ReminderSyncSeries.Project(series.ToLocalCandidate()).Encode(); }
+                catch(InvalidDataException)
+                {
+                    plan.conflicts.Add("Unsupported remote reminder: "+series.Id); continue;
+                }
+                string existing;
+                if(localWire.TryGetValue(series.Id,out existing))
+                {
+                    if(existing==canonical) plan.matching.Add(series.Id);
+                    else plan.conflicts.Add("Different records share an ID: "+series.Id);
+                }
+                else if(allLocal.Contains(series.Id))
+                    plan.conflicts.Add("Remote reminder conflicts with retained local row: "+series.Id);
+                else plan.download.Add(series.Id);
+            }
+            foreach(string id in localWire.Keys)
+                if(!remoteIds.Contains(id)&&!deleted.Contains(id)) plan.upload.Add(id);
+            plan.upload.Sort(StringComparer.Ordinal); plan.download.Sort(StringComparer.Ordinal);
+            plan.matching.Sort(StringComparer.Ordinal); plan.conflicts.Sort(StringComparer.Ordinal);
+            if(store.ReadRevision()!=revision)
+                throw new IOException("Reminder database changed during preview. Preview again.");
+            return plan;
+        }
+    }
+
     internal sealed class ReminderSqlException : IOException
     {
         internal readonly int ResultCode;
