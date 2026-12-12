@@ -1952,6 +1952,10 @@ namespace AppShelf
             }
             long ignored;
             ReminderDocument restored=ReadVerifiedDatabase(filename,out ignored);
+            // This is an explicitly verified restore into an unbound profile,
+            // not an edit based on a stale live snapshot. The active writer
+            // still checks its own current revision and advances it on commit.
+            restored.StoreRevision=null;
             Save(restored);
         }
 
