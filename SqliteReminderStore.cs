@@ -978,7 +978,7 @@ namespace AppShelf
         internal ReminderSyncConflict(string id,string reason) { RecordId=id; Reason=reason; }
     }
 
-    internal sealed class ReminderSyncConflictException : InvalidDataException
+    internal sealed class ReminderSyncConflictException : Exception
     {
         internal ReminderSyncConflictException(string message) : base(message) { }
     }
