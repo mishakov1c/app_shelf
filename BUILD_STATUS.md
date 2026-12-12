@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/48960581989) · release-beta: AppShelf 2.34.1-beta.1 · 2026-12-12 09:58 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/47996491068) · release-beta: AppShelf 2.33.2-beta.1 · 2026-12-08 05:43 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/48960581989) · release-beta: AppShelf 2.34.1-beta.1 · 2026-12-12 09:58 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/48009385392) · release: AppShelf 2.34.0 · 2026-12-08 07:17 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/48550842076) · docs: raise Windows wallpaper switching priority to 5/10 · 2026-12-10 12:56 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/48959713362) · test: run full regression for cross-platform PocketHub wire fixtures · 2026-12-12 09:48 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
