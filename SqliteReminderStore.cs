@@ -1903,8 +1903,7 @@ namespace AppShelf
             using(var probe=new ReminderSqlConnection(path,2))
             {
                 probe.Exec("BEGIN IMMEDIATE;");
-                var journal=new ReminderSqlSyncJournal(probe);
-                bool connected=journal.HasHistory();
+                bool connected=SyncTablesExist(probe)&&new ReminderSqlSyncJournal(probe).HasHistory();
                 probe.Exec("COMMIT;");
                 if(connected) throw new IOException("Full restore is unavailable while cloud sync is connected. Use the connected device to restore individual reminders.");
             }
@@ -2012,16 +2011,20 @@ namespace AppShelf
             return ReadSyncBinding()!=null;
         }
 
+        private static bool SyncTablesExist(ReminderSqlConnection db)
+        {
+            using(var read=db.Prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_connection' LIMIT 1"))
+                return read.Next();
+        }
+
         internal string ReadSyncBinding()
         {
             lock(gate)
-            using(var db=new ReminderSqlConnection(path,2))
+            using(var db=new ReminderSqlConnection(path,1))
             {
-                db.Exec("BEGIN IMMEDIATE;");
-                var journal=new ReminderSqlSyncJournal(db);
-                string spaceId=journal.BoundSpaceId();
-                db.Exec("COMMIT;");
-                return spaceId;
+                if(!SyncTablesExist(db)) return null;
+                using(var read=db.Prepare("SELECT space_id FROM sync_connection WHERE id=1"))
+                    return read.Next()?read.StringValue(0):null;
             }
         }
 
@@ -2221,8 +2224,11 @@ namespace AppShelf
                     if(actualRevision!=revision||actualVersion!=version||actualBoundary!=boundary)
                         throw new IOException("Reminder database changed. Reload required.");
                     WriteChanges(db,snapshot,next);
-                    var journal=new ReminderSqlSyncJournal(db);
-                    if(journal.HasHistory()) JournalLocalChanges(journal,snapshot,next);
+                    if(SyncTablesExist(db))
+                    {
+                        var journal=new ReminderSqlSyncJournal(db);
+                        if(journal.HasHistory()) JournalLocalChanges(journal,snapshot,next);
+                    }
                     long newRevision=checked(revision+1);
                     using(var write=db.Prepare("UPDATE metadata SET revision=?1,document_version=?2,history_started=?3 WHERE id=1"))
                     {
