@@ -1573,6 +1573,46 @@ public static class DueReminderTests
         Console.WriteLine("PASS: local-only snooze and detached occurrence stay on Windows without blocking sync");
     }
 
+    private static void CloudSyncPocketHubWire()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-wire");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite");
+        var document=new ReminderDocument { HistoryStartedLocal="2026-12-01T00:00:00" };
+        document.Reminders.Add(HistoryItem("pc-root","daily",new DateTime(2027,5,1,9,0,0)));
+        SqliteReminderStore.Create(path,document);
+        var store=new SqliteReminderStore(path);
+        var cloud=new FakeSyncStore();
+        var client=new ReminderSyncClient(store,cloud);
+        client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder,"before.sqlite")));
+        client.Synchronize();
+        // Exact shape emitted by PocketHub ReminderSyncCodec for a disabled series.
+        string payload="{\"id\":\"phone-123\",\"title\":\"С телефона\",\"dueLocal\":\"2027-05-01T10:00:00\","+
+            "\"repeat\":\"daily\",\"active\":false,\"repeatDay\":null,\"repeatMonth\":null,"+
+            "\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null}";
+        var phone=new ReminderSyncEnvelope { Collection="reminders",RecordId="phone-123",
+            DeviceId="android-device",Counter=1,SchemaVersion=1,Payload=payload };
+        cloud.Put(phone);
+        var applied=client.Synchronize();
+        Assert(applied.Applied==1,"PocketHub wire record was not applied");
+        long revision;
+        var live=store.ReadSnapshot(out revision);
+        Assert(revision>0,"Wire test snapshot revision missing");
+        var row=live.Reminders.Find(delegate(ReminderItem item){ return item.Id=="phone-123"; });
+        Assert(row!=null&&row.Title=="С телефона"&&row.ExplicitlyActive==false&&!row.Active&&
+            row.SyncAnchorLocal=="2027-05-01T10:00:00","PocketHub wire payload lost intent or anchor");
+        row=live.Reminders.Find(delegate(ReminderItem item){ return item.Id=="pc-root"; });
+        row.Title="С ПК";
+        store.Save(live);
+        client.Synchronize();
+        string uploaded=cloud.FindObjectForRecord("pc-root",true);
+        Assert(uploaded!=null,"Windows edit was not uploaded in the shared format");
+        var envelope=ReminderSyncEnvelope.Decode(uploaded,cloud.Read(uploaded));
+        Assert(ReminderSyncPayload.DecodeSeries(envelope).Title=="С ПК",
+            "Windows payload is not compatible with the PocketHub series schema");
+        Console.WriteLine("PASS: PocketHub wire payload applies on Windows and the Windows payload round-trips");
+    }
+
     private static void CloudSyncCore()
     {
         string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-core");
@@ -1716,13 +1756,17 @@ public static class DueReminderTests
         }
         public string FindObjectForRecord(string id,bool live)
         {
+            string best=null; long bestCounter=-1;
             foreach(var pair in files)
             {
                 if(!ReminderSyncWire.IsChangeName(pair.Key)) continue;
                 var envelope=ReminderSyncEnvelope.Decode(pair.Key,pair.Value);
-                if(envelope.RecordId==id&&((envelope.Payload==null)!=live)) return pair.Key;
+                if(envelope.RecordId==id&&((envelope.Payload==null)!=live)&&envelope.Counter>bestCounter)
+                {
+                    best=pair.Key; bestCounter=envelope.Counter;
+                }
             }
-            return null;
+            return best;
         }
     }
 
@@ -2040,6 +2084,7 @@ public static class DueReminderTests
         PocketHubSeriesWirePayload();
         SqliteConfirmedInitialSeriesMerge();
         CloudSyncLocalOnlyRows();
+        CloudSyncPocketHubWire();
         CloudSyncCore();
         ExplicitReminderEnableIntent();
         CommonSyncScheduleProjection();
