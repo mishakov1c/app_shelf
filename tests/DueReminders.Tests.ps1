@@ -1702,6 +1702,8 @@ public static class DueReminderTests
             var client=new ReminderSyncClient(store,cloud);
             client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder,"before.sqlite")));
             client.Synchronize();
+            long initialRevision;
+            var stale=store.ReadSnapshot(out initialRevision).Stage();
             item.Title="Edited";
             var edit=new ReminderSyncEnvelope { Collection="reminders",RecordId=item.Id,DeviceId="editing",
                 Counter=50,SchemaVersion=1,Payload=ReminderSyncSeries.Project(item).Encode() };
@@ -1709,6 +1711,10 @@ public static class DueReminderTests
                 Counter=20,SchemaVersion=1,Payload=null };
             cloud.Put(deleteFirst?deletion:edit);
             client.Synchronize();
+            bool staleRejected=false;
+            try { store.Save(stale); }
+            catch(IOException) { staleRejected=true; }
+            Assert(staleRejected,"A stale UI snapshot could overwrite a committed cloud revision");
             cloud.Put(deleteFirst?edit:deletion);
             client.Synchronize();
             client.Synchronize();

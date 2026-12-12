@@ -312,12 +312,24 @@ namespace AppShelf
         [DataMember(Name = "historyStartedLocal", EmitDefaultValue = false)]
         public string HistoryStartedLocal;
 
+        // In-memory only: a staged UI mutation must not overwrite a newer cloud
+        // commit. Old JSON and backup formats are unchanged.
+        internal long? StoreRevision;
+        private ReminderDocument stageOrigin;
+
+        internal void MarkPersisted(long revision)
+        {
+            StoreRevision = revision;
+            if (stageOrigin != null) stageOrigin.StoreRevision = revision;
+        }
+
         internal ReminderDocument Stage()
         {
             return new ReminderDocument
             {
                 Version = Version, HistoryStartedLocal = HistoryStartedLocal,
-                Reminders = new List<ReminderItem>(Reminders)
+                Reminders = new List<ReminderItem>(Reminders),
+                StoreRevision = StoreRevision, stageOrigin = this
             };
         }
     }
@@ -2016,7 +2028,7 @@ namespace AppShelf
         private bool SavePluginReminders(ReminderDocument pending)
         {
             if (!_remindersCanSave) return false;
-            try { ReminderStore.Save(pending); return true; }
+            try { ReminderStore.Save(pending); QueueReminderSync(); return true; }
             catch (Exception error) { ConfigStore.Log(error); return false; }
         }
 
@@ -3592,13 +3604,27 @@ namespace AppShelf
             _reminderSyncInitialTimer.Start();
         }
 
+        // Network I/O must not hold the profile lock that local UI writes need.
+        // Individual database operations still validate the active profile.
+        private ReminderSyncPassResult RunConnectedReminderSync(ReminderSyncSettings settings)
+        {
+            var writer = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store; });
+            var client = new ReminderSyncClient(writer, settings.CreateStore(), delegate(Func<SqliteReminderStore,object> op)
+            {
+                object result = ReminderStore.WithSyncWriter(op);
+                if (result is ReminderSyncApplyResult) ReloadRemindersAfterCloudSync();
+                return result;
+            });
+            return client.Synchronize();
+        }
+
         // Never let a failed cloud request block the local reminder UI.
         private void TryBackgroundReminderSync(bool manual)
         {
             if (_remindersShuttingDown || Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
             ReminderSyncSettings settings;
             try { settings = ReminderSyncSettings.Load(); }
-            catch (Exception error) { ConfigStore.Log(error); Interlocked.Exchange(ref _reminderSyncBusy, 0); return; }
+            catch (Exception error) { ConfigStore.Log(new IOException(SafeReminderSyncError(error))); Interlocked.Exchange(ref _reminderSyncBusy, 0); return; }
             if (settings == null || !settings.IsConfigured)
             {
                 Interlocked.Exchange(ref _reminderSyncBusy, 0);
@@ -3617,10 +3643,7 @@ namespace AppShelf
                         if (manual) SetReminderSyncStatus(UiLanguage.T("Сначала подключите облако.", "Connect a cloud first."), false);
                         return;
                     }
-                    var result = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
-                    {
-                        return new ReminderSyncClient(store, settings.CreateStore()).Synchronize();
-                    });
+                    var result = RunConnectedReminderSync(settings);
                     ReloadRemindersAfterCloudSync();
                     string text = UiLanguage.T("Синхронизировано. Получено: ", "Synchronized. Received: ") + result.Applied +
                         UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".";
@@ -3635,8 +3658,8 @@ namespace AppShelf
                 }
                 catch (Exception error)
                 {
-                    ConfigStore.Log(error);
-                    SetReminderSyncStatus(UiLanguage.T("Синхронизация не выполнена: ", "Synchronization failed: ") + error.Message, false);
+                    ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
+                    SetReminderSyncStatus(UiLanguage.T("Синхронизация не выполнена: ", "Synchronization failed: ") + SafeReminderSyncError(error), false);
                     if (error is IOException && ++_reminderSyncRetries <= 2)
                         Dispatcher.BeginInvoke(new Action(delegate {
                             if (_remindersShuttingDown) return;
@@ -3651,16 +3674,37 @@ namespace AppShelf
 
         private void ReloadRemindersAfterCloudSync()
         {
-            string warning;
-            bool safe;
-            ReminderDocument loaded = ReminderStore.ReadPersisted(out warning, out safe);
-            if (!safe || loaded == null) return;
             Dispatcher.BeginInvoke(new Action(delegate
             {
+                string warning;
+                bool safe;
+                ReminderDocument loaded = ReminderStore.ReadPersisted(out warning, out safe);
+                if (!safe || loaded == null) return;
                 _reminderDocument = loaded;
                 _remindersCanSave = true;
                 RefreshReminderViewsAfterMutation();
             }));
+        }
+
+        private static string SafeReminderSyncError(Exception error)
+        {
+            string message = error.Message ?? "";
+            var match = System.Text.RegularExpressions.Regex.Match(message, @"HTTP (\d{3})");
+            if (match.Success)
+            {
+                string code = match.Groups[1].Value;
+                if (code == "401") return UiLanguage.T("Неверный пароль или токен", "Invalid password or token") + " (HTTP 401)";
+                if (code == "403") return UiLanguage.T("Доступ запрещён", "Access denied") + " (HTTP 403)";
+                if (code == "404") return UiLanguage.T("Папка не найдена", "Folder not found") + " (HTTP 404)";
+                return UiLanguage.T("Ошибка облачного сервера", "Cloud server error") + " (HTTP " + code + ")";
+            }
+            if (message.IndexOf("timed out", StringComparison.OrdinalIgnoreCase) >= 0)
+                return UiLanguage.T("Превышено время ожидания", "Request timed out");
+            if (error is InvalidDataException)
+                return UiLanguage.T("Проверьте адрес и формат данных облака", "Check the cloud address and data format");
+            if (error is IOException || error is System.Net.WebException)
+                return UiLanguage.T("Сетевая ошибка или сервер недоступен", "Network error or server unavailable");
+            return UiLanguage.T("Не удалось выполнить операцию синхронизации", "Could not complete the sync operation");
         }
 
         private void SetReminderSyncStatus(string text, bool success)
@@ -3723,7 +3767,7 @@ namespace AppShelf
             }
             bool[] connectionState = new bool[1];
             try { connectionState[0] = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.HasSyncBinding(); }); }
-            catch (Exception error) { ConfigStore.Log(error); }
+            catch (Exception error) { ConfigStore.Log(new IOException(SafeReminderSyncError(error))); }
             ReminderSyncSettings existing = ReminderSyncSettings.Load();
 
             Window dialog = NewReminderWindow(UiLanguage.T("Синхронизация напоминаний", "Reminder synchronization"), 600, 610);
@@ -3824,6 +3868,7 @@ namespace AppShelf
 
             Action<bool> setBusy = delegate(bool busy)
             {
+                if (!busy) Interlocked.Exchange(ref _reminderSyncBusy, 0);
                 if (_reminderSyncWindow == null || _reminderSyncConfirm == null || _reminderSyncStatus == null) return;
                 preview.IsEnabled = !busy;
                 synchronize.IsEnabled = !busy && connectionState[0];
@@ -3840,6 +3885,11 @@ namespace AppShelf
                 ReminderSyncSettings configured;
                 try { configured = ReadReminderSyncForm(provider, folder, login, secret, existing); }
                 catch (Exception error) { _reminderSyncStatus.Text = error.Message; return; }
+                if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0)
+                {
+                    _reminderSyncStatus.Text = UiLanguage.T("Синхронизация уже выполняется.", "Synchronization is already running.");
+                    return;
+                }
                 if (connectionState[0])
                 {
                     setBusy(true);
@@ -3847,10 +3897,7 @@ namespace AppShelf
                     {
                         try
                         {
-                            var result = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
-                            {
-                                return new ReminderSyncClient(store, configured.CreateStore()).Synchronize();
-                            });
+                            var result = RunConnectedReminderSync(configured);
                             configured.Save(); _reminderSyncSettings = configured;
                             string checkText = UiLanguage.T("Подключение работает. Получено: ", "Connection works. Received: ") +
                                 result.Applied + UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".";
@@ -3860,8 +3907,8 @@ namespace AppShelf
                         }
                         catch (Exception error)
                         {
-                            ConfigStore.Log(error);
-                            SetReminderSyncStatus(UiLanguage.T("Проверка не удалась: ", "Check failed: ") + error.Message, false);
+                            ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
+                            SetReminderSyncStatus(UiLanguage.T("Проверка не удалась: ", "Check failed: ") + SafeReminderSyncError(error), false);
                         }
                         finally { Dispatcher.BeginInvoke(new Action(delegate { setBusy(false); })); }
                     });
@@ -3899,8 +3946,8 @@ namespace AppShelf
                     }
                     catch (Exception error)
                     {
-                        ConfigStore.Log(error);
-                        SetReminderSyncStatus(UiLanguage.T("Не удалось построить предварительный просмотр: ", "Could not build the preview: ") + error.Message, false);
+                        ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
+                        SetReminderSyncStatus(UiLanguage.T("Не удалось построить предварительный просмотр: ", "Could not build the preview: ") + SafeReminderSyncError(error), false);
                         Dispatcher.BeginInvoke(new Action(delegate { setBusy(false); }));
                     }
                 });
@@ -3911,6 +3958,7 @@ namespace AppShelf
                 ReminderSyncFirstPreview prepared = _reminderSyncPrepared;
                 ReminderSyncSettings configured = _reminderSyncSettings;
                 if (prepared == null || configured == null || !prepared.CanProceed) return;
+                if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
                 setBusy(true);
                 ThreadPool.QueueUserWorkItem(delegate
                 {
@@ -3927,9 +3975,15 @@ namespace AppShelf
                         });
                         Dispatcher.BeginInvoke(new Action(delegate
                         {
-                            _reminderDocument = merged;
-                            _remindersCanSave = true;
-                            RefreshReminderViewsAfterMutation();
+                            string warning;
+                            bool safe;
+                            ReminderDocument latest = ReminderStore.ReadPersisted(out warning, out safe);
+                            if (safe && latest != null)
+                            {
+                                _reminderDocument = latest;
+                                _remindersCanSave = true;
+                                RefreshReminderViewsAfterMutation();
+                            }
                             _reminderSyncPreview.Text = UiLanguage.T("Первое объединение выполнено. Резервная копия сохранена.", "The first merge is complete. The backup is saved.");
                             _reminderSyncStatus.Text = UiLanguage.T("Облако подключено.", "The cloud is connected.");
                             _reminderSyncStatus.Foreground = WhiteBrush;
@@ -3941,8 +3995,8 @@ namespace AppShelf
                     }
                     catch (Exception error)
                     {
-                        ConfigStore.Log(error);
-                        SetReminderSyncStatus(UiLanguage.T("Объединение не выполнено: ", "Merge failed: ") + error.Message, false);
+                        ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
+                        SetReminderSyncStatus(UiLanguage.T("Объединение не выполнено: ", "Merge failed: ") + SafeReminderSyncError(error), false);
                         Dispatcher.BeginInvoke(new Action(delegate { setBusy(false); }));
                     }
                 });
@@ -3953,15 +4007,13 @@ namespace AppShelf
                 ReminderSyncSettings configured;
                 try { configured = ReadReminderSyncForm(provider, folder, login, secret, existing); }
                 catch (Exception error) { _reminderSyncStatus.Text = error.Message; return; }
+                if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
                 setBusy(true);
                 ThreadPool.QueueUserWorkItem(delegate
                 {
                     try
                     {
-                        var result = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
-                        {
-                            return new ReminderSyncClient(store, configured.CreateStore()).Synchronize();
-                        });
+                        var result = RunConnectedReminderSync(configured);
                         configured.Save(); _reminderSyncSettings = configured;
                         ReloadRemindersAfterCloudSync();
                         string text = UiLanguage.T("Синхронизировано. Получено: ", "Synchronized. Received: ") + result.Applied +
@@ -3974,8 +4026,8 @@ namespace AppShelf
                     }
                     catch (Exception error)
                     {
-                        ConfigStore.Log(error);
-                        SetReminderSyncStatus(UiLanguage.T("Синхронизация не выполнена: ", "Synchronization failed: ") + error.Message, false);
+                        ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
+                        SetReminderSyncStatus(UiLanguage.T("Синхронизация не выполнена: ", "Synchronization failed: ") + SafeReminderSyncError(error), false);
                     }
                     finally { Dispatcher.BeginInvoke(new Action(delegate { setBusy(false); })); }
                 });

@@ -810,9 +810,12 @@ namespace AppShelf
                 if (response != null)
                 {
                     if (expected != null && Array.IndexOf(expected, (int)response.StatusCode) >= 0) return response;
+                    int status = (int)response.StatusCode;
                     response.Dispose();
+                    throw new IOException("Yandex Disk HTTP " + status + ".");
                 }
-                throw new IOException("Yandex Disk request failed.", error);
+                throw new IOException(error.Status == WebExceptionStatus.Timeout
+                    ? "Cloud request timed out." : "Cloud network request failed.");
             }
         }
 
@@ -1014,13 +1017,26 @@ namespace AppShelf
         private readonly ReminderImmutableSyncTransport transport;
         private readonly ReminderSyncSpaceStore spaces;
         private static readonly object SyncGate = new object();
+        private readonly Func<Func<SqliteReminderStore,object>,object> localOperation;
 
-        internal ReminderSyncClient(SqliteReminderStore store, IReminderSyncObjectStore objects)
+        internal ReminderSyncClient(SqliteReminderStore store, IReminderSyncObjectStore objects,
+            Func<Func<SqliteReminderStore,object>,object> localOperation = null)
         {
             if (store == null || objects == null) throw new ArgumentNullException();
             this.store = store;
+            this.localOperation = localOperation;
             transport = new ReminderImmutableSyncTransport(objects);
             spaces = new ReminderSyncSpaceStore(objects);
+        }
+
+        private T Local<T>(Func<SqliteReminderStore,T> operation)
+        {
+            if (localOperation == null) return operation(store);
+            return (T)localOperation(delegate(SqliteReminderStore active) {
+                if (!Object.ReferenceEquals(store, active))
+                    throw new IOException("Reminder profile changed during sync.");
+                return operation(active);
+            });
         }
 
         internal ReminderSyncFirstPreview PrepareFirstSync(string backupPath)
@@ -1076,24 +1092,24 @@ namespace AppShelf
 
         private ReminderSyncPassResult SynchronizeLocked()
         {
-            string spaceId = store.ReadSyncBinding();
+            string spaceId = Local(delegate(SqliteReminderStore active) { return active.ReadSyncBinding(); });
             if (String.IsNullOrEmpty(spaceId)) throw new InvalidOperationException("Confirm first sync before exchange.");
             spaces.RequireBound(spaceId);
             var inventory = transport.ReadAll();
-            var applied = store.ApplyRemoteSeries(inventory, spaceId);
-            var pending = store.ReadPendingChanges(100);
+            var applied = Local(delegate(SqliteReminderStore active) { return active.ApplyRemoteSeries(inventory, spaceId); });
+            var pending = Local(delegate(SqliteReminderStore active) { return active.ReadPendingChanges(100); });
             int uploaded = 0;
             foreach (var envelope in pending)
             {
                 transport.PutImmutable(envelope);
-                store.AcknowledgePending(envelope);
+                Local<object>(delegate(SqliteReminderStore active) { active.AcknowledgePending(envelope); return null; });
                 uploaded++;
             }
             var pass = new ReminderSyncPassResult
             {
                 Applied = applied.Applied,
                 Uploaded = uploaded,
-                MorePending = store.HasPendingChanges(),
+                MorePending = Local(delegate(SqliteReminderStore active) { return active.HasPendingChanges(); }),
                 SkippedOccurrences = applied.SkippedOccurrences
             };
             pass.Conflicts.AddRange(applied.Conflicts);
@@ -1654,7 +1670,7 @@ namespace AppShelf
         private static ReminderDocument ReadDocument(ReminderSqlConnection db,out long rev)
         {
             int v; string h; rev=Metadata(db,out v,out h);
-            var document=new ReminderDocument { Version=v,HistoryStartedLocal=h };
+            var document=new ReminderDocument { Version=v,HistoryStartedLocal=h,StoreRevision=rev };
             var serializer=new DataContractJsonSerializer(typeof(ReminderItem));
             using(var read=db.Prepare("SELECT id,ordinal,due,status,series,payload FROM reminders ORDER BY ordinal"))
             while(read.Next())
@@ -2004,6 +2020,7 @@ namespace AppShelf
                 { update.Bind(1,newRevision); update.Run(); }
                 db.Exec("COMMIT;");
                 snapshot=next; revision=newRevision; version=merged.Version; boundary=merged.HistoryStartedLocal;
+                merged.MarkPersisted(newRevision);
                 return merged;
             }
         }
@@ -2289,7 +2306,8 @@ namespace AppShelf
                     db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
                     int actualVersion; string actualBoundary;
                     long actualRevision=Metadata(db,out actualVersion,out actualBoundary);
-                    if(actualRevision!=revision||actualVersion!=version||actualBoundary!=boundary)
+                    if(actualRevision!=revision||actualVersion!=version||actualBoundary!=boundary||
+                        (document.StoreRevision.HasValue&&document.StoreRevision.Value!=actualRevision))
                         throw new IOException("Reminder database changed. Reload required.");
                     WriteChanges(db,snapshot,next);
                     if(SyncTablesExist(db))
@@ -2304,6 +2322,7 @@ namespace AppShelf
                     }
                     db.Exec("COMMIT;");
                     snapshot=next; revision=newRevision; version=document.Version; boundary=document.HistoryStartedLocal;
+                    document.MarkPersisted(newRevision);
                 }
             }
         }
