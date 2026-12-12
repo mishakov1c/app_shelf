@@ -1408,15 +1408,137 @@ namespace AppShelf
         }
     }
 
+    // Selects the mutable data root before any other AppShelf type is touched.
+    // The default profile is byte-for-byte the historical %APPDATA%\AppShelf.
+    internal static class AppProfile
+    {
+        internal const string DataDirectoryArgument = "--data-dir";
+        private static string dataDirectory;
+        private static string profileHash;
+
+        private static readonly string DefaultDataDirectory = ConfigStore.DefaultDataDirectory;
+
+        internal static bool IsCustomDataDirectory { get { return dataDirectory != null; } }
+        internal static string DataDirectory { get { return dataDirectory ?? DefaultDataDirectory; } }
+        internal static string ProfileHash { get { return profileHash; } }
+
+        internal static string ReadDataDirectory(string[] arguments)
+        {
+            if (arguments == null) return null;
+            for (int i = 0; i < arguments.Length; i++)
+            {
+                string value = arguments[i];
+                if (String.IsNullOrEmpty(value)) continue;
+                if (String.Equals(value, DataDirectoryArgument, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 >= arguments.Length || String.IsNullOrWhiteSpace(arguments[i + 1]))
+                        throw new ArgumentException("--data-dir requires an absolute directory path.");
+                    return arguments[i + 1];
+                }
+                if (value.StartsWith(DataDirectoryArgument + "=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string inline = value.Substring(DataDirectoryArgument.Length + 1);
+                    if (String.IsNullOrWhiteSpace(inline))
+                        throw new ArgumentException("--data-dir requires an absolute directory path.");
+                    return inline;
+                }
+            }
+            return null;
+        }
+
+        internal static string[] RemoveDataDirectoryArgument(string[] arguments)
+        {
+            if (arguments == null) return new string[0];
+            List<string> result = new List<string>(arguments.Length);
+            for (int i = 0; i < arguments.Length; i++)
+            {
+                string value = arguments[i];
+                if (String.Equals(value, DataDirectoryArgument, StringComparison.OrdinalIgnoreCase))
+                {
+                    i++;
+                    continue;
+                }
+                if (value != null && value.StartsWith(DataDirectoryArgument + "=", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                result.Add(value);
+            }
+            return result.ToArray();
+        }
+
+        internal static void Configure(string path)
+        {
+            if (String.IsNullOrWhiteSpace(path)) throw new ArgumentException("Empty data directory.");
+            string full = System.IO.Path.GetFullPath(path);
+            if (String.Equals(full, System.IO.Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("The data directory cannot be a drive root.");
+            if (String.Equals(full, ConfigStore.DefaultDataDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                dataDirectory = null;
+                profileHash = null;
+                return;
+            }
+            dataDirectory = full;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(new UTF8Encoding(false, true).GetBytes(full.ToUpperInvariant()));
+                var text = new StringBuilder(16);
+                for (int i = 0; i < 8; i++) text.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+                profileHash = text.ToString();
+            }
+        }
+
+        internal static string MutexName(string sid)
+        {
+            return "Global\\AppShelf.Profile." + sid +
+                (IsCustomDataDirectory ? ".Test." + profileHash : "");
+        }
+
+        internal static bool IsInsideDataDirectory(string path)
+        {
+            if (String.IsNullOrWhiteSpace(path)) return false;
+            try
+            {
+                string root = System.IO.Path.GetFullPath(DataDirectory).TrimEnd('\\') + "\\";
+                string candidate = System.IO.Path.GetFullPath(path);
+                return candidate.StartsWith(root, StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(candidate.TrimEnd('\\'), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+    }
+
     public static class ConfigStore
     {
-        public static readonly string DirectoryPath = System.IO.Path.Combine(
+        // Keep the historical expression: the isolated test harness replaces it
+        // to redirect tests without changing normal application behavior.
+        internal static readonly string DefaultDataDirectory = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppShelf");
-        public static readonly string FilePath = System.IO.Path.Combine(DirectoryPath, "apps.json");
+        private static readonly string DefaultLocalDataDirectory = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppShelf");
+        private static string dataDirectory = DefaultDataDirectory;
+        private static string localDataDirectory = DefaultLocalDataDirectory;
+
+        internal static void UseDataDirectory(string path)
+        {
+            if (String.IsNullOrWhiteSpace(path)) throw new ArgumentException("Empty data directory.");
+            string full = System.IO.Path.GetFullPath(path);
+            dataDirectory = full;
+            localDataDirectory = String.Equals(full, DefaultDataDirectory, StringComparison.OrdinalIgnoreCase)
+                ? DefaultLocalDataDirectory : System.IO.Path.Combine(full, "Local");
+        }
+
+        internal static bool IsCustomDataDirectory
+        {
+            get { return !String.Equals(dataDirectory, DefaultDataDirectory, StringComparison.OrdinalIgnoreCase); }
+        }
+
+        public static string DirectoryPath { get { return dataDirectory; } }
+        public static string LocalDataDirectory { get { return localDataDirectory; } }
+        public static string FilePath { get { return System.IO.Path.Combine(DirectoryPath, "apps.json"); } }
         internal const string PluginSettingsName = "plugins-settings.json";
-        internal static readonly string PluginSettingsPath = System.IO.Path.Combine(DirectoryPath, PluginSettingsName);
-        public static readonly string LogPath = System.IO.Path.Combine(DirectoryPath, "error.log");
-        public static readonly string ShortcutsDirectory = System.IO.Path.Combine(DirectoryPath, "Shortcuts");
+        internal static string PluginSettingsPath { get { return System.IO.Path.Combine(DirectoryPath, PluginSettingsName); } }
+        public static string LogPath { get { return System.IO.Path.Combine(DirectoryPath, "error.log"); } }
+        public static string ShortcutsDirectory { get { return System.IO.Path.Combine(DirectoryPath, "Shortcuts"); } }
 
         public static bool IsShortcut(string path)
         {
@@ -1480,6 +1602,16 @@ namespace AppShelf
                 // Preserve an existing configured policy, but do not opt in untouched profiles.
                 data.AutomaticBackupsEnabled = !String.IsNullOrWhiteSpace(data.BackupDirectory) &&
                     data.AutomaticBackupsEnabled != false;
+                if (AppProfile.IsCustomDataDirectory)
+                {
+                    // A test profile must not write backups into the installed profile.
+                    if (String.IsNullOrWhiteSpace(data.BackupDirectory))
+                        data.BackupDirectory = Path.Combine(ConfigStore.DirectoryPath, "Backups");
+                    else if (!AppProfile.IsInsideDataDirectory(data.BackupDirectory))
+                        data.BackupDirectory = null;
+                    data.AutomaticBackupsEnabled = !String.IsNullOrWhiteSpace(data.BackupDirectory) &&
+                        data.AutomaticBackupsEnabled != false;
+                }
                 PluginWidgetGroupConfig.Validate(data.WidgetGroups, data.WidgetIndicators);
                 if (data.Version < 3)
                 {
@@ -10787,6 +10919,24 @@ namespace AppShelf
             // Keep the parameterless entry point: existing Windows startup and
             // process regression scenarios call Program.Main() directly.
             string[] commandLine = Environment.GetCommandLineArgs();
+            try
+            {
+                string customData = AppProfile.ReadDataDirectory(commandLine);
+                if (customData != null)
+                {
+                    AppProfile.Configure(customData);
+                    ConfigStore.UseDataDirectory(customData);
+                    System.IO.Directory.CreateDirectory(ConfigStore.DirectoryPath);
+                    System.IO.Directory.CreateDirectory(ConfigStore.LocalDataDirectory);
+                    commandLine = AppProfile.RemoveDataDirectoryArgument(commandLine);
+                }
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(UiLanguage.T("Не удалось настроить каталог данных:\n", "Could not configure the data directory:\n") + error.Message,
+                    "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
             if (NativeToastTrialHost.IsInactiveActivation(commandLine)) return;
             if (commandLine.Length > 1 && commandLine[1] == "--apply-update")
             {
@@ -10810,7 +10960,7 @@ namespace AppShelf
             {
                 string sid;
                 using (WindowsIdentity identity = WindowsIdentity.GetCurrent()) sid = identity.User.Value;
-                instance = new Mutex(false, "Global\\AppShelf.Profile." + sid);
+                instance = new Mutex(false, AppProfile.MutexName(sid));
                 try { owned = instance.WaitOne(0); }
                 catch (AbandonedMutexException) { owned = true; }
                 if (!owned)

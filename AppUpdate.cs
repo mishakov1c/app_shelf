@@ -25,13 +25,15 @@ namespace AppShelf
         internal const string Owner = "mishakov1c";
         internal const string Repository = "app_shelf";
         private const long MaximumDownloadBytes = 200L * 1024 * 1024;
-        private static readonly string StagingRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AppShelf", "Updates");
+        private static string StagingRoot
+        {
+            get { return Path.Combine(ConfigStore.LocalDataDirectory, "Updates"); }
+        }
 
-        private static readonly string CacheRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AppShelf", "UpdateCache");
+        private static string CacheRoot
+        {
+            get { return Path.Combine(ConfigStore.LocalDataDirectory, "UpdateCache"); }
+        }
         private static readonly object CacheGate = new object();
         private static readonly object FlightGate = new object();
         private static readonly Dictionary<string, Task<object>> Flights = new Dictionary<string, Task<object>>(StringComparer.Ordinal);

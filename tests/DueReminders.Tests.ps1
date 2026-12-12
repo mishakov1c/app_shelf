@@ -1570,6 +1570,20 @@ public static class DueReminderTests
             merged.Reminders.Find(delegate(ReminderItem row){return row.Id=="snoozed-root";})!=null&&
             merged.Reminders.Find(delegate(ReminderItem row){return row.Id=="detached-child";})!=null,
             "First sync dropped local-only occurrence data");
+        merged.Reminders.Find(delegate(ReminderItem row){return row.Id=="valid-root";}).ExcludedSlots=
+            new[]{"2027-04-01T09:00:00"};
+        store.Save(merged);
+        Assert(!store.HasPendingChanges(),"Excluded occurrence slots leaked into the outbox");
+        var remote=new ReminderSyncEnvelope { Collection="reminders",RecordId="valid-root",DeviceId="phone",
+            Counter=10,SchemaVersion=1,Payload=ReminderSyncSeries.Project(
+                HistoryItem("valid-root","weekly",due.AddDays(1))).Encode() };
+        cloud.Put(remote);
+        bool refused=false;
+        try { client.Synchronize(); } catch(InvalidDataException) { refused=true; }
+        Assert(refused,"Remote schedule change silently dropped local occurrence exclusions");
+        long after; var preserved=store.ReadSnapshot(out after);
+        Assert(preserved.Reminders.Find(delegate(ReminderItem row){return row.Id=="valid-root";}).ExcludedSlots.Length==1,
+            "Rejected remote change damaged local exclusions");
         Console.WriteLine("PASS: local-only snooze and detached occurrence stay on Windows without blocking sync");
     }
 
@@ -2043,6 +2057,40 @@ public static class DueReminderTests
         }
     }
 
+    private static void IsolatedDataDirectoryArguments()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"isolated-profile");
+        Directory.CreateDirectory(folder);
+        string[] withSpace = { "AppShelf.exe", "--data-dir", folder };
+        Assert(AppProfile.ReadDataDirectory(withSpace)==folder,"Separate --data-dir value not parsed");
+        Assert(AppProfile.RemoveDataDirectoryArgument(withSpace).Length==1,"--data-dir was not removed from arguments");
+        string[] inline = { "AppShelf.exe", "--data-dir=" + folder, "--tray" };
+        Assert(AppProfile.ReadDataDirectory(inline)==folder,"Inline --data-dir value not parsed");
+        string[] stripped=AppProfile.RemoveDataDirectoryArgument(inline);
+        Assert(stripped.Length==2&&stripped[1]=="--tray","Inline --data-dir removal damaged remaining arguments");
+        string defaultMutex=AppProfile.MutexName("S-1-5-21-test");
+        AppProfile.Configure(folder);
+        string customMutex=AppProfile.MutexName("S-1-5-21-test");
+        Assert(AppProfile.IsCustomDataDirectory&&customMutex!=defaultMutex&&customMutex.Contains("Test"),
+            "Custom profile mutex is not independent from the main profile");
+        Assert(!AppProfile.IsInsideDataDirectory(Path.Combine(Path.GetTempPath(),"outside")),
+            "Outside path was treated as part of the test profile");
+        Assert(AppProfile.IsInsideDataDirectory(Path.Combine(folder,"Backups")),
+            "Profile backup path was not recognized as isolated");
+        string defaultFolder=ConfigStore.DirectoryPath;
+        ConfigStore.UseDataDirectory(folder);
+        Assert(ConfigStore.IsCustomDataDirectory&&
+            ConfigStore.FilePath==Path.Combine(folder,"apps.json")&&
+            ConfigStore.LogPath==Path.Combine(folder,"error.log")&&
+            ConfigStore.ShortcutsDirectory==Path.Combine(folder,"Shortcuts"),
+            "ConfigStore paths did not follow the isolated data directory");
+        ConfigStore.UseDataDirectory(defaultFolder);
+        AppProfile.Configure(ConfigStore.DefaultDataDirectory);
+        Assert(!AppProfile.IsCustomDataDirectory&&AppProfile.MutexName("S-1-5-21-test")==defaultMutex,
+            "Default profile behavior changed after restoring the default root");
+        Console.WriteLine("PASS: isolated --data-dir parsing, profile hash and mutex separation");
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
@@ -2090,6 +2138,7 @@ public static class DueReminderTests
         CommonSyncScheduleProjection();
         SqliteHistoryUi();
         SqliteStartupSelection();
+        IsolatedDataDirectoryArguments();
     }
 }
 '@

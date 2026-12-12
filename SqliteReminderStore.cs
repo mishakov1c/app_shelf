@@ -1996,7 +1996,8 @@ namespace AppShelf
             foreach(var pair in next)
             {
                 ReminderItem item=pair.Value.Item;
-                if(!String.IsNullOrEmpty(item.ParentId)||ReminderStore.IsTaskClosed(item)) continue;
+                if(!String.IsNullOrEmpty(item.ParentId)||ReminderStore.IsTaskClosed(item)||
+                    ReminderSyncSeries.IsLocalOnly(item)) continue;
                 string payload;
                 try { payload=ReminderSyncSeries.Project(item).Encode(); }
                 catch(InvalidDataException) { continue; }
@@ -2173,6 +2174,8 @@ namespace AppShelf
             if(!String.IsNullOrEmpty(existing.ParentId))
                 throw new InvalidDataException("Remote series conflicts with a local occurrence.");
             bool sameSchedule=SameWireSchedule(existing,candidate);
+            if(!sameSchedule&&ReminderSyncSeries.IsLocalOnly(existing))
+                throw new InvalidDataException("Remote schedule change conflicts with local occurrence actions.");
             ReminderItem merged;
             bool childrenRemoved=false;
             if(sameSchedule)

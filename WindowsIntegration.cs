@@ -49,6 +49,10 @@ namespace AppShelf
 
         public static State Read()
         {
+            // A test profile must never reflect or modify the installed profile's
+            // Windows autostart value.
+            if (AppProfile.IsCustomDataDirectory)
+                return new State { RawValue = null, Enabled = false, InTray = false, PointsToCurrentExe = false };
             string value = null;
             using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false))
                 if (key != null) value = key.GetValue(AppValueName) as string;
@@ -66,12 +70,14 @@ namespace AppShelf
 
         public static void Apply(bool enabled, bool inTray)
         {
+            if (AppProfile.IsCustomDataDirectory) return;
             WriteRaw(enabled ? Command(inTray) : null);
         }
 
         // Restore an exact previous Run value if saving AppShelf config fails.
         public static void WriteRaw(string command)
         {
+            if (AppProfile.IsCustomDataDirectory) return;
             if (String.IsNullOrWhiteSpace(command))
             {
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true))
