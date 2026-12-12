@@ -312,7 +312,16 @@ public static class ReminderEditingTests
             Set(window, "_remindersList", new StackPanel());
             Call(window, "UpdateReminderList");
             StackPanel list = (StackPanel)Get(window, "_remindersList");
-            Button remove = (Button)((StackPanel)((DockPanel)((Border)list.Children[0]).Child).Children[0]).Children[1];
+            StackPanel commands = (StackPanel)((DockPanel)((Border)list.Children[0]).Child).Children[0];
+            Button remove = Controls<Button>(commands).Find(delegate(Button button)
+            {
+                string name = System.Windows.Automation.AutomationProperties.GetName(button);
+                return name == "Удалить" || name == "Delete";
+            });
+            Assert(remove != null && Object.ReferenceEquals(commands.Children[commands.Children.Count-1], remove),
+                "Delete icon must be accessible and last");
+            Assert(remove.Content is System.Windows.Shapes.Path && remove.Width == remove.Height,
+                "Delete control must be a square icon button");
             string before = Snapshot(window);
             string diskBefore = File.ReadAllText(ReminderStore.FilePath);
             using (FileStream locked = LockFile())
