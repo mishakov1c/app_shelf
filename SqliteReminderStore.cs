@@ -2179,6 +2179,13 @@ namespace AppShelf
             return false;
         }
 
+        private static bool HasUnfinishedOccurrence(ReminderDocument document,string seriesId)
+        {
+            foreach(ReminderItem row in document.Reminders)
+                if(row.ParentId==seriesId&&!ReminderStore.IsTaskClosed(row)) return true;
+            return false;
+        }
+
         private static bool MergeRemoteSeries(ReminderDocument document,ReminderSyncEnvelope entry,
             ReminderSyncApplyResult result)
         {
@@ -2220,8 +2227,12 @@ namespace AppShelf
             if(!sameSchedule&&(ReminderSyncSeries.IsLocalOnly(existing)||
                 (existing.ExcludedSlots!=null&&existing.ExcludedSlots.Length!=0)))
                 throw new ReminderSyncConflictException("schedule","Remote schedule change conflicts with local occurrence actions.");
+            // Closed history is not part of the series state and must survive a
+            // schedule change. Only an unfinished occurrence makes the change
+            // ambiguous, because its pending action belongs to the old schedule.
+            if(!sameSchedule&&HasUnfinishedOccurrence(document,entry.RecordId))
+                throw new ReminderSyncConflictException("occurrence","Remote schedule change conflicts with an unfinished local occurrence.");
             ReminderItem merged;
-            bool childrenRemoved=false;
             if(sameSchedule)
             {
                 merged=existing.Copy();
@@ -2235,11 +2246,10 @@ namespace AppShelf
             else
             {
                 merged=candidate;
-                for(int i=document.Reminders.Count-1;i>=0;i--)
-                    if(document.Reminders[i].ParentId==entry.RecordId)
-                    { document.Reminders.RemoveAt(i); childrenRemoved=true; }
+                // Keep every child occurrence, including completed and skipped
+                // history. Only the series row adopts the remote schedule.
             }
-            if(merged.SameState(existing)&&!childrenRemoved) return false;
+            if(merged.SameState(existing)) return false;
             document.Reminders[root]=merged;
             result.Updated++;
             return true;

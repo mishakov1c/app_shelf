@@ -836,6 +836,34 @@ public static class DueReminderTests
             Active=true, TaskCompleted=false };
     }
 
+    private static ReminderItem ClosedOccurrence(string id, string parentId, string parentRepeat,
+        DateTime due, bool skipped)
+    {
+        ReminderItem row=HistoryItem(id,"once",due);
+        row.ParentId=parentId; row.OccurrenceRepeat=parentRepeat;
+        row.OriginalDueLocal=ReminderStore.ToValue(due);
+        row.Active=false; row.PendingAlert=false;
+        row.TaskCompleted=!skipped; row.TaskSkipped=skipped;
+        if(skipped) row.SkipReason="manual";
+        else row.CompletedLocal=ReminderStore.ToValue(due.AddMinutes(5));
+        Assert(ReminderStore.IsValid(row),"Invalid closed occurrence fixture");
+        return row;
+    }
+
+    private static void CreateJunction(string link, string target)
+    {
+        var info=new System.Diagnostics.ProcessStartInfo("cmd.exe",
+            "/c mklink /J \""+link+"\" \""+target+"\"");
+        info.UseShellExecute=false; info.CreateNoWindow=true;
+        info.RedirectStandardOutput=true; info.RedirectStandardError=true;
+        using(var process=System.Diagnostics.Process.Start(info))
+        {
+            string output=process.StandardOutput.ReadToEnd()+process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            if(process.ExitCode!=0) throw new Exception("Cannot create junction: "+output);
+        }
+    }
+
     private static void MovedSkipWriteback()
     {
         DateTime now = DateTime.Now, today = now.Date;
@@ -1658,6 +1686,77 @@ public static class DueReminderTests
         Console.WriteLine("PASS: per-record conflict isolation, repeated exchange and explicit deletion resolution");
     }
 
+    private static void CloudSyncOccurrenceHistory()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-occurrence-history");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite");
+        var due=new DateTime(2027,7,1,9,0,0);
+        var series=HistoryItem("history-series","daily",due);
+        var completed=ClosedOccurrence("history-completed",series.Id,"daily",due.AddDays(-2),false);
+        var skipped=ClosedOccurrence("history-skipped",series.Id,"daily",due.AddDays(-1),true);
+        var document=new ReminderDocument { HistoryStartedLocal="2026-12-01T00:00:00" };
+        document.Reminders.Add(series); document.Reminders.Add(completed); document.Reminders.Add(skipped);
+        SqliteReminderStore.Create(path,document);
+        var store=new SqliteReminderStore(path);
+        var cloud=new FakeSyncStore();
+        var client=new ReminderSyncClient(store,cloud);
+        var preview=client.PrepareFirstSync(Path.Combine(folder,"before.sqlite"));
+        Assert(preview.CanProceed,"Closed occurrence history blocked the first sync");
+        client.ConfirmFirstSync(preview);
+        client.Synchronize();
+
+        var schedule=HistoryItem(series.Id,"weekly",due.AddDays(1));
+        cloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId=series.Id,DeviceId="phone",
+            Counter=40,SchemaVersion=1,Payload=ReminderSyncSeries.Project(schedule).Encode() });
+        var applied=client.Synchronize();
+        Assert(applied.ConflictCount==0&&applied.Applied==1,
+            "Closed occurrence history blocked a schedule change");
+        long afterSchedule; var scheduled=store.ReadSnapshot(out afterSchedule);
+        var scheduledRoot=scheduled.Reminders.Find(delegate(ReminderItem row){return row.Id==series.Id;});
+        var keptCompleted=scheduled.Reminders.Find(delegate(ReminderItem row){return row.Id==completed.Id;});
+        var keptSkipped=scheduled.Reminders.Find(delegate(ReminderItem row){return row.Id==skipped.Id;});
+        Assert(scheduledRoot.Repeat=="weekly"&&keptCompleted!=null&&keptSkipped!=null&&
+            ReminderStore.IsTaskCompleted(keptCompleted)&&keptSkipped.TaskSkipped,
+            "Schedule change removed or damaged closed occurrence history");
+
+        var pending=HistoryItem("history-pending","once",due.AddDays(3));
+        pending.ParentId=series.Id; pending.OccurrenceRepeat="daily";
+        pending.OriginalDueLocal=ReminderStore.ToValue(due.AddDays(3));
+        pending.Active=true; pending.PendingAlert=true; pending.Snoozed=true; pending.TaskCompleted=false;
+        Assert(ReminderStore.IsValid(pending),"Invalid unfinished occurrence fixture");
+        scheduled.Reminders.Add(pending);
+        store.Save(scheduled);
+
+        var nextSchedule=HistoryItem(series.Id,"monthly",due.AddDays(2));
+        cloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId=series.Id,DeviceId="phone",
+            Counter=50,SchemaVersion=1,Payload=ReminderSyncSeries.Project(nextSchedule).Encode() });
+        var conflict=client.Synchronize();
+        Assert(conflict.ConflictCount==1&&conflict.Applied==0&&conflict.Conflicts[0].Code=="occurrence",
+            "Unfinished occurrence did not produce a per-record schedule conflict");
+        long afterConflict; var conflicted=store.ReadSnapshot(out afterConflict);
+        var conflictedRoot=conflicted.Reminders.Find(delegate(ReminderItem row){return row.Id==series.Id;});
+        var stillPending=conflicted.Reminders.Find(delegate(ReminderItem row){return row.Id==pending.Id;});
+        Assert(conflictedRoot.Repeat=="weekly"&&stillPending!=null&&stillPending.Active&&stillPending.PendingAlert&&
+            conflicted.Reminders.Find(delegate(ReminderItem row){return row.Id==completed.Id;})!=null&&
+            conflicted.Reminders.Find(delegate(ReminderItem row){return row.Id==skipped.Id;})!=null,
+            "Conflicting schedule change damaged the series or its occurrence history");
+
+        var resolvedPending=conflicted.Reminders.Find(delegate(ReminderItem row){return row.Id==pending.Id;});
+        resolvedPending.Active=false; resolvedPending.PendingAlert=false; resolvedPending.Snoozed=false;
+        resolvedPending.TaskCompleted=true; resolvedPending.CompletedLocal=ReminderStore.ToValue(due.AddDays(3).AddMinutes(5));
+        Assert(ReminderStore.IsValid(resolvedPending),"Invalid resolved occurrence fixture");
+        store.Save(conflicted);
+        var resolved=client.Synchronize();
+        long afterResolved; var resolvedLive=store.ReadSnapshot(out afterResolved);
+        Assert(resolved.ConflictCount==0&&resolved.Applied==1&&
+            resolvedLive.Reminders.Find(delegate(ReminderItem row){return row.Id==series.Id;}).Repeat=="monthly",
+            "Closed occurrence history did not allow the resolved schedule change");
+        Assert(resolvedLive.Reminders.FindAll(delegate(ReminderItem row){return row.ParentId==series.Id;}).Count==3,
+            "Resolved schedule change lost occurrence history");
+        Console.WriteLine("PASS: closed occurrence history survives schedule changes while unfinished occurrences conflict");
+    }
+
     private static void CloudSyncPocketHubWire()
     {
         string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-wire");
@@ -2144,6 +2243,34 @@ public static class DueReminderTests
         string customMutex=AppProfile.MutexName("S-1-5-21-test");
         Assert(AppProfile.IsCustomDataDirectory&&customMutex!=defaultMutex&&customMutex.Contains("Test"),
             "Custom profile mutex is not independent from the main profile");
+        string normalizedData=AppProfile.DataDirectory;
+        string customHash=AppProfile.ProfileHash;
+        AppProfile.Configure(folder+Path.DirectorySeparatorChar);
+        Assert(AppProfile.ProfileHash==customHash&&
+            AppProfile.MutexName("S-1-5-21-test")==customMutex&&AppProfile.DataDirectory==normalizedData,
+            "Trailing separator changed the profile identity");
+        string junctionTarget=Path.Combine(ConfigStore.DirectoryPath,"isolated-junction-target");
+        string junction=Path.Combine(ConfigStore.DirectoryPath,"isolated-junction");
+        Directory.CreateDirectory(junctionTarget);
+        try
+        {
+            CreateJunction(junction,junctionTarget);
+            bool rejected=false;
+            try { AppProfile.Configure(junction); }
+            catch(ArgumentException) { rejected=true; }
+            Assert(rejected,"A junction data directory was accepted as a separate profile");
+            Directory.CreateDirectory(Path.Combine(junctionTarget,"profile"));
+            rejected=false;
+            try { AppProfile.Configure(Path.Combine(junction,"profile")); }
+            catch(ArgumentException) { rejected=true; }
+            Assert(rejected,"A data directory below a junction was accepted as a separate profile");
+        }
+        finally
+        {
+            if(Directory.Exists(junction)) Directory.Delete(junction);
+            if(Directory.Exists(junctionTarget)) Directory.Delete(junctionTarget,true);
+        }
+        AppProfile.Configure(folder);
         Assert(!AppProfile.IsInsideDataDirectory(Path.Combine(Path.GetTempPath(),"outside")),
             "Outside path was treated as part of the test profile");
         Assert(AppProfile.IsInsideDataDirectory(Path.Combine(folder,"Backups")),
@@ -2213,6 +2340,7 @@ public static class DueReminderTests
         SqliteConfirmedInitialSeriesMerge();
         CloudSyncLocalOnlyRows();
         CloudSyncConflictIsolation();
+        CloudSyncOccurrenceHistory();
         CloudSyncPocketHubWire();
         CloudSyncCore();
         ExplicitReminderEnableIntent();

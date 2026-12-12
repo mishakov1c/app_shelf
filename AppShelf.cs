@@ -1468,9 +1468,7 @@ namespace AppShelf
         internal static void Configure(string path)
         {
             if (String.IsNullOrWhiteSpace(path)) throw new ArgumentException("Empty data directory.");
-            string full = System.IO.Path.GetFullPath(path);
-            if (String.Equals(full, System.IO.Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("The data directory cannot be a drive root.");
+            string full = NormalizeDataDirectory(path);
             if (String.Equals(full, ConfigStore.DefaultDataDirectory, StringComparison.OrdinalIgnoreCase))
             {
                 dataDirectory = null;
@@ -1485,6 +1483,45 @@ namespace AppShelf
                 for (int i = 0; i < 8; i++) text.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
                 profileHash = text.ToString();
             }
+        }
+
+        // The mutex identity must not depend on a trailing separator or a
+        // junction/symlink alias. Reject reparse components and hash the same
+        // normalized path that ConfigStore will use.
+        private static string NormalizeDataDirectory(string path)
+        {
+            if (!System.IO.Path.IsPathRooted(path))
+                throw new ArgumentException("--data-dir requires an absolute directory path.");
+            string full = System.IO.Path.GetFullPath(path);
+            string root = System.IO.Path.GetPathRoot(full);
+            while (full.Length > root.Length &&
+                (full[full.Length - 1] == System.IO.Path.DirectorySeparatorChar ||
+                 full[full.Length - 1] == System.IO.Path.AltDirectorySeparatorChar))
+                full = full.Substring(0, full.Length - 1);
+            if (String.Equals(full, root, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("The data directory cannot be a drive root.");
+            if (ContainsReparsePoint(full))
+                throw new ArgumentException("The data directory must not contain junctions or symbolic links.");
+            return full;
+        }
+
+        private static bool ContainsReparsePoint(string path)
+        {
+            try
+            {
+                string current = System.IO.Path.GetFullPath(path);
+                while (!String.IsNullOrEmpty(current))
+                {
+                    if (System.IO.Directory.Exists(current) &&
+                        (System.IO.File.GetAttributes(current) & System.IO.FileAttributes.ReparsePoint) != 0)
+                        return true;
+                    System.IO.DirectoryInfo parent = System.IO.Directory.GetParent(current);
+                    if (parent == null) break;
+                    current = parent.FullName;
+                }
+            }
+            catch { return true; }
+            return false;
         }
 
         internal static string MutexName(string sid)
@@ -1522,6 +1559,11 @@ namespace AppShelf
         {
             if (String.IsNullOrWhiteSpace(path)) throw new ArgumentException("Empty data directory.");
             string full = System.IO.Path.GetFullPath(path);
+            string root = System.IO.Path.GetPathRoot(full);
+            while (full.Length > root.Length &&
+                (full[full.Length - 1] == System.IO.Path.DirectorySeparatorChar ||
+                 full[full.Length - 1] == System.IO.Path.AltDirectorySeparatorChar))
+                full = full.Substring(0, full.Length - 1);
             dataDirectory = full;
             localDataDirectory = String.Equals(full, DefaultDataDirectory, StringComparison.OrdinalIgnoreCase)
                 ? DefaultLocalDataDirectory : System.IO.Path.Combine(full, "Local");
@@ -10933,7 +10975,7 @@ namespace AppShelf
                 if (customData != null)
                 {
                     AppProfile.Configure(customData);
-                    ConfigStore.UseDataDirectory(customData);
+                    ConfigStore.UseDataDirectory(AppProfile.DataDirectory);
                     System.IO.Directory.CreateDirectory(ConfigStore.DirectoryPath);
                     System.IO.Directory.CreateDirectory(ConfigStore.LocalDataDirectory);
                     commandLine = AppProfile.RemoveDataDirectoryArgument(commandLine);
