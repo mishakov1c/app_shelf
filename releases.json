@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.34.1-beta.1",
+      "body": "### Изменения\r\n- Добавлена безопасная синхронизация напоминаний с PocketHub через личную папку WebDAV (Mail.ru Облако, Nextcloud, другой WebDAV) или Яндекс Диск. Собственный сервер и регистрация не используются.\r\n- Перед первым объединением создаётся проверенная резервная копия базы и показывается предварительный просмотр: добавления на ПК, отправка в облако, удаления и конфликты. Без явного подтверждения живые данные не меняются.\r\n- Добавлен выключатель напоминания, отдельный от выполнения, удаления и пропуска. Выключенное напоминание сохраняет расписание, не показывает уведомлений и синхронизируется как явное намерение.\r\n- Синхронизируются название, расписание, включение/выключение и удаление. Повторный обмен без изменений не создаёт дублей; сбой или потеря соединения не удаляют локальные данные.\r\n- Пароль приложения или токен хранится локально и защищён Windows DPAPI. Старые неактивные записи, отложенные разовые срабатывания, дочерние строки и исключения остаются на устройстве и не блокируют первый обмен.\r\n\r\n### English\r\n- Added safe reminder synchronization with PocketHub through a personal WebDAV folder (Mail.ru Cloud, Nextcloud, another WebDAV) or Yandex Disk. No developer server or registration is used.\r\n- The first merge creates a verified database backup and shows a preview with local additions, uploads, remote deletions and conflicts. Live data does not change without explicit confirmation.\r\n- Added an explicit reminder switch separate from completion, deletion and skip. A disabled reminder keeps its schedule, posts no notifications and synchronizes as user intent.\r\n- Title, schedule, explicit enable/disable and deletion are synchronized. Repeating an exchange without changes creates no duplicates; failures and lost connections keep local data.\r\n- The app password or token is stored locally and protected by Windows DPAPI. Ambiguous inactive rows, snoozed one-off occurrences, child rows and exclusions stay local and do not block the first merge.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1287168,
+          "digest": "sha256:e793912109152db1b3f2d0d71f5f812bdc472f61dcf5bcb29e107ec6b7db0f40",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23679,
+          "digest": "sha256:51fc4673a000f7c66c69c120b2e82de9d91d414102a7416a3005662ac6318a8e",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21084,
+          "digest": "sha256:3ba4a3629d8c61ee2dabb44bc32c57fc02ac169fae1be215e74b0294ae0ddf6c",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.34.0",
       "body": "### Русский\r\n- В окне «Таймеры» появилась Табата с подготовкой, интервалами работы и отдыха, раундами и циклами. Доступны встроенный пресет 20/10 × 8 и именованные пользовательские пресеты.\r\n- Табата, Таймер и Помодоро работают независимо и отображаются в общем индикаторе. Вкладки можно переставлять перетаскиванием, их порядок сохраняется. Сигналы этапов различаются и учитывают Mute; итоговое уведомление открывает Табату. Отсчёт учитывает сон Windows, пропущенные сигналы не проигрываются.\r\n- AppShelf проверяет плагины до возобновления фонового обмена после сна, даже если Windows присылает `Resume` с опозданием или не присылает его. Для отказавшего при пробуждении плагина предусмотрена одна попытка восстановления. Журнал фиксирует источник пробуждения, границы IPC-таймаута и решение о восстановлении.\r\n\r\n### English\r\n- Timers now includes Tabata with a warm-up, work and rest intervals, rounds, and cycles. Use the built-in 20/10 × 8 preset or save named presets.\r\n- Tabata, Countdown, and Pomodoro run independently and share a footer indicator. Drag their tabs to change the saved order. Tabata plays distinct stage cues subject to Mute, and the completion notification opens its tab. Time spent in Windows sleep counts toward the workout; missed cues are not replayed.\r\n- AppShelf checks plugins before resuming background requests after sleep, even if the Windows resume event is late or missing. A plugin that fails during wake gets one recovery attempt. The log records how wake was detected, IPC timeout timing, and the recovery decision.",
       "draft": false,
