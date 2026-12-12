@@ -5,6 +5,21 @@
 
 ## [Unreleased]
 
+
+
+## [2.34.1-beta.2] — 2026-12-12
+
+### Изменения
+- Исправлена потеря локальных исключений при синхронизации: серии с `ExcludedSlots` не выгружаются как обычные, а конфликтующее удалённое изменение расписания блокируется с сохранением локальных данных.
+- AppShelf принимает стандартный WebDAV `propstat/status`, используемый Mail.ru Облаком и Nextcloud; локальный стенд выявил несовместимость старого разбора.
+- Добавлен запуск с изолированным каталогом `--data-dir`: настройки, БД, журналы, резервные копии, плагины, кеш обновлений и временные данные не пересекаются с рабочим профилем. Тестовый экземпляр использует отдельный mutex и может работать одновременно с основным; автозапуск Windows в этом режиме не изменяется.
+- Подтверждён реальный первый обмен опубликованного EXE с локальным HTTPS WebDAV, повторная синхронизация не создаёт дублей, рабочий профиль не затронут.
+
+### English
+- Fixed loss of local occurrence exclusions: series with `ExcludedSlots` are not uploaded as ordinary series, and a conflicting remote schedule change is rejected while preserving local data.
+- AppShelf now accepts the standard WebDAV `propstat/status` used by Mail.ru Cloud and Nextcloud; the local lab exposed the old parser incompatibility.
+- Added the isolated `--data-dir`: settings, database, logs, backups, plugins, update cache and temporary data do not overlap the normal profile. The test instance uses a separate mutex and can run alongside the main one; Windows autostart is unchanged in this mode.
+- Verified a real first exchange of the published EXE with the local HTTPS WebDAV, repeated sync without duplicates, and no changes to the normal profile.
 ## [2.34.1-beta.1] — 2026-12-12
 
 ### Изменения
