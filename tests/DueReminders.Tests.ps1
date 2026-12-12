@@ -1716,6 +1716,23 @@ public static class DueReminderTests
             Assert(ReminderSyncPayload.DecodeSeries(ReminderFieldMerge.Merge(new[]{a,b,c,merged,enabled},out derived)).Active,
                 "Later explicit re-enable did not win");
         }
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-field-clocks");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite");
+        SqliteReminderStore.Create(path,new ReminderDocument());
+        var store=new SqliteReminderStore(path);
+        var cloud=new FakeSyncStore();
+        foreach(var e in new[]{original,a,b,c}) cloud.Put(e);
+        var client=new ReminderSyncClient(store,cloud);
+        var first=client.PrepareFirstSync(Path.Combine(folder,"before.sqlite"));
+        Assert(first.CanProceed,"Independent remote fields should permit first preview");
+        client.ConfirmFirstSync(first);
+        long revision;
+        var imported=store.ReadSnapshot(out revision).Reminders[0];
+        Assert(imported.Title=="New title"&&imported.DueLocal==schedule.DueLocal&&imported.ExplicitlyActive==false,
+            "First import did not merge remote field clocks");
+        Assert(client.Synchronize().Uploaded==1,"First import should publish exactly one derived revision");
+        Assert(client.Synchronize().Uploaded==0,"First import replay echoed a revision");
         Console.WriteLine("PASS: independent logical field clocks merge offline edits without echoes");
     }
 

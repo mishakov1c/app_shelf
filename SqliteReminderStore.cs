@@ -1264,15 +1264,23 @@ namespace AppShelf
             return copy;
         }
 
-        private static Dictionary<string,ReminderSyncEnvelope> LatestSeries(Dictionary<string,ReminderSyncEnvelope> all)
+        private static Dictionary<string,ReminderSyncEnvelope> LatestSeries(Dictionary<string,ReminderSyncEnvelope> all,
+            HashSet<string> derivedIds)
         {
-            var result=new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
+            var groups=new Dictionary<string,List<ReminderSyncEnvelope>>(StringComparer.Ordinal);
             foreach(var entry in all.Values)
             {
                 if(entry.Collection!="reminders") continue;
-                ReminderSyncEnvelope old;
-                if(!result.TryGetValue(entry.RecordId,out old)||ReminderSyncClient.Compare(entry,old)>0)
-                    result[entry.RecordId]=entry;
+                List<ReminderSyncEnvelope> group;
+                if(!groups.TryGetValue(entry.RecordId,out group)) groups[entry.RecordId]=group=new List<ReminderSyncEnvelope>();
+                group.Add(entry);
+            }
+            var result=new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
+            foreach(var group in groups)
+            {
+                bool derived;
+                result[group.Key]=ReminderFieldMerge.Merge(group.Value,out derived);
+                if(derived&&derivedIds!=null) derivedIds.Add(group.Key);
             }
             return result;
         }
@@ -1286,7 +1294,7 @@ namespace AppShelf
             int occurrences=0;
             foreach(var entry in all.Values)
                 if(entry.Collection=="reminder_occurrences") occurrences++;
-            foreach(var entry in LatestSeries(all).Values)
+            foreach(var entry in LatestSeries(all,null).Values)
             {
                 if(entry.Payload==null) deleted.Add(entry.RecordId);
                 else live.Add(ReminderSyncPayload.DecodeSeries(entry));
@@ -1332,7 +1340,11 @@ namespace AppShelf
             ReminderDocument backedUp=SqliteReminderStore.ReadVerifiedDatabase(Preview.BackupPath,out backupRevision);
             if(backupRevision!=Preview.Revision||!SameDocument(backedUp,local))
                 throw new IOException("Backup changed; preview again.");
-            return store.CommitInitialSeries(Preview.Revision,local,LatestSeries(inventory),spaceId);
+            var derivedIds=new HashSet<string>(StringComparer.Ordinal);
+            var latest=LatestSeries(inventory,derivedIds);
+            long observed=0;
+            foreach(var entry in inventory.Values) observed=Math.Max(observed,entry.Counter);
+            return store.CommitInitialSeries(Preview.Revision,local,latest,spaceId,derivedIds,observed);
         }
     }
 
@@ -2066,7 +2078,7 @@ namespace AppShelf
         // tombstone/receipt state are all committed in the same transaction.
         // This is not called by the live application yet.
         internal ReminderDocument CommitInitialSeries(long expectedRevision,ReminderDocument expected,
-            IDictionary<string,ReminderSyncEnvelope> latest,string spaceId)
+            IDictionary<string,ReminderSyncEnvelope> latest,string spaceId,HashSet<string> derivedIds,long observed)
         {
             lock(gate)
             using(var db=new ReminderSqlConnection(path,2))
@@ -2082,6 +2094,7 @@ namespace AppShelf
                 var byId=new Dictionary<string,ReminderItem>(StringComparer.Ordinal);
                 foreach(var item in current.Reminders) byId.Add(item.Id,item);
                 var additions=new List<ReminderItem>();
+                if(observed>0) journal.ObserveCounter(observed);
                 foreach(var entry in latest.Values)
                 {
                     if(entry.Collection!="reminders") throw new InvalidDataException("Unsupported initial sync collection.");
@@ -2103,7 +2116,8 @@ namespace AppShelf
                         }
                         else additions.Add(candidate);
                     }
-                    journal.ApplyRemote(entry,delegate { });
+                    if(derivedIds.Contains(entry.RecordId)) journal.RecordLocal(entry.Collection,entry.RecordId,entry.Payload);
+                    else journal.ApplyRemote(entry,delegate { });
                 }
                 foreach(var row in current.Reminders)
                 {
