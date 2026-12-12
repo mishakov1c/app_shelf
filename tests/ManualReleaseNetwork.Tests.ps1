@@ -15,6 +15,7 @@ try{
 using System;
 using System.IO;
 namespace AppShelf {
+internal static class AppProfile { internal static bool IsCustomDataDirectory { get { return false; } } }
 internal static class ConfigStore {
  internal static string LocalDataDirectory { get { return Environment.GetEnvironmentVariable("APPSHELF_NETWORK_TEST_ROOT"); } }
  internal static void Log(Exception error){}

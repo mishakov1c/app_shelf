@@ -16,6 +16,7 @@ using System.Runtime.Serialization.Json;
 
 namespace AppShelf
 {
+    internal static class AppProfile { internal static bool IsCustomDataDirectory { get { return false; } } }
     internal static class ConfigStore {
         internal static string LocalDataDirectory { get { return Path.Combine(Path.GetTempPath(), "AppShelf"); } }
         internal static void Log(Exception error) { }
