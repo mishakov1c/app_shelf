@@ -244,6 +244,18 @@ namespace AppShelf
                 RepeatWeekdays = RepeatWeekdays, QuietHoursEnabled = QuietStartHour.HasValue,
                 QuietStartHour = QuietStartHour, QuietEndHour = QuietEndHour
             };
+            // PocketHub permits a lower-bound date outside the weekday mask.
+            // Windows requires its live cursor to be an actual scheduled slot;
+            // advance that cursor only, keeping the original portable anchor.
+            if (ReminderStore.IsWeekdayRepeat(Repeat))
+            {
+                DateTime lowerBound;
+                int mask=ReminderStore.WeekdayMask(Repeat,RepeatWeekdays);
+                if (mask<1||mask>127||!ReminderStore.TryParse(DueLocal,out lowerBound))
+                    throw new InvalidDataException("Invalid weekday lower bound.");
+                try { row.DueLocal=ReminderStore.ToValue(ReminderStore.FirstSelectedWeekday(lowerBound,mask)); }
+                catch(ArgumentOutOfRangeException e) { throw new InvalidDataException("Weekday schedule exceeds supported date range.",e); }
+            }
             // Also validates date precision, calendar anchors, rule and identity.
             Project(row);
             if (row.QuietHoursEnabled)

@@ -1572,6 +1572,13 @@ public static class DueReminderTests
             catch(System.Xml.XmlException) { refused=true; }
             Assert(refused,"Invalid PocketHub payload became a Windows candidate.");
         }
+        var weekdays=new ReminderSyncSeries { Id="weekday-remote",Title="Weekdays",
+            DueLocal="2027-02-28T09:00:00",Repeat="custom_weekdays",RepeatWeekdays=1,Active=true };
+        var weekdayCandidate=weekdays.ToLocalCandidate();
+        Assert(weekdayCandidate.DueLocal=="2027-03-01T09:00:00"&&
+            weekdayCandidate.SyncAnchorLocal==weekdays.DueLocal&&
+            ReminderSyncSeries.Project(weekdayCandidate).Encode()==weekdays.Encode(),
+            "Weekday lower bound was changed instead of advancing only the local cursor.");
         Console.WriteLine("PASS: PocketHub series payload decoding and fail-closed field validation");
     }
 
