@@ -642,25 +642,25 @@ namespace AppShelf
 
     [DataContract] internal sealed class ReminderYandexList
     {
-        [DataMember(Name = "type")] public string Type;
-        [DataMember(Name = "_embedded")] public ReminderYandexPage Embedded;
+        [DataMember(Name = "type")] public string Type = null;
+        [DataMember(Name = "_embedded")] public ReminderYandexPage Embedded = null;
     }
     [DataContract] internal sealed class ReminderYandexPage
     {
-        [DataMember(Name = "offset")] public int Offset;
-        [DataMember(Name = "total")] public int Total;
-        [DataMember(Name = "items")] public ReminderYandexItem[] Items;
+        [DataMember(Name = "offset")] public int Offset = 0;
+        [DataMember(Name = "total")] public int Total = 0;
+        [DataMember(Name = "items")] public ReminderYandexItem[] Items = null;
     }
     [DataContract] internal sealed class ReminderYandexItem
     {
-        [DataMember(Name = "name")] public string Name;
-        [DataMember(Name = "type")] public string Type;
+        [DataMember(Name = "name")] public string Name = null;
+        [DataMember(Name = "type")] public string Type = null;
     }
     [DataContract] internal sealed class ReminderYandexLink
     {
-        [DataMember(Name = "method")] public string Method;
-        [DataMember(Name = "href")] public string Href;
-        [DataMember(Name = "templated")] public bool Templated;
+        [DataMember(Name = "method")] public string Method = null;
+        [DataMember(Name = "href")] public string Href = null;
+        [DataMember(Name = "templated")] public bool Templated = false;
     }
 
     internal sealed class ReminderYandexDiskObjectStore : IReminderSyncObjectStore
