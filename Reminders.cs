@@ -34,6 +34,14 @@ namespace AppShelf
         [DataMember(Name = "active")]
         public bool Active = true;
 
+        // User intent is distinct from the scheduler's effective Active flag.
+        // Nullable preserves legacy rows without inventing their intent.
+        [DataMember(Name = "explicitlyActive", EmitDefaultValue = false)]
+        public bool? ExplicitlyActive;
+
+        [DataMember(Name = "onceDeliveryConsumed", EmitDefaultValue = false)]
+        public bool? OnceDeliveryConsumed;
+
         // Calendar anchors survive clamping to a short month. Absent on legacy records.
         [DataMember(Name = "repeatDay", EmitDefaultValue = false)]
         public int? RepeatDay;
@@ -133,6 +141,7 @@ namespace AppShelf
         {
             return other != null && Id == other.Id && Title == other.Title &&
                 DueLocal == other.DueLocal && Repeat == other.Repeat && Active == other.Active &&
+                ExplicitlyActive == other.ExplicitlyActive && OnceDeliveryConsumed == other.OnceDeliveryConsumed &&
                 RepeatDay == other.RepeatDay && RepeatMonth == other.RepeatMonth &&
                 RepeatWeekdays == other.RepeatWeekdays && RepeatHours == other.RepeatHours &&
                 QuietHoursEnabled == other.QuietHoursEnabled && QuietStartHour == other.QuietStartHour &&
@@ -147,6 +156,7 @@ namespace AppShelf
         internal void ApplyFrom(ReminderItem other)
         {
             Title = other.Title; DueLocal = other.DueLocal; Repeat = other.Repeat;
+            ExplicitlyActive = other.ExplicitlyActive; OnceDeliveryConsumed = other.OnceDeliveryConsumed;
             Active = other.Active; RepeatDay = other.RepeatDay; RepeatMonth = other.RepeatMonth;
             RepeatWeekdays = other.RepeatWeekdays; RepeatHours = other.RepeatHours;
             QuietHoursEnabled = other.QuietHoursEnabled; QuietStartHour = other.QuietStartHour;
@@ -365,6 +375,7 @@ namespace AppShelf
                  item.Repeat != "daily" && item.Repeat != "weekly" &&
                  item.Repeat != "monthly" && item.Repeat != "yearly" &&
                  !IsWeekdayRepeat(item.Repeat))) return false;
+            if (item.ExplicitlyActive == false && (item.Active || item.PendingAlert)) return false;
             if (item.TaskSkipped && (item.Active || item.Repeat != "once" || item.PendingAlert || item.TaskCompleted != false)) return false;
             DateTime metadataDate;
             if (item.OriginalDueLocal != null && (item.Repeat != "once" || !TryParse(item.OriginalDueLocal, out metadataDate))) return false;
@@ -413,6 +424,51 @@ namespace AppShelf
             // February 29 is valid as an anchor, even when this occurrence falls in an ordinary year.
             return item.Repeat != "yearly" || (item.RepeatDay ?? date.Day) <=
                 DateTime.DaysInMonth(2000, item.RepeatMonth ?? date.Month);
+        }
+
+        internal static bool CanChangeReminderEnabled(ReminderItem item)
+        {
+            return item != null && String.IsNullOrEmpty(item.ParentId) && !IsTaskClosed(item);
+        }
+
+        internal static bool IsReminderEnabled(ReminderItem item)
+        {
+            return item.ExplicitlyActive ?? item.Active;
+        }
+
+        // Work on a staged copy; a failed write must leave live intent unchanged.
+        internal static ReminderItem WithReminderEnabled(ReminderItem item, bool enabled)
+        {
+            if (!CanChangeReminderEnabled(item)) throw new InvalidOperationException("Only open root reminders can be enabled or disabled.");
+            ReminderItem next = item.Copy();
+            if (item.Repeat == "once")
+            {
+                // An inactive legacy one-off may already have fired. Never
+                // turn an ambiguous delivered reminder into a fresh alarm.
+                bool consumed = item.OnceDeliveryConsumed ?? !item.Active;
+                next.OnceDeliveryConsumed = consumed;
+                next.Active = enabled && !consumed;
+                if (!enabled) next.TaskCompleted = false;
+            }
+            else next.Active = enabled;
+            next.ExplicitlyActive = enabled;
+            if (!enabled) next.PendingAlert = false;
+            return next;
+        }
+
+        // Editing a disabled series must not silently enable it. An explicitly
+        // tracked delivered one-off stays consumed on a title-only edit.
+        internal static void PreserveReminderIntent(ReminderItem edited, ReminderItem existing)
+        {
+            if (!String.IsNullOrEmpty(edited.ParentId)) return;
+            edited.ExplicitlyActive = existing == null ? true : existing.ExplicitlyActive;
+            if (edited.Repeat == "once")
+            {
+                bool same = existing != null && existing.Repeat == "once" && existing.DueLocal == edited.DueLocal;
+                edited.OnceDeliveryConsumed = same ? existing.OnceDeliveryConsumed : (bool?)false;
+                if (same && existing.OnceDeliveryConsumed == true) edited.Active = false;
+            }
+            if (edited.ExplicitlyActive == false) edited.Active = false;
         }
 
         internal static bool IsTaskCompleted(ReminderItem item)
@@ -467,6 +523,11 @@ namespace AppShelf
             if (item.Repeat == "once")
             {
                 next.Active = false;
+                if (String.IsNullOrEmpty(item.ParentId))
+                {
+                    next.ExplicitlyActive = item.ExplicitlyActive ?? true;
+                    next.OnceDeliveryConsumed = true;
+                }
                 next.TaskCompleted = false;
                 next.CompletedLocal = null;
                 next.SkipReason = null;
@@ -577,6 +638,8 @@ namespace AppShelf
             for (int i = 0; i < live.Reminders.Count; i++)
             {
                 ReminderItem item = live.Reminders[i];
+                // Disabled reminders are neither delivered nor implicitly skipped.
+                if (item.ExplicitlyActive == false && !IsTaskClosed(item)) continue;
                 // Correct previously stored skips even when the postponed due date is today.
                 if (item.TaskSkipped)
                 {
@@ -1561,6 +1624,8 @@ namespace AppShelf
         // removes the current result, not the stable identity or original slot.
         private static void ApplyHistoryMetadata(ReminderItem row, string action, string previousDue, DateTime now)
         {
+            if (String.IsNullOrEmpty(row.ParentId) && action == "reschedule")
+                row.OnceDeliveryConsumed = false;
             if (action == "reschedule" && row.OriginalDueLocal == null)
                 row.OriginalDueLocal = previousDue;
             row.CompletedLocal = action == "complete" ? ReminderStore.ToValue(now) : null;
@@ -1574,6 +1639,9 @@ namespace AppShelf
                 DateTime due;
                 row.Active = ReminderStore.TryParse(row.DueLocal, out due) && due > now;
             }
+            if (row.ExplicitlyActive == false) row.Active = false;
+            if (String.IsNullOrEmpty(row.ParentId) && action == "restore" && row.Active)
+                row.OnceDeliveryConsumed = false;
         }
 
         // Preserve the delivered-alert entry point; UI/API task operations use snapshots.
@@ -1802,6 +1870,7 @@ namespace AppShelf
                 if (edited.Repeat == "once")
                     edited.OriginalDueLocal = existing != null && existing.Repeat == "once"
                         ? existing.OriginalDueLocal ?? existing.DueLocal : edited.DueLocal;
+                ReminderStore.PreserveReminderIntent(edited, existing);
                 return ReminderStore.IsValid(edited) ? edited : null;
             }
             catch (ArgumentOutOfRangeException) { return null; }
@@ -2004,6 +2073,7 @@ namespace AppShelf
             {
                 DateTime due;
                 if (!ReminderStore.TryParse(item.DueLocal, out due)) continue;
+                if (item.ExplicitlyActive == false && !ReminderStore.IsTaskClosed(item)) continue;
                 bool recurring = item.Repeat != "once";
                 if (!recurring && due.Date != now.Date) continue;
                 if (recurring && (!item.Active || due.Date > now.Date)) continue;
@@ -2669,6 +2739,23 @@ namespace AppShelf
             dialog.Show();
         }
 
+        private void ChangeReminderEnabled(ReminderItem expected, bool enabled)
+        {
+            if (!_remindersCanSave || _reminderDocument == null) return;
+            int index = _reminderDocument.Reminders.FindIndex(delegate(ReminderItem row) { return row.Id == expected.Id; });
+            if (index < 0) return;
+            ReminderItem current = _reminderDocument.Reminders[index];
+            if (!current.SameState(expected) || !ReminderStore.CanChangeReminderEnabled(current)) return;
+            ReminderItem next = ReminderStore.WithReminderEnabled(current, enabled);
+            if (!ReminderStore.IsValid(next)) return;
+            ReminderDocument pending = _reminderDocument.Stage();
+            pending.Reminders[index] = next;
+            if (!SaveReminders(pending)) return;
+            current.ApplyFrom(next);
+            _dismissedReminderAlertIds.Remove(current.Id);
+            RefreshReminderViewsAfterMutation();
+        }
+
         private void UpdateReminderList()
         {
             if (_remindersList == null || _reminderDocument == null) return;
@@ -2751,7 +2838,7 @@ namespace AppShelf
                     VerticalAlignment = VerticalAlignment.Center };
                 DockPanel.SetDock(commands, Dock.Right);
                 body.Children.Add(commands);
-                if (!item.Active && item.Repeat == "once" && !ReminderStore.IsTaskClosed(item) &&
+                if (!item.Active && item.ExplicitlyActive != false && item.Repeat == "once" && !ReminderStore.IsTaskClosed(item) &&
                     !_openReminderAlertIds.Contains(item.Id) && !_pendingReminderIds.Contains(item.Id))
                 {
                     Button finish = ActionButton(UiLanguage.T("Выполнить", "Complete"), false);
@@ -2761,6 +2848,14 @@ namespace AppShelf
                 }
                 if (!isDone)
                 {
+                if (ReminderStore.CanChangeReminderEnabled(item))
+                {
+                    bool enabled = ReminderStore.IsReminderEnabled(item);
+                    Button toggle = ActionButton(enabled ? UiLanguage.T("Выключить", "Disable") : UiLanguage.T("Включить", "Enable"), false);
+                    toggle.IsEnabled = _remindersCanSave;
+                    toggle.Click += delegate { ChangeReminderEnabled(expected, !enabled); };
+                    commands.Children.Add(toggle);
+                }
                 Button edit = ActionButton(UiLanguage.T("Изменить", "Edit"), false);
                 edit.IsEnabled = _remindersCanSave;
                 edit.Margin = new Thickness(8, 0, 3, 0);
@@ -2793,7 +2888,7 @@ namespace AppShelf
                 DateTime due;
                 ReminderStore.TryParse(item.DueLocal, out due);
                 string repeat = ReminderStore.RepeatLabel(item);
-                string status = item.Active ? "" : item.TaskSkipped ? UiLanguage.T(" · пропущено", " · skipped") : ReminderStore.IsTaskCompleted(item)
+                string status = item.ExplicitlyActive == false && !isDone ? UiLanguage.T(" · выключено", " · disabled") : item.Active ? "" : item.TaskSkipped ? UiLanguage.T(" · пропущено", " · skipped") : ReminderStore.IsTaskCompleted(item)
                     ? UiLanguage.T(" · выполнено", " · completed")
                     : UiLanguage.T(" · сработало, не выполнено", " · fired, not completed");
                 TextBlock summary = Text(due.ToString("dd.MM.yyyy HH:mm", CultureInfo.CurrentCulture) +
@@ -3195,6 +3290,7 @@ namespace AppShelf
                         ? existing.OriginalDueLocal ?? existing.DueLocal : edited.DueLocal;
                     edited.OccurrenceRepeat = existing == null ? null : existing.OccurrenceRepeat;
                 }
+                ReminderStore.PreserveReminderIntent(edited, existing);
                 if (existing == null) pending.Reminders.Add(edited);
                 else
                 {

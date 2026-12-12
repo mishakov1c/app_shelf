@@ -1374,6 +1374,45 @@ public static class DueReminderTests
         Console.WriteLine("PASS: SQLite 100k online snapshot, committed-only backup, portable JSON/ZIP, transactional rollback, monotonic revision, stale writer, lock/corrupt backup rejection");
     }
 
+    private static void ExplicitReminderEnableIntent()
+    {
+        DateTime due=new DateTime(2026,12,12,9,0,0);
+        var once=HistoryItem("toggle-once","once",due);
+        var disabled=ReminderStore.WithReminderEnabled(once,false);
+        Assert(once.Active&&once.ExplicitlyActive==null,"Toggle modified original before save");
+        Assert(!disabled.Active&&disabled.ExplicitlyActive==false&&!ReminderStore.IsTaskClosed(disabled),"Disable became completion");
+        var reenabled=ReminderStore.WithReminderEnabled(disabled,true);
+        Assert(reenabled.Active&&reenabled.ExplicitlyActive==true,"Future one-off did not rearm");
+        var delivered=ReminderStore.AfterOccurrence(reenabled,due);
+        Assert(!delivered.Active&&delivered.ExplicitlyActive==true&&delivered.OnceDeliveryConsumed==true,"Delivery changed user intent");
+        var cycled=ReminderStore.WithReminderEnabled(ReminderStore.WithReminderEnabled(delivered,false),true);
+        Assert(!cycled.Active&&cycled.ExplicitlyActive==true,"Re-enable replayed delivered alarm");
+        ReminderItem edited=disabled.Copy(); edited.Title="Edited"; edited.Active=true;
+        ReminderStore.PreserveReminderIntent(edited,disabled);
+        Assert(!edited.Active&&edited.ExplicitlyActive==false,"Edit re-enabled reminder");
+        var series=HistoryItem("toggle-series","daily",due);
+        var offSeries=ReminderStore.WithReminderEnabled(series,false);
+        Assert(!offSeries.Active&&offSeries.DueLocal==series.DueLocal&&!ReminderStore.IsTaskClosed(offSeries),"Disabling changed schedule");
+        var doc=new ReminderDocument {HistoryStartedLocal=ReminderStore.ToValue(due)};
+        doc.Reminders.Add(disabled); doc.Reminders.Add(offSeries);
+        ReminderDocument pending; bool caughtUp;
+        ReminderStore.PrepareHistoryRollover(doc,due.AddDays(1),100,out pending,out caughtUp);
+        Assert(pending.Reminders[0].SameState(disabled)&&pending.Reminders[1].SameState(offSeries),"Disabled reminder was treated as missed");
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"explicit-enable");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"reminders.sqlite");
+        SqliteReminderStore.Create(path,doc);
+        long revision;
+        var read=new SqliteReminderStore(path).ReadSnapshot(out revision);
+        Assert(read.Reminders[0].SameState(disabled)&&read.Reminders[1].SameState(offSeries),"SQLite lost enable intent");
+        var json=new JsonReminderStore(Path.Combine(folder,"reminders.json"));
+        json.Save(doc);
+        string warning; bool safe;
+        read=json.Load(out warning,out safe);
+        Assert(safe&&read.Reminders[0].SameState(disabled)&&read.Reminders[1].SameState(offSeries),"JSON lost enable intent");
+        Console.WriteLine("PASS: explicit enable intent, delivery separation and disabled state persistence");
+    }
+
     private static void SqliteFirstSyncPreparation()
     {
         string folder=Path.Combine(ConfigStore.DirectoryPath,"sqlite-first-sync");
@@ -1528,6 +1567,7 @@ public static class DueReminderTests
         SqliteProfileTransition();
         SqliteBackupAndRollback();
         SqliteFirstSyncPreparation();
+        ExplicitReminderEnableIntent();
         SqliteHistoryUi();
         SqliteStartupSelection();
     }
