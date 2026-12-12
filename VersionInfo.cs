@@ -1,10 +1,11 @@
 // Shared assembly metadata for .NET Framework and .NET 8 build paths.
 using System.Reflection;
-[assembly: AssemblyVersion("2.34.0.0")]
-[assembly: AssemblyFileVersion("2.34.0.0")]
-[assembly: AssemblyInformationalVersion("2.34.0")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.34.0")]
+[assembly: AssemblyVersion("2.34.1.0")]
+[assembly: AssemblyFileVersion("2.34.1.0")]
+[assembly: AssemblyInformationalVersion("2.34.1-beta.1")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.34.1-beta.1")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Табата — третья вкладка окна «Таймеры». Интервалы можно сохранять в именованные пресеты; три таймера работают независимо, отображаются в общем индикаторе, а порядок вкладок меняется перетаскиванием. Различимые сигналы этапов, Mute и уведомление с переходом на вкладку после финиша. AppShelf проверяет плагины после сна Windows, даже если уведомление о пробуждении опоздало или не пришло.")]
+    "Безопасная синхронизация напоминаний с PocketHub через личную папку WebDAV или Яндекс Диска. Перед первым объединением создаётся проверенная резервная копия и показывается предварительный просмотр; без подтверждения данные не меняются. Синхронизируются расписание, включение и выключение, удаление. Локальные откладывания, выполнение и история остаются на устройстве. Пароль защищён Windows DPAPI.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Tabata is the third tab in Timers. Save settings as named presets, run all three timers independently and drag their headers to reorder the tabs. Shared footer indicator, distinct stage cues, global mute, and a completion notification that opens the Tabata tab. AppShelf checks plugins after Windows sleep even if the resume notification is late or missing.")]
+    "Safe reminder synchronization with PocketHub through a personal WebDAV folder or Yandex Disk. The first merge creates a verified backup and shows a preview before any data changes. Schedules, explicit enable/disable and deletion are synchronized. Local snoozes, completion and history stay on the device. The password is protected by Windows DPAPI.")]
+

@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+## [2.34.1-beta.1] — 2026-12-12
+
+### Изменения
+- Добавлена безопасная синхронизация напоминаний с PocketHub через личную папку WebDAV (Mail.ru Облако, Nextcloud, другой WebDAV) или Яндекс Диск. Собственный сервер и регистрация не используются.
+- Перед первым объединением создаётся проверенная резервная копия базы и показывается предварительный просмотр: добавления на ПК, отправка в облако, удаления и конфликты. Без явного подтверждения живые данные не меняются.
+- Добавлен выключатель напоминания, отдельный от выполнения, удаления и пропуска. Выключенное напоминание сохраняет расписание, не показывает уведомлений и синхронизируется как явное намерение.
+- Синхронизируются название, расписание, включение/выключение и удаление. Повторный обмен без изменений не создаёт дублей; сбой или потеря соединения не удаляют локальные данные.
+- Пароль приложения или токен хранится локально и защищён Windows DPAPI. Старые неактивные записи, отложенные разовые срабатывания, дочерние строки и исключения остаются на устройстве и не блокируют первый обмен.
+
+### English
+- Added safe reminder synchronization with PocketHub through a personal WebDAV folder (Mail.ru Cloud, Nextcloud, another WebDAV) or Yandex Disk. No developer server or registration is used.
+- The first merge creates a verified database backup and shows a preview with local additions, uploads, remote deletions and conflicts. Live data does not change without explicit confirmation.
+- Added an explicit reminder switch separate from completion, deletion and skip. A disabled reminder keeps its schedule, posts no notifications and synchronizes as user intent.
+- Title, schedule, explicit enable/disable and deletion are synchronized. Repeating an exchange without changes creates no duplicates; failures and lost connections keep local data.
+- The app password or token is stored locally and protected by Windows DPAPI. Ambiguous inactive rows, snoozed one-off occurrences, child rows and exclusions stay local and do not block the first merge.
+
+
 ## [2.34.0]
 
 ### Русский
