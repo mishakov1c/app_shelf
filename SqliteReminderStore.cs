@@ -302,6 +302,13 @@ namespace AppShelf
             try { Exec("PRAGMA busy_timeout=1000;"); }
             catch { Dispose(); throw; }
         }
+        [DllImport(Dll, CallingConvention=CallingConvention.Cdecl), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int sqlite3_get_autocommit(IntPtr db);
+        internal void RequireTransaction()
+        {
+            if(sqlite3_get_autocommit(handle)!=0)
+                throw new InvalidOperationException("Sync journal requires an enclosing SQLite transaction.");
+        }
         internal void Exec(string sql) { Check(sqlite3_exec(handle,Utf8(sql),IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)); }
         internal ReminderSqlStatement Prepare(string sql) { return new ReminderSqlStatement(this,sql); }
         public void Dispose()
@@ -352,6 +359,140 @@ namespace AppShelf
             byte[] b=new byte[n]; Marshal.Copy(p,b,0,n); return b;
         }
         public void Dispose() { if(stmt!=IntPtr.Zero) { ReminderSqlConnection.sqlite3_finalize(stmt); stmt=IntPtr.Zero; } }
+    }
+
+    // Transaction-scoped sync journal. The live reminder writer is not wired
+    // to it yet. All writes must share the enclosing SQLite transaction with
+    // the domain mutation; this class never commits on its own.
+    internal sealed class ReminderSqlSyncJournal
+    {
+        private readonly ReminderSqlConnection db;
+        internal ReminderSqlSyncJournal(ReminderSqlConnection db)
+        {
+            this.db=db;
+            db.RequireTransaction();
+            db.Exec("CREATE TABLE IF NOT EXISTS sync_clock(id INTEGER PRIMARY KEY CHECK(id=1),device_id TEXT NOT NULL,counter INTEGER NOT NULL CHECK(counter>=0));"+
+                "CREATE TABLE IF NOT EXISTS sync_records(collection TEXT NOT NULL,record_id TEXT NOT NULL,device_id TEXT NOT NULL,counter INTEGER NOT NULL,schema_version INTEGER NOT NULL,payload TEXT,PRIMARY KEY(collection,record_id));"+
+                "CREATE TABLE IF NOT EXISTS sync_outbox(device_id TEXT NOT NULL,counter INTEGER NOT NULL,collection TEXT NOT NULL,record_id TEXT NOT NULL,schema_version INTEGER NOT NULL,payload TEXT,PRIMARY KEY(device_id,counter));");
+        }
+
+        private static ReminderSyncEnvelope Read(ReminderSqlStatement row)
+        {
+            var value=new ReminderSyncEnvelope { Collection=row.StringValue(0),RecordId=row.StringValue(1),
+                DeviceId=row.StringValue(2),Counter=row.Number(3),SchemaVersion=checked((int)row.Number(4)),Payload=row.StringValue(5) };
+            value.ObjectName(); // Reject invalid persisted entries.
+            return value;
+        }
+
+        internal ReminderSyncEnvelope Current(string collection,string id)
+        {
+            using(var read=db.Prepare("SELECT collection,record_id,device_id,counter,schema_version,payload FROM sync_records WHERE collection=?1 AND record_id=?2"))
+            {
+                read.Bind(1,collection); read.Bind(2,id);
+                return read.Next()?Read(read):null;
+            }
+        }
+
+        private long Clock(out string deviceId)
+        {
+            using(var read=db.Prepare("SELECT device_id,counter FROM sync_clock WHERE id=1"))
+            {
+                if(read.Next())
+                {
+                    deviceId=read.StringValue(0);
+                    long value=read.Number(1);
+                    if(String.IsNullOrWhiteSpace(deviceId)||value<0)
+                        throw new InvalidDataException("Invalid sync clock.");
+                    return value;
+                }
+            }
+            deviceId=Guid.NewGuid().ToString("D");
+            return 0;
+        }
+
+        private void WriteClock(string deviceId,long counter)
+        {
+            using(var write=db.Prepare("INSERT OR REPLACE INTO sync_clock(id,device_id,counter) VALUES(1,?1,?2)"))
+            { write.Bind(1,deviceId); write.Bind(2,counter); write.Run(); }
+        }
+
+        private void WriteRecord(ReminderSyncEnvelope value,bool enqueue)
+        {
+            value.ObjectName();
+            using(var write=db.Prepare("INSERT OR REPLACE INTO sync_records(collection,record_id,device_id,counter,schema_version,payload) VALUES(?1,?2,?3,?4,?5,?6)"))
+                BindAndRun(write,value);
+            if(enqueue)
+            using(var write=db.Prepare("INSERT INTO sync_outbox(collection,record_id,device_id,counter,schema_version,payload) VALUES(?1,?2,?3,?4,?5,?6)"))
+                BindAndRun(write,value);
+        }
+
+        private static void BindAndRun(ReminderSqlStatement write,ReminderSyncEnvelope value)
+        {
+            write.Bind(1,value.Collection); write.Bind(2,value.RecordId); write.Bind(3,value.DeviceId);
+            write.Bind(4,value.Counter); write.Bind(5,value.SchemaVersion); write.Bind(6,value.Payload); write.Run();
+        }
+
+        internal ReminderSyncEnvelope RecordLocal(string collection,string id,string payload)
+        {
+            db.RequireTransaction();
+            string deviceId;
+            long clock=Clock(out deviceId);
+            ReminderSyncEnvelope previous=Current(collection,id);
+            long next=checked(Math.Max(clock,previous==null?0:previous.Counter)+1);
+            var value=new ReminderSyncEnvelope { Collection=collection,RecordId=id,DeviceId=deviceId,
+                Counter=next,SchemaVersion=1,Payload=payload };
+            value.ObjectName();
+            WriteClock(deviceId,next);
+            WriteRecord(value,true);
+            return value;
+        }
+
+        // Returns false for stale or identical replay. The caller's domain
+        // mutation is executed only for a newer change, without an outbox echo.
+        internal bool ApplyRemote(ReminderSyncEnvelope incoming,Action mutation)
+        {
+            db.RequireTransaction(); incoming.ObjectName();
+            ReminderSyncEnvelope previous=Current(incoming.Collection,incoming.RecordId);
+            int order=previous==null?1:incoming.Counter.CompareTo(previous.Counter);
+            if(previous!=null&&order==0) order=StringComparer.Ordinal.Compare(incoming.DeviceId,previous.DeviceId);
+            if(order==0&&!incoming.SameEnvelope(previous))
+                throw new InvalidDataException("Conflicting immutable revision.");
+            string deviceId; long clock=Clock(out deviceId);
+            WriteClock(deviceId,Math.Max(clock,incoming.Counter));
+            if(order<=0) return false;
+            mutation();
+            WriteRecord(incoming,false);
+            return true;
+        }
+
+        internal IList<ReminderSyncEnvelope> Pending(int limit)
+        {
+            if(limit<1) throw new ArgumentOutOfRangeException("limit");
+            var result=new List<ReminderSyncEnvelope>();
+            using(var read=db.Prepare("SELECT collection,record_id,device_id,counter,schema_version,payload FROM sync_outbox ORDER BY counter,device_id LIMIT ?1"))
+            {
+                read.Bind(1,limit);
+                while(read.Next()) result.Add(Read(read));
+            }
+            return result.AsReadOnly();
+        }
+
+        // Only acknowledge the exact persisted envelope after successful
+        // provider read-back. A lost response leaves the row durable.
+        internal void Acknowledge(ReminderSyncEnvelope receipt)
+        {
+            db.RequireTransaction(); receipt.ObjectName();
+            ReminderSyncEnvelope stored;
+            using(var read=db.Prepare("SELECT collection,record_id,device_id,counter,schema_version,payload FROM sync_outbox WHERE device_id=?1 AND counter=?2"))
+            {
+                read.Bind(1,receipt.DeviceId); read.Bind(2,receipt.Counter);
+                stored=read.Next()?Read(read):null;
+            }
+            if(stored==null) return;
+            if(!stored.SameEnvelope(receipt)) throw new InvalidDataException("Receipt does not match outbox.");
+            using(var delete=db.Prepare("DELETE FROM sync_outbox WHERE device_id=?1 AND counter=?2"))
+            { delete.Bind(1,receipt.DeviceId); delete.Bind(2,receipt.Counter); delete.Run(); }
+        }
     }
 
     // Only closed occurrences contribute; the boundary is not a claim that rollover is caught up.

@@ -1485,6 +1485,67 @@ public static class DueReminderTests
         Console.WriteLine("PASS: first-sync verified backup and immutable preview source");
     }
 
+    private static void SqliteSyncJournalTransactions()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"sqlite-sync-journal");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite");
+        var doc=new ReminderDocument();
+        var row=HistoryItem("journal-local","daily",new DateTime(2027,2,28,9,0,0));
+        doc.Reminders.Add(row);
+        SqliteReminderStore.Create(path,doc);
+        var store=new SqliteReminderStore(path);
+        string payload=ReminderSyncSeries.Project(row).Encode();
+        ReminderSyncEnvelope local;
+        using(var db=new ReminderSqlConnection(path,2))
+        {
+            bool blocked=false;
+            try { new ReminderSqlSyncJournal(db); } catch(InvalidOperationException) { blocked=true; }
+            Assert(blocked,"Sync journal permitted writes outside transaction");
+            db.Exec("BEGIN IMMEDIATE;");
+            var journal=new ReminderSqlSyncJournal(db);
+            journal.RecordLocal("reminders",row.Id,payload);
+            db.Exec("UPDATE metadata SET revision=2; ROLLBACK;");
+            Assert(store.ReadRevision()==1,"Rolled-back domain mutation leaked");
+            db.Exec("BEGIN IMMEDIATE;");
+            journal=new ReminderSqlSyncJournal(db);
+            Assert(journal.Pending(10).Count==0&&journal.Current("reminders",row.Id)==null,
+                "Rolled-back journal leaked");
+            local=journal.RecordLocal("reminders",row.Id,payload);
+            db.Exec("UPDATE metadata SET revision=2; COMMIT;");
+            Assert(local.Counter==1,"Failed operation consumed durable clock revision");
+        }
+        Assert(store.ReadRevision()==2,"Committed domain change missing");
+        var remote=new ReminderSyncEnvelope { Collection="reminders",RecordId=row.Id,DeviceId="remote",
+            Counter=10,SchemaVersion=1,Payload=null };
+        using(var db=new ReminderSqlConnection(path,2))
+        {
+            db.Exec("BEGIN IMMEDIATE;");
+            var journal=new ReminderSqlSyncJournal(db);
+            Assert(journal.Pending(10).Count==1&&local.SameEnvelope(journal.Pending(10)[0]),
+                "Outbox did not survive restart");
+            bool failed=false;
+            try { journal.ApplyRemote(remote,delegate { db.Exec("UPDATE metadata SET revision=3"); throw new IOException("Synthetic failure"); }); }
+            catch(IOException) { failed=true; db.Exec("ROLLBACK;"); }
+            Assert(failed&&store.ReadRevision()==2,"Failed remote operation changed domain revision");
+            db.Exec("BEGIN IMMEDIATE;");
+            journal=new ReminderSqlSyncJournal(db);
+            Assert(local.SameEnvelope(journal.Current("reminders",row.Id)),"Failed remote change leaked");
+            Assert(journal.ApplyRemote(remote,delegate { db.Exec("UPDATE metadata SET revision=3"); }),
+                "New remote revision was not applied");
+            Assert(!journal.ApplyRemote(remote,delegate { throw new Exception("Replayed domain mutation"); }),
+                "Identical remote replay was not idempotent");
+            Assert(journal.Pending(10).Count==1,"Remote change echoed into local outbox");
+            journal.Acknowledge(local);
+            Assert(journal.Pending(10).Count==0,"Confirmed local outbox item not removed");
+            var newer=journal.RecordLocal("reminders",row.Id,payload);
+            Assert(newer.DeviceId==local.DeviceId&&newer.Counter==11,"Clock did not observe remote revision");
+            db.Exec("COMMIT;");
+        }
+        Assert(store.ReadRevision()==3,"Successful remote domain change missing");
+        Console.WriteLine("PASS: transactional SQLite sync journal, rollback, outbox durability and idempotent replay");
+    }
+
     private static void ImmutableSyncEnvelope()
     {
         // Known SHA-256("abc") fixture, independent of the Windows encoder.
@@ -1693,6 +1754,7 @@ public static class DueReminderTests
         SqliteFirstSyncPreparation();
         SqliteFirstSyncSeriesPreview();
         ImmutableSyncEnvelope();
+        SqliteSyncJournalTransactions();
         ExplicitReminderEnableIntent();
         CommonSyncScheduleProjection();
         SqliteHistoryUi();
