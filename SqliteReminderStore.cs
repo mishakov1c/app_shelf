@@ -221,6 +221,87 @@ namespace AppShelf
         }
     }
 
+    // Strict decoding of the existing PocketHub schema. A remote record
+    // cannot become a candidate until both its envelope and its payload agree.
+    internal static class ReminderSyncPayload
+    {
+        internal static ReminderSyncSeries DecodeSeries(ReminderSyncEnvelope envelope)
+        {
+            if(envelope==null||envelope.Collection!="reminders"||envelope.Payload==null)
+                throw new InvalidDataException("Expected live series envelope.");
+            envelope.ObjectName();
+            var series=new ReminderSyncSeries();
+            var seen=new HashSet<string>(StringComparer.Ordinal);
+            using(var reader=JsonReaderWriterFactory.CreateJsonReader(new UTF8Encoding(false,true).GetBytes(envelope.Payload),
+                System.Xml.XmlDictionaryReaderQuotas.Max))
+            {
+                reader.MoveToContent();
+                if(reader.NodeType!=System.Xml.XmlNodeType.Element||reader.LocalName!="root"||reader.GetAttribute("type")!="object")
+                    throw new InvalidDataException("Expected a series object.");
+                reader.ReadStartElement();
+                while(reader.MoveToContent()==System.Xml.XmlNodeType.Element)
+                {
+                    string field=reader.LocalName,type=reader.GetAttribute("type");
+                    if(!seen.Add(field)) throw new InvalidDataException("Duplicate series field.");
+                    switch(field)
+                    {
+                        case "id":
+                        case "title":
+                        case "dueLocal":
+                        case "repeat":
+                            if(type!="string") throw new InvalidDataException("Expected a series text field.");
+                            string str=reader.ReadElementContentAsString();
+                            if(field=="id") series.Id=str;
+                            else if(field=="title") series.Title=str;
+                            else if(field=="dueLocal") series.DueLocal=str;
+                            else series.Repeat=str;
+                            break;
+                        case "active":
+                            if(type!="boolean") throw new InvalidDataException("Expected boolean intent.");
+                            string value=reader.ReadElementContentAsString();
+                            if(value=="true") series.Active=true;
+                            else if(value=="false") series.Active=false;
+                            else throw new InvalidDataException("Invalid boolean intent.");
+                            break;
+                        case "repeatDay":
+                        case "repeatMonth":
+                        case "hourInterval":
+                        case "repeatWeekdays":
+                        case "quietStartHour":
+                        case "quietEndHour":
+                            int? number=null;
+                            if(type=="null") reader.ReadElementContentAsString();
+                            else
+                            {
+                                if(type!="number") throw new InvalidDataException("Expected series integer.");
+                                int parsed;
+                                if(!Int32.TryParse(reader.ReadElementContentAsString(),NumberStyles.None,
+                                    CultureInfo.InvariantCulture,out parsed))
+                                    throw new InvalidDataException("Invalid series integer.");
+                                number=parsed;
+                            }
+                            if(field=="repeatDay") series.RepeatDay=number;
+                            else if(field=="repeatMonth") series.RepeatMonth=number;
+                            else if(field=="hourInterval") series.HourInterval=number;
+                            else if(field=="repeatWeekdays") series.RepeatWeekdays=number;
+                            else if(field=="quietStartHour") series.QuietStartHour=number;
+                            else series.QuietEndHour=number;
+                            break;
+                        default: throw new InvalidDataException("Unsupported series field.");
+                    }
+                }
+                reader.ReadEndElement();
+                if(reader.MoveToContent()!=System.Xml.XmlNodeType.None)
+                    throw new InvalidDataException("Unexpected trailing series data.");
+            }
+            foreach(string required in new[]{"id","title","dueLocal","repeat","active","repeatDay","repeatMonth","hourInterval"})
+                if(!seen.Contains(required)) throw new InvalidDataException("Missing required series field.");
+            if(series.Id!=envelope.RecordId) throw new InvalidDataException("Series identity does not match envelope.");
+            series.ToLocalCandidate();
+            return series;
+        }
+    }
+
     internal sealed class ReminderSqlException : IOException
     {
         internal readonly int ResultCode;

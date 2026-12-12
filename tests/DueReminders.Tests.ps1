@@ -1485,6 +1485,40 @@ public static class DueReminderTests
         Console.WriteLine("PASS: first-sync verified backup and immutable preview source");
     }
 
+    private static void PocketHubSeriesWirePayload()
+    {
+        var e=new ReminderSyncEnvelope { Collection="reminders",RecordId="phone-123",DeviceId="abc",
+            Counter=8,SchemaVersion=1,
+            Payload="{\"id\":\"phone-123\",\"title\":\"Напоминание\",\"dueLocal\":\"2027-02-28T09:00:00\",\"repeat\":\"monthly\",\"active\":false,\"repeatDay\":31,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null}" };
+        var decoded=ReminderSyncPayload.DecodeSeries(e);
+        Assert(decoded.Title=="Напоминание"&&decoded.RepeatDay==31&&!decoded.Active,
+            "PocketHub monthly payload lost title, calendar anchor or disabled state");
+        var row=decoded.ToLocalCandidate();
+        Assert(row.RepeatDay==31&&row.ExplicitlyActive==false&&row.SyncAnchorLocal==decoded.DueLocal,
+            "PocketHub payload did not become a compatible Windows candidate");
+        string roundtrip=ReminderSyncSeries.Project(row).Encode();
+        string original=e.Payload; e.Payload=roundtrip;
+        Assert(ReminderSyncPayload.DecodeSeries(e).Encode()==roundtrip,
+            "Windows encoded payload could not round-trip");
+        foreach(string invalid in new[]{
+            original.Replace("phone-123","other-id"),
+            original.Replace("false","\"false\""),
+            original.Replace("31","31.0"),
+            original.Replace("31","32"),
+            original.Replace(",\"repeatMonth\":null",""),
+            original.Replace("\"active\":false","\"active\":false,\"active\":true"),
+            original.Replace("\"active\":false","\"active\":false,\"unknown\":true")
+        })
+        {
+            e.Payload=invalid; bool refused=false;
+            try { ReminderSyncPayload.DecodeSeries(e); }
+            catch(InvalidDataException) { refused=true; }
+            catch(System.Xml.XmlException) { refused=true; }
+            Assert(refused,"Invalid PocketHub payload became a Windows candidate.");
+        }
+        Console.WriteLine("PASS: PocketHub series payload decoding and fail-closed field validation");
+    }
+
     private static void SqliteSyncJournalTransactions()
     {
         string folder=Path.Combine(ConfigStore.DirectoryPath,"sqlite-sync-journal");
@@ -1755,6 +1789,7 @@ public static class DueReminderTests
         SqliteFirstSyncSeriesPreview();
         ImmutableSyncEnvelope();
         SqliteSyncJournalTransactions();
+        PocketHubSeriesWirePayload();
         ExplicitReminderEnableIntent();
         CommonSyncScheduleProjection();
         SqliteHistoryUi();
