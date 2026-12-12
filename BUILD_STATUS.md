@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49010656301) · release-beta: AppShelf 2.34.1-beta.3 · 2026-12-12 18:33 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/48996275475) · release-beta: AppShelf 2.34.1-beta.2 · 2026-12-12 16:14 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49010656301) · release-beta: AppShelf 2.34.1-beta.3 · 2026-12-12 18:33 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49009765526) · test: run full regression with locale-independent reminder action ide… · 2026-12-12 18:24 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
