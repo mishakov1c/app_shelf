@@ -1686,6 +1686,39 @@ public static class DueReminderTests
         Console.WriteLine("PASS: per-record conflict isolation, repeated exchange and explicit deletion resolution");
     }
 
+    private static void CloudSyncDeleteWins()
+    {
+        foreach(bool deleteFirst in new[]{true,false})
+        {
+            string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-delete-wins-"+deleteFirst);
+            Directory.CreateDirectory(folder);
+            string path=Path.Combine(folder,"live.sqlite");
+            var initial=new ReminderDocument();
+            var item=HistoryItem("delete-wins","daily",new DateTime(2027,6,1,9,0,0));
+            initial.Reminders.Add(item);
+            SqliteReminderStore.Create(path,initial);
+            var store=new SqliteReminderStore(path);
+            var cloud=new FakeSyncStore();
+            var client=new ReminderSyncClient(store,cloud);
+            client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder,"before.sqlite")));
+            client.Synchronize();
+            item.Title="Edited";
+            var edit=new ReminderSyncEnvelope { Collection="reminders",RecordId=item.Id,DeviceId="editing",
+                Counter=50,SchemaVersion=1,Payload=ReminderSyncSeries.Project(item).Encode() };
+            var deletion=new ReminderSyncEnvelope { Collection="reminders",RecordId=item.Id,DeviceId="deleting",
+                Counter=20,SchemaVersion=1,Payload=null };
+            cloud.Put(deleteFirst?deletion:edit);
+            client.Synchronize();
+            cloud.Put(deleteFirst?edit:deletion);
+            client.Synchronize();
+            client.Synchronize();
+            long rev;
+            Assert(store.ReadSnapshot(out rev).Reminders.Find(delegate(ReminderItem r){return r.Id==item.Id;})==null,
+                "A higher-counter edit resurrected a deleted series");
+        }
+        Console.WriteLine("PASS: permanent series tombstones beat higher-counter edits in both delivery orders");
+    }
+
     private static void CloudSyncOccurrenceHistory()
     {
         string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-occurrence-history");
@@ -2341,6 +2374,7 @@ public static class DueReminderTests
         CloudSyncLocalOnlyRows();
         CloudSyncConflictIsolation();
         CloudSyncOccurrenceHistory();
+        CloudSyncDeleteWins();
         CloudSyncPocketHubWire();
         CloudSyncCore();
         ExplicitReminderEnableIntent();

@@ -1261,6 +1261,23 @@ namespace AppShelf
         private ReminderSyncSettings _reminderSyncSettings;
         private DispatcherTimer _reminderSyncTimer;
         private DispatcherTimer _reminderSyncInitialTimer;
+        private DispatcherTimer _reminderSyncDebounce;
+        private int _reminderSyncRetries;
+        private void QueueReminderSync()
+        {
+            if (_remindersShuttingDown || _reminderSyncDebounce == null) return;
+            _reminderSyncDebounce.Stop();
+            _reminderSyncDebounce.Interval = TimeSpan.FromSeconds(5);
+            _reminderSyncDebounce.Start();
+        }
+        private void ReminderSyncNetworkChanged(object sender, System.Net.NetworkInformation.NetworkAvailabilityEventArgs e)
+        {
+            if (e.IsAvailable) Dispatcher.BeginInvoke(new Action(QueueReminderSync));
+        }
+        private void ReminderSyncPowerChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == Microsoft.Win32.PowerModes.Resume) Dispatcher.BeginInvoke(new Action(QueueReminderSync));
+        }
         private int _reminderSyncBusy;
 
         private void InitializeReminders()
@@ -1361,6 +1378,9 @@ namespace AppShelf
             if (_remindersTimer != null) _remindersTimer.Stop();
             if (_reminderSyncTimer != null) _reminderSyncTimer.Stop();
             if (_reminderSyncInitialTimer != null) _reminderSyncInitialTimer.Stop();
+            if (_reminderSyncDebounce != null) _reminderSyncDebounce.Stop();
+            System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged -= ReminderSyncNetworkChanged;
+            Microsoft.Win32.SystemEvents.PowerModeChanged -= ReminderSyncPowerChanged;
             if (_remindersWindow != null) _remindersWindow.Close();
             if (_reminderAlertWindow != null) _reminderAlertWindow.Close();
         }
@@ -1377,6 +1397,7 @@ namespace AppShelf
             {
                 // Callers apply pending changes to live objects only after this succeeds.
                 ReminderStore.Save(pending);
+                QueueReminderSync();
                 return true;
             }
             catch (Exception error)
@@ -3018,14 +3039,14 @@ namespace AppShelf
                 }
                 if (!isDone)
                 {
-                Button edit = ActionButton(UiLanguage.T("Изменить", "Edit"), false);
+                Button edit = ReminderActionIcon(UiLanguage.T("Изменить", "Edit"), "M3,13 L3,17 7,17 17,7 13,3 Z M11,5 L15,9");
                 edit.IsEnabled = _remindersCanSave;
-                edit.Margin = new Thickness(8, 0, 3, 0);
+                edit.Margin = new Thickness(4, 0, 0, 0);
                 edit.Click += delegate { EditReminder(item); };
                 commands.Children.Add(edit);
-                Button remove = ActionButton("×", false);
+                Button remove = ReminderActionIcon(UiLanguage.T("Удалить", "Delete"), "M3,5 L17,5 M7,5 L7,2 13,2 13,5 M5,5 L6,18 14,18 15,5 M9,8 L9,15 M12,8 L12,15");
                 remove.IsEnabled = _remindersCanSave;
-                remove.Margin = new Thickness(2, 0, 0, 0);
+                remove.Margin = new Thickness(4, 0, 0, 0);
                 remove.ToolTip = UiLanguage.T("Удалить напоминание", "Delete reminder");
                 remove.Click += delegate
                 {
@@ -3039,15 +3060,17 @@ namespace AppShelf
                     _dismissedReminderAlertIds.Remove(item.Id);
                     RefreshReminderViewsAfterMutation();
                 };
-                commands.Children.Add(remove);
                 if (ReminderStore.CanChangeReminderEnabled(item))
                 {
                     bool enabled = ReminderStore.IsReminderEnabled(item);
-                    Button toggle = ActionButton(enabled ? UiLanguage.T("Выключить", "Disable") : UiLanguage.T("Включить", "Enable"), false);
+                    Button toggle = ReminderActionIcon(enabled ? UiLanguage.T("Выключить", "Disable") : UiLanguage.T("Включить", "Enable"),
+                        enabled ? "M3,14 L5,11 5,7 A5,5 0 0 1 15,7 L15,11 17,14 Z M8,17 L12,17" :
+                        "M3,14 L5,11 5,7 A5,5 0 0 1 15,7 L15,11 17,14 Z M8,17 L12,17 M2,2 L18,18");
                     toggle.IsEnabled = _remindersCanSave;
                     toggle.Click += delegate { ChangeReminderEnabled(expected, !enabled); };
                     commands.Children.Add(toggle);
                 }
+                commands.Children.Add(remove);
                 }
                 StackPanel info = new StackPanel();
                 body.Children.Add(info);
@@ -3491,6 +3514,22 @@ namespace AppShelf
             dialog.ShowDialog();
         }
 
+        private Button ReminderActionIcon(string label, string geometry)
+        {
+            Button button = ActionButton(label, false);
+            button.Content = new System.Windows.Shapes.Path {
+                Data = Geometry.Parse(geometry), Stroke = WhiteBrush,
+                StrokeThickness = 1.5, Stretch = Stretch.Uniform, Width = 17, Height = 17
+            };
+            button.Width = button.MinWidth = 34;
+            button.Height = button.MinHeight = 34;
+            button.Padding = new Thickness(5);
+            button.Margin = new Thickness(4, 0, 0, 0);
+            button.ToolTip = label;
+            System.Windows.Automation.AutomationProperties.SetName(button, label);
+            return button;
+        }
+
         private static string ReminderSyncConflictSummary(ReminderSyncPassResult result)
         {
             if (result == null || result.Conflicts == null || result.Conflicts.Count == 0) return "";
@@ -3525,8 +3564,23 @@ namespace AppShelf
         private void StartReminderSyncTimer()
         {
             if (_reminderSyncTimer != null) return;
-            _reminderSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
-            _reminderSyncTimer.Tick += delegate { TryBackgroundReminderSync(false); };
+            _reminderSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+            _reminderSyncTimer.Tick += delegate
+            {
+                TryBackgroundReminderSync(false);
+                _reminderSyncTimer.Interval = TimeSpan.FromMinutes(IsActive || (_remindersWindow != null && _remindersWindow.IsActive) ? 1 : 15);
+            };
+            _reminderSyncDebounce = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            _reminderSyncDebounce.Tick += delegate
+            {
+                _reminderSyncDebounce.Stop();
+                if (Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) != 0)
+                    QueueReminderSync();
+                else TryBackgroundReminderSync(false);
+            };
+            System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += ReminderSyncNetworkChanged;
+            Microsoft.Win32.SystemEvents.PowerModeChanged += ReminderSyncPowerChanged;
+            Activated += delegate { _reminderSyncTimer.Interval = TimeSpan.FromMinutes(1); QueueReminderSync(); };
             _reminderSyncTimer.Start();
             _reminderSyncInitialTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
             _reminderSyncInitialTimer.Tick += delegate
@@ -3572,6 +3626,8 @@ namespace AppShelf
                         UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".";
                     if (result.SkippedOccurrences > 0)
                         text += UiLanguage.T(" Действия отдельных срабатываний этого устройства не переносятся.", " This device does not exchange single-occurrence actions yet.");
+                    _reminderSyncRetries = 0;
+                    if (result.MorePending) Dispatcher.BeginInvoke(new Action(QueueReminderSync));
                     if (result.MorePending)
                         text += UiLanguage.T(" Остались неотправленные изменения; повторите синхронизацию.", " Some changes are still pending; retry the sync.");
                     text += ReminderSyncConflictSummary(result);
@@ -3581,6 +3637,13 @@ namespace AppShelf
                 {
                     ConfigStore.Log(error);
                     SetReminderSyncStatus(UiLanguage.T("Синхронизация не выполнена: ", "Synchronization failed: ") + error.Message, false);
+                    if (error is IOException && ++_reminderSyncRetries <= 2)
+                        Dispatcher.BeginInvoke(new Action(delegate {
+                            if (_remindersShuttingDown) return;
+                            _reminderSyncDebounce.Stop();
+                            _reminderSyncDebounce.Interval = TimeSpan.FromSeconds(30);
+                            _reminderSyncDebounce.Start();
+                        }));
                 }
                 finally { Interlocked.Exchange(ref _reminderSyncBusy, 0); }
             });
@@ -3626,6 +3689,10 @@ namespace AppShelf
         {
             string providerId = provider.SelectedIndex == 2 ? "yandex" : "webdav";
             string url = (folder.Text ?? "").Trim();
+            if (provider.SelectedIndex == 0 && !String.IsNullOrWhiteSpace(url) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                url = "https://webdav.cloud.mail.ru/" + String.Join("/", Array.ConvertAll<string,string>(url.Trim('/').Split('/'), Uri.EscapeDataString)) + "/";
+            if (provider.SelectedIndex == 0 && !url.StartsWith("https://webdav.cloud.mail.ru/", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException(UiLanguage.T("Укажите имя папки Mail.ru.", "Enter the Mail.ru folder name."));
             string user = providerId == "yandex" ? "yandex" : (login.Text ?? "").Trim();
             if (String.IsNullOrWhiteSpace(url)) throw new InvalidDataException(UiLanguage.T("Укажите адрес папки в облаке.", "Enter the cloud folder URL."));
             string protectedPassword = null;
@@ -3685,9 +3752,11 @@ namespace AppShelf
             body.Children.Add(providerLabel);
             ComboBox provider = new ComboBox { MinHeight = 33, Margin = new Thickness(0, 3, 0, 10) };
             provider.Items.Add(UiLanguage.T("Mail.ru Облако (WebDAV)", "Mail.ru Cloud (WebDAV)"));
-            provider.Items.Add(UiLanguage.T("Nextcloud или другой WebDAV", "Nextcloud or another WebDAV"));
+            provider.Items.Add("Nextcloud");
             provider.Items.Add(UiLanguage.T("Яндекс Диск (OAuth-токен)", "Yandex Disk (OAuth token)"));
-            provider.SelectedIndex = existing != null && existing.Provider == "yandex" ? 2 : 1;
+            provider.Items.Add(UiLanguage.T("Другой WebDAV", "Other WebDAV"));
+            provider.SelectedIndex = existing != null && existing.Provider == "yandex" ? 2 :
+                existing != null && (existing.FolderUrl ?? "").StartsWith("https://webdav.cloud.mail.ru/", StringComparison.OrdinalIgnoreCase) ? 0 : 3;
             body.Children.Add(provider);
 
             TextBlock folderLabel = Text(UiLanguage.T("Папка WebDAV", "WebDAV folder"), 12, MutedBrush);
@@ -3717,7 +3786,8 @@ namespace AppShelf
                 bool yandex = provider.SelectedIndex == 2;
                 login.IsEnabled = !yandex;
                 secretLabel.Text = yandex ? UiLanguage.T("OAuth-токен", "OAuth token") : UiLanguage.T("Пароль приложения", "App password");
-                folderLabel.Text = yandex ? UiLanguage.T("Папка на Диске", "Disk folder") : UiLanguage.T("Папка WebDAV", "WebDAV folder");
+                folderLabel.Text = yandex ? UiLanguage.T("Папка на Диске", "Disk folder") :
+                    provider.SelectedIndex == 0 ? UiLanguage.T("Имя папки Mail.ru", "Mail.ru folder name") : UiLanguage.T("HTTPS-папка WebDAV", "HTTPS WebDAV folder");
                 folder.ToolTip = yandex ? "disk:/AppShelf" : "https://webdav.cloud.mail.ru/AppShelf/";
             };
             provider.SelectionChanged += delegate { updateProvider(); };
@@ -3758,7 +3828,11 @@ namespace AppShelf
                 preview.IsEnabled = !busy;
                 synchronize.IsEnabled = !busy && connectionState[0];
                 _reminderSyncConfirm.IsEnabled = !busy && !connectionState[0] && _reminderSyncPrepared != null && _reminderSyncPrepared.CanProceed;
-                if (busy) _reminderSyncStatus.Text = UiLanguage.T("Выполняется…", "Working…");
+                if (busy)
+                {
+                    _reminderSyncStatus.Text = UiLanguage.T("Выполняется…", "Working…");
+                    _reminderSyncStatus.Foreground = MutedBrush;
+                }
             };
 
             preview.Click += delegate
@@ -3818,6 +3892,8 @@ namespace AppShelf
                                 _reminderSyncPreview.Text += UiLanguage.T("\nОбъединение заблокировано. Разрешите конфликты вручную.", "\nMerge is blocked. Resolve the conflicts manually.");
                             if (prepared.RemoteOccurrences != 0)
                                 _reminderSyncPreview.Text += UiLanguage.T("\nВ облаке есть действия отдельных срабатываний; они не переносятся на Windows и останутся только на Android.", "\nCloud single-occurrence actions are not transferred to Windows and remain Android-only.");
+                            _reminderSyncStatus.Text = UiLanguage.T("Предварительный просмотр готов.", "Preview ready.");
+                            _reminderSyncStatus.Foreground = WhiteBrush;
                             setBusy(false);
                         }));
                     }

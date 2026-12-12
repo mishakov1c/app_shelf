@@ -633,8 +633,14 @@ namespace AppShelf
             catch (WebException error)
             {
                 var response = error.Response as HttpWebResponse;
-                if (response != null) response.Dispose();
-                throw new IOException("Cloud request failed.", error);
+                if (response != null)
+                {
+                    int status = (int)response.StatusCode;
+                    response.Dispose();
+                    throw new IOException("WebDAV HTTP " + status + ".");
+                }
+                throw new IOException(error.Status == WebExceptionStatus.Timeout
+                    ? "Cloud request timed out." : "Cloud network request failed.");
             }
         }
     }
@@ -1096,6 +1102,11 @@ namespace AppShelf
 
         internal static int Compare(ReminderSyncEnvelope left, ReminderSyncEnvelope right)
         {
+            // Series IDs are never reused; an immutable deletion wins over any live revision.
+            // Occurrence tombstones retain ordinary revision semantics (a slot may be edited again).
+            if (left.Collection == "reminders" && right.Collection == "reminders" &&
+                left.RecordId == right.RecordId && (left.Payload == null) != (right.Payload == null))
+                return left.Payload == null ? 1 : -1;
             int order = left.Counter.CompareTo(right.Counter);
             return order != 0 ? order : StringComparer.Ordinal.Compare(left.DeviceId, right.DeviceId);
         }
@@ -1142,8 +1153,7 @@ namespace AppShelf
             {
                 if(entry.Collection!="reminders") continue;
                 ReminderSyncEnvelope old;
-                if(!result.TryGetValue(entry.RecordId,out old)||entry.Counter>old.Counter||
-                    (entry.Counter==old.Counter&&StringComparer.Ordinal.Compare(entry.DeviceId,old.DeviceId)>0))
+                if(!result.TryGetValue(entry.RecordId,out old)||ReminderSyncClient.Compare(entry,old)>0)
                     result[entry.RecordId]=entry;
             }
             return result;
@@ -1509,6 +1519,7 @@ namespace AppShelf
             if(previous!=null&&order==0) order=StringComparer.Ordinal.Compare(incoming.DeviceId,previous.DeviceId);
             if(order==0&&!incoming.SameEnvelope(previous))
                 throw new InvalidDataException("Conflicting immutable revision.");
+            if(previous!=null) order=ReminderSyncClient.Compare(incoming,previous);
             string deviceId; long clock=Clock(out deviceId);
             WriteClock(deviceId,Math.Max(clock,incoming.Counter));
             if(order<=0) return false;
