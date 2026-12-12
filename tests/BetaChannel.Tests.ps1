@@ -16,7 +16,10 @@ using System.Runtime.Serialization.Json;
 
 namespace AppShelf
 {
-    internal static class ConfigStore { internal static void Log(Exception error) { } }
+    internal static class ConfigStore {
+        internal static string LocalDataDirectory { get { return Path.Combine(Path.GetTempPath(), "AppShelf"); } }
+        internal static void Log(Exception error) { }
+    }
     public static class BetaChannelTests
     {
         private static int count;

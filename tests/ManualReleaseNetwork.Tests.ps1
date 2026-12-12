@@ -10,14 +10,15 @@ $env:APPSHELF_NETWORK_TEST_ROOT=$temp
 $provider=New-Object Microsoft.CSharp.CSharpCodeProvider
 try{
  $source=[IO.File]::ReadAllText((Join-Path $root 'AppUpdate.cs')).Replace('using System.Windows;','')
- $anchor='Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),'
- if(($source.Split(@($anchor),[StringSplitOptions]::None)).Length -ne 3){throw 'Cache/staging isolation boundary changed'}
- $source=$source.Replace($anchor,'Environment.GetEnvironmentVariable("APPSHELF_NETWORK_TEST_ROOT"),')
+ if(-not $source.Contains('ConfigStore.LocalDataDirectory')){throw 'Cache/staging isolation boundary changed'}
  $harness=@'
 using System;
 using System.IO;
 namespace AppShelf {
-internal static class ConfigStore { internal static void Log(Exception error){} }
+internal static class ConfigStore {
+ internal static string LocalDataDirectory { get { return Environment.GetEnvironmentVariable("APPSHELF_NETWORK_TEST_ROOT"); } }
+ internal static void Log(Exception error){}
+}
 public static class ManualReleaseNetworkTests {
  static void Assert(bool value,string message){if(!value)throw new Exception(message);}
  static void Fresh(AppUpdate.CheckResult result){
