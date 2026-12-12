@@ -2930,14 +2930,6 @@ namespace AppShelf
                 }
                 if (!isDone)
                 {
-                if (ReminderStore.CanChangeReminderEnabled(item))
-                {
-                    bool enabled = ReminderStore.IsReminderEnabled(item);
-                    Button toggle = ActionButton(enabled ? UiLanguage.T("Выключить", "Disable") : UiLanguage.T("Включить", "Enable"), false);
-                    toggle.IsEnabled = _remindersCanSave;
-                    toggle.Click += delegate { ChangeReminderEnabled(expected, !enabled); };
-                    commands.Children.Add(toggle);
-                }
                 Button edit = ActionButton(UiLanguage.T("Изменить", "Edit"), false);
                 edit.IsEnabled = _remindersCanSave;
                 edit.Margin = new Thickness(8, 0, 3, 0);
@@ -2960,6 +2952,14 @@ namespace AppShelf
                     RefreshReminderViewsAfterMutation();
                 };
                 commands.Children.Add(remove);
+                if (ReminderStore.CanChangeReminderEnabled(item))
+                {
+                    bool enabled = ReminderStore.IsReminderEnabled(item);
+                    Button toggle = ActionButton(enabled ? UiLanguage.T("Выключить", "Disable") : UiLanguage.T("Включить", "Enable"), false);
+                    toggle.IsEnabled = _remindersCanSave;
+                    toggle.Click += delegate { ChangeReminderEnabled(expected, !enabled); };
+                    commands.Children.Add(toggle);
+                }
                 }
                 StackPanel info = new StackPanel();
                 body.Children.Add(info);
