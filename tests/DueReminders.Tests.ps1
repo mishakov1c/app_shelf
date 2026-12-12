@@ -1572,19 +1572,90 @@ public static class DueReminderTests
             "First sync dropped local-only occurrence data");
         merged.Reminders.Find(delegate(ReminderItem row){return row.Id=="valid-root";}).ExcludedSlots=
             new[]{"2027-04-01T09:00:00"};
+        merged.Reminders.Find(delegate(ReminderItem row){return row.Id=="valid-root";}).Title="Renamed on PC";
         store.Save(merged);
-        Assert(!store.HasPendingChanges(),"Excluded occurrence slots leaked into the outbox");
+        Assert(store.HasPendingChanges(),"Series rename with exclusions was not journaled");
         var remote=new ReminderSyncEnvelope { Collection="reminders",RecordId="valid-root",DeviceId="phone",
             Counter=10,SchemaVersion=1,Payload=ReminderSyncSeries.Project(
                 HistoryItem("valid-root","weekly",due.AddDays(1))).Encode() };
         cloud.Put(remote);
-        bool refused=false;
-        try { client.Synchronize(); } catch(InvalidDataException) { refused=true; }
-        Assert(refused,"Remote schedule change silently dropped local occurrence exclusions");
+        var conflict=client.Synchronize();
+        Assert(conflict.ConflictCount==1,"Remote schedule conflict was not reported per record");
         long after; var preserved=store.ReadSnapshot(out after);
-        Assert(preserved.Reminders.Find(delegate(ReminderItem row){return row.Id=="valid-root";}).ExcludedSlots.Length==1,
-            "Rejected remote change damaged local exclusions");
-        Console.WriteLine("PASS: local-only snooze and detached occurrence stay on Windows without blocking sync");
+        var kept=preserved.Reminders.Find(delegate(ReminderItem row){return row.Id=="valid-root";});
+        Assert(kept.ExcludedSlots.Length==1&&kept.Title=="Renamed on PC"&&kept.Repeat=="daily",
+            "Conflicting remote change damaged local exclusions or rename");
+        var sameSchedule=HistoryItem("valid-root","daily",due);
+        sameSchedule.Title="Remote rename";
+        var remoteRename=new ReminderSyncEnvelope { Collection="reminders",RecordId="valid-root",DeviceId="phone",
+            Counter=11,SchemaVersion=1,Payload=ReminderSyncSeries.Project(sameSchedule).Encode() };
+        cloud.Put(remoteRename);
+        var renamed=client.Synchronize();
+        long renamedRevision; var afterRename=store.ReadSnapshot(out renamedRevision);
+        var renamedRow=afterRename.Reminders.Find(delegate(ReminderItem row){return row.Id=="valid-root";});
+        Assert(renamed.ConflictCount==0&&renamedRow.Title=="Remote rename"&&renamedRow.ExcludedSlots.Length==1,
+            "Same-schedule remote rename did not preserve local exclusions");
+        Console.WriteLine("PASS: local-only snooze and excluded slots stay on Windows while series fields sync");
+    }
+
+    private static void CloudSyncConflictIsolation()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-conflict-isolation");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite");
+        var due=new DateTime(2027,6,1,9,0,0);
+        var a=HistoryItem("conflict-a","daily",due);
+        a.ExcludedSlots=new[]{"2027-06-01T09:00:00"};
+        var b=HistoryItem("independent-b","daily",due.AddHours(1));
+        var document=new ReminderDocument { HistoryStartedLocal="2026-12-01T00:00:00" };
+        document.Reminders.Add(a); document.Reminders.Add(b);
+        SqliteReminderStore.Create(path,document);
+        var store=new SqliteReminderStore(path);
+        var cloud=new FakeSyncStore();
+        var client=new ReminderSyncClient(store,cloud);
+        var firstPreview=client.PrepareFirstSync(Path.Combine(folder,"before.sqlite"));
+        Assert(firstPreview.RemoteAdditions==2&&firstPreview.Conflicts.Count==0,
+            "Previously unsynchronized series with exclusions was not offered to the first merge");
+        client.ConfirmFirstSync(firstPreview);
+        client.Synchronize();
+
+        var schedule=HistoryItem(a.Id,"weekly",due.AddDays(1));
+        var title=HistoryItem(b.Id,"daily",due.AddHours(1)); title.Title="Independent remote";
+        cloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId=a.Id,DeviceId="phone",
+            Counter=20,SchemaVersion=1,Payload=ReminderSyncSeries.Project(schedule).Encode() });
+        cloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId=b.Id,DeviceId="phone",
+            Counter=21,SchemaVersion=1,Payload=ReminderSyncSeries.Project(title).Encode() });
+        var first=client.Synchronize();
+        Assert(first.ConflictCount==1&&first.Applied==1,
+            "One conflicting series blocked an independent incoming record");
+        long afterFirst; var firstLive=store.ReadSnapshot(out afterFirst);
+        var conflictRow=firstLive.Reminders.Find(delegate(ReminderItem row){return row.Id==a.Id;});
+        var independentRow=firstLive.Reminders.Find(delegate(ReminderItem row){return row.Id==b.Id;});
+        Assert(conflictRow.Repeat=="daily"&&conflictRow.ExcludedSlots.Length==1&&
+            independentRow.Title=="Independent remote",
+            "Conflict preservation or independent apply failed");
+
+        int objectsBefore=cloud.ChangeCount();
+        var repeat=client.Synchronize();
+        Assert(repeat.ConflictCount==1&&repeat.Applied==0&&cloud.ChangeCount()==objectsBefore,
+            "Repeated exchange acknowledged a conflict or created duplicates");
+
+        cloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId=a.Id,DeviceId="phone",
+            Counter=30,SchemaVersion=1,Payload=null });
+        var deletion=client.Synchronize();
+        Assert(deletion.ConflictCount==1,"Remote deletion was applied over local exclusions");
+        long afterDelete; var still=store.ReadSnapshot(out afterDelete);
+        Assert(still.Reminders.Find(delegate(ReminderItem row){return row.Id==a.Id;})!=null,
+            "Conflicting deletion removed local series");
+
+        still.Reminders.Find(delegate(ReminderItem row){return row.Id==a.Id;}).ExcludedSlots=null;
+        store.Save(still);
+        var resolved=client.Synchronize();
+        long afterResolved; var resolvedLive=store.ReadSnapshot(out afterResolved);
+        Assert(resolved.ConflictCount==0&&resolved.Applied==1&&
+            resolvedLive.Reminders.Find(delegate(ReminderItem row){return row.Id==a.Id;})==null,
+            "Resolved conflict did not allow explicit remote deletion");
+        Console.WriteLine("PASS: per-record conflict isolation, repeated exchange and explicit deletion resolution");
     }
 
     private static void CloudSyncPocketHubWire()
@@ -2084,6 +2155,15 @@ public static class DueReminderTests
             ConfigStore.LogPath==Path.Combine(folder,"error.log")&&
             ConfigStore.ShortcutsDirectory==Path.Combine(folder,"Shortcuts"),
             "ConfigStore paths did not follow the isolated data directory");
+        string isolatedBackups=Path.Combine(folder,"Backups");
+        Assert(BackupAutomation.ValidateRoot(isolatedBackups)==isolatedBackups,
+            "Isolated profile backup root was rejected");
+        bool rejected=false;
+        try { BackupAutomation.ValidateRoot(Path.Combine(Path.GetTempPath(),"outside-backups")); }
+        catch(InvalidOperationException) { rejected=true; }
+        Assert(rejected,"External backup root was accepted by the test profile");
+        Assert(!AppUpdate.CanSelfUpdate,"Self-update was allowed in the test profile");
+        Assert(!WindowsStartup.Read().Enabled,"Windows autostart was exposed in the test profile");
         ConfigStore.UseDataDirectory(defaultFolder);
         AppProfile.Configure(ConfigStore.DefaultDataDirectory);
         Assert(!AppProfile.IsCustomDataDirectory&&AppProfile.MutexName("S-1-5-21-test")==defaultMutex,
@@ -2132,6 +2212,7 @@ public static class DueReminderTests
         PocketHubSeriesWirePayload();
         SqliteConfirmedInitialSeriesMerge();
         CloudSyncLocalOnlyRows();
+        CloudSyncConflictIsolation();
         CloudSyncPocketHubWire();
         CloudSyncCore();
         ExplicitReminderEnableIntent();

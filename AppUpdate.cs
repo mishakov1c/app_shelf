@@ -1433,8 +1433,14 @@ namespace AppShelf
                 throw new InvalidOperationException(LocalizeText("Исходный EXE не соответствует запущенному AppShelf.", "Original EXE does not match the running AppShelf."));
         }
 
+        internal static bool CanSelfUpdate { get { return !AppProfile.IsCustomDataDirectory; } }
+
         internal static void StartInstaller(PreparedUpdate update)
         {
+            if (!CanSelfUpdate)
+                throw new InvalidOperationException(LocalizeText(
+                    "Установка обновлений отключена в изолированном тестовом профиле.",
+                    "Update installation is disabled in the isolated test profile."));
             if (update == null) throw new ArgumentNullException("update");
             string target = Path.GetFullPath(Process.GetCurrentProcess().MainModule.FileName);
             ValidateInstalledTarget(target, FileHash(typeof(AppUpdate).Assembly.Location));
@@ -1484,6 +1490,10 @@ namespace AppShelf
         // single-instance mutex, after the main application exits.
         internal static void Apply(string[] args)
         {
+            if (!CanSelfUpdate)
+                throw new InvalidOperationException(LocalizeText(
+                    "Установка обновлений отключена в изолированном тестовом профиле.",
+                    "Update installation is disabled in the isolated test profile."));
             if (args == null || args.Length != 5 || args[0] != "--apply-update")
                 throw new InvalidOperationException(LocalizeText("Неверные параметры установщика.", "Invalid installer arguments."));
             int parentId;

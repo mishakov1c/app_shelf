@@ -63,8 +63,6 @@ namespace AppShelf
                 }
                 try
                 {
-                    if(row.ExcludedSlots!=null&&row.ExcludedSlots.Length!=0)
-                        throw new InvalidDataException("Unmapped occurrence exclusions.");
                     ReminderSyncSeries series=ReminderSyncSeries.Project(row);
                     ReminderSyncSeries canonical=ReminderSyncSeries.Project(series.ToLocalCandidate());
                     localWire.Add(row.Id,canonical.Encode());
@@ -974,9 +972,21 @@ namespace AppShelf
         }
     }
 
+    internal sealed class ReminderSyncConflict
+    {
+        internal string RecordId, Reason;
+        internal ReminderSyncConflict(string id,string reason) { RecordId=id; Reason=reason; }
+    }
+
+    internal sealed class ReminderSyncConflictException : InvalidDataException
+    {
+        internal ReminderSyncConflictException(string message) : base(message) { }
+    }
+
     internal sealed class ReminderSyncApplyResult
     {
         internal int Applied, Added, Updated, Deleted, SkippedOccurrences;
+        internal readonly List<ReminderSyncConflict> Conflicts = new List<ReminderSyncConflict>();
         internal bool Changed { get { return Applied > 0; } }
     }
 
@@ -985,6 +995,8 @@ namespace AppShelf
         internal int Applied, Uploaded;
         internal bool MorePending;
         internal int SkippedOccurrences;
+        internal int ConflictCount { get { return Conflicts.Count; } }
+        internal readonly List<ReminderSyncConflict> Conflicts = new List<ReminderSyncConflict>();
     }
 
     // Synchronous, UI-independent client. The caller owns the background
@@ -1070,13 +1082,15 @@ namespace AppShelf
                 store.AcknowledgePending(envelope);
                 uploaded++;
             }
-            return new ReminderSyncPassResult
+            var pass = new ReminderSyncPassResult
             {
                 Applied = applied.Applied,
                 Uploaded = uploaded,
                 MorePending = store.HasPendingChanges(),
                 SkippedOccurrences = applied.SkippedOccurrences
             };
+            pass.Conflicts.AddRange(applied.Conflicts);
+            return pass;
         }
 
         internal static int Compare(ReminderSyncEnvelope left, ReminderSyncEnvelope right)
@@ -2107,9 +2121,18 @@ namespace AppShelf
                     }
                     if(entry.Collection!="reminders") throw new InvalidDataException("Unsupported sync collection.");
                     bool changed=false;
-                    if(journal.ApplyRemote(entry,delegate {
-                        changed=MergeRemoteSeries(current,entry,result);
-                    })) { if(changed) result.Applied++; }
+                    try
+                    {
+                        if(journal.ApplyRemote(entry,delegate {
+                            changed=MergeRemoteSeries(current,entry,result);
+                        })) { if(changed) result.Applied++; }
+                    }
+                    catch(ReminderSyncConflictException conflict)
+                    {
+                        // Keep the local record and its journal revision. Other
+                        // independent records still apply in this transaction.
+                        result.Conflicts.Add(new ReminderSyncConflict(entry.RecordId,conflict.Message));
+                    }
                 }
                 if(result.Changed)
                 {
@@ -2144,6 +2167,17 @@ namespace AppShelf
             }
         }
 
+        private static bool HasLocalOccurrenceData(ReminderDocument document,string seriesId)
+        {
+            foreach(ReminderItem row in document.Reminders)
+            {
+                if(row.ParentId==seriesId) return true;
+                if(row.Id==seriesId&&row.ExcludedSlots!=null&&row.ExcludedSlots.Length!=0) return true;
+                if(row.Id==seriesId&&ReminderSyncSeries.IsLocalOnly(row)) return true;
+            }
+            return false;
+        }
+
         private static bool MergeRemoteSeries(ReminderDocument document,ReminderSyncEnvelope entry,
             ReminderSyncApplyResult result)
         {
@@ -2152,9 +2186,16 @@ namespace AppShelf
                 if(document.Reminders[i].Id==entry.RecordId) { root=i; break; }
             if(entry.Payload==null)
             {
-                if(root<0) return false;
+                if(root<0)
+                {
+                    if(HasLocalOccurrenceData(document,entry.RecordId))
+                        throw new ReminderSyncConflictException("Remote deletion conflicts with local occurrence history.");
+                    return false;
+                }
                 if(!String.IsNullOrEmpty(document.Reminders[root].ParentId))
-                    throw new InvalidDataException("Remote deletion conflicts with a local occurrence.");
+                    throw new ReminderSyncConflictException("Remote deletion conflicts with a local occurrence.");
+                if(HasLocalOccurrenceData(document,entry.RecordId))
+                    throw new ReminderSyncConflictException("Remote deletion conflicts with local occurrence actions.");
                 for(int i=document.Reminders.Count-1;i>=0;i--)
                 {
                     ReminderItem row=document.Reminders[i];
@@ -2173,10 +2214,11 @@ namespace AppShelf
             }
             ReminderItem existing=document.Reminders[root];
             if(!String.IsNullOrEmpty(existing.ParentId))
-                throw new InvalidDataException("Remote series conflicts with a local occurrence.");
+                throw new ReminderSyncConflictException("Remote series conflicts with a local occurrence.");
             bool sameSchedule=SameWireSchedule(existing,candidate);
-            if(!sameSchedule&&ReminderSyncSeries.IsLocalOnly(existing))
-                throw new InvalidDataException("Remote schedule change conflicts with local occurrence actions.");
+            if(!sameSchedule&&(ReminderSyncSeries.IsLocalOnly(existing)||
+                (existing.ExcludedSlots!=null&&existing.ExcludedSlots.Length!=0)))
+                throw new ReminderSyncConflictException("Remote schedule change conflicts with local occurrence actions.");
             ReminderItem merged;
             bool childrenRemoved=false;
             if(sameSchedule)

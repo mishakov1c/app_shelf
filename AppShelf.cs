@@ -4761,6 +4761,8 @@ namespace AppShelf
             _hwndSource = HwndSource.FromHwnd(handle);
             if (_hwndSource == null) return;
             _hwndSource.AddHook(GlobalHotKeyMessage);
+            // A test profile must not take the global shortcut from the main instance.
+            if (AppProfile.IsCustomDataDirectory) return;
             // MOD_CONTROL | MOD_ALT; VK_SPACE.
             _registeredHotkey = RegisterHotKey(handle, HotKeyId, 0x0002 | 0x0001, 0x20);
             if (!_registeredHotkey)
@@ -10880,7 +10882,13 @@ namespace AppShelf
         private bool SaveConfigChanges(AppConfig pending, bool reportError = true)
         {
             if (!_canSave) { if (reportError) ShowSaveDisabled(); return false; }
-            try { ConfigStore.Save(pending); }
+            try
+            {
+                // Revalidate on every settings write, not only when loading a profile.
+                if (AppProfile.IsCustomDataDirectory && !String.IsNullOrWhiteSpace(pending.BackupDirectory))
+                    BackupAutomation.ValidateRoot(pending.BackupDirectory);
+                ConfigStore.Save(pending);
+            }
             catch (Exception ex)
             {
                 if (reportError) ShowError(UiLanguage.T("Не удалось сохранить настройки.", "Could not save settings."), ex);
@@ -11031,7 +11039,8 @@ namespace AppShelf
             try
             {
                 MainWindow window = new MainWindow(WindowsStartup.IsTrayLaunch(), true);
-                if (NativeToastTrialHost.UseNative(Environment.GetCommandLineArgs()))
+                if (!AppProfile.IsCustomDataDirectory &&
+                    NativeToastTrialHost.UseNative(Environment.GetCommandLineArgs()))
                 {
                     try
                     {

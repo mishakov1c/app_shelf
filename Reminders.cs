@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
@@ -200,7 +201,6 @@ namespace AppShelf
         {
             if (row == null) return true;
             if (!String.IsNullOrEmpty(row.ParentId)) return true;
-            if (row.ExcludedSlots != null && row.ExcludedSlots.Length != 0) return true;
             if (row.Repeat == "once" && (row.Snoozed ||
                 (row.OriginalDueLocal != null && row.OriginalDueLocal != row.DueLocal))) return true;
             if (!row.ExplicitlyActive.HasValue && !row.Active) return true;
@@ -3491,6 +3491,23 @@ namespace AppShelf
             dialog.ShowDialog();
         }
 
+        private static string ReminderSyncConflictSummary(ReminderSyncPassResult result)
+        {
+            if (result == null || result.Conflicts == null || result.Conflicts.Count == 0) return "";
+            var ids = new StringBuilder();
+            int shown = Math.Min(3, result.Conflicts.Count);
+            for (int i = 0; i < shown; i++)
+            {
+                if (i > 0) ids.Append(", ");
+                ids.Append(result.Conflicts[i].RecordId);
+            }
+            string text = UiLanguage.T(" Конфликтов: ", " Conflicts: ") + result.Conflicts.Count +
+                UiLanguage.T(". Локальные записи сохранены без изменений", ". Local records were kept unchanged");
+            if (shown > 0) text += ": " + ids;
+            if (result.Conflicts.Count > shown) text += "…";
+            return text + ".";
+        }
+
         private void StartReminderSyncTimer()
         {
             if (_reminderSyncTimer != null) return;
@@ -3543,6 +3560,7 @@ namespace AppShelf
                         text += UiLanguage.T(" Действия отдельных срабатываний этого устройства не переносятся.", " This device does not exchange single-occurrence actions yet.");
                     if (result.MorePending)
                         text += UiLanguage.T(" Остались неотправленные изменения; повторите синхронизацию.", " Some changes are still pending; retry the sync.");
+                    text += ReminderSyncConflictSummary(result);
                     SetReminderSyncStatus(text, true);
                 }
                 catch (Exception error)
@@ -3746,8 +3764,10 @@ namespace AppShelf
                                 return new ReminderSyncClient(store, configured.CreateStore()).Synchronize();
                             });
                             configured.Save(); _reminderSyncSettings = configured;
-                            SetReminderSyncStatus(UiLanguage.T("Подключение работает. Получено: ", "Connection works. Received: ") +
-                                result.Applied + UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".", true);
+                            string checkText = UiLanguage.T("Подключение работает. Получено: ", "Connection works. Received: ") +
+                                result.Applied + UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".";
+                            checkText += ReminderSyncConflictSummary(result);
+                            SetReminderSyncStatus(checkText, true);
                             ReloadRemindersAfterCloudSync();
                         }
                         catch (Exception error)
@@ -3859,6 +3879,7 @@ namespace AppShelf
                         if (result.SkippedOccurrences > 0)
                             text += UiLanguage.T(" Действия отдельных срабатываний не переносятся на Windows.", " Single-occurrence actions are not transferred to Windows.");
                         if (result.MorePending) text += UiLanguage.T(" Повторите синхронизацию.", " Synchronize again.");
+                        text += ReminderSyncConflictSummary(result);
                         SetReminderSyncStatus(text, true);
                     }
                     catch (Exception error)

@@ -1235,12 +1235,41 @@ namespace AppShelf
                 full.TrimEnd('\\', '/'))
                 throw new InvalidOperationException(UiLanguage.T("Нельзя сохранять копии в корень диска.", "Backups cannot be stored at the root of a drive."));
             string data = Path.GetFullPath(ConfigStore.DirectoryPath);
-            if (Inside(full, data) || Inside(data, full))
+            string isolatedBackups = Path.Combine(data, "Backups");
+            bool isolated = AppProfile.IsCustomDataDirectory &&
+                (String.Equals(full, isolatedBackups, StringComparison.OrdinalIgnoreCase) ||
+                 Inside(full, isolatedBackups));
+            if (AppProfile.IsCustomDataDirectory && !isolated)
+                throw new InvalidOperationException(UiLanguage.T("Резервные копии тестового профиля должны находиться в его каталоге Backups.", "Test-profile backups must stay inside its Backups folder."));
+            if (Inside(full, data) && !isolated)
                 throw new InvalidOperationException(UiLanguage.T("Папка копий не должна пересекаться с папкой данных AppShelf.", "Backup folder must not overlap with AppShelf data folder."));
+            if (Inside(data, full))
+                throw new InvalidOperationException(UiLanguage.T("Папка копий не должна пересекаться с папкой данных AppShelf.", "Backup folder must not overlap with AppShelf data folder."));
+            if (AppProfile.IsCustomDataDirectory && ContainsReparsePoint(full))
+                throw new InvalidOperationException(UiLanguage.T("Папка копий не должна быть junction или символической ссылкой.", "Backup folder must not be a junction or symbolic link."));
             string exe = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
             if (Inside(full, exe) || Inside(exe, full))
                 throw new InvalidOperationException(UiLanguage.T("Папка копий не должна пересекаться с папкой программы.", "Backup folder must not overlap with program folder."));
             return full;
+        }
+
+        private static bool ContainsReparsePoint(string path)
+        {
+            try
+            {
+                string current = Path.GetFullPath(path).TrimEnd('\\', '/');
+                while (!String.IsNullOrEmpty(current))
+                {
+                    if (Directory.Exists(current) &&
+                        (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                        return true;
+                    DirectoryInfo parent = Directory.GetParent(current);
+                    if (parent == null) break;
+                    current = parent.FullName.TrimEnd('\\', '/');
+                }
+            }
+            catch (Exception error) { ConfigStore.Log(error); return true; }
+            return false;
         }
 
         internal static bool AutomaticEnabled(AppConfig config)
