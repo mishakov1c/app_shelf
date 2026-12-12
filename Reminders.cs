@@ -3053,11 +3053,13 @@ namespace AppShelf
                 if (!isDone)
                 {
                 Button edit = ReminderActionIcon(UiLanguage.T("Изменить", "Edit"), "M3,13 L3,17 7,17 17,7 13,3 Z M11,5 L15,9");
+                System.Windows.Automation.AutomationProperties.SetAutomationId(edit, "reminder-edit");
                 edit.IsEnabled = _remindersCanSave;
                 edit.Margin = new Thickness(4, 0, 0, 0);
                 edit.Click += delegate { EditReminder(item); };
                 commands.Children.Add(edit);
                 Button remove = ReminderActionIcon(UiLanguage.T("Удалить", "Delete"), "M3,5 L17,5 M7,5 L7,2 13,2 13,5 M5,5 L6,18 14,18 15,5 M9,8 L9,15 M12,8 L12,15");
+                System.Windows.Automation.AutomationProperties.SetAutomationId(remove, "reminder-delete");
                 remove.IsEnabled = _remindersCanSave;
                 remove.Margin = new Thickness(4, 0, 0, 0);
                 remove.ToolTip = UiLanguage.T("Удалить напоминание", "Delete reminder");
@@ -3079,6 +3081,7 @@ namespace AppShelf
                     Button toggle = ReminderActionIcon(enabled ? UiLanguage.T("Выключить", "Disable") : UiLanguage.T("Включить", "Enable"),
                         enabled ? "M3,14 L5,11 5,7 A5,5 0 0 1 15,7 L15,11 17,14 Z M8,17 L12,17" :
                         "M3,14 L5,11 5,7 A5,5 0 0 1 15,7 L15,11 17,14 Z M8,17 L12,17 M2,2 L18,18");
+                    System.Windows.Automation.AutomationProperties.SetAutomationId(toggle, "reminder-toggle");
                     toggle.IsEnabled = _remindersCanSave;
                     toggle.Click += delegate { ChangeReminderEnabled(expected, !enabled); };
                     commands.Children.Add(toggle);

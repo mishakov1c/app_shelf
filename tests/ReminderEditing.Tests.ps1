@@ -317,10 +317,13 @@ public static class ReminderEditingTests
             foreach (UIElement child in commands.Children)
             {
                 Button button = child as Button;
-                if (button != null && System.Windows.Automation.AutomationProperties.GetName(button) ==
-                    UiLanguage.T("Удалить", "Delete")) remove = button;
+                if (button != null && System.Windows.Automation.AutomationProperties.GetAutomationId(button) ==
+                    "reminder-delete") remove = button;
             }
-            Assert(remove != null, "Delete action missing accessible icon");
+            Assert(remove != null, "Delete action missing stable automation ID");
+            Assert(System.Windows.Automation.AutomationProperties.GetName(remove) ==
+                UiLanguage.T("\u0423\u0434\u0430\u043b\u0438\u0442\u044c", "Delete"),
+                "Delete action missing localized accessible name");
             Assert(commands.Children.IndexOf(remove) == commands.Children.Count-1,
                 "Delete action is not the last control");
             Assert(remove.Content is System.Windows.Shapes.Path && remove.Width == remove.Height,
