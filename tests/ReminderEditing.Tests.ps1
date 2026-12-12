@@ -313,13 +313,16 @@ public static class ReminderEditingTests
             Call(window, "UpdateReminderList");
             StackPanel list = (StackPanel)Get(window, "_remindersList");
             StackPanel commands = (StackPanel)((DockPanel)((Border)list.Children[0]).Child).Children[0];
-            Button remove = Controls<Button>(commands).Find(delegate(Button button)
+            Button remove = null;
+            foreach (UIElement child in commands.Children)
             {
-                string name = System.Windows.Automation.AutomationProperties.GetName(button);
-                return name == "Удалить" || name == "Delete";
-            });
-            Assert(remove != null && Object.ReferenceEquals(commands.Children[commands.Children.Count-1], remove),
-                "Delete icon must be accessible and last");
+                Button button = child as Button;
+                if (button != null && System.Windows.Automation.AutomationProperties.GetName(button) ==
+                    UiLanguage.T("Удалить", "Delete")) remove = button;
+            }
+            Assert(remove != null, "Delete action missing accessible icon");
+            Assert(commands.Children.IndexOf(remove) == commands.Children.Count-1,
+                "Delete action is not the last control");
             Assert(remove.Content is System.Windows.Shapes.Path && remove.Width == remove.Height,
                 "Delete control must be a square icon button");
             string before = Snapshot(window);

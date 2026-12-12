@@ -249,12 +249,14 @@ namespace AppShelf
                         case "title":
                         case "dueLocal":
                         case "repeat":
+                        case "fieldRevisions":
                             if(type!="string") throw new InvalidDataException("Expected a series text field.");
                             string str=reader.ReadElementContentAsString();
                             if(field=="id") series.Id=str;
                             else if(field=="title") series.Title=str;
                             else if(field=="dueLocal") series.DueLocal=str;
-                            else series.Repeat=str;
+                            else if(field=="repeat") series.Repeat=str;
+                            else series.FieldRevisions=str;
                             break;
                         case "active":
                             if(type!="boolean") throw new InvalidDataException("Expected boolean intent.");
@@ -298,7 +300,107 @@ namespace AppShelf
                 if(!seen.Contains(required)) throw new InvalidDataException("Missing required series field.");
             if(series.Id!=envelope.RecordId) throw new InvalidDataException("Series identity does not match envelope.");
             series.ToLocalCandidate();
+            ReminderFieldMerge.Revisions(envelope,series);
             return series;
+        }
+    }
+
+    // Three logical clocks, in the fixed order title, complete schedule, explicit activation.
+    // Legacy payloads inherit their envelope revision. Derived merges retain the clocks
+    // of their inputs, so repeated exchanges cannot manufacture newer field edits.
+    internal static class ReminderFieldMerge
+    {
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false,true);
+        internal static string Revision(ReminderSyncEnvelope e)
+        {
+            return e.Counter.ToString(CultureInfo.InvariantCulture)+":"+Convert.ToBase64String(Utf8.GetBytes(e.DeviceId));
+        }
+        private static long Counter(string stamp)
+        {
+            long n;
+            int colon=stamp.IndexOf(':');
+            if(colon<1||!Int64.TryParse(stamp.Substring(0,colon),NumberStyles.None,CultureInfo.InvariantCulture,out n)||
+                n<1||n.ToString(CultureInfo.InvariantCulture)!=stamp.Substring(0,colon))
+                throw new InvalidDataException("Invalid field revision.");
+            string encoded=stamp.Substring(colon+1);
+            string device=Utf8.GetString(Convert.FromBase64String(encoded));
+            if(String.IsNullOrWhiteSpace(device)||Convert.ToBase64String(Utf8.GetBytes(device))!=encoded)
+                throw new InvalidDataException("Invalid field device.");
+            return n;
+        }
+        private static int Compare(string a,string b)
+        {
+            int order=Counter(a).CompareTo(Counter(b));
+            return order!=0?order:StringComparer.Ordinal.Compare(
+                Utf8.GetString(Convert.FromBase64String(a.Substring(a.IndexOf(':')+1))),
+                Utf8.GetString(Convert.FromBase64String(b.Substring(b.IndexOf(':')+1))));
+        }
+        internal static string[] Revisions(ReminderSyncEnvelope e,ReminderSyncSeries series)
+        {
+            string stamp=Revision(e);
+            if(series.FieldRevisions==null) return new[]{stamp,stamp,stamp};
+            string[] clocks=series.FieldRevisions.Split(';');
+            if(clocks.Length!=3) throw new InvalidDataException("Invalid field revision count.");
+            foreach(string clock in clocks)
+                if(Compare(clock,stamp)>0) throw new InvalidDataException("Future field revision.");
+            return clocks;
+        }
+        private static bool Equal(ReminderSyncSeries a,ReminderSyncSeries b,int field)
+        {
+            if(field==0) return a.Title==b.Title;
+            if(field==2) return a.Active==b.Active;
+            return a.DueLocal==b.DueLocal&&a.Repeat==b.Repeat&&a.RepeatDay==b.RepeatDay&&
+                a.RepeatMonth==b.RepeatMonth&&a.HourInterval==b.HourInterval&&
+                a.RepeatWeekdays==b.RepeatWeekdays&&a.QuietStartHour==b.QuietStartHour&&a.QuietEndHour==b.QuietEndHour;
+        }
+        internal static bool SameContent(ReminderSyncSeries a,ReminderSyncSeries b)
+        {
+            return Equal(a,b,0)&&Equal(a,b,1)&&Equal(a,b,2);
+        }
+        internal static string Stamp(ReminderSyncEnvelope next,ReminderSyncEnvelope previous)
+        {
+            var item=ReminderSyncPayload.DecodeSeries(next);
+            string fresh=Revision(next);
+            string[] clocks=new[]{fresh,fresh,fresh};
+            if(previous!=null&&previous.Payload!=null)
+            {
+                var old=ReminderSyncPayload.DecodeSeries(previous);
+                var oldClocks=Revisions(previous,old);
+                for(int i=0;i<3;i++) if(Equal(old,item,i)) clocks[i]=oldClocks[i];
+            }
+            item.FieldRevisions=String.Join(";",clocks);
+            return item.Encode();
+        }
+        internal static ReminderSyncEnvelope Merge(IList<ReminderSyncEnvelope> entries,out bool derived)
+        {
+            derived=false;
+            ReminderSyncEnvelope latest=null;
+            foreach(var entry in entries)
+                if(latest==null||ReminderSyncClient.Compare(entry,latest)>0) latest=entry;
+            if(latest==null||latest.Payload==null) return latest;
+            var winners=new ReminderSyncSeries[3]; var clocks=new string[3];
+            foreach(var entry in entries)
+            {
+                var item=ReminderSyncPayload.DecodeSeries(entry);
+                var stamps=Revisions(entry,item);
+                for(int i=0;i<3;i++)
+                {
+                    int order=clocks[i]==null?1:Compare(stamps[i],clocks[i]);
+                    if(order==0&&!Equal(item,winners[i],i)) throw new InvalidDataException("Inconsistent field revision.");
+                    if(order>0) { clocks[i]=stamps[i]; winners[i]=item; }
+                }
+            }
+            var newest=ReminderSyncPayload.DecodeSeries(latest);
+            var newestClocks=Revisions(latest,newest);
+            bool same=true;
+            for(int i=0;i<3;i++) if(clocks[i]!=newestClocks[i]||!Equal(newest,winners[i],i)) same=false;
+            if(same) return latest;
+            var merged=winners[1];
+            merged.Title=winners[0].Title; merged.Active=winners[2].Active;
+            merged.FieldRevisions=String.Join(";",clocks);
+            derived=true;
+            return new ReminderSyncEnvelope { Collection=latest.Collection,RecordId=latest.RecordId,
+                DeviceId=latest.DeviceId,Counter=latest.Counter,SchemaVersion=1,Payload=merged.Encode() };
         }
     }
 
@@ -1510,7 +1612,7 @@ namespace AppShelf
             write.Bind(4,value.Counter); write.Bind(5,value.SchemaVersion); write.Bind(6,value.Payload); write.Run();
         }
 
-        internal ReminderSyncEnvelope RecordLocal(string collection,string id,string payload)
+        internal ReminderSyncEnvelope RecordLocal(string collection,string id,string payload,bool stampFields=false)
         {
             db.RequireTransaction();
             string deviceId;
@@ -1519,6 +1621,7 @@ namespace AppShelf
             long next=checked(Math.Max(clock,previous==null?0:previous.Counter)+1);
             var value=new ReminderSyncEnvelope { Collection=collection,RecordId=id,DeviceId=deviceId,
                 Counter=next,SchemaVersion=1,Payload=payload };
+            if(stampFields&&payload!=null) value.Payload=ReminderFieldMerge.Stamp(value,previous);
             value.ObjectName();
             WriteClock(deviceId,next);
             WriteRecord(value,true);
@@ -2009,7 +2112,7 @@ namespace AppShelf
                         continue;
                     ReminderSyncSeries series=ReminderSyncSeries.Project(row);
                     series.ToLocalCandidate();
-                    journal.RecordLocal("reminders",row.Id,series.Encode());
+                    journal.RecordLocal("reminders",row.Id,series.Encode(),true);
                 }
                 journal.EnsureClock();
                 journal.BindSpace(spaceId);
@@ -2050,8 +2153,9 @@ namespace AppShelf
                 try { payload=ReminderSyncSeries.Project(item).Encode(); }
                 catch(InvalidDataException) { continue; }
                 ReminderSyncEnvelope current=journal.Current("reminders",item.Id);
-                if(current!=null&&current.Payload==payload) continue;
-                journal.RecordLocal("reminders",item.Id,payload);
+                if(current!=null&&(current.Payload==null||ReminderFieldMerge.SameContent(
+                    ReminderSyncPayload.DecodeSeries(current),ReminderSyncSeries.Project(item)))) continue;
+                journal.RecordLocal("reminders",item.Id,payload,true);
             }
         }
 
@@ -2134,36 +2238,40 @@ namespace AppShelf
                 var journal=new ReminderSqlSyncJournal(db);
                 journal.RequireSpace(spaceId);
                 RequireCompleteHistory(journal,all);
-                var latest=new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
+                var groups=new Dictionary<string,List<ReminderSyncEnvelope>>(StringComparer.Ordinal);
                 foreach(var entry in all.Values)
                 {
+                    journal.ObserveCounter(entry.Counter);
                     string key=entry.Collection+"\n"+entry.RecordId;
-                    ReminderSyncEnvelope old;
-                    if(!latest.TryGetValue(key,out old)||ReminderSyncClient.Compare(entry,old)>0)
-                        latest[key]=entry;
+                    List<ReminderSyncEnvelope> group;
+                    if(!groups.TryGetValue(key,out group)) groups[key]=group=new List<ReminderSyncEnvelope>();
+                    group.Add(entry);
                 }
                 var result=new ReminderSyncApplyResult();
                 var before=Capture(current,null);
-                foreach(var entry in latest.Values)
+                foreach(var group in groups.Values)
                 {
-                    if(entry.Collection=="reminder_occurrences")
-                    {
-                        journal.ObserveCounter(entry.Counter);
-                        result.SkippedOccurrences++;
-                        continue;
-                    }
-                    if(entry.Collection!="reminders") throw new InvalidDataException("Unsupported sync collection.");
+                    var entry=group[0];
+                    if(entry.Collection=="reminder_occurrences") { result.SkippedOccurrences++; continue; }
+                    var local=journal.Current(entry.Collection,entry.RecordId);
+                    if(local!=null) group.Add(local);
+                    bool derived;
+                    entry=ReminderFieldMerge.Merge(group,out derived);
                     bool changed=false;
                     try
                     {
-                        if(journal.ApplyRemote(entry,delegate {
+                        if(derived)
+                        {
+                            changed=MergeRemoteSeries(current,entry,result);
+                            journal.RecordLocal(entry.Collection,entry.RecordId,entry.Payload);
+                            if(changed) result.Applied++;
+                        }
+                        else if(journal.ApplyRemote(entry,delegate {
                             changed=MergeRemoteSeries(current,entry,result);
                         })) { if(changed) result.Applied++; }
                     }
                     catch(ReminderSyncConflictException conflict)
                     {
-                        // Keep the local record and its journal revision. Other
-                        // independent records still apply in this transaction.
                         result.Conflicts.Add(new ReminderSyncConflict(entry.RecordId,conflict.Code,conflict.Message));
                     }
                 }

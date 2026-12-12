@@ -194,6 +194,7 @@ namespace AppShelf
         [DataMember(Name = "repeatWeekdays")] public int? RepeatWeekdays;
         [DataMember(Name = "quietStartHour")] public int? QuietStartHour;
         [DataMember(Name = "quietEndHour")] public int? QuietEndHour;
+        [DataMember(Name = "fieldRevisions", EmitDefaultValue = false)] public string FieldRevisions;
 
         // Local delivery history and unmapped occurrence actions stay on this
         // device. They are never converted into an invented series edit.

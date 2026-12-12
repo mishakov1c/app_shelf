@@ -1686,6 +1686,39 @@ public static class DueReminderTests
         Console.WriteLine("PASS: per-record conflict isolation, repeated exchange and explicit deletion resolution");
     }
 
+    private static void CloudSyncFieldClocks()
+    {
+        var item=HistoryItem("field-clock","daily",new DateTime(2027,6,1,9,0,0));
+        var original=new ReminderSyncEnvelope { Collection="reminders",RecordId=item.Id,DeviceId="legacy",
+            Counter=1,SchemaVersion=1,Payload=ReminderSyncSeries.Project(item).Encode() };
+        var title=ReminderSyncSeries.Project(item); title.Title="New title";
+        var schedule=ReminderSyncSeries.Project(item); schedule.DueLocal="2027-06-01T10:00:00";
+        var disabled=ReminderSyncSeries.Project(item); disabled.Active=false;
+        var a=new ReminderSyncEnvelope { Collection="reminders",RecordId=item.Id,DeviceId="a",Counter=2,SchemaVersion=1,Payload=title.Encode() };
+        var b=new ReminderSyncEnvelope { Collection="reminders",RecordId=item.Id,DeviceId="b",Counter=2,SchemaVersion=1,Payload=schedule.Encode() };
+        var c=new ReminderSyncEnvelope { Collection="reminders",RecordId=item.Id,DeviceId="c",Counter=2,SchemaVersion=1,Payload=disabled.Encode() };
+        foreach(var e in new[]{a,b,c}) e.Payload=ReminderFieldMerge.Stamp(e,original);
+        foreach(var order in new[]{new[]{original,a,b,c},new[]{c,b,a,original}})
+        {
+            bool derived;
+            var merged=ReminderFieldMerge.Merge(order,out derived);
+            var result=ReminderSyncPayload.DecodeSeries(merged);
+            Assert(derived&&result.Title=="New title"&&result.DueLocal==schedule.DueLocal&&!result.Active,
+                "Independent offline field edits were lost");
+            merged.Counter=3; merged.DeviceId="merge";
+            var replay=ReminderFieldMerge.Merge(new[]{a,b,c,merged},out derived);
+            Assert(!derived&&replay.SameEnvelope(merged),"Merged revisions generated an echo");
+            result.Active=true;
+            var enabled=new ReminderSyncEnvelope { Collection="reminders",RecordId=item.Id,DeviceId="a",Counter=4,SchemaVersion=1,Payload=result.Encode() };
+            // Project a fresh edit, rather than copying metadata from the remote wire.
+            result.FieldRevisions=null; enabled.Payload=result.Encode();
+            enabled.Payload=ReminderFieldMerge.Stamp(enabled,merged);
+            Assert(ReminderSyncPayload.DecodeSeries(ReminderFieldMerge.Merge(new[]{a,b,c,merged,enabled},out derived)).Active,
+                "Later explicit re-enable did not win");
+        }
+        Console.WriteLine("PASS: independent logical field clocks merge offline edits without echoes");
+    }
+
     private static void CloudSyncDeleteWins()
     {
         foreach(bool deleteFirst in new[]{true,false})
@@ -2380,6 +2413,7 @@ public static class DueReminderTests
         CloudSyncLocalOnlyRows();
         CloudSyncConflictIsolation();
         CloudSyncOccurrenceHistory();
+        CloudSyncFieldClocks();
         CloudSyncDeleteWins();
         CloudSyncPocketHubWire();
         CloudSyncCore();
