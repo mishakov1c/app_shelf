@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.34.1.0")]
 [assembly: AssemblyFileVersion("2.34.1.0")]
-[assembly: AssemblyInformationalVersion("2.34.1-beta.4")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.34.1-beta.4")]
+[assembly: AssemblyInformationalVersion("2.34.1-beta.5")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.34.1-beta.5")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Избранные напоминания, пауза автообмена, время успешной синхронизации, последние ошибки и отключение облака без удаления напоминаний. Перед использованием избранного обновите все устройства до beta.4.")]
+    "Перенос и выполнение отдельных срабатываний, разрешение конфликтов действий на двух устройствах и сохранение истории. Перед использованием обновите все устройства до beta.5.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Favorite reminders, automatic sync pause, last success, recent errors and safe cloud disconnect. Update all clients to beta.4 before using favorites.")]
+    "Occurrence moves and completions, an explicit resolver for actions changed on two devices, and preserved history. Update all clients to beta.5 before using it.")]

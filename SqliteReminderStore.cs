@@ -1247,6 +1247,13 @@ namespace AppShelf
         internal readonly List<ReminderSyncConflict> Conflicts = new List<ReminderSyncConflict>();
     }
 
+    internal sealed class ReminderSyncResolveResult
+    {
+        // resolved, stale, missing or unsupported
+        internal string Status;
+        internal ReminderSyncPassResult Pass;
+    }
+
     // Synchronous, UI-independent client. The caller owns the background
     // thread and user confirmation; this class never creates a space by itself.
     internal sealed class ReminderSyncClient
@@ -1354,6 +1361,25 @@ namespace AppShelf
             };
             pass.Conflicts.AddRange(applied.Conflicts);
             return pass;
+        }
+
+        // Explicit user decision for one occurrence conflict. Both sides are
+        // verified against the fresh cloud inventory before anything changes.
+        internal ReminderSyncResolveResult ResolveConflict(string recordId, bool keepLocal, string expectedRemoteObject)
+        {
+            lock (SyncGate)
+            {
+                string spaceId = Local(delegate(SqliteReminderStore active) { return active.ReadSyncBinding(); });
+                if (String.IsNullOrEmpty(spaceId)) throw new InvalidOperationException("Confirm first sync before exchange.");
+                spaces.RequireBound(spaceId);
+                var inventory = transport.ReadAll();
+                string status = Local(delegate(SqliteReminderStore active) {
+                    return active.ResolveOccurrenceConflict(inventory, spaceId, recordId, keepLocal, expectedRemoteObject);
+                });
+                var result = new ReminderSyncResolveResult { Status = status };
+                if (status == "resolved" || status == "stale") result.Pass = SynchronizeLocked();
+                return result;
+            }
         }
 
         internal static int Compare(ReminderSyncEnvelope left, ReminderSyncEnvelope right)
@@ -1646,7 +1672,77 @@ namespace AppShelf
             db.Exec("CREATE TABLE IF NOT EXISTS sync_clock(id INTEGER PRIMARY KEY CHECK(id=1),device_id TEXT NOT NULL,counter INTEGER NOT NULL CHECK(counter>=0));"+
                 "CREATE TABLE IF NOT EXISTS sync_records(collection TEXT NOT NULL,record_id TEXT NOT NULL,device_id TEXT NOT NULL,counter INTEGER NOT NULL,schema_version INTEGER NOT NULL,payload TEXT,PRIMARY KEY(collection,record_id));"+
                 "CREATE TABLE IF NOT EXISTS sync_outbox(device_id TEXT NOT NULL,counter INTEGER NOT NULL,collection TEXT NOT NULL,record_id TEXT NOT NULL,schema_version INTEGER NOT NULL,payload TEXT,PRIMARY KEY(device_id,counter));"+
-                "CREATE TABLE IF NOT EXISTS sync_connection(id INTEGER PRIMARY KEY CHECK(id=1),space_id TEXT NOT NULL);");
+                "CREATE TABLE IF NOT EXISTS sync_connection(id INTEGER PRIMARY KEY CHECK(id=1),space_id TEXT NOT NULL);"+
+                "CREATE TABLE IF NOT EXISTS sync_conflicts(record_id TEXT PRIMARY KEY,local_payload TEXT NOT NULL,local_device TEXT NOT NULL,local_counter INTEGER NOT NULL,remote_payload TEXT,remote_device TEXT NOT NULL,remote_counter INTEGER NOT NULL,remote_object TEXT NOT NULL,detected INTEGER NOT NULL);");
+        }
+
+        // A detected occurrence conflict kept locally for an explicit user
+        // decision. It is never uploaded and never hides the pending action.
+        internal sealed class ReminderSyncConflictRow
+        {
+            internal string RecordId,LocalPayload,LocalDevice,RemoteDevice,RemotePayload,RemoteObject;
+            internal long LocalCounter,RemoteCounter,Detected;
+        }
+
+        internal IList<ReminderSyncConflictRow> Conflicts()
+        {
+            db.RequireTransaction();
+            var result=new List<ReminderSyncConflictRow>();
+            using(var read=db.Prepare("SELECT record_id,local_payload,local_device,local_counter,remote_payload,remote_device,remote_counter,remote_object,detected FROM sync_conflicts ORDER BY record_id"))
+            while(read.Next())
+                result.Add(new ReminderSyncConflictRow {
+                    RecordId=read.StringValue(0),LocalPayload=read.StringValue(1),LocalDevice=read.StringValue(2),
+                    LocalCounter=read.Number(3),RemotePayload=read.StringValue(4),RemoteDevice=read.StringValue(5),
+                    RemoteCounter=read.Number(6),RemoteObject=read.StringValue(7),Detected=read.Number(8)
+                });
+            return result.AsReadOnly();
+        }
+
+        internal ReminderSyncConflictRow FindConflict(string recordId)
+        {
+            foreach(ReminderSyncConflictRow row in Conflicts())
+                if(row.RecordId==recordId) return row;
+            return null;
+        }
+
+        internal void SaveConflict(ReminderSyncConflictRow row)
+        {
+            db.RequireTransaction();
+            if(row==null||String.IsNullOrEmpty(row.RecordId)||String.IsNullOrEmpty(row.LocalPayload)||
+                String.IsNullOrEmpty(row.LocalDevice)||String.IsNullOrEmpty(row.RemoteDevice))
+                throw new InvalidDataException("Invalid reminder conflict.");
+            using(var write=db.Prepare("INSERT OR REPLACE INTO sync_conflicts(record_id,local_payload,local_device,local_counter,remote_payload,remote_device,remote_counter,remote_object,detected) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)"))
+            {
+                write.Bind(1,row.RecordId); write.Bind(2,row.LocalPayload); write.Bind(3,row.LocalDevice);
+                write.Bind(4,row.LocalCounter); write.Bind(5,row.RemotePayload); write.Bind(6,row.RemoteDevice);
+                write.Bind(7,row.RemoteCounter); write.Bind(8,row.RemoteObject??""); write.Bind(9,row.Detected);
+                write.Run();
+            }
+        }
+
+        internal void DeleteConflict(string recordId)
+        {
+            using(var delete=db.Prepare("DELETE FROM sync_conflicts WHERE record_id=?1"))
+            { delete.Bind(1,recordId); delete.Run(); }
+        }
+
+        internal void DeleteOutboxEntry(string collection,string recordId)
+        {
+            using(var delete=db.Prepare("DELETE FROM sync_outbox WHERE collection=?1 AND record_id=?2"))
+            { delete.Bind(1,collection); delete.Bind(2,recordId); delete.Run(); }
+        }
+
+        internal void DeleteRecord(string collection,string recordId)
+        {
+            using(var delete=db.Prepare("DELETE FROM sync_records WHERE collection=?1 AND record_id=?2"))
+            { delete.Bind(1,collection); delete.Bind(2,recordId); delete.Run(); }
+        }
+
+        internal void SetSlotBase(string recordId,string remoteObject)
+        {
+            db.Exec("CREATE TABLE IF NOT EXISTS sync_slot_base(id TEXT PRIMARY KEY,remote TEXT NOT NULL);");
+            using(var write=db.Prepare("INSERT OR REPLACE INTO sync_slot_base(id,remote) VALUES(?1,?2)"))
+            { write.Bind(1,recordId); write.Bind(2,remoteObject??""); write.Run(); }
         }
 
         internal string BoundSpaceId()
@@ -2348,7 +2444,7 @@ namespace AppShelf
                 long currentRevision;
                 if(journal.Pending(1).Count!=0||HasUnsharedSlot(ReadDocument(db,out currentRevision),journal))
                 { db.Exec("ROLLBACK;"); return false; }
-                db.Exec("DELETE FROM sync_connection; DELETE FROM sync_records; DELETE FROM sync_clock; DROP TABLE IF EXISTS sync_slot_base;");
+                db.Exec("DELETE FROM sync_connection; DELETE FROM sync_records; DELETE FROM sync_clock; DROP TABLE IF EXISTS sync_slot_base; DROP TABLE IF EXISTS sync_conflicts;");
                 clearCredentials();
                 db.Exec("COMMIT;");
                 return true;
@@ -2496,10 +2592,15 @@ namespace AppShelf
                         concurrent=!q.Next()||q.StringValue(0)!=remote.ObjectName();
                     }
                 }
-                if(ambiguous.Contains(id)||roots.ContainsKey(id)||concurrent||
+                // Both devices acted from the same observed revision: equal
+                // logical counters with different device ids. A plain revision
+                // comparison would silently pick the larger id.
+                bool tie=!concurrent&&baseline!=null&&remote!=null&&local!=null&&incoming!=null&&
+                    baseline.Counter==remote.Counter&&baseline.DeviceId!=remote.DeviceId&&disagree;
+                if(ambiguous.Contains(id)||roots.ContainsKey(id)||concurrent||tie||
                     (newer&&disagree&&(edited||incoming==null&&local!=null)))
                 {
-                    result.Conflicts.Add(new ReminderSyncConflict(id,"occurrence","Concurrent occurrence actions."));
+                    AddSlotConflict(journal,result,id,"Concurrent occurrence actions.",local,remote);
                     continue;
                 }
                 if(newer)
@@ -2508,7 +2609,7 @@ namespace AppShelf
                     {
                         if(!incoming.Install(doc,root,row))
                         {
-                            result.Conflicts.Add(new ReminderSyncConflict(id,"occurrence","Cannot safely detach slot."));
+                            AddSlotConflict(journal,result,id,"Cannot safely detach slot.",local,remote);
                             continue;
                         }
                         result.Applied++;
@@ -2526,21 +2627,32 @@ namespace AppShelf
             }
         }
 
+        // A conflict is stored for an explicit user decision only when both
+        // sides are known. The pending local action and the remote object stay
+        // untouched until the user chooses.
+        private static void AddSlotConflict(ReminderSqlSyncJournal journal,ReminderSyncApplyResult result,
+            string id,string reason,ReminderSlotAction local,ReminderSyncEnvelope remote)
+        {
+            result.Conflicts.Add(new ReminderSyncConflict(id,"occurrence",reason));
+            if(local==null||remote==null) return;
+            ReminderSyncEnvelope current=journal.Current("reminder_occurrences",id);
+            if(current==null||current.Payload==null||String.IsNullOrEmpty(remote.DeviceId)) return;
+            string objectName=remote.ObjectName();
+            var previous=journal.FindConflict(id);
+            long detected=previous!=null&&previous.LocalPayload==current.Payload&&
+                previous.LocalDevice==current.DeviceId&&previous.LocalCounter==current.Counter&&
+                previous.RemoteObject==objectName&&previous.RemotePayload==remote.Payload
+                ?previous.Detected:DateTime.UtcNow.Ticks;
+            journal.SaveConflict(new ReminderSqlSyncJournal.ReminderSyncConflictRow {
+                RecordId=id,LocalPayload=current.Payload,LocalDevice=current.DeviceId,LocalCounter=current.Counter,
+                RemotePayload=remote.Payload,RemoteDevice=remote.DeviceId,RemoteCounter=remote.Counter,
+                RemoteObject=objectName,Detected=detected
+            });
+        }
+
         internal ReminderSyncApplyResult ApplyRemoteSeries(IEnumerable<ReminderSyncEnvelope> records,string spaceId)
         {
-            var all=new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
-            if(records==null) throw new ArgumentNullException("records");
-            foreach(var entry in records)
-            {
-                if(entry==null) throw new InvalidDataException("Missing immutable envelope.");
-                string name=entry.ObjectName();
-                var exact=ReminderSyncEnvelope.Decode(name,entry.Encode());
-                if(exact.Collection=="reminders"&&exact.Payload!=null) ReminderSyncPayload.DecodeSeries(exact);
-                ReminderSyncEnvelope old;
-                if(all.TryGetValue(name,out old)&&!old.SameEnvelope(exact))
-                    throw new InvalidDataException("Conflicting immutable revision.");
-                all[name]=exact;
-            }
+            var all=ValidateInventory(records);
             lock(gate)
             using(var db=new ReminderSqlConnection(path,2))
             {
@@ -2589,6 +2701,9 @@ namespace AppShelf
                     }
                 }
                 MergeSlots(db,current,journal,groups,result);
+                foreach(var row in journal.Conflicts())
+                    if(!result.Conflicts.Exists(delegate(ReminderSyncConflict c) { return c.RecordId==row.RecordId; }))
+                        journal.DeleteConflict(row.RecordId);
                 if(result.Changed)
                 {
                     var after=Capture(current,before);
@@ -2602,6 +2717,180 @@ namespace AppShelf
                 else db.Exec("COMMIT;");
                 return result;
             }
+        }
+
+        private static Dictionary<string,ReminderSyncEnvelope> ValidateInventory(IEnumerable<ReminderSyncEnvelope> records)
+        {
+            if(records==null) throw new ArgumentNullException("records");
+            var all=new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
+            foreach(var entry in records)
+            {
+                if(entry==null) throw new InvalidDataException("Missing immutable envelope.");
+                string name=entry.ObjectName();
+                var exact=ReminderSyncEnvelope.Decode(name,entry.Encode());
+                if(exact.Collection=="reminders"&&exact.Payload!=null) ReminderSyncPayload.DecodeSeries(exact);
+                ReminderSyncEnvelope old;
+                if(all.TryGetValue(name,out old)&&!old.SameEnvelope(exact))
+                    throw new InvalidDataException("Conflicting immutable revision.");
+                all[name]=exact;
+            }
+            return all;
+        }
+
+        // One explicit user decision for an occurrence conflict. The decision is
+        // applied only while both sides still match what the user saw; otherwise
+        // nothing changes and the caller refreshes the conflict list.
+        internal string ResolveOccurrenceConflict(IEnumerable<ReminderSyncEnvelope> records,string spaceId,
+            string recordId,bool keepLocal,string expectedRemoteObject)
+        {
+            if(String.IsNullOrEmpty(recordId)) throw new ArgumentException("recordId");
+            var all=ValidateInventory(records);
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                long actualRevision;
+                ReminderDocument current=ReadDocument(db,out actualRevision);
+                var journal=new ReminderSqlSyncJournal(db);
+                journal.RequireSpace(spaceId);
+                var conflict=journal.FindConflict(recordId);
+                if(conflict==null) { db.Exec("COMMIT;"); return "missing"; }
+                ReminderSyncEnvelope remote=null;
+                foreach(var entry in all.Values)
+                {
+                    if(entry.Collection!="reminder_occurrences"||entry.RecordId!=recordId) continue;
+                    if(remote==null||ReminderSyncClient.Compare(entry,remote)>0) remote=entry;
+                }
+                string remoteName=remote==null?"":remote.ObjectName();
+                var local=journal.Current("reminder_occurrences",recordId);
+                if(!String.Equals(remoteName,conflict.RemoteObject??"",StringComparison.Ordinal)||
+                    (remote!=null&&!String.Equals(remote.Payload,conflict.RemotePayload,StringComparison.Ordinal))||
+                    local==null||!String.Equals(local.Payload,conflict.LocalPayload,StringComparison.Ordinal)||
+                    !String.Equals(local.DeviceId,conflict.LocalDevice,StringComparison.Ordinal)||
+                    local.Counter!=conflict.LocalCounter)
+                { db.Exec("COMMIT;"); return "stale"; }
+                if(keepLocal)
+                {
+                    journal.DeleteOutboxEntry("reminder_occurrences",recordId);
+                    journal.RecordLocal("reminder_occurrences",recordId,conflict.LocalPayload);
+                    journal.SetSlotBase(recordId,remoteName);
+                    journal.DeleteConflict(recordId);
+                    db.Exec("COMMIT;");
+                    return "resolved";
+                }
+                var incoming=ReminderSlotAction.Decode(remote);
+                var before=Capture(current,null);
+                if(remote==null) { db.Exec("COMMIT;"); return "stale"; }
+                if(remote.Payload==null)
+                {
+                    current.Reminders.RemoveAll(delegate(ReminderItem row) { return row.Id==recordId; });
+                }
+                else
+                {
+                    if(incoming==null) { db.Exec("COMMIT;"); return "unsupported"; }
+                    var root=current.Reminders.Find(delegate(ReminderItem row) {
+                        return row.Id==incoming.Series&&String.IsNullOrEmpty(row.ParentId);
+                    });
+                    DateTime slot;
+                    if(root==null||!ReminderStore.TryParse(incoming.Original,out slot)||
+                        !ReminderSlotAction.Scheduled(root.Copy(),slot))
+                    { db.Exec("COMMIT;"); return "unsupported"; }
+                    var existing=current.Reminders.Find(delegate(ReminderItem row) { return row.Id==recordId; });
+                    if(!incoming.Install(current,root,existing)) { db.Exec("COMMIT;"); return "unsupported"; }
+                }
+                journal.DeleteOutboxEntry("reminder_occurrences",recordId);
+                journal.DeleteRecord("reminder_occurrences",recordId);
+                journal.ApplyRemote(remote,delegate { });
+                journal.DeleteConflict(recordId);
+                var after=Capture(current,before);
+                WriteChanges(db,before,after);
+                long newRevision=checked(actualRevision+1);
+                using(var update=db.Prepare("UPDATE metadata SET revision=?1 WHERE id=1"))
+                { update.Bind(1,newRevision); update.Run(); }
+                db.Exec("COMMIT;");
+                snapshot=after; revision=newRevision; version=current.Version; boundary=current.HistoryStartedLocal;
+                return "resolved";            }
+        }
+
+        internal sealed class ReminderSyncConflictDisplay
+        {
+            internal string RecordId,RemoteObject,Title,Original,Local,Remote,Device,Detected;
+        }
+
+        // Read-only view for the conflict dialog. Descriptions are derived from
+        // the stored payload text, never from the live schedule.
+        internal IList<ReminderSyncConflictDisplay> ReadSyncConflicts()
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                if(!SyncTablesExist(db)) return new List<ReminderSyncConflictDisplay>().AsReadOnly();
+                db.Exec("BEGIN;");
+                var journal=new ReminderSqlSyncJournal(db);
+                long revision;
+                ReminderDocument document=ReadDocument(db,out revision);
+                var result=new List<ReminderSyncConflictDisplay>();
+                foreach(var row in journal.Conflicts())
+                {
+                    var localAction=ReminderSlotAction.Decode(new ReminderSyncEnvelope {
+                        Collection="reminder_occurrences",RecordId=row.RecordId,Payload=row.LocalPayload,
+                        DeviceId=row.LocalDevice,Counter=Math.Max(1,row.LocalCounter),SchemaVersion=1 });
+                    var remoteAction=ReminderSlotAction.Decode(new ReminderSyncEnvelope {
+                        Collection="reminder_occurrences",RecordId=row.RecordId,Payload=row.RemotePayload,
+                        DeviceId=row.RemoteDevice,Counter=Math.Max(1,row.RemoteCounter),SchemaVersion=1 });
+                    string seriesId=(localAction??remoteAction)?.Series;
+                    ReminderItem title=seriesId==null?null:document.Reminders.Find(
+                        delegate(ReminderItem item) { return item.Id==seriesId; });
+                    result.Add(new ReminderSyncConflictDisplay {
+                        RecordId=row.RecordId,
+                        RemoteObject=row.RemoteObject??"",
+                        Title=title==null||String.IsNullOrEmpty(title.Title)?"Напоминание":title.Title,
+                        Original=DescribeSlot((localAction??remoteAction)?.Original),
+                        Local=DescribeAction(localAction),
+                        Remote=DescribeAction(remoteAction),
+                        Device=DescribeDevice(row.RemoteDevice),
+                        Detected=DescribeDetected(row.Detected)
+                    });
+                }
+                db.Exec("COMMIT;");
+                return result.AsReadOnly();
+            }
+        }
+
+        private static string DescribeSlot(string value)
+        {
+            DateTime parsed;
+            return ReminderStore.TryParse(value,out parsed)
+                ?parsed.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture):"срабатывание";
+        }
+
+        private static string DescribeAction(ReminderSlotAction action)
+        {
+            if(action==null) return "нет действия";
+            DateTime due;
+            string at=ReminderStore.TryParse(action.Effective,out due)
+                ?due.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture):null;
+            switch(action.State)
+            {
+                case "completed": return "выполнено";
+                case "skipped": return "пропущено";
+                case "moved": return at==null?"перенесено":"перенесено на "+at;
+                default: return at==null?"отложено":"отложено до "+at;
+            }
+        }
+
+        private static string DescribeDevice(string device)
+        {
+            return String.IsNullOrEmpty(device)? "неизвестно":
+                device.Length<=8?device:device.Substring(0,8)+"…";
+        }
+
+        private static string DescribeDetected(long ticks)
+        {
+            if(ticks<=0) return "неизвестно";
+            try { return new DateTime(ticks,DateTimeKind.Utc).ToLocalTime()
+                .ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture); }
+            catch(ArgumentOutOfRangeException) { return "неизвестно"; }
         }
 
         private static void RequireCompleteHistory(ReminderSqlSyncJournal journal,

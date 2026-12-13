@@ -1362,6 +1362,10 @@ namespace AppShelf
         private TextBlock _reminderSyncPreview;
         private TextBlock _reminderSyncHealthText;
         private TextBlock _reminderSyncErrors;
+        private TextBlock _reminderSyncConflicts;
+        private Button _reminderSyncResolve;
+        private IList<SqliteReminderStore.ReminderSyncConflictDisplay> _reminderSyncConflictRows =
+            new List<SqliteReminderStore.ReminderSyncConflictDisplay>();
         private void RefreshSyncHealth()
         {
             if (_reminderSyncHealthText == null) return;
@@ -3702,6 +3706,162 @@ namespace AppShelf
             return text + ".";
         }
 
+        private void RefreshReminderConflicts()
+        {
+            if (_reminderSyncConflicts == null) return;
+            IList<SqliteReminderStore.ReminderSyncConflictDisplay> rows;
+            try
+            {
+                rows = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.ReadSyncConflicts(); });
+            }
+            catch (Exception error)
+            {
+                ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
+                rows = new List<SqliteReminderStore.ReminderSyncConflictDisplay>();
+            }
+            _reminderSyncConflictRows = rows;
+            _reminderSyncConflicts.Text = rows.Count == 0 ? "" : UiLanguage.T(
+                "Конфликты действий: " + rows.Count + ". Напоминания не изменены, остальные записи синхронизируются.",
+                "Action conflicts: " + rows.Count + ". Reminders are unchanged; other records keep syncing.");
+            if (_reminderSyncResolve != null)
+                _reminderSyncResolve.IsEnabled = rows.Count != 0 && Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) == 0;
+        }
+
+        private void ShowReminderConflictWindow(Window owner)
+        {
+            if (_reminderSyncConflictRows == null || _reminderSyncConflictRows.Count == 0) return;
+            Window dialog = NewReminderWindow(UiLanguage.T("Конфликты действий", "Action conflicts"), 620, 560);
+            dialog.Owner = owner;
+            DockPanel root = new DockPanel { Margin = new Thickness(18) };
+            dialog.Content = root;
+            StackPanel body = new StackPanel();
+            root.Children.Add(body);
+            TextBlock title = Text(UiLanguage.T("Конфликты действий", "Action conflicts"), 23, WhiteBrush);
+            title.FontWeight = FontWeights.Bold;
+            body.Children.Add(title);
+            TextBlock help = Text(UiLanguage.T(
+                "Одно и то же срабатывание изменено на двух устройствах. Выберите вариант: он отправится всем устройствам. Расписание серии, история и сами напоминания не удаляются.",
+                "The same occurrence was changed on two devices. The chosen variant is sent to every device. The series schedule, history and reminders are kept."), 12, MutedBrush);
+            help.TextWrapping = TextWrapping.Wrap;
+            help.Margin = new Thickness(0, 6, 0, 12);
+            body.Children.Add(help);
+
+            ListBox list = new ListBox { MinHeight = 120, MaxHeight = 220, Margin = new Thickness(0, 0, 0, 10) };
+            foreach (var row in _reminderSyncConflictRows)
+                list.Items.Add(new ListBoxItem { Content = row.Title + " — " + row.Original, Tag = row });
+            body.Children.Add(list);
+            TextBlock detail = Text("", 13, WhiteBrush);
+            detail.TextWrapping = TextWrapping.Wrap;
+            detail.Margin = new Thickness(0, 0, 0, 10);
+            body.Children.Add(detail);
+            TextBlock status = Text("", 12, MutedBrush);
+            status.TextWrapping = TextWrapping.Wrap;
+            status.Margin = new Thickness(0, 8, 0, 0);
+            body.Children.Add(status);
+
+            WrapPanel buttons = new WrapPanel();
+            body.Children.Add(buttons);
+            Button keep = ActionButton(UiLanguage.T("Оставить мой вариант", "Keep mine"), true);
+            keep.Margin = new Thickness(0, 0, 6, 6);
+            buttons.Children.Add(keep);
+            Button accept = ActionButton(UiLanguage.T("Принять облачный вариант", "Accept cloud"), false);
+            accept.Margin = new Thickness(0, 0, 6, 6);
+            buttons.Children.Add(accept);
+            Button later = ActionButton(UiLanguage.T("Решить позже", "Decide later"), false);
+            later.Margin = new Thickness(0, 0, 6, 6);
+            buttons.Children.Add(later);
+            later.Click += delegate { dialog.Close(); };
+
+            SqliteReminderStore.ReminderSyncConflictDisplay selected = null;
+            Action update = delegate {
+                var item = list.SelectedItem as ListBoxItem;
+                selected = item == null ? null : item.Tag as SqliteReminderStore.ReminderSyncConflictDisplay;
+                bool has = selected != null;
+                keep.IsEnabled = has;
+                accept.IsEnabled = has;
+                detail.Text = !has ? "" : selected.Title + "\n" + selected.Original + "\n" +
+                    UiLanguage.T("На этом ПК: ", "On this PC: ") + selected.Local + "\n" +
+                    UiLanguage.T("В облаке: ", "In the cloud: ") + selected.Remote + "\n" +
+                    UiLanguage.T("Другое устройство: ", "Other device: ") + selected.Device + "\n" +
+                    UiLanguage.T("Обнаружено: ", "Detected: ") + selected.Detected;
+            };
+            list.SelectionChanged += delegate { update(); };
+            keep.IsEnabled = false;
+            accept.IsEnabled = false;
+            if (list.Items.Count != 0) list.SelectedIndex = 0;
+            Action<string> finish = delegate(string message) {
+                status.Text = message;
+                RefreshReminderConflicts();
+                if (_reminderSyncConflictRows.Count == 0) dialog.Close();
+                else
+                {
+                    list.Items.Clear();
+                    foreach (var row in _reminderSyncConflictRows)
+                        list.Items.Add(new ListBoxItem { Content = row.Title + " — " + row.Original, Tag = row });
+                    if (list.Items.Count != 0) list.SelectedIndex = 0;
+                    else { selected = null; detail.Text = ""; }
+                }
+            };
+            keep.Click += delegate { ResolveReminderConflict(selected, true, finish); };
+            accept.Click += delegate { ResolveReminderConflict(selected, false, finish); };
+            dialog.Show();
+        }
+
+        private void ResolveReminderConflict(SqliteReminderStore.ReminderSyncConflictDisplay row,
+            bool keepLocal, Action<string> done)
+        {
+            if (row == null) return;
+            if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    ReminderSyncSettings settings = ReminderSyncSettings.Load();
+                    if (settings == null || !settings.IsConfigured)
+                        throw new InvalidOperationException(UiLanguage.T("Сначала подключите облако.", "Connect a cloud first."));
+                    var writer = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store; });
+                    var client = new ReminderSyncClient(writer, settings.CreateStore(), delegate(Func<SqliteReminderStore, object> op)
+                    {
+                        object result = ReminderStore.WithSyncWriter(op);
+                        if (result is ReminderSyncApplyResult) ReloadRemindersAfterCloudSync();
+                        return result;
+                    });
+                    var result = client.ResolveConflict(row.RecordId, keepLocal, row.RemoteObject);
+                    string text;
+                    if (result.Status == "resolved")
+                        text = (keepLocal
+                            ? UiLanguage.T("Ваш вариант сохранён и отправлен. ", "Your variant is saved and uploaded. ")
+                            : UiLanguage.T("Принят облачный вариант. ", "The cloud variant is applied. ")) +
+                            UiLanguage.T("Получено: ", "Received: ") + (result.Pass == null ? 0 : result.Pass.Applied) +
+                            UiLanguage.T(", отправлено: ", ", uploaded: ") + (result.Pass == null ? 0 : result.Pass.Uploaded) + ".";
+                    else if (result.Status == "unsupported")
+                        text = UiLanguage.T("Срабатывание больше не входит в расписание. Примите облачный вариант.",
+                            "The occurrence is no longer in the schedule. Accept the cloud variant.");
+                    else
+                        text = UiLanguage.T("Запись изменилась. Показан актуальный конфликт.",
+                            "The record changed. The current conflict is shown.");
+                    if (result.Pass != null) ReminderSyncHealth.Record(result.Pass, null);
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        SetReminderSyncStatus(text, result.Status == "resolved");
+                        done(text);
+                    }));
+                }
+                catch (Exception error)
+                {
+                    ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
+                    string text = UiLanguage.T("Не удалось разрешить конфликт: ", "Cannot resolve the conflict: ") +
+                        SafeReminderSyncError(error);
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        SetReminderSyncStatus(text, false);
+                        done(text);
+                    }));
+                }
+                finally { Interlocked.Exchange(ref _reminderSyncBusy, 0); }
+            });
+        }
+
         private void StartReminderSyncTimer()
         {
             if (_reminderSyncTimer != null) return;
@@ -3812,6 +3972,7 @@ namespace AppShelf
         {
             Dispatcher.BeginInvoke(new Action(delegate
             {
+                RefreshReminderConflicts();
                 string warning;
                 bool safe;
                 ReminderDocument loaded = ReminderStore.ReadPersisted(out warning, out safe);
@@ -4009,6 +4170,10 @@ namespace AppShelf
             _reminderSyncPreview.TextWrapping = TextWrapping.Wrap;
             _reminderSyncPreview.Margin = new Thickness(0, 0, 0, 8);
             body.Children.Add(_reminderSyncPreview);
+            _reminderSyncConflicts = Text("", 12, MutedBrush);
+            _reminderSyncConflicts.TextWrapping = TextWrapping.Wrap;
+            _reminderSyncConflicts.Margin = new Thickness(0, 0, 0, 6);
+            body.Children.Add(_reminderSyncConflicts);
 
             WrapPanel buttons = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
             body.Children.Add(buttons);
@@ -4029,6 +4194,12 @@ namespace AppShelf
             disconnect.Margin = new Thickness(0, 0, 6, 6);
             disconnect.IsEnabled = connectionState[0];
             buttons.Children.Add(disconnect);
+            _reminderSyncResolve = ActionButton(UiLanguage.T("Разрешить конфликты", "Resolve conflicts"), false);
+            _reminderSyncResolve.Margin = new Thickness(0, 0, 6, 6);
+            _reminderSyncResolve.IsEnabled = false;
+            _reminderSyncResolve.Click += delegate { ShowReminderConflictWindow(dialog); };
+            buttons.Children.Add(_reminderSyncResolve);
+            RefreshReminderConflicts();
             disconnect.Click += delegate
             {
                 if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
@@ -4253,6 +4424,8 @@ namespace AppShelf
                 _reminderSyncErrors = null;
                 _reminderSyncPreview = null;
                 _reminderSyncPrepared = null;
+                _reminderSyncConflicts = null;
+                _reminderSyncResolve = null;
             };
             dialog.Show();
         }

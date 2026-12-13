@@ -5,8 +5,20 @@
 
 ## [Unreleased]
 
-- Если отложить сегодняшнюю «Книгу» с 08:00 на 21:04, после обмена второе устройство покажет 21:04. Завтра напоминание снова появится в 08:00. Выполнение и пропуск тоже передаются.
-- Перед первым обменом с новой версией AppShelf сохраняет копию базы. Если на двух устройствах одно дело изменили по-разному, AppShelf сообщает о конфликте и сохраняет местный вариант.
+## [2.34.1-beta.5] — 2026-12-13
+
+- Если отложить сегодняшнюю «Книгу» с 08:00 на 21:04, после обмена второе устройство покажет 21:04. Завтра напоминание снова появится в 08:00. Выполнение, перенос и пропуск тоже передаются.
+- Перед первым обменом с новой версией AppShelf сохраняет копию базы. Если на двух устройствах одно срабатывание изменили по-разному, обмен не выбирает вариант молча: оба действия сохраняются, а в окне синхронизации появляется «Разрешить конфликты».
+- Для конфликта показаны название напоминания, исходное время, местное и облачное действие с результатом, устройство и время обнаружения. Кнопки «Оставить мой вариант» и «Принять облачный вариант» отправляют решение всем устройствам; «Решить позже» ничего не меняет. Серия, расписание и история не удаляются.
+- Если за время выбора запись изменилась, решение не применяется и показывается актуальный конфликт. Неразрешённый конфликт не блокирует остальные напоминания. Индикатор в настройках синхронизации остаётся без всплывающих уведомлений.
+- Конфликт и выбранный вариант сохраняются после перезапуска; без сети разрешение недоступно и ничего не теряется.
+
+### English
+- Snoozing today's 08:00 reminder to 21:04 now shows 21:04 on the other device, and tomorrow returns to 08:00. Completion, moves and skips are transferred too.
+- The first exchange still creates a verified database backup. When the same occurrence was changed on two devices, the exchange no longer picks a variant silently: both actions are kept and the sync window offers "Resolve conflicts".
+- A conflict shows the reminder title, original time, local and cloud actions with their result, the other device and the detection time. "Keep mine" and "Accept cloud" send the decision to every device; "Decide later" changes nothing. The series, its schedule and history are never deleted.
+- If the record changed while the dialog was open, the decision is refused and the current conflict is shown. An unresolved conflict does not block other reminders. The settings indicator stays quiet, without intrusive notifications.
+- The conflict and the chosen variant survive an application restart; without a network the decision is unavailable and nothing is lost.
 
 ## [2.34.1-beta.4] — 2026-12-13
 

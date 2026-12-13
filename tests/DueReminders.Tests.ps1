@@ -1886,6 +1886,164 @@ public static class DueReminderTests
         Console.WriteLine("PASS: slot migration 08:00 to 21:04, completion, replay and concurrent actions");
     }
 
+    private sealed class ConflictPair
+    {
+        internal string Folder, Id;
+        internal DateTime Morning;
+        internal ReminderItem Book;
+        internal SqliteReminderStore Pc, Phone;
+        internal ReminderSyncClient A, B;
+        internal FakeSyncStore Cloud;
+    }
+
+    private static ConflictPair CreateConflictPair(string folder, DateTime morning)
+    {
+        Directory.CreateDirectory(folder);
+        var pair=new ConflictPair { Folder=folder, Morning=morning, Cloud=new FakeSyncStore() };
+        pair.Book=HistoryItem("book","daily",morning);
+        pair.Id=ReminderStore.OccurrenceId(pair.Book,morning);
+        var pcDoc=new ReminderDocument();
+        pcDoc.Reminders.Add(ReminderStore.AfterOccurrence(pair.Book,morning));
+        string pcPath=Path.Combine(folder,"pc.sqlite");
+        SqliteReminderStore.Create(pcPath,pcDoc);
+        pair.Pc=new SqliteReminderStore(pcPath);
+        pair.A=new ReminderSyncClient(pair.Pc,pair.Cloud);
+        pair.A.ConfirmFirstSync(pair.A.PrepareFirstSync(Path.Combine(folder,"pc-before.sqlite")));
+        Assert(pair.A.Synchronize().Uploaded==1,"Conflict fixture series was not uploaded");
+        var phoneDoc=new ReminderDocument();
+        phoneDoc.Reminders.Add(pair.Book);
+        string phonePath=Path.Combine(folder,"phone.sqlite");
+        SqliteReminderStore.Create(phonePath,phoneDoc);
+        pair.Phone=new SqliteReminderStore(phonePath);
+        pair.B=new ReminderSyncClient(pair.Phone,pair.Cloud);
+        pair.B.ConfirmFirstSync(pair.B.PrepareFirstSync(Path.Combine(folder,"phone-before.sqlite")));
+        var phonePass=pair.B.Synchronize();
+        Assert(phonePass.Applied==0&&phonePass.Uploaded==0,"Conflict fixture peer exchange was not clean");
+        long phoneRevision;
+        Assert(pair.Phone.ReadSnapshot(out phoneRevision).Reminders.Find(
+            delegate(ReminderItem item){return item.Id==pair.Book.Id;})!=null,
+            "Conflict fixture series was not received");
+        // Both devices act on the same occurrence before either uploads it.
+        long revision;
+        var livePc=pair.Pc.ReadSnapshot(out revision);
+        var snoozed=HistoryItem(pair.Id,"once",morning.AddMinutes(784));
+        snoozed.ParentId=pair.Book.Id; snoozed.OriginalDueLocal=pair.Book.DueLocal;
+        snoozed.Snoozed=true; snoozed.OccurrenceRepeat="daily";
+        livePc.Reminders.Add(snoozed);
+        pair.Pc.Save(livePc);
+        var livePhone=pair.Phone.ReadSnapshot(out revision);
+        livePhone.Reminders.Add(ClosedOccurrence(pair.Id,pair.Book.Id,"daily",morning,false));
+        pair.Phone.Save(livePhone);
+        Assert(pair.A.Synchronize().Uploaded==1,"Conflict fixture PC action was not uploaded");
+        return pair;
+    }
+
+    private static void CloudConflictResolution()
+    {
+        string root=Path.Combine(ConfigStore.DirectoryPath,"conflict-resolution");
+        var morning=new DateTime(2026,12,13,8,0,0);
+
+        var pair=CreateConflictPair(Path.Combine(root,"keep"),morning);
+        var blocked=pair.B.Synchronize();
+        Assert(blocked.ConflictCount==1&&blocked.Uploaded==0,"Concurrent phone action was not blocked");
+        var rows=pair.Phone.ReadSyncConflicts();
+        Assert(rows.Count==1,"Conflict was not stored for the dialog");
+        var row=rows[0];
+        Assert(row.Title=="book"&&row.Original=="13.12.2026 08:00","Conflict row lost the reminder or slot");
+        Assert(row.Local=="выполнено"&&row.Remote.Contains("отложено")&&row.Remote.Contains("21:04"),
+            "Conflict row did not describe both actions");
+        Assert(row.Device.Length!=0&&row.Detected.Length!=0,"Conflict row lost device or detection time");
+        var repeated=pair.B.Synchronize();
+        Assert(repeated.ConflictCount==1&&pair.Phone.ReadSyncConflicts().Count==1,"Repeated pass lost the conflict");
+        Assert(pair.Phone.ReadSyncConflicts()[0].Detected==row.Detected,"Repeated pass reset the detection time");
+
+        // An unrelated reminder keeps syncing while the conflict is unresolved.
+        long revision;
+        var withCats=pair.Phone.ReadSnapshot(out revision);
+        withCats.Reminders.Add(HistoryItem("cats","daily",morning.AddMinutes(150)));
+        pair.Phone.Save(withCats);
+        var unrelated=pair.B.Synchronize();
+        Assert(unrelated.Uploaded==1&&pair.Phone.ReadSyncConflicts().Count==1,
+            "Unrelated reminder was blocked by the conflict");
+
+        var kept=pair.B.ResolveConflict(row.RecordId,true,row.RemoteObject);
+        Assert(kept.Status=="resolved"&&pair.Phone.ReadSyncConflicts().Count==0,"Keep-local did not clear the conflict");
+        Assert(kept.Pass!=null&&kept.Pass.ConflictCount==0&&kept.Pass.Uploaded==1,"Keep-local was not uploaded");
+        var applied=pair.A.Synchronize();
+        Assert(applied.ConflictCount==0&&applied.Applied>=1,"Keep-local did not reach the other device");
+        var pcLive=pair.Pc.ReadSnapshot(out revision);
+        Assert(ReminderStore.IsTaskCompleted(pcLive.Reminders.Find(delegate(ReminderItem item){return item.Id==pair.Id;})),
+            "Other device did not apply the chosen variant");
+        Assert(pair.A.Synchronize().Uploaded==0,"Resolved action echoed");
+
+        // Accept-cloud keeps the cloud action and drops only the local one.
+        var accept=CreateConflictPair(Path.Combine(root,"accept"),morning);
+        Assert(accept.B.Synchronize().ConflictCount==1,"Accept fixture did not conflict");
+        var acceptRow=accept.Phone.ReadSyncConflicts()[0];
+        int cloudCount=accept.Cloud.Names().Count;
+        var accepted=accept.B.ResolveConflict(acceptRow.RecordId,false,acceptRow.RemoteObject);
+        Assert(accepted.Status=="resolved"&&accept.Phone.ReadSyncConflicts().Count==0,
+            "Accept-cloud did not clear the conflict");
+        Assert(accept.Cloud.Names().Count==cloudCount,"Accept-cloud wrote to the cloud");
+        long acceptRev;
+        var phoneLive=accept.Phone.ReadSnapshot(out acceptRev);
+        var chosen=phoneLive.Reminders.Find(delegate(ReminderItem item){return item.Id==accept.Id;});
+        Assert(chosen!=null&&chosen.DueLocal==ReminderStore.ToValue(morning.AddMinutes(784))&&!chosen.TaskCompleted,
+            "Accept-cloud did not apply the cloud action");
+        var pcUnchanged=accept.Pc.ReadSnapshot(out acceptRev);
+        Assert(pcUnchanged.Reminders.Find(delegate(ReminderItem item){return item.Id==accept.Id;}).DueLocal==
+            ReminderStore.ToValue(morning.AddMinutes(784)),"Accept-cloud changed the other device");
+        Assert(accept.B.Synchronize().Uploaded==0,"Accept-cloud left a pending echo");
+
+        // A decision made against an outdated conflict is refused.
+        var stalePair=CreateConflictPair(Path.Combine(root,"stale"),morning);
+        Assert(stalePair.B.Synchronize().ConflictCount==1,"Stale fixture did not conflict");
+        var staleRow=stalePair.Phone.ReadSyncConflicts()[0];
+        long staleRev;
+        var edited=stalePair.Pc.ReadSnapshot(out staleRev);
+        var snoozeAgain=edited.Reminders.Find(delegate(ReminderItem item){return item.Id==stalePair.Id;});
+        snoozeAgain.DueLocal=ReminderStore.ToValue(morning.AddMinutes(814));
+        stalePair.Pc.Save(edited);
+        Assert(stalePair.A.Synchronize().Uploaded==1,"Stale fixture remote change was not uploaded");
+        var refused=stalePair.B.ResolveConflict(staleRow.RecordId,true,staleRow.RemoteObject);
+        Assert(refused.Status=="stale","Outdated decision was applied");
+        var refreshed=stalePair.Phone.ReadSyncConflicts();
+        Assert(refreshed.Count==1&&refreshed[0].RemoteObject!=staleRow.RemoteObject&&refreshed[0].Remote.Contains("21:34"),
+            "Refreshed conflict did not show the current cloud action");
+        Assert(ReminderStore.IsTaskCompleted(stalePair.Phone.ReadSnapshot(out staleRev).Reminders.Find(
+            delegate(ReminderItem item){return item.Id==stalePair.Id;})),"Stale decision changed the local action");
+
+        // The conflict and the decision survive an application restart.
+        var restart=CreateConflictPair(Path.Combine(root,"restart"),morning);
+        Assert(restart.B.Synchronize().ConflictCount==1,"Restart fixture did not conflict");
+        var restarted=new SqliteReminderStore(Path.Combine(Path.Combine(root,"restart"),"phone.sqlite"));
+        var restartClient=new ReminderSyncClient(restarted,restart.Cloud);
+        var persisted=restarted.ReadSyncConflicts();
+        Assert(persisted.Count==1,"Conflict did not survive restart");
+        var restartRow=persisted[0];
+        var resolvedAfterRestart=restartClient.ResolveConflict(restartRow.RecordId,true,restartRow.RemoteObject);
+        Assert(resolvedAfterRestart.Status=="resolved"&&restarted.ReadSyncConflicts().Count==0,
+            "Decision after restart was not applied");
+
+        // Offline resolution fails without losing the conflict or the local action.
+        var offline=CreateConflictPair(Path.Combine(root,"offline"),morning);
+        Assert(offline.B.Synchronize().ConflictCount==1,"Offline fixture did not conflict");
+        var offlineRow=offline.Phone.ReadSyncConflicts()[0];
+        offline.Cloud.FailList=true;
+        bool failed=false;
+        try { offline.B.ResolveConflict(offlineRow.RecordId,true,offlineRow.RemoteObject); }
+        catch(IOException) { failed=true; }
+        Assert(failed,"Offline resolution did not fail");
+        Assert(offline.Phone.ReadSyncConflicts().Count==1,"Offline failure removed the conflict");
+        long offlineRev;
+        Assert(ReminderStore.IsTaskCompleted(offline.Phone.ReadSnapshot(out offlineRev).Reminders.Find(
+            delegate(ReminderItem item){return item.Id==offline.Id;})),"Offline failure changed the local action");
+        offline.Cloud.FailList=false;
+        Assert(offline.B.ResolveConflict(offlineRow.RecordId,true,offlineRow.RemoteObject).Status=="resolved",
+            "Conflict could not be resolved after reconnect");
+        Console.WriteLine("PASS: occurrence conflicts are described, resolvable both ways and survive restart or offline");
+    }
+
     private static void CloudSyncOccurrenceHistory()
     {
         string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-occurrence-history");
@@ -2141,8 +2299,8 @@ public static class DueReminderTests
         {
             var result=new List<string>(files.Keys); result.Sort(StringComparer.Ordinal); return result;
         }
-        public IList<string> ListNames() { return Names(); }
-        public string Read(string name)
+        public IList<string> ListNames() { if(FailList) throw new IOException("Offline"); return Names(); }
+        public bool FailList;        public string Read(string name)
         {
             string value;
             if(!files.TryGetValue(name,out value)) throw new IOException("Missing fake object.");
@@ -2573,6 +2731,7 @@ public static class DueReminderTests
         CloudSyncConflictIsolation();
         CloudSyncOccurrenceHistory();
         CloudSlotMigration();
+        CloudConflictResolution();
         CloudSyncHealthState();
         CloudDisconnectSafety();
         CloudSyncFieldClocks();
