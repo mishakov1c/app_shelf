@@ -2072,6 +2072,373 @@ public static class DueReminderTests
         Console.WriteLine("PASS: occurrence conflicts are described, resolvable both ways and survive restart or offline");
     }
 
+    private static ReminderSyncEnvelope CurrentJournalRecord(string path,string collection,string id)
+    {
+        using(var db=new ReminderSqlConnection(path,1))
+        {
+            db.Exec("BEGIN;");
+            var journal=new ReminderSqlSyncJournal(db);
+            var current=journal.Current(collection,id);
+            db.Exec("COMMIT;");
+            return current;
+        }
+    }
+
+    private static void OccurrenceWireCompatibility()
+    {
+        var slot=new DateTime(2026,12,13,8,0,0);
+        string id=ReminderStore.OccurrenceId(new ReminderItem { Id="s1" },slot);
+        string legacy="{\"id\":\""+id+"\",\"seriesId\":\"s1\",\"originalSlot\":\"2026-12-13T08:00:00\","+
+            "\"state\":\"skipped\",\"effectiveLocal\":null}";
+        var envelope=new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=id,DeviceId="phone",
+            Counter=1,SchemaVersion=1,Payload=legacy };
+        var decoded=ReminderSlotAction.Decode(envelope);
+        Assert(decoded!=null&&decoded.BaseCounter==null&&decoded.ChangedLocal==null,
+            "Legacy beta.4 action stopped decoding");
+        envelope.Payload="{\"id\":\""+id+"\",\"seriesId\":\"s1\",\"originalSlot\":\"2026-12-13T08:00:00\","+
+            "\"state\":\"snoozed\",\"effectiveLocal\":\"2026-12-13T21:04:00\","+
+            "\"baseCounter\":\"5\",\"baseDevice\":\"pc\",\"changedLocal\":\"2026-12-13T21:04:00\"}";
+        var enriched=ReminderSlotAction.Decode(envelope);
+        Assert(enriched!=null&&enriched.HasOrigin&&enriched.BaseCounter=="5"&&enriched.BaseDevice=="pc"&&
+            enriched.ChangedLocal=="2026-12-13T21:04:00","Enriched action lost its origin or author time");
+        envelope.Payload=enriched.WithOrigin(null,"2026-12-13T21:10:00").Encode();
+        var withoutOrigin=ReminderSlotAction.Decode(envelope);
+        Assert(withoutOrigin!=null&&!withoutOrigin.HasOrigin,"An action without an origin was rejected");
+        envelope.Payload=enriched.Encode().Replace("\"state\"","\"futureField\":\"1\",\"state\"");
+        Assert(ReminderSlotAction.Decode(envelope)==null,"Unknown action field was silently accepted");
+        envelope.Payload=enriched.Encode().Replace("\"baseCounter\":\"5\"","\"baseCounter\":5");
+        Assert(ReminderSlotAction.Decode(envelope)==null,"Non-text origin counter was accepted");
+        Console.WriteLine("PASS: legacy and enriched occurrence payloads stay strictly validated");
+    }
+
+    private static void CloudActionCausality()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"action-causality");
+        Directory.CreateDirectory(folder);
+        var morning=new DateTime(2026,12,13,8,0,0);
+        var book=HistoryItem("book","daily",morning);
+        var document=new ReminderDocument();
+        document.Reminders.Add(ReminderStore.AfterOccurrence(book,morning));
+        string path=Path.Combine(folder,"live.sqlite");
+        SqliteReminderStore.Create(path,document);
+        var store=new SqliteReminderStore(path);
+        var cloud=new FakeSyncStore();
+        var client=new ReminderSyncClient(store,cloud);
+        client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder,"before.sqlite")));
+        client.Synchronize();
+        string id=ReminderStore.OccurrenceId(book,morning);
+
+        // A beta.4 action without an origin becomes the shared baseline.
+        var first=new ReminderSlotAction { Id=id,Series=book.Id,Original=book.DueLocal,State="snoozed",
+            Effective="2026-12-13T21:00:00" };
+        cloud.Put(new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=id,DeviceId="phone",
+            Counter=10,SchemaVersion=1,Payload=first.Encode() });
+        Assert(client.Synchronize().Applied==1,"Legacy phone action was not applied");
+
+        long revision;
+        var live=store.ReadSnapshot(out revision);
+        live.Reminders.Find(delegate(ReminderItem row){return row.Id==id;}).DueLocal="2026-12-13T21:10:00";
+        store.Save(live);
+        var sequentialEdit=client.Synchronize();
+        Assert(sequentialEdit.Uploaded==1&&sequentialEdit.ConflictCount==0,"Sequential local edit conflicted");
+        string pcName=cloud.FindObjectForRecord(id,true);
+        var pcEnvelope=ReminderSyncEnvelope.Decode(pcName,cloud.Read(pcName));
+        var pcAction=ReminderSlotAction.Decode(pcEnvelope);
+        Assert(pcAction.BaseCounter=="10"&&pcAction.BaseDevice=="phone"&&pcAction.ChangedLocal!=null,
+            "Local action lost its origin or author time");
+
+        // An independent branch with a different counter must conflict.
+        string changed=ReminderStore.ToValue(DateTime.Now);
+        var independent=new ReminderSlotAction { Id=id,Series=book.Id,Original=book.DueLocal,State="snoozed",
+            Effective="2026-12-13T21:30:00",BaseCounter="10",BaseDevice="phone",ChangedLocal=changed };
+        cloud.Put(new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=id,DeviceId="phone",
+            Counter=100,SchemaVersion=1,Payload=independent.Encode() });
+        var conflict=client.Synchronize();
+        Assert(conflict.ConflictCount==1&&conflict.Uploaded==0,"Independent different-counter action was not a conflict");
+        Assert(store.ReadSnapshot(out revision).Reminders.Find(
+            delegate(ReminderItem row){return row.Id==id;}).DueLocal=="2026-12-13T21:10:00",
+            "Independent action overwrote the local action");
+        var rows=store.ReadSyncConflicts();
+        Assert(rows.Count==1&&rows[0].LocalChanged!=null&&rows[0].RemoteChanged!=null,
+            "Conflict view lost the action times");
+        var kept=client.ResolveConflict(id,true,rows[0].RemoteObject);
+        Assert(kept.Status=="resolved"&&store.ReadSyncConflicts().Count==0&&kept.Pass.Uploaded==1,
+            "Keep-local did not resolve and upload the causal action");
+        string keptName=cloud.FindObjectForRecord(id,true);
+        var keptEnvelope=ReminderSyncEnvelope.Decode(keptName,cloud.Read(keptName));
+        var keptAction=ReminderSlotAction.Decode(keptEnvelope);
+        Assert(keptAction.BaseCounter=="100"&&keptAction.BaseDevice=="phone",
+            "The decision did not use the cloud revision as its origin");
+
+        // A reply based on the kept revision is sequential, not a conflict.
+        var reply=new ReminderSlotAction { Id=id,Series=book.Id,Original=book.DueLocal,State="snoozed",
+            Effective="2026-12-13T21:40:00",BaseCounter=keptEnvelope.Counter.ToString(),
+            BaseDevice=keptEnvelope.DeviceId,ChangedLocal=changed };
+        cloud.Put(new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=id,DeviceId="phone",
+            Counter=120,SchemaVersion=1,Payload=reply.Encode() });
+        var sequential=client.Synchronize();
+        Assert(sequential.Applied==1&&sequential.ConflictCount==0&&store.ReadSnapshot(out revision)
+            .Reminders.Find(delegate(ReminderItem row){return row.Id==id;}).DueLocal=="2026-12-13T21:40:00",
+            "A reply based on the local revision was not applied");
+
+        // Equal counters from different devices are independent branches too.
+        var equalLive=store.ReadSnapshot(out revision);
+        equalLive.Reminders.Find(delegate(ReminderItem row){return row.Id==id;}).DueLocal="2026-12-13T21:50:00";
+        store.Save(equalLive);
+        var baseline=CurrentJournalRecord(path,"reminder_occurrences",id);
+        long expectedCounter=Math.Max(baseline.Counter,120)+1;
+        var twin=new ReminderSlotAction { Id=id,Series=book.Id,Original=book.DueLocal,State="completed",
+            Effective="2026-12-13T21:45:00",BaseCounter=baseline.Counter.ToString(),
+            BaseDevice=baseline.DeviceId,ChangedLocal=changed };
+        cloud.Put(new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=id,DeviceId="third",
+            Counter=expectedCounter,SchemaVersion=1,Payload=twin.Encode() });
+        var twinConflict=client.Synchronize();
+        Assert(twinConflict.ConflictCount==1&&twinConflict.Uploaded==0,"Equal-counter independent action was applied");
+        Assert(ReminderStore.IsTaskCompleted(store.ReadSnapshot(out revision).Reminders.Find(
+            delegate(ReminderItem row){return row.Id==id;}))==false,"Equal-counter conflict changed the local action");
+
+        // Pending changes block a disconnect; resolving them allows it.
+        string space=store.ReadSyncBinding();
+        bool cleared=false;
+        Assert(!store.DisconnectSync(space,delegate { cleared=true; })&&!cleared&&store.HasSyncBinding(),
+            "Disconnected while an action was still pending");
+        var twinRow=store.ReadSyncConflicts()[0];
+        Assert(client.ResolveConflict(id,true,twinRow.RemoteObject).Status=="resolved",
+            "Equal-counter conflict could not be resolved");
+        Assert(store.ReadSyncConflicts().Count==0,"Resolved conflict was not cleared");
+
+        // A real snapshot restores the logical data once disconnected.
+        string backup=Path.Combine(folder,"restore.sqlite");
+        long snapshotRevision=store.CreateSnapshot(backup);
+        Assert(snapshotRevision>0,"Snapshot was not created");
+        Assert(store.DisconnectSync(space,delegate { }),"Clean disconnect after resolution was refused");
+        store.RestoreSnapshot(backup);
+        long restoredRevision;
+        var restored=store.ReadSnapshot(out restoredRevision);
+        Assert(restored.Reminders.Exists(delegate(ReminderItem row){return row.Id==id;}),
+            "Restored snapshot lost the occurrence action");
+
+        // A lost receipt keeps an enriched action pending and resends it.
+        string resendFolder=Path.Combine(ConfigStore.DirectoryPath,"action-resend");
+        Directory.CreateDirectory(resendFolder);
+        var resendBook=HistoryItem("book","daily",morning);
+        var resendDocument=new ReminderDocument();
+        resendDocument.Reminders.Add(ReminderStore.AfterOccurrence(resendBook,morning));
+        string resendPath=Path.Combine(resendFolder,"live.sqlite");
+        SqliteReminderStore.Create(resendPath,resendDocument);
+        var resendStore=new SqliteReminderStore(resendPath);
+        var resendCloud=new FakeSyncStore();
+        var resendClient=new ReminderSyncClient(resendStore,resendCloud);
+        resendClient.ConfirmFirstSync(resendClient.PrepareFirstSync(Path.Combine(resendFolder,"before.sqlite")));
+        resendClient.Synchronize();
+        long resendRevision;
+        var resendLive=resendStore.ReadSnapshot(out resendRevision);
+        var resendRow=HistoryItem(ReminderStore.OccurrenceId(resendBook,morning),"once",morning.AddMinutes(784));
+        resendRow.ParentId=resendBook.Id; resendRow.OriginalDueLocal=resendBook.DueLocal;
+        resendRow.Snoozed=true; resendRow.OccurrenceRepeat="daily";
+        resendLive.Reminders.Add(resendRow);
+        resendStore.Save(resendLive);
+        resendCloud.LoseReceipt=true;
+        bool failed=false;
+        try { resendClient.Synchronize(); } catch(IOException) { failed=true; }
+        Assert(failed,"Lost receipt did not fail the pass");
+        resendCloud.LoseReceipt=false;
+        var resendPass=resendClient.Synchronize();
+        Assert(resendPass.Uploaded==1&&resendPass.ConflictCount==0,"Resend did not confirm the pending action");
+        string resendName=resendCloud.FindObjectForRecord(resendRow.Id,true);
+        var resendEnvelope=ReminderSyncEnvelope.Decode(resendName,resendCloud.Read(resendName));
+        var resendAction=ReminderSlotAction.Decode(resendEnvelope);
+        Assert(resendAction.ChangedLocal!=null,"Resent action lost its author time");
+        Console.WriteLine("PASS: causal action origins, independent branches, equal counters, resend and restore");
+    }
+
+    private static void CloudActionCausalityBenchmark()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"causality-benchmark");
+        Directory.CreateDirectory(folder);
+        var morning=new DateTime(2026,12,13,8,0,0);
+        var book=HistoryItem("book","daily",morning);
+        var document=new ReminderDocument();
+        document.Reminders.Add(ReminderStore.AfterOccurrence(book,morning));
+        string path=Path.Combine(folder,"live.sqlite");
+        SqliteReminderStore.Create(path,document);
+        var store=new SqliteReminderStore(path);
+        var cloud=new FakeSyncStore();
+        var client=new ReminderSyncClient(store,cloud);
+        client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder,"before.sqlite")));
+        client.Synchronize();
+        string id=ReminderStore.OccurrenceId(book,morning);
+        var first=new ReminderSlotAction { Id=id,Series=book.Id,Original=book.DueLocal,State="snoozed",
+            Effective="2026-12-13T21:00:00" };
+        cloud.Put(new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=id,DeviceId="phone",
+            Counter=10,SchemaVersion=1,Payload=first.Encode() });
+        client.Synchronize();
+        long revision;
+        var live=store.ReadSnapshot(out revision);
+        live.Reminders.Find(delegate(ReminderItem row){return row.Id==id;}).DueLocal="2026-12-13T21:10:00";
+        store.Save(live);
+        client.Synchronize();
+        var independent=new ReminderSlotAction { Id=id,Series=book.Id,Original=book.DueLocal,State="completed",
+            Effective="2026-12-13T21:30:00",BaseCounter="10",BaseDevice="phone",
+            ChangedLocal=ReminderStore.ToValue(DateTime.Now) };
+        cloud.Put(new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=id,DeviceId="phone",
+            Counter=100,SchemaVersion=1,Payload=independent.Encode() });
+        client.Synchronize();
+        Assert(store.ReadSyncConflicts().Count==1,"Benchmark conflict fixture missing");
+
+        byte[] template;
+        using(var db=new ReminderSqlConnection(path,1))
+        {
+            db.Exec("BEGIN;");
+            using(var read=db.Prepare("SELECT payload FROM reminders WHERE id=?1"))
+            { read.Bind(1,id); template=read.Next()?read.Blob(0):null; }
+            db.Exec("COMMIT;");
+        }
+        Assert(template!=null&&template.Length>0,"Benchmark history template missing");
+        using(var db=new ReminderSqlConnection(path,2))
+        {
+            db.Exec("BEGIN;");
+            using(var write=db.Prepare("INSERT OR REPLACE INTO reminders(id,ordinal,due,status,series,payload) VALUES(?1,?2,?3,?4,?5,?6)"))
+            {
+                for(int i=0;i<50000;i++)
+                {
+                    write.Bind(1,"history-"+i); write.Bind(2,100000+i);
+                    write.Bind(3,"2026-01-01T09:00:00"); write.Bind(4,1);
+                    write.Bind(5,book.Id); write.Bind(6,template); write.Run();
+                }
+            }
+            db.Exec("COMMIT;");
+        }
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        var rows=store.ReadSyncConflicts();
+        watch.Stop();
+        Assert(rows.Count==1,"Large history hid the stored conflict");
+        Console.WriteLine("CONFLICT READ rows=50002 ms="+watch.ElapsedMilliseconds);
+        Assert(watch.ElapsedMilliseconds<2000,"Reading conflicts scaled with the full history");
+    }
+
+    private static ReminderDocument SeriesConflictDocument(DateTime morning,out ReminderItem book,
+        out ReminderItem closed,out ReminderItem pending)
+    {
+        book=HistoryItem("book","daily",morning);
+        var document=new ReminderDocument { HistoryStartedLocal="2026-12-01T00:00:00" };
+        document.Reminders.Add(ReminderStore.AfterOccurrence(book,morning));
+        closed=ClosedOccurrence("book-done",book.Id,"daily",morning,false);
+        document.Reminders.Add(closed);
+        pending=HistoryItem(ReminderStore.OccurrenceId(book,morning),"once",morning.AddMinutes(784));
+        pending.ParentId=book.Id; pending.OriginalDueLocal=book.DueLocal; pending.Snoozed=true;
+        pending.OccurrenceRepeat="daily";
+        document.Reminders.Add(pending);
+        return document;
+    }
+
+    private static void CloudSeriesConflicts()
+    {
+        var morning=new DateTime(2026,12,13,8,0,0);
+        // Keep the local schedule and its occurrence.
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"series-conflict-keep");
+        Directory.CreateDirectory(folder);
+        ReminderItem book,closed,pending;
+        var document=SeriesConflictDocument(morning,out book,out closed,out pending);
+        string path=Path.Combine(folder,"live.sqlite");
+        SqliteReminderStore.Create(path,document);
+        var store=new SqliteReminderStore(path);
+        var cloud=new FakeSyncStore();
+        var client=new ReminderSyncClient(store,cloud);
+        client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder,"before.sqlite")));
+        client.Synchronize();
+
+        var weekly=HistoryItem("book","weekly",morning.AddDays(1));
+        cloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId="book",DeviceId="phone",
+            Counter=100,SchemaVersion=1,Payload=ReminderSyncSeries.Project(weekly).Encode() });
+        var conflict=client.Synchronize();
+        Assert(conflict.ConflictCount==1&&conflict.Uploaded==0,"Remote schedule change was not a conflict");
+        var rows=store.ReadSyncConflicts();
+        Assert(rows.Count==1&&rows[0].Kind=="series","Series conflict was not stored");
+        long revision;
+        var live=store.ReadSnapshot(out revision);
+        Assert(live.Reminders.Find(delegate(ReminderItem row){return row.Id=="book";}).Repeat=="daily"&&
+            live.Reminders.Find(delegate(ReminderItem row){return row.Id==pending.Id;})!=null,
+            "Series conflict changed the local schedule or occurrence");
+        var keep=client.ResolveSeriesConflict("book",true,rows[0].RemoteObject);
+        Assert(keep.Status=="resolved"&&store.ReadSyncConflicts().Count==0,"Keep-local series decision failed");
+        string keptName=cloud.FindObjectForRecord("book",true);
+        var keptEnvelope=ReminderSyncEnvelope.Decode(keptName,cloud.Read(keptName));
+        Assert(ReminderSyncPayload.DecodeSeries(keptEnvelope).Repeat=="daily",
+            "Keep-local series decision did not upload the local schedule");
+
+        // Accept the cloud schedule: closed history stays, the open exception is retired.
+        string acceptFolder=Path.Combine(ConfigStore.DirectoryPath,"series-conflict-accept");
+        Directory.CreateDirectory(acceptFolder);
+        ReminderItem acceptBook,acceptClosed,acceptPending;
+        var acceptDoc=SeriesConflictDocument(morning,out acceptBook,out acceptClosed,out acceptPending);
+        SqliteReminderStore.Create(Path.Combine(acceptFolder,"live.sqlite"),acceptDoc);
+        var acceptStore=new SqliteReminderStore(Path.Combine(acceptFolder,"live.sqlite"));
+        var acceptCloud=new FakeSyncStore();
+        var acceptClient=new ReminderSyncClient(acceptStore,acceptCloud);
+        acceptClient.ConfirmFirstSync(acceptClient.PrepareFirstSync(Path.Combine(acceptFolder,"before.sqlite")));
+        acceptClient.Synchronize();
+        acceptCloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId="book",DeviceId="phone",
+            Counter=100,SchemaVersion=1,Payload=ReminderSyncSeries.Project(weekly).Encode() });
+        Assert(acceptClient.Synchronize().ConflictCount==1,"Accept fixture did not conflict");
+        var acceptRow=acceptStore.ReadSyncConflicts()[0];
+        var accepted=acceptClient.ResolveSeriesConflict("book",false,acceptRow.RemoteObject);
+        Assert(accepted.Status=="resolved","Accept series decision failed");
+        long acceptRevision;
+        var acceptedLive=acceptStore.ReadSnapshot(out acceptRevision);
+        Assert(acceptedLive.Reminders.Find(delegate(ReminderItem row){return row.Id=="book";}).Repeat=="weekly"&&
+            acceptedLive.Reminders.Find(delegate(ReminderItem row){return row.Id==closed.Id;})!=null&&
+            acceptedLive.Reminders.Find(delegate(ReminderItem row){return row.Id==pending.Id;})==null,
+            "Accepted schedule did not keep history or retire the pending exception");
+
+        // Deletion: keep locally without uploading, then accept on a fresh profile.
+        string deleteFolder=Path.Combine(ConfigStore.DirectoryPath,"series-conflict-delete");
+        Directory.CreateDirectory(deleteFolder);
+        ReminderItem deleteBook,deleteClosed,deletePending;
+        var deleteDoc=SeriesConflictDocument(morning,out deleteBook,out deleteClosed,out deletePending);
+        SqliteReminderStore.Create(Path.Combine(deleteFolder,"live.sqlite"),deleteDoc);
+        var deleteStore=new SqliteReminderStore(Path.Combine(deleteFolder,"live.sqlite"));
+        var deleteCloud=new FakeSyncStore();
+        var deleteClient=new ReminderSyncClient(deleteStore,deleteCloud);
+        deleteClient.ConfirmFirstSync(deleteClient.PrepareFirstSync(Path.Combine(deleteFolder,"before.sqlite")));
+        deleteClient.Synchronize();
+        deleteCloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId="book",DeviceId="phone",
+            Counter=200,SchemaVersion=1,Payload=null });
+        Assert(deleteClient.Synchronize().ConflictCount==1,"Remote deletion was not a conflict");
+        var deleteRow=deleteStore.ReadSyncConflicts()[0];
+        var keptLocal=deleteClient.ResolveSeriesConflict("book",true,deleteRow.RemoteObject);
+        Assert(keptLocal.Status=="resolved","Keep-here deletion decision failed");
+        long deleteRevision;
+        var deleteLive=deleteStore.ReadSnapshot(out deleteRevision);
+        var localOnly=deleteLive.Reminders.Find(delegate(ReminderItem row){return row.Id=="book";});
+        Assert(localOnly!=null&&localOnly.SyncLocalOnly,"Kept deletion did not mark the series local-only");
+        var quiet=deleteClient.Synchronize();
+        Assert(quiet.ConflictCount==0&&quiet.Uploaded==0,"Local-only series was uploaded or conflicted again");
+
+        string acceptDeleteFolder=Path.Combine(ConfigStore.DirectoryPath,"series-conflict-delete-accept");
+        Directory.CreateDirectory(acceptDeleteFolder);
+        ReminderItem goneBook,goneClosed,gonePending;
+        var acceptDeleteDoc=SeriesConflictDocument(morning,out goneBook,out goneClosed,out gonePending);
+        SqliteReminderStore.Create(Path.Combine(acceptDeleteFolder,"live.sqlite"),acceptDeleteDoc);
+        var acceptDeleteStore=new SqliteReminderStore(Path.Combine(acceptDeleteFolder,"live.sqlite"));
+        var acceptDeleteCloud=new FakeSyncStore();
+        var acceptDeleteClient=new ReminderSyncClient(acceptDeleteStore,acceptDeleteCloud);
+        acceptDeleteClient.ConfirmFirstSync(acceptDeleteClient.PrepareFirstSync(Path.Combine(acceptDeleteFolder,"before.sqlite")));
+        acceptDeleteClient.Synchronize();
+        acceptDeleteCloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId="book",DeviceId="phone",
+            Counter=300,SchemaVersion=1,Payload=null });
+        Assert(acceptDeleteClient.Synchronize().ConflictCount==1,"Accept deletion fixture did not conflict");
+        var acceptDeleteRow=acceptDeleteStore.ReadSyncConflicts()[0];
+        Assert(acceptDeleteClient.ResolveSeriesConflict("book",false,acceptDeleteRow.RemoteObject).Status=="resolved",
+            "Accept deletion decision failed");
+        long goneRevision;
+        var gone=acceptDeleteStore.ReadSnapshot(out goneRevision);
+        Assert(gone.Reminders.Find(delegate(ReminderItem row){return row.Id=="book";})==null&&
+            gone.Reminders.Find(delegate(ReminderItem row){return row.ParentId=="book";})==null,
+            "Accepted deletion left the series or its history");
+        Console.WriteLine("PASS: series conflicts keep or accept schedules and deletions without silent loss");
+    }
+
     private static void CloudSyncOccurrenceHistory()
     {
         string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-occurrence-history");
@@ -2343,7 +2710,9 @@ public static class DueReminderTests
                 return;
             }
             files[name]=content;
+            if(LoseReceipt) throw new IOException("Receipt lost");
         }
+        public bool LoseReceipt;
         public void Put(ReminderSyncEnvelope envelope) { files[envelope.ObjectName()]=envelope.Encode(); }
         public void PutRaw(string name,string content) { files[name]=content; }
         public string Remove(string name)
@@ -2760,6 +3129,10 @@ public static class DueReminderTests
         CloudSyncOccurrenceHistory();
         CloudSlotMigration();
         CloudConflictResolution();
+        OccurrenceWireCompatibility();
+        CloudActionCausality();
+        CloudActionCausalityBenchmark();
+        CloudSeriesConflicts();
         CloudSyncHealthState();
         CloudDisconnectSafety();
         CloudSyncFieldClocks();
