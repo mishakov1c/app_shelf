@@ -2744,7 +2744,7 @@ namespace AppShelf
                 }
                 bool remoteAfterOurs=IsCausallyBefore(ours.Counter,ours.DeviceId,remote,groups,ours);
                 bool oursAfterRemote=IsCausallyBefore(remote.Counter,remote.DeviceId,ours,groups,ours);
-                bool sameAuthor=String.Equals(incoming.DeviceId,ours.DeviceId,StringComparison.Ordinal);
+                bool sameAuthor=String.Equals(remote.DeviceId,ours.DeviceId,StringComparison.Ordinal);
                 bool remoteWins=remoteAfterOurs||
                     (incoming.BaseCounter==null&&sameAuthor&&ReminderSyncClient.Compare(remote,ours)>0);
                 if(remoteWins)
