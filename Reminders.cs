@@ -71,6 +71,11 @@ namespace AppShelf
             }
         }
 
+        internal static void ResetConnection()
+        {
+            lock(Gate) { File.Delete(StatePath); }
+        }
+
         internal static void Pause(bool pause) { Update(delegate(ReminderSyncHealth state) { state.Paused = pause; }); }
 
         internal static void Record(ReminderSyncPassResult pass, Exception error)
@@ -121,6 +126,9 @@ namespace AppShelf
         // Nullable preserves legacy rows without inventing their intent.
         [DataMember(Name = "explicitlyActive", EmitDefaultValue = false)]
         public bool? ExplicitlyActive;
+
+        [DataMember(Name = "favorite", EmitDefaultValue = false)]
+        public bool Favorite;
 
         [DataMember(Name = "onceDeliveryConsumed", EmitDefaultValue = false)]
         public bool? OnceDeliveryConsumed;
@@ -229,7 +237,7 @@ namespace AppShelf
         {
             return other != null && Id == other.Id && Title == other.Title &&
                 DueLocal == other.DueLocal && Repeat == other.Repeat && Active == other.Active &&
-                ExplicitlyActive == other.ExplicitlyActive && OnceDeliveryConsumed == other.OnceDeliveryConsumed &&
+                Favorite == other.Favorite && ExplicitlyActive == other.ExplicitlyActive && OnceDeliveryConsumed == other.OnceDeliveryConsumed &&
                 SyncAnchorLocal == other.SyncAnchorLocal &&
                 RepeatDay == other.RepeatDay && RepeatMonth == other.RepeatMonth &&
                 RepeatWeekdays == other.RepeatWeekdays && RepeatHours == other.RepeatHours &&
@@ -245,7 +253,7 @@ namespace AppShelf
         internal void ApplyFrom(ReminderItem other)
         {
             Title = other.Title; DueLocal = other.DueLocal; Repeat = other.Repeat;
-            ExplicitlyActive = other.ExplicitlyActive; OnceDeliveryConsumed = other.OnceDeliveryConsumed;
+            Favorite = other.Favorite; ExplicitlyActive = other.ExplicitlyActive; OnceDeliveryConsumed = other.OnceDeliveryConsumed;
             SyncAnchorLocal = other.SyncAnchorLocal;
             Active = other.Active; RepeatDay = other.RepeatDay; RepeatMonth = other.RepeatMonth;
             RepeatWeekdays = other.RepeatWeekdays; RepeatHours = other.RepeatHours;
@@ -275,6 +283,7 @@ namespace AppShelf
         [DataMember(Name = "repeatWeekdays")] public int? RepeatWeekdays;
         [DataMember(Name = "quietStartHour")] public int? QuietStartHour;
         [DataMember(Name = "quietEndHour")] public int? QuietEndHour;
+        [DataMember(Name = "favorite", EmitDefaultValue = false)] public bool Favorite;
         [DataMember(Name = "fieldRevisions", EmitDefaultValue = false)] public string FieldRevisions;
 
         // Local delivery history and unmapped occurrence actions stay on this
@@ -311,7 +320,7 @@ namespace AppShelf
                 (day.HasValue && date.Day != Math.Min(day.Value, DateTime.DaysInMonth(date.Year,date.Month))))
                 throw new InvalidDataException("Inconsistent calendar anchor.");
             return new ReminderSyncSeries {
-                Id=row.Id, Title=row.Title, DueLocal=anchor, Repeat=row.Repeat,
+                Id=row.Id, Title=row.Title, Favorite=row.Favorite, DueLocal=anchor, Repeat=row.Repeat,
                 Active=row.ExplicitlyActive ?? row.Active, RepeatDay=day, RepeatMonth=month,
                 HourInterval=row.Repeat=="hourly" ? (int?)ReminderStore.HourlyInterval(row) : null,
                 RepeatWeekdays=row.Repeat=="custom_weekdays" ? row.RepeatWeekdays : null,
@@ -333,7 +342,7 @@ namespace AppShelf
                 throw new InvalidDataException("Unsupported series field combination.");
             var row = new ReminderItem {
                 Id = Id, Title = Title, DueLocal = DueLocal, SyncAnchorLocal = DueLocal,
-                Repeat = Repeat, Active = Active, ExplicitlyActive = Active,
+                Repeat = Repeat, Active = Active, Favorite = Favorite, ExplicitlyActive = Active,
                 OnceDeliveryConsumed = Repeat == "once" ? (bool?)false : null,
                 TaskCompleted = Repeat == "once" ? (bool?)false : null,
                 RepeatDay = RepeatDay, RepeatMonth = RepeatMonth, RepeatHours = HourInterval,
@@ -3151,6 +3160,27 @@ namespace AppShelf
                 edit.IsEnabled = _remindersCanSave;
                 edit.Margin = new Thickness(4, 0, 0, 0);
                 edit.Click += delegate { EditReminder(item); };
+                if (String.IsNullOrEmpty(item.ParentId))
+                {
+                    Button star = ReminderActionIcon(item.Favorite ? UiLanguage.T("Убрать из избранного", "Unfavorite") :
+                        UiLanguage.T("В избранное", "Favorite"), "M10,1 L13,7 19,8 14.5,12.5 15.5,19 10,16 4.5,19 5.5,12.5 1,8 7,7 Z");
+                    System.Windows.Automation.AutomationProperties.SetAutomationId(star, "reminder-favorite");
+                    star.IsEnabled = _remindersCanSave;
+                    if (item.Favorite) star.Background = new SolidColorBrush(Color.FromRgb(154,108,19));
+                    star.Click += delegate {
+                        if (!_remindersCanSave || _reminderDocument == null) return;
+                        int index = _reminderDocument.Reminders.IndexOf(item);
+                        if (index < 0 || !item.SameState(expected)) return;
+                        var changed = item.Copy();
+                        changed.Favorite = !item.Favorite;
+                        var staged = _reminderDocument.Stage();
+                        staged.Reminders[index] = changed;
+                        if (!SaveReminders(staged)) return;
+                        item.ApplyFrom(changed);
+                        RefreshReminderViewsAfterMutation();
+                    };
+                    commands.Children.Add(star);
+                }
                 commands.Children.Add(edit);
                 Button remove = ReminderActionIcon(UiLanguage.T("Удалить", "Delete"), "M3,5 L17,5 M7,5 L7,2 13,2 13,5 M5,5 L6,18 14,18 15,5 M9,8 L9,15 M12,8 L12,15");
                 System.Windows.Automation.AutomationProperties.SetAutomationId(remove, "reminder-delete");
@@ -3560,6 +3590,7 @@ namespace AppShelf
                     QuietHoursEnabled = quietIsOn,
                     QuietStartHour = quietIsOn ? (int?)quietFrom.SelectedIndex : null,
                     QuietEndHour = quietIsOn ? (int?)quietUntil.SelectedIndex : null,
+                    Favorite = existing != null && existing.Favorite,
                     ParentId = existing == null ? null : existing.ParentId,
                     ExcludedSlots = existing == null || recurrence == "once" ? null : existing.ExcludedSlots
                 };
@@ -3994,6 +4025,39 @@ namespace AppShelf
             synchronize.Margin = new Thickness(0, 0, 6, 6);
             synchronize.IsEnabled = connectionState[0];
             buttons.Children.Add(synchronize);
+            Button disconnect = ActionButton(UiLanguage.T("Отключить облако", "Disconnect cloud"), false);
+            disconnect.Margin = new Thickness(0, 0, 6, 6);
+            disconnect.IsEnabled = connectionState[0];
+            buttons.Children.Add(disconnect);
+            disconnect.Click += delegate
+            {
+                if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
+                try
+                {
+                    string space = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.ReadSyncBinding(); });
+                    if (!ConfirmReminderAction(dialog, UiLanguage.T(
+                        "Отключить облако и удалить сохранённые данные входа? Напоминания на ПК и файлы в облаке сохранятся. Для смены папки потребуется новое объединение.",
+                        "Disconnect and forget credentials? Reminders on this PC and files in the cloud are kept. Changing folders requires a new merge."),
+                        UiLanguage.T("Отключить", "Disconnect"))) return;
+                    bool done = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) {
+                        return store.DisconnectSync(space, delegate {
+                            ReminderSyncHealth.ResetConnection();
+                            File.Delete(ReminderSyncSettings.FilePath);
+                        });
+                    });
+                    if (!done)
+                    {
+                        SetReminderSyncStatus(UiLanguage.T("Сначала отправьте накопленные изменения.", "Sync pending changes first."), false);
+                        return;
+                    }
+                    _reminderSyncSettings = null;
+                    connectionState[0] = false;
+                    dialog.Close();
+                    ShowReminderSyncWindow();
+                }
+                catch (Exception error) { SetReminderSyncStatus(SafeReminderSyncError(error), false); }
+                finally { Interlocked.Exchange(ref _reminderSyncBusy, 0); }
+            };
             Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
             close.Margin = new Thickness(0, 0, 0, 6);
             close.Click += delegate { dialog.Close(); };
@@ -4005,6 +4069,7 @@ namespace AppShelf
                 if (_reminderSyncWindow == null || _reminderSyncConfirm == null || _reminderSyncStatus == null) return;
                 preview.IsEnabled = !busy;
                 synchronize.IsEnabled = !busy && connectionState[0];
+                disconnect.IsEnabled = !busy && connectionState[0];
                 _reminderSyncConfirm.IsEnabled = !busy && !connectionState[0] && _reminderSyncPrepared != null && _reminderSyncPrepared.CanProceed;
                 if (busy)
                 {
@@ -4129,6 +4194,7 @@ namespace AppShelf
                             _reminderSyncStatus.Foreground = uploadFailure == null ? WhiteBrush : new SolidColorBrush(Color.FromRgb(240, 148, 148));
                             _reminderSyncConfirm.IsEnabled = false;
                             connectionState[0] = true;
+                            disconnect.IsEnabled = true;
                             synchronize.IsEnabled = true;
                             setBusy(false);
                         }));

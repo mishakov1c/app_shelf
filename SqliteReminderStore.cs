@@ -258,6 +258,12 @@ namespace AppShelf
                             else if(field=="repeat") series.Repeat=str;
                             else series.FieldRevisions=str;
                             break;
+                        case "favorite":
+                            if(type!="boolean") throw new InvalidDataException("Expected boolean favorite.");
+                            string favoriteValue=reader.ReadElementContentAsString();
+                            if(favoriteValue!="true"&&favoriteValue!="false") throw new InvalidDataException("Invalid favorite.");
+                            series.Favorite=favoriteValue=="true";
+                            break;
                         case "active":
                             if(type!="boolean") throw new InvalidDataException("Expected boolean intent.");
                             string value=reader.ReadElementContentAsString();
@@ -338,9 +344,9 @@ namespace AppShelf
         internal static string[] Revisions(ReminderSyncEnvelope e,ReminderSyncSeries series)
         {
             string stamp=Revision(e);
-            if(series.FieldRevisions==null) return new[]{stamp,stamp,stamp};
+            if(series.FieldRevisions==null) return series.Favorite?new[]{stamp,stamp,stamp,stamp}:new[]{stamp,stamp,stamp};
             string[] clocks=series.FieldRevisions.Split(';');
-            if(clocks.Length!=3) throw new InvalidDataException("Invalid field revision count.");
+            if(clocks.Length!=4&&(clocks.Length!=3||series.Favorite)) throw new InvalidDataException("Invalid field revision count.");
             foreach(string clock in clocks)
                 if(Compare(clock,stamp)>0) throw new InvalidDataException("Future field revision.");
             return clocks;
@@ -349,24 +355,26 @@ namespace AppShelf
         {
             if(field==0) return a.Title==b.Title;
             if(field==2) return a.Active==b.Active;
+            if(field==3) return a.Favorite==b.Favorite;
             return a.DueLocal==b.DueLocal&&a.Repeat==b.Repeat&&a.RepeatDay==b.RepeatDay&&
                 a.RepeatMonth==b.RepeatMonth&&a.HourInterval==b.HourInterval&&
                 a.RepeatWeekdays==b.RepeatWeekdays&&a.QuietStartHour==b.QuietStartHour&&a.QuietEndHour==b.QuietEndHour;
         }
         internal static bool SameContent(ReminderSyncSeries a,ReminderSyncSeries b)
         {
-            return Equal(a,b,0)&&Equal(a,b,1)&&Equal(a,b,2);
+            return Equal(a,b,0)&&Equal(a,b,1)&&Equal(a,b,2)&&Equal(a,b,3);
         }
         internal static string Stamp(ReminderSyncEnvelope next,ReminderSyncEnvelope previous)
         {
             var item=ReminderSyncPayload.DecodeSeries(next);
             string fresh=Revision(next);
-            string[] clocks=new[]{fresh,fresh,fresh};
+            string[] clocks=item.Favorite?new[]{fresh,fresh,fresh,fresh}:new[]{fresh,fresh,fresh};
             if(previous!=null&&previous.Payload!=null)
             {
                 var old=ReminderSyncPayload.DecodeSeries(previous);
                 var oldClocks=Revisions(previous,old);
-                for(int i=0;i<3;i++) if(Equal(old,item,i)) clocks[i]=oldClocks[i];
+                if(oldClocks.Length==4&&clocks.Length==3) clocks=new[]{fresh,fresh,fresh,fresh};
+                for(int i=0;i<oldClocks.Length;i++) if(Equal(old,item,i)) clocks[i]=oldClocks[i];
             }
             item.FieldRevisions=String.Join(";",clocks);
             return item.Encode();
@@ -378,12 +386,12 @@ namespace AppShelf
             foreach(var entry in entries)
                 if(latest==null||ReminderSyncClient.Compare(entry,latest)>0) latest=entry;
             if(latest==null||latest.Payload==null) return latest;
-            var winners=new ReminderSyncSeries[3]; var clocks=new string[3];
+            var winners=new ReminderSyncSeries[4]; var clocks=new string[4];
             foreach(var entry in entries)
             {
                 var item=ReminderSyncPayload.DecodeSeries(entry);
                 var stamps=Revisions(entry,item);
-                for(int i=0;i<3;i++)
+                for(int i=0;i<stamps.Length;i++)
                 {
                     int order=clocks[i]==null?1:Compare(stamps[i],clocks[i]);
                     if(order==0&&!Equal(item,winners[i],i)) throw new InvalidDataException("Inconsistent field revision.");
@@ -392,11 +400,13 @@ namespace AppShelf
             }
             var newest=ReminderSyncPayload.DecodeSeries(latest);
             var newestClocks=Revisions(latest,newest);
-            bool same=true;
-            for(int i=0;i<3;i++) if(clocks[i]!=newestClocks[i]||!Equal(newest,winners[i],i)) same=false;
+            if(winners[3]==null) Array.Resize(ref clocks,3);
+            bool same=clocks.Length==newestClocks.Length;
+            for(int i=0;i<newestClocks.Length;i++) if(clocks[i]!=newestClocks[i]||!Equal(newest,winners[i],i)) same=false;
             if(same) return latest;
             var merged=winners[1];
             merged.Title=winners[0].Title; merged.Active=winners[2].Active;
+            merged.Favorite=winners[3]!=null&&winners[3].Favorite;
             merged.FieldRevisions=String.Join(";",clocks);
             derived=true;
             return new ReminderSyncEnvelope { Collection=latest.Collection,RecordId=latest.RecordId,
@@ -2195,6 +2205,25 @@ namespace AppShelf
             }
         }
 
+        // A space owns its own history and clock. Do not copy its tombstones or
+        // device identity into a new account. No remote or domain rows are deleted.
+        internal bool DisconnectSync(string expectedSpace, Action clearCredentials)
+        {
+            if(String.IsNullOrEmpty(expectedSpace)) throw new InvalidOperationException();
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                var journal=new ReminderSqlSyncJournal(db);
+                journal.RequireSpace(expectedSpace);
+                if(journal.Pending(1).Count!=0) { db.Exec("ROLLBACK;"); return false; }
+                db.Exec("DELETE FROM sync_connection; DELETE FROM sync_records; DELETE FROM sync_clock;");
+                clearCredentials();
+                db.Exec("COMMIT;");
+                return true;
+            }
+        }
+
         internal IList<ReminderSyncEnvelope> ReadPendingChanges(int limit)
         {
             lock(gate)
@@ -2390,7 +2419,7 @@ namespace AppShelf
             if(sameSchedule)
             {
                 merged=existing.Copy();
-                merged.Title=candidate.Title;
+                merged.Title=candidate.Title; merged.Favorite=candidate.Favorite;
                 merged.ExplicitlyActive=candidate.Active;
                 merged.SyncAnchorLocal=existing.SyncAnchorLocal??existing.DueLocal;
                 bool consumed=existing.Repeat=="once"&&existing.OnceDeliveryConsumed==true;

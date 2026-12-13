@@ -1739,6 +1739,20 @@ public static class DueReminderTests
             Assert(ReminderSyncPayload.DecodeSeries(ReminderFieldMerge.Merge(new[]{a,b,c,merged,enabled},out derived)).Active,
                 "Later explicit re-enable did not win");
         }
+        var star=ReminderSyncSeries.Project(item); star.Favorite=true;
+        var d=new ReminderSyncEnvelope { Collection="reminders",RecordId=item.Id,DeviceId="d",Counter=2,SchemaVersion=1,Payload=star.Encode() };
+        d.Payload=ReminderFieldMerge.Stamp(d,original);
+        bool combined;
+        var joint=ReminderFieldMerge.Merge(new[]{d,c,b,a,original},out combined);
+        var projected=ReminderSyncPayload.DecodeSeries(joint);
+        Assert(combined&&projected.Favorite&&!projected.Active&&projected.Title=="New title"&&
+            projected.DueLocal==schedule.DueLocal,"Favorite dropped an independent field");
+        var reset=ReminderSyncSeries.Project(item);
+        var off=new ReminderSyncEnvelope { Collection="reminders",RecordId=item.Id,DeviceId="d",Counter=3,SchemaVersion=1,Payload=reset.Encode() };
+        off.Payload=ReminderFieldMerge.Stamp(off,d);
+        Assert(!ReminderSyncPayload.DecodeSeries(ReminderFieldMerge.Merge(new[]{d,off},out combined)).Favorite,
+            "Unstar lost after replay");
+        Console.WriteLine("PASS: independent favorite revision, rename, schedule and activation");
         string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-field-clocks");
         Directory.CreateDirectory(folder);
         string path=Path.Combine(folder,"live.sqlite");
@@ -1907,6 +1921,37 @@ public static class DueReminderTests
         Assert(ReminderSyncPayload.DecodeSeries(envelope).Title=="С ПК",
             "Windows payload is not compatible with the PocketHub series schema");
         Console.WriteLine("PASS: PocketHub wire payload applies on Windows and the Windows payload round-trips");
+    }
+
+    private static void CloudDisconnectSafety()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"disconnect-safety");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite");
+        var doc=new ReminderDocument { HistoryStartedLocal="2026-12-01T00:00:00" };
+        var item=HistoryItem("star","daily",new DateTime(2027,3,1,9,0,0));
+        item.Favorite=true;
+        doc.Reminders.Add(item);
+        SqliteReminderStore.Create(path,doc);
+        var store=new SqliteReminderStore(path);
+        var cloud=new FakeSyncStore();
+        var client=new ReminderSyncClient(store,cloud);
+        client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder,"before.sqlite")));
+        string space=store.ReadSyncBinding();
+        bool cleared=false;
+        Assert(!store.DisconnectSync(space,delegate { cleared=true; })&&!cleared&&store.HasSyncBinding(),
+            "Disconnected with pending edits");
+        client.Synchronize();
+        try { store.DisconnectSync(space,delegate { throw new IOException("test"); }); }
+        catch(IOException) {}
+        Assert(store.HasSyncBinding(),"Failed cleanup detached profile");
+        Assert(store.DisconnectSync(space,delegate { cleared=true; })&&cleared&&!store.HasSyncBinding(),
+            "Clean disconnect failed");
+        long rev;
+        Assert(store.ReadSnapshot(out rev).Reminders[0].Favorite&&cloud.ChangeCount()==1,"Disconnect deleted data");
+        var next=new ReminderSyncClient(store,new FakeSyncStore());
+        Assert(next.PrepareFirstSync(Path.Combine(folder,"next.sqlite")).RemoteAdditions==1,"New preview lost reminder");
+        Console.WriteLine("PASS: safe disconnect keeps local favorite and remote data, blocks pending uploads");
     }
 
     private static void CloudSyncCore()
@@ -2454,6 +2499,7 @@ public static class DueReminderTests
         CloudSyncConflictIsolation();
         CloudSyncOccurrenceHistory();
         CloudSyncHealthState();
+        CloudDisconnectSafety();
         CloudSyncFieldClocks();
         CloudSyncDeleteWins();
         CloudSyncPocketHubWire();
