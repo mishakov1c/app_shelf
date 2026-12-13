@@ -3822,9 +3822,9 @@ namespace AppShelf
                     var writer = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store; });
                     var client = new ReminderSyncClient(writer, settings.CreateStore(), delegate(Func<SqliteReminderStore, object> op)
                     {
-                        object result = ReminderStore.WithSyncWriter(op);
-                        if (result is ReminderSyncApplyResult) ReloadRemindersAfterCloudSync();
-                        return result;
+                        object applied = ReminderStore.WithSyncWriter(op);
+                        if (applied is ReminderSyncApplyResult) ReloadRemindersAfterCloudSync();
+                        return applied;
                     });
                     var result = client.ResolveConflict(row.RecordId, keepLocal, row.RemoteObject);
                     string text;

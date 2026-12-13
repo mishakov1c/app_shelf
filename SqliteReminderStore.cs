@@ -2838,14 +2838,15 @@ namespace AppShelf
                     var remoteAction=ReminderSlotAction.Decode(new ReminderSyncEnvelope {
                         Collection="reminder_occurrences",RecordId=row.RecordId,Payload=row.RemotePayload,
                         DeviceId=row.RemoteDevice,Counter=Math.Max(1,row.RemoteCounter),SchemaVersion=1 });
-                    string seriesId=(localAction??remoteAction)?.Series;
+                    var identity=localAction??remoteAction;
+                    string seriesId=identity==null?null:identity.Series;
                     ReminderItem title=seriesId==null?null:document.Reminders.Find(
                         delegate(ReminderItem item) { return item.Id==seriesId; });
                     result.Add(new ReminderSyncConflictDisplay {
                         RecordId=row.RecordId,
                         RemoteObject=row.RemoteObject??"",
                         Title=title==null||String.IsNullOrEmpty(title.Title)?"Напоминание":title.Title,
-                        Original=DescribeSlot((localAction??remoteAction)?.Original),
+                        Original=DescribeSlot(identity==null?null:identity.Original),
                         Local=DescribeAction(localAction),
                         Remote=DescribeAction(remoteAction),
                         Device=DescribeDevice(row.RemoteDevice),
