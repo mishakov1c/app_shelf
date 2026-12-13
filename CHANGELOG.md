@@ -12,6 +12,10 @@
 - Для конфликта показаны название напоминания, исходное время, местное и облачное действие с результатом, устройство и время обнаружения. Кнопки «Оставить мой вариант» и «Принять облачный вариант» отправляют решение всем устройствам; «Решить позже» ничего не меняет. Серия, расписание и история не удаляются.
 - Если за время выбора запись изменилась, решение не применяется и показывается актуальный конфликт. Неразрешённый конфликт не блокирует остальные напоминания. Индикатор в настройках синхронизации остаётся без всплывающих уведомлений.
 - Конфликт и выбранный вариант сохраняются после перезапуска; без сети разрешение недоступно и ничего не теряется.
+- Каждое действие хранит ревизию-основу, из которой оно создано, и местное время автора. Обмен отличает последовательные изменения от независимых: ответ на известное действие применяется, две ветви от одной основы или равные счётчики разных устройств дают конфликт, даже если счётчик одной стороны больше. Время устройства не разрешает конфликты.
+- Изменение расписания или удаление серии, которое затронуло бы незавершённые срабатывания, исключения или историю, тоже становится конфликтом. «Оставить местное» сохраняет расписание и историю и отправляет его другим устройствам; для удаления серия остаётся только на этом ПК. «Принять облачное» показывает последствия и применяет облачное расписание, сохраняя закрытую историю.
+- В карточке конфликта показано время изменения обеих сторон (для старых записей — «время не указано»).
+- Обновите все устройства до beta.5: прежние версии не понимают дополнительные поля действий.
 
 ### English
 - Snoozing today's 08:00 reminder to 21:04 now shows 21:04 on the other device, and tomorrow returns to 08:00. Completion, moves and skips are transferred too.
@@ -19,6 +23,10 @@
 - A conflict shows the reminder title, original time, local and cloud actions with their result, the other device and the detection time. "Keep mine" and "Accept cloud" send the decision to every device; "Decide later" changes nothing. The series, its schedule and history are never deleted.
 - If the record changed while the dialog was open, the decision is refused and the current conflict is shown. An unresolved conflict does not block other reminders. The settings indicator stays quiet, without intrusive notifications.
 - The conflict and the chosen variant survive an application restart; without a network the decision is unavailable and nothing is lost.
+- Every action records the revision it was created from and the author's local time. The exchange distinguishes sequential edits from independent ones: a reply to a known action is applied, while two branches from one base or equal counters from different devices conflict even when one counter is higher. Device clocks never resolve conflicts.
+- A schedule change or series deletion that would affect unfinished occurrences, exclusions or history is a conflict too. "Keep local" preserves and publishes the local schedule and history; for a deletion the series stays only on this PC. "Accept cloud" explains the consequences and applies the cloud schedule while keeping closed history.
+- The conflict card shows the change time of both sides (legacy records show "time not recorded").
+- Update every device to beta.5: older versions do not understand the additional action fields.
 
 ## [2.34.1-beta.4] — 2026-12-13
 
