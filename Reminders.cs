@@ -3784,7 +3784,7 @@ namespace AppShelf
                     string text = UiLanguage.T("Синхронизировано. Получено: ", "Synchronized. Received: ") + result.Applied +
                         UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".";
                     if (result.SkippedOccurrences > 0)
-                        text += UiLanguage.T(" Действия отдельных срабатываний этого устройства не переносятся.", " This device does not exchange single-occurrence actions yet.");
+                        text += UiLanguage.T(" Не все действия удалось сопоставить с расписанием.", " Some actions could not be matched to the schedule.");
                     _reminderSyncRetries = 0;
                     if (result.MorePending) Dispatcher.BeginInvoke(new Action(QueueReminderSync));
                     if (result.MorePending)
@@ -4136,7 +4136,7 @@ namespace AppShelf
                             if (prepared.Conflicts.Count != 0)
                                 _reminderSyncPreview.Text += UiLanguage.T("\nОбъединение заблокировано. Разрешите конфликты вручную.", "\nMerge is blocked. Resolve the conflicts manually.");
                             if (prepared.RemoteOccurrences != 0)
-                                _reminderSyncPreview.Text += UiLanguage.T("\nВ облаке есть действия отдельных срабатываний; они не переносятся на Windows и останутся только на Android.", "\nCloud single-occurrence actions are not transferred to Windows and remain Android-only.");
+                                _reminderSyncPreview.Text += UiLanguage.T("\nПосле объединения будут учтены переносы, пропуски и отметки о выполнении.", "\nMoves, skips and completions will be included after merging.");
                             _reminderSyncStatus.Text = UiLanguage.T("Предварительный просмотр готов.", "Preview ready.");
                             _reminderSyncStatus.Foreground = WhiteBrush;
                             setBusy(false);
@@ -4225,7 +4225,7 @@ namespace AppShelf
                         string text = UiLanguage.T("Синхронизировано. Получено: ", "Synchronized. Received: ") + result.Applied +
                             UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".";
                         if (result.SkippedOccurrences > 0)
-                            text += UiLanguage.T(" Действия отдельных срабатываний не переносятся на Windows.", " Single-occurrence actions are not transferred to Windows.");
+                            text += UiLanguage.T(" Не все действия удалось сопоставить с расписанием.", " Some actions could not be matched to the schedule.");
                         if (result.MorePending) text += UiLanguage.T(" Повторите синхронизацию.", " Synchronize again.");
                         text += ReminderSyncConflictSummary(result);
                         SetReminderSyncStatus(text, true);

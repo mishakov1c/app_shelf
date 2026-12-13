@@ -1812,6 +1812,59 @@ public static class DueReminderTests
         Console.WriteLine("PASS: permanent series tombstones beat higher-counter edits in both delivery orders");
     }
 
+    private static void CloudSlotMigration()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"slot-merge");
+        Directory.CreateDirectory(folder);
+        var morning=new DateTime(2026,12,13,8,0,0);
+        var feeding=morning.AddMinutes(150);
+        var book=HistoryItem("book","daily",morning);
+        var cats=HistoryItem("cats","daily",feeding);
+        var doc=new ReminderDocument();
+        doc.Reminders.Add(ReminderStore.AfterOccurrence(book,morning));
+        doc.Reminders.Add(ReminderStore.AfterOccurrence(cats,feeding));
+        var postponed=HistoryItem(ReminderStore.OccurrenceId(book,morning),"once",morning.AddMinutes(784));
+        postponed.ParentId=book.Id; postponed.OriginalDueLocal=book.DueLocal;
+        postponed.Snoozed=true; postponed.OccurrenceRepeat="daily";
+        doc.Reminders.Add(postponed);
+        var done=ClosedOccurrence(ReminderStore.OccurrenceId(cats,feeding),cats.Id,"daily",feeding,false);
+        doc.Reminders.Add(done);
+        var cloud=new FakeSyncStore();
+        string path=Path.Combine(folder,"pc.sqlite");
+        SqliteReminderStore.Create(path,doc);
+        var pc=new SqliteReminderStore(path);
+        var a=new ReminderSyncClient(pc,cloud);
+        a.ConfirmFirstSync(a.PrepareFirstSync(Path.Combine(folder,"pc-before.sqlite")));
+        Assert(a.Synchronize().Uploaded==4,"Expected two series and two actions");
+        Assert(a.Synchronize().Uploaded==0,"Replay echoed a local action");
+        var other=new ReminderDocument();
+        other.Reminders.Add(book); other.Reminders.Add(cats);
+        path=Path.Combine(folder,"peer.sqlite");
+        SqliteReminderStore.Create(path,other);
+        var peer=new SqliteReminderStore(path);
+        var b=new ReminderSyncClient(peer,cloud);
+        b.ConfirmFirstSync(b.PrepareFirstSync(Path.Combine(folder,"peer-before.sqlite")));
+        Assert(b.Synchronize().Applied==2,"Actions did not win over the default schedule");
+        long rev;
+        var copy=peer.ReadSnapshot(out rev);
+        var moved=copy.Reminders.Find(delegate(ReminderItem r){return r.Id==postponed.Id;});
+        var parent=copy.Reminders.Find(delegate(ReminderItem r){return r.Id==book.Id;});
+        var meal=copy.Reminders.Find(delegate(ReminderItem r){return r.Id==done.Id;});
+        Assert(moved!=null&&moved.DueLocal=="2026-12-13T21:04:00"&&moved.OriginalDueLocal==book.DueLocal&&
+            parent.DueLocal=="2026-12-14T08:00:00"&&ReminderStore.IsTaskCompleted(meal),"Snooze, completion or recurrence lost");
+        Assert(b.Synchronize().Uploaded==0&&b.Synchronize().Applied==0,"Echo on replay");
+        moved.DueLocal="2026-12-13T22:04:00"; peer.Save(copy);
+        var remote=new ReminderSlotAction { Id=moved.Id,Series=book.Id,Original=book.DueLocal,State="skipped" };
+        cloud.Put(new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=moved.Id,DeviceId="phone",
+            Counter=100,SchemaVersion=1,Payload=remote.Encode() });
+        var conflict=b.Synchronize();
+        Assert(conflict.ConflictCount==1&&conflict.Uploaded==0&&peer.ReadSnapshot(out rev).Reminders.Find(
+            delegate(ReminderItem r){return r.Id==postponed.Id;}).DueLocal==moved.DueLocal,"Concurrent edit overwritten");
+        Assert(a.Synchronize().Applied==1&&pc.ReadSnapshot(out rev).Reminders.Find(
+            delegate(ReminderItem r){return r.Id==postponed.Id;}).TaskSkipped,"Independent phone skip not applied");
+        Console.WriteLine("PASS: slot migration 08:00 to 21:04, completion, replay and concurrent actions");
+    }
+
     private static void CloudSyncOccurrenceHistory()
     {
         string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-occurrence-history");
@@ -1991,7 +2044,7 @@ public static class DueReminderTests
         client.Synchronize();
         Assert(!store.HasPendingChanges()&&cloud.ChangeCount()==3,"Local edit was not uploaded");
 
-        // Delivery and completion are local and must not create a cloud edit.
+        // Delivery never syncs. Completion is reconciled after reading the cloud, not as a series edit.
         live=store.ReadSnapshot(out ignoredRevision);
         int index=live.Reminders.FindIndex(delegate(ReminderItem row){ return row.Id==once.Id; });
         live.Reminders[index]=ReminderStore.AfterOccurrence(live.Reminders[index],due.AddHours(2));
@@ -2001,7 +2054,7 @@ public static class DueReminderTests
         index=live.Reminders.FindIndex(delegate(ReminderItem row){ return row.Id==once.Id; });
         live.Reminders[index].TaskCompleted=true; live.Reminders[index].CompletedLocal=ReminderStore.ToValue(due.AddHours(2));
         store.Save(live);
-        Assert(!store.HasPendingChanges(),"Task completion became a synchronized change");
+        Assert(!store.HasPendingChanges(),"Task completion was queued before conflict detection");
 
         // A newer remote edit changes only the shared fields and preserves the
         // local delivery state of the same one-off reminder.
@@ -2035,7 +2088,7 @@ public static class DueReminderTests
         Assert(refused,"Incomplete cloud history was accepted");
         cloud.PutRaw(missing,removed);
 
-        // Single-occurrence actions remain Android-only and must not be treated
+        // Invalid action IDs must not be treated
         // as corruption or silently applied to a different local model.
         var occurrence=new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId="occ-test",DeviceId="phone",
             Counter=60,SchemaVersion=1,Payload="{\"id\":\"occ-test\",\"seriesId\":\"pc-daily\",\"originalSlot\":\"2027-03-01T09:00:00\",\"state\":\"skipped\",\"effectiveLocal\":null}" };
@@ -2498,6 +2551,7 @@ public static class DueReminderTests
         CloudSyncLocalOnlyRows();
         CloudSyncConflictIsolation();
         CloudSyncOccurrenceHistory();
+        CloudSlotMigration();
         CloudSyncHealthState();
         CloudDisconnectSafety();
         CloudSyncFieldClocks();
