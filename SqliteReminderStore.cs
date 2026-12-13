@@ -2834,7 +2834,8 @@ namespace AppShelf
         }
 
         // Raw conflict data for the UI. Localized text is built in Reminders.cs
-        // so the storage layer never contains user-facing literals.
+        // so the storage layer never contains user-facing literals. Only the
+        // conflicting rows are read; a large history is never loaded here.
         internal IList<ReminderSyncConflictDisplay> ReadSyncConflicts()
         {
             lock(gate)
@@ -2843,10 +2844,15 @@ namespace AppShelf
                 if(!SyncTablesExist(db)) return new List<ReminderSyncConflictDisplay>().AsReadOnly();
                 db.Exec("BEGIN;");
                 var journal=new ReminderSqlSyncJournal(db);
-                long revision;
-                ReminderDocument document=ReadDocument(db,out revision);
+                var stored=journal.Conflicts();
                 var result=new List<ReminderSyncConflictDisplay>();
-                foreach(var row in journal.Conflicts())
+                if(stored.Count==0)
+                {
+                    db.Exec("COMMIT;");
+                    return result.AsReadOnly();
+                }
+                var serializer=new DataContractJsonSerializer(typeof(ReminderItem));
+                foreach(var row in stored)
                 {
                     var localAction=ReminderSlotAction.Decode(new ReminderSyncEnvelope {
                         Collection="reminder_occurrences",RecordId=row.RecordId,Payload=row.LocalPayload,
@@ -2856,12 +2862,27 @@ namespace AppShelf
                         DeviceId=row.RemoteDevice,Counter=Math.Max(1,row.RemoteCounter),SchemaVersion=1 });
                     var identity=localAction??remoteAction;
                     string seriesId=identity==null?null:identity.Series;
-                    ReminderItem title=seriesId==null?null:document.Reminders.Find(
-                        delegate(ReminderItem item) { return item.Id==seriesId; });
+                    string title=null;
+                    if(seriesId!=null)
+                    {
+                        using(var read=db.Prepare("SELECT payload FROM reminders WHERE id=?1"))
+                        {
+                            read.Bind(1,seriesId);
+                            if(read.Next())
+                            {
+                                try
+                                {
+                                    var item=(ReminderItem)serializer.ReadObject(new MemoryStream(read.Blob(0),false));
+                                    title=item.Title;
+                                }
+                                catch(SerializationException) { title=null; }
+                            }
+                        }
+                    }
                     result.Add(new ReminderSyncConflictDisplay {
                         RecordId=row.RecordId,
                         RemoteObject=row.RemoteObject??"",
-                        Title=title==null?null:title.Title,
+                        Title=title,
                         Original=identity==null?null:identity.Original,
                         LocalState=localAction==null?null:localAction.State,
                         LocalEffective=localAction==null?null:localAction.Effective,
