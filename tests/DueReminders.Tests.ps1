@@ -1823,7 +1823,7 @@ public static class DueReminderTests
         var doc=new ReminderDocument();
         doc.Reminders.Add(ReminderStore.AfterOccurrence(book,morning));
         doc.Reminders.Add(ReminderStore.AfterOccurrence(cats,feeding));
-        var postponed=HistoryItem(ReminderStore.OccurrenceId(book,morning),"once",morning.AddMinutes(784));
+        var postponed=HistoryItem(ReminderStore.OccurrenceId(book,morning),"once",morning.AddMinutes(784).AddSeconds(37));
         postponed.ParentId=book.Id; postponed.OriginalDueLocal=book.DueLocal;
         postponed.Snoozed=true; postponed.OccurrenceRepeat="daily";
         doc.Reminders.Add(postponed);
@@ -1836,6 +1836,9 @@ public static class DueReminderTests
         var a=new ReminderSyncClient(pc,cloud);
         a.ConfirmFirstSync(a.PrepareFirstSync(Path.Combine(folder,"pc-before.sqlite")));
         Assert(a.Synchronize().Uploaded==4,"Expected two series and two actions");
+        long sourceRev;
+        Assert(pc.ReadSnapshot(out sourceRev).Reminders.Find(delegate(ReminderItem r){return r.Id==postponed.Id;})
+            .DueLocal=="2026-12-13T21:04:37","Portable precision changed the PC time");
         Assert(a.Synchronize().Uploaded==0,"Replay echoed a local action");
         var other=new ReminderDocument();
         other.Reminders.Add(book); other.Reminders.Add(cats);
@@ -1854,6 +1857,8 @@ public static class DueReminderTests
             parent.DueLocal=="2026-12-14T08:00:00"&&ReminderStore.IsTaskCompleted(meal),"Snooze, completion or recurrence lost");
         Assert(b.Synchronize().Uploaded==0&&b.Synchronize().Applied==0,"Echo on replay");
         moved.DueLocal="2026-12-13T22:04:00"; peer.Save(copy);
+        Assert(!peer.DisconnectSync(peer.ReadSyncBinding(),delegate { throw new Exception("Lost pending action"); }),
+            "Disconnected before checking offline edits");
         var remote=new ReminderSlotAction { Id=moved.Id,Series=book.Id,Original=book.DueLocal,State="skipped" };
         cloud.Put(new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=moved.Id,DeviceId="phone",
             Counter=100,SchemaVersion=1,Payload=remote.Encode() });

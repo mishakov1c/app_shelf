@@ -288,8 +288,14 @@ namespace AppShelf
                 row.TaskCompleted==true?"completed":row.RestoredLocal!=null?"moved":
                 row.Snoozed||row.DueLocal!=original?"snoozed":null;
             if(state==null||row.SkipReason=="dayEnded") return null;
+            // The Windows snooze button uses DateTime.Now.AddMinutes and can
+            // retain seconds. Android action targets are minute-precise. Never
+            // modify the local due time or round the original slot identity.
+            DateTime effective;
+            if(!ReminderStore.TryParse(row.DueLocal,out effective)) return null;
             return new ReminderSlotAction { Id=ReminderStore.OccurrenceId(root,slot),Series=root.Id,
-                Original=original,State=state,Effective=state=="skipped"?null:row.DueLocal };
+                Original=original,State=state,Effective=state=="skipped"?null:
+                    ReminderStore.ToValue(effective.AddSeconds(-effective.Second)) };
         }
 
         internal static bool Scheduled(ReminderItem rule,DateTime slot)
@@ -2339,7 +2345,9 @@ namespace AppShelf
                 db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
                 var journal=new ReminderSqlSyncJournal(db);
                 journal.RequireSpace(expectedSpace);
-                if(journal.Pending(1).Count!=0) { db.Exec("ROLLBACK;"); return false; }
+                long currentRevision;
+                if(journal.Pending(1).Count!=0||HasUnsharedSlot(ReadDocument(db,out currentRevision),journal))
+                { db.Exec("ROLLBACK;"); return false; }
                 db.Exec("DELETE FROM sync_connection; DELETE FROM sync_records; DELETE FROM sync_clock; DROP TABLE IF EXISTS sync_slot_base;");
                 clearCredentials();
                 db.Exec("COMMIT;");
@@ -2380,6 +2388,28 @@ namespace AppShelf
         // Applies the latest remote series changes as one transaction. A
         // malformed change, an incomplete cloud history or an incompatible
         // same-ID row aborts the whole batch without touching local data.
+        // User edits are durable in the reminder row before the next network
+        // pass allocates a revision. Do not lose that association on disconnect.
+        private static bool HasUnsharedSlot(ReminderDocument doc,ReminderSqlSyncJournal journal)
+        {
+            foreach(var row in doc.Reminders)
+            {
+                if(row.Repeat!="once") continue;
+                bool once=String.IsNullOrEmpty(row.ParentId);
+                DateTime slot;
+                if(!ReminderStore.TryParse(row.OriginalDueLocal??(once?row.SyncAnchorLocal??row.DueLocal:null),out slot)||
+                    slot.Second!=0) continue;
+                var parent=journal.Current("reminders",once?row.Id:row.ParentId);
+                if(parent==null||parent.Payload==null) continue;
+                var rule=ReminderSyncPayload.DecodeSeries(parent).ToLocalCandidate();
+                var action=ReminderSlotAction.Project(row,rule,slot);
+                if(action==null||!ReminderSlotAction.Scheduled(rule,slot)) continue;
+                var prior=ReminderSlotAction.Decode(journal.Current("reminder_occurrences",action.Id));
+                if(!ReminderSlotAction.Same(prior,action)) return true;
+            }
+            return false;
+        }
+
         private void PrepareSlotMigration(ReminderSqlConnection db,long expected)
         {
             using(var query=db.Prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_slot_base'"))
