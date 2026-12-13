@@ -3016,8 +3016,9 @@ namespace AppShelf
                 db.Exec("BEGIN;");
                 var journal=new ReminderSqlSyncJournal(db);
                 var stored=journal.Conflicts();
+                var seriesStored=journal.SeriesConflicts();
                 var result=new List<ReminderSyncConflictDisplay>();
-                if(stored.Count==0)
+                if(stored.Count==0&&seriesStored.Count==0)
                 {
                     db.Exec("COMMIT;");
                     return result.AsReadOnly();
