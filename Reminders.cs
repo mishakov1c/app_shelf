@@ -218,6 +218,11 @@ namespace AppShelf
         [DataMember(Name = "excludedSlots", EmitDefaultValue = false)]
         public string[] ExcludedSlots;
 
+        // Set only after the user rejects a remote deletion. The series stays
+        // on this device but is never projected or uploaded again.
+        [DataMember(Name = "syncLocalOnly", EmitDefaultValue = false)]
+        public bool SyncLocalOnly;
+
         internal static bool EqualSlots(string[] left, string[] right)
         {
             if (Object.ReferenceEquals(left, right)) return true;
@@ -247,6 +252,7 @@ namespace AppShelf
                 TaskCompleted == other.TaskCompleted && TaskSkipped == other.TaskSkipped &&
                 OriginalDueLocal == other.OriginalDueLocal && SkippedScheduledDueLocal == other.SkippedScheduledDueLocal && CompletedLocal == other.CompletedLocal &&
                 SkipReason == other.SkipReason && RestoredLocal == other.RestoredLocal && OccurrenceRepeat == other.OccurrenceRepeat &&
+                SyncLocalOnly == other.SyncLocalOnly &&
                 EqualSlots(ExcludedSlots, other.ExcludedSlots);
         }
 
@@ -263,6 +269,7 @@ namespace AppShelf
             TaskCompleted = other.TaskCompleted; TaskSkipped = other.TaskSkipped;
             OriginalDueLocal = other.OriginalDueLocal; SkippedScheduledDueLocal = other.SkippedScheduledDueLocal; CompletedLocal = other.CompletedLocal;
             SkipReason = other.SkipReason; RestoredLocal = other.RestoredLocal; OccurrenceRepeat = other.OccurrenceRepeat;
+            SyncLocalOnly = other.SyncLocalOnly;
             ExcludedSlots = other.ExcludedSlots == null ? null : (string[])other.ExcludedSlots.Clone();
         }
     }
@@ -291,6 +298,7 @@ namespace AppShelf
         internal static bool IsLocalOnly(ReminderItem row)
         {
             if (row == null) return true;
+            if (row.SyncLocalOnly) return true;
             if (!String.IsNullOrEmpty(row.ParentId)) return true;
             if (row.Repeat == "once" && (row.Snoozed ||
                 (row.OriginalDueLocal != null && row.OriginalDueLocal != row.DueLocal))) return true;
@@ -1376,6 +1384,89 @@ namespace AppShelf
                     .ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture);
             }
             catch(ArgumentOutOfRangeException) { return UiLanguage.T("неизвестно","unknown"); }
+        }
+
+        internal static string Changed(string value)
+        {
+            DateTime parsed;
+            return ReminderStore.TryParse(value,out parsed)
+                ?parsed.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture)
+                :UiLanguage.T("время не указано","time not recorded");
+        }
+
+        internal static string OccurrenceDetail(SqliteReminderStore.ReminderSyncConflictDisplay row)
+        {
+            return Title(row.Title) + "\n" + Slot(row.Original) + "\n" +
+                UiLanguage.T("На этом ПК: ", "On this PC: ") +
+                Action(row.LocalState,row.LocalEffective) + "\n" +
+                UiLanguage.T("Изменено на этом ПК: ", "Changed on this PC: ") + Changed(row.LocalChanged) + "\n" +
+                UiLanguage.T("В облаке: ", "In the cloud: ") +
+                Action(row.RemoteState,row.RemoteEffective) + "\n" +
+                UiLanguage.T("Изменено в облаке: ", "Changed in the cloud: ") + Changed(row.RemoteChanged) + "\n" +
+                Common(row);
+        }
+
+        internal static string SeriesDetail(SqliteReminderStore.ReminderSyncConflictDisplay row)
+        {
+            string local=SeriesSchedule(row,row.SeriesLocalPayload);
+            string remote=SeriesSchedule(row,row.SeriesRemotePayload);
+            string counts=row.OpenOccurrences+row.ClosedOccurrences==0?"":
+                UiLanguage.T("Срабатываний: открытых ","Occurrences: open ")+row.OpenOccurrences+
+                UiLanguage.T(", закрытых "," closed ")+row.ClosedOccurrences+".\n";
+            return Title(row.Title) + "\n" +
+                (row.SeriesKind=="delete"
+                    ? UiLanguage.T("Напоминание удалено на другом устройстве","The reminder was deleted on the other device")
+                    : UiLanguage.T("Расписание изменено на другом устройстве","The schedule was changed on the other device")) + "\n" +
+                UiLanguage.T("На этом ПК: ","On this PC: ")+local+"\n"+
+                UiLanguage.T("В облаке: ","In the cloud: ")+remote+"\n"+
+                counts+Common(row)+"\n"+
+                (row.SeriesKind=="delete"
+                    ? UiLanguage.T("Принять удаление: напоминание и его история будут удалены на всех устройствах. Оставить здесь: напоминание останется только на этом устройстве и перестанет синхронизироваться.",
+                        "Accept the deletion: the reminder and its history are removed on every device. Keep here: it stays only on this device and stops synchronizing.")
+                    : UiLanguage.T("Принять облачное расписание: незавершённые срабатывания вне нового расписания будут отменены, закрытая история сохранится. Оставить местное: расписание и история останутся, изменение уйдёт на другие устройства.",
+                        "Accept the cloud schedule: unfinished occurrences outside the new schedule are cancelled and closed history is kept. Keep local: the schedule and history stay and the change is sent to other devices."));
+        }
+
+        internal static string KeepLabel(SqliteReminderStore.ReminderSyncConflictDisplay row)
+        {
+            if(row.Kind=="series"&&row.SeriesKind=="delete")
+                return UiLanguage.T("Оставить здесь","Keep here");
+            return UiLanguage.T("Оставить мой вариант","Keep mine");
+        }
+
+        private static string Common(SqliteReminderStore.ReminderSyncConflictDisplay row)
+        {
+            return UiLanguage.T("Другое устройство: ","Other device: ")+Device(row.Device)+"\n"+
+                UiLanguage.T("Обнаружено: ","Detected: ")+Detected(row.Detected);
+        }
+
+        private static string SeriesSchedule(SqliteReminderStore.ReminderSyncConflictDisplay row,string payload)
+        {
+            if(payload==null) return UiLanguage.T("удалено","deleted");
+            try
+            {
+                var series=ReminderSyncPayload.DecodeSeries(new ReminderSyncEnvelope {
+                    Collection="reminders",RecordId=row.RecordId,DeviceId="display",Counter=1,
+                    SchemaVersion=1,Payload=payload });
+                DateTime due;
+                string when=ReminderStore.TryParse(series.DueLocal,out due)
+                    ?due.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture)
+                    :series.DueLocal;
+                return UiLanguage.T("расписание ","schedule ")+when+", "+RepeatText(series.Repeat);
+            }
+            catch(InvalidDataException) { return UiLanguage.T("расписание недоступно","schedule unavailable"); }
+            catch(System.Xml.XmlException) { return UiLanguage.T("расписание недоступно","schedule unavailable"); }
+        }
+
+        private static string RepeatText(string repeat)
+        {
+            if(repeat=="daily") return UiLanguage.T("ежедневно","daily");
+            if(repeat=="weekly") return UiLanguage.T("еженедельно","weekly");
+            if(repeat=="monthly") return UiLanguage.T("ежемесячно","monthly");
+            if(repeat=="yearly") return UiLanguage.T("ежегодно","yearly");
+            if(repeat=="hourly") return UiLanguage.T("каждый час","hourly");
+            if(repeat=="custom_weekdays") return UiLanguage.T("по дням недели","selected weekdays");
+            return UiLanguage.T("один раз","once");
         }
     }
 
@@ -3797,7 +3888,12 @@ namespace AppShelf
             ListBox list = new ListBox { MinHeight = 120, MaxHeight = 220, Margin = new Thickness(0, 0, 0, 10) };
             foreach (var row in _reminderSyncConflictRows)
                 list.Items.Add(new ListBoxItem {
-                    Content = ReminderConflictText.Title(row.Title) + " — " + ReminderConflictText.Slot(row.Original),
+                    Content = ReminderConflictText.Title(row.Title) + " — " +
+                        (row.Kind=="series"
+                            ? (row.SeriesKind=="delete"
+                                ? UiLanguage.T("удаление","deletion")
+                                : UiLanguage.T("расписание","schedule"))
+                            : ReminderConflictText.Slot(row.Original)),
                     Tag = row });
             body.Children.Add(list);
             TextBlock detail = Text("", 13, WhiteBrush);
@@ -3829,15 +3925,10 @@ namespace AppShelf
                 bool has = selected != null;
                 keep.IsEnabled = has;
                 accept.IsEnabled = has;
-                detail.Text = !has ? "" : ReminderConflictText.Title(selected.Title) + "\n" +
-                    ReminderConflictText.Slot(selected.Original) + "\n" +
-                    UiLanguage.T("На этом ПК: ", "On this PC: ") +
-                    ReminderConflictText.Action(selected.LocalState,selected.LocalEffective) + "\n" +
-                    UiLanguage.T("В облаке: ", "In the cloud: ") +
-                    ReminderConflictText.Action(selected.RemoteState,selected.RemoteEffective) + "\n" +
-                    UiLanguage.T("Другое устройство: ", "Other device: ") +
-                    ReminderConflictText.Device(selected.Device) + "\n" +
-                    UiLanguage.T("Обнаружено: ", "Detected: ") + ReminderConflictText.Detected(selected.Detected);
+                if (selected != null) keep.Content = ReminderConflictText.KeepLabel(selected);
+                detail.Text = !has ? "" : selected.Kind=="series"
+                    ? ReminderConflictText.SeriesDetail(selected)
+                    : ReminderConflictText.OccurrenceDetail(selected);
             };
             list.SelectionChanged += delegate { update(); };
             keep.IsEnabled = false;
@@ -3852,7 +3943,12 @@ namespace AppShelf
                     list.Items.Clear();
                     foreach (var row in _reminderSyncConflictRows)
                         list.Items.Add(new ListBoxItem {
-                            Content = ReminderConflictText.Title(row.Title) + " — " + ReminderConflictText.Slot(row.Original),
+                            Content = ReminderConflictText.Title(row.Title) + " — " +
+                                (row.Kind=="series"
+                                    ? (row.SeriesKind=="delete"
+                                        ? UiLanguage.T("удаление","deletion")
+                                        : UiLanguage.T("расписание","schedule"))
+                                    : ReminderConflictText.Slot(row.Original)),
                             Tag = row });
                     if (list.Items.Count != 0) list.SelectedIndex = 0;
                     else { selected = null; detail.Text = ""; }
@@ -3882,17 +3978,22 @@ namespace AppShelf
                         if (applied is ReminderSyncApplyResult) ReloadRemindersAfterCloudSync();
                         return applied;
                     });
-                    var result = client.ResolveConflict(row.RecordId, keepLocal, row.RemoteObject);
+                    var result = row.Kind=="series"
+                        ? client.ResolveSeriesConflict(row.RecordId, keepLocal, row.RemoteObject)
+                        : client.ResolveConflict(row.RecordId, keepLocal, row.RemoteObject);
                     string text;
                     if (result.Status == "resolved")
-                        text = (keepLocal
-                            ? UiLanguage.T("Ваш вариант сохранён и отправлен. ", "Your variant is saved and uploaded. ")
-                            : UiLanguage.T("Принят облачный вариант. ", "The cloud variant is applied. ")) +
+                        text = (row.Kind=="series"&&row.SeriesKind=="delete"&&keepLocal
+                            ? UiLanguage.T("Напоминание оставлено только на этом устройстве. ",
+                                "The reminder is kept only on this device. ")
+                            : keepLocal
+                                ? UiLanguage.T("Ваш вариант сохранён и отправлен. ", "Your variant is saved and uploaded. ")
+                                : UiLanguage.T("Принят облачный вариант. ", "The cloud variant is applied. ")) +
                             UiLanguage.T("Получено: ", "Received: ") + (result.Pass == null ? 0 : result.Pass.Applied) +
                             UiLanguage.T(", отправлено: ", ", uploaded: ") + (result.Pass == null ? 0 : result.Pass.Uploaded) + ".";
                     else if (result.Status == "unsupported")
-                        text = UiLanguage.T("Срабатывание больше не входит в расписание. Примите облачный вариант.",
-                            "The occurrence is no longer in the schedule. Accept the cloud variant.");
+                        text = UiLanguage.T("Это изменение нельзя сохранить местным. Примите облачный вариант.",
+                            "This change cannot be kept locally. Accept the cloud variant.");
                     else
                         text = UiLanguage.T("Запись изменилась. Показан актуальный конфликт.",
                             "The record changed. The current conflict is shown.");

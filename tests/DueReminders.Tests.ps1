@@ -1859,7 +1859,12 @@ public static class DueReminderTests
         moved.DueLocal="2026-12-13T22:04:00"; peer.Save(copy);
         Assert(!peer.DisconnectSync(peer.ReadSyncBinding(),delegate { throw new Exception("Lost pending action"); }),
             "Disconnected before checking offline edits");
-        var remote=new ReminderSlotAction { Id=moved.Id,Series=book.Id,Original=book.DueLocal,State="skipped" };
+        // A beta.5 phone replies to the exact PC revision it saw.
+        string snoozeName=cloud.FindObjectForRecord(postponed.Id,true);
+        var snooze=ReminderSyncEnvelope.Decode(snoozeName,cloud.Read(snoozeName));
+        var remote=new ReminderSlotAction { Id=moved.Id,Series=book.Id,Original=book.DueLocal,State="skipped",
+            BaseCounter=snooze.Counter.ToString(),BaseDevice=snooze.DeviceId,
+            ChangedLocal=ReminderStore.ToValue(DateTime.Now) };
         cloud.Put(new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=moved.Id,DeviceId="phone",
             Counter=100,SchemaVersion=1,Payload=remote.Encode() });
         var conflict=b.Synchronize();
