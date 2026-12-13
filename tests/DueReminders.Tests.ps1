@@ -1951,7 +1951,7 @@ public static class DueReminderTests
         var row=rows[0];
         Assert(row.Title=="book"&&row.Original=="13.12.2026 08:00","Conflict row lost the reminder or slot");
         Assert(row.Local=="выполнено"&&row.Remote.Contains("отложено")&&row.Remote.Contains("21:04"),
-            "Conflict row did not describe both actions");
+            "Conflict row did not describe both actions: local="+row.Local+" remote="+row.Remote);
         Assert(row.Device.Length!=0&&row.Detected.Length!=0,"Conflict row lost device or detection time");
         var repeated=pair.B.Synchronize();
         Assert(repeated.ConflictCount==1&&pair.Phone.ReadSyncConflicts().Count==1,"Repeated pass lost the conflict");
