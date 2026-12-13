@@ -2775,6 +2775,14 @@ namespace AppShelf
                     !String.Equals(local.DeviceId,conflict.LocalDevice,StringComparison.Ordinal)||
                     local.Counter!=conflict.LocalCounter)
                 { db.Exec("COMMIT;"); return "stale"; }
+                // The document may already contain a newer local action that the
+                // journal has not seen yet; never overwrite it with an old one.
+                var projected=ProjectOccurrence(current,recordId);
+                var stored=ReminderSlotAction.Decode(new ReminderSyncEnvelope {
+                    Collection="reminder_occurrences",RecordId=recordId,Payload=conflict.LocalPayload,
+                    DeviceId=conflict.LocalDevice,Counter=Math.Max(1,conflict.LocalCounter),SchemaVersion=1 });
+                if(stored==null||projected==null||!ReminderSlotAction.Same(projected,stored))
+                { db.Exec("COMMIT;"); return "stale"; }
                 if(keepLocal)
                 {
                     journal.DeleteOutboxEntry("reminder_occurrences",recordId);
@@ -2866,6 +2874,19 @@ namespace AppShelf
                 db.Exec("COMMIT;");
                 return result.AsReadOnly();
             }
+        }
+
+        private static ReminderSlotAction ProjectOccurrence(ReminderDocument document,string recordId)
+        {
+            ReminderItem row=document.Reminders.Find(delegate(ReminderItem item) { return item.Id==recordId; });
+            if(row==null) return null;
+            string parentId=String.IsNullOrEmpty(row.ParentId)?row.Id:row.ParentId;
+            ReminderItem parent=document.Reminders.Find(delegate(ReminderItem item) { return item.Id==parentId; });
+            if(parent==null) return null;
+            string original=row.OriginalDueLocal??(parent==row?row.SyncAnchorLocal??row.DueLocal:null);
+            DateTime slot;
+            if(!ReminderStore.TryParse(original,out slot)||slot.Second!=0) return null;
+            return ReminderSlotAction.Project(row,parent,slot);
         }
 
         private static void RequireCompleteHistory(ReminderSqlSyncJournal journal,

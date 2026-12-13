@@ -2015,6 +2015,27 @@ public static class DueReminderTests
         Assert(ReminderStore.IsTaskCompleted(stalePair.Phone.ReadSnapshot(out staleRev).Reminders.Find(
             delegate(ReminderItem item){return item.Id==stalePair.Id;})),"Stale decision changed the local action");
 
+        // A local edit made while the dialog is open also invalidates the decision.
+        var localPair=CreateConflictPair(Path.Combine(root,"local-stale"),morning);
+        Assert(localPair.B.Synchronize().ConflictCount==1,"Local-stale fixture did not conflict");
+        var localRow=localPair.Phone.ReadSyncConflicts()[0];
+        long localRev;
+        var localDoc=localPair.Phone.ReadSnapshot(out localRev);
+        var localAction=localDoc.Reminders.Find(delegate(ReminderItem item){return item.Id==localPair.Id;});
+        localAction.DueLocal="2026-12-13T08:15:00";
+        localPair.Phone.Save(localDoc);
+        var localRefused=localPair.B.ResolveConflict(localRow.RecordId,true,localRow.RemoteObject);
+        Assert(localRefused.Status=="stale","Changed local action was overwritten");
+        var localRefreshed=localPair.Phone.ReadSyncConflicts();
+        Assert(localRefreshed.Count==1&&localRefreshed[0].LocalEffective=="2026-12-13T08:15:00",
+            "Refreshed conflict did not show the changed local action");
+        Assert(localPair.B.ResolveConflict(localRefreshed[0].RecordId,true,localRefreshed[0].RemoteObject).Status=="resolved",
+            "Changed local conflict could not be resolved");
+        long localAfterRev;
+        Assert(localPair.Phone.ReadSnapshot(out localAfterRev).Reminders.Find(
+            delegate(ReminderItem item){return item.Id==localPair.Id;}).DueLocal=="2026-12-13T08:15:00",
+            "Resolved local action was lost");
+
         // The conflict and the decision survive an application restart.
         var restart=CreateConflictPair(Path.Combine(root,"restart"),morning);
         Assert(restart.B.Synchronize().ConflictCount==1,"Restart fixture did not conflict");
