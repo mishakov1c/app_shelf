@@ -1988,7 +1988,7 @@ public static class DueReminderTests
         long acceptRev;
         var phoneLive=accept.Phone.ReadSnapshot(out acceptRev);
         var chosen=phoneLive.Reminders.Find(delegate(ReminderItem item){return item.Id==accept.Id;});
-        Assert(chosen!=null&&chosen.DueLocal==ReminderStore.ToValue(morning.AddMinutes(784))&&!chosen.TaskCompleted,
+        Assert(chosen!=null&&chosen.DueLocal==ReminderStore.ToValue(morning.AddMinutes(784))&&chosen.TaskCompleted!=true,
             "Accept-cloud did not apply the cloud action");
         var pcUnchanged=accept.Pc.ReadSnapshot(out acceptRev);
         Assert(pcUnchanged.Reminders.Find(delegate(ReminderItem item){return item.Id==accept.Id;}).DueLocal==
