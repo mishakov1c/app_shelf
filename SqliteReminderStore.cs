@@ -2635,8 +2635,14 @@ namespace AppShelf
         {
             result.Conflicts.Add(new ReminderSyncConflict(id,"occurrence",reason));
             if(local==null||remote==null) return;
+            string localPayload=local.Encode();
             ReminderSyncEnvelope current=journal.Current("reminder_occurrences",id);
-            if(current==null||current.Payload==null||String.IsNullOrEmpty(remote.DeviceId)) return;
+            // A local action may not be journaled yet: MergeSlots usually does
+            // this for an uncontested edit. A conflict still needs a concrete
+            // local revision so the user can keep it or drop it explicitly.
+            if(current==null||current.Payload==null||current.Payload!=localPayload)
+                current=journal.RecordLocal("reminder_occurrences",id,localPayload);
+            if(current==null||String.IsNullOrEmpty(remote.DeviceId)) return;
             string objectName=remote.ObjectName();
             var previous=journal.FindConflict(id);
             long detected=previous!=null&&previous.LocalPayload==current.Payload&&
