@@ -51,7 +51,7 @@ namespace AppShelf
             var localWire=new Dictionary<string,string>(StringComparer.Ordinal);
             var remoteIds=new HashSet<string>(StringComparer.Ordinal);
             var deleted=new HashSet<string>(StringComparer.Ordinal);
-            if(remoteOccurrenceCount!=0) plan.conflicts.Add("Remote occurrence mapping is not supported yet.");
+            if(remoteOccurrenceCount!=0) plan.conflicts.Add("Invalid remote occurrence identity or payload.");
             foreach(ReminderItem row in local.Reminders)
             {
                 allLocal.Add(row.Id);
@@ -329,6 +329,8 @@ namespace AppShelf
             row.PendingAlert=false; row.CompletedLocal=null; row.RestoredLocal=null;
             row.SkipReason=row.TaskSkipped?"manual":null; row.SkippedScheduledDueLocal=null;
             row.Snoozed=State=="moved"||State=="snoozed";
+            bool restored=existing!=null&&ReminderStore.IsTaskClosed(existing)&&State=="moved";
+            if(restored) row.RestoredLocal=ReminderStore.ToValue(DateTime.Now);
             row.Active=row.Snoozed&&root.ExplicitlyActive!=false&&due>DateTime.Now;
             if(once) { row.SyncAnchorLocal=Original; row.OnceDeliveryConsumed=!row.Active; }
             if(!ReminderStore.IsValid(row)||!ReminderStore.IsValid(updated)) return false;
@@ -1423,7 +1425,8 @@ namespace AppShelf
             var deleted=new List<string>();
             int occurrences=0;
             foreach(var entry in all.Values)
-                if(entry.Collection=="reminder_occurrences") occurrences++;
+                if(entry.Collection=="reminder_occurrences"&&entry.Payload!=null&&
+                    ReminderSlotAction.Decode(entry)==null) occurrences++;
             foreach(var entry in LatestSeries(all,null).Values)
             {
                 if(entry.Payload==null) deleted.Add(entry.RecordId);
@@ -2660,7 +2663,7 @@ namespace AppShelf
                 merged.Title=candidate.Title; merged.Favorite=candidate.Favorite;
                 merged.ExplicitlyActive=candidate.Active;
                 merged.SyncAnchorLocal=existing.SyncAnchorLocal??existing.DueLocal;
-                bool consumed=existing.Repeat=="once"&&existing.OnceDeliveryConsumed==true;
+                bool consumed=existing.Repeat=="once"&&(existing.OnceDeliveryConsumed==true||ReminderStore.IsTaskClosed(existing));
                 merged.Active=candidate.Active&&!consumed;
                 if(!candidate.Active) merged.PendingAlert=false;
             }

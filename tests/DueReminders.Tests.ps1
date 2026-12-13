@@ -1862,6 +1862,22 @@ public static class DueReminderTests
             delegate(ReminderItem r){return r.Id==postponed.Id;}).DueLocal==moved.DueLocal,"Concurrent edit overwritten");
         Assert(a.Synchronize().Applied==1&&pc.ReadSnapshot(out rev).Reminders.Find(
             delegate(ReminderItem r){return r.Id==postponed.Id;}).TaskSkipped,"Independent phone skip not applied");
+        var restored=pc.ReadSnapshot(out rev);
+        var closed=restored.Reminders.Find(delegate(ReminderItem r){return r.Id==done.Id;});
+        closed.TaskCompleted=false; closed.CompletedLocal=null; closed.RestoredLocal="2026-12-13T18:25:00";
+        pc.Save(restored);
+        Assert(a.Synchronize().Uploaded==1,"Restore was not journaled");
+        var replay=b.Synchronize();
+        Assert(replay.Applied==1&&replay.ConflictCount==1&&!ReminderStore.IsTaskClosed(peer.ReadSnapshot(out rev)
+            .Reminders.Find(delegate(ReminderItem r){return r.Id==done.Id;})),"Conflict blocked a separate restore");
+        var bad=new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId="occ-invalid",DeviceId="broken",
+            Counter=150,SchemaVersion=1,Payload=remote.Encode() };
+        cloud.Put(bad);
+        path=Path.Combine(folder,"invalid.sqlite");
+        SqliteReminderStore.Create(path,new ReminderDocument());
+        var invalid=new ReminderSyncClient(new SqliteReminderStore(path),cloud);
+        Assert(!invalid.PrepareFirstSync(Path.Combine(folder,"invalid-before.sqlite")).CanProceed,
+            "Preview accepted mismatched slot identity");
         Console.WriteLine("PASS: slot migration 08:00 to 21:04, completion, replay and concurrent actions");
     }
 

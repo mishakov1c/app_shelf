@@ -4169,7 +4169,12 @@ namespace AppShelf
                             var document = client.ConfirmFirstSync(prepared);
                             // Upload local rows after the additive merge; a failed
                             // upload leaves the durable outbox for the next pass.
-                            try { ReminderSyncHealth.Record(client.Synchronize(), null); }
+                            try
+                            {
+                                var pass = client.Synchronize();
+                                ReminderSyncHealth.Record(pass, null);
+                                if (pass.ConflictCount > 0) uploadFailure = ReminderSyncConflictSummary(pass);
+                            }
                             catch (Exception uploadError) {
                                 ReminderSyncHealth.Record(null, uploadError);
                                 uploadFailure = SafeReminderSyncError(uploadError);
