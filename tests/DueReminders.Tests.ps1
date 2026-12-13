@@ -1950,7 +1950,9 @@ public static class DueReminderTests
         Assert(rows.Count==1,"Conflict was not stored for the dialog");
         var row=rows[0];
         Assert(row.Title=="book"&&row.Original=="13.12.2026 08:00","Conflict row lost the reminder or slot");
-        Assert(row.Local=="выполнено"&&row.Remote.Contains("отложено")&&row.Remote.Contains("21:04"),
+        // Unicode escapes keep the expectation independent of the script encoding.
+        Assert(row.Local=="\u0432\u044b\u043f\u043e\u043b\u043d\u0435\u043d\u043e"&&
+            row.Remote.Contains("\u043e\u0442\u043b\u043e\u0436\u0435\u043d\u043e")&&row.Remote.Contains("21:04"),
             "Conflict row did not describe both actions: local="+row.Local+" remote="+row.Remote);
         Assert(row.Device.Length!=0&&row.Detected.Length!=0,"Conflict row lost device or detection time");
         var repeated=pair.B.Synchronize();
