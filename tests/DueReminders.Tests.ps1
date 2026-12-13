@@ -1949,12 +1949,11 @@ public static class DueReminderTests
         var rows=pair.Phone.ReadSyncConflicts();
         Assert(rows.Count==1,"Conflict was not stored for the dialog");
         var row=rows[0];
-        Assert(row.Title=="book"&&row.Original=="13.12.2026 08:00","Conflict row lost the reminder or slot");
-        // Unicode escapes keep the expectation independent of the script encoding.
-        Assert(row.Local=="\u0432\u044b\u043f\u043e\u043b\u043d\u0435\u043d\u043e"&&
-            row.Remote.Contains("\u043e\u0442\u043b\u043e\u0436\u0435\u043d\u043e")&&row.Remote.Contains("21:04"),
-            "Conflict row did not describe both actions: local="+row.Local+" remote="+row.Remote);
-        Assert(row.Device.Length!=0&&row.Detected.Length!=0,"Conflict row lost device or detection time");
+        Assert(row.Title=="book"&&row.Original=="2026-12-13T08:00:00","Conflict row lost the reminder or slot");
+        Assert(row.LocalState=="completed"&&row.RemoteState=="snoozed"&&
+            row.RemoteEffective=="2026-12-13T21:04:00",
+            "Conflict row did not describe both actions: local="+row.LocalState+" remote="+row.RemoteState+"/"+row.RemoteEffective);
+        Assert(row.Device.Length!=0&&row.Detected>0,"Conflict row lost device or detection time");
         var repeated=pair.B.Synchronize();
         Assert(repeated.ConflictCount==1&&pair.Phone.ReadSyncConflicts().Count==1,"Repeated pass lost the conflict");
         Assert(pair.Phone.ReadSyncConflicts()[0].Detected==row.Detected,"Repeated pass reset the detection time");
@@ -2010,7 +2009,8 @@ public static class DueReminderTests
         var refused=stalePair.B.ResolveConflict(staleRow.RecordId,true,staleRow.RemoteObject);
         Assert(refused.Status=="stale","Outdated decision was applied");
         var refreshed=stalePair.Phone.ReadSyncConflicts();
-        Assert(refreshed.Count==1&&refreshed[0].RemoteObject!=staleRow.RemoteObject&&refreshed[0].Remote.Contains("21:34"),
+        Assert(refreshed.Count==1&&refreshed[0].RemoteObject!=staleRow.RemoteObject&&
+            refreshed[0].RemoteEffective=="2026-12-13T21:34:00",
             "Refreshed conflict did not show the current cloud action");
         Assert(ReminderStore.IsTaskCompleted(stalePair.Phone.ReadSnapshot(out staleRev).Reminders.Find(
             delegate(ReminderItem item){return item.Id==stalePair.Id;})),"Stale decision changed the local action");

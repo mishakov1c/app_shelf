@@ -1331,6 +1331,54 @@ namespace AppShelf
         }
     }
 
+    // Localized presentation of a stored occurrence conflict.
+    internal static class ReminderConflictText
+    {
+        internal static string Title(string value)
+        {
+            return String.IsNullOrEmpty(value)?UiLanguage.T("Напоминание","Reminder"):value;
+        }
+
+        internal static string Slot(string value)
+        {
+            DateTime parsed;
+            return ReminderStore.TryParse(value,out parsed)
+                ?parsed.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture)
+                :UiLanguage.T("срабатывание","occurrence");
+        }
+
+        internal static string Action(string state,string effective)
+        {
+            if(String.IsNullOrEmpty(state)) return UiLanguage.T("нет действия","no action");
+            DateTime parsed;
+            string at=ReminderStore.TryParse(effective,out parsed)
+                ?parsed.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture):null;
+            if(state=="completed") return UiLanguage.T("выполнено","completed");
+            if(state=="skipped") return UiLanguage.T("пропущено","skipped");
+            if(state=="moved") return at==null?UiLanguage.T("перенесено","moved"):
+                String.Format(UiLanguage.T("перенесено на {0}","moved to {0}"),at);
+            return at==null?UiLanguage.T("отложено","snoozed"):
+                String.Format(UiLanguage.T("отложено до {0}","snoozed until {0}"),at);
+        }
+
+        internal static string Device(string device)
+        {
+            if(String.IsNullOrEmpty(device)) return UiLanguage.T("неизвестно","unknown");
+            return device.Length<=8?device:device.Substring(0,8)+"…";
+        }
+
+        internal static string Detected(long ticks)
+        {
+            if(ticks<=0) return UiLanguage.T("неизвестно","unknown");
+            try
+            {
+                return new DateTime(ticks,DateTimeKind.Utc).ToLocalTime()
+                    .ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture);
+            }
+            catch(ArgumentOutOfRangeException) { return UiLanguage.T("неизвестно","unknown"); }
+        }
+    }
+
     public sealed partial class MainWindow
     {
         private ReminderDocument _reminderDocument;
@@ -3720,9 +3768,9 @@ namespace AppShelf
                 rows = new List<SqliteReminderStore.ReminderSyncConflictDisplay>();
             }
             _reminderSyncConflictRows = rows;
-            _reminderSyncConflicts.Text = rows.Count == 0 ? "" : UiLanguage.T(
-                "Конфликты действий: " + rows.Count + ". Напоминания не изменены, остальные записи синхронизируются.",
-                "Action conflicts: " + rows.Count + ". Reminders are unchanged; other records keep syncing.");
+            _reminderSyncConflicts.Text = rows.Count == 0 ? "" : String.Format(UiLanguage.T(
+                "Конфликты действий: {0}. Напоминания не изменены, остальные записи синхронизируются.",
+                "Action conflicts: {0}. Reminders are unchanged; other records keep syncing."), rows.Count);
             if (_reminderSyncResolve != null)
                 _reminderSyncResolve.IsEnabled = rows.Count != 0 && Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) == 0;
         }
@@ -3748,7 +3796,9 @@ namespace AppShelf
 
             ListBox list = new ListBox { MinHeight = 120, MaxHeight = 220, Margin = new Thickness(0, 0, 0, 10) };
             foreach (var row in _reminderSyncConflictRows)
-                list.Items.Add(new ListBoxItem { Content = row.Title + " — " + row.Original, Tag = row });
+                list.Items.Add(new ListBoxItem {
+                    Content = ReminderConflictText.Title(row.Title) + " — " + ReminderConflictText.Slot(row.Original),
+                    Tag = row });
             body.Children.Add(list);
             TextBlock detail = Text("", 13, WhiteBrush);
             detail.TextWrapping = TextWrapping.Wrap;
@@ -3779,11 +3829,15 @@ namespace AppShelf
                 bool has = selected != null;
                 keep.IsEnabled = has;
                 accept.IsEnabled = has;
-                detail.Text = !has ? "" : selected.Title + "\n" + selected.Original + "\n" +
-                    UiLanguage.T("На этом ПК: ", "On this PC: ") + selected.Local + "\n" +
-                    UiLanguage.T("В облаке: ", "In the cloud: ") + selected.Remote + "\n" +
-                    UiLanguage.T("Другое устройство: ", "Other device: ") + selected.Device + "\n" +
-                    UiLanguage.T("Обнаружено: ", "Detected: ") + selected.Detected;
+                detail.Text = !has ? "" : ReminderConflictText.Title(selected.Title) + "\n" +
+                    ReminderConflictText.Slot(selected.Original) + "\n" +
+                    UiLanguage.T("На этом ПК: ", "On this PC: ") +
+                    ReminderConflictText.Action(selected.LocalState,selected.LocalEffective) + "\n" +
+                    UiLanguage.T("В облаке: ", "In the cloud: ") +
+                    ReminderConflictText.Action(selected.RemoteState,selected.RemoteEffective) + "\n" +
+                    UiLanguage.T("Другое устройство: ", "Other device: ") +
+                    ReminderConflictText.Device(selected.Device) + "\n" +
+                    UiLanguage.T("Обнаружено: ", "Detected: ") + ReminderConflictText.Detected(selected.Detected);
             };
             list.SelectionChanged += delegate { update(); };
             keep.IsEnabled = false;
@@ -3797,7 +3851,9 @@ namespace AppShelf
                 {
                     list.Items.Clear();
                     foreach (var row in _reminderSyncConflictRows)
-                        list.Items.Add(new ListBoxItem { Content = row.Title + " — " + row.Original, Tag = row });
+                        list.Items.Add(new ListBoxItem {
+                            Content = ReminderConflictText.Title(row.Title) + " — " + ReminderConflictText.Slot(row.Original),
+                            Tag = row });
                     if (list.Items.Count != 0) list.SelectedIndex = 0;
                     else { selected = null; detail.Text = ""; }
                 }

@@ -2820,11 +2820,13 @@ namespace AppShelf
 
         internal sealed class ReminderSyncConflictDisplay
         {
-            internal string RecordId,RemoteObject,Title,Original,Local,Remote,Device,Detected;
+            internal string RecordId,RemoteObject,Title,Original,Device;
+            internal string LocalState,LocalEffective,RemoteState,RemoteEffective;
+            internal long Detected;
         }
 
-        // Read-only view for the conflict dialog. Descriptions are derived from
-        // the stored payload text, never from the live schedule.
+        // Raw conflict data for the UI. Localized text is built in Reminders.cs
+        // so the storage layer never contains user-facing literals.
         internal IList<ReminderSyncConflictDisplay> ReadSyncConflicts()
         {
             lock(gate)
@@ -2851,53 +2853,19 @@ namespace AppShelf
                     result.Add(new ReminderSyncConflictDisplay {
                         RecordId=row.RecordId,
                         RemoteObject=row.RemoteObject??"",
-                        Title=title==null||String.IsNullOrEmpty(title.Title)?"Напоминание":title.Title,
-                        Original=DescribeSlot(identity==null?null:identity.Original),
-                        Local=DescribeAction(localAction),
-                        Remote=DescribeAction(remoteAction),
-                        Device=DescribeDevice(row.RemoteDevice),
-                        Detected=DescribeDetected(row.Detected)
+                        Title=title==null?null:title.Title,
+                        Original=identity==null?null:identity.Original,
+                        LocalState=localAction==null?null:localAction.State,
+                        LocalEffective=localAction==null?null:localAction.Effective,
+                        RemoteState=remoteAction==null?null:remoteAction.State,
+                        RemoteEffective=remoteAction==null?null:remoteAction.Effective,
+                        Device=row.RemoteDevice,
+                        Detected=row.Detected
                     });
                 }
                 db.Exec("COMMIT;");
                 return result.AsReadOnly();
             }
-        }
-
-        private static string DescribeSlot(string value)
-        {
-            DateTime parsed;
-            return ReminderStore.TryParse(value,out parsed)
-                ?parsed.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture):"срабатывание";
-        }
-
-        private static string DescribeAction(ReminderSlotAction action)
-        {
-            if(action==null) return "нет действия";
-            DateTime due;
-            string at=ReminderStore.TryParse(action.Effective,out due)
-                ?due.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture):null;
-            switch(action.State)
-            {
-                case "completed": return "выполнено";
-                case "skipped": return "пропущено";
-                case "moved": return at==null?"перенесено":"перенесено на "+at;
-                default: return at==null?"отложено":"отложено до "+at;
-            }
-        }
-
-        private static string DescribeDevice(string device)
-        {
-            return String.IsNullOrEmpty(device)? "неизвестно":
-                device.Length<=8?device:device.Substring(0,8)+"…";
-        }
-
-        private static string DescribeDetected(long ticks)
-        {
-            if(ticks<=0) return "неизвестно";
-            try { return new DateTime(ticks,DateTimeKind.Utc).ToLocalTime()
-                .ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture); }
-            catch(ArgumentOutOfRangeException) { return "неизвестно"; }
         }
 
         private static void RequireCompleteHistory(ReminderSqlSyncJournal journal,
