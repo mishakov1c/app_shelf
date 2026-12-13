@@ -2323,7 +2323,7 @@ public static class DueReminderTests
         book=HistoryItem("book","daily",morning);
         var document=new ReminderDocument { HistoryStartedLocal="2026-12-01T00:00:00" };
         document.Reminders.Add(ReminderStore.AfterOccurrence(book,morning));
-        closed=ClosedOccurrence("book-done",book.Id,"daily",morning,false);
+        closed=ClosedOccurrence("book-done",book.Id,"daily",morning.AddDays(-1),false);
         document.Reminders.Add(closed);
         pending=HistoryItem(ReminderStore.OccurrenceId(book,morning),"once",morning.AddMinutes(784));
         pending.ParentId=book.Id; pending.OriginalDueLocal=book.DueLocal; pending.Snoozed=true;
@@ -2352,7 +2352,9 @@ public static class DueReminderTests
         cloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId="book",DeviceId="phone",
             Counter=100,SchemaVersion=1,Payload=ReminderSyncSeries.Project(weekly).Encode() });
         var conflict=client.Synchronize();
-        Assert(conflict.ConflictCount==1&&conflict.Uploaded==0,"Remote schedule change was not a conflict");
+        Assert(conflict.ConflictCount==1&&conflict.Uploaded==0,
+            "Remote schedule change was not a conflict: conflicts="+conflict.ConflictCount+
+            " uploaded="+conflict.Uploaded+" stored="+store.ReadSyncConflicts().Count);
         var rows=store.ReadSyncConflicts();
         Assert(rows.Count==1&&rows[0].Kind=="series","Series conflict was not stored");
         long revision;
