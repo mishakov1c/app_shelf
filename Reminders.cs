@@ -16,6 +16,87 @@ using System.Windows.Threading;
 
 namespace AppShelf
 {
+    // Per-profile operational status. Never serialize a URL, exception, credential or reminder.
+    [DataContract]
+    internal sealed class ReminderSyncHealth
+    {
+        private static readonly object Gate = new object();
+        [DataMember] internal bool Paused;
+        [DataMember] internal long LastSuccessUtc;
+        [DataMember] internal string[] Errors;
+        [DataMember] internal bool LastFailed;
+        [DataMember] internal bool Incomplete;
+
+        private static string StatePath { get { return Path.Combine(ConfigStore.DirectoryPath, "reminders-sync-status.json"); } }
+
+        internal static ReminderSyncHealth Read()
+        {
+            lock (Gate)
+            {
+                if (!File.Exists(StatePath)) return new ReminderSyncHealth();
+                try
+                {
+                    if (new FileInfo(StatePath).Length > 16384) throw new InvalidDataException();
+                    using (var stream = File.OpenRead(StatePath))
+                    {
+                        var state = (ReminderSyncHealth)new DataContractJsonSerializer(typeof(ReminderSyncHealth)).ReadObject(stream);
+                        if (state == null || state.LastSuccessUtc < 0 || state.LastSuccessUtc > DateTime.MaxValue.Ticks ||
+                            (state.Errors != null && state.Errors.Length > 5)) throw new InvalidDataException();
+                        return state;
+                    }
+                }
+                catch (Exception) { return new ReminderSyncHealth { Paused = true }; }
+            }
+        }
+
+        private static void Update(Action<ReminderSyncHealth> change)
+        {
+            lock (Gate)
+            {
+                var state = Read();
+                change(state);
+                Directory.CreateDirectory(ConfigStore.DirectoryPath);
+                string temp = StatePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        new DataContractJsonSerializer(typeof(ReminderSyncHealth)).WriteObject(stream, state);
+                        stream.Flush(true);
+                    }
+                    if (File.Exists(StatePath)) File.Replace(temp, StatePath, null);
+                    else File.Move(temp, StatePath);
+                }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
+            }
+        }
+
+        internal static void Pause(bool pause) { Update(delegate(ReminderSyncHealth state) { state.Paused = pause; }); }
+
+        internal static void Record(ReminderSyncPassResult pass, Exception error)
+        {
+            try
+            {
+                Update(delegate(ReminderSyncHealth state)
+                {
+                    state.LastFailed = error != null;
+                    if (error == null)
+                    {
+                        state.Incomplete = pass.MorePending || pass.ConflictCount != 0;
+                        if (!state.Incomplete) state.LastSuccessUtc = DateTime.UtcNow.Ticks;
+                        return;
+                    }
+                    var errors = new List<string>(state.Errors ?? new string[0]);
+                    errors.Insert(0, DateTime.Now.ToString("dd.MM HH:mm:ss", CultureInfo.InvariantCulture) + " · " +
+                        MainWindow.SafeReminderSyncError(error));
+                    if (errors.Count > 5) errors.RemoveRange(5, errors.Count - 5);
+                    state.Errors = errors.ToArray();
+                });
+            }
+            catch (Exception) { ConfigStore.Log(new IOException("Could not save local sync status.")); }
+        }
+    }
+
     [DataContract]
     public sealed class ReminderItem
     {
@@ -1270,6 +1351,19 @@ namespace AppShelf
         private Button _reminderSyncConfirm;
         private TextBlock _reminderSyncStatus;
         private TextBlock _reminderSyncPreview;
+        private TextBlock _reminderSyncHealthText;
+        private TextBlock _reminderSyncErrors;
+        private void RefreshSyncHealth()
+        {
+            if (_reminderSyncHealthText == null) return;
+            var state = ReminderSyncHealth.Read();
+            string last = state.LastSuccessUtc == 0 ? UiLanguage.T("ещё не было", "not yet") :
+                new DateTime(state.LastSuccessUtc, DateTimeKind.Utc).ToLocalTime().ToString("dd.MM HH:mm:ss");
+            _reminderSyncHealthText.Text = UiLanguage.T("Последний успешный обмен: ", "Last successful sync: ") + last;
+            if (state.LastFailed) _reminderSyncHealthText.Text += UiLanguage.T(" · ошибка", " · error");
+            else if (state.Incomplete) _reminderSyncHealthText.Text += UiLanguage.T(" · есть необработанные изменения", " · incomplete");
+            _reminderSyncErrors.Text = String.Join("\n", state.Errors ?? new string[0]);
+        }
         private ReminderSyncFirstPreview _reminderSyncPrepared;
         private ReminderSyncSettings _reminderSyncSettings;
         private DispatcherTimer _reminderSyncTimer;
@@ -3619,7 +3713,13 @@ namespace AppShelf
                 if (result is ReminderSyncApplyResult) ReloadRemindersAfterCloudSync();
                 return result;
             });
-            return client.Synchronize();
+            try
+            {
+                var result = client.Synchronize();
+                ReminderSyncHealth.Record(result, null);
+                return result;
+            }
+            catch (Exception error) { ReminderSyncHealth.Record(null, error); throw; }
         }
 
         // Never let a failed cloud request block the local reminder UI.
@@ -3629,7 +3729,7 @@ namespace AppShelf
             ReminderSyncSettings settings;
             try { settings = ReminderSyncSettings.Load(); }
             catch (Exception error) { ConfigStore.Log(new IOException(SafeReminderSyncError(error))); Interlocked.Exchange(ref _reminderSyncBusy, 0); return; }
-            if (settings == null || !settings.IsConfigured)
+            if (settings == null || !settings.IsConfigured || (!manual && ReminderSyncHealth.Read().Paused))
             {
                 Interlocked.Exchange(ref _reminderSyncBusy, 0);
                 return;
@@ -3647,6 +3747,7 @@ namespace AppShelf
                         if (manual) SetReminderSyncStatus(UiLanguage.T("Сначала подключите облако.", "Connect a cloud first."), false);
                         return;
                     }
+                    SetReminderSyncStatus(UiLanguage.T("Выполняется обмен…", "Synchronizing…"), true);
                     var result = RunConnectedReminderSync(settings);
                     ReloadRemindersAfterCloudSync();
                     string text = UiLanguage.T("Синхронизировано. Получено: ", "Synchronized. Received: ") + result.Applied +
@@ -3690,7 +3791,7 @@ namespace AppShelf
             }));
         }
 
-        private static string SafeReminderSyncError(Exception error)
+        internal static string SafeReminderSyncError(Exception error)
         {
             string message = error.Message ?? "";
             var match = System.Text.RegularExpressions.Regex.Match(message, @"HTTP (\d{3})");
@@ -3716,6 +3817,7 @@ namespace AppShelf
             Dispatcher.BeginInvoke(new Action(delegate
             {
                 if (_reminderSyncStatus == null) return;
+                RefreshSyncHealth();
                 _reminderSyncStatus.Text = text;
                 _reminderSyncStatus.Foreground = success ? WhiteBrush : new SolidColorBrush(Color.FromRgb(240, 148, 148));
             }));
@@ -3845,6 +3947,33 @@ namespace AppShelf
             _reminderSyncStatus.TextWrapping = TextWrapping.Wrap;
             _reminderSyncStatus.Margin = new Thickness(0, 12, 0, 4);
             body.Children.Add(_reminderSyncStatus);
+            var automatic = new CheckBox {
+                Content = UiLanguage.T("Автоматическая синхронизация", "Automatic synchronization"),
+                IsChecked = !ReminderSyncHealth.Read().Paused, Foreground = WhiteBrush,
+                Margin = new Thickness(0, 6, 0, 6)
+            };
+            automatic.Click += delegate {
+                try
+                {
+                    ReminderSyncHealth.Pause(automatic.IsChecked != true);
+                    if (automatic.IsChecked == true) QueueReminderSync();
+                    else if (_reminderSyncDebounce != null) _reminderSyncDebounce.Stop();
+                }
+                catch (Exception)
+                {
+                    automatic.IsChecked = !ReminderSyncHealth.Read().Paused;
+                    SetReminderSyncStatus(UiLanguage.T("Не удалось сохранить режим обмена.", "Cannot save sync mode."), false);
+                }
+            };
+            body.Children.Add(automatic);
+            _reminderSyncHealthText = Text("", 12, MutedBrush);
+            _reminderSyncHealthText.TextWrapping = TextWrapping.Wrap;
+            body.Children.Add(_reminderSyncHealthText);
+            _reminderSyncErrors = Text("", 12, MutedBrush);
+            _reminderSyncErrors.TextWrapping = TextWrapping.Wrap;
+            body.Children.Add(new Expander { Header = UiLanguage.T("Последние ошибки", "Recent errors"),
+                Foreground = WhiteBrush, Content = _reminderSyncErrors, Margin = new Thickness(0, 4, 0, 6) });
+            RefreshSyncHealth();
             _reminderSyncPreview = Text("", 12, MutedBrush);
             _reminderSyncPreview.TextWrapping = TextWrapping.Wrap;
             _reminderSyncPreview.Margin = new Thickness(0, 0, 0, 8);
@@ -3968,13 +4097,18 @@ namespace AppShelf
                 {
                     try
                     {
+                        string uploadFailure = null;
                         ReminderDocument merged = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
                         {
                             var client = new ReminderSyncClient(store, configured.CreateStore());
                             var document = client.ConfirmFirstSync(prepared);
                             // Upload local rows after the additive merge; a failed
                             // upload leaves the durable outbox for the next pass.
-                            try { client.Synchronize(); } catch (Exception uploadError) { ConfigStore.Log(uploadError); }
+                            try { ReminderSyncHealth.Record(client.Synchronize(), null); }
+                            catch (Exception uploadError) {
+                                ReminderSyncHealth.Record(null, uploadError);
+                                uploadFailure = SafeReminderSyncError(uploadError);
+                            }
                             return document;
                         });
                         Dispatcher.BeginInvoke(new Action(delegate
@@ -3989,8 +4123,10 @@ namespace AppShelf
                                 RefreshReminderViewsAfterMutation();
                             }
                             _reminderSyncPreview.Text = UiLanguage.T("Первое объединение выполнено. Резервная копия сохранена.", "The first merge is complete. The backup is saved.");
-                            _reminderSyncStatus.Text = UiLanguage.T("Облако подключено.", "The cloud is connected.");
-                            _reminderSyncStatus.Foreground = WhiteBrush;
+                            RefreshSyncHealth();
+                            _reminderSyncStatus.Text = uploadFailure == null ? UiLanguage.T("Облако подключено.", "The cloud is connected.") :
+                                UiLanguage.T("Облако подключено, обмен не завершён: ", "Connected, sync incomplete: ") + uploadFailure;
+                            _reminderSyncStatus.Foreground = uploadFailure == null ? WhiteBrush : new SolidColorBrush(Color.FromRgb(240, 148, 148));
                             _reminderSyncConfirm.IsEnabled = false;
                             connectionState[0] = true;
                             synchronize.IsEnabled = true;
@@ -4042,6 +4178,8 @@ namespace AppShelf
                 _reminderSyncWindow = null;
                 _reminderSyncConfirm = null;
                 _reminderSyncStatus = null;
+                _reminderSyncHealthText = null;
+                _reminderSyncErrors = null;
                 _reminderSyncPreview = null;
                 _reminderSyncPrepared = null;
             };

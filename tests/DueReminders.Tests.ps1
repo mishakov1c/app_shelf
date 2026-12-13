@@ -1686,6 +1686,29 @@ public static class DueReminderTests
         Console.WriteLine("PASS: per-record conflict isolation, repeated exchange and explicit deletion resolution");
     }
 
+    private static void CloudSyncHealthState()
+    {
+        Assert(!ReminderSyncHealth.Read().Paused, "Existing profiles must keep automatic exchange");
+        ReminderSyncHealth.Pause(true);
+        var pass=new ReminderSyncPassResult();
+        ReminderSyncHealth.Record(pass,null);
+        var state=ReminderSyncHealth.Read();
+        Assert(state.Paused&&state.LastSuccessUtc>0,"Manual success lost paused mode");
+        long success=state.LastSuccessUtc;
+        for(int i=0;i<8;i++) ReminderSyncHealth.Record(null,new IOException("HTTP 403 https://hidden.test/token=private"));
+        state=ReminderSyncHealth.Read();
+        Assert(state.Errors.Length==5&&state.LastFailed&&state.LastSuccessUtc==success,
+            "Errors must be bounded and preserve last success");
+        Assert(!String.Join(" ",state.Errors).Contains("private")&&!String.Join(" ",state.Errors).Contains("hidden.test"),
+            "Raw exception details leaked to status");
+        ReminderSyncHealth.Pause(false);
+        pass.MorePending=true;
+        ReminderSyncHealth.Record(pass,null);
+        state=ReminderSyncHealth.Read();
+        Assert(!state.Paused&&state.Incomplete&&state.LastSuccessUtc==success,"Incomplete pass marked as full success");
+        Console.WriteLine("PASS: profile sync pause, bounded safe errors and successful exchange timestamp");
+    }
+
     private static void CloudSyncFieldClocks()
     {
         var item=HistoryItem("field-clock","daily",new DateTime(2027,6,1,9,0,0));
@@ -2430,6 +2453,7 @@ public static class DueReminderTests
         CloudSyncLocalOnlyRows();
         CloudSyncConflictIsolation();
         CloudSyncOccurrenceHistory();
+        CloudSyncHealthState();
         CloudSyncFieldClocks();
         CloudSyncDeleteWins();
         CloudSyncPocketHubWire();
