@@ -252,6 +252,19 @@ namespace AppShelf
         }
     }
 
+    // The wire alias remains readable by older layout readers. Only builtIn=true
+    // maps to the internal identity; it can never match a valid package ID.
+    internal sealed class CoreWidgetSource
+    {
+        internal const string Id = "@core";
+        internal const string LayoutId = "appshelf.core";
+        internal const string LayoutVersion = "1.0.0";
+        internal const string Weather = "weather";
+        internal Func<PluginWidget> Read;
+        internal Action<string> Invoke;
+        internal Action Refresh;
+    }
+
     // Two-by-two widget groups. The host owns all positions and spans.
     internal sealed class PluginWidgetWorkspace
     {
@@ -269,6 +282,7 @@ namespace AppShelf
         private sealed class Placement
         {
             internal string PluginId, Version, WidgetId, Title, Kind, Size;
+            internal bool BuiltIn { get { return PluginId == CoreWidgetSource.Id; } }
             internal int ProcessId, Revision, Row, Column;
             internal bool Busy, Stale, RestorePending, ActionBusy;
             internal bool RetryShown;
@@ -280,6 +294,7 @@ namespace AppShelf
 
         private static readonly string[] Sizes = { "full", "half-horizontal", "half-vertical", "quarter" };
         private readonly List<Placement> entries = new List<Placement>();
+        private readonly Dictionary<string, CoreWidgetSource> core = new Dictionary<string, CoreWidgetSource>(StringComparer.Ordinal);
         private readonly List<WidgetGroup> groups = new List<WidgetGroup>();
         private readonly Func<string, PluginRuntimeState> state;
         private readonly Func<string, string, bool, Task<PluginWidgetSnapshot>> read;
@@ -867,19 +882,46 @@ namespace AppShelf
             if (old != null && old != group) RemoveEmptyGroup(old);
         }
 
+        internal void RegisterCore(string widgetId, CoreWidgetSource source)
+        {
+            core.Add(widgetId, source);
+        }
+
+        private bool CanPlace(string sourceId, string widgetId)
+        {
+            return canEdit() && !Contains(sourceId, widgetId) &&
+                entries.FindAll(delegate(Placement p) { return p.Group != null; }).Count < 32;
+        }
+
+        internal bool CanAddCore(string widgetId)
+        { return core.ContainsKey(widgetId) && CanPlace(CoreWidgetSource.Id, widgetId); }
+
+        internal bool AddCore(string widgetId)
+        {
+            if (!CanAddCore(widgetId)) return false;
+            PluginWidget widget = core[widgetId].Read();
+            return widget != null && widget.Id == widgetId && Place(CoreWidgetSource.Id, CoreWidgetSource.LayoutVersion, 0, widget);
+        }
+
         internal bool Add(string pluginId, string version, PluginWidgetSnapshot snapshot, string widgetId)
         {
-            if (!canEdit() || entries.FindAll(delegate(Placement p) { return p.Group != null; }).Count >= 32 || Contains(pluginId, widgetId) ||
+            if (pluginId == CoreWidgetSource.Id || !CanPlace(pluginId, widgetId) ||
                 !Current(state(pluginId), version, snapshot.ProcessId)) return false;
             PluginWidget widget = Array.Find(snapshot.Widgets, delegate(PluginWidget item) { return item.Id == widgetId; });
+            return Place(pluginId, version, snapshot.ProcessId, widget);
+        }
+
+        private bool Place(string pluginId, string version, int processId, PluginWidget widget)
+        {
             if (widget == null || !widget.SupportsSize(widget.PreferredSize)) return false;
             Placement entry = new Placement { PluginId = pluginId, Version = version, WidgetId = widget.Id,
-                Title = widget.Title, Kind = widget.Kind, ProcessId = snapshot.ProcessId, Snapshot = widget };
+                Title = widget.Title, Kind = widget.Kind, ProcessId = processId, Snapshot = widget };
             WirePlacement(entry);
             WidgetGroup destination = null;
             int targetRow = 0, targetColumn = 0;
             foreach (WidgetGroup group in groups)
-                if (FindSpace(group, widget.PreferredSize, null, out targetRow, out targetColumn))
+                if ((!entry.BuiltIn || group.Cells.Visibility == Visibility.Visible) &&
+                    FindSpace(group, widget.PreferredSize, null, out targetRow, out targetColumn))
                 { destination = group; break; }
             if (destination == null)
             { destination = NewGroup(); targetRow = targetColumn = 0; }
@@ -888,12 +930,12 @@ namespace AppShelf
             Render(entry, widget);
             Surface.Visibility = Visibility.Visible;
             changed();
-            return Contains(pluginId, widgetId);
+            return Contains(pluginId, widget.Id);
         }
 
         internal bool AddIndicator(string pluginId, string version, PluginWidgetSnapshot snapshot, string widgetId)
         {
-            if (!canEditIndicators() || IndicatorCount >= 6 || Contains(pluginId, widgetId) ||
+            if (pluginId == CoreWidgetSource.Id || !canEditIndicators() || IndicatorCount >= 6 || Contains(pluginId, widgetId) ||
                 !Current(state(pluginId), version, snapshot.ProcessId)) return false;
             PluginWidget widget = Array.Find(snapshot.Widgets, delegate(PluginWidget item) { return item.Id == widgetId; });
             if (widget == null || widget.Kind != "indicator") return false;
@@ -936,6 +978,10 @@ namespace AppShelf
             entry.Host = new ContentControl { Margin = new Thickness(4), ClipToBounds = true,
                 HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+            if (entry.BuiltIn) entry.Host.IsVisibleChanged += delegate
+            {
+                if (entry.Host.IsVisible) RefreshCoreWidget(entry.WidgetId);
+            };
             ContextMenu menu = new ContextMenu();
             MenuItem refresh = new MenuItem { Header = UiLanguage.T("Обновить виджет", "Refresh widget") };
             refresh.Click += async delegate { await Refresh(entry); };
@@ -986,7 +1032,8 @@ namespace AppShelf
                     Widgets = new List<PluginWidgetPlacementConfig>() };
                 foreach (Placement p in entries)
                     if (p.Group == group)
-                        saved.Widgets.Add(new PluginWidgetPlacementConfig { PluginId = p.PluginId,
+                        saved.Widgets.Add(new PluginWidgetPlacementConfig { BuiltIn = p.BuiltIn,
+                            PluginId = p.BuiltIn ? CoreWidgetSource.LayoutId : p.PluginId,
                             WidgetId = p.WidgetId, Version = p.Version, Title = p.Title, Size = p.Size,
                             Row = p.Row, Column = p.Column });
                 result.Add(saved);
@@ -1025,13 +1072,14 @@ namespace AppShelf
                     PluginWidget placeholder = new PluginWidget { Id = p.WidgetId, Title = p.Title,
                         Kind = p.Size == "quarter" ? "tile" : "card", Elements = message,
                         DefaultSize = p.Size, Layouts = new[] { new PluginWidgetLayout { Size = p.Size, Elements = message } } };
-                    Placement entry = new Placement { PluginId = p.PluginId, Version = p.Version,
+                    Placement entry = new Placement { PluginId = p.SourceId, Version = p.Version,
                         WidgetId = p.WidgetId, Title = p.Title, Kind = placeholder.Kind, Snapshot = placeholder,
-                        RestorePending = true };
+                        RestorePending = !p.BuiltIn };
                     WirePlacement(entry);
                     entries.Add(entry);
                     Position(entry, group, p.Size, p.Row, p.Column);
-                    Unavailable(entry, UiLanguage.T("Загрузите виджет для получения данных.", "Load the widget to get data."));
+                    Unavailable(entry, p.BuiltIn ? UiLanguage.T("Нет данных", "No data") :
+                        UiLanguage.T("Загрузите виджет для получения данных.", "Load the widget to get data."));
                 }
             }
             foreach (WidgetGroup group in groups) nextGroupNumber = Math.Max(nextGroupNumber, group.Number);
@@ -1168,10 +1216,14 @@ namespace AppShelf
             {
                 if (!entries.Contains(entry) || entry.Revision != revision || entry.ActionBusy || entry.Busy ||
                     (entry.Group != null && zones != null && board == null && !canvasAttached) ||
-                    !Current(state(entry.PluginId), entry.Version, entry.ProcessId))
+                    (entry.BuiltIn ? !entry.Host.IsVisible : !Current(state(entry.PluginId), entry.Version, entry.ProcessId)))
                     throw new InvalidOperationException(UiLanguage.T("Виджет устарел или обновляется.", "Widget is stale or refreshing."));
                 entry.ActionBusy = true;
-                try { await invoke(entry.PluginId, entry.Version, entry.ProcessId, command); }
+                try
+                {
+                    if (entry.BuiltIn) core[entry.WidgetId].Invoke(command);
+                    else await invoke(entry.PluginId, entry.Version, entry.ProcessId, command);
+                }
                 finally { entry.ActionBusy = false; }
             });
         }
@@ -1330,6 +1382,7 @@ namespace AppShelf
         {
             foreach (Placement entry in entries)
             {
+                if (entry.BuiltIn) continue;
                 if (entry.Group == null)
                 {
                     // A restart transition changes the compact status of an already
@@ -1355,11 +1408,29 @@ namespace AppShelf
                 else Unavailable(entry, session);
                 return;
             }
-            bool same = !entry.Stale && entry.ProcessId == snapshot.ProcessId && entry.Version == version &&
+            ApplyWidget(entry, widget, version, snapshot.ProcessId);
+        }
+
+        // Re-read host state on a source change or when a hidden placement returns.
+        // This path never requests activation or consumes a slot in a plugin batch.
+        internal void RefreshCoreWidget(string widgetId)
+        {
+            Placement entry = entries.Find(delegate(Placement p) { return p.BuiltIn && p.WidgetId == widgetId; });
+            if (entry == null || !entry.Host.IsVisible) return;
+            CoreWidgetSource source;
+            if (!core.TryGetValue(widgetId, out source)) return;
+            PluginWidget widget = source.Read();
+            if (widget == null || widget.Id != widgetId) { Unavailable(entry, UiLanguage.T("Нет данных", "No data")); return; }
+            ApplyWidget(entry, widget, CoreWidgetSource.LayoutVersion, 0);
+        }
+
+        private void ApplyWidget(Placement entry, PluginWidget widget, string version, int processId)
+        {
+            bool same = !entry.Stale && entry.ProcessId == processId && entry.Version == version &&
                 entry.Title == widget.Title && Compatible(entry, widget) && Compatible(entry, entry.Snapshot) &&
                 entry.Snapshot.HideIndicatorTitle == widget.HideIndicatorTitle &&
                 SameElements(SelectedLayout(entry, entry.Snapshot).Elements, SelectedLayout(entry, widget).Elements);
-            entry.ProcessId = snapshot.ProcessId;
+            entry.ProcessId = processId;
             entry.Version = version;
             entry.RestorePending = false;
             entry.Title = widget.Title;
@@ -1381,6 +1452,12 @@ namespace AppShelf
             entry.RestorePending = false;
             try
             {
+                if (entry.BuiltIn)
+                {
+                    CoreWidgetSource source;
+                    if (entry.Host.IsVisible && core.TryGetValue(entry.WidgetId, out source)) source.Refresh();
+                    return;
+                }
                 bool explicitActivation = zones != null && entry.Stale;
                 PluginWidgetSnapshot snapshot = await read(entry.PluginId, explicitActivation ? null : entry.Version, explicitActivation);
                 ApplySnapshot(entry, snapshot);
@@ -1403,6 +1480,7 @@ namespace AppShelf
         internal async Task RefreshVisibleAsync(Func<bool> active, Func<bool> indicatorsVisible = null)
         {
             Func<Placement, bool> eligible = delegate(Placement p) {
+                if (p.BuiltIn) return false;
                 return p.Group == null ? indicatorsVisible != null && indicatorsVisible() : (board != null || canvasAttached) && active(); };
             if (refreshing || draggingWidget != null || draggingGroup != null || automaticRead == null || !entries.Exists(delegate(Placement p) { return eligible(p); })) return;
             refreshing = true;
@@ -1504,6 +1582,16 @@ namespace AppShelf
                 delegate(string id, string version, bool activate) { return GetPluginRuntime().ReadWidgetSnapshotAsync(id, version, activate); },
                 delegate(string id, string version, int process, string command) { return GetPluginRuntime().InvokeWidgetAsync(id, version, process, command); },
                 delegate { SavePluginWidgetLayout(); });
+            _pluginWidgets.RegisterCore(CoreWidgetSource.Weather, new CoreWidgetSource {
+                Read = ReadWeatherWidget,
+                Refresh = RefreshWeather,
+                Invoke = delegate(string command)
+                {
+                    if (command != "open") throw new InvalidOperationException();
+                    if (!_config.ShowWeather || String.IsNullOrWhiteSpace(_config.WeatherCity)) ShowSettingsSection("weather");
+                    else ShowForecastWindow();
+                }
+            });
             _pluginWidgets.ConfigureBoard(FreeGroupZones, FreeGroupZoneLabel,
                 delegate(string title) { return InputDialog(UiLanguage.T("Переименовать группу", "Rename group"), UiLanguage.T("Новое название:", "New name:"), title); },
                 delegate { return _canSave && WidgetsInFreeLayout(); });
@@ -1514,6 +1602,47 @@ namespace AppShelf
             _pluginWidgets.ConfigureIndicatorEditing(delegate { return _canSave; });
             _pluginWidgets.RestoreLayout(_config.WidgetGroups, _config.WidgetIndicators);
             return _pluginWidgets.Surface;
+        }
+
+        private PluginWidget ReadWeatherWidget()
+        {
+            string city = (_config.WeatherCity ?? "").Trim();
+            bool configured = _config.ShowWeather && city.Length != 0;
+            bool matches = configured && WeatherMatchesSettings(city);
+            WeatherSnapshot data = matches && WeatherDiskCache.IsFresh(_lastWeatherSavedUtc, DateTime.UtcNow) ? _lastWeather : null;
+            PluginWidgetElement open = new PluginWidgetElement { Type = "action", CommandId = "open",
+                Label = configured ? UiLanguage.T("Прогноз", "Forecast") : UiLanguage.T("Настроить", "Settings") };
+            PluginWidget result = new PluginWidget { Id = CoreWidgetSource.Weather, Kind = "card",
+                Title = UiLanguage.T("Погода", "Weather"), DefaultSize = "half-horizontal" };
+            if (data == null)
+            {
+                string status = !_config.ShowWeather ? UiLanguage.T("Погода выключена", "Weather is off") :
+                    !configured ? UiLanguage.T("Укажите город", "Set a city") :
+                    _weatherPending ? UiLanguage.T("Обновление…", "Refreshing…") :
+                    matches && !String.IsNullOrWhiteSpace(_lastWeatherError) ? _lastWeatherError : UiLanguage.T("Нет данных", "No data");
+                result.Elements = new[] { new PluginWidgetElement { Type = "text", Label = status }, open };
+                return result;
+            }
+
+            string saved = _lastWeatherIsCached ? UiLanguage.T(" · сохранено", " · saved") : "";
+            string location = String.IsNullOrWhiteSpace(data.City) ? city : data.City;
+            string temperature = WeatherSnapshot.TemperatureText(data.Temperature);
+            string condition = WeatherSnapshot.DisplayCondition(data.Condition);
+            string feels = UiLanguage.T("Ощущается как ", "Feels like ") + WeatherSnapshot.TemperatureText(data.ApparentTemperature);
+            PluginWidgetElement compact = new PluginWidgetElement { Type = "metric", Label = location + saved, Value = temperature };
+            PluginWidgetElement summary = new PluginWidgetElement { Type = "metric", Label = location,
+                Value = temperature + (String.IsNullOrWhiteSpace(condition) ? "" : " · " + condition) };
+            PluginWidgetElement detail = new PluginWidgetElement { Type = "text", Label = feels + saved };
+            PluginWidgetElement updated = new PluginWidgetElement { Type = "text",
+                Label = data.UpdatedAt.ToString("dd.MM HH:mm") + " · " + data.Source + " (CC BY 4.0)" };
+            result.Elements = new[] { summary, detail, open };
+            result.Layouts = new[] {
+                new PluginWidgetLayout { Size = "quarter", Elements = new[] { compact, open } },
+                new PluginWidgetLayout { Size = "half-horizontal", Elements = result.Elements },
+                new PluginWidgetLayout { Size = "half-vertical", Elements = new[] { summary, detail, updated, open } },
+                new PluginWidgetLayout { Size = "full", Elements = new[] { summary, detail, updated, open } }
+            };
+            return result;
         }
 
         private void SavePluginWidgetLayout()

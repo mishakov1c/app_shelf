@@ -25,6 +25,64 @@ namespace AppShelf
         private static readonly Regex HeadingPattern = new Regex(@"^(#{1,6})\s+(.+)$");
         private static readonly Regex ListPattern = new Regex(@"^(\s*)([-+*]|\d{1,9}[.)])\s+(.+)$");
 
+        private static readonly Regex FenceLine = new Regex(@"^ {0,3}(\x60{3,}|~{3,})(.*)$");
+
+        // Select only an unambiguous pair of sibling headings in the original release
+        // body. Never modify the shared feed, the selected release or plain UI messages.
+        internal static string LocalizedNotes(string source)
+        {
+            if (String.IsNullOrEmpty(source)) return source;
+            string[] lines = source.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            int first = -1, second = -1, depth = 0, prefixDepth = 0;
+            bool firstEnglish = false;
+            string fence = null;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                Match marker = FenceLine.Match(line);
+                if (fence != null)
+                {
+                    if (marker.Success && marker.Groups[1].Value[0] == fence[0] &&
+                        marker.Groups[1].Length >= fence.Length && String.IsNullOrWhiteSpace(marker.Groups[2].Value))
+                        fence = null;
+                    continue;
+                }
+                if (marker.Success) { fence = marker.Groups[1].Value; continue; }
+
+                // Indented code is not a Markdown heading.
+                if (line.StartsWith("    ", StringComparison.Ordinal)) continue;
+                Match heading = HeadingPattern.Match(line.TrimStart(' '));
+                if (!heading.Success) continue;
+                int level = heading.Groups[1].Length;
+                if (first >= 0 && level > depth) continue; // Nested headings belong to the section.
+                string label = heading.Groups[2].Value.Trim();
+                bool english = String.Equals(label, UiLanguage.EnglishName, StringComparison.OrdinalIgnoreCase);
+                bool russian = String.Equals(label, UiLanguage.RussianName, StringComparison.OrdinalIgnoreCase);
+                if ((level != 2 && level != 3) || (!english && !russian))
+                {
+                    if (first >= 0) return source; // Unknown sibling or enclosing section.
+                    prefixDepth = Math.Max(prefixDepth, level);
+                    continue;
+                }
+                if (first < 0)
+                {
+                    if (prefixDepth >= level) return source;
+                    first = i;
+                    depth = level;
+                    firstEnglish = english;
+                }
+                else if (second < 0 && level == depth && firstEnglish != english) second = i;
+                else return source;
+            }
+            if (second < 0 || fence != null) return source;
+            string a = String.Join("\n", lines, first + 1, second - first - 1).Trim('\n');
+            string b = String.Join("\n", lines, second + 1, lines.Length - second - 1).Trim('\n');
+            if (String.IsNullOrWhiteSpace(a) || String.IsNullOrWhiteSpace(b)) return source;
+            string title = String.Join("\n", lines, 0, first).TrimEnd('\n');
+            string selected = (UiLanguage.Current == UiLanguage.English) == firstEnglish ? a : b;
+            return String.IsNullOrWhiteSpace(title) ? selected : title + "\n\n" + selected;
+        }
+
         internal static bool SafeLink(string value, out Uri uri)
         {
             return Uri.TryCreate(value, UriKind.Absolute, out uri) &&
@@ -1161,7 +1219,7 @@ namespace AppShelf
                         UiLanguage.T("\nУстановлена актуальная версия. Доступно повторное скачивание.", "\nUp to date. Repeat download available.") :
                         latest.VersionText == AppUpdate.InstalledVersionText() ? UiLanguage.T("\nУстановленная версия: доступно повторное скачивание.", "\nInstalled version: repeat download available.") : "") +
                     (AppUpdate.CanInstallCore(latest.VersionText, AppUpdate.InstalledVersionText()) ? "" : UiLanguage.T("\nВерсия старее установленной: доступно только скачивание файла.", "\nOlder than installed: file download only."));
-                releaseNotes(UiLanguage.T("### Изменения версии ", "### Changes in version ") + latest.VersionText + "\n\n" + latest.Notes);
+                releaseNotes(UiLanguage.T("### Изменения версии ", "### Changes in version ") + latest.VersionText + "\n\n" + ReleaseNotesView.LocalizedNotes(latest.Notes));
                 install.IsEnabled = !busy && AppUpdate.CanInstallCore(latest.VersionText, AppUpdate.InstalledVersionText());
                 downloadOnly.IsEnabled = !busy;
             };
@@ -1243,7 +1301,7 @@ namespace AppShelf
                     {
                         state.Text = UiLanguage.T("Нет более новой версии в выбранном канале. Последний релиз: ", "No newer version in the selected channel. Latest release: ") +
                             releases[0].VersionText + ".";
-                        releaseNotes(releases[0].Notes);
+                        releaseNotes(ReleaseNotesView.LocalizedNotes(releases[0].Notes));
                     }
                     else
                     {

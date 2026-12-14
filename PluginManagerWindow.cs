@@ -801,7 +801,7 @@ namespace AppShelf
                 installRelease.IsEnabled = selected != null && AppUpdate.CanInstallPlugin(selected.Version, installed.Version);
                 download.IsEnabled = selected != null;
                 notes.Children.Clear();
-                if (selected != null) ReleaseNotesView.Render(notes, selected.Notes, FluentUi.Foreground, FluentUi.Accent, false);
+                if (selected != null) ReleaseNotesView.Render(notes, ReleaseNotesView.LocalizedNotes(selected.Notes), FluentUi.Foreground, FluentUi.Accent, false);
             };
             installRelease.Click += delegate { if (selected != null) { result = selected; dialog.DialogResult = true; } };
             download.Click += delegate { if (selected != null) { result = selected; saveOnly = true; dialog.DialogResult = true; } };
