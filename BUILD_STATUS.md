@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49269518936) · release-beta: AppShelf 2.34.1-beta.12 · 2026-12-14 10:52 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49277890291) · release-beta: AppShelf 2.34.1-beta.13 · 2026-12-14 11:40 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49269518936) · release-beta: AppShelf 2.34.1-beta.12 · 2026-12-14 10:52 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49276923133) · test: run full regression for balanced Tabata wrapping at actual WPF … · 2026-12-14 11:34 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49276161377) · test: run full regression for responsive Tabata and Pomodoro ring timers · 2026-12-14 11:30 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
