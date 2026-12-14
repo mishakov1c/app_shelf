@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49218813566) · release-beta: AppShelf 2.34.1-beta.7 · 2026-12-14 05:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49225175317) · release-beta: AppShelf 2.34.1-beta.8 · 2026-12-14 06:12 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49218813566) · release-beta: AppShelf 2.34.1-beta.7 · 2026-12-14 05:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49222229892) · test: run full regression for plugin indicator backdrop · 2026-12-14 05:48 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
