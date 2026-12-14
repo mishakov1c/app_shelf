@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.34.1-beta.9",
+      "body": "- Убраны длинные линии под верхней и над нижней панелью. Рамки поиска и кнопок сохранены.\r\n- Выровнены отступы над и под индикаторами нижней панели, включая индикаторы плагинов. Высота индикаторов не изменилась.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1356800,
+          "digest": "sha256:36b266f7272e1a035bafbb1881e5c93a2f59f5dfc9c64c54f016ea016f7e7bd1",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.9/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23679,
+          "digest": "sha256:67debb80356af8554ace996d5cb3ef6739dccf132475d0ce09c17ccab4c5725d",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.9/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21083,
+          "digest": "sha256:7fed9c207d83a02a4bf20c27d6ab1462bb1650ce5574379d0a218b137cdf47ac",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.9/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.34.1-beta.8",
       "body": "- Бегунок «Непрозрачность панелей, поиска и кнопок» теперь меняет подложку кликабельных индикаторов плагинов. Настройка сохраняется, когда индикатор обновляет данные.\r\n- Текст и значки не тускнеют. Формат данных и правила синхронизации не менялись.",
       "draft": false,
