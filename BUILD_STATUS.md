@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49265466301) · release-beta: AppShelf 2.34.1-beta.11 · 2026-12-14 10:29 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49269518936) · release-beta: AppShelf 2.34.1-beta.12 · 2026-12-14 10:52 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49265466301) · release-beta: AppShelf 2.34.1-beta.11 · 2026-12-14 10:29 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49269361221) · test: run full regression for workspace widget tint and weather menu … · 2026-12-14 10:51 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49267137095) · test: run full regression for opt-in Windows media bridge and single-… · 2026-12-14 10:38 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
