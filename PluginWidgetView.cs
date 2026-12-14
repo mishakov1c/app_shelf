@@ -339,6 +339,7 @@ namespace AppShelf
                     if (entry.Group == null)
                     {
                         indicatorPanel.Children.Remove(entry.Host);
+                        entry.Host.Margin = IndicatorMargin(target);
                         target.Children.Add(entry.Host);
                     }
                 indicatorPanel = target;
@@ -907,9 +908,15 @@ namespace AppShelf
             return Contains(pluginId, widgetId);
         }
 
+        private static Thickness IndicatorMargin(WrapPanel panel)
+        {
+            // Keep a vertical gap only in the legacy wrapping host.
+            return panel is AdaptiveFooterStrip ? MainWindow.BottomIndicatorMargin : new Thickness(0, 0, 8, 8);
+        }
+
         private void WireIndicator(Placement entry)
         {
-            entry.Host = new ContentControl { Margin = new Thickness(0, 0, 8, 8), MaxWidth = 360,
+            entry.Host = new ContentControl { Margin = IndicatorMargin(indicatorPanel), MaxWidth = 360,
                 Focusable = true, HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 VerticalContentAlignment = VerticalAlignment.Stretch };
             AutomationProperties.SetName(entry.Host, entry.Title);

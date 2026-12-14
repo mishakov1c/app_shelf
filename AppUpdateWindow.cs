@@ -184,8 +184,8 @@ namespace AppShelf
                 Button card = ActionButton("", false);
                 card.Tag = "AutomaticUpdateIndicator";
                 SetBottomOrderKey(card, "updates");
-                card.Margin = new Thickness(0, 0, 8, 8);
-                card.MinHeight = 32;
+                card.Margin = BottomIndicatorMargin;
+                card.MinHeight = BottomIndicatorHeight;
                 card.Padding = new Thickness(11, 6, 11, 6);
                 card.Foreground = FluentUi.Accent;
                 card.BorderBrush = FluentUi.Accent;

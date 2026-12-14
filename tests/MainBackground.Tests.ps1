@@ -178,11 +178,20 @@ public static class BackgroundTests
                 Math.Abs(button.Background.Opacity - expected) < 0.0001, "Unexpected button backdrop: " + field);
         }
         Panel strip = (Panel)Get(w, "_bottomCompactItems");
+        Button mute = (Button)Get(w, "_footerMuteButton");
+        w.UpdateLayout();
+        Point muteTop = mute.TranslatePoint(new Point(0, 0), bottom);
+        double muteBottom = bottom.ActualHeight - muteTop.Y - mute.ActualHeight;
+        Assert(Math.Abs(muteTop.Y - 5) < 0.1 && Math.Abs(muteBottom - 5) < 0.1 &&
+            Math.Abs(mute.ActualHeight - 32) < 0.1 &&
+            ((Border)Get(w, "_monitorBorder")).Padding.Bottom == 0,
+            "Footer must have equal five-DIP insets and preserve indicator height");
         foreach (UIElement element in strip.Children)
         {
             Button button = element as Button;
             if (button != null)
-                Assert(button.Opacity == 1 && Math.Abs(button.Background.Opacity - (0.80 + percent * 0.002)) < 0.0001,
+                Assert(button.Opacity == 1 && button.Margin.Top == 0 && button.Margin.Bottom == 0 &&
+                    Math.Abs(button.Background.Opacity - (0.80 + percent * 0.002)) < 0.0001,
                     "Unexpected built-in footer indicator opacity");
         }
         Assert(FluentUi.Surface.Opacity == 1 && FluentUi.SurfaceRaised.Opacity == 1,

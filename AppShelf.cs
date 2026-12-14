@@ -3513,6 +3513,8 @@ namespace AppShelf
         private static readonly Brush WhiteBrush = FluentUi.Foreground;
         private static readonly Brush MutedBrush = FluentUi.Secondary;
         private static readonly Brush AccentBrush = FluentUi.Accent;
+        internal static readonly Thickness BottomIndicatorMargin = new Thickness(0, 0, 8, 0);
+        private const double BottomIndicatorHeight = 32;
 
         private AppConfig _config;
         private bool _canSave;
@@ -4266,7 +4268,7 @@ namespace AppShelf
             {
                 BorderBrush = Brushes.Transparent,
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(21, 4, 18, 4)
+                Padding = new Thickness(21, 4, 18, 5)
             };
             _footerBorder = footer;
             ApplyPanelOpacity(_config.BottomPanelOpacity);
@@ -4274,7 +4276,7 @@ namespace AppShelf
             backgroundArea.Children.Add(footer);
             StackPanel footerStack = new StackPanel();
             footer.Child = footerStack;
-            _monitorBorder = new Border { Padding = new Thickness(0, 0, 0, 1) };
+            _monitorBorder = new Border();
             footerStack.Children.Add(_monitorBorder);
             _weather = Text(UiLanguage.T("Погода: укажи город", "Weather: set city"), 12, WhiteBrush);
             // The detailed weather chip must also keep full conditions visible.
@@ -5442,8 +5444,8 @@ namespace AppShelf
                     Source = _weather, Mode = System.Windows.Data.BindingMode.OneWay,
                     TargetNullValue = button.ToolTip
                 });
-            button.Margin = new Thickness(0, 0, 8, 8);
-            button.MinHeight = 32;
+            button.Margin = BottomIndicatorMargin;
+            button.MinHeight = BottomIndicatorHeight;
             button.Click += delegate
             {
                 if (key == "timers" && _tabataEngine.Active && (CountdownActive || PomodoroActive))
@@ -5468,11 +5470,11 @@ namespace AppShelf
             Button overflow = ActionButton("", false);
             _panelOverflowButton = overflow;
             overflow.Background = _panelButtonBackdrop;
-            overflow.MinHeight = 32;
+            overflow.MinHeight = BottomIndicatorHeight;
             overflow.Tag = "AdaptiveFooterOverflow";
-            overflow.Margin = new Thickness(0, 0, 0, 8);
+            overflow.Margin = new Thickness(0);
             AdaptiveFooterStrip adaptive = new AdaptiveFooterStrip(overflow,
-                delegate(int count) { return UiLanguage.T("Ещё ", "More ") + count; }, 40);
+                delegate(int count) { return UiLanguage.T("Ещё ", "More ") + count; }, BottomIndicatorHeight);
             adaptive.OverflowRequested += delegate(IList<UIElement> items)
             {
                 ContextMenu overflowMenu = new ContextMenu();
@@ -5518,10 +5520,10 @@ namespace AppShelf
             _footerMuteButton.Background = _panelButtonBackdrop;
             _footerMuteButton.Tag = "NotificationMute";
             _footerMuteButton.Width = 34;
-            _footerMuteButton.MinHeight = 32;
-            _footerMuteButton.Height = 32;
+            _footerMuteButton.MinHeight = BottomIndicatorHeight;
+            _footerMuteButton.Height = BottomIndicatorHeight;
             _footerMuteButton.Padding = new Thickness(5, 4, 5, 4);
-            _footerMuteButton.Margin = new Thickness(8, 0, 0, 8);
+            _footerMuteButton.Margin = new Thickness(8, 0, 0, 0);
             _footerMuteButton.VerticalAlignment = VerticalAlignment.Top;
             _footerMuteButton.Click += delegate { SetNotificationsMuted(!_notificationsMuted); };
             RefreshNotificationMuteControls();
