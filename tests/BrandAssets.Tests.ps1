@@ -14,21 +14,24 @@ if (!$image.IsFrozen -or $image.PixelWidth -ne 256 -or $image.PixelHeight -ne 25
     throw 'Window branding is absent, incorrectly sized or not reusable.'
 }
 $stream = $assembly.GetManifestResourceStream('AppShelf.Brand.png')
+$copy = [IO.MemoryStream]::new()
 try {
-    if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath $png).Hash) {
+    $stream.CopyTo($copy)
+    if ([Convert]::ToBase64String($copy.ToArray()) -cne [Convert]::ToBase64String([IO.File]::ReadAllBytes($png))) {
         throw 'EXE contains a stale AppShelf.Brand.png.'
     }
-} finally { $stream.Dispose() }
+} finally { $copy.Dispose(); $stream.Dispose() }
 Write-Host 'PASS Brand: production WPF window/header loader, embedded 256 px PNG matches the repository'
 
 # WIC must decode every size, not just the first directory entry.
 $decoder = [Windows.Media.Imaging.IconBitmapDecoder]::new(
     [Uri]$ico, [Windows.Media.Imaging.BitmapCreateOptions]::None, [Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
-$sizes = foreach ($frame in $decoder.Frames) {
+[int[]]$sizes = foreach ($frame in $decoder.Frames) {
     if ($frame.PixelWidth -ne $frame.PixelHeight) { throw 'Non-square icon frame.' }
     $frame.PixelWidth
 }
-if ((($sizes | Sort-Object) -join ',') -ne '16,20,24,32,40,48,64,96,128,256') {
+[Array]::Sort($sizes)
+if (($sizes -join ',') -ne '16,20,24,32,40,48,64,96,128,256') {
     throw "Invalid AppShelf.ico sizes: $sizes"
 }
 # Same call as MainWindow.CreateTray, explicitly targeting AppShelf rather than PowerShell.
