@@ -1143,8 +1143,8 @@ namespace AppShelf
         [DataMember(Name = "bottomPanelCategories", EmitDefaultValue = false)]
         public List<string> BottomPanelCategories;
 
-        // Opacity of the footer backdrop only; missing legacy values mean fully opaque.
-        // Child buttons, icons and text are never faded.
+        // Shared backdrop setting; missing legacy values mean fully opaque.
+        // Controls, icons and text are never faded.
         [DataMember(Name = "bottomPanelOpacity", EmitDefaultValue = false)]
         public int? BottomPanelOpacity = 100;
 
@@ -3976,7 +3976,7 @@ namespace AppShelf
         }
 
         // Change only the brushes so controls, text and icons retain full contrast.
-        private static Brush PanelBackdrop(Brush source, double opacity)
+        internal static Brush PanelBackdrop(Brush source, double opacity)
         {
             if (opacity == 100) return source;
             Brush backdrop = source.Clone();
@@ -4009,7 +4009,11 @@ namespace AppShelf
                     Button button = element as Button;
                     if (button != null) button.Background = _panelButtonBackdrop;
                 }
-            if (_pluginWidgets != null) _pluginWidgets.ApplyIndicatorBackground(_panelPluginBackdrop, _panelPluginButtonBackdrop);
+            if (_pluginWidgets != null)
+            {
+                _pluginWidgets.ApplyIndicatorBackground(_panelPluginBackdrop, _panelPluginButtonBackdrop);
+                _pluginWidgets.ApplyWorkspaceOpacity(opacity);
+            }
         }
 
         private void ApplyMainBackground(string preset)
@@ -5868,7 +5872,7 @@ namespace AppShelf
 
         private ContextMenu CreateWeatherContextMenu()
         {
-            // Each weather indicator gets its own menu; WPF context menus have one owner.
+            // Each indicator or workspace card gets its own menu and live provider checks.
             ContextMenu menu = new ContextMenu();
             MenuItem forecast = new MenuItem { Header = UiLanguage.T("Прогноз на неделю", "Weekly forecast") };
             forecast.Click += delegate { ShowForecastWindow(); };
@@ -10593,7 +10597,7 @@ namespace AppShelf
             backgroundSetting.SelectionChanged += delegate { refreshBackgroundActions(); };
             refreshBackgroundActions();
 
-            TextBlock panelOpacityLabel = Text(UiLanguage.T("Непрозрачность панелей, поиска и кнопок:", "Panel, search and button opacity:"), 12, MutedBrush);
+            TextBlock panelOpacityLabel = Text(UiLanguage.T("Непрозрачность панелей, поиска, кнопок и виджетов:", "Panel, search, button and widget opacity:"), 12, MutedBrush);
             panelOpacityLabel.Margin = new Thickness(0, 0, 0, 2);
             Grid panelOpacityRow = new Grid { Height = 27, Margin = new Thickness(0, 0, 0, 11) };
             panelOpacityRow.ColumnDefinitions.Add(

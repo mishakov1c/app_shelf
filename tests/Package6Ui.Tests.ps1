@@ -426,6 +426,48 @@ public static class Package6Tests
         string[] modes = new string[] { "compact", "normal", "labeled" };
         for (int i=0;i<3;i++) Assert(((MenuItem)TileModeMenu(w).Items[i]).IsChecked == (modes[i] == expected), "Mode checkmark mismatch");
     }
+    private static ContentControl FirstWidget(Border group) {
+        return (ContentControl)((Grid)((StackPanel)group.Child).Children[1]).Children[0];
+    }
+    private static Border WidgetFrame(ContentControl host) {
+        return (Border)((ScrollViewer)host.Content).Content;
+    }
+    private static void CheckWidgetPaint(Border group, ContentControl host, double shell, double fill, double action) {
+        Drain(); group.UpdateLayout();
+        Border frame = WidgetFrame(host);
+        Assert(group.Background.IsFrozen && frame.Background.IsFrozen &&
+            Math.Abs(group.Background.Opacity - shell) < .0001 && Math.Abs(frame.Background.Opacity - fill) < .0001 &&
+            ((SolidColorBrush)frame.Background).Color.A == 255, "Unexpected workspace shell/card brushes");
+        Assert(group.Opacity == 1 && host.Opacity == 1 && frame.Opacity == 1 && frame.Child.Opacity == 1 &&
+            frame.BorderBrush.Opacity == 1 && frame.IsHitTestVisible && host.ContextMenu != null, "Faded or inert widget");
+        foreach (TextBlock t in Controls<TextBlock>(group))
+            Assert(t.Opacity == 1 && t.Foreground.Opacity == 1, "Widget labels or drag grip faded");
+        Button button = Controls<Button>(frame).Find(b => Object.Equals(b.Tag, "open"));
+        if (button != null) {
+            button.ApplyTemplate(); Drain();
+            Border painted = (Border)button.Template.FindName("Chrome", button);
+            Assert(button.Opacity == 1 && button.Foreground.Opacity == 1 && button.IsEnabled &&
+                Math.Abs(button.Background.Opacity - action) < .0001 && painted != null && painted.Opacity == 1 &&
+                Math.Abs(painted.Background.Opacity - action) < .0001, "Widget action still paints an opaque fill or faded its content");
+        }
+        foreach (ProgressBar bar in Controls<ProgressBar>(frame))
+            Assert(bar.Opacity == 1 && bar.Foreground.Opacity == 1 && Math.Abs(bar.Background.Opacity - action) < .0001,
+                "Progress tint changed the value instead of the track");
+    }
+    private static void CheckPaintedPixel(Border frame, double expected) {
+        // Sample actual frame padding, clear of the border, text, buttons and group behind it.
+        Rect r = new Rect(frame.RenderSize);
+        Assert(r.Width > 30 && r.Height > 30, "Widget has not been arranged");
+        DrawingVisual visual = new DrawingVisual();
+        using (DrawingContext dc = visual.RenderOpen())
+            dc.DrawRectangle(new VisualBrush(frame) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = r }, null, r);
+        RenderTargetBitmap image = new RenderTargetBitmap((int)Math.Ceiling(r.Width), (int)Math.Ceiling(r.Height),
+            96, 96, PixelFormats.Pbgra32);
+        image.Render(visual);
+        byte[] sample = new byte[4];
+        image.CopyPixels(new Int32Rect(6, 24, 1, 1), sample, 4, 0);
+        Assert(Math.Abs(sample[3] / 255.0 - expected) < .015, "Unexpected rendered widget alpha: " + sample[3]);
+    }
     public static void Run(string publishedNotes)
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"), "Isolation failed");
@@ -490,6 +532,12 @@ public static class Package6Tests
             Window window = new Window { Width = 460, Height = 430, Content = workspace.Surface, ShowInTaskbar = false };
             try {
                 window.Show(); Drain();
+                workspace.ApplyAppearance(FluentUi.MainGroupBackground("graphite", 100), FluentUi.MainGroupBorder("graphite"));
+                workspace.ApplyWorkspaceOpacity(70);
+                CheckWidgetPaint(group, host, .70, .62005, .6175);
+                CheckWidgetPaint(group, remaining, .70, .62005, .6175);
+                Assert(changes == 5 && reads == 0 && invokes == 0 && host.ContextMenu.Items.Count == 5,
+                    "Preview performed work or added weather commands to a package");
                 remaining.ContextMenu.PlacementTarget = remaining;
                 remaining.ContextMenu.IsOpen = true; Drain();
                 MenuItem move = (MenuItem)remaining.ContextMenu.Items[4];
@@ -498,22 +546,30 @@ public static class Package6Tests
                 Click(toNew); remaining.ContextMenu.IsOpen = false; Drain();
                 Assert(workspace.Surface.Children.Count == 2 && cells.Children.Count == 1,
                     "Move to new group failed");
+                CheckWidgetPaint((Border)workspace.Surface.Children[1], remaining, .70, .62005, .6175);
                 Assert(workspace.Resize("test.widget", "quotes", "full"), "Freed cells not reusable");
                 Button old = Controls<Button>(host).Find(delegate(Button button) { return Object.Equals(button.Tag, "open"); });
                 Assert(old != null, "Widget action missing");
+                CheckWidgetPaint(group, host, .70, .62005, .6175);
                 Click(old);
                 Assert(invokes == 1 && invoked == "open", "Widget action did not dispatch");
                 PluginWidget updated = new PluginWidget { Id = "quotes", Title = "Курсы акций", Kind = "card",
-                    Elements = new[] { new PluginWidgetElement { Type = "metric", Label = "AAPL", Value = "201" } } };
+                    Elements = new[] { new PluginWidgetElement { Type = "metric", Label = "AAPL", Value = "201" },
+                        new PluginWidgetElement { Type = "progress", Label = "Progress", Percent = 75 } } };
                 snapshot = new PluginWidgetSnapshot { ProcessId = 42, Widgets = new[] { updated, tile } };
                 Click((MenuItem)host.ContextMenu.Items[0]); Drain();
                 Assert(reads == 1 && Controls<TextBlock>(host).Exists(delegate(TextBlock text) { return text.Text == "201"; }),
                     "Manual refresh did not update data");
+                CheckWidgetPaint(group, host, .70, .62005, .6175);
+                Assert(Controls<ProgressBar>(host).Count == 1, "Updated progress missing");
                 Click(old); Assert(invokes == 1, "Detached widget command still executed");
                 running = new PluginRuntimeState { Status = "error" };
                 workspace.InvalidateStopped();
                 Assert(Controls<TextBlock>(host).Exists(delegate(TextBlock text) { return text.Text.Contains("Плагин недоступен"); }),
                     "Stopped plugin retained live content");
+                CheckWidgetPaint(group, host, .70, .62005, .6175);
+                workspace.ApplyWorkspaceOpacity(100);
+                CheckWidgetPaint(group, host, 1, 1, 1);
                 Assert(!workspace.Add("test.other", "1.0.0", snapshot, "quotes"), "Stopped process accepted");
                 Click((MenuItem)host.ContextMenu.Items[1]);
                 Assert(workspace.Surface.Children.Count == 1, "Empty group was not removed");
@@ -604,6 +660,100 @@ public static class Package6Tests
                 captured[0].Widgets[0].Size == "half-horizontal" && captured[0].Widgets[1].Column == 1,
                 "Restore lost placement metadata or executed plugin");
             workspace.Clear();
+        });
+        Case("workspace widget paint: live panel slider, sampled alpha, cancel, save, restore and light-group floor", delegate {
+            Seed("normal", 1);
+            AppConfig cfg = Load(); cfg.GroupLayoutMode = "canvas"; cfg.GroupOpacity = 100;
+            cfg.BottomPanelOpacity = 70; cfg.SettingsLastSection = "panel"; ConfigStore.Save(cfg);
+            MainWindow w = Open();
+            try {
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Assert(ws.AddCore("weather"), "Missing built-in weather");
+                Border group = ws.CanvasCards()[0].Value;
+                ContentControl host = FirstWidget(group);
+                Border frame = WidgetFrame(host);
+                CheckWidgetPaint(group, host, .70, .62005, .6175);
+                CheckPaintedPixel(frame, .62005);
+                settings = delegate(Window d) {
+                    Slider slider = Controls<Slider>(d).Find(s => s.Name == "PanelOpacitySlider");
+                    Assert(slider != null && slider.Value == 70, "Existing shared slider not restored");
+                    slider.Value = 0; CheckWidgetPaint(group, host, .70, .50, .25);
+                    slider.Value = 100; CheckWidgetPaint(group, host, 1, 1, 1);
+                    Assert(frame == WidgetFrame(host) && frame.Background == FluentUi.Surface &&
+                        FluentUi.SurfaceRaised.Opacity == 1, "Preview rebuilt the widget or changed a shared brush");
+                    Click(ButtonNamed(d, "Отмена"));
+                };
+                Call(w, "ShowSettings");
+                CheckWidgetPaint(group, host, .70, .62005, .6175);
+                Assert(Load().BottomPanelOpacity == 70 && Load().GroupOpacity == 100, "Cancel affected saved opacity");
+                settings = delegate(Window d) {
+                    Controls<Slider>(d).Find(s => s.Name == "PanelOpacitySlider").Value = 50;
+                    Click(ButtonNamed(d, "Сохранить"));
+                };
+                Call(w, "ShowSettings");
+                Assert(Load().BottomPanelOpacity == 50 && Load().GroupOpacity == 100, "Wrong slider saved");
+            } finally { w.Close(); settings = null; }
+            w = Open();
+            try {
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Border group = ws.CanvasCards()[0].Value;
+                ContentControl host = FirstWidget(group);
+                CheckWidgetPaint(group, host, .70, .53125, .4375);
+                Assert(ws.Resize(CoreWidgetSource.Id, "weather", "quarter"), "Cannot resize tinted widget");
+                CheckWidgetPaint(group, host, .70, .53125, .4375);
+                Call(w, "ApplyPanelOpacity", 0);
+                Call(w, "ApplyGroupAppearancePreview", "graphite", 50);
+                LinearGradientBrush outer = (LinearGradientBrush)group.Background;
+                foreach (GradientStop stop in outer.GradientStops) {
+                    double tint = 1 - (1 - outer.Opacity * stop.Color.A / 255.0) * (1 - WidgetFrame(host).Background.Opacity);
+                    Assert(tint >= .8499 && tint < .95, "Secondary label lost its contrast or the group became opaque");
+                }
+            } finally { w.Close(); }
+        });
+        Case("weather widget menu: localized indicator parity, independent owners, provider, layout and keyboard access", delegate {
+            foreach (string language in new[] { UiLanguage.Russian, UiLanguage.English }) {
+                Seed("normal", 1);
+                AppConfig cfg = Load(); cfg.InterfaceLanguage = language; cfg.GroupLayoutMode = "canvas";
+                cfg.WeatherProvider = "metno"; ConfigStore.Save(cfg);
+                MainWindow w = Open();
+                try {
+                    bool en = language == UiLanguage.English;
+                    PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                    Assert(ws.AddCore("weather"), "Weather unavailable");
+                    ContentControl host = FirstWidget(ws.CanvasCards()[0].Value);
+                    ContextMenu card = host.ContextMenu, indicator = ((Border)Get(w, "_weatherChip")).ContextMenu;
+                    Assert(card != indicator && ContextMenuService.GetContextMenu(host) == card, "Menu shared or keyboard target lost");
+                    indicator.PlacementTarget = w; indicator.IsOpen = true; Drain(); indicator.IsOpen = false; Drain();
+                    MouseButtonEventArgs click = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right);
+                    click.RoutedEvent = UIElement.PreviewMouseRightButtonUpEvent;
+                    host.RaiseEvent(click); Drain();
+                    Assert(click.Handled && card.IsOpen && card.PlacementTarget == host && !indicator.IsOpen &&
+                        card.Items.Count == indicator.Items.Count + 5 && card.Items[indicator.Items.Count] is Separator,
+                        "Wrong right-click target, duplicate refresh or layout separator missing");
+                    for (int i = 0; i < indicator.Items.Count; i++) {
+                        MenuItem a = indicator.Items[i] as MenuItem, b = card.Items[i] as MenuItem;
+                        if (a == null) Assert(card.Items[i] is Separator, "Weather separator lost");
+                        else Assert(b != null && a != b && Object.Equals(a.Header, b.Header) && a.IsChecked == b.IsChecked &&
+                            a.IsCheckable == b.IsCheckable && a.IsEnabled == b.IsEnabled, "Indicator/card mismatch at " + i);
+                    }
+                    Assert(Menu(card, en ? "Weekly forecast" : "Прогноз на неделю").IsEnabled &&
+                        Menu(card, en ? "Change city" : "Изменить город").IsEnabled &&
+                        Menu(card, en ? "Size" : "Размер").Items.Count == 4 &&
+                        Menu(card, en ? "Move to group" : "Переместить в группу").Items.Count > 1 &&
+                        Menu(card, "MET Norway").IsChecked, "Missing weather or layout command");
+                    Click(Menu(card, "Open-Meteo")); card.IsOpen = false; Drain();
+                    Assert(Load().WeatherProvider == "openmeteo" && !Load().ShowWeather, "Provider not saved or weather enabled");
+                    indicator.IsOpen = true; Drain();
+                    Assert(Menu(indicator, "Open-Meteo").IsChecked && !Menu(indicator, "MET Norway").IsChecked,
+                        "Indicator did not follow card provider");
+                    Click(Menu(indicator, "MET Norway")); indicator.IsOpen = false; Drain();
+                    card.IsOpen = true; Drain();
+                    Assert(Menu(card, "MET Norway").IsChecked && !Menu(card, "Open-Meteo").IsChecked,
+                        "Reopening widget retained stale checks");
+                    Click(Menu(card, en ? "Remove widget" : "Убрать виджет")); card.IsOpen = false; Drain();
+                    Assert(!ws.HasWidgets && Load().WidgetGroups == null, "Layout removal lost");
+                } finally { w.Close(); UiLanguage.BeginSession(UiLanguage.Russian, "ru-RU"); }
+            }
         });
         Case("built-in weather: Add menu, four sizes, narrow canvas, rollback, restart and removal", delegate {
             Seed("normal", 1);

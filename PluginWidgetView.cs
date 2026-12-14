@@ -13,7 +13,13 @@ namespace AppShelf
 {
     internal static class PluginWidgetView
     {
-        internal static Border Create(PluginWidget widget, Func<string, Task> invoke, List<Button> indicatorActions = null, string statusDetail = null)
+        // Only workspace placements inherit these brushes from their own group.
+        // Standalone previews and footer indicators keep their separate styling.
+        internal static readonly object CardBrushKey = new object();
+        internal static readonly object ActionBrushKey = new object();
+
+        internal static Border Create(PluginWidget widget, Func<string, Task> invoke, List<Button> indicatorActions = null,
+            string statusDetail = null, bool workspace = false)
         {
             if (widget == null) throw new ArgumentNullException("widget");
             bool indicator = widget.Kind == "indicator";
@@ -29,6 +35,7 @@ namespace AppShelf
                 MaxWidth = indicator ? 360 : tile ? 200 : 440,
                 VerticalAlignment = indicator ? VerticalAlignment.Stretch : VerticalAlignment.Top, Tag = widget.Id
             };
+            if (workspace) frame.SetResourceReference(Border.BackgroundProperty, CardBrushKey);
             AutomationProperties.SetName(frame, widget.Title);
             StackPanel body = new StackPanel();
             if (indicator) body.VerticalAlignment = VerticalAlignment.Center;
@@ -91,7 +98,7 @@ namespace AppShelf
                         view = Metric(element, tile, indicator);
                         break;
                     case "progress":
-                        view = Progress(element);
+                        view = Progress(element, workspace);
                         break;
                     case "action":
                         string command = element.CommandId;
@@ -102,6 +109,7 @@ namespace AppShelf
                             MinHeight = indicator ? 26 : 30, Padding = new Thickness(8, 4, 8, 4),
                             IsEnabled = invoke != null, Tag = command
                         };
+                        if (workspace) action.SetResourceReference(Control.BackgroundProperty, ActionBrushKey);
                         AutomationProperties.SetName(action, element.Label);
                         actions.Add(action);
                         action.Click += async delegate
@@ -233,7 +241,7 @@ namespace AppShelf
             return row;
         }
 
-        private static FrameworkElement Progress(PluginWidgetElement element)
+        private static FrameworkElement Progress(PluginWidgetElement element, bool workspace)
         {
             StackPanel stack = new StackPanel();
             TextBlock label = Literal(element.Label, 12, FluentUi.Secondary);
@@ -246,6 +254,7 @@ namespace AppShelf
                 Foreground = FluentUi.Accent, Background = FluentUi.SurfaceRaised,
                 BorderThickness = new Thickness(0)
             };
+            if (workspace) bar.SetResourceReference(Control.BackgroundProperty, ActionBrushKey);
             AutomationProperties.SetName(bar, element.Label);
             stack.Children.Add(bar);
             return stack;
@@ -263,6 +272,7 @@ namespace AppShelf
         internal Func<PluginWidget> Read;
         internal Action<string> Invoke;
         internal Action Refresh;
+        internal Func<ContextMenu> CreateMenu;
     }
 
     // Two-by-two widget groups. The host owns all positions and spans.
@@ -300,7 +310,9 @@ namespace AppShelf
         private readonly Func<string, string, bool, Task<PluginWidgetSnapshot>> read;
         private readonly Func<string, string, int, string, Task> invoke;
         private readonly Action changed;
-        private Brush groupBackground = FluentUi.Surface, groupBorder = FluentUi.BorderColor;
+        private Brush groupSource = FluentUi.Surface, groupBackground = FluentUi.Surface, groupBorder = FluentUi.BorderColor;
+        private Brush cardBackground = FluentUi.Surface, actionBackground = FluentUi.SurfaceRaised;
+        private int panelOpacity = 100;
         private Brush indicatorBackground = FluentUi.Surface, indicatorActionBackground = FluentUi.SurfaceRaised;
         private int nextGroupNumber;
         private Dictionary<string, StackPanel> board;
@@ -375,9 +387,43 @@ namespace AppShelf
 
         internal void ApplyAppearance(Brush background, Brush border)
         {
-            groupBackground = background; groupBorder = border;
-            foreach (WidgetGroup group in groups)
-            { group.Card.Background = background; group.Card.BorderBrush = border; }
+            groupSource = background; groupBorder = border;
+            ApplyWorkspaceOpacity(panelOpacity);
+        }
+
+        internal void ApplyWorkspaceOpacity(int percent)
+        {
+            panelOpacity = percent;
+            double level = percent / 100.0;
+            // Do not stack a translucent widget over an opaque group. Preserve
+            // existing, deliberately lighter groups and protect the header over
+            // white wallpaper when reducing the normal gradient.
+            double minAlpha = 1;
+            LinearGradientBrush gradient = groupSource as LinearGradientBrush;
+            if (gradient != null)
+                foreach (GradientStop stop in gradient.GradientStops)
+                    minAlpha = Math.Min(minAlpha, stop.Color.A / 255.0);
+            double shell = minAlpha > 0.70 ? Math.Max(level, 0.70 / minAlpha) : 1;
+            groupBackground = MainWindow.PanelBackdrop(groupSource, 100 * shell);
+
+            // The two fills composite to at least 85% behind small secondary
+            // labels. Ease the inner fill so the wallpaper stays visible even
+            // around 70% on the shared slider. Never fade a control or its child.
+            double floor = minAlpha >= 0.70 ? 0.50 : 1 - 0.15 / (1 - minAlpha);
+            double blend = level * level;
+            cardBackground = MainWindow.PanelBackdrop(FluentUi.Surface, 100 * (floor + (1 - floor) * blend * blend));
+            actionBackground = MainWindow.PanelBackdrop(FluentUi.SurfaceRaised, 25 + 75 * blend);
+            foreach (WidgetGroup group in groups) PaintGroup(group);
+        }
+
+        private void PaintGroup(WidgetGroup group)
+        {
+            group.Card.Background = groupBackground;
+            group.Card.BorderBrush = groupBorder;
+            // Dynamic resources also reach re-rendered, moved and stale cards,
+            // without replacing controls, losing focus or executing a plugin.
+            group.Card.Resources[PluginWidgetView.CardBrushKey] = cardBackground;
+            group.Card.Resources[PluginWidgetView.ActionBrushKey] = actionBackground;
         }
 
         internal void ApplyIndicatorBackground(Brush background, Brush actionBackground)
@@ -851,8 +897,8 @@ namespace AppShelf
             group.Header.Children.Add(group.Collapse); group.Header.Children.Add(group.Grip); group.Header.Children.Add(title);
             body.Children.Add(group.Header); body.Children.Add(group.Cells);
             group.Card = new Border { Child = body, Padding = new Thickness(6), Margin = new Thickness(0, 0, 8, 8),
-                Background = groupBackground, BorderBrush = groupBorder, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(13), VerticalAlignment = VerticalAlignment.Top };
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(13), VerticalAlignment = VerticalAlignment.Top };
+            PaintGroup(group);
             group.Heading = title;
             UpdateGroupHeader(group); UpdateGroupHeight(group);
             ConfigureGroupMenu(group);
@@ -982,14 +1028,27 @@ namespace AppShelf
             {
                 if (entry.Host.IsVisible) RefreshCoreWidget(entry.WidgetId);
             };
-            ContextMenu menu = new ContextMenu();
-            MenuItem refresh = new MenuItem { Header = UiLanguage.T("Обновить виджет", "Refresh widget") };
-            refresh.Click += async delegate { await Refresh(entry); };
+            CoreWidgetSource source;
+            ContextMenu menu = entry.BuiltIn && core.TryGetValue(entry.WidgetId, out source) && source.CreateMenu != null
+                ? source.CreateMenu() : null;
+            bool hasSourceMenu = menu != null;
+            if (hasSourceMenu)
+            {
+                // Weather already has Refresh weather; don't duplicate it.
+                menu.Items.Add(new Separator());
+            }
+            else
+            {
+                menu = new ContextMenu();
+                MenuItem refresh = new MenuItem { Header = UiLanguage.T("Обновить виджет", "Refresh widget") };
+                refresh.Click += async delegate { await Refresh(entry); };
+                menu.Items.Add(refresh);
+            }
             MenuItem remove = new MenuItem { Header = UiLanguage.T("Убрать виджет", "Remove widget") };
             remove.Click += delegate { Remove(entry); };
             MenuItem sizeMenu = new MenuItem { Header = UiLanguage.T("Размер", "Size") };
             MenuItem moveMenu = new MenuItem { Header = UiLanguage.T("Переместить в группу", "Move to group") };
-            menu.Items.Add(refresh); menu.Items.Add(remove); menu.Items.Add(new Separator());
+            menu.Items.Add(remove); menu.Items.Add(new Separator());
             menu.Items.Add(sizeMenu); menu.Items.Add(moveMenu);
             menu.Opened += delegate
             {
@@ -1017,7 +1076,8 @@ namespace AppShelf
                 newGroup.Click += delegate { if (canEdit() && entries.Contains(entry)) Move(entry, NewGroup()); };
                 moveMenu.Items.Add(new Separator()); moveMenu.Items.Add(newGroup);
             };
-            entry.Host.ContextMenu = menu;
+            if (hasSourceMenu) MainWindow.AttachBottomContextMenu(entry.Host, menu);
+            else entry.Host.ContextMenu = menu;
         }
 
         internal List<PluginWidgetGroupConfig> CaptureLayout()
@@ -1140,7 +1200,7 @@ namespace AppShelf
         private void Display(Placement entry, PluginWidget widget, Func<string, Task> action, string statusDetail = null)
         {
             List<Button> indicatorActions = entry.Group == null ? new List<Button>() : null;
-            Border view = PluginWidgetView.Create(widget, action, indicatorActions, statusDetail);
+            Border view = PluginWidgetView.Create(widget, action, indicatorActions, statusDetail, entry.Group != null);
             if (entry.Group == null)
             {
                 PluginWidgetView.ApplyIndicatorBackground(view, indicatorBackground, indicatorActionBackground);
@@ -1584,6 +1644,7 @@ namespace AppShelf
                 delegate { SavePluginWidgetLayout(); });
             _pluginWidgets.RegisterCore(CoreWidgetSource.Weather, new CoreWidgetSource {
                 Read = ReadWeatherWidget,
+                CreateMenu = CreateWeatherContextMenu,
                 Refresh = RefreshWeather,
                 Invoke = delegate(string command)
                 {
@@ -1600,6 +1661,7 @@ namespace AppShelf
             _pluginWidgets.ConfigureRecovery(delegate(string id) { return GetPluginRuntime().RetryAsync(id); },
                 delegate { ShowPluginManager(this); });
             _pluginWidgets.ConfigureIndicatorEditing(delegate { return _canSave; });
+            _pluginWidgets.ApplyWorkspaceOpacity(NormalizeBottomPanelOpacity(_config.BottomPanelOpacity));
             _pluginWidgets.RestoreLayout(_config.WidgetGroups, _config.WidgetIndicators);
             return _pluginWidgets.Surface;
         }
