@@ -1812,6 +1812,103 @@ public static class DueReminderTests
         Console.WriteLine("PASS: permanent series tombstones beat higher-counter edits in both delivery orders");
     }
 
+    private static void ReminderConflictButtonAfterSync()
+    {
+        MainWindow window=Open();
+        try
+        {
+            var button=new System.Windows.Controls.Button();
+            var conflicts=new List<SqliteReminderStore.ReminderSyncConflictDisplay> {
+                new SqliteReminderStore.ReminderSyncConflictDisplay { RecordId="test-conflict" }
+            };
+            Set(window,"_reminderSyncResolve",button);
+            Set(window,"_reminderSyncConflictRows",conflicts);
+            Set(window,"_reminderSyncBusy",1);
+            typeof(MainWindow).GetMethod("RefreshReminderConflictButton",Private).Invoke(window,null);
+            Assert(!button.IsEnabled,"Resolve button stayed active during sync");
+
+            Exception workerError=null;
+            var worker=new System.Threading.Thread(delegate() {
+                try { typeof(MainWindow).GetMethod("ReleaseReminderSyncBusy",Private).Invoke(window,null); }
+                catch(Exception error) { workerError=error; }
+            });
+            worker.IsBackground=true;
+            worker.Start();
+            Assert(worker.Join(5000)&&workerError==null,"Background sync did not release its UI state");
+            window.Dispatcher.Invoke(DispatcherPriority.Background,new Action(delegate { }));
+            Assert(button.IsEnabled,"Reported conflicts could not be opened after sync");
+
+            conflicts.Clear();
+            typeof(MainWindow).GetMethod("RefreshReminderConflictButton",Private).Invoke(window,null);
+            Assert(!button.IsEnabled,"Resolve button was active without conflicts");
+        }
+        finally { window.Close(); }
+        Console.WriteLine("PASS: pending conflicts can be opened immediately after background sync");
+    }
+
+    private static void CloudFirstPhoneCompletion()
+    {
+        foreach(string repeat in new[] { "once", "daily" })
+        foreach(bool delivered in new[] { false, true })
+        {
+            string key=repeat+(delivered?"-delivered":"-upcoming");
+            string folder=Path.Combine(ConfigStore.DirectoryPath,"phone-completion-"+key);
+            Directory.CreateDirectory(folder);
+            string path=Path.Combine(folder,"pc.sqlite");
+            var document=new ReminderDocument();
+            SqliteReminderStore.Create(path,document);
+            var store=new SqliteReminderStore(path);
+            var cloud=new FakeSyncStore();
+            var client=new ReminderSyncClient(store,cloud);
+            client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder,"before.sqlite")));
+
+            long revision;
+            document=store.ReadSnapshot(out revision);
+            var due=new DateTime(2026,12,14,12,30,0);
+            var root=HistoryItem(Guid.NewGuid().ToString("N"),repeat,due);
+            root.TaskCompleted=false;
+            if(repeat=="once") root.OriginalDueLocal=root.DueLocal;
+            ReminderStore.PreserveReminderIntent(root,null);
+            document.Reminders.Add(root);
+            store.Save(document);
+            Assert(client.Synchronize().Uploaded==1,"New series did not reach cloud: "+key);
+
+            string original=root.DueLocal;
+            string occurrenceId=ReminderStore.OccurrenceId(root,due);
+            if(delivered)
+            {
+                document=store.ReadSnapshot(out revision);
+                var deliveredRoot=ReminderStore.AfterOccurrence(document.Reminders[0],due);
+                document.Reminders[0]=deliveredRoot;
+                if(repeat=="once") deliveredRoot.PendingAlert=true;
+                else document.Reminders.Add(new ReminderItem { Id=occurrenceId,ParentId=root.Id,
+                    Title=root.Title,Repeat="once",OccurrenceRepeat=repeat,DueLocal=original,
+                    OriginalDueLocal=original,PendingAlert=true,Active=false,TaskCompleted=false });
+                store.Save(document);
+            }
+
+            // An Android checkbox before any explicit action has no origin revision.
+            var completed=new ReminderSlotAction { Id=occurrenceId,Series=root.Id,Original=original,
+                State="completed",Effective=original,ChangedLocal=delivered?"2026-12-14T12:31:00":"2026-12-14T12:01:00" };
+            cloud.Put(new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=occurrenceId,
+                DeviceId="phone",Counter=2,SchemaVersion=1,Payload=completed.Encode() });
+            var pass=client.Synchronize();
+            Assert(pass.Applied==1&&pass.ConflictCount==0&&pass.SkippedOccurrences==0&&pass.Uploaded==0,
+                "First phone completion did not apply cleanly: "+key+" "+pass.Applied+"/"+pass.ConflictCount+
+                "/"+pass.SkippedOccurrences+"/"+pass.Uploaded);
+            var copy=store.ReadSnapshot(out revision);
+            var localRoot=copy.Reminders.Find(delegate(ReminderItem r){return r.Id==root.Id;});
+            var localDone=repeat=="once"?localRoot:copy.Reminders.Find(delegate(ReminderItem r){return r.Id==occurrenceId;});
+            Assert(localRoot!=null&&localRoot.SyncAnchorLocal==original&&
+                localRoot.DueLocal==(repeat=="once"?original:ReminderStore.ToValue(due.AddDays(1)))&&
+                ReminderStore.IsTaskCompleted(localDone)&&!localDone.PendingAlert&&
+                copy.Reminders.Count==(repeat=="once"?1:2),"Completion changed cadence or duplicated the row: "+key);
+            var replay=client.Synchronize();
+            Assert(replay.Applied==0&&replay.ConflictCount==0&&replay.Uploaded==0,"Replay echoed completion: "+key);
+        }
+        Console.WriteLine("PASS: new once/daily reminders accept the first phone completion before and after delivery");
+    }
+
     private static void CloudSlotMigration()
     {
         string folder=Path.Combine(ConfigStore.DirectoryPath,"slot-merge");
@@ -3339,6 +3436,8 @@ public static class DueReminderTests
         CloudSyncLocalOnlyRows();
         CloudSyncConflictIsolation();
         CloudSyncOccurrenceHistory();
+        ReminderConflictButtonAfterSync();
+        CloudFirstPhoneCompletion();
         CloudSlotMigration();
         CloudConflictResolution();
         OccurrenceWireCompatibility();

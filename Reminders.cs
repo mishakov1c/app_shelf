@@ -3865,8 +3865,22 @@ namespace AppShelf
             _reminderSyncConflicts.Text = rows.Count == 0 ? "" : String.Format(UiLanguage.T(
                 "Конфликты действий: {0}. Напоминания не изменены, остальные записи синхронизируются.",
                 "Action conflicts: {0}. Reminders are unchanged; other records keep syncing."), rows.Count);
+            RefreshReminderConflictButton();
+        }
+
+        private void RefreshReminderConflictButton()
+        {
             if (_reminderSyncResolve != null)
-                _reminderSyncResolve.IsEnabled = rows.Count != 0 && Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) == 0;
+                _reminderSyncResolve.IsEnabled = _reminderSyncConflictRows != null &&
+                    _reminderSyncConflictRows.Count != 0 &&
+                    Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) == 0;
+        }
+
+        private void ReleaseReminderSyncBusy()
+        {
+            Interlocked.Exchange(ref _reminderSyncBusy, 0);
+            if (Dispatcher.CheckAccess()) RefreshReminderConflictButton();
+            else Dispatcher.BeginInvoke(new Action(RefreshReminderConflictButton));
         }
 
         private void ShowReminderConflictWindow(Window owner)
@@ -3967,6 +3981,7 @@ namespace AppShelf
         {
             if (row == null) return;
             if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
+            RefreshReminderConflictButton();
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
@@ -4018,7 +4033,7 @@ namespace AppShelf
                         done(text);
                     }));
                 }
-                finally { Interlocked.Exchange(ref _reminderSyncBusy, 0); }
+                finally { ReleaseReminderSyncBusy(); }
             });
         }
 
@@ -4079,12 +4094,13 @@ namespace AppShelf
             if (_remindersShuttingDown || Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
             ReminderSyncSettings settings;
             try { settings = ReminderSyncSettings.Load(); }
-            catch (Exception error) { ConfigStore.Log(new IOException(SafeReminderSyncError(error))); Interlocked.Exchange(ref _reminderSyncBusy, 0); return; }
+            catch (Exception error) { ConfigStore.Log(new IOException(SafeReminderSyncError(error))); ReleaseReminderSyncBusy(); return; }
             if (settings == null || !settings.IsConfigured || (!manual && ReminderSyncHealth.Read().Paused))
             {
-                Interlocked.Exchange(ref _reminderSyncBusy, 0);
+                ReleaseReminderSyncBusy();
                 return;
             }
+            Dispatcher.BeginInvoke(new Action(RefreshReminderConflictButton));
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
@@ -4124,7 +4140,7 @@ namespace AppShelf
                             _reminderSyncDebounce.Start();
                         }));
                 }
-                finally { Interlocked.Exchange(ref _reminderSyncBusy, 0); }
+                finally { ReleaseReminderSyncBusy(); }
             });
         }
 
@@ -4363,6 +4379,7 @@ namespace AppShelf
             disconnect.Click += delegate
             {
                 if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
+                RefreshReminderConflictButton();
                 try
                 {
                     string space = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.ReadSyncBinding(); });
@@ -4387,7 +4404,7 @@ namespace AppShelf
                     ShowReminderSyncWindow();
                 }
                 catch (Exception error) { SetReminderSyncStatus(SafeReminderSyncError(error), false); }
-                finally { Interlocked.Exchange(ref _reminderSyncBusy, 0); }
+                finally { ReleaseReminderSyncBusy(); }
             };
             Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
             close.Margin = new Thickness(0, 0, 0, 6);
@@ -4396,7 +4413,8 @@ namespace AppShelf
 
             Action<bool> setBusy = delegate(bool busy)
             {
-                if (!busy) Interlocked.Exchange(ref _reminderSyncBusy, 0);
+                if (!busy) ReleaseReminderSyncBusy();
+                else RefreshReminderConflictButton();
                 if (_reminderSyncWindow == null || _reminderSyncConfirm == null || _reminderSyncStatus == null) return;
                 preview.IsEnabled = !busy;
                 synchronize.IsEnabled = !busy && connectionState[0];

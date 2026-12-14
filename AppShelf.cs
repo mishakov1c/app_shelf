@@ -3598,6 +3598,9 @@ namespace AppShelf
         private MenuItem _tileModeLabeledMenuItem;
         private MenuItem _pinMenuItem;
         private TextBox _search;
+        private Border _panelSearchCard;
+        private Button _panelAddButton, _panelMoreButton, _panelOverflowButton;
+        private Brush _panelButtonBackdrop = TileBrush, _panelPluginBackdrop = HeaderBrush;
         private DispatcherTimer _weatherTimer;
         private bool _weatherPending;
         private WeatherSnapshot _lastWeather;
@@ -3889,7 +3892,7 @@ namespace AppShelf
         }
 
         // Change only the brushes so controls, text and icons retain full contrast.
-        private static Brush PanelBackdrop(Brush source, int opacity)
+        private static Brush PanelBackdrop(Brush source, double opacity)
         {
             if (opacity == 100) return source;
             Brush backdrop = source.Clone();
@@ -3903,6 +3906,25 @@ namespace AppShelf
             int opacity = NormalizeBottomPanelOpacity(value);
             if (_headerBorder != null) _headerBorder.Background = PanelBackdrop(TopPanelBrush, opacity);
             if (_footerBorder != null) _footerBorder.Background = PanelBackdrop(HeaderBrush, opacity);
+
+            // Keep a contrast floor over bright or patterned wallpapers. The
+            // slider never changes the opacity of text, icons or the input.
+            _panelButtonBackdrop = PanelBackdrop(TileBrush, 80 + opacity * 0.20);
+            _panelPluginBackdrop = PanelBackdrop(HeaderBrush, 84 + opacity * 0.16);
+            if (_panelSearchCard != null)
+                _panelSearchCard.Background = PanelBackdrop(TileBrush, 72 + opacity * 0.28);
+            if (_panelAddButton != null)
+                _panelAddButton.Background = PanelBackdrop(AccentBrush, 84 + opacity * 0.16);
+            if (_panelMoreButton != null) _panelMoreButton.Background = _panelButtonBackdrop;
+            if (_panelOverflowButton != null) _panelOverflowButton.Background = _panelButtonBackdrop;
+            if (_footerMuteButton != null) _footerMuteButton.Background = _panelButtonBackdrop;
+            if (_bottomCompactItems != null)
+                foreach (UIElement element in _bottomCompactItems.Children)
+                {
+                    Button button = element as Button;
+                    if (button != null) button.Background = _panelButtonBackdrop;
+                }
+            if (_pluginWidgets != null) _pluginWidgets.ApplyIndicatorBackground(_panelPluginBackdrop);
         }
 
         private void ApplyMainBackground(string preset)
@@ -3970,6 +3992,7 @@ namespace AppShelf
             commandRow.Children.Add(brand);
 
             Button add = ActionButton(UiLanguage.T("+  Добавить", "+  Add"), true);
+            _panelAddButton = add;
             add.Name = "AddItemButton";
             add.MinWidth = 104;
             add.MinHeight = 35;
@@ -4039,6 +4062,7 @@ namespace AppShelf
                 CornerRadius = new CornerRadius(9),
                 Margin = new Thickness(0, 0, 10, 0)
             };
+            _panelSearchCard = searchCard;
             Grid searchGrid = new Grid();
             searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
             searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -4053,6 +4077,7 @@ namespace AppShelf
 
             // Shape-based dots stay centered regardless of font glyph metrics.
             Button more = ActionButton("", false);
+            _panelMoreButton = more;
             more.Width = 43;
             more.Height = 35;
             more.Margin = new Thickness(0);
@@ -4285,6 +4310,7 @@ namespace AppShelf
             AttachBottomIndicatorMenu(_remindersChip, "reminders", false);
             InitializeBottomPanelLayouts();
             CreatePluginWidgetSurface();
+            _pluginWidgets.ApplyIndicatorBackground(_panelPluginBackdrop);
             _status = Text("", 11.5, WhiteBrush);
             _status.TextTrimming = TextTrimming.CharacterEllipsis;
             _status.TextWrapping = TextWrapping.Wrap;
@@ -5402,6 +5428,7 @@ namespace AppShelf
                 Mode = System.Windows.Data.BindingMode.OneWay
             });
             Button button = ActionButton("", false);
+            button.Background = _panelButtonBackdrop;
             button.Content = label;
             button.ToolTip = BottomIndicatorName(key) + UiLanguage.T(". Нажми для открытия инструмента.", ". Click to open the tool.");
             if (key != "weather")
@@ -5436,6 +5463,8 @@ namespace AppShelf
             _monitorBorder.Child = _bottomPanelLayout;
 
             Button overflow = ActionButton("", false);
+            _panelOverflowButton = overflow;
+            overflow.Background = _panelButtonBackdrop;
             overflow.MinHeight = 32;
             overflow.Tag = "AdaptiveFooterOverflow";
             overflow.Margin = new Thickness(0, 0, 0, 8);
@@ -5483,6 +5512,7 @@ namespace AppShelf
             // accessible when other indicators overflow.
             DockPanel footerRow = new DockPanel { LastChildFill = true };
             _footerMuteButton = ActionButton("", false);
+            _footerMuteButton.Background = _panelButtonBackdrop;
             _footerMuteButton.Tag = "NotificationMute";
             _footerMuteButton.Width = 34;
             _footerMuteButton.MinHeight = 32;
@@ -10327,7 +10357,7 @@ namespace AppShelf
             backgroundSetting.SelectionChanged += delegate { refreshBackgroundActions(); };
             refreshBackgroundActions();
 
-            TextBlock panelOpacityLabel = Text(UiLanguage.T("Непрозрачность верхней и нижней панелей:", "Top and bottom panel opacity:"), 12, MutedBrush);
+            TextBlock panelOpacityLabel = Text(UiLanguage.T("Непрозрачность панелей, поиска и кнопок:", "Panel, search and button opacity:"), 12, MutedBrush);
             panelOpacityLabel.Margin = new Thickness(0, 0, 0, 2);
             Grid panelOpacityRow = new Grid { Height = 27, Margin = new Thickness(0, 0, 0, 11) };
             panelOpacityRow.ColumnDefinitions.Add(

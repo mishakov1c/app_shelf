@@ -160,8 +160,29 @@ public static class BackgroundTests
                 "Unexpected panel background at " + percent);
             Assert(panel.Opacity == 1 && panel.Child.Opacity == 1, "Panel controls faded with their background");
         }
-        Assert(FluentUi.Surface.Opacity == 1 && ((TextBox)Get(w, "_search")).Opacity == 1,
-            "Panel preview changed a shared brush or the search control");
+        TextBox input = (TextBox)Get(w, "_search");
+        Border search = (Border)Get(w, "_panelSearchCard");
+        Assert(input.Opacity == 1 && input.Foreground.Opacity == 1 && input.CaretBrush.Opacity == 1 &&
+            input.Background == Brushes.Transparent && search.Opacity == 1 &&
+            Math.Abs(search.Background.Opacity - (0.72 + percent * 0.0028)) < 0.0001,
+            "The search background must fade without fading text or caret");
+        foreach (string field in new string[] { "_panelAddButton", "_panelMoreButton", "_panelOverflowButton", "_footerMuteButton" })
+        {
+            Button button = (Button)Get(w, field);
+            double expected = field == "_panelAddButton" ? (0.84 + percent * 0.0016) : (0.80 + percent * 0.002);
+            Assert(button.Opacity == 1 && button.Foreground.Opacity == 1 &&
+                Math.Abs(button.Background.Opacity - expected) < 0.0001, "Unexpected button backdrop: " + field);
+        }
+        Panel strip = (Panel)Get(w, "_bottomCompactItems");
+        foreach (UIElement element in strip.Children)
+        {
+            Button button = element as Button;
+            if (button != null)
+                Assert(button.Opacity == 1 && Math.Abs(button.Background.Opacity - (0.80 + percent * 0.002)) < 0.0001,
+                    "Unexpected built-in footer indicator opacity");
+        }
+        Assert(FluentUi.Surface.Opacity == 1 && FluentUi.SurfaceRaised.Opacity == 1,
+            "Panel preview changed a shared brush");
     }
     private static Slider Opacity(Window dialog) {
         foreach (Slider control in Controls<Slider>(dialog))

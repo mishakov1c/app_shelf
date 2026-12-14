@@ -272,6 +272,7 @@ namespace AppShelf
         private readonly Func<string, string, int, string, Task> invoke;
         private readonly Action changed;
         private Brush groupBackground = FluentUi.Surface, groupBorder = FluentUi.BorderColor;
+        private Brush indicatorBackground = FluentUi.Surface;
         private int nextGroupNumber;
         private Dictionary<string, StackPanel> board;
         private bool canvasAttached;
@@ -347,6 +348,18 @@ namespace AppShelf
             groupBackground = background; groupBorder = border;
             foreach (WidgetGroup group in groups)
             { group.Card.Background = background; group.Card.BorderBrush = border; }
+        }
+
+        internal void ApplyIndicatorBackground(Brush background)
+        {
+            indicatorBackground = background;
+            foreach (Placement entry in entries)
+            {
+                if (entry.Group != null) continue;
+                IndicatorScrollViewer scroll = entry.Host.Content as IndicatorScrollViewer;
+                Border frame = scroll == null ? null : scroll.Content as Border;
+                if (frame != null) frame.Background = indicatorBackground;
+            }
         }
 
         internal bool Contains(string pluginId, string widgetId)
@@ -1060,6 +1073,7 @@ namespace AppShelf
             Border view = PluginWidgetView.Create(widget, action, indicatorActions, statusDetail);
             if (entry.Group == null)
             {
+                view.Background = indicatorBackground;
                 MainWindow.SetBottomIndicatorSummary(entry.Host, PluginWidgetView.IndicatorSummary(widget));
                 entry.Host.Content = new IndicatorScrollViewer { Content = view,
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };

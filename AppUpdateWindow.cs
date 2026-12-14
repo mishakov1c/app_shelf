@@ -188,7 +188,6 @@ namespace AppShelf
                 card.MinHeight = 32;
                 card.Padding = new Thickness(11, 6, 11, 6);
                 card.Foreground = FluentUi.Accent;
-                card.Background = FluentUi.SurfaceRaised;
                 card.BorderBrush = FluentUi.Accent;
                 card.Click += delegate { ShowAutomaticUpdateWindow(this); };
                 ContextMenu menu = new ContextMenu();
@@ -196,6 +195,7 @@ namespace AppShelf
                 AttachBottomContextMenu(card, menu);
                 _automaticUpdateIndicator = card;
             }
+            _automaticUpdateIndicator.Background = _panelButtonBackdrop;
             UpdateAutomaticIndicatorText();
             if (_automaticUpdateIndicator.Parent != target)
             {
