@@ -162,6 +162,10 @@ public static class BackgroundTests
         }
         TextBox input = (TextBox)Get(w, "_search");
         Border search = (Border)Get(w, "_panelSearchCard");
+        Assert(top.BorderBrush == Brushes.Transparent && bottom.BorderBrush == Brushes.Transparent &&
+            search.BorderBrush != Brushes.Transparent &&
+            top.BorderThickness.Bottom == 1 && bottom.BorderThickness.Top == 1,
+            "Panel edges should not add visible lines or change the search border and panel spacing");
         Assert(input.Opacity == 1 && input.Foreground.Opacity == 1 && input.CaretBrush.Opacity == 1 &&
             input.Background == Brushes.Transparent && search.Opacity == 1 &&
             Math.Abs(search.Background.Opacity - (0.72 + percent * 0.0028)) < 0.0001,

@@ -3954,9 +3954,10 @@ namespace AppShelf
             };
             Content = backgroundArea;
 
+            // Keep the existing spacing without drawing an edge across the wallpaper.
             Border header = new Border
             {
-                BorderBrush = StrokeBrush, BorderThickness = new Thickness(0, 0, 0, 1),
+                BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0, 0, 0, 1),
                 Padding = new Thickness(14, 9, 14, 8)
             };
             _headerBorder = header;
@@ -4263,7 +4264,7 @@ namespace AppShelf
 
             Border footer = new Border
             {
-                BorderBrush = StrokeBrush,
+                BorderBrush = Brushes.Transparent,
                 BorderThickness = new Thickness(0, 1, 0, 0),
                 Padding = new Thickness(21, 4, 18, 4)
             };
