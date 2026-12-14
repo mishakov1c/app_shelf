@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.34.1-beta.10",
+      "body": "### Русский\r\n- Откройте «Таймеры → Табата → Упражнения» и задайте названия раундов. Например, первый раунд — «Приседания», второй — «Отжимания».\r\n- Во время работы таймер показывает текущее упражнение, на отдыхе — подсказку «Далее». Между циклами она показывает первое упражнение следующего цикла.\r\n- Нажмите «Сохранить интервалы» или сохраните названия в пресете. Старые пресеты работают как раньше, а поля без названий можно оставить пустыми.\r\n- Изменения не затронут уже начатую тренировку, даже на паузе. Прежде чем убрать раунды с названиями, AppShelf попросит подтверждение.\r\n\r\n### English\r\n- Open Timers → Tabata → Exercises to name each round. For example, enter Squats for the first round and Push-ups for the second.\r\n- The timer shows the current exercise during work and a Next hint during rest. Between cycles, the hint shows the first exercise of the next cycle.\r\n- Choose Save intervals or save the names in a preset. Existing presets still work, and any round can be left unnamed.\r\n- Edits do not affect a workout already in progress, even when paused. AppShelf asks before removing rounds that have exercise names.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1362432,
+          "digest": "sha256:b16bfbb10fb5bff05444bac218140fba60e46466b75e39da65a3b83a3e61a3a5",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.10/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23679,
+          "digest": "sha256:9e83324b330b15015c28e9aed48e48e81af5fd72864c0aea14eb23c775df27cc",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.10/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21081,
+          "digest": "sha256:08e328acaf1be66c2a1fa58fa3621f5258b5b5ef96295c9738e3a7f54a33df57",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.10/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.34.1-beta.9",
       "body": "- Убраны длинные линии под верхней и над нижней панелью. Рамки поиска и кнопок сохранены.\r\n- Выровнены отступы над и под индикаторами нижней панели, включая индикаторы плагинов. Высота индикаторов не изменилась.",
       "draft": false,
@@ -129,32 +155,6 @@
           "size": 21080,
           "digest": "sha256:ae451606625e12164295304507dad27bf4b1db3835c2484a3c074a75f355c4c9",
           "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.5/StocksPlugin-1.0.0.asplugin"
-        }
-      ]
-    },
-    {
-      "tag_name": "2.34.1-beta.10",
-      "body": "### Русский\r\n- Откройте «Таймеры → Табата → Упражнения» и задайте названия раундов. Например, первый раунд — «Приседания», второй — «Отжимания».\r\n- Во время работы таймер показывает текущее упражнение, на отдыхе — подсказку «Далее». Между циклами она показывает первое упражнение следующего цикла.\r\n- Нажмите «Сохранить интервалы» или сохраните названия в пресете. Старые пресеты работают как раньше, а поля без названий можно оставить пустыми.\r\n- Изменения не затронут уже начатую тренировку, даже на паузе. Прежде чем убрать раунды с названиями, AppShelf попросит подтверждение.\r\n\r\n### English\r\n- Open Timers → Tabata → Exercises to name each round. For example, enter Squats for the first round and Push-ups for the second.\r\n- The timer shows the current exercise during work and a Next hint during rest. Between cycles, the hint shows the first exercise of the next cycle.\r\n- Choose Save intervals or save the names in a preset. Existing presets still work, and any round can be left unnamed.\r\n- Edits do not affect a workout already in progress, even when paused. AppShelf asks before removing rounds that have exercise names.",
-      "draft": false,
-      "prerelease": true,
-      "assets": [
-        {
-          "name": "AppShelf.exe",
-          "size": 1362432,
-          "digest": "sha256:b16bfbb10fb5bff05444bac218140fba60e46466b75e39da65a3b83a3e61a3a5",
-          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.10/AppShelf.exe"
-        },
-        {
-          "name": "NotesPlugin-1.0.1.asplugin",
-          "size": 23679,
-          "digest": "sha256:9e83324b330b15015c28e9aed48e48e81af5fd72864c0aea14eb23c775df27cc",
-          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.10/NotesPlugin-1.0.1.asplugin"
-        },
-        {
-          "name": "StocksPlugin-1.0.0.asplugin",
-          "size": 21081,
-          "digest": "sha256:08e328acaf1be66c2a1fa58fa3621f5258b5b5ef96295c9738e3a7f54a33df57",
-          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.10/StocksPlugin-1.0.0.asplugin"
         }
       ]
     },
