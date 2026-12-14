@@ -770,7 +770,7 @@ public static class Package6Tests
             delegate { return new PluginRuntimeState { Status = "running", Version = "1.0.0", ProcessId = 42 }; },
             delegate { throw new Exception("Unexpected activation"); },
             delegate { throw new Exception("Unexpected external command"); }, delegate {});
-        ws.ConfigureBoard(new[] { "top-left" }, delegate(string key) { return key; }, delegate { return null; }, delegate { return true; });
+        ws.ConfigureBoard(new[] { "top-left" }, delegate(string key) { return key; }, delegate { return "Мой набор · 1"; }, delegate { return true; });
         ws.RegisterCore("weather", new CoreWidgetSource { Read = delegate { return weather; }, Invoke = delegate {} });
         PluginWidgetSnapshot live = new PluginWidgetSnapshot { Version = "1.0.0", ProcessId = 42, Widgets = new[] { external } };
         Assert(native ? ws.AddCore("weather") : ws.Add("fixture.weather", "1.0.0", live, "weather"), "Weather add failed");
@@ -782,6 +782,17 @@ public static class Package6Tests
         Window window = new Window { Width = 530, Height = 470, ShowInTaskbar = false, Content = board };
         try {
             window.Show(); Drain(); window.UpdateLayout();
+            StackPanel body = (StackPanel)group.Child;
+            DockPanel header = (DockPanel)body.Children[0];
+            Grid cells = (Grid)body.Children[1];
+            TextBlock heading = (TextBlock)header.Children[2];
+            Button toggle = (Button)header.Children[0];
+            Action<string, bool> expectTitle = delegate(string caption, bool visible) {
+                Assert(heading.Text == caption && Object.Equals(heading.ToolTip, caption) &&
+                    cells.Visibility == (visible ? Visibility.Visible : Visibility.Collapsed),
+                    "Unexpected group heading or collapse state: " + heading.Text);
+            };
+            expectTitle("Виджеты 1", true);
             if (native) {
                 ws.ApplyWorkspaceOpacity(70); Drain(); window.UpdateLayout();
                 ContentControl wide = FirstWidget(group);
@@ -836,6 +847,20 @@ public static class Package6Tests
             Assert(ws.Add("fixture.weather", "1.0.0", live, "weather"), "Cannot share group");
             Drain(); window.UpdateLayout();
             Assert(host.ActualHeight == 132 && ws.CanvasCards().Count == 1, "Shared row stretched into a neighbor");
+            expectTitle("Виджеты 1  ·  2", true);
+            Click(toggle); expectTitle("Виджеты 1  ·  2", false);
+            Click(toggle); expectTitle("Виджеты 1  ·  2", true);
+            ContextMenu menu = heading.ContextMenu;
+            menu.PlacementTarget = heading; menu.IsOpen = true; Drain();
+            Click(Menu(menu, "Переименовать группу…")); menu.IsOpen = false; Drain();
+            expectTitle("Мой набор · 1  ·  2", true);
+            Click(Menu(((ContentControl)cells.Children[1]).ContextMenu, "Убрать виджет"));
+            expectTitle("Мой набор · 1", true);
+            Click(toggle); expectTitle("Мой набор · 1", false);
+            Click(toggle); expectTitle("Мой набор · 1", true);
+            Assert(ws.CaptureLayout()[0].Title == "Мой набор · 1" && ws.CaptureLayout()[0].Widgets.Count == 1,
+                "The display count leaked into the saved group name");
+            Console.WriteLine("PASS widget group heading: 1 -> 2 -> 1, collapse, expand and exact custom name");
         } finally { window.Close(); }
     }
 

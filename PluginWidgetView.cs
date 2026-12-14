@@ -923,7 +923,7 @@ namespace AppShelf
         private void UpdateGroupHeader(WidgetGroup group)
         {
             int count = entries.FindAll(delegate(Placement p) { return p.Group == group; }).Count;
-            group.Heading.Text = group.Title + "  ·  " + count;
+            group.Heading.Text = count > 1 ? group.Title + "  ·  " + count : group.Title;
             group.Heading.ToolTip = group.Heading.Text;
             bool expanded = group.Cells.Visibility == Visibility.Visible;
             group.Collapse.Content = new System.Windows.Shapes.Path
