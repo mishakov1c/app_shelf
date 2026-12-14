@@ -14,7 +14,7 @@ try {
     $base = @('/nologo', '/target:exe', '/platform:anycpu', '/warnaserror+', '/codepage:65001',
         '/r:System.dll', '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Runtime.Serialization.dll')
     $model = Join-Path $isolated 'WorkoutModel.exe'
-    & $csc @base "/out:$model" "$root\Workouts\Journal.cs" "$root\Workouts\Storage.cs" "$PSScriptRoot\WorkoutJournalModel.cs"
+    & $csc @base "/out:$model" "$root\Workouts\Journal.cs" "$root\Workouts\Storage.cs" "$root\Workouts\Progress.cs" "$PSScriptRoot\WorkoutJournalModel.cs"
     if ($LASTEXITCODE -ne 0) { throw 'Workout model compilation failed.' }
     & $model
     if ($LASTEXITCODE -ne 0) { throw 'Workout model or serialization regression.' }

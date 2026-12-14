@@ -13,6 +13,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace AppShelf.Workouts
 {
@@ -31,13 +32,15 @@ namespace AppShelf.Workouts
         private bool closeApproved;
         private readonly Storage storage;
         private readonly Messages text;
-        private readonly TextBox day;
+        private readonly TextBox day, rest;
         private readonly ListBox history;
         private readonly Grid table;
         private readonly TextBlock status;
         private readonly List<TextBox[]> cells = new List<TextBox[]>();
         private Draft draft;
-        private bool dirty, rendering, inHistory;
+        private enum Pane { Workout, History, Progress }
+        private Pane pane;
+        private bool dirty, rendering;
         private TElement Get<TElement>(string name) where TElement : class { return (TElement)Window.FindName(name); }
         private Brush Color(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
 
@@ -48,6 +51,12 @@ namespace AppShelf.Workouts
             // No file path or user data is passed to the XAML parser.
             using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("AppShelf.Workouts.Window.xaml"))
                 Window = (Window)XamlReader.Load(stream);
+            using (Stream image = Assembly.GetExecutingAssembly().GetManifestResourceStream("AppShelf.Workouts.Tabata.png"))
+            {
+                BitmapFrame mark = BitmapFrame.Create(image, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                if (mark.CanFreeze) mark.Freeze();
+                Get<Image>("JournalMark").Source = mark;
+            }
             Window.Title = "AppShelf — " + text.Title;
             FluentUi.PrepareWindow(Window);
             Window.Language = XmlLanguage.GetLanguage(text.Culture.Name);
@@ -63,17 +72,28 @@ namespace AppShelf.Workouts
             AutomationProperties.SetName(day, UiLanguage.T("Дата тренировки", "Workout date"));
             day.TextChanged += delegate { Changed(); };
             day.GotKeyboardFocus += delegate { day.SelectAll(); };
+            rest = Get<TextBox>("RestEditor");
+            string label = UiLanguage.T("Отдых между подходами", "Rest between sets");
+            Get<TextBlock>("RestLabel").Text = label;
+            rest.Tag = UiLanguage.T("мин:сек", "min:sec");
+            rest.ToolTip = UiLanguage.T("Необязательно, например 1:30. Время записывается без запуска таймера.",
+                "Optional, e.g. 1:30. Records rest without starting a timer.");
+            AutomationProperties.SetName(rest, label + ", " + rest.Tag);
+            rest.TextChanged += delegate { if (!rendering) { draft.Rest = rest.Text; Changed(); } };
+            rest.GotKeyboardFocus += delegate { rest.SelectAll(); };
             Button calendarButton = Get<Button>("CalendarButton");
             calendarButton.ToolTip = UiLanguage.T("Выбрать дату", "Choose date");
             AutomationProperties.SetName(calendarButton, (string)calendarButton.ToolTip);
             calendarButton.Click += delegate { ShowCalendar(calendarButton); };
-            On("WorkoutTab", UiLanguage.T("Тренировка", "Workout"), delegate { Switch(false); });
-            On("HistoryTab", UiLanguage.T("История", "History"), delegate { Switch(true); });
+            On("WorkoutTab", UiLanguage.T("Тренировка", "Workout"), delegate { Switch(Pane.Workout); });
+            On("HistoryTab", UiLanguage.T("История", "History"), delegate { Switch(Pane.History); });
+            On("ProgressTab", UiLanguage.T("Прогресс", "Progress"), delegate { Switch(Pane.Progress); });
+            PrepareProgress();
             On("AddRowButton", UiLanguage.T("+ Упражнение", "+ Exercise"), AddRow);
             On("AddSetButton", UiLanguage.T("+ Добавить подход", "+ Add set"), AddColumn);
             On("RepeatButton", UiLanguage.T("Повторить прошлую", "Repeat last workout"), Repeat);
-            Get<Button>("RepeatButton").ToolTip = UiLanguage.T("Скопировать упражнения, повторы и вес в новую тренировку на сегодня",
-                "Copy exercises, repetitions and weights into a new draft for today");
+            Get<Button>("RepeatButton").ToolTip = UiLanguage.T("Скопировать упражнения, повторы, вес и отдых в новую тренировку на сегодня",
+                "Copy exercises, repetitions, weight and rest into a new draft for today");
             On("CancelButton", UiLanguage.T("Отмена", "Cancel"), Reset);
             On("SaveButton", UiLanguage.T("Сохранить тренировку", "Save workout"), Save);
             On("NewButton", UiLanguage.T("+ Новая тренировка", "+ New workout"), Reset);
@@ -83,13 +103,13 @@ namespace AppShelf.Workouts
             history.AddHandler(Button.ClickEvent, new RoutedEventHandler(HistoryClicked));
             Window.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
             {
-                if (!inHistory && e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control)
+                if (pane == Pane.Workout && e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control)
                 { e.Handled = true; Save(); }
             };
             Window.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
             { if (!closeApproved && !CanDiscard()) e.Cancel = true; };
             Load(new Draft(DateTime.Today), false);
-            Window.ContentRendered += delegate { if (!inHistory) FocusCell(0, 0); };
+            Window.ContentRendered += delegate { if (pane == Pane.Workout) FocusCell(0, 0); };
         }
 
         private void On(string name, string label, Action action)
@@ -176,8 +196,8 @@ namespace AppShelf.Workouts
         {
             if (storage.Current.Workouts.Count == 0 || !CanDiscard()) return;
             Load(Draft.Repeat(storage.Current, DateTime.Today, text.Culture), true);
-            Hint(UiLanguage.T("Копия на сегодня. Проверьте повторы и вес перед сохранением.",
-                "Draft for today. Check repetitions and weights before saving."));
+            Hint(UiLanguage.T("Копия на сегодня. Проверьте повторы, вес и отдых.",
+                "Draft for today. Check repetitions, weight and rest."));
             FocusCell(0, 1);
         }
 
@@ -187,26 +207,31 @@ namespace AppShelf.Workouts
             dirty = unsaved;
             rendering = true;
             day.Text = LongDay(draft.Day);
+            rest.Text = draft.Rest;
             rendering = false;
             bool edit = draft.EditingId != null;
             Get<TextBlock>("Heading").Text = edit ? UiLanguage.T("Правка тренировки", "Edit workout") : UiLanguage.T("Новая тренировка", "New workout");
             Get<Button>("SaveButton").Content = edit ? UiLanguage.T("Сохранить изменения", "Save changes") : UiLanguage.T("Сохранить тренировку", "Save workout");
             Get<Button>("RepeatButton").IsEnabled = storage.Current.Workouts.Count != 0;
             RenderRows();
-            Switch(false);
+            Switch(Pane.Workout);
             Get<ScrollViewer>("TableScroll").ScrollToHome();
             FocusCell(0, 0);
         }
 
-        private void Switch(bool showHistory)
+        private void Switch(Pane next)
         {
-            inHistory = showHistory;
-            Get<Grid>("WorkoutPane").Visibility = showHistory ? Visibility.Collapsed : Visibility.Visible;
-            Get<StackPanel>("Actions").Visibility = showHistory ? Visibility.Collapsed : Visibility.Visible;
-            Get<Grid>("HistoryPane").Visibility = showHistory ? Visibility.Visible : Visibility.Collapsed;
-            PaintTab("WorkoutTab", !showHistory);
-            PaintTab("HistoryTab", showHistory);
-            if (showHistory)
+            pane = next;
+            bool workout = next == Pane.Workout;
+            Get<Grid>("WorkoutPane").Visibility = workout ? Visibility.Visible : Visibility.Collapsed;
+            Get<StackPanel>("Actions").Visibility = workout ? Visibility.Visible : Visibility.Collapsed;
+            Get<Grid>("HistoryPane").Visibility = next == Pane.History ? Visibility.Visible : Visibility.Collapsed;
+            Get<Grid>("ProgressPane").Visibility = next == Pane.Progress ? Visibility.Visible : Visibility.Collapsed;
+            PaintTab("WorkoutTab", workout);
+            PaintTab("HistoryTab", next == Pane.History);
+            PaintTab("ProgressTab", next == Pane.Progress);
+            if (next == Pane.Progress) ShowProgress();
+            if (next == Pane.History)
             {
                 List<HistoryRow> items = storage.Current.History().Select(ToHistory).ToList();
                 history.ItemsSource = items;
@@ -227,7 +252,7 @@ namespace AppShelf.Workouts
 
         private void Save()
         {
-            if (inHistory) return;
+            if (pane != Pane.Workout) return;
             DateTime date;
             if (!ParseDay(out date))
             {
@@ -245,30 +270,36 @@ namespace AppShelf.Workouts
             catch (Problem p)
             {
                 Hint(text.ProblemText(p), true);
-                if (p.Row >= 0)
+                if (p.Fault == Fault.Rest) { rest.Focus(); rest.SelectAll(); }
+                else if (p.Row >= 0)
                     FocusCell(p.Row, p.Fault == Fault.Weight || p.Fault == Fault.Mixed ? draft.Columns + 1 : p.Cell + 1);
                 return;
             }
             catch (Exception) { Hint(text.ProblemText(new Problem(Fault.IO)), true); return; }
             Load(new Draft(DateTime.Today), false);
-            Switch(true);
+            Switch(Pane.History);
             HistoryRow row = history.Items.Cast<HistoryRow>().First(x => x.Id == id);
             history.ScrollIntoView(row);
             Hint(UiLanguage.T("Тренировка сохранена", "Workout saved"));
         }
 
-        private HistoryRow ToHistory(Workout workout)
+        private string SetSummary(IList<SetResult> sets)
         {
             string unit = UiLanguage.T(" кг", " kg");
-            IEnumerable<string> lines = workout.Entries.Select(e =>
-            {
-                int? w = e.Sets[0].WeightGrams;
-                bool common = e.Sets.All(s => s.WeightGrams == w);
-                string reps = String.Join("  ·  ", e.Sets.Select(s => s.Reps.ToString(CultureInfo.InvariantCulture)
-                    + (!common && s.WeightGrams.HasValue ? " × " + Rules.Kg(s.WeightGrams, text.Culture) + unit : "")));
-                return e.NameAtTime + "   " + reps + (common && w.HasValue ? "    |    " + Rules.Kg(w, text.Culture) + unit : "");
-            });
-            return new HistoryRow { Id = workout.Id, When = LongDay(Rules.Day(workout.LocalDate)),
+            int? w = sets[0].WeightGrams;
+            bool common = sets.All(s => s.WeightGrams == w);
+            string reps = String.Join("  ·  ", sets.Select(s => s.Reps.ToString(CultureInfo.InvariantCulture)
+                + (!common && s.WeightGrams.HasValue ? " × " + Rules.Kg(s.WeightGrams, text.Culture) + unit : "")));
+            return reps + (common && w.HasValue ? "    |    " + Rules.Kg(w, text.Culture) + unit : "");
+        }
+
+        private HistoryRow ToHistory(Workout workout)
+        {
+            string when = LongDay(Rules.Day(workout.LocalDate));
+            if (workout.RestSeconds.HasValue)
+                when += UiLanguage.T("   ·   Отдых: ", "   ·   Rest: ") + Rules.FormatRest(workout.RestSeconds);
+            IEnumerable<string> lines = workout.Entries.Select(e => e.NameAtTime + "   " + SetSummary(e.Sets));
+            return new HistoryRow { Id = workout.Id, When = when,
                 Summary = String.Join(Environment.NewLine, lines), Edit = UiLanguage.T("Изменить", "Edit"), Delete = UiLanguage.T("Удалить", "Delete") };
         }
 
@@ -280,7 +311,7 @@ namespace AppShelf.Workouts
             e.Handled = true;
             if ((string)button.Tag == "edit")
             {
-                if (draft.EditingId == row.Id) { Switch(false); return; }
+                if (draft.EditingId == row.Id) { Switch(Pane.Workout); return; }
                 if (CanDiscard()) Load(Draft.Edit(storage.Current.Find(row.Id), text.Culture), false);
             }
             else if ((string)button.Tag == "delete")
@@ -296,7 +327,7 @@ namespace AppShelf.Workouts
                 catch (Exception) { Hint(text.ProblemText(new Problem(Fault.IO)), true); return; }
                 if (active) Load(new Draft(DateTime.Today), false);
                 Get<Button>("RepeatButton").IsEnabled = storage.Current.Workouts.Count > 0;
-                Switch(true);
+                Switch(Pane.History);
                 Hint(UiLanguage.T("Тренировка удалена", "Workout deleted"));
             }
         }

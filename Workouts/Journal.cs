@@ -58,6 +58,7 @@ namespace AppShelf.Workouts
             Workout previous = draft.EditingId == null ? null : Find(draft.EditingId);
             Workout saved = new Workout {
                 Id = previous == null ? Rules.Id() : previous.Id,
+                RestSeconds = Rules.ParseRest(draft.Rest),
                 LocalDate = draft.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 UpdatedAtUtc = utcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
                 ExtensionData = previous == null ? null : previous.ExtensionData
@@ -117,6 +118,8 @@ namespace AppShelf.Workouts
         [DataMember(Name="localDate", Order=2, IsRequired=true)] public string LocalDate;
         [DataMember(Name="updatedAtUtc", Order=3, IsRequired=true)] public string UpdatedAtUtc;
         [DataMember(Name="entries", Order=4, IsRequired=true)] public List<Entry> Entries = new List<Entry>();
+        // Optional additive v1 field. Blank and an explicitly recorded 0:00 are distinct.
+        [DataMember(Name="restSeconds", Order=5, EmitDefaultValue=false)] public int? RestSeconds;
     }
 
     [DataContract]
@@ -134,7 +137,7 @@ namespace AppShelf.Workouts
         [DataMember(Name="weightGrams", Order=2)] public int? WeightGrams;
     }
 
-    internal enum Fault { Empty, Name, Rows, Sets, Gap, Reps, Weight, Mixed, Day, Damaged, Version, Large, Changed, IO }
+    internal enum Fault { Empty, Name, Rows, Sets, Gap, Reps, Weight, Mixed, Day, Rest, Damaged, Version, Large, Changed, IO }
 
     internal sealed class Problem : Exception
     {
@@ -159,6 +162,22 @@ namespace AppShelf.Workouts
         {
             return !String.IsNullOrWhiteSpace(name) && name.Length <= MaxName && !name.Any(Char.IsControl);
         }
+        internal const int MaxRest = 99 * 60 + 59;
+        internal static int? ParseRest(string value)
+        {
+            if (String.IsNullOrWhiteSpace(value)) return null;
+            Match match = Regex.Match(value.Trim(), @"\A([0-9]{1,2}):([0-5][0-9])\z");
+            if (!match.Success) throw new Problem(Fault.Rest);
+            return Int32.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) * 60
+                + Int32.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+        }
+
+        internal static string FormatRest(int? seconds)
+        {
+            return !seconds.HasValue ? "" : (seconds.Value / 60).ToString(CultureInfo.InvariantCulture)
+                + ":" + (seconds.Value % 60).ToString("00", CultureInfo.InvariantCulture);
+        }
+
         internal static int? Weight(string value, int row = -1)
         {
             if (String.IsNullOrWhiteSpace(value)) return null;
@@ -210,6 +229,7 @@ namespace AppShelf.Workouts
             foreach (Workout w in journal.Workouts)
             {
                 if (w == null || !ValidId(w.Id) || !sessions.Add(w.Id) || w.Entries == null ||
+                    w.RestSeconds < 0 || w.RestSeconds > MaxRest ||
                     w.Entries.Count < 1 || w.Entries.Count > MaxRows) throw new Problem(Fault.Damaged);
                 Day(w.LocalDate); Instant(w.UpdatedAtUtc);
                 foreach (Entry e in w.Entries)
@@ -242,6 +262,7 @@ namespace AppShelf.Workouts
     {
         internal DateTime Day;
         internal string EditingId;
+        internal string Rest = "";
         internal readonly List<DraftRow> Rows = new List<DraftRow>();
         internal int Columns = 3;
 
@@ -275,7 +296,7 @@ namespace AppShelf.Workouts
         }
         private static Draft From(Workout w, DateTime date, CultureInfo culture, bool repeat)
         {
-            Draft draft = new Draft(date, 0) { EditingId = repeat ? null : w.Id,
+            Draft draft = new Draft(date, 0) { EditingId = repeat ? null : w.Id, Rest = Rules.FormatRest(w.RestSeconds),
                 Columns = Math.Max(3, w.Entries.Max(x => x.Sets.Count)) };
             foreach (Entry e in w.Entries)
             {

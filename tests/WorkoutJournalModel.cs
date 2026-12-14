@@ -121,6 +121,109 @@ namespace AppShelf.Workouts
                 "explicit replacement of a mixed load");
         }
 
+        private static void RestTime()
+        {
+            Journal old = Storage.Parse(Wire.Encode(Save(new Journal(), Example())));
+            Workout w = old.Workouts.Single();
+            Check(w.RestSeconds == null && !Encoding.UTF8.GetString(Wire.Encode(old)).Contains("restSeconds") &&
+                Draft.Edit(w, Ru).Rest == "" && Draft.Repeat(old, Day, Ru).Rest == "", "v1 without rest stays unchanged");
+            Check(Rules.ParseRest("   ") == null && Rules.FormatRest(null) == "", "unset rest is not a recorded zero");
+            Check(Rules.ParseRest("0:00") == 0 && Rules.FormatRest(0) == "0:00", "explicitly no rest");
+            Check(Rules.ParseRest(" 01:05 ") == 65 && Rules.FormatRest(65) == "1:05", "invariant minutes and padded seconds");
+            Check(Rules.ParseRest("99:59") == 5999 && Rules.FormatRest(5999) == "99:59", "rest upper bound");
+            Draft edit = Draft.Edit(w, Ru);
+            foreach (string value in new [] { "-1:30", "1:60", "1:3", ":30", "100:00", "1.5", "1:02:03", "abc" })
+            {
+                edit.Rest = value;
+                Reject(Fault.Rest, () => Save(old, edit), "invalid rest " + value);
+            }
+            Check(w.RestSeconds == null, "failed rest validation never mutates prior workout");
+            edit.Rest = "1:30";
+            Journal first = Storage.Parse(Wire.Encode(Save(old, edit)));
+            string json = Encoding.UTF8.GetString(Wire.Encode(first));
+            Check(first.Version == 1 && first.Find(w.Id).RestSeconds == 90 && json.Contains("\"restSeconds\":90"),
+                "optional integer seconds round-trip on the existing workout");
+            foreach (string seconds in new [] { "-1", "6000" })
+            {
+                byte[] damaged = Encoding.UTF8.GetBytes(json.Replace("\"restSeconds\":90", "\"restSeconds\":" + seconds));
+                Reject(Fault.Damaged, () => Storage.Parse(damaged), "stored rest out of bounds " + seconds);
+            }
+            Check(Storage.Parse(Encoding.UTF8.GetBytes(json.Replace("\"restSeconds\":90", "\"restSeconds\":null")))
+                .Find(w.Id).RestSeconds == null, "v1 explicit null means unset");
+            Draft copy = Draft.Repeat(first, Day.AddDays(1), En);
+            Check(copy.Rest == "1:30" && copy.EditingId == null && first.Workouts.Count == 1, "repeat includes rest in a new draft only");
+            copy.Rest = "2:07";
+            Journal second = Save(first, copy);
+            Workout next = second.History().First();
+            Check(next.Id != w.Id && next.RestSeconds == 127 && second.Find(w.Id).RestSeconds == 90, "independent copied rest");
+            Draft clear = Draft.Edit(next, Ru);
+            clear.Rest = "";
+            Journal cleared = Storage.Parse(Wire.Encode(Save(second, clear)));
+            Check(!cleared.Find(next.Id).RestSeconds.HasValue && cleared.Find(w.Id).RestSeconds == 90, "can clear only the edited rest");
+        }
+
+        private static Draft Session(int days, string name, string reps)
+        {
+            Draft draft = new Draft(Day.AddDays(days));
+            draft.Rows[0].Name = name;
+            draft.Rows[0].Cells[0] = reps;
+            return draft;
+        }
+
+        private static void Progress()
+        {
+            WorkoutProgress empty = new WorkoutProgress(new Journal(), Day);
+            Check(empty.Count == 0 && empty.Names.Count == 0 && empty.Series(null).Count == 0, "empty progress");
+            Journal saved = Save(new Journal(), Session(-30, "Old", "101"));
+            saved = Save(saved, Session(1, "Future", "103"));
+            saved = Save(saved, Session(-29, "Контроль   A", "7"));
+            saved = Save(saved, Session(-5, "Контроль A +", "23"));
+            Draft d = Session(0, "  контроль A ", "11");
+            d.Rows[0].Cells[1] = "13";
+            d.Rows[0].Weight = "2,125";
+            d.Rows[1].Name = "Контроль  A";
+            d.Rows[1].Cells[0] = "17";
+            saved = Save(saved, d);
+            saved = Save(saved, Session(0, "КОНТРОЛЬ A", "19"));
+            saved = Storage.Parse(Wire.Encode(saved));
+            string prior = Encoding.UTF8.GetString(Wire.Encode(saved));
+            WorkoutProgress progress = new WorkoutProgress(saved, Day.AddHours(23));
+            Check(progress.Start == Day.AddDays(-29) && progress.End == Day && progress.Count == 4,
+                "30 local days inclusive; count saved workouts, not days, sets or future dates");
+            Check(progress.Names.Count == 4 && progress.Names[0].Equals("контроль A", StringComparison.OrdinalIgnoreCase) &&
+                !progress.Names.Any(n => n.Contains("  ")), "exercises from history, recent first and whitespace collapsed");
+            Check(!progress.Series("Old").Any() && !progress.Series("Future").Any() && !progress.Series("Unknown").Any(),
+                "outside the window and unknown names have no invented zero points");
+            List<ProgressDay> points = progress.Series("  Контроль   a ");
+            Check(points.Count == 2 && points[0].Day == Day.AddDays(-29) && points[0].Reps == 7 &&
+                points[1].Day == Day && points[1].Reps == 60, "chronological daily totals; all rows and same-day sessions counted");
+            Check(points[1].Sessions.Select(x => x.WorkoutId).Distinct().Count() == 2 &&
+                points[1].Sessions.Select(x => x.Reps).OrderBy(n => n).SequenceEqual(new long[] {19, 41}),
+                "distinct same-day details under one daily point");
+            ProgressSession multi = points[1].Sessions.Single(x => x.Rows.Count == 2);
+            Check(multi.Rows[0].Select(s => s.Reps).SequenceEqual(new [] {11, 13}) && multi.Rows[0].All(s => s.WeightGrams == 2125)
+                && multi.Rows[1].Single().WeightGrams == null, "set order, separate rows and recorded kg only");
+            Check(progress.Series("Контроль A +").Single().Reps == 23 && progress.Series("Контроль A+").Count == 0,
+                "no merging of exercise variations beyond case and whitespace");
+            Check(prior == Encoding.UTF8.GetString(Wire.Encode(saved)), "viewing progress does not mutate saved data");
+            Draft edit = Draft.Edit(saved.Find(multi.WorkoutId), En);
+            edit.Rows[0].Cells[0] = "31";
+            Check(new WorkoutProgress(saved, Day).Series("Контроль A").Last().Reps == 60, "unsaved draft excluded");
+            Journal changed = Save(saved, edit);
+            Check(new WorkoutProgress(changed, Day).Series("Контроль A").Last().Reps == 80, "saved edit reflected");
+            Journal removed = changed.Delete(multi.WorkoutId);
+            Check(new WorkoutProgress(removed, Day).Series("Контроль A").Last().Reps == 19, "deleting one same-day record keeps the other");
+            string oldId = removed.Workouts.Single(w => w.Entries.First().NameAtTime == "Old").Id;
+            Check(!new WorkoutProgress(removed.Delete(oldId), Day).Names.Contains("Old"), "orphan catalog names do not appear");
+            // Defensive filtering in a projection is independent of strict journal input validation.
+            Journal synthetic = Save(new Journal(), Session(0, "Example", "5"));
+            List<SetResult> sets = synthetic.Workouts[0].Entries[0].Sets;
+            sets.Add(null);
+            sets.Add(new SetResult { Reps = 0 });
+            Check(new WorkoutProgress(synthetic, Day).Series("Example").Single().Sessions.Single().Rows.Single().Length == 1,
+                "skip empty set placeholders in projection");
+        }
+
         private static void Input()
         {
             Check(Rules.Weight("0,001") == 1 && Rules.Weight("9999.999") == 9999999 && Rules.Weight(" ") == null &&
@@ -228,7 +331,7 @@ namespace AppShelf.Workouts
             Directory.CreateDirectory(folder);
             try
             {
-                Domain(); Input(); PeerContract(); Files(folder);
+                Domain(); Input(); RestTime(); Progress(); PeerContract(); Files(folder);
                 Console.WriteLine("Workout model and persistence: " + passed + " checks passed.");
                 return 0;
             }
