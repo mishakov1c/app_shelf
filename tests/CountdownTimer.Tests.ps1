@@ -139,8 +139,19 @@ public static class CountdownTests
     private static void Show(MainWindow w) { Call(w, "ShowCountdownWindow"); Drain(); }
     private static void Picture(FrameworkElement view, string name)
     {
-        view.UpdateLayout(); RenderTargetBitmap image = new RenderTargetBitmap((int)Math.Ceiling(view.RenderSize.Width), (int)Math.Ceiling(view.RenderSize.Height), 96, 96, PixelFormats.Pbgra32);
-        DrawingVisual visual = new DrawingVisual(); using (DrawingContext dc = visual.RenderOpen()) dc.DrawRectangle(new VisualBrush(view) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(view.RenderSize) }, null, new Rect(view.RenderSize));
+        view.UpdateLayout();
+        Rect bounds = new Rect(view.RenderSize);
+        Window window = view as Window;
+        if (window != null && name.StartsWith("ring-", StringComparison.Ordinal))
+        {
+            // Window.RenderSize includes the non-WPF caption and resize borders.
+            NativeRect native;
+            Assert(GetClientRect(new WindowInteropHelper(window).Handle, out native), "No timer client for rendering");
+            Point size = PresentationSource.FromVisual(window).CompositionTarget.TransformFromDevice.Transform(new Point(native.Right, native.Bottom));
+            bounds = new Rect(0, 0, size.X, size.Y);
+        }
+        RenderTargetBitmap image = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height), 96, 96, PixelFormats.Pbgra32);
+        DrawingVisual visual = new DrawingVisual(); using (DrawingContext dc = visual.RenderOpen()) dc.DrawRectangle(new VisualBrush(view) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds }, null, bounds);
         image.Render(visual); PngBitmapEncoder encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
         using (FileStream stream = File.Create(Path.Combine(new DirectoryInfo(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA")).Parent.FullName, name + ".png"))) encoder.Save(stream);
     }
@@ -886,13 +897,17 @@ public static class CountdownTests
                 TabataTimerEngine workout = (TabataTimerEngine)Get(w, "_tabataEngine");
                 Now = Now.AddSeconds(53); Call(w, "TickTabata"); Drain();
                 TextBlock exercise = Tagged<TextBlock>(d, "TabataExercise");
+                Picture(d, "ring-tabata-running");
+                Console.WriteLine("Tabata dashboard: stage={0} round={1} time={2} lines={3:0.00} nameLength={4} width={5:0.0}",
+                    workout.Stage, workout.Round, Tagged<TextBlock>(d, "TabataClock").Text,
+                    exercise.ActualHeight / exercise.LineHeight, exercise.Text.Length, exercise.ActualWidth);
                 Assert(workout.Running && workout.Stage == TabataStage.Rest && workout.Round == 2 &&
                     Tagged<TextBlock>(d, "TabataClock").Text == "00:07" &&
-                    Tagged<TextBlock>(d, "TabataCount").Text == "Раунд 2 из 8" &&
-                    Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Далее" && exercise.Text == longName &&
-                    exercise.ActualHeight > exercise.LineHeight && exercise.ActualHeight <= 2 * exercise.LineHeight + 1,
-                    "Wrong frozen next exercise, counter or line count");
-                Picture(d, "ring-tabata-running");
+                    Tagged<TextBlock>(d, "TabataCount").Text == "Раунд 2 из 8", "Wrong round, remaining seconds or running phase");
+                Assert(Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Далее" && exercise.Text == longName,
+                    "Wrong frozen exercise or preview caption");
+                Assert(exercise.ActualHeight > exercise.LineHeight && exercise.ActualHeight <= 2 * exercise.LineHeight + 1,
+                    "Long exercise did not occupy two lines");
                 CheckFace(d, "Tabata", 0.7, false);
                 Assert(VisibleBounds(d, toggle) == start && (string)toggle.Content == "Пауза", "Pause moved the primary action");
                 Click(toggle);
@@ -903,7 +918,9 @@ public static class CountdownTests
                 CheckFace(d, "Tabata", 0.7, true);
                 Assert(workout.Paused && exercise.Text == longName && exercise.ActualHeight <= 2 * exercise.LineHeight + 1,
                     "Resize lost the exercise or advanced the paused timer");
-                Click(options); Tagged<TextBox>(d, "TabataRoundName3").Text = "Не менять на ходу";
+                Click(options);
+                Picture(d, "ring-tabata-editor-narrow");
+                Tagged<TextBox>(d, "TabataRoundName3").Text = "Не менять на ходу";
                 d.Width = 850; Drain(); Click(options);
                 Assert(workout.Paused && exercise.Text == longName, "Draft leaked to paused phase");
                 Click(toggle);
@@ -935,6 +952,7 @@ public static class CountdownTests
                 CheckFace(d, "Pomodoro", 1122.0 / 1500, false);
                 d.Width = d.MinWidth; Drain();
                 Click(settings);
+                Picture(d, "ring-pomodoro-settings-narrow");
                 Tagged<TextBox>(d, "PomodoroWork").Text = "50";
                 Click(Tagged<Button>(d, "PomodoroSaveIntervals"));
                 Click(settings);

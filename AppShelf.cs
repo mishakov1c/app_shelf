@@ -9105,7 +9105,7 @@ namespace AppShelf
                 Title.TextWrapping = TextWrapping.Wrap;
                 Title.TextTrimming = TextTrimming.CharacterEllipsis;
                 Title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-                Title.SizeChanged += delegate(object sender, SizeChangedEventArgs e) { if (e.WidthChanged) FitTitle(); };
+                Title.HorizontalAlignment = HorizontalAlignment.Left;
                 Subtitle.Tag = key + "Duration";
                 Subtitle.FontFamily = ClockFont;
                 Subtitle.Visibility = Visibility.Collapsed;
@@ -9113,6 +9113,7 @@ namespace AppShelf
                 details.Children.Add(Caption);
                 details.Children.Add(Title);
                 details.Children.Add(Subtitle);
+                details.SizeChanged += delegate(object sender, SizeChangedEventArgs e) { if (e.WidthChanged) FitTitle(); };
                 _detail = new Border { BorderBrush = StrokeBrush, BorderThickness = new Thickness(1), Background = HeaderBrush,
                     CornerRadius = new CornerRadius(10), Child = details, Tag = key + "Details" };
                 info.Children.Add(_detail);
@@ -9166,24 +9167,40 @@ namespace AppShelf
             private void FitTitle()
             {
                 double size = _editing ? 18 : 23;
-                // Measure only on a name or width change. Keep two lines and a
-                // readable floor even for a 60-character unbroken exercise name.
-                if (Title.ActualWidth > 0 && Title.Text.Length > 0)
+                double available = ((FrameworkElement)Title.Parent).ActualWidth;
+                double limit = Double.PositiveInfinity;
+                // Measure only when the name or its available width changes. Avoid
+                // a tiny orphan on the second line of a long exercise name, even
+                // when a wide window could almost fit the whole name on one line.
+                if (available > 0 && Title.Text.Length > 0)
                 {
                     TextBlock probe = new TextBlock { Text = Title.Text, FontFamily = Title.FontFamily,
                         FontWeight = Title.FontWeight, TextWrapping = TextWrapping.Wrap,
                         LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
-                    for (; size > 15; size--)
+                    for (;; size--)
                     {
                         probe.FontSize = size;
                         probe.LineHeight = Math.Ceiling(size * 1.28);
-                        probe.Measure(new Size(Title.ActualWidth, Double.PositiveInfinity));
-                        if (probe.DesiredSize.Height <= 2 * probe.LineHeight + 0.5) break;
+                        probe.Measure(new Size(available, Double.PositiveInfinity));
+                        if (probe.DesiredSize.Height <= 2 * probe.LineHeight + 0.5 || size <= 15) break;
+                    }
+                    if (Title.Text.Length > 32 && Title.Text.IndexOf(' ') >= 0)
+                    {
+                        double low = 0, high = available;
+                        for (int step = 0; step < 6; step++)
+                        {
+                            double width = (low + high) / 2;
+                            probe.Measure(new Size(width, Double.PositiveInfinity));
+                            if (probe.DesiredSize.Height <= 2 * probe.LineHeight + 0.5) high = width;
+                            else low = width;
+                        }
+                        limit = Math.Min(available, Math.Ceiling(high) + 1);
                     }
                 }
                 Title.FontSize = size;
                 Title.LineHeight = Math.Ceiling(size * 1.28);
                 Title.MaxHeight = 2 * Title.LineHeight;
+                Title.MaxWidth = limit;
             }
 
             private void ArrangeFace()
