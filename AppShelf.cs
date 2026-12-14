@@ -4151,6 +4151,9 @@ namespace AppShelf
             MenuItem addMusic = new MenuItem { Header = BottomIndicatorName("music") };
             addMusic.Click += delegate { _pluginWidgets.AddCore(CoreWidgetSource.Music); };
             addBuiltIn.Items.Add(addMusic);
+            MenuItem addGif = new MenuItem { Header = UiLanguage.T("Гифка", "GIF") };
+            addGif.Click += delegate { _pluginWidgets.AddCore(CoreWidgetSource.Gif); };
+            addBuiltIn.Items.Add(addGif);
             addMenu.Items.Add(addBuiltIn);
             MenuItem addWidget = new MenuItem { Header = UiLanguage.T("Виджет плагина…", "Plugin widget…"), Icon = FluentUi.MenuGlyph("puzzle") };
             addWidget.Click += delegate { ShowAddPluginWidget(); };
@@ -4158,6 +4161,8 @@ namespace AppShelf
             addMenu.Opened += delegate
             {
                 addBuiltIn.IsEnabled = addWidget.IsEnabled = _canSave && WidgetsInFreeLayout();
+                addGif.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(CoreWidgetSource.Gif);
+                addGif.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, CoreWidgetSource.Gif);
                 addWeather.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(CoreWidgetSource.Weather);
                 addWeather.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, CoreWidgetSource.Weather);
                 addMusic.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(CoreWidgetSource.Music);

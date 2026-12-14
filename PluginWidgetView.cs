@@ -2,7 +2,10 @@
 // This class has no storage, polling, process launch or placement responsibilities.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -286,6 +289,7 @@ namespace AppShelf
         internal const string Id = "@core";
         internal const string LayoutId = "appshelf.core";
         internal const string LayoutVersion = "1.0.0";
+        internal const string Gif = "gif";
         internal const string Weather = "weather";
         internal const string Music = "music";
         // Optional host-only toolbar; no new wire format or plugin-provided UI.
@@ -294,6 +298,432 @@ namespace AppShelf
         internal Action<string> Invoke;
         internal Action Refresh;
         internal Func<ContextMenu> CreateMenu;
+        internal Func<ContentControl, ContextMenu> CreateHostMenu;
+        internal Func<Border> CreateHostView;
+    }
+
+    // Only the built-in view can opt into this local reader. No plugin paths,
+    // markup, URIs or image bytes pass through the widget protocol or layout.
+    internal sealed class GifWidgetAnimation
+    {
+        private const int MaxBytes = 8 * 1024 * 1024, MaxEdge = 2048, MaxFrames = 240;
+        private const long MaxPixels = 16000000; // full composited canvases, not just the patches
+        private static readonly System.Threading.SemaphoreSlim Decoder = new System.Threading.SemaphoreSlim(1);
+        internal readonly List<BitmapSource> Frames = new List<BitmapSource>();
+        internal readonly List<int> Delays = new List<int>();
+
+        internal static bool IsLocal(string file)
+        {
+            if (String.IsNullOrEmpty(file) || file.Length > 1024 || file.Length < 7 ||
+                !Char.IsLetter(file[0]) || file[1] != ':' || file[2] != '\\' ||
+                file.IndexOf(':', 2) >= 0 || file.IndexOf('/') >= 0 ||
+                !file.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)) return false;
+            try
+            {
+                if (!String.Equals(Path.GetFullPath(file), file, StringComparison.OrdinalIgnoreCase)) return false;
+                DriveType type = new DriveInfo(file.Substring(0, 3)).DriveType;
+                if (type != DriveType.Fixed && type != DriveType.Removable) return false;
+                // Check ancestors from the drive down before touching a redirected leaf.
+                for (int i = 3; i <= file.Length; i++)
+                {
+                    if (i != file.Length && file[i] != '\\') continue;
+                    FileAttributes attrs = File.GetAttributes(file.Substring(0, i));
+                    if ((attrs & (FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.Device)) != 0 ||
+                        ((attrs & FileAttributes.Directory) != 0) != (i < file.Length)) return false;
+                }
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
+        private sealed class Patch
+        {
+            internal int Left, Top, Width, Height, Disposal, Delay, Transparent;
+        }
+
+        private static void Skip(BinaryReader input, int bytes)
+        {
+            if (input.BaseStream.Length - input.BaseStream.Position < bytes) throw new InvalidDataException();
+            input.BaseStream.Position += bytes;
+        }
+
+        private static void SkipBlocks(BinaryReader input)
+        {
+            int length;
+            while ((length = input.ReadByte()) != 0) Skip(input, length);
+        }
+
+        // Bound all frame rectangles and the total native decoder budget BEFORE
+        // asking WIC to decompress anything. WIC handles LZW and interlacing.
+        private static List<Patch> Inspect(BinaryReader input, out int width, out int height, out int background)
+        {
+            string header = System.Text.Encoding.ASCII.GetString(input.ReadBytes(6));
+            if (header != "GIF87a" && header != "GIF89a") throw new InvalidDataException();
+            width = input.ReadUInt16(); height = input.ReadUInt16();
+            if (width == 0 || height == 0 || width > MaxEdge || height > MaxEdge) throw new InvalidDataException();
+            int flags = input.ReadByte(), bg = input.ReadByte();
+            input.ReadByte();
+            background = 0;
+            int colors = (flags & 128) == 0 ? 0 : 2 << (flags & 7);
+            for (int i = 0; i < colors; i++)
+            {
+                int rgb = (input.ReadByte() << 16) | (input.ReadByte() << 8) | input.ReadByte();
+                if (i == bg) background = rgb | unchecked((int)0xff000000);
+            }
+            var patches = new List<Patch>();
+            Patch next = new Patch { Transparent = -1 };
+            for (int blocks = 0; blocks < 2048; blocks++)
+            {
+                int marker = input.ReadByte();
+                if (marker == 0x3b && patches.Count > 0) return patches;
+                if (marker == 0x21)
+                {
+                    int extension = input.ReadByte();
+                    if (extension == 0xf9)
+                    {
+                        if (input.ReadByte() != 4) throw new InvalidDataException();
+                        int control = input.ReadByte();
+                        next.Disposal = (control >> 2) & 7;
+                        next.Delay = input.ReadUInt16() * 10;
+                        int index = input.ReadByte();
+                        next.Transparent = (control & 1) != 0 ? index : -1;
+                        if (next.Disposal > 3 || input.ReadByte() != 0) throw new InvalidDataException();
+                    }
+                    else if (extension == 0xff || extension == 0xfe) SkipBlocks(input);
+                    else throw new InvalidDataException();
+                    continue;
+                }
+                if (marker != 0x2c || patches.Count >= MaxFrames ||
+                    (long)width * height * (patches.Count + 1) > MaxPixels) throw new InvalidDataException();
+                next.Left = input.ReadUInt16(); next.Top = input.ReadUInt16();
+                next.Width = input.ReadUInt16(); next.Height = input.ReadUInt16();
+                if (next.Width == 0 || next.Height == 0 || next.Left + next.Width > width ||
+                    next.Top + next.Height > height) throw new InvalidDataException();
+                int descriptor = input.ReadByte();
+                int palette = colors;
+                if ((descriptor & 128) != 0)
+                {
+                    palette = 2 << (descriptor & 7);
+                    Skip(input, palette * 3);
+                }
+                int bits = input.ReadByte();
+                if (bits < 2 || bits > 8 || palette == 0 || next.Transparent >= palette) throw new InvalidDataException();
+                int first = input.ReadByte();
+                if (first == 0) throw new InvalidDataException();
+                Skip(input, first); SkipBlocks(input);
+                patches.Add(next);
+                next = new Patch { Transparent = -1 };
+            }
+            throw new InvalidDataException();
+        }
+
+        internal static GifWidgetAnimation Read(string file, System.Threading.CancellationToken token)
+        {
+            Decoder.Wait(token);
+            try
+            {
+                if (!IsLocal(file)) throw new InvalidDataException();
+                byte[] bytes;
+                using (BinaryReader input = new BinaryReader(File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read)))
+                {
+                    long length = input.BaseStream.Length;
+                    if (length < 14 || length > MaxBytes) throw new InvalidDataException();
+                    bytes = input.ReadBytes((int)length);
+                    if (bytes.Length != length) throw new InvalidDataException();
+                }
+                using (MemoryStream stream = new MemoryStream(bytes, false))
+                using (BinaryReader input = new BinaryReader(stream))
+                {
+                    int width, height, background;
+                    List<Patch> patches = Inspect(input, out width, out height, out background);
+                    token.ThrowIfCancellationRequested();
+                    stream.Position = 0;
+                    var decoder = new GifBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                    if (decoder.Frames.Count != patches.Count) throw new InvalidDataException();
+                    int[] canvas = new int[width * height];
+                    if (patches[0].Transparent < 0 && background != 0)
+                        for (int p = 0; p < canvas.Length; p++) canvas[p] = background;
+                    var movie = new GifWidgetAnimation();
+                    for (int i = 0; i < patches.Count; i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Patch patch = patches[i];
+                        BitmapFrame raw = decoder.Frames[i];
+                        if (raw.PixelWidth != patch.Width || raw.PixelHeight != patch.Height) throw new InvalidDataException();
+                        int[] previous = patch.Disposal == 3 ? (int[])canvas.Clone() : null;
+                        int[] pixels = new int[patch.Width * patch.Height];
+                        new FormatConvertedBitmap(raw, PixelFormats.Bgra32, null, 0).CopyPixels(pixels, patch.Width * 4, 0);
+                        for (int row = 0; row < patch.Height; row++)
+                            for (int col = 0; col < patch.Width; col++)
+                            {
+                                int color = pixels[row * patch.Width + col];
+                                if ((color >> 24) != 0) canvas[(patch.Top + row) * width + patch.Left + col] = color;
+                            }
+                        BitmapSource frame = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, canvas, width * 4);
+                        frame.Freeze();
+                        movie.Frames.Add(frame);
+                        movie.Delays.Add(patch.Delay == 0 ? 100 : Math.Max(50, patch.Delay));
+                        // Restore only the changed area, or the pre-frame canvas for disposal 3.
+                        if (patch.Disposal == 2)
+                            for (int row = 0; row < patch.Height; row++)
+                                for (int col = 0; col < patch.Width; col++)
+                                    canvas[(patch.Top + row) * width + patch.Left + col] = patch.Transparent < 0 ? background : 0;
+                        if (previous != null) canvas = previous;
+                    }
+                    return movie;
+                }
+            }
+            finally { Decoder.Release(); }
+        }
+    }
+
+    internal sealed class GifWidgetCard : Border
+    {
+        private readonly TextBlock title = new TextBlock { Foreground = FluentUi.Foreground, FontSize = 13,
+            FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Height = 20 };
+        private readonly Image picture = new Image { Stretch = Stretch.Uniform };
+        private readonly Button surface = new Button { Padding = new Thickness(0), Margin = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch,
+            Foreground = FluentUi.Foreground, Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
+        private readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Background);
+        private Window owner;
+        private GifWidgetAnimation movie;
+        private System.Threading.CancellationTokenSource pending;
+        private FileSystemWatcher watch;
+        private bool paused, active, failed;
+        private int index;
+        private string file;
+
+        // Preferences are deliberately outside apps.json, the layout and the
+        // portable backup. Only the path is remembered; never copy the image.
+        private static string Preference { get { return Path.Combine(ConfigStore.LocalDataDirectory, "gif-widget-path.txt"); } }
+        private static string Remembered()
+        {
+            if (!File.Exists(Preference)) return null;
+            using (var stream = File.OpenRead(Preference))
+            {
+                if (stream.Length == 0 || stream.Length > 4096) throw new InvalidDataException();
+                using (var reader = new StreamReader(stream, new System.Text.UTF8Encoding(false, true), false))
+                    return reader.ReadToEnd();
+            }
+        }
+
+        private static void Remember(string path)
+        {
+            Directory.CreateDirectory(ConfigStore.LocalDataDirectory);
+            string temp = Preference + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, path, new System.Text.UTF8Encoding(false, true));
+                if (File.Exists(Preference)) File.Replace(temp, Preference, null);
+                else File.Move(temp, Preference);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+
+        internal static PluginWidget Metadata()
+        {
+            return new PluginWidget { Id = CoreWidgetSource.Gif, Kind = "card", Title = UiLanguage.T("Гифка", "GIF"),
+                DefaultSize = "half-horizontal", Elements = new PluginWidgetElement[0] };
+        }
+
+        internal GifWidgetCard()
+        {
+            Tag = CoreWidgetSource.Gif;
+            BorderBrush = FluentUi.BorderColor; BorderThickness = new Thickness(1);
+            CornerRadius = new CornerRadius(12); Padding = new Thickness(8, 5, 8, 6);
+            SetResourceReference(Border.BackgroundProperty, PluginWidgetView.CardBrushKey);
+            AutomationProperties.SetName(this, Metadata().Title);
+            var body = new StackPanel();
+            body.Children.Add(title); body.Children.Add(surface); Child = body;
+            SizeChanged += delegate { surface.Height = Math.Max(0, ActualHeight - 36); };
+            surface.Click += delegate { if (CanPlay) Toggle(); else Choose(); };
+            timer.Tick += delegate
+            {
+                if (!active || !CanPlay || paused || pending != null) { timer.Stop(); return; }
+                index = (index + 1) % movie.Frames.Count;
+                picture.Source = movie.Frames[index];
+                timer.Interval = TimeSpan.FromMilliseconds(movie.Delays[index]);
+            };
+            Loaded += delegate
+            {
+                owner = Window.GetWindow(this);
+                if (owner != null) { owner.StateChanged += VisibilityChanged; owner.IsVisibleChanged += Visible; owner.Closed += Closed; }
+                UpdateVisibility();
+            };
+            IsVisibleChanged += Visible;
+            Unloaded += Closed;
+            Paint();
+        }
+
+        private void Visible(object sender, DependencyPropertyChangedEventArgs args) { UpdateVisibility(); }
+        private void VisibilityChanged(object sender, EventArgs args) { UpdateVisibility(); }
+        private void Closed(object sender, EventArgs args)
+        {
+            if (owner != null) { owner.StateChanged -= VisibilityChanged; owner.IsVisibleChanged -= Visible; owner.Closed -= Closed; }
+            owner = null;
+            UpdateVisibility();
+        }
+
+        private void UpdateVisibility()
+        {
+            bool shown = owner != null && owner.IsVisible && owner.WindowState != WindowState.Minimized && IsVisible;
+            if (active == shown) return;
+            active = shown;
+            if (!shown)
+            {
+                if (pending != null) { pending.Cancel(); pending = null; }
+                Stop();
+                return;
+            }
+            try
+            {
+                file = Remembered();
+                if (file != null) LoadGif(file, false);
+                else Paint();
+            }
+            catch (Exception) { failed = true; Paint(); }
+        }
+
+        private void Stop()
+        {
+            timer.Stop();
+            if (watch != null) { watch.Dispose(); watch = null; }
+            picture.Source = null;
+            movie = null;
+        }
+
+        private void Gone(object sender)
+        {
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (!Object.ReferenceEquals(watch, sender)) return;
+                Stop(); failed = true; Paint();
+            }));
+        }
+
+        private FileSystemWatcher Observe(string path)
+        {
+            var listener = new FileSystemWatcher(Path.GetDirectoryName(path), Path.GetFileName(path));
+            try
+            {
+                listener.NotifyFilter = NotifyFilters.FileName | NotifyFilters.Size | NotifyFilters.LastWrite;
+                listener.Deleted += delegate(object sender, FileSystemEventArgs e) { Gone(sender); };
+                listener.Renamed += delegate(object sender, RenamedEventArgs e) { Gone(sender); };
+                listener.Changed += delegate(object sender, FileSystemEventArgs e) { Gone(sender); };
+                listener.Error += delegate(object sender, ErrorEventArgs e) { Gone(sender); };
+                listener.EnableRaisingEvents = true;
+                if (!GifWidgetAnimation.IsLocal(path)) throw new InvalidDataException();
+                return listener;
+            }
+            catch { listener.Dispose(); throw; }
+        }
+
+        private async void LoadGif(string path, bool replace)
+        {
+            if (pending != null || !active) return;
+            var request = new System.Threading.CancellationTokenSource();
+            System.Threading.CancellationToken token = request.Token;
+            pending = request;
+            timer.Stop(); failed = false; Paint();
+            try
+            {
+                GifWidgetAnimation loaded = await Task.Run(delegate { return GifWidgetAnimation.Read(path, token); }, token);
+                if (request != pending || !active) return;
+                FileSystemWatcher listener = Observe(path);
+                try { if (replace) Remember(path); }
+                catch { listener.Dispose(); throw; }
+                Stop();
+                file = path; movie = loaded; watch = listener;
+                if (replace || index >= movie.Frames.Count) { paused = false; index = 0; }
+                picture.Source = movie.Frames[index];
+            }
+            catch (Exception) { if (pending == request) failed = true; }
+            finally
+            {
+                if (pending == request) { pending = null; Paint(); }
+                request.Dispose();
+            }
+        }
+
+        private void Choose()
+        {
+            if (!active || pending != null) return;
+            try
+            {
+                var dialog = new Microsoft.Win32.OpenFileDialog { Title = UiLanguage.T("Выбрать локальную GIF", "Choose a local GIF"),
+                    Filter = "GIF (*.gif)|*.gif", CheckFileExists = true, CheckPathExists = true,
+                    Multiselect = false, DereferenceLinks = false, RestoreDirectory = true };
+                string path = dialog.ShowDialog(owner) == true ? dialog.FileName : null;
+                if (!String.IsNullOrEmpty(path)) LoadGif(path, true);
+            }
+            catch (Exception) { failed = true; Paint(); }
+        }
+
+        private bool CanPlay { get { return movie != null && movie.Frames.Count > 1; } }
+        private string Playback { get { return paused ? UiLanguage.T("Продолжить", "Resume") : UiLanguage.T("Пауза", "Pause"); } }
+        private string PickLabel { get { return file == null ? UiLanguage.T("Выбрать GIF…", "Choose GIF…") : UiLanguage.T("Заменить GIF…", "Replace GIF…"); } }
+
+        private void Toggle()
+        {
+            if (!active || !CanPlay || pending != null) return;
+            paused = !paused; failed = false; Paint();
+        }
+
+        private void Forget()
+        {
+            if (!active || pending != null) return;
+            try
+            {
+                File.Delete(Preference);
+                Stop(); file = null; failed = false; paused = false; index = 0;
+            }
+            catch (Exception) { failed = true; }
+            Paint();
+        }
+
+        private void Paint()
+        {
+            string hint = UiLanguage.T("Локальная GIF до 8 МБ, 2048 × 2048, 240 кадров и 16 млн пикселей суммарно.",
+                "Local GIF up to 8 MB, 2048 × 2048, 240 frames and 16 million total pixels.");
+            title.Text = failed ? UiLanguage.T("GIF недоступна", "GIF unavailable") :
+                paused && CanPlay ? UiLanguage.T("Гифка · пауза", "GIF · paused") : UiLanguage.T("Гифка", "GIF");
+            title.ToolTip = hint;
+            string label = pending != null ? UiLanguage.T("Загрузка…", "Loading…") : CanPlay ? Playback : PickLabel;
+            surface.IsEnabled = pending == null;
+            surface.ToolTip = label + (failed || movie == null ? "\n" + hint : "");
+            AutomationProperties.SetName(surface, label);
+            surface.Content = movie != null ? (object)picture : new TextBlock { Text = label, TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Foreground = FluentUi.Foreground };
+            if (active && CanPlay && !paused && pending == null)
+            {
+                timer.Interval = TimeSpan.FromMilliseconds(movie.Delays[index]);
+                timer.Start();
+            }
+            else timer.Stop();
+        }
+
+        internal static ContextMenu Menu(ContentControl host)
+        {
+            var menu = new ContextMenu();
+            var choose = new MenuItem();
+            var toggle = new MenuItem();
+            var forget = new MenuItem { Header = UiLanguage.T("Забыть выбор", "Clear selection") };
+            menu.Items.Add(choose); menu.Items.Add(toggle); menu.Items.Add(forget);
+            menu.Opened += delegate
+            {
+                var card = host.Content as GifWidgetCard;
+                choose.Header = card != null ? card.PickLabel : UiLanguage.T("Выбрать GIF…", "Choose GIF…");
+                choose.IsEnabled = card != null && card.active && card.pending == null;
+                toggle.Header = card != null ? card.Playback : UiLanguage.T("Пауза", "Pause");
+                toggle.IsEnabled = choose.IsEnabled && card.CanPlay;
+                forget.IsEnabled = choose.IsEnabled && (card.file != null || card.failed);
+            };
+            choose.Click += delegate { var card = host.Content as GifWidgetCard; if (card != null) card.Choose(); };
+            toggle.Click += delegate { var card = host.Content as GifWidgetCard; if (card != null) card.Toggle(); };
+            forget.Click += delegate { var card = host.Content as GifWidgetCard; if (card != null) card.Forget(); };
+            return menu;
+        }
     }
 
     // Two-by-two widget groups. The host owns all positions and spans.
@@ -1050,8 +1480,12 @@ namespace AppShelf
                 if (entry.Host.IsVisible) RefreshCoreWidget(entry.WidgetId);
             };
             CoreWidgetSource source;
-            ContextMenu menu = entry.BuiltIn && core.TryGetValue(entry.WidgetId, out source) && source.CreateMenu != null
-                ? source.CreateMenu() : null;
+            ContextMenu menu = null;
+            if (entry.BuiltIn && core.TryGetValue(entry.WidgetId, out source))
+            {
+                if (source.CreateHostMenu != null) menu = source.CreateHostMenu(entry.Host);
+                else if (source.CreateMenu != null) menu = source.CreateMenu();
+            }
             bool hasSourceMenu = menu != null;
             if (hasSourceMenu)
             {
@@ -1297,6 +1731,16 @@ namespace AppShelf
             entry.UnavailableMessage = null;
             entry.RetryShown = false;
             int revision = ++entry.Revision;
+            CoreWidgetSource source;
+            if (entry.BuiltIn && core.TryGetValue(entry.WidgetId, out source) && source.CreateHostView != null)
+            {
+                // Preserve both the live frame and the user's pause across placement resizes.
+                if (entry.Host.Content is GifWidgetCard) return;
+                Border view = source.CreateHostView();
+                WireWidgetDrag(entry, view);
+                entry.Host.Content = view;
+                return;
+            }
             Display(entry, SelectedLayout(entry, widget), async delegate(string command)
             {
                 if (!entries.Contains(entry) || entry.Revision != revision || entry.ActionBusy || entry.Busy ||
@@ -1667,6 +2111,10 @@ namespace AppShelf
                 delegate(string id, string version, bool activate) { return GetPluginRuntime().ReadWidgetSnapshotAsync(id, version, activate); },
                 delegate(string id, string version, int process, string command) { return GetPluginRuntime().InvokeWidgetAsync(id, version, process, command); },
                 delegate { SavePluginWidgetLayout(); });
+            _pluginWidgets.RegisterCore(CoreWidgetSource.Gif, new CoreWidgetSource {
+                Read = GifWidgetCard.Metadata, CreateHostMenu = GifWidgetCard.Menu,
+                CreateHostView = delegate { return new GifWidgetCard(); }, Refresh = delegate { }
+            });
             _pluginWidgets.RegisterCore(CoreWidgetSource.Weather, new CoreWidgetSource {
                 Read = ReadWeatherWidget,
                 CreateMenu = CreateWeatherContextMenu,
