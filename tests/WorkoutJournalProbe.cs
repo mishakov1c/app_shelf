@@ -22,12 +22,22 @@ public static class WorkoutJournalProbe
     private static readonly string FilePath = Path.Combine(Folder, "WorkoutJournal", "journal.json");
     private static bool ru;
     private static int passed;
+    private static volatile string phase = "profile setup";
+    private static volatile string markupError;
+    private static void Trace(string message)
+    {
+        phase = message;
+        Console.WriteLine("WORKOUT: " + message);
+        Console.Out.Flush();
+    }
     private static string T(string russian, string english) { return ru ? russian : english; }
 
     private static void Check(bool success, string label)
     {
         if (!success) throw new Exception("FAIL " + label);
+        phase = label;
         Console.WriteLine("PASS " + label);
+        Console.Out.Flush();
         passed++;
     }
 
@@ -74,6 +84,7 @@ public static class WorkoutJournalProbe
 
     private static void Click(Window window, string name)
     {
+        Trace("click " + name);
         Click((Button)window.FindName(name));
         Drain();
         window.UpdateLayout();
@@ -89,27 +100,26 @@ public static class WorkoutJournalProbe
         return Logical<Button>(window).First(b => Convert.ToString(b.Content) == caption && b.IsVisible);
     }
 
-    private static void Modal(Action show, Action<Window> use)
+    private static void Modal(Action show, Action<Window> use, string expectedTitle = null)
     {
         Window[] old = Application.Current.Windows.Cast<Window>().ToArray();
-        Exception error = null;
         bool reached = false;
+        string title = expectedTitle ?? T("Дневник тренировок", "Workout Journal");
         Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
         {
-            Window dialog = null;
             try
             {
-                dialog = Application.Current.Windows.Cast<Window>().First(w => w.IsVisible && !old.Contains(w));
+                Window dialog = Application.Current.Windows.Cast<Window>().Single(w => w.IsVisible && !old.Contains(w));
+                if (dialog.Title != title) throw new Exception("Unexpected dialog: " + dialog.Title + " instead of " + title);
                 reached = true;
                 use(dialog);
+                if (dialog.IsVisible) throw new Exception("Dialog remained open: " + title);
             }
-            catch (Exception ex) { error = ex; }
-            finally { if (dialog != null && dialog.IsVisible) dialog.Close(); }
+            catch (Exception ex) { Fail(ex.ToString()); }
         }));
         show();
         Drain();
-        if (error != null) throw error;
-        if (!reached) throw new Exception("Expected a visible dialog.");
+        if (!reached) throw new Exception("Expected a visible dialog: " + title);
     }
 
     private static void Answer(Action show, bool yes)
@@ -124,6 +134,7 @@ public static class WorkoutJournalProbe
 
     private static void Change(MainWindow main, bool enable, bool save, bool? discard)
     {
+        Trace("settings: enabled=" + enable + ", save=" + save + ", discard=" + discard);
         Button more = (Button)typeof(MainWindow).GetField("_panelMoreButton", Private).GetValue(main);
         Click(more);
         Drain();
@@ -143,28 +154,31 @@ public static class WorkoutJournalProbe
             Button command = Caption(dialog, save ? T("Сохранить", "Save") : T("Отмена", "Cancel"));
             if (discard.HasValue) Answer(delegate { Click(command); }, discard.Value);
             else Click(command);
-        });
+            if (discard == false)
+            {
+                Check(dialog.IsVisible, "declining discard keeps settings open");
+                Click(Caption(dialog, T("Отмена", "Cancel")));
+            }
+        }, T("AppShelf — настройки", "AppShelf — settings"));
     }
 
     private static Window Open(MainWindow main)
     {
+        Trace("opening journal");
         MenuItem menu = Command(main);
         Check(menu.Visibility == Visibility.Visible && Convert.ToString(menu.Header) == T("Дневник тренировок", "Workout Journal"),
             "localized menu is visible");
-        // Close an unexpected error dialog to report a failed XAML load instead of timing out.
-        string unexpected = null;
+        // A known load-error dialog fails the probe; never click through unexpected prompts.
         Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
         {
             foreach (Window item in main.OwnedWindows.Cast<Window>().ToArray())
                 if (item.IsVisible && item.Title == T("Дневник тренировок", "Workout Journal"))
                 {
-                    unexpected = String.Join(" ", Logical<TextBlock>(item).Select(t => t.Text));
-                    item.Close();
+                    Fail("Journal failed to open: " + String.Join(" ", Logical<TextBlock>(item).Select(t => t.Text)));
                 }
         }));
         MenuClick(menu);
         Drain();
-        if (unexpected != null) throw new Exception("Journal failed to open: " + unexpected);
         Window window = main.OwnedWindows.Cast<Window>().Single(w => w.IsVisible &&
             w.Title == "AppShelf — " + T("Дневник тренировок", "Workout Journal"));
         window.UpdateLayout();
@@ -191,6 +205,7 @@ public static class WorkoutJournalProbe
 
     private static MainWindow Start()
     {
+        Trace("opening launcher");
         MainWindow main = new MainWindow { ShowInTaskbar = false };
         main.Show();
         Drain();
@@ -276,9 +291,11 @@ public static class WorkoutJournalProbe
         Check(!File.ReadAllText(ConfigStore.FilePath).Contains("Synthetic-A") && File.ReadAllText(plugin) == "unrelated synthetic file",
             "personal values are not in apps.json; separate plugin data untouched");
         string archive = Path.Combine(Folder, "test.zip");
-        typeof(BackupStore).GetMethod("ExportAll", Static).Invoke(null, new object[] { archive, Read(), new ReminderDocument(), null });
+        Trace("exporting and opening the application backup");
+        BackupStore.ExportAll(archive, Read(), new ReminderDocument());
         using (ZipArchive zip = new ZipArchive(File.OpenRead(archive), ZipArchiveMode.Read))
         {
+            Check(zip.GetEntry("apps.json") != null && zip.GetEntry("apps.json").Length > 0, "backup contains actual profile settings");
             Check(zip.Entries.All(x => x.FullName.IndexOf("journal", StringComparison.OrdinalIgnoreCase) < 0),
                 "backup does not include journal.json");
             foreach (ZipArchiveEntry entry in zip.Entries.Where(x => x.FullName.EndsWith(".json")))
@@ -307,8 +324,31 @@ public static class WorkoutJournalProbe
         w.Close(); main.Close();
     }
 
+    // Never leave an orphaned UI or modal confirmation after a failed assertion. The
+    // external CI timeout kills PowerShell, not necessarily its child processes.
+    private static void Fail(string details)
+    {
+        Console.Error.WriteLine("FAIL Workout UI at " + phase + ": " + details);
+        if (markupError != null) Console.Error.WriteLine(markupError);
+        Console.Error.Flush();
+        Environment.Exit(1);
+    }
+
     [STAThread]
     private static int Main()
+    {
+        using (var watchdog = new System.Threading.Timer(delegate { Fail("probe exceeded 120 seconds"); }, null, 120000, -1))
+        {
+            try
+            {
+                Run();
+                return 0;
+            }
+            catch (Exception ex) { Fail(ex.ToString()); return 1; }
+        }
+    }
+
+    private static void Run()
     {
         Directory.CreateDirectory(Folder);
         Host.GetType("AppShelf.AppProfile", true).GetMethod("Configure", Static).Invoke(null, new object[] { Folder });
@@ -318,12 +358,22 @@ public static class WorkoutJournalProbe
         Check(Host.GetManifestResourceNames().Contains("AppShelf.Workouts.Window.xaml"), "window embedded in the one production executable");
         Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Host.GetType("AppShelf.FluentUi", true).GetMethod("Install", Static).Invoke(null, new object[] { app });
-        try
+        AppDomain.CurrentDomain.FirstChanceException += delegate(object sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs args)
         {
-            Exercise();
-            Console.WriteLine("PASS AppShelf Workout Journal Windows route: " + passed + " checks.");
-            return 0;
-        }
-        finally { app.Shutdown(); }
+            if (args.Exception is System.Windows.Markup.XamlParseException)
+                markupError = "WPF markup: " + args.Exception.Message;
+        };
+        DispatcherTimer stall = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(90) };
+        stall.Tick += delegate
+        {
+            Fail("Unexpected modal state: " + String.Join(" | ", app.Windows.Cast<Window>()
+                .Where(w => w.IsVisible).Select(w => w.Title + ": " + String.Join(", ",
+                    Logical<Button>(w).Where(b => b.IsVisible).Select(b => Convert.ToString(b.Content)).Take(12)))));
+        };
+        stall.Start();
+        Exercise();
+        app.Shutdown();
+        stall.Stop();
+        Console.WriteLine("PASS AppShelf Workout Journal Windows route: " + passed + " checks.");
     }
 }
