@@ -1,0 +1,238 @@
+﻿// SPDX-License-Identifier: GPL-3.0-only
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace AppShelf.Workouts
+{
+    internal static class WorkoutJournalModel
+    {
+        private static readonly DateTime Day = new DateTime(2031, 7, 23);
+        private static readonly DateTime Now = new DateTime(2031, 7, 22, 23, 45, 50, DateTimeKind.Utc);
+        private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU"), En = CultureInfo.GetCultureInfo("en-US");
+        private static int passed;
+
+        private static void Check(bool test, string message)
+        {
+            if (!test) throw new Exception("FAIL " + message);
+            Console.WriteLine("PASS " + message);
+            passed++;
+        }
+
+        private static void Reject(Fault f, Action test, string title)
+        {
+            try { test(); }
+            catch (Problem p) { Check(f == p.Fault, title + " (" + p.Fault + ")"); return; }
+            throw new Exception("Unexpected success: " + title);
+        }
+
+        private static Draft Example()
+        {
+            Draft d = new Draft(Day);
+            d.Rows[0].Name = "  Контроль A  ";
+            d.Rows[0].Cells[0] = "13";
+            d.Rows[0].Cells[1] = "17";
+            d.Rows[0].Weight = "3,025";
+            d.Rows[2].Name = "B & C <✓>";
+            d.Rows[2].Cells[0] = "19";
+            return d;
+        }
+
+        private static Journal Save(Journal value, Draft d)
+        {
+            string id;
+            return value.Save(d, Now, out id);
+        }
+
+        private static void Domain()
+        {
+            Journal empty = new Journal();
+            Check(empty.Exercises.Count == 0 && empty.Workouts.Count == 0, "no built-in programs or workouts");
+            Reject(Fault.Empty, () => Save(empty, new Draft(Day)), "blank session rejected");
+            Draft d = Example();
+            Journal first = Save(empty, d);
+            Workout w = first.Workouts.Single();
+            Check(empty.Workouts.Count == 0 && first.Exercises.Count == 2 && w.Entries.Count == 2,
+                "copy on write; omit blank rows only");
+            Check(w.Entries[0].NameAtTime == "Контроль A" && w.Entries[1].NameAtTime == "B & C <✓>",
+                "manual names trimmed and kept in order");
+            Check(w.LocalDate == "2031-07-23" && w.UpdatedAtUtc == "2031-07-22T23:45:50.000Z",
+                "local calendar day is not shifted to UTC");
+            Check(Rules.ValidId(w.Id) && w.Entries.All(e => Rules.ValidId(e.ExerciseId)), "canonical UUIDs");
+            Check(w.Entries[0].Sets.Select(s => s.Reps).SequenceEqual(new [] { 13, 17 }) &&
+                w.Entries[0].Sets.All(s => s.WeightGrams == 3025) && w.Entries[1].Sets[0].WeightGrams == null,
+                "one value per set; omitted trailing cells and optional kg");
+            string before = Encoding.UTF8.GetString(Wire.Encode(first));
+            Draft copy = Draft.Repeat(first, Day.AddDays(1), Ru);
+            Check(copy.Day == Day.AddDays(1) && copy.EditingId == null && first.Workouts.Count == 1,
+                "repeat produces an unsaved draft for today");
+            Check(copy.Rows[0].ExerciseId == w.Entries[0].ExerciseId && copy.Rows[0].Weight == "3,025" &&
+                copy.Rows[0].Cells.SequenceEqual(new [] { "13", "17", "" }) &&
+                copy.Rows[1].Cells[0] == "19" && copy.Rows[1].Weight == "", "repeat copies sets, kg and IDs");
+            copy.Rows[0].Cells[0] = "41"; copy.Rows[0].Weight = "3.5";
+            copy.AddColumn(); copy.AddRow();
+            Check(copy.Rows[2].Cells.Count == 4 && copy.Rows[2].Blank(), "added rows match dynamic column count");
+            string id;
+            Journal second = first.Save(copy, Now.AddMinutes(2), out id);
+            Check(second.Exercises.Count == 2 && second.Workouts.Count == 2 && id != w.Id &&
+                second.Find(id).Entries[0].ExerciseId == w.Entries[0].ExerciseId,
+                "new workout ID and stable exercise ID on explicit save");
+            Check(Encoding.UTF8.GetString(Wire.Encode(first)) == before &&
+                !Object.ReferenceEquals(w.Entries[0].Sets, second.Find(id).Entries[0].Sets) &&
+                !Object.ReferenceEquals(w.Entries[0].Sets[0], second.Find(id).Entries[0].Sets[0]),
+                "deep copy does not mutate any source entry, set or weight");
+            Draft edit = Draft.Edit(second.Find(id), En);
+            Check(edit.Rows[0].Weight == "3.5" && edit.Day == Day.AddDays(1), "edit loads existing date and localized kg");
+            edit.Day = Day; edit.Rows[0].Name = "контроль a"; edit.Rows[0].Cells[0] = "43";
+            string updated;
+            Journal third = second.Save(edit, Now.AddHours(1), out updated);
+            Check(updated == id && third.Exercises.Count == 2 && third.Workouts.Count == 2 &&
+                third.Workouts.All(x => x.LocalDate == "2031-07-23") && third.History().First().Id == id &&
+                third.Find(id).Entries[0].Sets[0].Reps == 43, "edit exact UUID; two sessions on one date");
+            Draft renamed = Draft.Edit(third.Find(id), Ru);
+            renamed.Rows[0].Name = "Новый вариант";
+            Journal fourth = Save(third, renamed);
+            Check(fourth.Find(id).Entries[0].ExerciseId != w.Entries[0].ExerciseId &&
+                fourth.Find(w.Id).Entries[0].NameAtTime == "Контроль A", "renaming does not rewrite history");
+            Journal removed = fourth.Delete(id);
+            Check(removed.Workouts.Single().Id == w.Id && fourth.Workouts.Count == 2, "delete exact UUID only");
+            Reject(Fault.Changed, () => removed.Delete(id), "stale delete rejected");
+            Reject(Fault.Changed, () => Save(removed, renamed), "stale edit does not resurrect workout");
+            Draft duplicate = Example();
+            duplicate.Rows[2].Name = "КОНТРОЛЬ a";
+            Journal repeatedExercise = Save(empty, duplicate);
+            Check(repeatedExercise.Exercises.Count == 1 && repeatedExercise.Workouts[0].Entries.Count == 2,
+                "repeated exercise, distinct loads, same catalog ID");
+            Draft earlier = Example(); earlier.Day = Day.AddDays(-2); earlier.Rows[0].Weight = "1";
+            Check(Draft.Repeat(first.Save(earlier, Now.AddDays(5), out id), Day, Ru).Rows[0].Weight == "3,025",
+                "repeat uses most recent training day, not the last backdated edit");
+            Journal mixed = Save(empty, Example());
+            mixed.Workouts[0].Entries[0].Sets[1].WeightGrams = null;
+            Draft varied = Draft.Edit(mixed.Workouts[0], Ru);
+            Check(Save(mixed, varied).Workouts[0].Entries[0].Sets[1].WeightGrams == null,
+                "preserve foreign mixed weights when editing unrelated cells");
+            varied.Rows[0].Cells[2] = "23";
+            Reject(Fault.Mixed, () => Save(mixed, varied), "no silent guessed weight on new set");
+            varied.Rows[0].Weight = "6.25";
+            Check(Save(mixed, varied).Workouts[0].Entries[0].Sets.All(x => x.WeightGrams == 6250),
+                "explicit replacement of a mixed load");
+        }
+
+        private static void Input()
+        {
+            Check(Rules.Weight("0,001") == 1 && Rules.Weight("9999.999") == 9999999 && Rules.Weight(" ") == null &&
+                Rules.Kg(3270, Ru) == "3,27" && Rules.Kg(3270, En) == "3.27", "precise grams and both separators");
+            foreach (string kg in new [] { "0", "-1", "3,1234", "1.2.3", "10000", "1e2", "NaN", "1 000" })
+                Reject(Fault.Weight, () => Rules.Weight(kg), "reject invalid kg " + kg);
+            foreach (string rep in new [] { "0", "-1", "2.5", "10000", "11/17/23", "3 5" })
+            {
+                Draft d = Example(); d.Rows[0].Cells[0] = rep;
+                Reject(Fault.Reps, () => Save(new Journal(), d), "reject invalid repetition cell " + rep);
+            }
+            Draft draft = Example();
+            draft.Rows[0].Cells[0] = "";
+            Reject(Fault.Gap, () => Save(new Journal(), draft), "no renumbering of internal gaps");
+            draft.Rows[0].Cells[1] = "";
+            Reject(Fault.Sets, () => Save(new Journal(), draft), "named row cannot lose results silently");
+            draft = Example(); draft.Rows[0].Name = "";
+            Reject(Fault.Name, () => Save(new Journal(), draft), "results cannot lose their name");
+            draft.Rows[0].Name = new String('x', 101);
+            Reject(Fault.Name, () => Save(new Journal(), draft), "name length cap");
+            draft.Rows[0].Name = "a\tb";
+            Reject(Fault.Name, () => Save(new Journal(), draft), "no control characters in name");
+            while (draft.Rows.Count < Rules.MaxRows) draft.AddRow();
+            while (draft.Columns < Rules.MaxSets) draft.AddColumn();
+            Reject(Fault.Rows, draft.AddRow, "row cap");
+            Reject(Fault.Sets, draft.AddColumn, "set cap");
+            draft.Rows[0].Name = new String('x', 100);
+            for (int j = 0; j < Rules.MaxSets; j++) draft.Rows[0].Cells[j] = "9999";
+            Check(Save(new Journal(), draft).Workouts[0].Entries[0].Sets.Count == 30, "maximum valid sets and reps");
+            Check(Rules.Instant("2031-07-22T23:45:50Z").Kind == DateTimeKind.Utc &&
+                Rules.Instant("2031-07-22T23:45:50.123456789Z").Kind == DateTimeKind.Utc, "UTC timestamps from peers");
+        }
+
+        private static void PeerContract()
+        {
+            // Synthetic mobile v1 fixture: same exercise, two rows, one has no added weight.
+            const string sample = "{\"schemaVersion\":1,\"exercises\":[{\"id\":\"641aa356-c2d2-48c8-9e03-a726d9240881\",\"name\":\"Движение A\"}],\"workouts\":[{\"id\":\"e003b9a1-ae8a-460f-b73c-9c2baa6562af\",\"localDate\":\"2026-01-31\",\"updatedAtUtc\":\"2026-01-31T04:36:05.321Z\",\"entries\":[{\"exerciseId\":\"641aa356-c2d2-48c8-9e03-a726d9240881\",\"nameAtTime\":\"Движение A\",\"sets\":[{\"reps\":11,\"weightGrams\":4250},{\"reps\":6,\"weightGrams\":4250}]},{\"exerciseId\":\"641aa356-c2d2-48c8-9e03-a726d9240881\",\"nameAtTime\":\"Движение A\",\"sets\":[{\"reps\":9,\"weightGrams\":null}]}]}]}";
+            Journal peer = Storage.Parse(Encoding.UTF8.GetBytes(sample));
+            Draft draft = Draft.Repeat(peer, Day, Ru);
+            Check(draft.Rows.Count == 2 && draft.Rows[0].Weight == "4,25" &&
+                draft.Rows[0].Cells[1] == "6" && draft.Rows[1].Weight == "", "read synthetic PocketHub contract");
+            Journal updated = Storage.Parse(Wire.Encode(Save(peer, draft)));
+            Check(updated.Exercises.Count == 1 && updated.Workouts.Count == 2 &&
+                updated.Find("e003b9a1-ae8a-460f-b73c-9c2baa6562af").Entries[1].Sets[0].WeightGrams == null &&
+                updated.Workouts[0].Entries[0].Sets[1].WeightGrams == 4250, "round-trip synthetic mobile workout");
+            Journal nanos = Storage.Parse(Encoding.UTF8.GetBytes(sample.Replace(".321Z", ".321987654Z")));
+            Check(Encoding.UTF8.GetString(Wire.Encode(Save(nanos, Draft.Repeat(nanos, Day, En))))
+                .Contains(".321987654Z"), "never rewrite original nanoseconds when copying another workout");
+            updated.Workouts[0].LocalDate = updated.Workouts[1].LocalDate;
+            updated.Workouts[0].UpdatedAtUtc = "2026-01-31T04:36:05.321987653Z";
+            updated.Workouts[1].UpdatedAtUtc = "2026-01-31T04:36:05.321987654Z";
+            Check(updated.History().First().Id == updated.Workouts[1].Id, "precise ordering of same-day mobile revisions");
+        }
+
+        private static void Files(string folder)
+        {
+            string path = Path.Combine(folder, "journal.json");
+            Storage store = new Storage(folder);
+            Check(!File.Exists(path), "opening an empty journal writes nothing");
+            Storage stale = new Storage(folder);
+            store.Commit(Save(store.Current, Example()));
+            byte[] data = File.ReadAllBytes(path);
+            string json = Encoding.UTF8.GetString(data);
+            Check(json.Contains("\"schemaVersion\":1") && json.Contains("\"weightGrams\":null") &&
+                json.Contains("\"nameAtTime\"") && json.Contains("\"updatedAtUtc\"") && !json.Contains("ExtensionData"),
+                "schema v1 with explicit nullable weight");
+            Journal loaded = new Storage(folder).Current;
+            Check(loaded.Workouts[0].Entries[1].NameAtTime == "B & C <✓>" &&
+                loaded.Workouts[0].Entries[0].NameAtTime == "Контроль A", "Unicode disk round-trip");
+            Reject(Fault.Changed, () => stale.Commit(new Journal()), "stale first writer cannot overwrite");
+            Storage second = new Storage(folder);
+            store.Commit(Save(store.Current, Draft.Repeat(loaded, Day, En)));
+            Reject(Fault.Changed, () => second.Commit(new Journal()), "stale existing writer cannot overwrite");
+            Check(new Storage(folder).Current.Workouts.Count == 2 && Directory.GetFiles(folder).Length == 1,
+                "atomic replacement without extra backup or temp files");
+            store.Commit(store.Current.Delete(store.Current.Workouts[0].Id));
+            Check(new Storage(folder).Current.Workouts.Count == 1, "deletion persists across restart");
+            string extra = json.Replace("\"schemaVersion\":1", "\"schemaVersion\":1,\"flags\":{\"peer\":true}")
+                .Replace("\"reps\":13", "\"reps\":13,\"future\":17");
+            Journal future = Storage.Parse(Encoding.UTF8.GetBytes(extra));
+            string kept = Encoding.UTF8.GetString(Wire.Encode(Save(future, Draft.Edit(future.Workouts[0], Ru))));
+            Check(kept.Contains("\"peer\":true") && kept.Contains("\"future\":17"), "additive v1 metadata survives an edit");
+            Reject(Fault.Large, () => Storage.Parse(new byte[Storage.Limit + 1]), "oversized file rejected");
+            foreach (string damaged in new [] { "", "{", json + "{}", json.Replace("2031-07-23", "2031-02-29"),
+                json.Replace("\"reps\":13", "\"reps\":0"), json.Replace("\"weightGrams\":3025", "\"weightGrams\":-1"),
+                json.Replace("\"exercises\":", "\"missing\":"), json.Replace("\"workouts\":", "\"workouts\":null,\"other\":") })
+                Reject(Fault.Damaged, () => Storage.Parse(Encoding.UTF8.GetBytes(damaged)), "invalid input is never reset");
+            Journal duplicate = Storage.Parse(data);
+            duplicate.Workouts.Add(duplicate.Workouts[0]);
+            Reject(Fault.Damaged, () => store.Commit(duplicate), "duplicate workout IDs blocked before writing");
+            Check(new Storage(folder).Current.Workouts.Count == 1, "failed validation preserves file");
+            Journal tooBig = new Journal();
+            for (int i = 0; i < 25000; i++) tooBig.Exercises.Add(new Exercise { Id = Rules.Id(), Name = new String('Я', 100) });
+            Reject(Fault.Large, () => store.Commit(tooBig), "would exceed 4 MiB backup budget");
+            Check(new Storage(folder).Current.Workouts.Count == 1, "oversize write preserves previous revision");
+            File.WriteAllText(path, json.Replace("\"schemaVersion\":1", "\"schemaVersion\":2"), new UTF8Encoding(false));
+            Reject(Fault.Version, () => new Storage(folder), "unknown version refused");
+            Reject(Fault.Changed, () => store.Commit(new Journal()), "live session refuses externally replaced file");
+            Check(File.ReadAllText(path).Contains("\"schemaVersion\":2"), "unsupported source unchanged");
+        }
+
+        private static int Main()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "WorkoutTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                Domain(); Input(); PeerContract(); Files(folder);
+                Console.WriteLine("Workout model and persistence: " + passed + " checks passed.");
+                return 0;
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+    }
+}

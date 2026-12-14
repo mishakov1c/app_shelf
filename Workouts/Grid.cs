@@ -1,0 +1,217 @@
+﻿// SPDX-License-Identifier: GPL-3.0-only
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+
+namespace AppShelf.Workouts
+{
+    internal sealed partial class Editor
+    {
+        private void AddRow()
+        {
+            if (draft.Rows.Count >= Rules.MaxRows) return;
+            draft.AddRow();
+            RenderRows();
+            FocusCell(draft.Rows.Count - 1, 0);
+        }
+
+        private void AddColumn()
+        {
+            if (draft.Columns >= Rules.MaxSets) return;
+            draft.AddColumn();
+            RenderRows();
+            FocusCell(0, draft.Columns);
+        }
+
+        private void Move(int index, int delta)
+        {
+            int target = index + delta;
+            if (target < 0 || target >= draft.Rows.Count) return;
+            DraftRow row = draft.Rows[index];
+            draft.Rows.RemoveAt(index); draft.Rows.Insert(target, row);
+            Changed(); RenderRows(); FocusCell(target, 0);
+        }
+
+        private void Remove(int index)
+        {
+            bool hasValue = !draft.Rows[index].Blank();
+            if (hasValue && !Ask(UiLanguage.T("Убрать строку из этой тренировки?", "Remove this row from the workout?"))) return;
+            draft.Rows.RemoveAt(index);
+            if (draft.Rows.Count == 0) draft.AddRow();
+            if (hasValue) Changed();
+            RenderRows(); FocusCell(Math.Min(index, draft.Rows.Count - 1), 0);
+        }
+
+        private void FocusCell(int row, int column)
+        {
+            if (row < 0 || row >= cells.Count || column < 0 || column >= cells[row].Length) return;
+            TextBox box = cells[row][column];
+            box.Focus(); box.SelectAll(); box.BringIntoView();
+        }
+
+        private void RenderRows()
+        {
+            rendering = true;
+            table.Children.Clear();
+            table.ColumnDefinitions.Clear();
+            table.RowDefinitions.Clear();
+            cells.Clear();
+            Column(3.2, 215);
+            for (int j = 0; j < draft.Columns; j++) Column(1, 96);
+            Column(1.15, 110);
+            table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(55) });
+            table.RowDefinitions.Add(new RowDefinition { Height = new GridLength(40) });
+            Header(0, UiLanguage.T("Упражнение", "Exercise"));
+            for (int j = 0; j < draft.Columns; j++) Header(j + 1, UiLanguage.T("Подход ", "Set ") + (j + 1));
+            Header(draft.Columns + 1, UiLanguage.T("Вес, кг", "Weight, kg"));
+            for (int i = 0; i < draft.Rows.Count; i++) RenderRow(i);
+            Get<Button>("AddRowButton").IsEnabled = draft.Rows.Count < Rules.MaxRows;
+            Get<Button>("AddSetButton").IsEnabled = draft.Columns < Rules.MaxSets;
+            rendering = false;
+        }
+
+        private void Column(double width, int minWidth)
+        {
+            table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width, GridUnitType.Star), MinWidth = minWidth });
+        }
+
+        private void Place(UIElement ui, int row, int col)
+        {
+            Grid.SetRow(ui, row); Grid.SetColumn(ui, col); table.Children.Add(ui);
+        }
+
+        private void Header(int col, string title)
+        {
+            Place(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Color("#B9CBE1"),
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(col == 0 ? 14 : 2, 0, 0, 0),
+                HorizontalAlignment = col == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Center }, 0, col);
+        }
+
+        private void RenderRow(int index)
+        {
+            DraftRow row = draft.Rows[index];
+            int y = index + 1;
+            table.RowDefinitions.Add(new RowDefinition { Height = new GridLength(54) });
+            Border stripe = new Border { Background = Color(index % 2 == 0 ? "#131D2B" : "#182436"),
+                BorderThickness = new Thickness(0, 1, 0, 0), BorderBrush = Color("#2D4159"), IsHitTestVisible = false };
+            Grid.SetColumnSpan(stripe, draft.Columns + 3);
+            Place(stripe, y, 0);
+            TextBox[] fields = new TextBox[draft.Columns + 2];
+            cells.Add(fields);
+            Grid namePanel = new Grid { Margin = new Thickness(10, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
+            TextBox name = Cell(index, 0, UiLanguage.T("Упражнение", "Exercise"), row.Name, value => row.Name = value);
+            name.Margin = new Thickness(0);
+            name.HorizontalContentAlignment = HorizontalAlignment.Left;
+            name.TextAlignment = TextAlignment.Left;
+            name.Background = Color("#1C2A3D");
+            namePanel.Children.Add(name);
+            if (storage.Current.Exercises.Count > 0)
+            {
+                Button choose = Small("⌄", UiLanguage.T("Выбрать упражнение из истории", "Choose an earlier exercise"));
+                choose.HorizontalAlignment = HorizontalAlignment.Right;
+                choose.Width = 32;
+                choose.Margin = new Thickness(0, 0, 2, 0);
+                choose.Click += delegate { Choose(choose, name); };
+                name.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+                {
+                    if (e.Key == Key.System && e.SystemKey == Key.Down)
+                    { e.Handled = true; Choose(choose, name); }
+                };
+                name.Padding = new Thickness(9, 4, 33, 4);
+                namePanel.Children.Add(choose);
+            }
+            Place(namePanel, y, 0);
+            for (int j = 0; j < draft.Columns; j++)
+            {
+                int pos = j;
+                TextBox reps = Cell(index, j + 1, UiLanguage.T("Повторы, подход ", "Repetitions, set ") + (j + 1),
+                    row.Cells[j], value => row.Cells[pos] = value);
+                Place(reps, y, j + 1);
+            }
+            TextBox kg = Cell(index, draft.Columns + 1, UiLanguage.T("Вес в кг, необязательно", "Weight in kg, optional"),
+                row.Weight, value => row.Weight = value);
+            if (row.Mixed != null)
+            {
+                kg.Tag = UiLanguage.T("Разный", "Mixed");
+                kg.ToolTip = String.Join(" / ", row.Mixed.Select(x => x.HasValue ? Rules.Kg(x, text.Culture) : "—"))
+                    + UiLanguage.T(" кг. Новый вес заменит все значения.", " kg. A new weight replaces all values.");
+            }
+            Place(kg, y, draft.Columns + 1);
+            Button more = Small("•••", UiLanguage.T("Действия со строкой ", "Row actions ") + y);
+            more.Margin = new Thickness(2, 0, 7, 0);
+            more.Click += delegate { RowMenu(more, index); };
+            Place(more, y, draft.Columns + 2);
+            name.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key == Key.Apps || (e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift))
+                { e.Handled = true; RowMenu(more, index); }
+            };
+        }
+
+        private TextBox Cell(int row, int col, string label, string value, Action<string> update)
+        {
+            TextBox input = new TextBox { Style = (Style)Window.FindResource("Cell"), Text = value, ToolTip = label,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(9, 0, 9, 0),
+                TextAlignment = TextAlignment.Center, Tag = col == 0 ? "" : "—" };
+            AutomationProperties.SetAutomationId(input, "cell_" + row + "_" + col);
+            AutomationProperties.SetName(input, UiLanguage.T("Строка ", "Row ") + (row + 1) + ", " + label);
+            cells[row][col] = input;
+            input.TextChanged += delegate { update(input.Text); Changed(); };
+            input.GotKeyboardFocus += delegate { input.SelectAll(); };
+            input.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key != Key.Tab && e.Key != Key.Enter) return;
+                if (Keyboard.Modifiers != ModifierKeys.None && Keyboard.Modifiers != ModifierKeys.Shift) return;
+                int width = draft.Columns + 2;
+                int next = row * width + col + (Keyboard.Modifiers == ModifierKeys.Shift ? -1 : 1);
+                if (next >= 0 && next < cells.Count * width)
+                {
+                    e.Handled = true;
+                    FocusCell(next / width, next % width);
+                }
+            };
+            return input;
+        }
+
+        private Button Small(string glyph, string title)
+        {
+            Button b = new Button { Style = (Style)Window.FindResource("Plain"), ToolTip = title, Content = glyph,
+                VerticalAlignment = VerticalAlignment.Center, IsTabStop = false };
+            AutomationProperties.SetName(b, title);
+            return b;
+        }
+
+        private static void Option(ContextMenu menu, string title, Action run, bool enabled = true)
+        {
+            MenuItem option = new MenuItem { Header = new TextBlock { Text = title }, IsEnabled = enabled };
+            option.Click += delegate { run(); };
+            menu.Items.Add(option);
+        }
+
+        private void Choose(Button anchor, TextBox name)
+        {
+            ContextMenu menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Bottom, MaxHeight = 340 };
+            foreach (Exercise item in storage.Current.Exercises.OrderBy(x => x.Name, StringComparer.Create(text.Culture, true)))
+            {
+                string chosen = item.Name;
+                Option(menu, chosen, delegate { name.Text = chosen; name.Focus(); name.SelectAll(); });
+            }
+            menu.IsOpen = true;
+        }
+
+        private void RowMenu(Button anchor, int index)
+        {
+            ContextMenu menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Bottom };
+            Option(menu, UiLanguage.T("Выше", "Move up"), delegate { Move(index, -1); }, index > 0);
+            Option(menu, UiLanguage.T("Ниже", "Move down"), delegate { Move(index, 1); }, index + 1 < draft.Rows.Count);
+            menu.Items.Add(new Separator());
+            Option(menu, UiLanguage.T("Убрать строку", "Remove row"), delegate { Remove(index); });
+            menu.IsOpen = true;
+        }
+    }
+}
