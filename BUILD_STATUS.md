@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49202216896) · release-beta: AppShelf 2.34.1-beta.6 · 2026-12-14 03:00 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49189252247) · release-beta: AppShelf 2.34.1-beta.5 · 2026-12-14 01:04 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49202216896) · release-beta: AppShelf 2.34.1-beta.6 · 2026-12-14 03:00 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49201209553) · test: run full regression - preserve local-only series across cloud r… · 2026-12-14 02:50 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
