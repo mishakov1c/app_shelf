@@ -143,8 +143,23 @@ public static class CountdownTests
         Assert(GetClientRect(new WindowInteropHelper(window).Handle, out native), "No native client bounds");
         return PresentationSource.FromVisual(window).CompositionTarget.TransformFromDevice.Transform(new Point(native.Right, native.Bottom));
     }
+    // Hosted runners can cap native windows to 1028 x 749. Keep the real
+    // controls in their window, but give them an exact, unconstrained WPF client.
+    // The maximize and restore checks run separately without this host.
+    private sealed class TimerViewport : Canvas
+    {
+        internal readonly Grid Surface = new Grid();
+    }
+    private static Point LayoutSize(Window window)
+    {
+        TimerViewport viewport = window.Content as TimerViewport;
+        return viewport == null ? ClientSize(window) :
+            new Point(viewport.Surface.ActualWidth, viewport.Surface.ActualHeight);
+    }
     private static void Picture(FrameworkElement view, string name)
     {
+        if (view is Window && ((Window)view).Content is TimerViewport)
+            view = ((TimerViewport)((Window)view).Content).Surface;
         view.UpdateLayout();
         Rect bounds = new Rect(view.RenderSize);
         Window window = view as Window;
@@ -161,8 +176,10 @@ public static class CountdownTests
     }
     private static void InsideClient(FrameworkElement control, Window window)
     {
-        Point size = ClientSize(window);
-        Thickness margin = ((FrameworkElement)window.Content).Margin;
+        Point size = LayoutSize(window);
+        TimerViewport viewport = window.Content as TimerViewport;
+        Thickness margin = viewport == null ? ((FrameworkElement)window.Content).Margin :
+            ((FrameworkElement)viewport.Surface.Children[0]).Margin;
         Rect area = new Rect(margin.Left, margin.Top, size.X - margin.Left - margin.Right, size.Y - margin.Top - margin.Bottom);
         Rect bounds = control.TransformToAncestor(window).TransformBounds(new Rect(control.RenderSize));
         Assert(bounds.Left >= area.Left - 0.5 && bounds.Top >= area.Top - 0.5 && bounds.Right <= area.Right + 0.5 && bounds.Bottom <= area.Bottom + 0.5, "Control clipped by native client/margins: " + bounds + " in " + area);
@@ -881,13 +898,14 @@ public static class CountdownTests
     {
         Drain();
         Picture(d, image);
-        Point size = ClientSize(d);
+        Point size = LayoutSize(d);
         Grid face = Tagged<Grid>(d, key + "Face");
         Rect block = VisibleBounds(d, face);
         Rect ring = VisibleBounds(d, Tagged<FrameworkElement>(d, key + "Ring"));
         Rect button = VisibleBounds(d, Tagged<Button>(d, key + "Toggle"));
         Console.WriteLine("Timer viewport {0}: state={1}, client={2}, DPI={3:0}, content={4:0}%, face={5}, dial={6:0}, button={7:0}",
-            image, d.WindowState, size, PresentationSource.FromVisual(d).CompositionTarget.TransformToDevice.M11 * 96,
+            image, d.Content is TimerViewport ? "WPF viewport" : d.WindowState.ToString(), size,
+            PresentationSource.FromVisual(d).CompositionTarget.TransformToDevice.M11 * 96,
             scale * 100, block, ring.Width, button.Width);
         CheckFace(d, key, key == "Tabata" ? 0.7 : 1122.0 / 1500, face.ActualWidth < 680);
         Assert(Math.Abs(block.Left + block.Right - size.X) < 12 * scale &&
@@ -898,14 +916,23 @@ public static class CountdownTests
 
     private static void SetTimerViewport(Window d, int width, int height, double scale)
     {
-        // Use the real WPF window and account for its native caption and borders.
-        // LayoutTransform simulates content scale, not a change of monitor DPI.
-        Point client = ClientSize(d);
-        d.Width = d.ActualWidth + width - client.X;
-        d.Height = d.ActualHeight + height - client.Y;
-        ((FrameworkElement)d.Content).LayoutTransform = new ScaleTransform(scale, scale);
+        TimerViewport viewport = d.Content as TimerViewport;
+        if (viewport == null)
+        {
+            FrameworkElement tabs = (FrameworkElement)d.Content;
+            d.Content = null;
+            viewport = new TimerViewport();
+            viewport.Surface.Background = d.Background;
+            viewport.Surface.Children.Add(tabs);
+            viewport.Children.Add(viewport.Surface);
+            d.Content = viewport;
+        }
+        viewport.Surface.Width = width;
+        viewport.Surface.Height = height;
+        // Only the content scale is simulated; do not claim a native DPI switch.
+        ((FrameworkElement)viewport.Surface.Children[0]).LayoutTransform = new ScaleTransform(scale, scale);
         Drain();
-        client = ClientSize(d);
+        Point client = LayoutSize(d);
         Assert(Math.Abs(client.X - width) < 2 && Math.Abs(client.Y - height) < 2, "Unexpected viewport: " + client);
     }
 
@@ -948,7 +975,13 @@ public static class CountdownTests
                 Click(Tagged<Button>(d, "TabataExercises"));
                 SetTimerViewport(d, 2560, 1440, 1.25);
                 CheckExpandedTimer(d, "Tabata", "ring-tabata-2560-125", 1.25);
-                SetTimerViewport(d, (int)normal.X, (int)normal.Y, 1);
+                Grid surface = ((TimerViewport)d.Content).Surface;
+                FrameworkElement tabs = (FrameworkElement)surface.Children[0];
+                surface.Children.Remove(tabs);
+                tabs.ClearValue(FrameworkElement.LayoutTransformProperty);
+                d.Content = tabs;
+                Drain();
+                Assert((ClientSize(d) - normal).Length < 2, "Viewport altered the native restore bounds");
                 Now = Now.AddSeconds(2); Call(w, "TickTabata"); Drain();
                 TabataTimerEngine workout = (TabataTimerEngine)Get(w, "_tabataEngine");
                 Assert(workout.Running && workout.Stage == TabataStage.Rest && workout.Round == 2 &&
