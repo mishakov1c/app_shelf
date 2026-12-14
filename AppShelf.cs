@@ -3601,6 +3601,7 @@ namespace AppShelf
         private Border _panelSearchCard;
         private Button _panelAddButton, _panelMoreButton, _panelOverflowButton;
         private Brush _panelButtonBackdrop = TileBrush, _panelPluginBackdrop = HeaderBrush;
+        private Brush _panelPluginButtonBackdrop = TileBrush;
         private DispatcherTimer _weatherTimer;
         private bool _weatherPending;
         private WeatherSnapshot _lastWeather;
@@ -3911,6 +3912,7 @@ namespace AppShelf
             // slider never changes the opacity of text, icons or the input.
             _panelButtonBackdrop = PanelBackdrop(TileBrush, 80 + opacity * 0.20);
             _panelPluginBackdrop = PanelBackdrop(HeaderBrush, 84 + opacity * 0.16);
+            _panelPluginButtonBackdrop = PanelBackdrop(TileBrush, 84 + opacity * 0.16);
             if (_panelSearchCard != null)
                 _panelSearchCard.Background = PanelBackdrop(TileBrush, 72 + opacity * 0.28);
             if (_panelAddButton != null)
@@ -3924,7 +3926,7 @@ namespace AppShelf
                     Button button = element as Button;
                     if (button != null) button.Background = _panelButtonBackdrop;
                 }
-            if (_pluginWidgets != null) _pluginWidgets.ApplyIndicatorBackground(_panelPluginBackdrop);
+            if (_pluginWidgets != null) _pluginWidgets.ApplyIndicatorBackground(_panelPluginBackdrop, _panelPluginButtonBackdrop);
         }
 
         private void ApplyMainBackground(string preset)
@@ -4310,7 +4312,7 @@ namespace AppShelf
             AttachBottomIndicatorMenu(_remindersChip, "reminders", false);
             InitializeBottomPanelLayouts();
             CreatePluginWidgetSurface();
-            _pluginWidgets.ApplyIndicatorBackground(_panelPluginBackdrop);
+            _pluginWidgets.ApplyIndicatorBackground(_panelPluginBackdrop, _panelPluginButtonBackdrop);
             _status = Text("", 11.5, WhiteBrush);
             _status.TextTrimming = TextTrimming.CharacterEllipsis;
             _status.TextWrapping = TextWrapping.Wrap;

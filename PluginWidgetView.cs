@@ -156,6 +156,20 @@ namespace AppShelf
             return frame;
         }
 
+        internal static void ApplyIndicatorBackground(Border frame, Brush background, Brush actionBackground)
+        {
+            // A whole-surface action owns the only painted backdrop. Fading
+            // the wrapper cannot fade an opaque button inside it.
+            Button action = frame.Child as Button;
+            if (action == null)
+                frame.Background = background;
+            else
+            {
+                frame.Background = Brushes.Transparent;
+                action.Background = actionBackground;
+            }
+        }
+
         internal static string CompactIndicatorText(string title, string label)
         {
             // Only remove an exact, explicitly delimited title repetition. Never
@@ -272,7 +286,7 @@ namespace AppShelf
         private readonly Func<string, string, int, string, Task> invoke;
         private readonly Action changed;
         private Brush groupBackground = FluentUi.Surface, groupBorder = FluentUi.BorderColor;
-        private Brush indicatorBackground = FluentUi.Surface;
+        private Brush indicatorBackground = FluentUi.Surface, indicatorActionBackground = FluentUi.SurfaceRaised;
         private int nextGroupNumber;
         private Dictionary<string, StackPanel> board;
         private bool canvasAttached;
@@ -350,15 +364,16 @@ namespace AppShelf
             { group.Card.Background = background; group.Card.BorderBrush = border; }
         }
 
-        internal void ApplyIndicatorBackground(Brush background)
+        internal void ApplyIndicatorBackground(Brush background, Brush actionBackground)
         {
             indicatorBackground = background;
+            indicatorActionBackground = actionBackground;
             foreach (Placement entry in entries)
             {
                 if (entry.Group != null) continue;
                 IndicatorScrollViewer scroll = entry.Host.Content as IndicatorScrollViewer;
                 Border frame = scroll == null ? null : scroll.Content as Border;
-                if (frame != null) frame.Background = indicatorBackground;
+                if (frame != null) PluginWidgetView.ApplyIndicatorBackground(frame, indicatorBackground, indicatorActionBackground);
             }
         }
 
@@ -1073,7 +1088,7 @@ namespace AppShelf
             Border view = PluginWidgetView.Create(widget, action, indicatorActions, statusDetail);
             if (entry.Group == null)
             {
-                view.Background = indicatorBackground;
+                PluginWidgetView.ApplyIndicatorBackground(view, indicatorBackground, indicatorActionBackground);
                 MainWindow.SetBottomIndicatorSummary(entry.Host, PluginWidgetView.IndicatorSummary(widget));
                 entry.Host.Content = new IndicatorScrollViewer { Content = view,
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };

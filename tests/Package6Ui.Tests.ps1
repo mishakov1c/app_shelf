@@ -715,6 +715,14 @@ public static class Package6Tests
             Assert(reads == 1 && Controls<TextBlock>(panel).Exists(delegate(TextBlock t) { return t.Text == "200"; }),
                 "Indicator did not refresh outside free layout");
             ContentControl item = (ContentControl)panel.Children[0];
+            Brush indicatorSurface = FluentUi.Surface.Clone();
+            indicatorSurface.Opacity = 0.84;
+            Brush indicatorButton = FluentUi.SurfaceRaised.Clone();
+            indicatorButton.Opacity = 0.84;
+            workspace.ApplyIndicatorBackground(indicatorSurface, indicatorButton);
+            Border liveFrame = (Border)((ScrollViewer)item.Content).Content;
+            Assert(liveFrame.Background == Brushes.Transparent && ((Button)liveFrame.Child).Background == indicatorButton,
+                "The running plugin indicator ignored a live opacity update");
             TextBlock overflowLabel = MainWindow.CreateBottomOverflowLabel(item, "Fallback");
             Drain();
             Assert(overflowLabel.Text == "Market demo · AAPL: 200", "Overflow lost metric value");
@@ -726,6 +734,11 @@ public static class Package6Tests
             Drain();
             Assert(reads == 2 && overflowLabel.Text == "Страна выхода · Германия" && item == panel.Children[0],
                 "Overflow country did not update from the same plugin snapshot");
+            Border refreshedFrame = (Border)((ScrollViewer)item.Content).Content;
+            Assert(refreshedFrame != liveFrame && refreshedFrame.Background == Brushes.Transparent &&
+                ((Button)refreshedFrame.Child).Background == indicatorButton,
+                "Plugin snapshot refresh reverted the indicator opacity");
+
             Assert(PluginWidgetView.IndicatorSummary(new PluginWidget { Title = "CPU", Elements = new[] {
                 new PluginWidgetElement { Type = "progress", Label = "CPU", Percent = 24 },
                 new PluginWidgetElement { Type = "action", Label = "Open", CommandId = "open" } } }) == "CPU · CPU: 24%",
@@ -736,6 +749,9 @@ public static class Package6Tests
             workspace.InvalidateStopped();
             Drain();
             Assert(item.ContextMenu.Items.Count == 2, "Unavailable plugin still offers stale actions");
+            Assert(((Border)((ScrollViewer)item.Content).Content).Background == indicatorSurface,
+                "An unavailable non-clickable indicator lost the shared backdrop");
+
             Assert(overflowLabel.Text.StartsWith("Страна выхода · ") && !overflowLabel.Text.Contains("Германия"),
                 "Overflow retained stale country after plugin stopped");
             Click((MenuItem)item.ContextMenu.Items[1]);
@@ -923,6 +939,27 @@ public static class Package6Tests
                 Assert(bars.Count == 1 && bars[0].Value == 24 && bars[0].Maximum == 100, "Progress data missing");
                 Button primary = clickable.Child as Button;
                 Assert(primary != null && Controls<Button>(clickable).Count == 1 && primary.IsEnabled, "Indicator surface is not the only action");
+                Border passive = PluginWidgetView.Create(new PluginWidget { Id = "status", Title = "Status", Kind = "indicator",
+                    Elements = new[] { new PluginWidgetElement { Type = "text", Label = "Online" } } }, null);
+                Brush passiveFill = FluentUi.Surface.Clone();
+                passiveFill.Opacity = 0.84;
+                Brush actionFill = FluentUi.SurfaceRaised.Clone();
+                actionFill.Opacity = 0.84;
+                PluginWidgetView.ApplyIndicatorBackground(passive, passiveFill, actionFill);
+                PluginWidgetView.ApplyIndicatorBackground(clickable, passiveFill, actionFill);
+                primary.ApplyTemplate();
+                Assert(passive.Background == passiveFill && clickable.Background == Brushes.Transparent &&
+                    primary.Background == actionFill &&
+                    ((Border)primary.Template.FindName("Chrome", primary)).Background == actionFill,
+                    "Opacity must reach the painted chrome rather than the wrapper");
+                Assert(primary.Opacity == 1 && primary.Foreground.Opacity == 1 &&
+                    Controls<TextBlock>(clickable).TrueForAll(t => t.Opacity == 1 && t.Foreground.Opacity == 1),
+                    "Indicator foreground faded with the backdrop");
+                PluginWidgetView.ApplyIndicatorBackground(clickable, FluentUi.Surface, FluentUi.SurfaceRaised);
+                Assert(primary.Background == FluentUi.SurfaceRaised && clickable.Background == Brushes.Transparent,
+                    "Restoring opaque indicators painted two overlapping fills");
+                Console.WriteLine("PASS: plugin indicator opacity reaches painted button chrome");
+
                 Assert(Controls<WrapPanel>(clickable).Exists(x => x.Children.Count == 2 &&
                     x.Children[0] is TextBlock && ((TextBlock)x.Children[0]).Text == "Network" &&
                     x.Children[1] is TextBlock && ((TextBlock)x.Children[1]).Text == "OK"),
