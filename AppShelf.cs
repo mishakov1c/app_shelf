@@ -1164,6 +1164,10 @@ namespace AppShelf
         [DataMember(Name = "groupOpacity", EmitDefaultValue = false)]
         public int? GroupOpacity = FluentUi.DefaultGroupOpacity;
 
+        // Opt-in. Placement and panel visibility are independent preferences.
+        [DataMember(Name = "musicEnabled", EmitDefaultValue = false)]
+        public bool MusicEnabled;
+
         [DataMember(Name = "showWeather")]
         public bool ShowWeather = true;
 
@@ -3916,6 +3920,7 @@ namespace AppShelf
                     }
                 }
                 if (_weatherTimer == null) StartMonitors();
+                if (_config.MusicEnabled) ApplyMusicModule();
                 StartAutomaticBackupMonitor();
                 StartPluginRuntime();
                 if (monitorUpdates) StartAutomaticUpdateMonitor();
@@ -4003,6 +4008,7 @@ namespace AppShelf
             if (_panelMoreButton != null) _panelMoreButton.Background = _panelButtonBackdrop;
             if (_panelOverflowButton != null) _panelOverflowButton.Background = _panelButtonBackdrop;
             if (_footerMuteButton != null) _footerMuteButton.Background = _panelButtonBackdrop;
+            if (_musicIndicator != null) _musicIndicator.Background = _panelButtonBackdrop;
             if (_bottomCompactItems != null)
                 foreach (UIElement element in _bottomCompactItems.Children)
                 {
@@ -4127,6 +4133,9 @@ namespace AppShelf
             MenuItem addWeather = new MenuItem { Header = UiLanguage.T("Погода", "Weather"), Icon = FluentUi.BottomCategoryIcon("weather") };
             addWeather.Click += delegate { _pluginWidgets.AddCore(CoreWidgetSource.Weather); };
             addBuiltIn.Items.Add(addWeather);
+            MenuItem addMusic = new MenuItem { Header = BottomIndicatorName("music") };
+            addMusic.Click += delegate { _pluginWidgets.AddCore(CoreWidgetSource.Music); };
+            addBuiltIn.Items.Add(addMusic);
             addMenu.Items.Add(addBuiltIn);
             MenuItem addWidget = new MenuItem { Header = UiLanguage.T("Виджет плагина…", "Plugin widget…"), Icon = FluentUi.MenuGlyph("puzzle") };
             addWidget.Click += delegate { ShowAddPluginWidget(); };
@@ -4136,6 +4145,8 @@ namespace AppShelf
                 addBuiltIn.IsEnabled = addWidget.IsEnabled = _canSave && WidgetsInFreeLayout();
                 addWeather.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(CoreWidgetSource.Weather);
                 addWeather.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, CoreWidgetSource.Weather);
+                addMusic.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(CoreWidgetSource.Music);
+                addMusic.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, CoreWidgetSource.Music);
             };
             add.Click += delegate
             {
@@ -4952,6 +4963,7 @@ namespace AppShelf
         private void OnClosed(object sender, EventArgs e)
         {
             _notificationNavigationClosed = true;
+            StopMusic();
             if (_nativeNotificationSession != null) { _nativeNotificationSession.Dispose(); _nativeNotificationSession = null; }
             NotificationAudio.CancelPendingCustomSound();
             StopAutomaticUpdateMonitor();
@@ -5017,7 +5029,7 @@ namespace AppShelf
 
         private static readonly string[] BottomPanelKeys = new string[]
         {
-            "network1", "network2", "route", "weather", "timers", "rdp", "reminders"
+            "network1", "network2", "route", "weather", "timers", "rdp", "reminders", "music"
         };
 
         // The order editor is hosted in the footer itself. It uses a draft so
@@ -5080,7 +5092,7 @@ namespace AppShelf
                 string key = NormalizeTimerIndicatorKey(rawKey);
                 if (result.Count >= 128) break;
                 if (String.IsNullOrEmpty(key) || key.Length > 512 || result.Contains(key)) continue;
-                if (Array.IndexOf(DefaultBottomOrder, key) >= 0 || key == "updates" ||
+                if (Array.IndexOf(DefaultBottomOrder, key) >= 0 || key == "updates" || key == "music" ||
                     (key.StartsWith("plugin:", StringComparison.Ordinal) && key.IndexOf('/') > 7))
                     result.Add(key);
             }
@@ -5095,6 +5107,8 @@ namespace AppShelf
                     if (!IsLegacyNetworkKey(key) && !keys.Contains(key)) keys.Add(key);
             foreach (string key in DefaultBottomOrder)
                 if (!keys.Contains(key)) keys.Add(key);
+            if ((_config.MusicEnabled || (_config.BottomIndicatorOrder != null && _config.BottomIndicatorOrder.Contains("music"))) &&
+                !keys.Contains("music")) keys.Add("music");
             if (_config.WidgetIndicators != null)
                 foreach (PluginWidgetPlacementConfig p in _config.WidgetIndicators)
                     if (p != null)
@@ -5389,6 +5403,7 @@ namespace AppShelf
             switch (key)
             {
                 case "weather": return UiLanguage.T("Погода", "Weather");
+                case "music": return UiLanguage.T("Музыка", "Music");
                 case "timers": return UiLanguage.T("Таймеры", "Timers");
                 case "pomodoro": return UiLanguage.T("Помодоро", "Pomodoro");
                 case "countdown": return UiLanguage.T("Таймер", "Timer");
@@ -5438,6 +5453,8 @@ namespace AppShelf
                 if (Array.IndexOf(BottomPanelKeys, key) >= 0 && !result.Contains(key))
                     result.Add(key);
             }
+            if (config != null && config.MusicEnabled && (config.BottomPanelMode != "compact" || config.BottomPanelFavorites == null) &&
+                !result.Contains("music")) result.Add("music");
             return result;
         }
 
@@ -5447,6 +5464,7 @@ namespace AppShelf
             {
                 case "network1": case "network2": case "route": return false;
                 case "weather": return _config.ShowWeather;
+                case "music": return MusicActive;
                 case "pomodoro": return _config.ShowPomodoro;
                 case "countdown": return _config.ShowCountdownTimer != false;
                 case "rdp": return _config.RdpKeepAwake;
@@ -5676,7 +5694,8 @@ namespace AppShelf
                 bool exists = false;
                 foreach (UIElement child in _bottomCompactItems.Children)
                     if (GetBottomOrderKey(child) == key) { exists = true; break; }
-                if (!exists) _bottomCompactItems.Children.Add(BottomIndicatorButton(key, true));
+                if (!exists) _bottomCompactItems.Children.Add(key == "music"
+                    ? (FrameworkElement)MusicIndicator() : BottomIndicatorButton(key, true));
             }
             if (_pluginWidgets != null) _pluginWidgets.AttachIndicatorPanel(_bottomCompactItems);
             DetachAutomaticUpdateIndicator();
@@ -5832,6 +5851,7 @@ namespace AppShelf
                 menu.Items.Add(MenuAction(UiLanguage.T("Табата", "Tabata"), ShowTabataWindow));
                 menu.Opened += delegate { timer.IsEnabled = _config.ShowCountdownTimer != false; pomodoro.IsEnabled = _config.ShowPomodoro; };
             }
+            else if (key == "music") AddMusicMenu(menu);
             else if (key != "weather")
                 menu.Items.Add(MenuAction(UiLanguage.T("Открыть: ", "Open: ") + BottomIndicatorName(key),
                     delegate { ToggleBottomModuleWindow(key); }));
@@ -10144,6 +10164,14 @@ namespace AppShelf
             panelTitle.FontWeight = FontWeights.SemiBold;
             panelTitle.Margin = new Thickness(0, 0, 0, 12);
             layout.Children.Add(panelTitle);
+            CheckBox musicModule = new CheckBox {
+                Content = UiLanguage.T("Управление музыкой Windows", "Windows media controls"),
+                Tag = "MusicModule", IsChecked = _config.MusicEnabled, Foreground = WhiteBrush,
+                Margin = new Thickness(0, 0, 0, 8),
+                ToolTip = UiLanguage.T("Текущий источник Windows. Виджет можно добавить отдельно, даже если индикатор скрыт.",
+                    "The current Windows source. You can add the widget separately even with the indicator hidden.")
+            };
+            layout.Children.Add(musicModule);
             // Retain a style donor for the other settings selectors, not a visible mode selector.
             ComboBox panelMode = new ComboBox();
             TextBlock favoritesLabel = Text(UiLanguage.T("Индикаторы (галочка — показывать):", "Indicators (checked — visible):"), 12, MutedBrush);
@@ -10168,7 +10196,18 @@ namespace AppShelf
                     IsChecked = configuredFavorites.Contains(key),
                     Padding = new Thickness(2, 3, 0, 3)
                 };
-                favoriteList.Items.Add(new ListBoxItem { Content = check });
+                ListBoxItem row = new ListBoxItem { Content = check };
+                if (key == "music")
+                {
+                    musicModule.Checked += delegate
+                    {
+                        check.IsChecked = true;
+                        if (!favoriteList.Items.Contains(row)) favoriteList.Items.Add(row);
+                    };
+                    musicModule.Unchecked += delegate { favoriteList.Items.Remove(row); };
+                    if (musicModule.IsChecked != true) continue;
+                }
+                favoriteList.Items.Add(row);
             }
             layout.Children.Add(favoriteList);
             WrapPanel favoriteActions = new WrapPanel { Margin = new Thickness(0, 0, 0, 9) };
@@ -11064,6 +11103,7 @@ namespace AppShelf
                 for (int i = 0; i < legacyFavorites.Count; i++)
                     if (IsLegacyNetworkKey(legacyFavorites[i]))
                         pending.BottomPanelFavorites.Insert(Math.Min(i, pending.BottomPanelFavorites.Count), legacyFavorites[i]);
+                pending.MusicEnabled = musicModule.IsChecked == true;
                 pending.ShowWeather = weather.IsChecked == true;
                 pending.WeatherCity = city.Text.Trim();
                 pending.CloseToTray = tray.IsChecked == true;
@@ -11151,6 +11191,7 @@ namespace AppShelf
                 ApplyPanelOpacity(_config.BottomPanelOpacity);
                 RenderTiles();
                 UpdateMonitorVisibility();
+                ApplyMusicModule();
                 UpdateCountdownAvailability();
                 UpdatePomodoroUi();
                 UpdateCountdownUi();
