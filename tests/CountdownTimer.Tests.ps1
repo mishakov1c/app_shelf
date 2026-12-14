@@ -294,6 +294,146 @@ public static class CountdownTests
     private static bool allowReduction;
     public static bool ConfirmTabataReduction() { reductionQuestions++; return allowReduction; }
 
+    private static void CheckSequence(Window dialog, string input, string expected, bool enabled)
+    {
+        string[] names = input.Split(','), result = expected.Split(',');
+        Tagged<TextBox>(dialog, "TabataRounds").Text = names.Length.ToString();
+        for (int i = 0; i < names.Length; i++) Tagged<TextBox>(dialog, "TabataRoundName" + (i + 1)).Text = names[i];
+        Button repeat = Tagged<Button>(dialog, "TabataRepeatSequence");
+        Assert(repeat.IsVisible && repeat.IsEnabled == enabled, "Wrong repeat availability for " + input);
+        if (enabled) Click(repeat);
+        for (int i = 0; i < names.Length; i++)
+            Assert(Tagged<TextBox>(dialog, "TabataRoundName" + (i + 1)).Text == result[i], "Wrong sequence " + input + " at " + (i + 1));
+        Assert(!repeat.IsEnabled, "Nothing left to repeat for " + input);
+    }
+
+    private static void CheckExerciseBounds(Window d, ScrollViewer scroll, int round)
+    {
+        TextBox field = Tagged<TextBox>(d, "TabataRoundName" + round);
+        Rect bounds = field.TransformToAncestor(scroll).TransformBounds(new Rect(field.RenderSize));
+        Assert(field.IsVisible && bounds.Height > 0 && bounds.Top >= -0.5 && bounds.Bottom <= scroll.ViewportHeight + 0.5,
+            "Round " + round + " clipped: " + bounds + " in " + scroll.ViewportHeight);
+        InsideClient(field, d);
+        foreach (string tag in new[] { "TabataToggle", "TabataReset", "TabataExercises", "TabataRepeatSequence",
+            "TabataSave", "TabataCreatePreset", "TabataEditPreset", "TabataDeletePreset" })
+        {
+            Button button = Tagged<Button>(d, tag);
+            Assert(button.IsVisible && button.ActualHeight > 0, "Hidden command: " + tag);
+            InsideClient(button, d);
+        }
+        InsideClient(Tagged<ComboBox>(d, "TabataPresets"), d);
+        InsideClient(Tagged<TextBox>(d, "TabataPresetName"), d);
+    }
+
+    private static void TestTabataEditor()
+    {
+        Case("Tabata WPF: repeat PocketHub sequences into blanks only, ignore hidden rounds and invalid counts", delegate
+        {
+            MainWindow w = Open(false);
+            try
+            {
+                Call(w, "ShowTabataWindow"); Drain();
+                Window d = Dialog(w);
+                Button repeat = Tagged<Button>(d, "TabataRepeatSequence");
+                Assert(!repeat.IsVisible, "Sequence command shown outside exercise editor");
+                Click(Tagged<Button>(d, "TabataExercises"));
+                Assert((string)repeat.Content == "Повторить последовательность", "PocketHub command not discoverable");
+                CheckSequence(d, "А,,,", "А,А,А,А", true);
+                CheckSequence(d, "А,Б,,", "А,Б,А,Б", true);
+                CheckSequence(d, "А,Б,В,,,", "А,Б,В,А,Б,В", true);
+                CheckSequence(d, ",А,Б,В,,,,", "А,А,Б,В,Б,В,А,Б", true);
+                CheckSequence(d, "А,,Б,,,", "А,А,Б,Б,А,Б", true);
+                CheckSequence(d, "  , А , ,Б,,В,,", " А , А ,Б,Б,В,В, А ,Б", true);
+                CheckSequence(d, "А,Б", "А,Б", false);
+                CheckSequence(d, ",  ,", ",  ,", false);
+                TextBox rounds = Tagged<TextBox>(d, "TabataRounds");
+                rounds.Text = "5";
+                Tagged<TextBox>(d, "TabataRoundName5").Text = "Hidden";
+                CheckSequence(d, "А,,,", "А,А,А,А", true);
+                rounds.Text = "";
+                Assert(!repeat.IsEnabled, "Invalid count retained active editor");
+                rounds.Text = "5";
+                Assert(Tagged<TextBox>(d, "TabataRoundName5").Text == "Hidden" && Load().TabataSettings == null,
+                    "Repeat discarded a hidden name or saved an unsaved draft");
+            }
+            finally { w.Close(); }
+        });
+        Case("Tabata WPF: repeat is a draft; close discards, saving a preset only changes the next run", delegate
+        {
+            MainWindow w = Open(false, UiLanguage.English);
+            try
+            {
+                Call(w, "ShowTabataWindow"); Drain();
+                Window d = Dialog(w);
+                Tagged<TextBox>(d, "TabataRounds").Text = "4";
+                Tagged<TextBox>(d, "TabataPrepare").Text = "0";
+                Click(Tagged<Button>(d, "TabataExercises"));
+                Tagged<TextBox>(d, "TabataRoundName1").Text = "Push";
+                Tagged<TextBox>(d, "TabataRoundName2").Text = "Pull";
+                Tagged<TextBox>(d, "TabataPresetName").Text = "Alternating";
+                Click(Tagged<Button>(d, "TabataCreatePreset"));
+                Click(Tagged<Button>(d, "TabataToggle"));
+                TabataTimerEngine timer = (TabataTimerEngine)Get(w, "_tabataEngine");
+                TabataIntervals active = timer.Intervals;
+                Button repeat = Tagged<Button>(d, "TabataRepeatSequence");
+                Assert((string)repeat.Content == "Repeat sequence" && repeat.IsEnabled, "English repeat missing");
+                Click(repeat);
+                Assert(Tagged<TextBox>(d, "TabataRoundName3").Text == "Push" && timer.Running &&
+                    active.RoundName(3) == "" && Load().TabataPresets[0].Intervals.RoundName(3) == "", "Repeat leaked from the draft");
+                d.Close(); Call(w, "ShowTabataWindow"); Drain();
+                d = Dialog(w); Click(Tagged<Button>(d, "TabataExercises"));
+                Assert(Tagged<TextBox>(d, "TabataRoundName3").Text == "" && timer.Running, "Close silently committed or stopped training");
+                Click(Tagged<Button>(d, "TabataToggle"));
+                Click(Tagged<Button>(d, "TabataRepeatSequence"));
+                Click(Tagged<Button>(d, "TabataEditPreset"));
+                Assert(timer.Paused && Object.ReferenceEquals(timer.Intervals, active) && active.RoundName(4) == "" &&
+                    Load().TabataPresets[0].Intervals.RoundName(4) == "Pull", "Preset save changed paused training or lost sequence");
+                Click(Tagged<Button>(d, "TabataReset")); Click(Tagged<Button>(d, "TabataToggle"));
+                Assert(timer.Running && timer.Intervals.RoundName(3) == "Push" && timer.Intervals.RoundName(4) == "Pull",
+                    "Next run missed saved sequence");
+            }
+            finally { w.Close(); }
+        });
+        Case("Tabata WPF: one adaptive scroll, all 8 visible when tall, controls reachable through 64 after resizing", delegate
+        {
+            MainWindow w = Open(false);
+            try
+            {
+                Call(w, "ShowTabataWindow"); Drain();
+                Window d = Dialog(w);
+                d.Width = 680; d.Height = 1000; Drain();
+                Click(Tagged<Button>(d, "TabataExercises"));
+                ScrollViewer scroll = Tagged<ScrollViewer>(d, "TabataExercisesEditor");
+                Assert(Controls<ScrollViewer>(d).Count == 1, "Nested Tabata scroll viewers");
+                Assert(scroll.ScrollableHeight < 0.5 && scroll.ComputedVerticalScrollBarVisibility != Visibility.Visible,
+                    "Tall editor still capped: " + scroll.ExtentHeight + "/" + scroll.ViewportHeight);
+                for (int i = 1; i <= 8; i++) CheckExerciseBounds(d, scroll, i);
+                Tagged<TextBox>(d, "TabataRoundName1").Text = "Read";
+                d.Height = d.MinHeight; d.Width = d.MinWidth; Drain();
+                Assert(scroll.ScrollableHeight > 0 && scroll.ComputedVerticalScrollBarVisibility == Visibility.Visible,
+                    "Short editor has no usable scrollbar");
+                scroll.ScrollToBottom(); Drain(); CheckExerciseBounds(d, scroll, 8);
+                d.Height = 1000; Drain();
+                Assert(scroll.ScrollableHeight < 0.5, "Growing the window did not release editor height");
+                CheckExerciseBounds(d, scroll, 1); CheckExerciseBounds(d, scroll, 8);
+                Tagged<TextBox>(d, "TabataRounds").Text = "64"; Drain();
+                Assert(scroll.ScrollableHeight > 0, "64-round list was clipped rather than scrollable");
+                double tall = scroll.ViewportHeight;
+                d.Height = d.MinHeight; Drain();
+                Assert(scroll.ViewportHeight < tall, "Viewport did not adapt to a short window");
+                scroll.ScrollToBottom(); Drain(); CheckExerciseBounds(d, scroll, 64);
+                Click(Tagged<Button>(d, "TabataRepeatSequence"));
+                Assert(Tagged<TextBox>(d, "TabataRoundName64").Text == "Read", "Last round did not fill");
+                Click(Tagged<Button>(d, "TabataSave"));
+                Assert(Load().TabataSettings.RoundName(64) == "Read", "Last round was not saved");
+                scroll.ScrollToTop(); Drain(); InsideClient(Tagged<TextBox>(d, "TabataWork"), d);
+                Click(Tagged<Button>(d, "TabataExercises"));
+                Assert(!Tagged<Button>(d, "TabataRepeatSequence").IsVisible, "Closed editor left its repeat action visible");
+            }
+            finally { w.Close(); }
+        });
+    }
+
     private static void TestTabataNames()
     {
         Case("Tabata optional round names: sparse, bounded, immutable, no final preview", delegate
@@ -948,6 +1088,7 @@ public static class CountdownTests
         }); }
         TestTabata();
         TestTabataNames();
+        TestTabataEditor();
         TestTimerTabOrder();
         Console.WriteLine("Timer scenarios passed=" + passed + "; failed=" + failed); app.Shutdown(); if (failed != 0) throw new Exception("Timer failures: " + failed);
     }

@@ -8895,7 +8895,12 @@ namespace AppShelf
 
         private FrameworkElement BuildTabataPage()
         {
-            StackPanel panel = new StackPanel { Margin = new Thickness(10, 12, 10, 8) };
+            // Dock the timer controls and save actions outside a single scrolling
+            // region. Measure the editor against the actual remaining window height.
+            DockPanel page = new DockPanel { Margin = new Thickness(10, 12, 10, 8), VerticalAlignment = VerticalAlignment.Top };
+            StackPanel panel = new StackPanel();
+            DockPanel.SetDock(panel, Dock.Top);
+            page.Children.Add(panel);
             _tabataStage = Text("", 16, AccentBrush);
             _tabataStage.FontWeight = FontWeights.SemiBold;
             panel.Children.Add(_tabataStage);
@@ -8922,9 +8927,16 @@ namespace AppShelf
 
             Border card = new Border { Background = TileBrush, BorderBrush = StrokeBrush, BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8), Padding = new Thickness(12), Margin = new Thickness(0, 4, 0, 0) };
+            DockPanel body = new DockPanel();
+            card.Child = body;
+            page.Children.Add(card);
+            StackPanel footer = new StackPanel();
+            DockPanel.SetDock(footer, Dock.Bottom);
+            body.Children.Add(footer);
             StackPanel settings = new StackPanel();
-            card.Child = settings;
-            panel.Children.Add(card);
+            ScrollViewer editor = new ScrollViewer { Content = settings, Tag = "TabataExercisesEditor",
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            body.Children.Add(editor);
             settings.Children.Add(Text(UiLanguage.T("Интервалы в секундах", "Intervals in seconds"), 13, WhiteBrush));
             WrapPanel firstRow = new WrapPanel { Margin = new Thickness(0, 6, 0, 6) };
             WrapPanel secondRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
@@ -8941,24 +8953,42 @@ namespace AppShelf
             // The editor is a draft. Typing a smaller count (including an
             // intermediate digit) never destroys hidden names or changes a preset.
             string[] names = new string[TabataIntervals.MaxRounds];
-            StackPanel exerciseRows = new StackPanel();
-            ScrollViewer editor = new ScrollViewer { Content = exerciseRows, MaxHeight = 210,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed,
-                Margin = new Thickness(0, 0, 0, 6), Tag = "TabataExercisesEditor" };
-            settings.Children.Add(editor);
+            StackPanel exerciseRows = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 6) };
+            settings.Children.Add(exerciseRows);
+            List<TextBox> fields = new List<TextBox>();
+            Button repeat = TimerPresetButton(UiLanguage.T("Повторить последовательность", "Repeat sequence"), "TabataRepeatSequence", delegate
+            {
+                // PocketHub repeatExerciseSequence: snapshot visible nonblank names
+                // first. Only gaps advance the sequence, never a manually named row.
+                List<string> sequence = new List<string>();
+                foreach (TextBox field in fields)
+                    if (!String.IsNullOrWhiteSpace(field.Text)) sequence.Add(field.Text);
+                if (sequence.Count == 0) return;
+                int next = 0;
+                foreach (TextBox field in fields)
+                    if (String.IsNullOrWhiteSpace(field.Text)) field.Text = sequence[next++ % sequence.Count];
+            });
+            repeat.ToolTip = UiLanguage.T("Заполнить пустые раунды по порядку введённых упражнений. Введённые названия останутся на месте.",
+                "Fill empty rounds by repeating the entered exercises in order. Existing names stay in place.");
+            ToolTipService.SetShowOnDisabled(repeat, true);
             Button exercises = null;
             Action updateCaption = delegate
             {
-                int count = 0;
-                foreach (string value in names) if (!String.IsNullOrWhiteSpace(value)) count++;
-                exercises.Content = UiLanguage.T("Упражнения", "Exercises") + (count == 0 ? "" : " (" + count + ")");
+                int count;
+                if (!TryTimerPart(rounds.Text, 1, TabataIntervals.MaxRounds, out count)) count = 0;
+                int named = 0;
+                for (int i = 0; i < count; i++) if (!String.IsNullOrWhiteSpace(names[i])) named++;
+                exercises.Content = UiLanguage.T("Упражнения", "Exercises") + (named == 0 ? "" : " (" + named + ")");
+                repeat.Visibility = exerciseRows.Visibility;
+                repeat.IsEnabled = named > 0 && named < count;
             };
             Action renderExercises = delegate
             {
-                if (editor.Visibility != Visibility.Visible) return;
-                int count;
-                if (!TryTimerPart(rounds.Text, 1, TabataIntervals.MaxRounds, out count)) return;
+                updateCaption();
+                fields.Clear();
                 exerciseRows.Children.Clear();
+                int count;
+                if (exerciseRows.Visibility != Visibility.Visible || !TryTimerPart(rounds.Text, 1, TabataIntervals.MaxRounds, out count)) return;
                 for (int i = 0; i < count; i++)
                 {
                     int index = i;
@@ -8971,14 +9001,22 @@ namespace AppShelf
                         Tag = "TabataRoundName" + (i + 1), VerticalContentAlignment = VerticalAlignment.Center };
                     System.Windows.Automation.AutomationProperties.SetName(input, label);
                     input.TextChanged += delegate { names[index] = input.Text; updateCaption(); };
+                    fields.Add(input);
                     row.Children.Add(input);
                     exerciseRows.Children.Add(row);
                 }
             };
             exercises = TimerPresetButton("", "TabataExercises", delegate
             {
-                editor.Visibility = editor.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+                bool opening = exerciseRows.Visibility != Visibility.Visible;
+                exerciseRows.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
                 renderExercises();
+                if (opening)
+                {
+                    editor.UpdateLayout();
+                    editor.ScrollToVerticalOffset(Math.Min(editor.ScrollableHeight, exerciseRows.TranslatePoint(new Point(), settings).Y));
+                }
+                else editor.ScrollToTop();
             });
             exercises.ToolTip = UiLanguage.T("Названия повторяются в каждом цикле. Сохраните интервалы или обновите пресет.",
                 "Names repeat each cycle. Save intervals or update the preset to keep them.");
@@ -9023,7 +9061,6 @@ namespace AppShelf
                 prepare.Text = intervals.Prepare.ToString();
                 cycleRest.Text = intervals.CycleRest.ToString();
                 for (int i = 0; i < names.Length; i++) names[i] = intervals.RoundName(i + 1);
-                updateCaption();
                 renderExercises();
                 message.Text = "";
             };
@@ -9032,6 +9069,7 @@ namespace AppShelf
             reset.Click += delegate { ResetTabata(); fill(_tabataEngine.Intervals); };
             controls.Children.Add(reset);
             controls.Children.Add(exercises);
+            controls.Children.Add(repeat);
             _tabataToggle.Click += delegate
             {
                 TabataIntervals draft = _tabataEngine.Active ? _tabataEngine.Intervals : read();
@@ -9053,14 +9091,14 @@ namespace AppShelf
             System.Windows.Automation.AutomationProperties.SetName(name, (string)name.ToolTip);
             presetsRow.Children.Add(presets);
             presetsRow.Children.Add(name);
-            settings.Children.Add(presetsRow);
+            footer.Children.Add(presetsRow);
             WrapPanel actions = new WrapPanel();
-            settings.Children.Add(actions);
-            settings.Children.Add(message);
+            footer.Children.Add(actions);
+            footer.Children.Add(message);
             TextBlock hint = Text(UiLanguage.T("Изменения применяются при следующем запуске; звуки используют профиль обычного таймера.",
                 "Changes apply on the next start; sounds use the Countdown profile."), 11, MutedBrush);
             hint.TextWrapping = TextWrapping.Wrap;
-            settings.Children.Add(hint);
+            footer.Children.Add(hint);
 
             Action refresh = null;
             Action<AppConfig> save = delegate(AppConfig pending)
@@ -9148,7 +9186,7 @@ namespace AppShelf
                 save(pending);
             };
             refresh();
-            return new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            return page;
         }
 
         private static Style TimerTabStyle()
