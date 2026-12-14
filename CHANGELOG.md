@@ -16,6 +16,7 @@
 - Изменение расписания или удаление серии, которое затронуло бы незавершённые срабатывания, исключения или историю, тоже становится конфликтом. «Оставить местное» сохраняет расписание и историю и отправляет его другим устройствам; для удаления серия остаётся только на этом ПК. «Принять облачное» показывает последствия и применяет облачное расписание, сохраняя закрытую историю.
 - В карточке конфликта показано время изменения обеих сторон (для старых записей — «время не указано»).
 - Обновите все устройства до beta.5: прежние версии не понимают дополнительные поля действий.
+- Решение конфликта не применяется, если фоновая синхронизация обновила запись: показывается актуальный конфликт. Действия для исходного слота принимаются и при сдвинутом курсоре серии, одноразовые напоминания находятся по серии, а конфликтующие записи больше не занимают очередь отправки.
 
 ### English
 - Snoozing today's 08:00 reminder to 21:04 now shows 21:04 on the other device, and tomorrow returns to 08:00. Completion, moves and skips are transferred too.
@@ -27,6 +28,7 @@
 - A schedule change or series deletion that would affect unfinished occurrences, exclusions or history is a conflict too. "Keep local" preserves and publishes the local schedule and history; for a deletion the series stays only on this PC. "Accept cloud" explains the consequences and applies the cloud schedule while keeping closed history.
 - The conflict card shows the change time of both sides (legacy records show "time not recorded").
 - Update every device to beta.5: older versions do not understand the additional action fields.
+- A conflict decision is refused when a background sync refreshed the record, and the current conflict is shown. Actions for the original slot are accepted even after the series cursor moved, one-off reminders are located by their series, and conflicting rows no longer consume the upload queue.
 
 ## [2.34.1-beta.4] — 2026-12-13
 

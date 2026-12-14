@@ -2972,6 +2972,14 @@ namespace AppShelf
                 var stored=ReminderSlotAction.Decode(new ReminderSyncEnvelope {
                     Collection="reminder_occurrences",RecordId=recordId,Payload=conflict.LocalPayload,
                     DeviceId=conflict.LocalDevice,Counter=Math.Max(1,conflict.LocalCounter),SchemaVersion=1 });
+                if(stored!=null)
+                {
+                    ReminderItem seriesRow=current.Reminders.Find(delegate(ReminderItem row) {
+                        return row.Id==stored.Series&&String.IsNullOrEmpty(row.ParentId);
+                    });
+                    if(seriesRow!=null&&seriesRow.SyncLocalOnly)
+                    { db.Exec("COMMIT;"); return "unsupported"; }
+                }
                 // The document may already contain a newer local action that the
                 // journal has not seen yet; never overwrite it with an old one.
                 var projected=stored==null?null:ProjectOccurrence(current,recordId,stored.Series);
