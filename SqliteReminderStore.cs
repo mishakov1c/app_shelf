@@ -1385,11 +1385,22 @@ namespace AppShelf
             spaces.RequireBound(spaceId);
             var inventory = transport.ReadAll();
             var applied = Local(delegate(SqliteReminderStore active) { return active.ApplyRemoteSeries(inventory, spaceId); });
-            var pending = Local(delegate(SqliteReminderStore active) { return active.ReadPendingChanges(100); });
-            int uploaded = 0;
-            foreach (var envelope in pending)
+            // Conflicting rows must not consume the upload quota: read the whole
+            // queue only when needed, then take the first 100 uploadable rows.
+            var pending = Local(delegate(SqliteReminderStore active) {
+                return active.ReadPendingChanges(applied.Conflicts.Count == 0 ? 101 : Int32.MaxValue);
+            });
+            var uploadable = SelectUploadBatch(pending, applied.Conflicts, 101);
+            bool morePending = uploadable.Count > 100;
+            if (morePending)
             {
-                if(Blocked(applied,envelope)) continue;
+                var batch = new List<ReminderSyncEnvelope>(100);
+                for (int i = 0; i < 100; i++) batch.Add(uploadable[i]);
+                uploadable = batch;
+            }
+            int uploaded = 0;
+            foreach (var envelope in uploadable)
+            {
                 transport.PutImmutable(envelope);
                 Local<object>(delegate(SqliteReminderStore active) { active.AcknowledgePending(envelope); return null; });
                 uploaded++;
@@ -1398,7 +1409,7 @@ namespace AppShelf
             {
                 Applied = applied.Applied,
                 Uploaded = uploaded,
-                MorePending = uploaded>0 && Local(delegate(SqliteReminderStore active) { return active.HasPendingChanges(); }),
+                MorePending = morePending,
                 SkippedOccurrences = applied.SkippedOccurrences
             };
             pass.Conflicts.AddRange(applied.Conflicts);
@@ -1451,13 +1462,30 @@ namespace AppShelf
             return order != 0 ? order : StringComparer.Ordinal.Compare(left.DeviceId, right.DeviceId);
         }
 
-        private static bool Blocked(ReminderSyncApplyResult applied, ReminderSyncEnvelope envelope)
+        private static bool Blocked(IList<ReminderSyncConflict> conflicts, ReminderSyncEnvelope envelope)
         {
-            if(applied==null||applied.Conflicts==null) return false;
+            if(conflicts==null) return false;
             if(envelope.Collection!="reminders"&&envelope.Collection!="reminder_occurrences") return false;
-            foreach(var conflict in applied.Conflicts)
+            foreach(var conflict in conflicts)
                 if(String.Equals(conflict.RecordId,envelope.RecordId,StringComparison.Ordinal)) return true;
             return false;
+        }
+
+        // SQLite returns rows in counter order. A blocked row must not hide a
+        // later uploadable change behind the batch limit.
+        internal static IList<ReminderSyncEnvelope> SelectUploadBatch(IList<ReminderSyncEnvelope> pending,
+            IList<ReminderSyncConflict> conflicts,int limit)
+        {
+            if(limit<1) throw new ArgumentOutOfRangeException("limit");
+            var selected=new List<ReminderSyncEnvelope>();
+            if(pending==null) return selected;
+            foreach(var envelope in pending)
+            {
+                if(Blocked(conflicts,envelope)) continue;
+                selected.Add(envelope);
+                if(selected.Count>=limit) break;
+            }
+            return selected;
         }
     }
 
@@ -2582,11 +2610,6 @@ namespace AppShelf
             }
         }
 
-        internal bool HasPendingChanges()
-        {
-            return ReadPendingChanges(1).Count!=0;
-        }
-
         internal void AcknowledgePending(ReminderSyncEnvelope receipt)
         {
             lock(gate)
@@ -2935,17 +2958,18 @@ namespace AppShelf
                 string remoteName=remote==null?"":remote.ObjectName();
                 var local=journal.Current("reminder_occurrences",recordId);
                 if(!String.Equals(remoteName,conflict.RemoteObject??"",StringComparison.Ordinal)||
+                    !String.Equals(expectedRemoteObject??"",remoteName,StringComparison.Ordinal)||
                     (remote!=null&&!String.Equals(remote.Payload,conflict.RemotePayload,StringComparison.Ordinal))||
                     local==null||!String.Equals(local.Payload,conflict.LocalPayload,StringComparison.Ordinal)||
                     !String.Equals(local.DeviceId,conflict.LocalDevice,StringComparison.Ordinal)||
                     local.Counter!=conflict.LocalCounter)
                 { db.Exec("COMMIT;"); return "stale"; }
-                // The document may already contain a newer local action that the
-                // journal has not seen yet; never overwrite it with an old one.
-                var projected=ProjectOccurrence(current,recordId);
                 var stored=ReminderSlotAction.Decode(new ReminderSyncEnvelope {
                     Collection="reminder_occurrences",RecordId=recordId,Payload=conflict.LocalPayload,
                     DeviceId=conflict.LocalDevice,Counter=Math.Max(1,conflict.LocalCounter),SchemaVersion=1 });
+                // The document may already contain a newer local action that the
+                // journal has not seen yet; never overwrite it with an old one.
+                var projected=stored==null?null:ProjectOccurrence(current,recordId,stored.Series);
                 if(stored==null||projected==null||!ReminderSlotAction.Same(projected,stored))
                 { db.Exec("COMMIT;"); return "stale"; }
                 if(keepLocal)
@@ -2973,10 +2997,18 @@ namespace AppShelf
                         return row.Id==incoming.Series&&String.IsNullOrEmpty(row.ParentId);
                     });
                     DateTime slot;
-                    if(root==null||!ReminderStore.TryParse(incoming.Original,out slot)||
-                        !ReminderSlotAction.Scheduled(root.Copy(),slot))
+                    if(root==null||!ReminderStore.TryParse(incoming.Original,out slot))
+                    { db.Exec("COMMIT;"); return "unsupported"; }
+                    // The series cursor may already point past the original slot.
+                    // Validate against the original anchor, not the live cursor.
+                    var rule=root.Copy();
+                    rule.DueLocal=root.SyncAnchorLocal??root.DueLocal;
+                    if(!ReminderSlotAction.Scheduled(rule,slot))
                     { db.Exec("COMMIT;"); return "unsupported"; }
                     var existing=current.Reminders.Find(delegate(ReminderItem row) { return row.Id==recordId; });
+                    // A one-off reminder keeps its action on the root row itself.
+                    if(existing==null&&root.Repeat=="once"&&String.Equals(root.Id,incoming.Series,StringComparison.Ordinal))
+                        existing=root;
                     if(!incoming.Install(current,root,existing)) { db.Exec("COMMIT;"); return "unsupported"; }
                 }
                 journal.DeleteOutboxEntry("reminder_occurrences",recordId);
@@ -3278,9 +3310,17 @@ namespace AppShelf
             }
         }
 
-        private static ReminderSlotAction ProjectOccurrence(ReminderDocument document,string recordId)
+        private static ReminderSlotAction ProjectOccurrence(ReminderDocument document,string recordId,string seriesId)
         {
             ReminderItem row=document.Reminders.Find(delegate(ReminderItem item) { return item.Id==recordId; });
+            if(row==null&&!String.IsNullOrEmpty(seriesId))
+            {
+                // A one-off reminder keeps its action on the root row, whose id is
+                // the series id, while the sync record id is the occurrence id.
+                row=document.Reminders.Find(delegate(ReminderItem item) {
+                    return item.Id==seriesId&&String.IsNullOrEmpty(item.ParentId)&&item.Repeat=="once";
+                });
+            }
             if(row==null) return null;
             string parentId=String.IsNullOrEmpty(row.ParentId)?row.Id:row.ParentId;
             ReminderItem parent=document.Reminders.Find(delegate(ReminderItem item) { return item.Id==parentId; });

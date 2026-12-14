@@ -2111,6 +2111,123 @@ public static class DueReminderTests
         Console.WriteLine("PASS: legacy and enriched occurrence payloads stay strictly validated");
     }
 
+    private static void CloudReviewRegressions()
+    {
+        var morning=new DateTime(2026,12,13,8,0,0);
+
+        // A background sync can refresh a conflict while the dialog is open.
+        var pair=CreateConflictPair(Path.Combine(ConfigStore.DirectoryPath,"review-refresh"),morning);
+        Assert(pair.B.Synchronize().ConflictCount==1,"Refresh fixture did not conflict");
+        var opened=pair.Phone.ReadSyncConflicts()[0];
+        long revision;
+        var pcDoc=pair.Pc.ReadSnapshot(out revision);
+        pcDoc.Reminders.Find(delegate(ReminderItem row){return row.Id==pair.Id;}).DueLocal="2026-12-13T21:34:00";
+        pair.Pc.Save(pcDoc);
+        Assert(pair.A.Synchronize().Uploaded>=1,"Refresh fixture remote edit was not uploaded");
+        Assert(pair.B.Synchronize().ConflictCount==1,"Refreshed conflict disappeared");
+        var refreshed=pair.Phone.ReadSyncConflicts()[0];
+        Assert(refreshed.RemoteObject!=opened.RemoteObject,"Conflict row was not refreshed");
+        var stale=pair.B.ResolveConflict(opened.RecordId,true,opened.RemoteObject);
+        Assert(stale.Status=="stale","Decision against a refreshed conflict was applied");
+        var accepted=pair.B.ResolveConflict(refreshed.RecordId,true,refreshed.RemoteObject);
+        Assert(accepted.Status=="resolved","Current conflict could not be resolved");
+
+        // Accepting a cloud action when the series cursor already moved past it.
+        string advancedFolder=Path.Combine(ConfigStore.DirectoryPath,"review-advanced-cursor");
+        Directory.CreateDirectory(advancedFolder);
+        var book=HistoryItem("book","daily",morning);
+        var advancedDoc=new ReminderDocument { HistoryStartedLocal="2026-12-01T00:00:00" };
+        advancedDoc.Reminders.Add(ReminderStore.AfterOccurrence(book,morning));
+        string advancedPath=Path.Combine(advancedFolder,"live.sqlite");
+        SqliteReminderStore.Create(advancedPath,advancedDoc);
+        var advancedStore=new SqliteReminderStore(advancedPath);
+        var advancedCloud=new FakeSyncStore();
+        var advancedClient=new ReminderSyncClient(advancedStore,advancedCloud);
+        advancedClient.ConfirmFirstSync(advancedClient.PrepareFirstSync(Path.Combine(advancedFolder,"before.sqlite")));
+        advancedClient.Synchronize();
+        var advancedLive=advancedStore.ReadSnapshot(out revision);
+        string occurrenceId=ReminderStore.OccurrenceId(book,morning);
+        var snoozed=HistoryItem(occurrenceId,"once",morning.AddMinutes(784));
+        snoozed.ParentId=book.Id; snoozed.OriginalDueLocal=book.DueLocal; snoozed.Snoozed=true;
+        snoozed.OccurrenceRepeat="daily";
+        advancedLive.Reminders.Add(snoozed);
+        advancedStore.Save(advancedLive);
+        Assert(advancedClient.Synchronize().Uploaded>=1,"Advanced-cursor action was not uploaded");
+        var completed=new ReminderSlotAction { Id=occurrenceId,Series=book.Id,Original=book.DueLocal,
+            State="completed",Effective=ReminderStore.ToValue(morning.AddMinutes(5)),
+            ChangedLocal=ReminderStore.ToValue(DateTime.Now) };
+        advancedCloud.Put(new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=occurrenceId,
+            DeviceId="phone",Counter=100,SchemaVersion=1,Payload=completed.Encode() });
+        Assert(advancedClient.Synchronize().ConflictCount==1,"Advanced-cursor conflict was not detected");
+        var advancedRow=advancedStore.ReadSyncConflicts()[0];
+        var advancedResult=advancedClient.ResolveConflict(occurrenceId,false,advancedRow.RemoteObject);
+        Assert(advancedResult.Status=="resolved","Accepting an original-slot action was refused");
+        long advancedRevision;
+        Assert(ReminderStore.IsTaskCompleted(advancedStore.ReadSnapshot(out advancedRevision).Reminders.Find(
+            delegate(ReminderItem row){return row.Id==occurrenceId;})),"Accepted original-slot action was not applied");
+
+        // A one-off reminder keeps its action on the root row; keep-local must find it.
+        string oneFolder=Path.Combine(ConfigStore.DirectoryPath,"review-one-off");
+        Directory.CreateDirectory(oneFolder);
+        var once=HistoryItem("once-1","once",morning);
+        once.SyncAnchorLocal=ReminderStore.ToValue(morning);
+        once.ExplicitlyActive=true;
+        var onceDoc=new ReminderDocument { HistoryStartedLocal="2026-12-01T00:00:00" };
+        onceDoc.Reminders.Add(once);
+        string oncePath=Path.Combine(oneFolder,"live.sqlite");
+        SqliteReminderStore.Create(oncePath,onceDoc);
+        var onceStore=new SqliteReminderStore(oncePath);
+        var onceCloud=new FakeSyncStore();
+        var onceClient=new ReminderSyncClient(onceStore,onceCloud);
+        onceClient.ConfirmFirstSync(onceClient.PrepareFirstSync(Path.Combine(oneFolder,"before.sqlite")));
+        onceClient.Synchronize();
+        var onceLive=onceStore.ReadSnapshot(out revision);
+        var onceRow=onceLive.Reminders.Find(delegate(ReminderItem row){return row.Id=="once-1";});
+        onceRow.OriginalDueLocal=ReminderStore.ToValue(morning);
+        onceRow.DueLocal=ReminderStore.ToValue(morning.AddMinutes(784));
+        onceRow.Snoozed=true;
+        onceStore.Save(onceLive);
+        Assert(onceClient.Synchronize().Uploaded>=1,"One-off action was not uploaded");
+        string onceId=ReminderStore.OccurrenceId(once,morning);
+        var onceRemote=new ReminderSlotAction { Id=onceId,Series=once.Id,Original=ReminderStore.ToValue(morning),
+            State="completed",Effective=ReminderStore.ToValue(morning.AddMinutes(5)),
+            ChangedLocal=ReminderStore.ToValue(DateTime.Now) };
+        onceCloud.Put(new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=onceId,
+            DeviceId="phone",Counter=100,SchemaVersion=1,Payload=onceRemote.Encode() });
+        Assert(onceClient.Synchronize().ConflictCount==1,"One-off conflict was not detected");
+        var onceView=onceStore.ReadSyncConflicts()[0];
+        var onceKept=onceClient.ResolveConflict(onceId,true,onceView.RemoteObject);
+        Assert(onceKept.Status=="resolved","One-off keep-local could not be resolved");
+        long onceRevision;
+        var onceAfter=onceStore.ReadSnapshot(out onceRevision).Reminders.Find(
+            delegate(ReminderItem row){return row.Id=="once-1";});
+        Assert(onceAfter!=null&&onceAfter.Snoozed&&onceAfter.DueLocal==ReminderStore.ToValue(morning.AddMinutes(784)),
+            "One-off keep-local changed the local action");
+
+        // Conflicting rows must not consume the upload quota.
+        var blocked=new List<ReminderSyncEnvelope>();
+        var conflicts=new List<ReminderSyncConflict>();
+        for(int i=0;i<100;i++)
+        {
+            string id="occ-"+i;
+            blocked.Add(new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=id,
+                DeviceId="device",Counter=i+1,SchemaVersion=1,Payload="{}" });
+            conflicts.Add(new ReminderSyncConflict(id,"occurrence","Concurrent occurrence actions."));
+        }
+        blocked.Add(new ReminderSyncEnvelope { Collection="reminders",RecordId="series",DeviceId="device",
+            Counter=200,SchemaVersion=1,Payload="{}" });
+        var selected=ReminderSyncClient.SelectUploadBatch(blocked,conflicts,101);
+        Assert(selected.Count==1&&selected[0].RecordId=="series",
+            "Conflicting rows consumed the upload quota");
+        var many=new List<ReminderSyncEnvelope>();
+        for(int i=0;i<150;i++)
+            many.Add(new ReminderSyncEnvelope { Collection="reminders",RecordId="s"+i,DeviceId="device",
+                Counter=i+1,SchemaVersion=1,Payload="{}" });
+        Assert(ReminderSyncClient.SelectUploadBatch(many,conflicts,101).Count==101,
+            "Upload batch limit was not applied after filtering");
+        Console.WriteLine("PASS: refreshed decisions, advanced cursor, one-off actions and upload quota");
+    }
+
     private static void CloudActionCausality()
     {
         string folder=Path.Combine(ConfigStore.DirectoryPath,"action-causality");
@@ -3132,6 +3249,7 @@ public static class DueReminderTests
         CloudSlotMigration();
         CloudConflictResolution();
         OccurrenceWireCompatibility();
+        CloudReviewRegressions();
         CloudActionCausality();
         CloudActionCausalityBenchmark();
         CloudSeriesConflicts();
