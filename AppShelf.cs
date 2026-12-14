@@ -36,6 +36,8 @@ namespace AppShelf
         internal const string Russian = "ru-RU";
         internal const string English = "en-US";
         internal const string Automatic = "auto";
+        internal const string RussianName = "Русский";
+        internal const string EnglishName = "English";
         // One UI language for the lifetime of the primary window/process.
         // Do not change CurrentCulture, persisted strings, identifiers or numbers.
         private static string current = Russian;
@@ -10696,8 +10698,8 @@ namespace AppShelf
             ComboBox languageSetting = new ComboBox { Tag = "InterfaceLanguage", MinHeight = 34, Margin = new Thickness(0, 5, 0, 9) };
             foreach (string code in new string[] { UiLanguage.Russian, UiLanguage.English, UiLanguage.Automatic })
             {
-                ComboBoxItem item = new ComboBoxItem { Tag = code, Content = code == UiLanguage.Russian ? "Русский" :
-                    code == UiLanguage.English ? "English" : UiLanguage.T("По языку Windows", "Use Windows language") };
+                ComboBoxItem item = new ComboBoxItem { Tag = code, Content = code == UiLanguage.Russian ? UiLanguage.RussianName :
+                    code == UiLanguage.English ? UiLanguage.EnglishName : UiLanguage.T("По языку Windows", "Use Windows language") };
                 languageSetting.Items.Add(item);
                 if (code == UiLanguage.Normalize(_config.InterfaceLanguage)) languageSetting.SelectedItem = item;
             }

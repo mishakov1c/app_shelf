@@ -46,6 +46,9 @@ try {
             $target = 'try { dialog.ShowDialog(); } // Automatic update center boundary.'
             if ($text.Split(@($target), [StringSplitOptions]::None).Length -ne 2) { throw 'Automatic update window boundary missing.' }
             $text = $text.Replace($target, 'try { Package6Tests.AutomaticUpdates(dialog); }')
+            $manual = 'delegate { return AppUpdate.CheckManually(includeBeta); }'
+            if ($text.Split(@($manual), [StringSplitOptions]::None).Length -ne 2) { throw 'Release picker network boundary missing.' }
+            $text = $text.Replace($manual, 'delegate { return Package6Tests.CheckReleasePicker(includeBeta); }')
             $network = 'Func<bool, AppUpdate.CheckResult> checkCore = manual ? (Func<bool, AppUpdate.CheckResult>)AppUpdate.CheckManually : AppUpdate.CheckWithDetails;'
             if ($text.Split(@($network), [StringSplitOptions]::None).Length -ne 2) { throw 'Core update network boundary missing.' }
             $text = $text.Replace($network, 'Func<bool, AppUpdate.CheckResult> checkCore = manual ? (Func<bool, AppUpdate.CheckResult>)Package6Tests.CheckManualCore : Package6Tests.CheckAutomaticCore;')
@@ -120,6 +123,12 @@ public static class Package6Tests
         catch (Exception error) { failure = error; }
         if (restarted != null) restarted(result.Id, failure);
         return Task.FromResult(failure == null ? "Installed and restarted" : "Installed, restart failed");
+    }
+    private static AppUpdate.Release[] pickerReleases;
+    internal static AppUpdate.CheckResult CheckReleasePicker(bool beta)
+    {
+        Assert(beta && pickerReleases != null, "Offline release picker fixture missing");
+        return new AppUpdate.CheckResult { Releases = pickerReleases, CheckedUtc = DateTime.UtcNow };
     }
     private static int automaticCoreCalls, manualCoreCalls;
     private static System.Threading.ManualResetEvent automaticCheckGate;
@@ -417,7 +426,7 @@ public static class Package6Tests
         string[] modes = new string[] { "compact", "normal", "labeled" };
         for (int i=0;i<3;i++) Assert(((MenuItem)TileModeMenu(w).Items[i]).IsChecked == (modes[i] == expected), "Mode checkmark mismatch");
     }
-    public static void Run()
+    public static void Run(string publishedNotes)
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"), "Isolation failed");
         Application app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown; FluentUi.Install(app);
@@ -1008,6 +1017,64 @@ public static class Package6Tests
                 panel.Width = 320; window.UpdateLayout(); Drain();
                 Picture(panel, "plugin-widget-renderer");
             } finally { window.Close(); }
+        });
+        Case("localized release sections: effective language, reversed order, nested headings, fences and fallback", delegate {
+            string tick = new string((char)96, 3);
+            string sample = "# ClipboardPlugin 0.5.6\r\n\r\n## English\r\n### Changes\r\n- Open\r\n\r\n## Русский\r\n### Изменения\r\n- Открыть";
+            string code = tick + "md\n### English\n" + tick + "\n~~~\n### Русский\n~~~";
+            string nested = "### Русский\n#### Пример\n" + code + "\n### English\n#### Example\nDone";
+            try {
+                UiLanguage.BeginSession(UiLanguage.Automatic, "ru-KZ");
+                Assert(ReleaseNotesView.LocalizedNotes(sample) == "# ClipboardPlugin 0.5.6\n\n### Изменения\n- Открыть" &&
+                    ReleaseNotesView.LocalizedNotes(nested) == "#### Пример\n" + code, "Wrong Russian section or broken code fence");
+                UiLanguage.BeginSession(UiLanguage.Automatic, "en-GB");
+                Assert(ReleaseNotesView.LocalizedNotes(sample) == "# ClipboardPlugin 0.5.6\n\n### Changes\n- Open" &&
+                    ReleaseNotesView.LocalizedNotes(nested) == "#### Example\nDone", "Wrong English section or missing heading");
+                foreach (string untouched in new[] { null, "", "English / Русский", "### English\nOnly one language",
+                    "## Изменения\r\nТекст\r\n## English\r\nNotes", "### Изменения\n### Проверка",
+                    "## Русский\nОдин\n### English\nNested", "## Русский\nОдин\n## English\n\n",
+                    "## Русский\nОдин\n## English\nOne\n## English\nTwo",
+                    "## Русский\nОдин\n## English\nOne\n## Other\nCommon", "## RU\nТекст\n## EN\nNotes",
+                    "    ## Русский\n    Один\n    ## English\n    One", code,
+                    tick + "md\n## Русский\nОдин\n## English\nOne\n" + tick })
+                    Assert(ReleaseNotesView.LocalizedNotes(untouched) == untouched, "Ambiguous or plain notes were changed");
+            } finally { UiLanguage.BeginSession(UiLanguage.Russian, "ru-RU"); }
+        });
+        Case("update center: real beta.10 notes and changing the selected release in Russian and English", delegate {
+            foreach (string language in new[] { UiLanguage.Russian, UiLanguage.English })
+            {
+                Seed("normal", 1);
+                AppConfig config = Load(); config.InterfaceLanguage = language; config.CheckBetaUpdates = true;
+                ConfigStore.Save(config);
+                MainWindow w = Open();
+                try {
+                    bool en = language == UiLanguage.English;
+                    pickerReleases = new[] {
+                        new AppUpdate.Release { VersionText = "2.34.1-beta.10", IsBeta = true, Notes = publishedNotes },
+                        new AppUpdate.Release { VersionText = "2.34.0", Notes = "## English\nEarlier\n## Русский\nРанее" } };
+                    automaticUpdates = delegate(Window dialog) {
+                        StackPanel core = Controls<StackPanel>(dialog).Find(x => Object.Equals(x.Tag, "UpdateCenterCore"));
+                        Button check = Controls<Button>(core).Find(x => Object.Equals(x.Tag, "CenterCoreCheck"));
+                        Click(check);
+                        Stopwatch wait = Stopwatch.StartNew();
+                        while (!check.IsEnabled && wait.ElapsedMilliseconds < 3000) { System.Threading.Thread.Sleep(10); Drain(); }
+                        ComboBox versions = Controls<ComboBox>(core).Find(x => x.Items.Count == 2);
+                        Assert(check.IsEnabled && versions != null && versions.SelectedIndex == 0, "Manual release check failed");
+                        Border notes = Controls<Border>(core).Find(x => Object.Equals(x.Tag, "UpdateCenterNotes"));
+                        Func<string> shown = delegate { return String.Join("\n", Controls<TextBlock>(notes).ConvertAll(x => x.Text).ToArray()); };
+                        string text = shown();
+                        Assert(text.Contains((en ? "Changes in version " : "Изменения версии ") + "2.34.1-beta.10") &&
+                            text.Contains(en ? "Open Timers" : "Откройте") && !text.Contains(en ? "Откройте" : "Open Timers") &&
+                            !text.Contains("Русский") && !text.Contains("English"), "Both languages or incorrect release title shown");
+                        versions.SelectedIndex = 1; Drain();
+                        Assert(shown().Contains(en ? "Earlier" : "Ранее") && !shown().Contains(en ? "Ранее" : "Earlier"),
+                            "Changing releases bypassed language selection");
+                        versions.SelectedIndex = 0; Drain();
+                        Assert(shown() == text && pickerReleases[0].Notes == publishedNotes, "Release notes mutated or stale");
+                    };
+                    Call(w, "ShowAutomaticUpdateWindow", w);
+                } finally { w.Close(); pickerReleases = null; UiLanguage.BeginSession(UiLanguage.Russian, "ru-RU"); }
+            }
         });
         Case("release notes Markdown and safe links", delegate {
             StackPanel panel = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
@@ -3167,6 +3234,9 @@ public static class Package6Tests
     foreach ($ref in @('System.dll','System.Core.dll','System.Runtime.Serialization.dll','System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','System.Xml.dll','System.Xaml.dll','WPF\WindowsBase.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll','WPF\UIAutomationProvider.dll','WPF\UIAutomationTypes.dll')) { [void]$options.ReferencedAssemblies.Add((Join-Path $framework $ref)) }
     $result = $provider.CompileAssemblyFromSource($options, [string[]]$sources)
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }
-    $result.CompiledAssembly.GetType('Package6Tests').GetMethod('Run').Invoke($null, @())
+    $changelog = [IO.File]::ReadAllText((Join-Path $root 'CHANGELOG.md'))
+    $release = [regex]::Match($changelog, '(?ms)^## \[2\.34\.1-beta\.10\][^\r\n]*\r?\n(?<body>.*?)(?=^## \[|\z)')
+    if (-not $release.Success) { throw 'Historical bilingual beta.10 release notes missing.' }
+    $result.CompiledAssembly.GetType('Package6Tests').GetMethod('Run').Invoke($null, @($release.Groups['body'].Value.Trim()))
     "PASS isolated package6 tests: $temp"
 } finally { $provider.Dispose(); $env:APPSHELF_TEST_DATA = $previous }
