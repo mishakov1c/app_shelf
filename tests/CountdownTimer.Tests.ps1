@@ -147,7 +147,21 @@ public static class CountdownTests
     {
         view.UpdateLayout(); RenderTargetBitmap image = new RenderTargetBitmap((int)Math.Ceiling(view.RenderSize.Width), (int)Math.Ceiling(view.RenderSize.Height), 96, 96, PixelFormats.Pbgra32);
         DrawingVisual visual = new DrawingVisual(); using (DrawingContext dc = visual.RenderOpen()) dc.DrawRectangle(new VisualBrush(view) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(view.RenderSize) }, null, new Rect(view.RenderSize));
-        image.Render(visual); PngBitmapEncoder encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
+        image.Render(visual);
+        if (name.StartsWith("widget-timer-", StringComparison.Ordinal))
+        {
+            int[] pixels = new int[image.PixelWidth * image.PixelHeight];
+            image.CopyPixels(pixels, image.PixelWidth * 4, 0);
+            int bright = 0, dark = 0;
+            foreach (int pixel in pixels)
+            {
+                if ((pixel >> 24 & 255) < 128) continue;
+                if ((pixel >> 8 & 255) > 160) bright++;
+                else dark++;
+            }
+            Assert(bright > 40 && dark > 1500, "Empty timer-card snapshot: " + name);
+        }
+        PngBitmapEncoder encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
         using (FileStream stream = File.Create(Path.Combine(new DirectoryInfo(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA")).Parent.FullName, name + ".png"))) encoder.Save(stream);
     }
     private static void InsideClient(FrameworkElement control, Window window)
@@ -935,7 +949,10 @@ public static class CountdownTests
                 Assert(Dialog(w) == null && CardText(training, "TimerWidgetStage").Contains("Отдых") &&
                     CardText(training, "TimerWidgetClock") == "00:08" && CardText(focus, "TimerWidgetClock") == "24:57",
                     "Closing window affected a timer");
-                Picture(ws.CanvasCards()[1].Value, "widget-timer-tabata");
+                // Capture the child in its own coordinates; the second group's canvas offset
+                // would move the entire group outside the image's absolute viewbox.
+                CheckTimerCard(training);
+                Picture(training, "widget-timer-tabata");
                 Click(CardCommand(training, "reset"));
                 Assert(!((TabataTimerEngine)Get(w, "_tabataEngine")).Active && Engine(w).Running &&
                     (bool)Get(w, "_pomodoroPaused"), "Reset crossed timers");
