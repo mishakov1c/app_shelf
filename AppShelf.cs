@@ -3645,7 +3645,8 @@ namespace AppShelf
         private TabItem _tabataTab;
         private ObservableCollection<TabItem> _orderedTimerTabs;
         private TimerTabDrag _timerTabDrag;
-        private TextBlock _tabataStage, _tabataClock, _tabataCounts, _tabataExercise;
+        private IntervalTimerFace _tabataFace, _pomodoroFace;
+        private TextBlock _tabataStage, _tabataClock, _tabataCounts;
         private ProgressBar _tabataProgress;
         private Button _tabataToggle;
         private int _tabataSoundGeneration;
@@ -3673,6 +3674,9 @@ namespace AppShelf
         private int _pomodoroPhase; // 0 = work, 1 = short break, 2 = long break
         private int _completedPomodoros;
         private TimeSpan _pomodoroRemaining;
+        // The current phase keeps its original scale if a new preset is saved mid-session.
+        private TimeSpan _pomodoroPhaseTotal;
+        private int _pomodoroBreakInterval = 1;
         private DateTime _pomodoroDeadlineUtc;
         private TextBlock _pomodoroClock;
         private TextBlock _pomodoroStage;
@@ -5849,13 +5853,16 @@ namespace AppShelf
             if (key == "timers")
             {
                 MenuItem timer = MenuAction(UiLanguage.T("Обычный таймер", "Countdown"), delegate { ShowCountdownWindow(); });
-                timer.Icon = CountdownIcon(17);
+                timer.Icon = TimerIcon("Countdown", 17);
                 timer.IsEnabled = _config.ShowCountdownTimer != false;
                 MenuItem pomodoro = MenuAction(UiLanguage.T("Помодоро", "Pomodoro"), delegate { ShowPomodoroWindow(); });
                 pomodoro.IsEnabled = _config.ShowPomodoro;
+                pomodoro.Icon = TimerIcon("Pomodoro", 17);
+                MenuItem tabata = MenuAction(UiLanguage.T("Табата", "Tabata"), ShowTabataWindow);
+                tabata.Icon = TimerIcon("Tabata", 17);
                 menu.Items.Add(timer);
                 menu.Items.Add(pomodoro);
-                menu.Items.Add(MenuAction(UiLanguage.T("Табата", "Tabata"), ShowTabataWindow));
+                menu.Items.Add(tabata);
                 menu.Opened += delegate { timer.IsEnabled = _config.ShowCountdownTimer != false; pomodoro.IsEnabled = _config.ShowPomodoro; };
             }
             else if (key != "weather")
@@ -8710,7 +8717,8 @@ namespace AppShelf
                 Window dialog = new Window
                 {
                     Title = UiLanguage.T("AppShelf — Таймеры", "AppShelf — Timers"), Owner = this,
-                    Width = 620, Height = 560, MinWidth = 560, MinHeight = 540,
+                    Width = tab == "countdown" ? 620 : Math.Max(560, Math.Min(968, SystemParameters.WorkArea.Width - 24)),
+                    Height = tab == "countdown" ? 560 : 350, MinWidth = 560, MinHeight = 350,
                     WindowStartupLocation = WindowStartupLocation.CenterOwner
                 };
                 FluentUi.PrepareWindow(dialog);
@@ -8720,11 +8728,11 @@ namespace AppShelf
                     HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
                 _timerTabs.ItemContainerStyle = TimerTabStyle();
                 _countdownTab = new TabItem { Header = UiLanguage.T("Обычный таймер", "Countdown"),
-                    Tag = "countdown", Content = BuildCountdownPage() };
+                    Tag = "countdown", HeaderTemplate = TimerHeader("Countdown"), Content = BuildCountdownPage() };
                 _pomodoroTab = new TabItem { Header = UiLanguage.T("Помодоро", "Pomodoro"),
-                    Tag = "pomodoro", Content = BuildPomodoroPage(dialog) };
+                    Tag = "pomodoro", HeaderTemplate = TimerHeader("Pomodoro"), Content = BuildPomodoroPage(dialog) };
                 _tabataTab = new TabItem { Header = UiLanguage.T("Табата", "Tabata"),
-                    Tag = "tabata", Content = BuildTabataPage() };
+                    Tag = "tabata", HeaderTemplate = TimerHeader("Tabata"), Content = BuildTabataPage() };
                 Dictionary<string, TabItem> tabsByKey = new Dictionary<string, TabItem>
                 {
                     { "countdown", _countdownTab }, { "pomodoro", _pomodoroTab }, { "tabata", _tabataTab }
@@ -8734,6 +8742,10 @@ namespace AppShelf
                     _orderedTimerTabs.Add(tabsByKey[key]);
                 _timerTabs.ItemsSource = _orderedTimerTabs;
                 _timerTabDrag = new TimerTabDrag(_timerTabs, dialog, MoveTimerTab);
+                _timerTabs.SelectionChanged += delegate(object sender, SelectionChangedEventArgs e)
+                {
+                    if (e.OriginalSource == _timerTabs) UpdateTimerMinHeight();
+                };
                 dialog.Content = _timerTabs;
                 dialog.Closed += delegate
                 {
@@ -8752,11 +8764,12 @@ namespace AppShelf
                     _countdownSeconds = null;
                     _countdownDurationPicker = null;
                     _countdownPresets = null;
+                    _tabataFace = _pomodoroFace = null;
                     _pomodoroClock = null;
                     _pomodoroStage = null;
                     _pomodoroToggle = null;
                     _tabataTab = null;
-                    _tabataStage = _tabataClock = _tabataCounts = _tabataExercise = null;
+                    _tabataStage = _tabataClock = _tabataCounts = null;
                     _tabataProgress = null;
                     _tabataToggle = null;
                 };
@@ -8767,6 +8780,7 @@ namespace AppShelf
             UpdateTimerTabsAvailability();
             TabItem destination = tab == "tabata" ? _tabataTab : tab == "pomodoro" ? _pomodoroTab : _countdownTab;
             _timerTabs.SelectedItem = destination;
+            UpdateTimerMinHeight();
             if (_timersWindow.WindowState == WindowState.Minimized)
                 _timersWindow.WindowState = WindowState.Normal;
             if (!_timersWindow.IsVisible) _timersWindow.Show();
@@ -8852,20 +8866,38 @@ namespace AppShelf
             if (_tabataClock != null)
             {
                 TabataStage stage = _tabataEngine.Stage;
+                TabataIntervals plan = _tabataEngine.Intervals;
+                TimeSpan left = _tabataEngine.RemainingAt(DateTime.UtcNow);
+                int duration = stage == TabataStage.Rest ? plan.Rest : stage == TabataStage.CycleRest ? plan.CycleRest :
+                    stage == TabataStage.Prepare || (stage == TabataStage.Ready && plan.Prepare > 0) ? plan.Prepare : plan.Work;
+                _tabataFace.Ring.ShowRemaining(left, duration);
+                _tabataClock.Text = CountdownClock(left).Substring(3);
                 _tabataStage.Text = TabataStageName(stage) + (_tabataEngine.Paused ? UiLanguage.T(" · Пауза", " · Paused") : "");
-                Brush color = stage == TabataStage.Work ? FluentUi.Green : stage == TabataStage.Rest ? FluentUi.Amber :
+                _tabataStage.Foreground = stage == TabataStage.Prepare ? MutedBrush : WhiteBrush;
+                _tabataCounts.Text = UiLanguage.T("Раунд ", "Round ") + _tabataEngine.Round + UiLanguage.T(" из ", " of ") + plan.Rounds +
+                    (plan.Cycles > 1 ? UiLanguage.T("\nЦикл ", "\nCycle ") + _tabataEngine.Cycle + UiLanguage.T(" из ", " of ") + plan.Cycles : "");
+                _tabataProgress.Foreground = stage == TabataStage.Work ? FluentUi.Green : stage == TabataStage.Rest ? FluentUi.Amber :
                     stage == TabataStage.CycleRest ? TabataCycleRestBrush : stage == TabataStage.Complete ? WhiteBrush : AccentBrush;
-                _tabataStage.Foreground = color;
-                string exercise = _tabataEngine.ExerciseName;
-                _tabataExercise.Visibility = exercise.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-                _tabataExercise.Text = exercise.Length == 0 || stage == TabataStage.Work ? exercise :
-                    UiLanguage.T("Далее: ", "Next: ") + exercise;
-                _tabataClock.Text = CountdownClock(_tabataEngine.RemainingAt(DateTime.UtcNow)).Substring(3);
-                _tabataCounts.Text = UiLanguage.T("Раунд ", "Round ") + _tabataEngine.Round + "/" + _tabataEngine.Intervals.Rounds +
-                    UiLanguage.T(" · Цикл ", " · Cycle ") + _tabataEngine.Cycle + "/" + _tabataEngine.Intervals.Cycles;
-                _tabataProgress.Foreground = color;
-                _tabataProgress.Maximum = _tabataEngine.Intervals.Rounds;
+                _tabataProgress.Maximum = plan.Rounds;
                 _tabataProgress.Value = _tabataEngine.FinishedRounds;
+                string exercise = stage == TabataStage.Prepare ? plan.RoundName(1) : _tabataEngine.ExerciseName;
+                if (stage == TabataStage.Ready)
+                    _tabataFace.SetDetails(UiLanguage.T("Тренировка", "Workout"),
+                        plan.Work + UiLanguage.T(" с работы · ", " s work · ") + plan.Rest + UiLanguage.T(" с отдыха", " s rest"), "");
+                else if (stage == TabataStage.Complete)
+                    _tabataFace.SetDetails(UiLanguage.T("Итог", "Result"), UiLanguage.T("Тренировка завершена", "Workout complete"), "");
+                else if (exercise.Length != 0)
+                    _tabataFace.SetDetails(stage == TabataStage.Work ? UiLanguage.T("Сейчас", "Now") : UiLanguage.T("Далее", "Next"), exercise, "");
+                else
+                {
+                    TabataStage next = stage != TabataStage.Work ? TabataStage.Work :
+                        _tabataEngine.Round < plan.Rounds ? TabataStage.Rest :
+                        _tabataEngine.Cycle < plan.Cycles ? TabataStage.CycleRest : TabataStage.Complete;
+                    int seconds = next == TabataStage.Work ? plan.Work : next == TabataStage.Rest ? plan.Rest : plan.CycleRest;
+                    _tabataFace.SetDetails(UiLanguage.T("Далее", "Next"),
+                        next == TabataStage.Complete ? UiLanguage.T("Завершение", "Finish") : TabataStageName(next),
+                        next == TabataStage.Complete ? "" : CountdownClock(TimeSpan.FromSeconds(seconds)).Substring(3));
+                }
                 _tabataToggle.Content = _tabataEngine.Running ? UiLanguage.T("Пауза", "Pause") :
                     _tabataEngine.Paused ? UiLanguage.T("Продолжить", "Resume") : UiLanguage.T("Старт", "Start");
             }
@@ -8941,51 +8973,294 @@ namespace AppShelf
                 UiLanguage.T("Табата", "Tabata"), MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
         }
 
+        // The face is a projection of the two existing clocks. No animation clock,
+        // new dispatcher timer, or per-view copy of a running session is needed.
+        private sealed class TimerArc : FrameworkElement
+        {
+            private readonly Pen _track = new Pen(StrokeBrush, 7);
+            private readonly Pen _fill;
+            private double _fraction;
+            internal double Fraction { get { return _fraction; } }
+
+            internal TimerArc(Brush accent)
+            {
+                _fill = new Pen(accent, 7) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                _fill.Freeze();
+                _track.Freeze();
+                IsHitTestVisible = false;
+            }
+
+            internal void ShowRemaining(TimeSpan left, double totalSeconds)
+            {
+                double next = totalSeconds > 0 ? Math.Max(0, Math.Min(1, left.TotalSeconds / totalSeconds)) : 0;
+                if (next == _fraction) return;
+                _fraction = next;
+                InvalidateVisual();
+            }
+
+            protected override void OnRender(DrawingContext dc)
+            {
+                Point center = new Point(ActualWidth / 2, ActualHeight / 2);
+                double radius = Math.Min(center.X, center.Y) - _fill.Thickness / 2;
+                if (radius <= 0) return;
+                dc.DrawEllipse(null, _track, center, radius, radius);
+                if (_fraction <= 0) return;
+                if (_fraction >= 1)
+                {
+                    dc.DrawEllipse(null, _fill, center, radius, radius);
+                    return;
+                }
+                double angle = 2 * Math.PI * _fraction;
+                Point end = new Point(center.X + radius * Math.Sin(angle), center.Y - radius * Math.Cos(angle));
+                StreamGeometry arc = new StreamGeometry();
+                using (StreamGeometryContext g = arc.Open())
+                {
+                    g.BeginFigure(new Point(center.X, center.Y - radius), false, false);
+                    g.ArcTo(end, new Size(radius, radius), 0, _fraction > 0.5, SweepDirection.Clockwise, true, false);
+                }
+                arc.Freeze();
+                dc.DrawGeometry(null, _fill, arc);
+            }
+        }
+
+        private static readonly Brush TabataAccent = FluentUi.Brush("#BD9AFF");
+        private static readonly FontFamily ClockFont = new FontFamily("Consolas, Courier New");
+
+        private sealed class IntervalTimerFace : Grid
+        {
+            internal readonly TimerArc Ring;
+            internal readonly TextBlock Clock = Text("", 45, WhiteBrush);
+            internal readonly TextBlock Stage = Text("", 22, WhiteBrush);
+            internal readonly TextBlock Count;
+            internal readonly TextBlock Caption;
+            internal readonly TextBlock Title = Text("", 23, WhiteBrush);
+            internal readonly TextBlock Subtitle = Text("", 15, MutedBrush);
+            internal readonly StackPanel Badge = new StackPanel();
+            private readonly Grid _commands = new Grid();
+            private readonly Viewbox _dial;
+            private readonly Border _detail;
+            private readonly Grid _heading = new Grid();
+            private readonly Brush _accent;
+            private bool _editing;
+            internal bool Editing { get { return _editing; } }
+
+            internal IntervalTimerFace(string key, Brush accent)
+            {
+                _accent = accent;
+                Tag = key + "Face";
+                MaxWidth = 1000;
+                VerticalAlignment = VerticalAlignment.Center;
+                ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40, GridUnitType.Star) });
+                ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(60, GridUnitType.Star) });
+                RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                Ring = new TimerArc(accent) { Tag = key + "Ring" };
+                Grid dial = new Grid { Width = 176, Height = 176 };
+                dial.Children.Add(Ring);
+                Clock.FontFamily = ClockFont;
+                Clock.FontWeight = FontWeights.Bold;
+                Clock.Tag = key + "Clock";
+                dial.Children.Add(new Viewbox { Child = Clock, MaxWidth = 135, MaxHeight = 68,
+                    StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center });
+                _dial = new Viewbox { Child = dial, HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 15, 0) };
+                Children.Add(_dial);
+
+                StackPanel info = new StackPanel();
+                SetColumn(info, 1);
+                Children.Add(info);
+                _heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                _heading.ColumnDefinitions.Add(new ColumnDefinition());
+                _heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                Image icon = TimerIcon(key, 30);
+                if (icon != null)
+                {
+                    icon.Margin = new Thickness(0, 0, 10, 0);
+                    _heading.Children.Add(icon);
+                }
+                Stage.Tag = key + "Stage";
+                Stage.FontWeight = FontWeights.Bold;
+                Stage.TextWrapping = TextWrapping.Wrap;
+                SetColumn(Stage, 1);
+                _heading.Children.Add(Stage);
+                Count = Text("", 13, accent);
+                Count.Tag = key + "Count";
+                Count.FontWeight = FontWeights.SemiBold;
+                Count.TextAlignment = TextAlignment.Center;
+                Badge.Children.Add(Count);
+                Border badge = new Border { Background = TileBrush, BorderBrush = StrokeBrush, BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(7), Padding = new Thickness(12, 4, 12, 4), Child = Badge,
+                    Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                SetColumn(badge, 2);
+                _heading.Children.Add(badge);
+                info.Children.Add(_heading);
+
+                Caption = Text("", 13, accent);
+                Caption.FontWeight = FontWeights.SemiBold;
+                Caption.Tag = key + "DetailCaption";
+                Title.Tag = key + "Detail";
+                Title.FontWeight = FontWeights.SemiBold;
+                Title.TextWrapping = TextWrapping.Wrap;
+                Title.TextTrimming = TextTrimming.CharacterEllipsis;
+                Title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+                Title.SizeChanged += delegate(object sender, SizeChangedEventArgs e) { if (e.WidthChanged) FitTitle(); };
+                Subtitle.Tag = key + "Duration";
+                Subtitle.FontFamily = ClockFont;
+                Subtitle.Visibility = Visibility.Collapsed;
+                StackPanel details = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                details.Children.Add(Caption);
+                details.Children.Add(Title);
+                details.Children.Add(Subtitle);
+                _detail = new Border { BorderBrush = StrokeBrush, BorderThickness = new Thickness(1), Background = HeaderBrush,
+                    CornerRadius = new CornerRadius(10), Child = details, Tag = key + "Details" };
+                info.Children.Add(_detail);
+                _commands.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
+                _commands.ColumnDefinitions.Add(new ColumnDefinition());
+                _commands.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(146) });
+                SetRow(_commands, 1);
+                Children.Add(_commands);
+                SizeChanged += delegate(object sender, SizeChangedEventArgs e) { if (e.WidthChanged) ArrangeFace(); };
+                ArrangeFace();
+            }
+
+            internal void SetActions(Button reset, Button toggle, Button settings)
+            {
+                Button[] buttons = { reset, toggle, settings };
+                for (int i = 0; i < buttons.Length; i++)
+                {
+                    Button button = buttons[i];
+                    button.Padding = new Thickness(5, 4, 5, 4);
+                    button.FontSize = 14;
+                    button.FontWeight = FontWeights.SemiBold;
+                    button.Margin = i == 1 ? new Thickness(9, 0, 9, 0) : new Thickness(0);
+                    button.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    SetColumn(button, i);
+                    _commands.Children.Add(button);
+                }
+                toggle.Background = toggle.BorderBrush = _accent;
+                // The shared button template switches to a dark surface on hover.
+                toggle.MouseEnter += delegate { toggle.Foreground = WhiteBrush; };
+                toggle.MouseLeave += delegate { toggle.Foreground = BackgroundBrush; };
+            }
+
+            internal void SetEditing(bool editing)
+            {
+                _editing = editing;
+                SetRowSpan(this, editing ? 1 : 2);
+                ArrangeFace();
+            }
+
+            internal void SetDetails(string caption, string title, string subtitle)
+            {
+                Caption.Text = caption;
+                Subtitle.Text = subtitle;
+                Subtitle.Visibility = String.IsNullOrEmpty(subtitle) ? Visibility.Collapsed : Visibility.Visible;
+                if (Title.Text == title) return;
+                Title.Text = title;
+                Title.ToolTip = title;
+                FitTitle();
+            }
+
+            private void FitTitle()
+            {
+                double size = _editing ? 18 : 23;
+                // Measure only on a name or width change. Keep two lines and a
+                // readable floor even for a 60-character unbroken exercise name.
+                if (Title.ActualWidth > 0 && Title.Text.Length > 0)
+                {
+                    TextBlock probe = new TextBlock { Text = Title.Text, FontFamily = Title.FontFamily,
+                        FontWeight = Title.FontWeight, TextWrapping = TextWrapping.Wrap,
+                        LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
+                    for (; size > 15; size--)
+                    {
+                        probe.FontSize = size;
+                        probe.LineHeight = Math.Ceiling(size * 1.28);
+                        probe.Measure(new Size(Title.ActualWidth, Double.PositiveInfinity));
+                        if (probe.DesiredSize.Height <= 2 * probe.LineHeight + 0.5) break;
+                    }
+                }
+                Title.FontSize = size;
+                Title.LineHeight = Math.Ceiling(size * 1.28);
+                Title.MaxHeight = 2 * Title.LineHeight;
+            }
+
+            private void ArrangeFace()
+            {
+                bool narrow = ActualWidth > 0 && ActualWidth < 680;
+                ColumnDefinitions[0].Width = new GridLength(narrow ? 30 : 40, GridUnitType.Star);
+                ColumnDefinitions[1].Width = new GridLength(narrow ? 70 : 60, GridUnitType.Star);
+                SetRowSpan(_dial, narrow ? 1 : 2);
+                SetColumn(_commands, narrow ? 0 : 1);
+                SetColumnSpan(_commands, narrow ? 2 : 1);
+                _dial.Width = _dial.Height = _editing ? 112 : narrow ? 127 : 176;
+                _commands.Height = _editing ? 35 : 42;
+                _commands.Margin = new Thickness(0, _editing ? 8 : 16, 0, 0);
+                Stage.FontSize = _editing || narrow ? 17 : 22;
+                Count.FontSize = narrow ? 12 : 13;
+                _heading.MinHeight = _editing ? 30 : 38;
+                _detail.Margin = new Thickness(0, _editing ? 5 : 10, 0, 0);
+                _detail.Padding = new Thickness(narrow ? 10 : 15, _editing ? 3 : 7, narrow ? 10 : 15, _editing ? 3 : 7);
+                _detail.MinHeight = _editing ? 75 : 102;
+                FitTitle();
+            }
+        }
+
+        private void UpdateTimerMinHeight()
+        {
+            if (_timersWindow == null || _timerTabs == null) return;
+            IntervalTimerFace selected = _timerTabs.SelectedItem == _tabataTab ? _tabataFace :
+                _timerTabs.SelectedItem == _pomodoroTab ? _pomodoroFace : null;
+            _timersWindow.MinHeight = selected == null || selected.Editing ? 540 : 350;
+        }
+
+        private Grid IntervalPage(IntervalTimerFace face, Border card)
+        {
+            Grid page = new Grid { Margin = new Thickness(10, 8, 14, 8) };
+            page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            page.RowDefinitions.Add(new RowDefinition());
+            Grid.SetRow(card, 1);
+            card.Visibility = Visibility.Collapsed;
+            face.SetEditing(false);
+            page.Children.Add(face);
+            page.Children.Add(card);
+            return page;
+        }
+
+        private void ShowTimerEditor(IntervalTimerFace face, Border card, bool opening)
+        {
+            face.SetEditing(opening);
+            card.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
+            UpdateTimerMinHeight();
+        }
+
         private FrameworkElement BuildTabataPage()
         {
-            // Dock the timer controls and save actions outside a single scrolling
-            // region. Measure the editor against the actual remaining window height.
-            DockPanel page = new DockPanel { Margin = new Thickness(10, 12, 10, 8), VerticalAlignment = VerticalAlignment.Top };
-            StackPanel panel = new StackPanel();
-            DockPanel.SetDock(panel, Dock.Top);
-            page.Children.Add(panel);
-            _tabataStage = Text("", 16, AccentBrush);
-            _tabataStage.FontWeight = FontWeights.SemiBold;
-            panel.Children.Add(_tabataStage);
-            _tabataClock = Text("", 55, WhiteBrush);
-            _tabataClock.FontWeight = FontWeights.Bold;
-            panel.Children.Add(_tabataClock);
-            _tabataExercise = Text("", 21, WhiteBrush);
-            _tabataExercise.Tag = "TabataExercise";
-            _tabataExercise.FontWeight = FontWeights.SemiBold;
-            _tabataExercise.TextWrapping = TextWrapping.Wrap;
-            _tabataExercise.Visibility = Visibility.Collapsed;
-            panel.Children.Add(_tabataExercise);
-            _tabataCounts = Text("", 13, WhiteBrush);
-            panel.Children.Add(_tabataCounts);
-            _tabataProgress = new ProgressBar { Height = 6, Margin = new Thickness(0, 6, 0, 8), Background = StrokeBrush };
+            _tabataFace = new IntervalTimerFace("Tabata", TabataAccent);
+            _tabataStage = _tabataFace.Stage;
+            _tabataClock = _tabataFace.Clock;
+            _tabataCounts = _tabataFace.Count;
+            _tabataFace.Title.Tag = "TabataExercise";
+            _tabataProgress = new ProgressBar { Height = 3, Margin = new Thickness(0, 3, 0, 0), Background = StrokeBrush };
             System.Windows.Automation.AutomationProperties.SetName(_tabataProgress, UiLanguage.T("Завершённые раунды", "Completed rounds"));
-            panel.Children.Add(_tabataProgress);
-
-            WrapPanel controls = new WrapPanel();
+            _tabataFace.Badge.Children.Add(_tabataProgress);
             _tabataToggle = ActionButton(UiLanguage.T("Старт", "Start"), true);
             _tabataToggle.Tag = "TabataToggle";
-            controls.Children.Add(_tabataToggle);
-            panel.Children.Add(controls);
 
             Border card = new Border { Background = TileBrush, BorderBrush = StrokeBrush, BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 4, 0, 0) };
             DockPanel body = new DockPanel();
             card.Child = body;
-            page.Children.Add(card);
+            card.Tag = "TabataSettings";
+            Grid page = IntervalPage(_tabataFace, card);
             StackPanel footer = new StackPanel();
             DockPanel.SetDock(footer, Dock.Bottom);
             body.Children.Add(footer);
             StackPanel settings = new StackPanel();
             ScrollViewer editor = new ScrollViewer { Content = settings, Tag = "TabataExercisesEditor",
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            body.Children.Add(editor);
-            settings.Children.Add(Text(UiLanguage.T("Интервалы в секундах", "Intervals in seconds"), 13, WhiteBrush));
+            // The one scroll viewer contains only the draft; the commands stay in reach.
             WrapPanel firstRow = new WrapPanel { Margin = new Thickness(0, 4, 0, 4) };
             WrapPanel secondRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
             settings.Children.Add(firstRow);
@@ -9019,6 +9294,14 @@ namespace AppShelf
             repeat.ToolTip = UiLanguage.T("Заполнить пустые раунды по порядку введённых упражнений. Введённые названия останутся на месте.",
                 "Fill empty rounds by repeating the entered exercises in order. Existing names stay in place.");
             ToolTipService.SetShowOnDisabled(repeat, true);
+            DockPanel editorHeading = new DockPanel();
+            DockPanel.SetDock(editorHeading, Dock.Top);
+            DockPanel.SetDock(repeat, Dock.Right);
+            repeat.Margin = new Thickness(4, 0, 0, 2);
+            editorHeading.Children.Add(repeat);
+            editorHeading.Children.Add(Text(UiLanguage.T("Интервалы в секундах", "Intervals in seconds"), 13, WhiteBrush));
+            body.Children.Add(editorHeading);
+            body.Children.Add(editor);
             Button exercises = null;
             Action updateCaption = delegate
             {
@@ -9061,6 +9344,7 @@ namespace AppShelf
             {
                 bool opening = exerciseRows.Visibility != Visibility.Visible;
                 exerciseRows.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
+                ShowTimerEditor(_tabataFace, card, opening);
                 renderExercises();
                 if (opening)
                 {
@@ -9118,13 +9402,19 @@ namespace AppShelf
             Button reset = ActionButton(UiLanguage.T("Сброс", "Reset"), false);
             reset.Tag = "TabataReset";
             reset.Click += delegate { ResetTabata(); fill(_tabataEngine.Intervals); };
-            controls.Children.Add(reset);
-            controls.Children.Add(exercises);
-            controls.Children.Add(repeat);
+            _tabataFace.SetActions(reset, _tabataToggle, exercises);
             _tabataToggle.Click += delegate
             {
                 TabataIntervals draft = _tabataEngine.Active ? _tabataEngine.Intervals : read();
-                if (draft == null) return;
+                if (draft == null)
+                {
+                    if (message.Text.Length > 0 && !_tabataFace.Editing)
+                    {
+                        exercises.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        editor.ScrollToTop();
+                    }
+                    return;
+                }
                 message.Text = "";
                 if (!_tabataEngine.Active)
                 {
@@ -9264,36 +9554,70 @@ namespace AppShelf
             Trigger selected = new Trigger { Property = TabItem.IsSelectedProperty, Value = true };
             selected.Setters.Add(new Setter(Control.ForegroundProperty, WhiteBrush));
             selected.Setters.Add(new Setter(Control.BorderBrushProperty, AccentBrush));
+            selected.Setters.Add(new Setter(Control.FontWeightProperty, FontWeights.SemiBold));
             style.Triggers.Add(selected);
+            MultiTrigger tabata = new MultiTrigger();
+            tabata.Conditions.Add(new Condition(TabItem.IsSelectedProperty, true));
+            tabata.Conditions.Add(new Condition(FrameworkElement.TagProperty, "tabata"));
+            tabata.Setters.Add(new Setter(Control.BorderBrushProperty, TabataAccent));
+            style.Triggers.Add(tabata);
             return style;
         }
 
-        private static BitmapSource _countdownIconSource;
+        // Use the PocketHub artwork and the approved stopwatch unchanged in both
+        // build paths. Each owner gets its own element, not a shared visual.
+        private static readonly Dictionary<string, BitmapSource> TimerImages = new Dictionary<string, BitmapSource>();
 
-        private static Image CountdownIcon(double size)
+        private static BitmapSource TimerImage(string key)
         {
-            // Share only the decoded pixels. The menu and timer page need separate WPF elements.
-            if (_countdownIconSource == null)
+            BitmapSource source;
+            if (TimerImages.TryGetValue(key, out source)) return source;
+            using (Stream stream = typeof(MainWindow).Assembly.GetManifestResourceStream("AppShelf." + key + ".png"))
             {
-                using (Stream stream = typeof(MainWindow).Assembly.GetManifestResourceStream("AppShelf.Countdown.png"))
-                {
-                    if (stream == null) return null;
-                    _countdownIconSource = BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-                    _countdownIconSource.Freeze();
-                }
+                if (stream == null) return null;
+                source = BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                source.Freeze();
+                TimerImages.Add(key, source);
+                return source;
             }
-            Image icon = new Image { Source = _countdownIconSource, Width = size, Height = size,
+        }
+
+        private static Image TimerIcon(string key, double size)
+        {
+            BitmapSource source = TimerImage(key);
+            if (source == null) return null;
+            Image icon = new Image { Source = source, Width = size, Height = size,
                 VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Focusable = false,
-                SnapsToDevicePixels = true, UseLayoutRounding = true, Tag = "CountdownIcon" };
+                SnapsToDevicePixels = true, UseLayoutRounding = true, Tag = key + "Icon" };
             RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
             return icon;
+        }
+
+        private static DataTemplate TimerHeader(string key)
+        {
+            BitmapSource source = TimerImage(key);
+            if (source == null) return null;
+            FrameworkElementFactory row = new FrameworkElementFactory(typeof(StackPanel));
+            row.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+            FrameworkElementFactory icon = new FrameworkElementFactory(typeof(Image));
+            icon.SetValue(Image.SourceProperty, source);
+            icon.SetValue(FrameworkElement.WidthProperty, 19.0);
+            icon.SetValue(FrameworkElement.HeightProperty, 19.0);
+            icon.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 7, 0));
+            icon.SetValue(RenderOptions.BitmapScalingModeProperty, BitmapScalingMode.HighQuality);
+            row.AppendChild(icon);
+            FrameworkElementFactory caption = new FrameworkElementFactory(typeof(TextBlock));
+            caption.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding());
+            caption.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            row.AppendChild(caption);
+            return new DataTemplate { VisualTree = row };
         }
 
         private FrameworkElement BuildCountdownPage()
         {
             StackPanel panel = new StackPanel { Margin = new Thickness(10, 16, 10, 10) };
             DockPanel summary = new DockPanel();
-            Image icon = CountdownIcon(36);
+            Image icon = TimerIcon("Countdown", 36);
             if (icon != null)
             {
                 icon.Margin = new Thickness(0, 0, 10, 0);
@@ -9371,6 +9695,7 @@ namespace AppShelf
                 _pomodoroPaused = false;
                 if (workFinished)
                 {
+                    _pomodoroBreakInterval = _completedPomodoros % 4 + 1;
                     _completedPomodoros++;
                     _pomodoroPhase = _completedPomodoros % 4 == 0 ? 2 : 1;
                 }
@@ -9395,15 +9720,25 @@ namespace AppShelf
             if (_pomodoro != null)
                 _pomodoro.Text = UiLanguage.T("Помодоро: ", "Pomodoro: ") + PomodoroPhaseName() + " " + clock +
                     (_pomodoroRunning ? " ▶" : _pomodoroPaused ? " ⏸" : "");
-            if (_pomodoroClock != null) _pomodoroClock.Text = clock;
-            if (_pomodoroStage != null)
-                _pomodoroStage.Text = PomodoroPhaseName() + " · " +
-                    (_pomodoroRunning ? UiLanguage.T("идёт отсчёт", "running") :
-                    _pomodoroPaused ? UiLanguage.T("пауза", "paused") : UiLanguage.T("готов к запуску", "ready")) +
-                    UiLanguage.T(" · завершено: ", " · completed: ") + _completedPomodoros;
-            if (_pomodoroToggle != null)
+            if (_pomodoroFace != null)
+            {
+                _pomodoroClock.Text = clock;
+                _pomodoroFace.Ring.ShowRemaining(left,
+                    (_pomodoroRunning || _pomodoroPaused ? _pomodoroPhaseTotal : PomodoroPhaseDuration()).TotalSeconds);
+                _pomodoroStage.Text = PomodoroPhaseName() + (_pomodoroPaused ? UiLanguage.T(" · на паузе", " · paused") : "");
+                int interval = _pomodoroPhase == 0 ? _completedPomodoros % 4 + 1 : _pomodoroBreakInterval;
+                _pomodoroFace.Count.Text = UiLanguage.T("Интервал ", "Interval ") + interval + UiLanguage.T(" из 4", " of 4");
+                _pomodoroFace.Count.ToolTip = UiLanguage.T("Завершено: ", "Completed: ") + _completedPomodoros;
+                bool longBreak = _completedPomodoros % 4 == 3;
+                string next = _pomodoroPhase != 0 ? UiLanguage.T("Работа", "Work") :
+                    longBreak ? UiLanguage.T("Длинный перерыв", "Long break") : UiLanguage.T("Короткий перерыв", "Short break");
+                int minutes = _pomodoroPhase != 0 ? _config.PomodoroWorkMinutes :
+                    longBreak ? _config.PomodoroLongMinutes : _config.PomodoroShortMinutes;
+                _pomodoroFace.SetDetails(UiLanguage.T("Следующий этап", "Next phase"), next,
+                    minutes.ToString("00", CultureInfo.InvariantCulture) + ":00");
                 _pomodoroToggle.Content = _pomodoroRunning ? UiLanguage.T("Пауза", "Pause") :
                     _pomodoroPaused ? UiLanguage.T("Продолжить", "Resume") : UiLanguage.T("Старт", "Start");
+            }
             UpdateTimersIndicator();
         }
 
@@ -9424,6 +9759,7 @@ namespace AppShelf
             else
             {
                 if (_pomodoroRemaining <= TimeSpan.Zero) _pomodoroRemaining = PomodoroPhaseDuration();
+                if (!_pomodoroPaused) _pomodoroPhaseTotal = _pomodoroRemaining;
                 _pomodoroDeadlineUtc = DateTime.UtcNow + _pomodoroRemaining;
                 _pomodoroRunning = true;
                 _pomodoroPaused = false;
@@ -9436,6 +9772,7 @@ namespace AppShelf
             _pomodoroRunning = false;
             _pomodoroPaused = false;
             // Skipping work does not count as a completed work phase.
+            if (skip && _pomodoroPhase == 0) _pomodoroBreakInterval = _completedPomodoros % 4 + 1;
             if (skip) _pomodoroPhase = _pomodoroPhase == 0 ? 1 : 0;
             _pomodoroRemaining = PomodoroPhaseDuration();
             UpdatePomodoroUi();
@@ -9462,34 +9799,25 @@ namespace AppShelf
 
         private FrameworkElement BuildPomodoroPage(Window dialog)
         {
-            StackPanel panel = new StackPanel { Margin = new Thickness(10, 16, 10, 10) };
-            TextBlock focusCaption = Text(UiLanguage.T("ТАЙМЕР ФОКУСА", "FOCUS TIMER"), 11, AccentBrush);
-            focusCaption.FontWeight = FontWeights.SemiBold;
-            focusCaption.Margin = new Thickness(0, 0, 0, 9);
-            panel.Children.Add(focusCaption);
-            _pomodoroStage = Text("", 14, MutedBrush);
-            panel.Children.Add(_pomodoroStage);
-            _pomodoroClock = Text("", 57, WhiteBrush);
-            _pomodoroClock.FontWeight = FontWeights.Bold;
-            _pomodoroClock.Margin = new Thickness(0, 8, 0, 16);
-            panel.Children.Add(_pomodoroClock);
-            WrapPanel buttons = new WrapPanel();
-            panel.Children.Add(buttons);
+            _pomodoroFace = new IntervalTimerFace("Pomodoro", AccentBrush);
+            _pomodoroClock = _pomodoroFace.Clock;
+            _pomodoroStage = _pomodoroFace.Stage;
             _pomodoroToggle = ActionButton(UiLanguage.T("Старт", "Start"), true);
+            _pomodoroToggle.Tag = "PomodoroToggle";
             _pomodoroToggle.Click += delegate { TogglePomodoro(); };
-            buttons.Children.Add(_pomodoroToggle);
-            Button reset = ActionButton(UiLanguage.T("Сброс этапа", "Reset phase"), false);
+            Button reset = ActionButton(UiLanguage.T("Сброс", "Reset"), false);
+            reset.Tag = "PomodoroReset";
             reset.ToolTip = UiLanguage.T("Остановить и вернуть текущий этап к полной длительности.", "Stop and restore the full duration of the current phase.");
             reset.Click += delegate { ResetPomodoro(false); };
-            buttons.Children.Add(reset);
+            Button settings = ActionButton(UiLanguage.T("Настройки", "Settings"), false);
+            settings.Tag = "PomodoroSettings";
+            _pomodoroFace.SetActions(reset, _pomodoroToggle, settings);
             Button skip = ActionButton(UiLanguage.T("Следующий этап", "Next phase"), false);
             skip.ToolTip = UiLanguage.T("Пропустить этап без зачёта работы. Следующий этап запускается вручную.", "Skip without counting work. Start the next phase manually.");
             skip.Click += delegate { ResetPomodoro(true); };
-            buttons.Children.Add(skip);
             Button restart = ActionButton(UiLanguage.T("Начать заново", "Restart cycle"), false);
             restart.ToolTip = UiLanguage.T("Остановить отсчёт, вернуться к работе и обнулить число завершённых этапов.", "Stop, return to work and clear completed phases.");
             restart.Click += delegate { RestartPomodoroCycle(); };
-            buttons.Children.Add(restart);
             // The intervals card visually separates phase control from interval settings.
             Border intervalsCard = new Border
             {
@@ -9498,6 +9826,8 @@ namespace AppShelf
                 Margin = new Thickness(0, 16, 0, 0)
             };
             intervalsCard.Tag = "PomodoroIntervalsCard";
+            intervalsCard.VerticalAlignment = VerticalAlignment.Top;
+            settings.Click += delegate { ShowTimerEditor(_pomodoroFace, intervalsCard, !_pomodoroFace.Editing); };
             StackPanel intervals = new StackPanel();
             intervalsCard.Child = intervals;
             TextBlock intervalsCaption = Text(UiLanguage.T("ИНТЕРВАЛЫ, МИНУТЫ", "INTERVALS, MINUTES"), 11, AccentBrush);
@@ -9529,7 +9859,7 @@ namespace AppShelf
             Button apply = ActionButton(UiLanguage.T("Сохранить интервалы", "Save intervals"), false);
             apply.Tag = "PomodoroSaveIntervals";
             apply.IsEnabled = _canSave;
-            apply.Margin = new Thickness(0, 11, 0, 0);
+            apply.Margin = new Thickness(0, 0, 9, 6);
             apply.Click += delegate
             {
                 int w, sb, lb;
@@ -9549,9 +9879,12 @@ namespace AppShelf
                 ApplyPomodoroIntervalsToIdlePhase();
                 ShowStatusMessage(UiLanguage.T("Интервалы Помодоро сохранены.", "Pomodoro intervals saved."));
             };
-            intervals.Children.Add(apply);
-            panel.Children.Add(intervalsCard);
-            return panel;
+            WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 7, 0, 0) };
+            actions.Children.Add(apply);
+            actions.Children.Add(skip);
+            actions.Children.Add(restart);
+            intervals.Children.Add(actions);
+            return IntervalPage(_pomodoroFace, intervalsCard);
         }
 
         private static bool TryTimerPart(string text, int minimum, int maximum, out int value)

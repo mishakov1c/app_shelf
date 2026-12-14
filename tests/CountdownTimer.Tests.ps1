@@ -541,20 +541,20 @@ public static class CountdownTests
                 Click(edit);
                 Assert(label.Text == "Велосипед" && Load().TabataSettings.RoundName(1) == "Новое", "Live name changed");
                 Now = Now.AddSeconds(2); Call(w, "TickTabata");
-                Assert(label.Text == "Далее: Скакалка", "Rest showed the wrong next exercise");
+                Assert(label.Text == "Скакалка" && Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Далее", "Rest showed the wrong next exercise");
                 Click(toggle);
                 Tagged<TextBox>(d, "TabataRoundName2").Text = "Второе";
                 Click(edit);
-                Assert(label.Text == "Далее: Скакалка" && Load().TabataPresets[0].Intervals.RoundName(2) == "Второе", "Paused session changed");
+                Assert(label.Text == "Скакалка" && Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Далее" && Load().TabataPresets[0].Intervals.RoundName(2) == "Второе", "Paused session changed");
                 Click(toggle);
                 Now = Now.AddSeconds(1); Call(w, "TickTabata");
                 Assert(label.Text == "Скакалка", "Resume adopted a new draft");
                 Now = Now.AddSeconds(2); Call(w, "TickTabata");
-                Assert(label.Text == "Далее: Велосипед", "Cycle break did not wrap to round one");
+                Assert(label.Text == "Велосипед" && Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Далее", "Cycle break did not wrap to round one");
                 Now = Now.AddSeconds(3); Call(w, "TickTabata");
                 Assert(label.Text == "Велосипед", "New cycle lost frozen names");
                 Click(Tagged<Button>(d, "TabataReset"));
-                Assert(label.Visibility == Visibility.Collapsed, "Ready state leaked a name");
+                Assert(Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Тренировка" && label.Text == "2 с работы · 1 с отдыха", "Ready state leaked a name");
                 Click(toggle); Assert(label.Text == "Новое", "Next start lost updated names");
                 Click(Tagged<Button>(d, "TabataReset"));
                 reductionQuestions = 0; allowReduction = false;
@@ -663,6 +663,7 @@ public static class CountdownTests
             {
                 Call(w, "ShowTabataWindow"); Drain();
                 Window d = Dialog(w);
+                Click(Tagged<Button>(d, "TabataExercises"));
                 ComboBox presets = Tagged<ComboBox>(d, "TabataPresets");
                 Button edit = Tagged<Button>(d, "TabataEditPreset"), delete = Tagged<Button>(d, "TabataDeletePreset");
                 Button start = Tagged<Button>(d, "TabataToggle"), add = Tagged<Button>(d, "TabataCreatePreset");
@@ -826,6 +827,169 @@ public static class CountdownTests
             finally { w.Close(); }
         });
     }
+    private static Rect VisibleBounds(Window d, FrameworkElement control)
+    {
+        Assert(control.IsVisible && control.ActualHeight > 0 && control.ActualWidth > 0, "Hidden timer element: " + control.Tag);
+        InsideClient(control, d);
+        return control.TransformToAncestor(d).TransformBounds(new Rect(control.RenderSize));
+    }
+
+    private static void CheckFace(Window d, string key, double fraction, bool narrow)
+    {
+        Drain();
+        FrameworkElement ring = Tagged<FrameworkElement>(d, key + "Ring");
+        double actual = (double)ring.GetType().GetProperty("Fraction", Private).GetValue(ring, null);
+        Assert(Math.Abs(actual - fraction) < 0.0001, key + " ring did not follow this phase: " + actual);
+        Rect dial = VisibleBounds(d, ring);
+        Rect digits = VisibleBounds(d, Tagged<TextBlock>(d, key + "Clock"));
+        Rect badge = VisibleBounds(d, Tagged<TextBlock>(d, key + "Count"));
+        Rect stage = VisibleBounds(d, Tagged<TextBlock>(d, key + "Stage"));
+        Rect card = VisibleBounds(d, Tagged<Border>(d, key + "Details"));
+        Image icon = Tagged<Image>(d, key + "Icon");
+        Assert(icon.Source is BitmapSource && icon.Source.IsFrozen && !icon.IsHitTestVisible && VisibleBounds(d, icon).Left > dial.Right,
+            key + " artwork missing or misplaced");
+        Assert(Math.Abs(dial.Width - dial.Height) < 1 && dial.Width >= 118 &&
+            Math.Abs(digits.Left + digits.Right - dial.Left - dial.Right) < 3 &&
+            Math.Abs(digits.Top + digits.Bottom - dial.Top - dial.Bottom) < 3 &&
+            digits.Width < dial.Width * 0.83, key + " clock left its ring: " + digits + " / " + dial);
+        Assert(!dial.IntersectsWith(badge) && !dial.IntersectsWith(stage) && !dial.IntersectsWith(card) &&
+            !stage.IntersectsWith(badge), key + " details overlap");
+        Button reset = Tagged<Button>(d, key + "Reset"), toggle = Tagged<Button>(d, key + "Toggle");
+        Button settings = Tagged<Button>(d, key == "Pomodoro" ? "PomodoroSettings" : "TabataExercises");
+        Rect a = VisibleBounds(d, reset), b = VisibleBounds(d, toggle), c = VisibleBounds(d, settings);
+        Assert(a.Right < b.Left && b.Right < c.Left && b.Width > a.Width && a.Top >= card.Bottom &&
+            Math.Abs(a.Top - c.Top) < 1 && toggle.Focusable && reset.Focusable && settings.Focusable,
+            key + " action slots wrong: " + a + "/" + b + "/" + c);
+        Assert(narrow ? a.Top >= dial.Bottom : a.Left > dial.Right, key + " did not adapt at this width");
+    }
+
+    private static void TestTimerFaces()
+    {
+        Case("WPF ring Tabata: running rest, wrapped next exercise, paused narrow, active draft and slot stability", delegate
+        {
+            MainWindow w = Open(false);
+            try
+            {
+                Call(w, "ShowTabataWindow"); Drain();
+                Window d = Dialog(w);
+                d.Width = 968; d.Height = 350; Drain();
+                Button options = Tagged<Button>(d, "TabataExercises"), toggle = Tagged<Button>(d, "TabataToggle");
+                Click(options);
+                Tagged<TextBox>(d, "TabataPrepare").Text = "0";
+                string longName = "Приседания с гирей с паузой в нижней точке";
+                Tagged<TextBox>(d, "TabataRoundName3").Text = longName;
+                Click(options);
+                Assert(!Tagged<Border>(d, "TabataSettings").IsVisible, "Tabata settings did not collapse");
+                d.Height = d.MinHeight; Drain();
+                Rect start = VisibleBounds(d, toggle);
+                Click(toggle);
+                TabataTimerEngine workout = (TabataTimerEngine)Get(w, "_tabataEngine");
+                Now = Now.AddSeconds(53); Call(w, "TickTabata"); Drain();
+                TextBlock exercise = Tagged<TextBlock>(d, "TabataExercise");
+                Assert(workout.Running && workout.Stage == TabataStage.Rest && workout.Round == 2 &&
+                    Tagged<TextBlock>(d, "TabataClock").Text == "00:07" &&
+                    Tagged<TextBlock>(d, "TabataCount").Text == "Раунд 2 из 8" &&
+                    Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Далее" && exercise.Text == longName &&
+                    exercise.ActualHeight > exercise.LineHeight && exercise.ActualHeight <= 2 * exercise.LineHeight + 1,
+                    "Wrong frozen next exercise, counter or line count");
+                Picture(d, "ring-tabata-running");
+                CheckFace(d, "Tabata", 0.7, false);
+                Assert(VisibleBounds(d, toggle) == start && (string)toggle.Content == "Пауза", "Pause moved the primary action");
+                Click(toggle);
+                Assert(VisibleBounds(d, toggle) == start && (string)toggle.Content == "Продолжить", "Resume moved the primary action");
+                d.Width = d.MinWidth; d.Height = d.MinHeight; Drain();
+                Now = Now.AddMinutes(2); Call(w, "TickTabata"); Drain();
+                Picture(d, "ring-tabata-paused-narrow");
+                CheckFace(d, "Tabata", 0.7, true);
+                Assert(workout.Paused && exercise.Text == longName && exercise.ActualHeight <= 2 * exercise.LineHeight + 1,
+                    "Resize lost the exercise or advanced the paused timer");
+                Click(options); Tagged<TextBox>(d, "TabataRoundName3").Text = "Не менять на ходу";
+                d.Width = 850; Drain(); Click(options);
+                Assert(workout.Paused && exercise.Text == longName, "Draft leaked to paused phase");
+                Click(toggle);
+                Now = Now.AddSeconds(7); Call(w, "TickTabata"); Drain();
+                Assert(workout.Running && exercise.Text == longName && Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Сейчас",
+                    "Resume did not use the running snapshot");
+                Picture(d, "ring-tabata-work");
+            }
+            finally { w.Close(); }
+        });
+        Case("WPF ring Pomodoro: running, paused 18:42, saved scale, active resume, fourth interval and long break", delegate
+        {
+            MainWindow w = Open(false);
+            try
+            {
+                Call(w, "ShowPomodoroWindow"); Drain();
+                Window d = Dialog(w);
+                d.Width = 968; d.Height = 350; Drain();
+                Button settings = Tagged<Button>(d, "PomodoroSettings"), toggle = Tagged<Button>(d, "PomodoroToggle");
+                Rect slot = VisibleBounds(d, toggle);
+                Click(toggle); Now = Now.AddSeconds(378); Call(w, "TickPomodoro"); Drain();
+                Assert(VisibleBounds(d, toggle) == slot && (string)toggle.Content == "Пауза", "Running button shifted");
+                Click(toggle);
+                Assert(VisibleBounds(d, toggle) == slot && Tagged<TextBlock>(d, "PomodoroClock").Text == "18:42" &&
+                    Tagged<TextBlock>(d, "PomodoroCount").Text == "Интервал 1 из 4" &&
+                    Tagged<TextBlock>(d, "PomodoroDetail").Text == "Короткий перерыв" &&
+                    Tagged<TextBlock>(d, "PomodoroDuration").Text == "05:00", "Paused phase, count or next phase wrong");
+                Picture(d, "ring-pomodoro-paused");
+                CheckFace(d, "Pomodoro", 1122.0 / 1500, false);
+                d.Width = d.MinWidth; Drain();
+                Click(settings);
+                Tagged<TextBox>(d, "PomodoroWork").Text = "50";
+                Click(Tagged<Button>(d, "PomodoroSaveIntervals"));
+                Click(settings);
+                Now = Now.AddSeconds(9); Click(toggle);
+                Assert((DateTime)Get(w, "_pomodoroDeadlineUtc") == Now.AddSeconds(1122), "Resume changed deadline");
+                d.Height = d.MinHeight; Drain();
+                Picture(d, "ring-pomodoro-running-narrow");
+                CheckFace(d, "Pomodoro", 1122.0 / 1500, true);
+                for (int i = 0; i < 3; i++)
+                {
+                    Now = (DateTime)Get(w, "_pomodoroDeadlineUtc"); Call(w, "TickPomodoro");
+                    Click(toggle); Now = (DateTime)Get(w, "_pomodoroDeadlineUtc"); Call(w, "TickPomodoro"); Click(toggle);
+                }
+                Assert(Tagged<TextBlock>(d, "PomodoroCount").Text == "Интервал 4 из 4" &&
+                    Tagged<TextBlock>(d, "PomodoroDetail").Text == "Длинный перерыв" &&
+                    Tagged<TextBlock>(d, "PomodoroDuration").Text == "15:00", "Fourth focus did not preview long break");
+                Now = (DateTime)Get(w, "_pomodoroDeadlineUtc"); Call(w, "TickPomodoro"); Drain();
+                Assert(Tagged<TextBlock>(d, "PomodoroCount").Text == "Интервал 4 из 4" &&
+                    Tagged<TextBlock>(d, "PomodoroDetail").Text == "Работа" &&
+                    Tagged<TextBlock>(d, "PomodoroDuration").Text == "50:00", "Wrong long-break interval or next duration");
+            }
+            finally { w.Close(); }
+        });
+        Case("WPF rings English: 240 minutes, multi-cycle 60-character names, 150% minimum width", delegate
+        {
+            MainWindow w = Open(false, UiLanguage.English);
+            try
+            {
+                Call(w, "ShowPomodoroWindow"); Drain();
+                Window d = Dialog(w);
+                d.Width = d.MinWidth * 1.5; d.Height = d.MinHeight * 1.5;
+                ((FrameworkElement)d.Content).LayoutTransform = new ScaleTransform(1.5, 1.5); Drain();
+                Live(w).PomodoroWorkMinutes = 240; Call(w, "RestartPomodoroCycle");
+                Click(Tagged<Button>(d, "PomodoroToggle"));
+                Assert(Tagged<TextBlock>(d, "PomodoroClock").Text == "240:00", "Maximum focus minutes lost");
+                Picture(d, "ring-pomodoro-english-150");
+                CheckFace(d, "Pomodoro", 1, true);
+                Live(w).TabataSettings = new TabataIntervals(2, 1, 1, 32, 0, 60, new[] { new string('W', 60) });
+                Call(w, "ShowTabataWindow"); Drain();
+                Click(Tagged<Button>(d, "TabataReset"));
+                Click(Tagged<Button>(d, "TabataToggle"));
+                Now = Now.AddSeconds(3); Call(w, "TickTabata");
+                Click(Tagged<Button>(d, "TabataToggle"));
+                TextBlock exercise = Tagged<TextBlock>(d, "TabataExercise");
+                Assert(Tagged<TextBlock>(d, "TabataCount").Text.Contains("Cycle 1 of 32") &&
+                    Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Next" &&
+                    exercise.ActualHeight <= exercise.LineHeight * 2 + 1 && (string)exercise.ToolTip == new string('W', 60),
+                    "Long-name/cycle preview overflowed or lost full tooltip");
+                Picture(d, "ring-tabata-english-150");
+                CheckFace(d, "Tabata", 59.0 / 60, true);
+            }
+            finally { w.Close(); }
+        });
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"), "Isolation failed");
@@ -969,6 +1133,7 @@ public static class CountdownTests
                 Call(w, "ShowPomodoroWindow"); Drain();
                 Assert(Object.ReferenceEquals(dialog, Dialog(w)) && tabs.SelectedItem == Get(w, "_pomodoroTab"),
                     "Pomodoro opened another window");
+                Click(Tagged<Button>(dialog, "PomodoroSettings"));
                 TextBox work = Controls<TextBox>(dialog).Find(x => Object.Equals(x.Tag, "PomodoroWork"));
                 work.Text = "42";
                 Call(w, "TogglePomodoro");
@@ -995,6 +1160,7 @@ public static class CountdownTests
             MainWindow w = Open(false); try {
                 Call(w, "ShowPomodoroWindow"); Drain();
                 Window d = (Window)Get(w, "_timersWindow");
+                Click(Tagged<Button>(d, "PomodoroSettings"));
                 TextBox work = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroWork"));
                 TextBox shortBreak = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroShort"));
                 TextBox longBreak = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroLong"));
@@ -1016,6 +1182,7 @@ public static class CountdownTests
             MainWindow w = Open(false); try {
                 Call(w, "ShowPomodoroWindow"); Drain();
                 Window d = (Window)Get(w, "_timersWindow");
+                Click(Tagged<Button>(d, "PomodoroSettings"));
                 Border card = Controls<Border>(d).Find(x => Object.Equals(x.Tag, "PomodoroIntervalsCard"));
                 Assert(card != null, "Intervals card missing");
                 TextBox work = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroWork"));
@@ -1047,7 +1214,7 @@ public static class CountdownTests
                 Click(up);
                 Assert(work.Text == "26", "Pomodoro stepper did not increment");
                 Assert(!Object.ReferenceEquals(idle, up.BorderBrush), "Focused interval field did not mark its stepper");
-                ButtonNamed(d, "Сброс этапа").Focus(); Drain();
+                Tagged<Button>(d, "PomodoroReset").Focus(); Drain();
                 Assert(Object.ReferenceEquals(idle, up.BorderBrush), "Pomodoro stepper kept focus marking after blur");
             } finally { w.Close(); }
         });
@@ -1055,6 +1222,7 @@ public static class CountdownTests
             MainWindow w = Open(false); try {
                 Call(w, "ShowPomodoroWindow"); Drain();
                 Window d = (Window)Get(w, "_timersWindow");
+                Click(Tagged<Button>(d, "PomodoroSettings"));
                 Live(w).PomodoroWorkMinutes = 1;
                 Call(w, "RestartPomodoroCycle");
                 Assert((TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromMinutes(1), "Initial work duration");
@@ -1063,7 +1231,7 @@ public static class CountdownTests
                     !(bool)Get(w, "_pomodoroRunning") && !(bool)Get(w, "_pomodoroPaused"), "Completed work not advanced");
                 TextBox work = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroWork"));
                 work.Text = "25"; Click(ButtonNamed(d, "Сохранить интервалы"));
-                Click(ButtonNamed(d, "Сброс этапа"));
+                Click(Tagged<Button>(d, "PomodoroReset"));
                 Assert((int)Get(w, "_pomodoroPhase") == 1 && (int)Get(w, "_completedPomodoros") == 1 &&
                     (TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromMinutes(5), "Reset changed phase or count");
                 Click(ButtonNamed(d, "Начать заново"));
@@ -1080,6 +1248,7 @@ public static class CountdownTests
             MainWindow w = Open(false); try {
                 Call(w, "ShowPomodoroWindow"); Drain();
                 Window d = (Window)Get(w, "_timersWindow");
+                Click(Tagged<Button>(d, "PomodoroSettings"));
                 TextBox work = Controls<TextBox>(d).Find(x => Object.Equals(x.Tag, "PomodoroWork"));
                 work.Text = "1"; Click(ButtonNamed(d, "Сохранить интервалы"));
                 Assert((TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromMinutes(1), "Ready duration not updated");
@@ -1089,7 +1258,7 @@ public static class CountdownTests
                 Assert((TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromSeconds(50) && (bool)Get(w, "_pomodoroPaused"), "Save changed paused remainder");
                 Click(ButtonNamed(d, "Продолжить"));
                 Assert((DateTime)Get(w, "_pomodoroDeadlineUtc") == Now.AddSeconds(50), "Resume did not retain pause");
-                Click(ButtonNamed(d, "Сброс этапа"));
+                Click(Tagged<Button>(d, "PomodoroReset"));
                 Assert((TimeSpan)Get(w, "_pomodoroRemaining") == TimeSpan.FromMinutes(25) &&
                     !(bool)Get(w, "_pomodoroPaused") && !(bool)Get(w, "_pomodoroRunning"), "Reset did not apply new duration");
             } finally { w.Close(); }
@@ -1108,6 +1277,7 @@ public static class CountdownTests
                 foreach (Button b in Controls<Button>(d)) { Rect r = b.TransformToAncestor(d).TransformBounds(new Rect(b.RenderSize)); Assert(b.IsVisible && r.Bottom <= d.RenderSize.Height - 10, "Buttons clipped"); }
                 Call(w, "ShowPomodoroWindow"); Drain();
                 Assert(Object.ReferenceEquals(d, Dialog(w)), "Layout switched to another window");
+                Click(Tagged<Button>(d, "PomodoroSettings"));
                 Assert(!Controls<Image>(d).Exists(i => Object.Equals(i.Tag, "CountdownIcon")), "Countdown icon on Pomodoro");
                 Picture(d, "pomodoro-" + s.ToString(System.Globalization.CultureInfo.InvariantCulture) + (min ? "-min" : ""));
                 foreach (TextBox box in Controls<TextBox>(d)) { Assert(box.IsVisible, "Pomodoro input hidden"); InsideClient(box, d); }
@@ -1123,13 +1293,16 @@ public static class CountdownTests
         TestTabataNames();
         TestTabataEditor();
         TestTimerTabOrder();
+        TestTimerFaces();
         Console.WriteLine("Timer scenarios passed=" + passed + "; failed=" + failed); app.Shutdown(); if (failed != 0) throw new Exception("Timer failures: " + failed);
     }
 }
 '@
     $options = New-Object CodeDom.Compiler.CompilerParameters
     $options.GenerateInMemory = $true
-    $options.CompilerOptions = '/resource:"' + (Join-Path $root 'Assets\Countdown.png') + '",AppShelf.Countdown.png'
+    foreach ($asset in @('Countdown','Tabata','Pomodoro')) {
+        $options.CompilerOptions += ' /resource:"' + (Join-Path $root "Assets\$asset.png") + '",AppShelf.' + $asset + '.png'
+    }
     $options.TreatWarningsAsErrors = $true
     $framework = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
     foreach ($ref in @('System.dll','System.Core.dll','System.Runtime.Serialization.dll','System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','System.Xml.dll','System.Xaml.dll','WPF\WindowsBase.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll')) { [void]$options.ReferencedAssemblies.Add((Join-Path $framework $ref)) }
@@ -1139,6 +1312,11 @@ public static class CountdownTests
     "PASS isolated timer tests; renders: $temp"
 } finally {
     $provider.Dispose()
+    # Export only synthetic timer-window renders. Never include a profile or the whole temp folder.
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $env:APPSHELF_TIMER_RENDERS) {
+        [void][IO.Directory]::CreateDirectory($env:APPSHELF_TIMER_RENDERS)
+        Get-ChildItem -LiteralPath $temp -File -Filter 'ring-*.png' | Copy-Item -Destination $env:APPSHELF_TIMER_RENDERS
+    }
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($key, $false)
     $env:APPSHELF_TEST_DATA = $previous
     if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force }
