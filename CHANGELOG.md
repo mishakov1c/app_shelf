@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.34.1-beta.10] — 2026-12-14
+
+### Русский
+- Откройте «Таймеры → Табата → Упражнения» и задайте названия раундов. Например, первый раунд — «Приседания», второй — «Отжимания».
+- Во время работы таймер показывает текущее упражнение, на отдыхе — подсказку «Далее». Между циклами она показывает первое упражнение следующего цикла.
+- Нажмите «Сохранить интервалы» или сохраните названия в пресете. Старые пресеты работают как раньше, а поля без названий можно оставить пустыми.
+- Изменения не затронут уже начатую тренировку, даже на паузе. Прежде чем убрать раунды с названиями, AppShelf попросит подтверждение.
+
+### English
+- Open Timers → Tabata → Exercises to name each round. For example, enter Squats for the first round and Push-ups for the second.
+- The timer shows the current exercise during work and a Next hint during rest. Between cycles, the hint shows the first exercise of the next cycle.
+- Choose Save intervals or save the names in a preset. Existing presets still work, and any round can be left unnamed.
+- Edits do not affect a workout already in progress, even when paused. AppShelf asks before removing rounds that have exercise names.
+
 ## [2.34.1-beta.9] — 2026-12-14
 
 - Убраны длинные линии под верхней и над нижней панелью. Рамки поиска и кнопок сохранены.

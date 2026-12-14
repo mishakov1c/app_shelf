@@ -2,13 +2,15 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.34.1.0")]
 [assembly: AssemblyFileVersion("2.34.1.0")]
-[assembly: AssemblyInformationalVersion("2.34.1-beta.9")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.34.1-beta.9")]
+[assembly: AssemblyInformationalVersion("2.34.1-beta.10")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.34.1-beta.10")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Убраны длинные линии под верхней и над нижней панелью. Рамки поля поиска и кнопок сохранены.\n" +
-    "У индикаторов нижней панели теперь одинаковые отступы сверху и снизу. Высота индикаторов не изменилась.\n" +
-    "Индикаторы плагинов, кнопки «Ещё» и отключения звука выровнены по одной линии со встроенными индикаторами.")]
+    "Откройте «Таймеры → Табата → Упражнения» и задайте названия раундов. Например, первый раунд — «Приседания», второй — «Отжимания».\n" +
+    "Во время работы таймер показывает текущее упражнение, на отдыхе — подсказку «Далее». Между циклами она показывает первое упражнение следующего цикла.\n" +
+    "Нажмите «Сохранить интервалы» или сохраните названия в пресете. Старые пресеты работают как раньше, а поля без названий можно оставить пустыми.\n" +
+    "Изменения не затронут уже начатую тренировку, даже на паузе. Прежде чем убрать раунды с названиями, AppShelf попросит подтверждение.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Removed the lines below the header and above the footer. The search box and buttons keep their outlines.\n" +
-    "Bottom indicators now have equal space above and below them, with no change in height.\n" +
-    "Plugin indicators and the More and Mute buttons now align with the built-in indicators.")]
+    "Open Timers → Tabata → Exercises to name each round. For example, enter Squats for the first round and Push-ups for the second.\n" +
+    "The timer shows the current exercise during work and a Next hint during rest. Between cycles, the hint shows the first exercise of the next cycle.\n" +
+    "Choose Save intervals or save the names in a preset. Existing presets still work, and any round can be left unnamed.\n" +
+    "Edits do not affect a workout already in progress, even when paused. AppShelf asks before removing rounds that have exercise names.")]
