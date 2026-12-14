@@ -1004,7 +1004,7 @@ public static class Package6Tests
                 ContextMenu menu = heading.ContextMenu;
                 menu.PlacementTarget = heading; menu.IsOpen = true; Drain();
                 Click((MenuItem)menu.Items[0]); menu.IsOpen = false; Drain();
-                Assert(heading.Text == "Renamed  ·  1", "Rename failed");
+                Assert(heading.Text == "Renamed" && Object.Equals(heading.ToolTip, "Renamed"), "Rename failed");
                 Click(collapseButton);
                 Assert(cells.Visibility == Visibility.Collapsed, "Collapse button failed");
                 Click(collapseButton);
@@ -1020,7 +1020,7 @@ public static class Package6Tests
                     !workspace.Resize("test.widget", "quotes", "quarter"), "Hidden mode changed placement");
                 editable = true; workspace.AttachBoard(zones, "top-left");
                 Assert(right.Children.Count == 1 && Object.ReferenceEquals(right.Children[0], group) &&
-                    heading.Text == "Renamed  ·  1" && cells.Visibility == Visibility.Collapsed, "Free layout was not restored");
+                    heading.Text == "Renamed" && Object.Equals(heading.ToolTip, "Renamed") && cells.Visibility == Visibility.Collapsed, "Free layout was not restored");
             } finally { window.Close(); }
         });
         Case("widget layout persists, restores without executing and rejects overlap", delegate {
