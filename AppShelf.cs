@@ -4148,9 +4148,15 @@ namespace AppShelf
             MenuItem addWeather = new MenuItem { Header = UiLanguage.T("Погода", "Weather"), Icon = FluentUi.BottomCategoryIcon("weather") };
             addWeather.Click += delegate { _pluginWidgets.AddCore(CoreWidgetSource.Weather); };
             addBuiltIn.Items.Add(addWeather);
-            MenuItem addMusic = new MenuItem { Header = BottomIndicatorName("music") };
-            addMusic.Click += delegate { _pluginWidgets.AddCore(CoreWidgetSource.Music); };
-            addBuiltIn.Items.Add(addMusic);
+            List<MenuItem> musicChoices = new List<MenuItem>();
+            foreach (string layout in CoreWidgetSource.MusicWidgets)
+            {
+                string id = layout;
+                MenuItem choice = new MenuItem { Header = CoreWidgetSource.MusicName(id), Tag = id };
+                choice.Click += delegate { _pluginWidgets.AddCore(id); };
+                musicChoices.Add(choice);
+                addBuiltIn.Items.Add(choice);
+            }
             addMenu.Items.Add(addBuiltIn);
             MenuItem addWidget = new MenuItem { Header = UiLanguage.T("Виджет плагина…", "Plugin widget…"), Icon = FluentUi.MenuGlyph("puzzle") };
             addWidget.Click += delegate { ShowAddPluginWidget(); };
@@ -4160,8 +4166,12 @@ namespace AppShelf
                 addBuiltIn.IsEnabled = addWidget.IsEnabled = _canSave && WidgetsInFreeLayout();
                 addWeather.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(CoreWidgetSource.Weather);
                 addWeather.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, CoreWidgetSource.Weather);
-                addMusic.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(CoreWidgetSource.Music);
-                addMusic.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, CoreWidgetSource.Music);
+                foreach (MenuItem choice in musicChoices)
+                {
+                    string id = (string)choice.Tag;
+                    choice.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(id);
+                    choice.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, id);
+                }
             };
             add.Click += delegate
             {

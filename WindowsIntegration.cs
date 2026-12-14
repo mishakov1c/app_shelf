@@ -330,11 +330,23 @@ namespace AppShelf
         IMusicSession Current();
     }
 
+    // Metadata belongs to one media-change event. Reading artwork is optional
+    // and lazy; the footer, compact card and row never open the thumbnail.
+    internal sealed class MusicTrack
+    {
+        internal string Title, Artist;
+        internal Func<CancellationToken, Task<byte[]>> ReadCover;
+        internal string Label
+        {
+            get { return String.IsNullOrEmpty(Artist) ? Title : String.IsNullOrEmpty(Title) ? Artist : Title + " · " + Artist; }
+        }
+    }
+
     internal interface IMusicSession
     {
         IDisposable Watch(Action playbackChanged, Action mediaChanged);
         MusicPlayback Playback();
-        Task<string> TrackAsync(CancellationToken token);
+        Task<MusicTrack> TrackAsync(CancellationToken token);
         Task<bool> SendAsync(MusicCommand command, MusicPlayback playback, CancellationToken token);
     }
 
@@ -410,13 +422,18 @@ namespace AppShelf
                     Next = enabled("IsNextEnabled"), PlayPause = direct || toggle, Toggle = toggle };
             }
 
-            public async Task<string> TrackAsync(CancellationToken token)
+            public async Task<MusicTrack> TrackAsync(CancellationToken token)
             {
                 object data = await Projection.Call(Projection.Session, session, "TryGetMediaPropertiesAsync", token).ConfigureAwait(false);
-                if (data == null) return "";
-                string title = Clean(Projection.Media.GetProperty("Title").GetValue(data, null) as string);
-                string artist = Clean(Projection.Media.GetProperty("Artist").GetValue(data, null) as string);
-                return artist.Length == 0 ? title : title.Length == 0 ? artist : title + " · " + artist;
+                if (data == null) return null;
+                return new MusicTrack {
+                    Title = Clean(Projection.Media.GetProperty("Title").GetValue(data, null) as string),
+                    Artist = Clean(Projection.Media.GetProperty("Artist").GetValue(data, null) as string),
+                    ReadCover = delegate(CancellationToken stop) {
+                        stop.ThrowIfCancellationRequested();
+                        return ReadArtworkAsync(Projection.Media.GetProperty("Thumbnail").GetValue(data, null), stop);
+                    }
+                };
             }
 
             public async Task<bool> SendAsync(MusicCommand command, MusicPlayback playback, CancellationToken token)
@@ -426,6 +443,54 @@ namespace AppShelf
                     command == MusicCommand.Next ? "TrySkipNextAsync" : playback.Toggle ? "TryTogglePlayPauseAsync" :
                     playback.Playing ? "TryPauseAsync" : "TryPlayAsync";
                 return (bool)await Projection.Call(Projection.Session, session, method, token).ConfigureAwait(false);
+            }
+        }
+
+        // No file paths or URLs from a player. Only the broker-provided stream,
+        // with a hard read limit even when Length is unknown or inaccurate.
+        internal const int CoverLimit = 2 * 1024 * 1024;
+
+        internal static async Task<byte[]> ReadArtworkAsync(object reference, CancellationToken token)
+        {
+            if (reference == null) return null;
+            Type type = Projection.Media.GetProperty("Thumbnail").PropertyType;
+            object opened = await Projection.Call(type, reference, "OpenReadAsync", token).ConfigureAwait(false);
+            if (opened == null) return null;
+            Stream stream = null;
+            try
+            {
+#if NET8_0_OR_GREATER
+                stream = System.IO.WindowsRuntimeStreamExtensions.AsStreamForRead((Windows.Storage.Streams.IInputStream)opened);
+#else
+                Type bridge = Projection.Extensions.Assembly.GetType("System.IO.WindowsRuntimeStreamExtensions", true);
+                Type input = WinRtNotificationSender.Resolve("Windows.Storage.Streams.IInputStream", "Windows.Storage");
+                stream = (Stream)bridge.GetMethod("AsStreamForRead", new[] { input }).Invoke(null, new[] { opened });
+#endif
+                return await ReadLimitedAsync(stream, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (stream != null) stream.Dispose();
+                else if (opened is IDisposable) ((IDisposable)opened).Dispose();
+            }
+        }
+
+        internal static async Task<byte[]> ReadLimitedAsync(Stream stream, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (stream.CanSeek && stream.Length > CoverLimit) return null;
+            using (MemoryStream copy = new MemoryStream())
+            {
+                byte[] buffer = new byte[16384];
+                while (true)
+                {
+                    int count = await stream.ReadAsync(buffer, 0,
+                        Math.Min(buffer.Length, CoverLimit + 1 - (int)copy.Length), token).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    if (count == 0) return copy.Length == 0 ? null : copy.ToArray();
+                    if (copy.Length + count > CoverLimit) return null;
+                    copy.Write(buffer, 0, count);
+                }
             }
         }
 
@@ -496,7 +561,7 @@ namespace AppShelf
             private static readonly Type Extensions = typeof(System.WindowsRuntimeSystemExtensions);
 #else
             internal static readonly Type Manager = WinRtNotificationSender.Resolve(ManagerName, "Windows.Media");
-            private static readonly Type Extensions = Type.GetType("System.WindowsRuntimeSystemExtensions, System.Runtime.WindowsRuntime, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089", true);
+            internal static readonly Type Extensions = Type.GetType("System.WindowsRuntimeSystemExtensions, System.Runtime.WindowsRuntime, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089", true);
 #endif
             internal static readonly Type Session = Manager.GetMethod("GetCurrentSession").ReturnType;
             internal static readonly Type Info = Session.GetMethod("GetPlaybackInfo").ReturnType;
@@ -548,7 +613,13 @@ namespace AppShelf
         private int currentVersion, attachedVersion;
 
         internal MusicPlayback Playback { get; private set; }
-        internal string Track { get; private set; }
+        internal MusicTrack Metadata { get; private set; }
+        internal string Track { get { return Metadata == null ? "" : Metadata.Label; } }
+        internal bool IsCurrent(MusicTrack track)
+        {
+            return !stopped && track != null && Object.ReferenceEquals(Metadata, track) &&
+                attachedVersion == Volatile.Read(ref currentVersion);
+        }
         internal bool Busy { get; private set; }
         internal bool Failed { get; private set; }
         internal bool Unavailable { get; private set; }
@@ -626,7 +697,7 @@ namespace AppShelf
             Cancel(ref trackRequest);
             Cancel(ref sessionLife);
             Playback = null;
-            Track = "";
+            Metadata = null;
             Busy = Failed = false;
         }
 
@@ -659,7 +730,7 @@ namespace AppShelf
             bool first = Playback == null;
             try { Playback = session.Playback(); Unavailable = false; }
             catch (Exception) { Playback = null; Unavailable = true; }
-            if (Playback == null) { Cancel(ref trackRequest); Track = ""; }
+            if (Playback == null) { Cancel(ref trackRequest); Metadata = null; }
             else if (first) { ReadTrack(); return; }
             changed();
         }
@@ -670,14 +741,14 @@ namespace AppShelf
             if (Playback == null) return;
             trackRequest = new CancellationTokenSource();
             CancellationToken token = trackRequest.Token;
-            Track = "";
+            Metadata = null;
             changed(); // Transport controls stay available even when metadata is slow.
-            string value;
+            MusicTrack value;
             try { value = await session.TrackAsync(token).ConfigureAwait(false); }
-            catch (Exception) { value = ""; }
+            catch (Exception) { value = null; }
             Apply(delegate {
                 if (token.IsCancellationRequested || attachedVersion != Volatile.Read(ref currentVersion)) return;
-                Track = value ?? "";
+                Metadata = value;
                 changed();
             });
         }

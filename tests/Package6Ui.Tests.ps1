@@ -456,7 +456,8 @@ public static class Package6Tests
     {
         internal Action StateEvent, MediaEvent;
         internal MusicPlayback State = new MusicPlayback { Playing = true, PlayPause = true, Next = true };
-        internal string Title = "First <track> _&";
+        internal string Title = "First <track> _&", Artist;
+        internal Func<MusicToken, Task<byte[]>> Artwork;
         internal bool Fail;
         internal int Reads;
         internal readonly List<MusicCommand> Commands = new List<MusicCommand>();
@@ -470,11 +471,12 @@ public static class Package6Tests
             return new MediaWatch(delegate { StateEvent = null; MediaEvent = null; });
         }
         public MusicPlayback Playback() { return State; }
-        public Task<string> TrackAsync(MusicToken token)
+        public async Task<MusicTrack> TrackAsync(MusicToken token)
         {
             Reads++; LastTrack = token;
             if (Fail) throw new InvalidOperationException();
-            return SlowTitle == null ? Task.FromResult(Title) : SlowTitle.Task;
+            string title = SlowTitle == null ? Title : await SlowTitle.Task.ConfigureAwait(false);
+            return new MusicTrack { Title = title, Artist = Artist, ReadCover = Artwork };
         }
         public Task<bool> SendAsync(MusicCommand command, MusicPlayback playback, MusicToken token)
         {
@@ -512,11 +514,230 @@ public static class Package6Tests
     {
         PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
         Click(ButtonNamed(w, "+  Добавить"));
-        MenuItem add = Menu(Menu(AddMenu, "Встроенный виджет"), "Музыка");
+        MenuItem add = Menu(Menu(AddMenu, "Встроенный виджет"), "Музыка — карточка");
         Assert(add.IsEnabled, "Music not available in Add menu");
         Click(add); AddMenu.IsOpen = false; Drain();
         Assert(!ws.AddCore("music") && ws.CanvasCards().Count == 1, "Duplicate music widget");
         return ws.CanvasCards()[0].Value;
+    }
+
+    private static void SelectMusic(MainWindow w, string caption)
+    {
+        Click(ButtonNamed(w, "+  Добавить"));
+        MenuItem add = Menu(Menu(AddMenu, "Встроенный виджет"), caption);
+        Assert(add.IsEnabled && !add.IsChecked, "Unavailable layout: " + caption);
+        Click(add); AddMenu.IsOpen = false; Drain();
+    }
+
+    private static ContentControl MusicHost(PluginWidgetWorkspace ws, string id)
+    {
+        foreach (var card in ws.CanvasCards())
+            foreach (UIElement element in ((Grid)((StackPanel)card.Value.Child).Children[1]).Children) {
+                ContentControl host = element as ContentControl;
+                if (host != null && host.Content is ScrollViewer && Object.Equals(WidgetFrame(host).Tag, id)) return host;
+            }
+        throw new Exception("Music layout missing: " + id);
+    }
+
+    private static void AwaitMedia(Func<bool> ready, string message)
+    {
+        Stopwatch watch = Stopwatch.StartNew();
+        while (!ready() && watch.ElapsedMilliseconds < 3500) { Drain(); System.Threading.Thread.Sleep(10); }
+        Drain(); Assert(ready(), message);
+    }
+
+    private static byte[] MusicSample()
+    {
+        RenderTargetBitmap image = new RenderTargetBitmap(256, 256, 96, 96, PixelFormats.Pbgra32);
+        DrawingVisual art = new DrawingVisual();
+        using (DrawingContext dc = art.RenderOpen()) {
+            dc.DrawRectangle(new RadialGradientBrush(Color.FromRgb(238, 157, 145), Color.FromRgb(39, 43, 76)) {
+                Center = new Point(.57, .33), GradientOrigin = new Point(.57, .33), RadiusX = .58, RadiusY = .57
+            }, null, new Rect(0, 0, 256, 256));
+            dc.DrawGeometry(FluentUi.Background, null, Geometry.Parse("M0,185 109,130 177,166 256,135 256,256 0,256 Z"));
+            dc.DrawGeometry(FluentUi.SurfaceRaised, null, Geometry.Parse("M0,208 129,158 191,193 256,164 256,256 0,256 Z"));
+        }
+        image.Render(art);
+        PngBitmapEncoder encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
+        using (MemoryStream stream = new MemoryStream()) { encoder.Save(stream); return stream.ToArray(); }
+    }
+
+    private static void MusicPreview(PluginWidgetWorkspace ws)
+    {
+        // Only generated data and the three cards from the isolated fixture. No desktop capture.
+        if (Environment.GetEnvironmentVariable("GITHUB_REF_NAME") != "feature/music-widget-layouts") return;
+        DrawingVisual visual = new DrawingVisual();
+        int width = 0, height = 0;
+        using (DrawingContext dc = visual.RenderOpen()) {
+            foreach (string id in CoreWidgetSource.MusicWidgets) {
+                Border frame = WidgetFrame(MusicHost(ws, id));
+                Rect bounds = new Rect(frame.RenderSize);
+                width = Math.Max(width, (int)Math.Ceiling(bounds.Width) + 24);
+                dc.DrawRectangle(FluentUi.Background, null, new Rect(0, height, width, bounds.Height + 20));
+                dc.DrawRectangle(new VisualBrush(frame) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds }, null,
+                    new Rect(12, height + 10, bounds.Width, bounds.Height));
+                height += (int)Math.Ceiling(bounds.Height) + 20;
+            }
+        }
+        RenderTargetBitmap bmp = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bmp.Render(visual);
+        PngBitmapEncoder encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bmp));
+        using (MemoryStream stream = new MemoryStream()) {
+            encoder.Save(stream);
+            string data = Convert.ToBase64String(stream.ToArray());
+            for (int i = 0; i < data.Length; i += 360)
+                Console.WriteLine("MUSIC_PREVIEW " + data.Substring(i, Math.Min(360, data.Length - i)));
+        }
+    }
+
+    private sealed class UnknownSizeCover : MemoryStream
+    {
+        internal UnknownSizeCover(byte[] bytes) : base(bytes, false) {}
+        public override bool CanSeek { get { return false; } }
+    }
+
+    private static void TestMusicLayouts()
+    {
+        Case("music WPF: three Add choices share one session and handle artwork, controls, narrow reflow and Unicode", delegate {
+            Seed("normal", 1);
+            AppConfig cfg = Load(); cfg.GroupLayoutMode = "canvas"; cfg.CanvasInitialized = true;
+            cfg.CanvasGridStep = 20; cfg.CanvasViewportMode = "scroll"; ConfigStore.Save(cfg);
+            byte[] sample = MusicSample();
+            int reads = 0, worker = 0, ui = System.Threading.Thread.CurrentThread.ManagedThreadId;
+            FakeSession session = new FakeSession { Title = "When Spring Glows", Artist = "Kenshi Yonezu" };
+            session.State.Previous = true;
+            session.Artwork = delegate {
+                worker = System.Threading.Thread.CurrentThread.ManagedThreadId;
+                System.Threading.Interlocked.Increment(ref reads);
+                return Task.FromResult(sample);
+            };
+            FakeMediaManager manager = new FakeMediaManager { Session = session };
+            MainWindow w = OpenWithMusic(manager.Open);
+            try {
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                w.Width = 860; ConfigureMusic(w, true, true);
+                SelectMusic(w, "Музыка — строка"); SelectMusic(w, "Музыка — карточка");
+                Assert(reads == 0 && session.Reads == 1, "Text-only layouts opened artwork or refetched the track");
+                SelectMusic(w, "Музыка — с обложкой");
+                Assert(ws.CanvasCards().Count == 2 && ws.CaptureLayout()[0].Widgets.Count == 2 &&
+                    ws.CaptureLayout()[1].Widgets.Count == 1, "Music cards lost their own slots");
+                Click(ButtonNamed(w, "+  Добавить"));
+                foreach (string id in CoreWidgetSource.MusicWidgets) {
+                    MenuItem choice = Menu(Menu(AddMenu, "Встроенный виджет"), CoreWidgetSource.MusicName(id));
+                    Assert(choice.IsChecked && !choice.IsEnabled && !ws.AddCore(id), "Duplicate music layout: " + id);
+                }
+                AddMenu.IsOpen = false; Drain();
+                FreeCanvasBoard board = (FreeCanvasBoard)Get(w, "_canvasBoard");
+                int y = 0;
+                foreach (var pair in ws.CanvasCards()) {
+                    board.SetPreferred(pair.Key, new FreeCanvasRect(0, y, 24, 17) { ManualHeight = 17 }); y += 18;
+                }
+                Drain(); w.UpdateLayout();
+                Image cover = Controls<Image>(MusicHost(ws, "music-cover"))[0];
+                AwaitMedia(delegate { return cover.Source != null; }, "No artwork reached WPF");
+                w.UpdateLayout();
+                Assert(worker != ui && reads == 1 && ((BitmapSource)cover.Source).IsFrozen &&
+                    ((BitmapSource)cover.Source).PixelWidth == 192 && cover.ActualWidth >= 80, "Artwork not bounded/off-thread");
+                Assert(manager.Opens == 1 && session.Reads == 1 && MediaText(FooterCard(w, "music"), session.Title + " · " + session.Artist),
+                    "Footer changed or a second media session was opened");
+                foreach (string id in CoreWidgetSource.MusicWidgets) {
+                    ContentControl host = MusicHost(ws, id);
+                    TextBlock title = Controls<TextBlock>(host).Find(t => t.Text == session.Title);
+                    Button pause = MediaControl(host, "Пауза");
+                    Assert(title != null && title.FontSize >= 17 && MediaText(host, session.Artist) && pause.Focusable &&
+                        pause.IsTabStop && pause.ActualWidth >= 40 && MediaControl(host, "Следующий").ActualWidth >= 32,
+                        "Title, artist or keyboard controls missing: " + id);
+                    Inside(title, host, "Track"); Inside(pause, host, "Play/pause");
+                    Point song = title.TranslatePoint(new Point(), host), action = pause.TranslatePoint(new Point(), host);
+                    Assert(id == "music-row" ? action.X > song.X + title.ActualWidth - 1 : action.Y >= song.Y + title.ActualHeight,
+                        "Wrong wide layout: " + id);
+                    Console.WriteLine("Music layout " + id + ": card=" + WidgetFrame(host).RenderSize + ", title=" + song + ", transport=" + action);
+                }
+                MusicPreview(ws);
+                Click(MediaControl(MusicHost(ws, "music-row"), "Следующий"));
+                Click(MediaControl(MusicHost(ws, "music"), "Пауза"));
+                Click(MediaControl(MusicHost(ws, "music-cover"), "Предыдущий"));
+                Assert(String.Join(",", session.Commands) == "Next,PlayPause,Previous" && reads == 1 &&
+                    manager.Opens == 1 && session.Reads == 1, "Commands duplicated or artwork re-read on playback");
+                session.Title = "長い 🎧 Привет _& <text> " + new string('Я', 84);
+                session.MediaEvent(); Drain();
+                board.SetPreferred(ws.CanvasCards()[0].Key, new FreeCanvasRect(0, 0, 10, 17) { ManualHeight = 17 });
+                Drain(); w.UpdateLayout();
+                ContentControl row = MusicHost(ws, "music-row");
+                TextBlock longTitle = Controls<TextBlock>(row).Find(t => t.Text == session.Title);
+                Button next = MediaControl(row, "Следующий");
+                Assert(Object.Equals(longTitle.ToolTip, session.Title) && longTitle.TextTrimming == TextTrimming.CharacterEllipsis &&
+                    next.TranslatePoint(new Point(), row).Y >= longTitle.TranslatePoint(new Point(), row).Y + longTitle.ActualHeight,
+                    "Narrow row did not reflow or lost its Unicode tooltip");
+                Inside(next, row, "Narrow next"); Inside(MediaControl(row, "Предыдущий"), row, "Narrow previous");
+                Assert(!File.ReadAllText(ConfigStore.PluginSettingsPath).Contains(session.Artist), "Artist persisted to layout");
+                Click(Menu(MusicHost(ws, "music-cover").ContextMenu, "Убрать виджет"));
+                Assert(!ws.Contains(CoreWidgetSource.Id, "music-cover") && ws.Contains(CoreWidgetSource.Id, "music") &&
+                    ws.Contains(CoreWidgetSource.Id, "music-row"), "Removing artwork removed other variants");
+            } finally { w.Close(); }
+        });
+
+        Case("music WPF: no artwork, corrupt, oversize, superseded, rejected, late and disabled requests", delegate {
+            byte[] sample = MusicSample();
+            byte[] tooBig = new byte[WindowsMusic.CoverLimit + 1];
+            Assert(MainWindow.DecodeMusicCover(tooBig) == null, "Oversize decode accepted");
+            using (UnknownSizeCover data = new UnknownSizeCover(tooBig))
+                Assert(WindowsMusic.ReadLimitedAsync(data, MusicToken.None).GetAwaiter().GetResult() == null, "Stream read limit ignored");
+            Seed("normal", 1);
+            var slow = new TaskCompletionSource<byte[]>();
+            MusicToken old = default(MusicToken);
+            FakeSession session = new FakeSession { Title = "Session A", Artist = "Artist" };
+            var started = new TaskCompletionSource<bool>();
+            session.Artwork = delegate(MusicToken token) { old = token; started.SetResult(true); return slow.Task; };
+            FakeMediaManager manager = new FakeMediaManager { Session = session };
+            MainWindow w = OpenWithMusic(manager.Open);
+            try {
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                SelectMusic(w, "Музыка — с обложкой");
+                Assert(!started.Task.IsCompleted && manager.Opens == 0, "Disabled view touched the broker");
+                ConfigureMusic(w, true, true);
+                AwaitMedia(delegate { return started.Task.IsCompleted; }, "Deferred request not started");
+                Assert(MediaControl(MusicHost(ws, "music-cover"), "Пауза").IsEnabled, "Pending artwork blocked transport");
+                session.Title = "Session B"; session.Artwork = null; session.MediaEvent(); Drain();
+                Assert(old.IsCancellationRequested, "Superseded artwork not cancelled");
+                slow.SetResult(sample); Drain();
+                ContentControl cover = MusicHost(ws, "music-cover");
+                Assert(MediaText(cover, "Session B") && Controls<Image>(cover)[0].Source == null &&
+                    !w.Resources.Contains(PluginWidgetView.MusicPanel.CoverKey), "Old art reused for another track");
+                var corrupt = new TaskCompletionSource<bool>();
+                session.Artwork = delegate { corrupt.SetResult(true); return Task.FromResult(new byte[] { 137, 80, 78, 71, 0, 0, 0, 0 }); };
+                session.MediaEvent(); Drain();
+                AwaitMedia(delegate { return corrupt.Task.IsCompleted; }, "Corrupt cover never requested");
+                var denied = new TaskCompletionSource<bool>();
+                session.Artwork = delegate { denied.SetResult(true); throw new UnauthorizedAccessException(); };
+                session.MediaEvent(); Drain();
+                AwaitMedia(delegate { return denied.Task.IsCompleted; }, "Rejected cover never requested");
+                Assert(MediaText(cover, "Session B") && Controls<Image>(cover)[0].Source == null &&
+                    MediaControl(cover, "Пауза").IsEnabled, "Bad artwork broke fallback controls");
+                var pending = new TaskCompletionSource<byte[]>();
+                var began = new TaskCompletionSource<bool>();
+                session.Artwork = delegate(MusicToken token) { old = token; began.SetResult(true); return pending.Task; };
+                session.MediaEvent(); Drain();
+                AwaitMedia(delegate { return began.Task.IsCompleted; }, "Disable race not started");
+                ConfigureMusic(w, false, true); pending.SetResult(sample); Drain();
+                Assert(old.IsCancellationRequested && manager.Changed == null &&
+                    !w.Resources.Contains(PluginWidgetView.MusicPanel.CoverKey) && MediaText(cover, "Музыка выключена"),
+                    "Disabled music accepted artwork");
+            } finally { w.Close(); }
+        });
+
+        Case("music WPF: English layout labels, no duplicate footer entry", delegate {
+            Seed("normal", 1); AppConfig cfg = Load(); cfg.InterfaceLanguage = UiLanguage.English; ConfigStore.Save(cfg);
+            MainWindow w = Open();
+            try {
+                Click(ButtonNamed(w, "+  Add"));
+                MenuItem root = Menu(AddMenu, "Built-in widget");
+                foreach (string label in new[] { "Music — row", "Music — card", "Music — with artwork" })
+                    Assert(Menu(root, label).IsEnabled, "Missing " + label);
+                AddMenu.IsOpen = false;
+                Assert(FooterCard(w, "music") == null, "Menu enabled the module");
+            } finally { w.Close(); UiLanguage.BeginSession(UiLanguage.Russian, "ru-RU"); }
+        });
     }
 
     private static void TestMusic()
@@ -543,11 +764,19 @@ public static class Package6Tests
                     Load().WidgetIndicators == null, "Music placement leaked into plugins");
             } finally { w.Close(); }
             Assert(manager.Changed == null, "Closing left a manager listener");
+            AppConfig legacy = Load();
+            legacy.WidgetGroups[0].Widgets[0].Title = "Музыка";
+            int number = legacy.WidgetGroups[0].Number;
+            ConfigStore.Save(legacy);
             w = OpenWithMusic(manager.Open);
             try {
                 PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
                 Border group = ws.CanvasCards()[0].Value;
                 Assert(manager.Opens == 2 && MediaText(group, "Нет активного источника"), "Restart lost opt-in or placement");
+                PluginWidgetGroupConfig restored = ws.CaptureLayout()[0];
+                Assert(restored.Number == number && restored.Widgets[0].WidgetId == "music" &&
+                    restored.Widgets[0].Title == "Музыка — карточка" && restored.Widgets[0].Size == "half-horizontal" &&
+                    restored.Widgets[0].Row == 0 && restored.Widgets[0].Column == 0, "Original music placement moved");
                 ConfigureMusic(w, false, true);
                 Assert(manager.Changed == null && Get(w, "_music") == null && !Load().MusicEnabled &&
                     MediaText(group, "Музыка выключена"), "Turning off removed a card or retained a subscription");
@@ -902,6 +1131,7 @@ public static class Package6Tests
             workspace.Clear();
         });
         TestMusic();
+        TestMusicLayouts();
         Case("music and weather share a workspace tint, not controls, menus or subscriptions", delegate {
             Seed("normal", 1);
             FakeSession session = new FakeSession();

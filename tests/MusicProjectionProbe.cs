@@ -35,6 +35,32 @@ public sealed class MusicProjectionProbe
         return task;
     }
 
+    // A real, local WinRT stream, independent of user media and of broker availability.
+    private static void Artwork(Type source, Type media)
+    {
+        const string winmd = ", Windows.Storage, ContentType=WindowsRuntime";
+        Type memory = Type.GetType("Windows.Storage.Streams.InMemoryRandomAccessStream" + winmd, true);
+        Type factory = Type.GetType("Windows.Storage.Streams.RandomAccessStreamReference" + winmd, true);
+        Type bridge = Type.GetType("System.IO.WindowsRuntimeStreamExtensions, System.Runtime.WindowsRuntime, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089", true);
+        MethodInfo create = factory.GetMethod("CreateFromStream");
+        Type streamType = create.GetParameters()[0].ParameterType;
+        object raw = Activator.CreateInstance(memory);
+        using (var stream = (System.IO.Stream)bridge.GetMethod("AsStream", new[] { streamType }).Invoke(null, new[] { raw }))
+        using (var timeout = new CancellationTokenSource(6000))
+        {
+            byte[] sample = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+            stream.Write(sample, 0, sample.Length); stream.Flush(); stream.Position = 0;
+            object reference = create.Invoke(null, new[] { raw });
+            if (!media.GetProperty("Thumbnail").PropertyType.IsInstanceOfType(reference))
+                throw new Exception("GSMTC artwork reference type mismatch");
+            var read = (Task<byte[]>)source.GetMethod("ReadArtworkAsync", Internal)
+                .Invoke(null, new object[] { reference, timeout.Token });
+            if (!read.Wait(8500) || read.Result == null || Convert.ToBase64String(read.Result) != Convert.ToBase64String(sample))
+                throw new Exception("WinRT thumbnail stream mismatch");
+        }
+        Console.WriteLine("PASS GSMTC: native local thumbnail stream round trip (no player, path or URL)");
+    }
+
     public static void Check(Assembly app)
     {
         Type source = app.GetType("AppShelf.WindowsMusic", true);
@@ -55,6 +81,7 @@ public sealed class MusicProjectionProbe
         Type projection = source.GetNestedType("Projection", BindingFlags.NonPublic);
         Type manager = Field(projection, "Manager"), session = Field(projection, "Session");
         Type controls = Field(projection, "Controls"), media = Field(projection, "Media");
+        Artwork(source, media);
         CheckEvent(manager, "CurrentSessionChanged");
         CheckEvent(session, "MediaPropertiesChanged");
         CheckEvent(session, "PlaybackInfoChanged");

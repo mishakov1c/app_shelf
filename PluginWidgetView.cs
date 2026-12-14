@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Input;
 
 namespace AppShelf
@@ -85,22 +86,18 @@ namespace AppShelf
             error.Margin = new Thickness(0, 6, 0, 0);
             error.Visibility = Visibility.Collapsed;
             bool busy = false;
-            WrapPanel toolbar = null;
+            // Only a registered, in-process source supplies the music button factory.
+            // A plugin choosing an identical widget ID stays on the DTO-only path.
+            MusicPanel music = toolbarButton != null && CoreWidgetSource.IsMusic(widget.Id)
+                ? new MusicPanel(widget, error) : null;
             foreach (PluginWidgetElement element in widget.Elements)
             {
-                if (Object.ReferenceEquals(element, singleAction)) continue;
+                if (Object.ReferenceEquals(element, singleAction) || (music != null && element.Type == "text")) continue;
                 FrameworkElement view;
                 switch (element.Type)
                 {
                     case "text":
                         view = Literal(compact ? CompactIndicatorText(widget.Title, element.Label) : element.Label, 12, hideTitle ? FluentUi.Foreground : FluentUi.Secondary);
-                        if (toolbarButton != null)
-                        {
-                            TextBlock line = (TextBlock)view;
-                            line.TextWrapping = TextWrapping.NoWrap;
-                            line.TextTrimming = TextTrimming.CharacterEllipsis;
-                            line.ToolTip = element.Label;
-                        }
                         break;
                     case "metric":
                         view = Metric(element, tile, indicator);
@@ -117,7 +114,8 @@ namespace AppShelf
                             MinHeight = indicator ? 26 : 30, Padding = new Thickness(8, 4, 8, 4),
                             IsEnabled = invoke != null, Tag = command
                         };
-                        if (workspace) action.SetResourceReference(Control.BackgroundProperty, ActionBrushKey);
+                        if (workspace) action.SetResourceReference(Control.BackgroundProperty,
+                            music != null && music.Controls.Children.Count == 1 ? MusicPanel.PrimaryKey : ActionBrushKey);
                         AutomationProperties.SetName(action, element.Label);
                         if (action.IsEnabled) actions.Add(action);
                         action.Click += async delegate
@@ -138,14 +136,9 @@ namespace AppShelf
                         break;
                     default: throw new ArgumentException("Unknown widget element.", "widget");
                 }
-                if (toolbarButton != null && element.Type == "action")
+                if (music != null && element.Type == "action")
                 {
-                    if (toolbar == null)
-                    {
-                        toolbar = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-                        elements.Children.Add(toolbar);
-                    }
-                    toolbar.Children.Add(view);
+                    music.Controls.Children.Add(view);
                     continue;
                 }
                 if (indicator)
@@ -156,7 +149,12 @@ namespace AppShelf
                 else if (elements.Children.Count != 0) view.Margin = new Thickness(0, 6, 0, 0);
                 elements.Children.Add(view);
             }
-            body.Children.Add(error);
+            if (music != null)
+            {
+                frame.Padding = new Thickness(8);
+                frame.Child = music;
+            }
+            else body.Children.Add(error);
             if (singleAction != null)
             {
                 // The complete indicator is the action, including keyboard activation.
@@ -238,6 +236,107 @@ namespace AppShelf
             };
         }
 
+        // Layout uses the card's actual cell, not a window-size breakpoint. The
+        // controls remain real WPF buttons with the same guarded command path.
+        internal sealed class MusicPanel : Panel
+        {
+            internal static readonly object CoverKey = new object(), PrimaryKey = new object(), ForegroundKey = new object();
+            internal readonly WrapPanel Controls = new WrapPanel();
+            private readonly TextBlock title, artist, error;
+            private readonly StackPanel labels = new StackPanel();
+            private readonly Image cover;
+            private readonly bool row;
+            private TextBlock grip;
+            private bool inline, largeArt;
+            private double imageSide, inset, lead, headingWidth, topHeight, contentHeight;
+
+            internal MusicPanel(PluginWidget widget, TextBlock error)
+            {
+                row = widget.Id == CoreWidgetSource.MusicRow;
+                PluginWidgetElement text = widget.Elements[0];
+                title = Line(text.Label, 19, FluentUi.Foreground);
+                title.FontWeight = FontWeights.SemiBold;
+                artist = Line(text.Value, 13, FluentUi.Secondary);
+                artist.Margin = new Thickness(0, 3, 0, 0);
+                artist.Visibility = String.IsNullOrEmpty(text.Value) ? Visibility.Collapsed : Visibility.Visible;
+                labels.Children.Add(title); labels.Children.Add(artist);
+                if (widget.Id == CoreWidgetSource.MusicCover)
+                {
+                    cover = new Image { Stretch = Stretch.UniformToFill, IsHitTestVisible = false };
+                    cover.SetResourceReference(Image.SourceProperty, CoverKey);
+                    Children.Add(cover);
+                }
+                this.error = error;
+                Children.Add(labels); Children.Add(Controls); Children.Add(error);
+            }
+
+            private static TextBlock Line(string value, double size, Brush brush)
+            {
+                TextBlock line = Literal(value ?? "", size, brush);
+                line.ToolTip = value;
+                line.TextWrapping = TextWrapping.NoWrap;
+                line.TextTrimming = TextTrimming.CharacterEllipsis;
+                AutomationProperties.SetName(line, value ?? "");
+                return line;
+            }
+
+            internal void AttachGrip(TextBlock handle)
+            {
+                grip = handle;
+                grip.Margin = new Thickness(0);
+                grip.FontSize = 15;
+                Children.Add(grip);
+            }
+
+            protected override Size MeasureOverride(Size limit)
+            {
+                double width = Double.IsInfinity(limit.Width) ? 360 : limit.Width;
+                const double unlimited = Double.PositiveInfinity;
+                if (grip != null) grip.Measure(new Size(18, unlimited));
+                inset = grip == null ? 0 : Math.Min(18, width / 4);
+                inline = row && width >= 282 && Controls.Children.Count == 3;
+                bool art = cover != null && cover.Source != null && width >= 106;
+                largeArt = art && width >= 250;
+                imageSide = largeArt ? 88 : art ? 38 : 0;
+                if (cover != null) cover.Measure(new Size(88, 88));
+                lead = art ? imageSide + (largeArt ? 14 : 8) : 0;
+                double available = width - (largeArt ? lead : 0) - (inline ? inset : 0);
+                Controls.Measure(new Size(Math.Max(0, available), unlimited));
+                bool center = !inline && !art;
+                if (center) lead = inset;
+                headingWidth = Math.Max(0, width - lead - inset - (inline ? Controls.DesiredSize.Width + 10 : 0));
+                title.FontSize = headingWidth >= 200 ? 19 : headingWidth >= 132 ? 17 : 14;
+                title.TextAlignment = artist.TextAlignment = center ? TextAlignment.Center : TextAlignment.Left;
+                labels.Measure(new Size(headingWidth, unlimited));
+                topHeight = Math.Max(labels.DesiredSize.Height, largeArt ? 0 : imageSide);
+                double bar = Controls.DesiredSize.Height;
+                contentHeight = inline ? Math.Max(topHeight, bar) :
+                    Math.Max(imageSide, topHeight + (bar == 0 ? 0 : 7 + bar));
+                error.Measure(new Size(width, unlimited));
+                return new Size(width, contentHeight + error.DesiredSize.Height);
+            }
+
+            protected override Size ArrangeOverride(Size size)
+            {
+                double y = Math.Max(0, (size.Height - contentHeight - error.DesiredSize.Height) / 2);
+                if (grip != null) grip.Arrange(new Rect(size.Width - inset, 0, inset, grip.DesiredSize.Height));
+                if (cover != null)
+                {
+                    cover.Arrange(new Rect(0, y + ((largeArt ? contentHeight : topHeight) - imageSide) / 2, imageSide, imageSide));
+                    cover.Clip = new RectangleGeometry(new Rect(0, 0, imageSide, imageSide), 8, 8);
+                }
+                double height = inline ? contentHeight : topHeight;
+                labels.Arrange(new Rect(lead, y + (height - labels.DesiredSize.Height) / 2, headingWidth, labels.DesiredSize.Height));
+                Size buttons = Controls.DesiredSize;
+                double x = inline ? size.Width - inset - buttons.Width :
+                    largeArt ? lead : (size.Width - buttons.Width) / 2;
+                double top = inline ? y + (contentHeight - buttons.Height) / 2 : y + height + 7;
+                Controls.Arrange(new Rect(Math.Max(0, x), top, buttons.Width, buttons.Height));
+                error.Arrange(new Rect(0, y + contentHeight, size.Width, error.DesiredSize.Height));
+                return size;
+            }
+        }
+
         private static FrameworkElement Metric(PluginWidgetElement element, bool tile, bool indicator)
         {
             TextBlock label = Literal(element.Label, 12, FluentUi.Secondary);
@@ -287,7 +386,16 @@ namespace AppShelf
         internal const string LayoutId = "appshelf.core";
         internal const string LayoutVersion = "1.0.0";
         internal const string Weather = "weather";
-        internal const string Music = "music";
+        // "music" is the original saved placement, now shown as the compact card.
+        internal const string Music = "music", MusicRow = "music-row", MusicCover = "music-cover";
+        internal static readonly string[] MusicWidgets = { MusicRow, Music, MusicCover };
+        internal static bool IsMusic(string id) { return Array.IndexOf(MusicWidgets, id) >= 0; }
+        internal static string MusicName(string id)
+        {
+            if (id == MusicRow) return UiLanguage.T("Музыка — строка", "Music — row");
+            if (id == MusicCover) return UiLanguage.T("Музыка — с обложкой", "Music — with artwork");
+            return UiLanguage.T("Музыка — карточка", "Music — card");
+        }
         // Optional host-only toolbar; no new wire format or plugin-provided UI.
         internal Func<PluginWidgetElement, Button> ToolbarButton;
         internal Func<PluginWidget> Read;
@@ -445,6 +553,10 @@ namespace AppShelf
             // without replacing controls, losing focus or executing a plugin.
             group.Card.Resources[PluginWidgetView.CardBrushKey] = cardBackground;
             group.Card.Resources[PluginWidgetView.ActionBrushKey] = actionBackground;
+            group.Card.Resources[PluginWidgetView.MusicPanel.PrimaryKey] =
+                MainWindow.PanelBackdrop(FluentUi.Accent, 100 * actionBackground.Opacity);
+            group.Card.Resources[PluginWidgetView.MusicPanel.ForegroundKey] = actionBackground.Opacity < .65 ?
+                FluentUi.Foreground : FluentUi.Background;
         }
 
         internal void ApplyIndicatorBackground(Brush background, Brush actionBackground)
@@ -775,14 +887,19 @@ namespace AppShelf
             if (zones == null) return;
             StackPanel body = view.Child as StackPanel;
             TextBlock heading = body == null || body.Children.Count == 0 ? null : body.Children[0] as TextBlock;
-            if (heading == null) return;
-            DockPanel header = new DockPanel { LastChildFill = true };
+            PluginWidgetView.MusicPanel music = view.Child as PluginWidgetView.MusicPanel;
+            if (heading == null && music == null) return;
             TextBlock grip = DragGrip();
             grip.ToolTip = UiLanguage.T("Перетащите виджет в свободные ячейки.", "Drag the widget into free cells.");
-            DockPanel.SetDock(grip, Dock.Right);
-            body.Children.RemoveAt(0);
-            header.Children.Add(grip); header.Children.Add(heading);
-            body.Children.Insert(0, header);
+            if (music != null) music.AttachGrip(grip);
+            else
+            {
+                DockPanel header = new DockPanel { LastChildFill = true };
+                DockPanel.SetDock(grip, Dock.Right);
+                body.Children.RemoveAt(0);
+                header.Children.Add(grip); header.Children.Add(heading);
+                body.Children.Insert(0, header);
+            }
             Point start = new Point();
             bool candidate = false;
             grip.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
@@ -1678,9 +1795,14 @@ namespace AppShelf
                     else ShowForecastWindow();
                 }
             });
-            _pluginWidgets.RegisterCore(CoreWidgetSource.Music, new CoreWidgetSource {
-                Read = ReadMusicWidget, Refresh = RefreshMusic, Invoke = MusicWidgetCommand, ToolbarButton = MusicButton
-            });
+            foreach (string layout in CoreWidgetSource.MusicWidgets)
+            {
+                string id = layout;
+                _pluginWidgets.RegisterCore(id, new CoreWidgetSource {
+                    Read = delegate { return ReadMusicWidget(id); },
+                    Refresh = RefreshMusic, Invoke = MusicWidgetCommand, ToolbarButton = MusicWidgetButton
+                });
+            }
             _pluginWidgets.ConfigureBoard(FreeGroupZones, FreeGroupZoneLabel,
                 delegate(string title) { return InputDialog(UiLanguage.T("Переименовать группу", "Rename group"), UiLanguage.T("Новое название:", "New name:"), title); },
                 delegate { return _canSave && WidgetsInFreeLayout(); });
@@ -1694,7 +1816,7 @@ namespace AppShelf
             return _pluginWidgets.Surface;
         }
 
-        // The footer and the manually placed card share this single lifetime.
+        // The footer and all manually placed cards share this single lifetime.
         // Neither the widget renderer nor the order editor opens a media session.
         internal Func<System.Threading.CancellationToken, Task<IMusicManager>> MusicManagerFactory = WindowsMusic.OpenAsync;
         private MusicController _music;
@@ -1706,6 +1828,7 @@ namespace AppShelf
 
         private void StopMusic()
         {
+            ClearMusicCover();
             if (_music != null) _music.Dispose();
             _music = null;
         }
@@ -1744,7 +1867,9 @@ namespace AppShelf
             bool wanted = MusicActive && BottomPanelFavorites(_config).Contains("music");
             if (placed != wanted) ApplyBottomPanelMode();
             if (_musicIndicator != null) UpdateMusicIndicator();
-            if (_pluginWidgets != null) _pluginWidgets.RefreshCoreWidget(CoreWidgetSource.Music);
+            if (_coverTrack != null && (!MusicActive || !_music.IsCurrent(_coverTrack))) ClearMusicCover();
+            if (_pluginWidgets != null)
+                foreach (string id in CoreWidgetSource.MusicWidgets) _pluginWidgets.RefreshCoreWidget(id);
         }
 
         private PluginWidgetElement MusicAction(MusicCommand command)
@@ -1835,16 +1960,105 @@ namespace AppShelf
             }
         }
 
-        private PluginWidget ReadMusicWidget()
+        private static Button MusicWidgetButton(PluginWidgetElement item)
         {
+            Button button = MusicButton(item);
+            if (item.CommandId == "settings") return button;
+            bool primary = item.Value == "\uE768" || item.Value == "\uE769";
+            button.Width = button.Height = primary ? 44 : 34;
+            button.FontSize = primary ? 19 : 15;
+            button.Margin = new Thickness(3, 1, 3, 1);
+            button.BorderBrush = primary ? FluentUi.Accent : FluentUi.BorderColor;
+            if (primary)
+            {
+                button.SetResourceReference(Control.ForegroundProperty, PluginWidgetView.MusicPanel.ForegroundKey);
+                button.MouseEnter += delegate { button.Foreground = FluentUi.Foreground; };
+                button.MouseLeave += delegate {
+                    button.SetResourceReference(Control.ForegroundProperty, PluginWidgetView.MusicPanel.ForegroundKey);
+                };
+            }
+            return button;
+        }
+
+        private MusicTrack _coverTrack;
+        private System.Threading.CancellationTokenSource _coverRequest;
+
+        private void ClearMusicCover()
+        {
+            if (_coverTrack == null) return;
+            _coverTrack = null;
+            Resources.Remove(PluginWidgetView.MusicPanel.CoverKey);
+            try { _coverRequest.Cancel(); }
+            catch (Exception) { /* A disconnected media broker may already be gone. */ }
+            finally { _coverRequest.Dispose(); _coverRequest = null; }
+        }
+
+        // Decode from bounded in-memory bytes, never a path/URI or a plugin.
+        // DecodePixelWidth alone would not bound a tall, untrusted image.
+        internal static BitmapSource DecodeMusicCover(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length < 8 || bytes.Length > WindowsMusic.CoverLimit) return null;
+            if (!(bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) &&
+                !(bytes[0] == 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71)) return null;
+            using (System.IO.MemoryStream input = new System.IO.MemoryStream(bytes, false))
+            {
+                BitmapDecoder decoder = BitmapDecoder.Create(input,
+                    BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
+                if (!(decoder is PngBitmapDecoder || decoder is JpegBitmapDecoder) || decoder.Frames.Count != 1) return null;
+                int width = decoder.Frames[0].PixelWidth, height = decoder.Frames[0].PixelHeight;
+                if (width <= 0 || height <= 0 || width > 4096 || height > 4096 || (long)width * height > 8388608) return null;
+                input.Position = 0;
+                BitmapImage image = new BitmapImage();
+                image.BeginInit();
+                image.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.StreamSource = input;
+                if (width >= height) image.DecodePixelWidth = Math.Min(192, width);
+                else image.DecodePixelHeight = Math.Min(192, height);
+                image.EndInit();
+                image.Freeze();
+                return image;
+            }
+        }
+
+        private async void RequestMusicCover(MusicTrack track)
+        {
+            if (track == null || track.ReadCover == null || Object.ReferenceEquals(track, _coverTrack)) return;
+            ClearMusicCover();
+            _coverTrack = track;
+            _coverRequest = new System.Threading.CancellationTokenSource(4000);
+            System.Threading.CancellationToken token = _coverRequest.Token;
+            try
+            {
+                BitmapSource cover = await Task.Run(async delegate {
+                    byte[] bytes = await track.ReadCover(token).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    return DecodeMusicCover(bytes);
+                }, token).ConfigureAwait(false);
+                if (cover == null || token.IsCancellationRequested || Dispatcher.HasShutdownStarted) return;
+                await Dispatcher.InvokeAsync(delegate {
+                    if (!token.IsCancellationRequested && Object.ReferenceEquals(_coverTrack, track) &&
+                        MusicActive && _music.IsCurrent(track))
+                        Resources[PluginWidgetView.MusicPanel.CoverKey] = cover;
+                }).Task.ConfigureAwait(false);
+            }
+            catch (Exception) { /* Missing, invalid or superseded artwork: keep the compact layout. */ }
+        }
+
+        private PluginWidget ReadMusicWidget(string id)
+        {
+            MusicTrack track = MusicActive ? _music.Metadata : null;
+            if (id == CoreWidgetSource.MusicCover) RequestMusicCover(track);
+            string title = track == null ? MusicLabel() :
+                String.IsNullOrWhiteSpace(track.Title) ? UiLanguage.T("Без названия", "Untitled") : track.Title;
             List<PluginWidgetElement> elements = new List<PluginWidgetElement> {
-                new PluginWidgetElement { Type = "text", Label = MusicLabel() }
+                new PluginWidgetElement { Type = "text", Label = title, Value = track == null ? null : track.Artist }
             };
             if (!_config.MusicEnabled)
                 elements.Add(new PluginWidgetElement { Type = "action", Label = UiLanguage.T("Настроить", "Settings"), CommandId = "settings" });
             else if (MusicActive)
                 foreach (MusicCommand command in MusicCommands) elements.Add(MusicAction(command));
-            return new PluginWidget { Id = CoreWidgetSource.Music, Kind = "card", Title = BottomIndicatorName("music"),
+            return new PluginWidget { Id = id, Kind = "card", Title = CoreWidgetSource.MusicName(id),
                 DefaultSize = "half-horizontal", Elements = elements.ToArray() };
         }
 
@@ -1919,6 +2133,7 @@ namespace AppShelf
             }
             catch (Exception error) { ShowError(UiLanguage.T("Не удалось сохранить раскладку виджетов.", "Could not save widget layout."), error); }
             if (!saved) _pluginWidgets.RestoreLayout(_config.WidgetGroups, _config.WidgetIndicators);
+            if (!_pluginWidgets.Contains(CoreWidgetSource.Id, CoreWidgetSource.MusicCover)) ClearMusicCover();
             ApplyBottomPanelMode();
             RenderTiles();
         }
