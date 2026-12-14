@@ -19,7 +19,8 @@ namespace AppShelf
         internal static readonly object ActionBrushKey = new object();
 
         internal static Border Create(PluginWidget widget, Func<string, Task> invoke, List<Button> indicatorActions = null,
-            string statusDetail = null, bool workspace = false, Func<PluginWidgetElement, Button> toolbarButton = null)
+            string statusDetail = null, bool workspace = false, Func<PluginWidgetElement, Button> toolbarButton = null,
+            bool weather = false)
         {
             if (widget == null) throw new ArgumentNullException("widget");
             bool indicator = widget.Kind == "indicator";
@@ -103,7 +104,7 @@ namespace AppShelf
                         }
                         break;
                     case "metric":
-                        view = Metric(element, tile, indicator);
+                        view = Metric(element, tile, indicator, weather);
                         break;
                     case "progress":
                         view = Progress(element, workspace);
@@ -238,7 +239,32 @@ namespace AppShelf
             };
         }
 
-        private static FrameworkElement Metric(PluginWidgetElement element, bool tile, bool indicator)
+        // Let a city and its conditions use separate lines only when their actual
+        // text would not fit side by side. Neither line is trimmed to a fixed column.
+        private sealed class WeatherMetric : Panel
+        {
+            private bool stacked;
+            protected override Size MeasureOverride(Size limit)
+            {
+                foreach (UIElement child in Children) child.Measure(new Size(limit.Width, Double.PositiveInfinity));
+                Size city = Children[0].DesiredSize, reading = Children[1].DesiredSize;
+                double width = city.Width + 8 + reading.Width;
+                stacked = width > limit.Width;
+                return stacked ? new Size(Math.Max(city.Width, reading.Width), city.Height + 2 + reading.Height) :
+                    new Size(width, Math.Max(city.Height, reading.Height));
+            }
+
+            protected override Size ArrangeOverride(Size size)
+            {
+                Size city = Children[0].DesiredSize, reading = Children[1].DesiredSize;
+                Children[0].Arrange(new Rect(0, 0, stacked ? size.Width : city.Width, stacked ? city.Height : size.Height));
+                Children[1].Arrange(stacked ? new Rect(0, city.Height + 2, size.Width, reading.Height) :
+                    new Rect(size.Width - reading.Width, 0, reading.Width, size.Height));
+                return size;
+            }
+        }
+
+        private static FrameworkElement Metric(PluginWidgetElement element, bool tile, bool indicator, bool weather)
         {
             TextBlock label = Literal(element.Label, 12, FluentUi.Secondary);
             TextBlock value = Literal(element.Value, tile ? 20 : indicator ? 12 : 14, FluentUi.Foreground);
@@ -248,6 +274,13 @@ namespace AppShelf
                 StackPanel stack = new StackPanel();
                 stack.Children.Add(label); stack.Children.Add(value);
                 return stack;
+            }
+            if (weather)
+            {
+                label.ToolTip = element.Label;
+                WeatherMetric metric = new WeatherMetric();
+                metric.Children.Add(label); metric.Children.Add(value);
+                return metric;
             }
             Grid row = new Grid();
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
@@ -299,6 +332,39 @@ namespace AppShelf
     // Two-by-two widget groups. The host owns all positions and spans.
     internal sealed class PluginWidgetWorkspace
     {
+        // The free canvas measures cards with infinite height to compute their
+        // minimum footprint. Never feed an expanded viewport back as a new minimum:
+        // the user must still be able to shrink or collapse the card.
+        private sealed class WidgetGroupBody : StackPanel
+        {
+            private double minimum;
+            internal void SetRows(int used, bool fill)
+            {
+                double next = fill ? 140 * used : 0;
+                if (minimum != next) { minimum = next; InvalidateMeasure(); }
+                Grid cells = (Grid)Children[1];
+                GridLength row = fill ? new GridLength(1, GridUnitType.Star) : new GridLength(140);
+                cells.RowDefinitions[0].Height = row;
+                cells.RowDefinitions[1].Height = used == 2 ? row : new GridLength(0);
+                if (fill) FitViewport();
+                else cells.Height = 140 * used;
+            }
+
+            internal void FitViewport()
+            {
+                if (minimum > 0)
+                    ((Grid)Children[1]).Height = Math.Max(minimum, ActualHeight - Children[0].DesiredSize.Height);
+            }
+
+            protected override Size MeasureOverride(Size constraint)
+            {
+                Size desired = base.MeasureOverride(constraint);
+                if (minimum > 0 && Children[1].Visibility != Visibility.Collapsed)
+                    desired.Height = Children[0].DesiredSize.Height + minimum;
+                return desired;
+            }
+        }
+
         private sealed class WidgetGroup
         {
             internal int Number, Order = Int32.MaxValue;
@@ -734,13 +800,18 @@ namespace AppShelf
 
         private void UpdateGroupHeight(WidgetGroup group)
         {
-            int used = 1;
+            int used = 1, count = 0;
+            bool weather = false;
             foreach (Placement p in entries)
-                if (p.Group == group) used = Math.Max(used, p.Row + Rows(p.Size));
+            {
+                if (p.Group != group) continue;
+                used = Math.Max(used, p.Row + Rows(p.Size));
+                count++;
+                weather = p.BuiltIn && p.WidgetId == CoreWidgetSource.Weather && p.Row == 0;
+            }
             if (draggingWidget != null) used = 2;
-            group.Cells.Height = 140 * used;
-            group.Cells.RowDefinitions[0].Height = new GridLength(140);
-            group.Cells.RowDefinitions[1].Height = new GridLength(used == 2 ? 140 : 0);
+            // Keep shared cells, manually offset widgets and drag targets on their original grid.
+            ((WidgetGroupBody)group.Card.Child).SetRows(used, count == 1 && weather && draggingWidget == null);
         }
 
         private void SetDropHints(bool visible)
@@ -905,7 +976,7 @@ namespace AppShelf
                 group.Cells.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
                 group.Cells.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 0 });
             }
-            StackPanel body = new StackPanel();
+            WidgetGroupBody body = new WidgetGroupBody();
             TextBlock title = new TextBlock { Text = group.Title, Foreground = FluentUi.Foreground,
                 FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(5, 0, 0, 4),
                 TextTrimming = TextTrimming.None, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
@@ -917,6 +988,8 @@ namespace AppShelf
             DockPanel.SetDock(group.Collapse, Dock.Left); DockPanel.SetDock(group.Grip, Dock.Right);
             group.Header.Children.Add(group.Collapse); group.Header.Children.Add(group.Grip); group.Header.Children.Add(title);
             body.Children.Add(group.Header); body.Children.Add(group.Cells);
+            body.SizeChanged += delegate { body.FitViewport(); };
+            group.Header.SizeChanged += delegate { body.FitViewport(); };
             group.Card = new Border { Child = body, Padding = new Thickness(6), Margin = new Thickness(0, 0, 8, 8),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(13), VerticalAlignment = VerticalAlignment.Top };
             PaintGroup(group);
@@ -1225,7 +1298,8 @@ namespace AppShelf
             var toolbar = entry.BuiltIn && action != null && core.TryGetValue(entry.WidgetId, out source)
                 ? source.ToolbarButton : null;
             Border view = PluginWidgetView.Create(widget, action, indicatorActions, statusDetail,
-                workspace: entry.Group != null, toolbarButton: toolbar);
+                workspace: entry.Group != null, toolbarButton: toolbar,
+                weather: entry.BuiltIn && entry.WidgetId == CoreWidgetSource.Weather);
             if (entry.Group == null)
             {
                 PluginWidgetView.ApplyIndicatorBackground(view, indicatorBackground, indicatorActionBackground);

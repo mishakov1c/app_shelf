@@ -708,6 +708,97 @@ public static class Package6Tests
         image.CopyPixels(new Int32Rect(6, 24, 1, 1), sample, 4, 0);
         Assert(Math.Abs(sample[3] / 255.0 - expected) < .015, "Unexpected rendered widget alpha: " + sample[3]);
     }
+    private static PluginWidget ExampleWeather(MainWindow w, string city, string condition)
+    {
+        Live(w).WeatherCity = city; Live(w).WeatherProvider = "metno"; Live(w).ShowWeather = true;
+        Set(w, "_lastWeatherProvider", "metno"); Set(w, "_lastWeatherCity", city);
+        Set(w, "_lastWeatherSavedUtc", DateTime.UtcNow); Set(w, "_lastWeatherIsCached", true);
+        Set(w, "_lastWeather", new WeatherSnapshot { City = city, Temperature = -18, ApparentTemperature = -23,
+            Condition = condition, UpdatedAt = DateTime.Now, Source = "MET Norway" });
+        try { return (PluginWidget)Call(w, "ReadWeatherWidget"); }
+        finally { Live(w).ShowWeather = false; }
+    }
+
+    private static void WeatherPreview(FreeCanvasBoard board, Border group, string name, double scale)
+    {
+        Rect bounds = new Rect(group.RenderSize);
+        DrawingVisual visual = new DrawingVisual();
+        using (DrawingContext dc = visual.RenderOpen()) {
+            dc.DrawRectangle(FluentUi.Surface, null, bounds);
+            dc.DrawRectangle(new VisualBrush(board) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds }, null, bounds);
+        }
+        RenderTargetBitmap bmp = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width * scale),
+            (int)Math.Ceiling(bounds.Height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        bmp.Render(visual);
+        Assert(bmp.PixelWidth == (int)(192 * scale) && bmp.PixelHeight == (int)(272 * scale), "Weather size drift at " + scale);
+        // Only this synthetic fixture, never a desktop capture or a saved profile.
+        if (scale != 1.25 || Environment.GetEnvironmentVariable("GITHUB_REF_NAME") != "feature/weather-widget-narrow-layout") return;
+        PngBitmapEncoder encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bmp));
+        using (MemoryStream file = new MemoryStream()) {
+            encoder.Save(file);
+            string data = Convert.ToBase64String(file.ToArray());
+            for (int i = 0; i < data.Length; i += 360)
+                Console.WriteLine("WEATHER_PREVIEW " + name + " " + data.Substring(i, Math.Min(360, data.Length - i)));
+        }
+    }
+
+    private static void CheckWeatherCanvas(PluginWidget weather, PluginWidget lengthy, bool native)
+    {
+        // The same snapshot through a namesake external card exercises the original
+        // fixed 140-DIP row and split metric, with no plugin process or network.
+        PluginWidgetWorkspace ws = new PluginWidgetWorkspace(
+            delegate { return new PluginRuntimeState { Status = "running", Version = "1.0.0", ProcessId = 42 }; },
+            delegate { throw new Exception("Unexpected activation"); },
+            delegate { throw new Exception("Unexpected external command"); }, delegate {});
+        ws.ConfigureBoard(new[] { "top-left" }, delegate(string key) { return key; }, delegate { return null; }, delegate { return true; });
+        ws.RegisterCore("weather", new CoreWidgetSource { Read = delegate { return weather; }, Invoke = delegate {} });
+        PluginWidgetSnapshot live = new PluginWidgetSnapshot { Version = "1.0.0", ProcessId = 42, Widgets = new[] { weather } };
+        Assert(native ? ws.AddCore("weather") : ws.Add("fixture.weather", "1.0.0", live, "weather"), "Weather add failed");
+        KeyValuePair<string, Border> card = ws.AttachCanvas()[0];
+        Border group = card.Value;
+        FreeCanvasBoard board = new FreeCanvasBoard(20);
+        board.SetViewport(480, "scroll");
+        board.AddCard(card.Key, group, 20, new FreeCanvasRect(0, 0, 20, 14) { ManualHeight = 14 });
+        Window window = new Window { Width = 530, Height = 470, ShowInTaskbar = false, Content = board };
+        try {
+            window.Show(); Drain(); window.UpdateLayout();
+            FreeCanvasRect narrow = board.ResizeCandidate(card.Key, 1, 280);
+            Assert(narrow != null && narrow.Width == 10 && narrow.Height == 14, "Resize to minimum changed canvas geometry");
+            board.SetPreferred(card.Key, narrow); Drain(); window.UpdateLayout();
+            ContentControl host = FirstWidget(group);
+            ScrollViewer scroll = (ScrollViewer)host.Content;
+            TextBlock city = Controls<TextBlock>(host).Find(t => t.Text == "Кемерово");
+            Button open = Controls<Button>(host).Find(b => Object.Equals(b.Tag, "open"));
+            Assert(city != null && open != null && host.ContextMenu != null, "Weather content or actions missing");
+            string label = native ? "after" : "before";
+            Console.WriteLine("Weather " + label + ": group=" + group.RenderSize + ", city=" + city.RenderSize +
+                ", viewport=" + scroll.ViewportHeight + ", extent=" + scroll.ExtentHeight + ", overflow=" + scroll.ScrollableHeight);
+            foreach (double scale in new[] { 1.0, 1.25, 1.5, 2.0 }) WeatherPreview(board, group, label, scale);
+            if (!native) {
+                Assert(host.ActualHeight == 132 && scroll.ScrollableHeight > 0, "Generic plugin card no longer uses its own fixed row");
+                return;
+            }
+            Assert(host.ActualHeight > 185 && scroll.ScrollableHeight < 0.5 && city.ActualHeight < 22,
+                "Unused space, needless scrollbar or split city in the narrow weather card");
+            Inside(open, scroll, "Forecast"); Inside(scroll, group, "Weather viewport");
+            FreeCanvasRect compact = board.ResizeCandidate(card.Key, 1, 1);
+            Assert(compact != null && compact.Height < narrow.Height, "Expanded viewport became the new minimum");
+            board.SetPreferred(card.Key, compact); Drain(); window.UpdateLayout();
+            weather = lengthy; ws.RefreshCoreWidget("weather"); Drain(); window.UpdateLayout();
+            scroll = (ScrollViewer)host.Content;
+            TextBlock longCity = Controls<TextBlock>(host).Find(t => t.Text == lengthy.Elements[0].Label);
+            Assert(scroll.ScrollableHeight > 0 && longCity != null && Object.Equals(longCity.ToolTip, longCity.Text) &&
+                longCity.TextWrapping == TextWrapping.Wrap, "Long name lost or real overflow inaccessible");
+            scroll.ScrollToEnd(); Drain(); window.UpdateLayout();
+            Inside(Controls<Button>(host).Find(b => Object.Equals(b.Tag, "open")), scroll, "Scrolled forecast");
+            board.SetPreferred(card.Key, narrow); Drain(); window.UpdateLayout();
+            Assert(host.ActualHeight > 185 && ws.CaptureLayout()[0].Widgets[0].Size == "half-horizontal", "Regrow lost layout");
+            Assert(ws.Add("fixture.weather", "1.0.0", live, "weather"), "Cannot share group");
+            Drain(); window.UpdateLayout();
+            Assert(host.ActualHeight == 132 && ws.CanvasCards().Count == 1, "Shared row stretched into a neighbor");
+        } finally { window.Close(); }
+    }
+
     public static void Run(string publishedNotes)
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"), "Isolation failed");
@@ -1024,6 +1115,16 @@ public static class Package6Tests
                     Assert(!ws.HasWidgets && Load().WidgetGroups == null, "Layout removal lost");
                 } finally { w.Close(); UiLanguage.BeginSession(UiLanguage.Russian, "ru-RU"); }
             }
+        });
+        Case("native weather uses spare canvas height at minimum width, scales 100/125/150/200, shrinks, scrolls and shares", delegate {
+            Seed("normal", 1);
+            MainWindow w = Open();
+            try {
+                PluginWidget weather = ExampleWeather(w, "Кемерово", "ясно");
+                PluginWidget lengthy = ExampleWeather(w, "Петропавловск-Камчатский", "переменная облачность");
+                CheckWeatherCanvas(weather, lengthy, false);
+                CheckWeatherCanvas(weather, lengthy, true);
+            } finally { w.Close(); }
         });
         Case("built-in weather: Add menu, four sizes, narrow canvas, rollback, restart and removal", delegate {
             Seed("normal", 1);
