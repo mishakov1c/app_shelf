@@ -334,6 +334,39 @@ namespace AppShelf.Workouts
                 "bidirectional replay remains two workouts, five immutable events, no duplicate writes");
         }
 
+        private static void ReplacedAccount(string folder)
+        {
+            // Exercise a realistic Windows profile where an account-scoped .pending
+            // file fits MAX_PATH but a long temporary suffix on that file would not.
+            string root = Path.Combine(folder,new string('x',Math.Max(1,148 - folder.Length)));
+            string deviceId = Rules.Id();
+            Func<string,string> identity = blob => WorkoutEndpoint.BindingIdentity("disk:/Example","yandex",deviceId,blob);
+            var original = new MemoryCloud();
+            var first = original.Endpoint("yandex",identity("synthetic-envelope-A"));
+            var pc = new Device(root);
+            pc.Vault.Set(first.Choice(true));
+            string id = pc.Save("Pending-Test","4");
+            string eventId = pc.Vault.Graph.Pending.Single().Event.Id;
+            string target = Path.Combine(root,"cloud-" + first.Key + ".json");
+            Check(File.Exists(target) && (target + ".pending." + Rules.Id() + ".tmp").Length >= 260 &&
+                Directory.GetFiles(root,"*.tmp").Length == 0, "offline outbox commits in a long Windows profile with no temporary residue");
+            pc = new Device(root);
+            var unchanged = original.Endpoint("yandex",identity("synthetic-envelope-A"));
+            Check(first.Key == unchanged.Key && pc.Vault.Active(unchanged.Key), "ordinary save and restart preserve consent");
+            var different = new MemoryCloud();
+            var replacement = different.Endpoint("yandex",identity("synthetic-envelope-B"));
+            Reject(() => pc.Run(replacement), "same device, folder, username and copied marker but replaced credential need new opt-in");
+            Check(replacement.Key != first.Key && !pc.Vault.Active(replacement.Key) &&
+                different.Opens + different.Reads + different.Writes == 0 &&
+                pc.Vault.Enabled && pc.Vault.Graph.Pending.Single().Event.Id == eventId && pc.Store.Current.Find(id) != null,
+                "old offline queue is neither read into nor sent to the replacement account");
+            Check(Directory.GetFiles(root,"*.json").All(p => !File.ReadAllText(p).Contains("synthetic-envelope")),
+                "encrypted credential envelope is not copied into the journal, queue or opt-in");
+            pc.Run(unchanged);
+            Check(original.Writes == 1 && original.Objects.ContainsKey(SyncWire.Name(eventId)) && different.Writes == 0,
+                "only the originally approved account can drain that queue");
+        }
+
         private static void Recovery(string folder)
         {
             string root = Path.Combine(folder,"recovery");
@@ -390,6 +423,7 @@ namespace AppShelf.Workouts
                 Protocol(args.Single());
                 RoundTrip(Path.Combine(Path.GetDirectoryName(args.Single()), "workout-pc-android-v1.jsonl"), folder);
                 Transfer(folder);
+                ReplacedAccount(folder);
                 Recovery(folder);
                 Console.WriteLine("Workout cloud model: " + passed + " checks passed.");
                 return 0;

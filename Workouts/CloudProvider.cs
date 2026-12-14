@@ -39,8 +39,8 @@ namespace AppShelf.Workouts
             if (binding == null || !SyncWire.IsUuid(binding.Item1) || !SyncWire.IsUuid(binding.Item2)) return null;
             string space = binding.Item1;
             string profile = ConfigStore.DirectoryPath;
-            string identity = selected.FolderUrl.Length.ToString(CultureInfo.InvariantCulture) + ":" +
-                selected.FolderUrl + selected.Username + ":" + binding.Item2;
+            string identity = WorkoutEndpoint.BindingIdentity(selected.FolderUrl, selected.Username,
+                binding.Item2, selected.ProtectedPassword);
             IReminderSyncObjectStore parent = null, child = null;
             return new WorkoutEndpoint(selected.Provider, space, identity,
                 delegate

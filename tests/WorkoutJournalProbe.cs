@@ -507,7 +507,40 @@ public static class WorkoutJournalProbe
         Check(badPage && badHost,provider + " rejects partial inventory and foreign hosts before any transfer");
     }
 
-    private static void ProviderPaths()
+    private static void VerifyCredentialScope(MainWindow main, object saved, bool dav)
+    {
+        Type settingsType = saved.GetType();
+        var provider = new ComboBox { ItemsSource = new [] {"A","B","C","D"} };
+        provider.SelectedIndex = dav ? 3 : 2;
+        var folder = new TextBox { Text = (string)settingsType.GetField("FolderUrl").GetValue(saved) };
+        var user = new TextBox { Text = (string)settingsType.GetField("Username").GetValue(saved) };
+        var input = new PasswordBox();
+        MethodInfo form = typeof(MainWindow).GetMethod("ReadReminderSyncForm",Private);
+        MethodInfo identity = Host.GetType("AppShelf.Workouts.WorkoutEndpoint",true).GetMethod("BindingIdentity",Static);
+        const string deviceId = "00000000-0000-4000-8000-000000000033";
+        FieldInfo envelope = settingsType.GetField("ProtectedPassword");
+        Func<object,string> scope = settings => (string)identity.Invoke(null,
+            new object[] {folder.Text,user.Text,deviceId,envelope.GetValue(settings)});
+        object[] args = {provider,folder,user,input,saved};
+        object unchanged = form.Invoke(main,args);
+        // Same DataContract serializer as Settings.Save(), kept in memory so
+        // the launcher never gets a configured account or background request.
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(settingsType);
+        using (var buffer = new MemoryStream())
+        {
+            serializer.WriteObject(buffer,unchanged);
+            buffer.Position = 0;
+            unchanged = serializer.ReadObject(buffer);
+        }
+        input.Password = "replacement-synthetic";
+        object replaced = form.Invoke(main,args);
+        input.Clear();
+        Check(Object.Equals(envelope.GetValue(unchanged),envelope.GetValue(saved)) &&
+            scope(unchanged) == scope(saved) && scope(replaced) != scope(saved),
+            (dav ? "WebDAV" : "Yandex Disk") + " real settings form preserves opt-in on an ordinary save but renews it after credential change");
+    }
+
+    private static void ProviderPaths(MainWindow main)
     {
         // Synthetic credentials and a recording transport only.
         string marker = "ph-space-v1.json", name = "phw1-00000000-0000-4000-8000-000000000010.json";
@@ -521,7 +554,7 @@ public static class WorkoutJournalProbe
             string folder = dav ? "https://example.invalid/Synthetic" : "disk:/Synthetic";
             settingsType.GetField("Provider").SetValue(settings,provider);
             settingsType.GetField("FolderUrl").SetValue(settings,folder);
-            settingsType.GetField("Username").SetValue(settings,"synthetic");
+            settingsType.GetField("Username").SetValue(settings,dav ? "synthetic" : "yandex");
             settingsType.GetField("ProtectedPassword").SetValue(settings,protectedValue);
             object parent = settingsType.GetMethod("CreateStore",Private).Invoke(settings,null);
             object child = Host.GetType("AppShelf.Workouts.WorkoutFolder",true).GetMethod("Open",Static).Invoke(null,new object[] {settings,false});
@@ -530,6 +563,7 @@ public static class WorkoutJournalProbe
                 ObjectAddress(child,dav,marker) == null && ObjectAddress(child,dav,"../" + name) == null,
                 provider + " parent and workout folders have disjoint addressing policies");
             ProviderRequests(settings,dav,name);
+            VerifyCredentialScope(main,settings,dav);
         }
     }
 
@@ -552,6 +586,8 @@ public static class WorkoutJournalProbe
         Check(!now.IsEnabled && !File.Exists(preference) && cloud.Uploads == 0, "declining connection sends nothing");
         Click(w,"WorkoutTab"); Click(w,"AddSetButton"); Click(w,"CloudTab");
         Answer(delegate { Click(w,"CloudToggle"); },true); wait();
+        Trace("synthetic connection: status=" + note.Text + ", enabled=" + now.IsEnabled +
+            ", consent=" + File.Exists(preference) + ", sent=" + cloud.Uploads + ", inventory=" + cloud.Items.Count);
         Check(now.IsEnabled && note.Text == "Journal synchronized." && File.Exists(preference) &&
             File.ReadAllText(FilePath).Contains("Remote-A") && File.ReadAllText(FilePath).Contains("Synthetic-A") &&
             cloud.Uploads == 15 && cloud.Items.Count == 16, "opt-in merges both histories through the real journal window");
@@ -748,7 +784,7 @@ public static class WorkoutJournalProbe
             "restart and language change preserve optional rest");
         SameDay(w);
         DenseChart(w);
-        ProviderPaths();
+        ProviderPaths(main);
         CloudRoute(main, w);
         w.Close(); main.Close();
     }

@@ -18,6 +18,19 @@ namespace AppShelf.Workouts
         internal readonly Func<string,string> Read;
         internal readonly Action<string,string> Create;
 
+        // A connected profile can replace credentials without resetting its device ID.
+        // AppShelf persists the same randomized DPAPI envelope on ordinary saves.
+        // A manually replaced envelope requires fresh consent, even with an identical
+        // provider, username, folder and copied marker. Never digest a plaintext password.
+        internal static string BindingIdentity(string folder, string username, string device, string protectedEnvelope)
+        {
+            if (String.IsNullOrWhiteSpace(folder) || String.IsNullOrWhiteSpace(username) ||
+                !SyncWire.IsUuid(device) || String.IsNullOrWhiteSpace(protectedEnvelope)) throw new InvalidDataException();
+            string envelopeStamp = SyncWire.Hash(SyncWire.Utf8.GetBytes(protectedEnvelope));
+            return SyncWire.Hash(SyncWire.Utf8.GetBytes(folder.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                ":" + folder + username + ":" + device + ":" + envelopeStamp));
+        }
+
         internal WorkoutEndpoint(string provider, string space, string identity, Func<bool> current,
             Func<string> readSpace, Action<bool> openFolder, Func<IList<string>> list, Func<string,string> read,
             Action<string,string> create)

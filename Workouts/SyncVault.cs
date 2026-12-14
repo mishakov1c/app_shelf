@@ -122,7 +122,10 @@ namespace AppShelf.Workouts
         private static void Write(string file, byte[] bytes)
         {
             if (bytes.Length > StateLimit) throw new InvalidDataException();
-            string temp = file + "." + Rules.Id() + ".tmp";
+            // Do not append another GUID to the account hash and .pending suffix:
+            // a valid state path can otherwise exceed MAX_PATH in a normal profile.
+            // Keep the new file on the same volume for atomic promotion.
+            string temp = Path.Combine(Path.GetDirectoryName(file), "cloud." + Rules.Id() + ".tmp");
             try
             {
                 using (FileStream f = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
