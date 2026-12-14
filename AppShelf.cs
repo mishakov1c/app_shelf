@@ -9048,7 +9048,6 @@ namespace AppShelf
             {
                 _accent = accent;
                 Tag = key + "Face";
-                MaxWidth = 1000;
                 VerticalAlignment = VerticalAlignment.Center;
                 ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40, GridUnitType.Star) });
                 ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(60, GridUnitType.Star) });
@@ -9234,7 +9233,8 @@ namespace AppShelf
 
         private Grid IntervalPage(IntervalTimerFace face, Border card)
         {
-            Grid page = new Grid { Margin = new Thickness(10, 8, 14, 8) };
+            // Centre the dial and its open editor together on large displays.
+            Grid page = new Grid { MaxWidth = 1000, Margin = new Thickness(10, 8, 14, 8) };
             page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             page.RowDefinitions.Add(new RowDefinition());
             Grid.SetRow(card, 1);

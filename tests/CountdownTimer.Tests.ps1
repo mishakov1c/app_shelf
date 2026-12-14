@@ -137,6 +137,12 @@ public static class CountdownTests
         ((TextBox)Get(w, "_countdownHours")).Text = h; ((TextBox)Get(w, "_countdownMinutes")).Text = m; ((TextBox)Get(w, "_countdownSeconds")).Text = s;
     }
     private static void Show(MainWindow w) { Call(w, "ShowCountdownWindow"); Drain(); }
+    private static Point ClientSize(Window window)
+    {
+        NativeRect native;
+        Assert(GetClientRect(new WindowInteropHelper(window).Handle, out native), "No native client bounds");
+        return PresentationSource.FromVisual(window).CompositionTarget.TransformFromDevice.Transform(new Point(native.Right, native.Bottom));
+    }
     private static void Picture(FrameworkElement view, string name)
     {
         view.UpdateLayout();
@@ -145,9 +151,7 @@ public static class CountdownTests
         if (window != null && name.StartsWith("ring-", StringComparison.Ordinal))
         {
             // Window.RenderSize includes the non-WPF caption and resize borders.
-            NativeRect native;
-            Assert(GetClientRect(new WindowInteropHelper(window).Handle, out native), "No timer client for rendering");
-            Point size = PresentationSource.FromVisual(window).CompositionTarget.TransformFromDevice.Transform(new Point(native.Right, native.Bottom));
+            Point size = ClientSize(window);
             bounds = new Rect(0, 0, size.X, size.Y);
         }
         RenderTargetBitmap image = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height), 96, 96, PixelFormats.Pbgra32);
@@ -157,8 +161,7 @@ public static class CountdownTests
     }
     private static void InsideClient(FrameworkElement control, Window window)
     {
-        NativeRect native; Assert(GetClientRect(new WindowInteropHelper(window).Handle, out native), "No native client bounds");
-        Point size = PresentationSource.FromVisual(window).CompositionTarget.TransformFromDevice.Transform(new Point(native.Right, native.Bottom));
+        Point size = ClientSize(window);
         Thickness margin = ((FrameworkElement)window.Content).Margin;
         Rect area = new Rect(margin.Left, margin.Top, size.X - margin.Left - margin.Right, size.Y - margin.Top - margin.Bottom);
         Rect bounds = control.TransformToAncestor(window).TransformBounds(new Rect(control.RenderSize));
@@ -874,8 +877,88 @@ public static class CountdownTests
         Assert(narrow ? a.Top >= dial.Bottom : a.Left > dial.Right, key + " did not adapt at this width");
     }
 
+    private static void CheckExpandedTimer(Window d, string key, string image, double scale)
+    {
+        Drain();
+        Picture(d, image);
+        Point size = ClientSize(d);
+        Grid face = Tagged<Grid>(d, key + "Face");
+        Rect block = VisibleBounds(d, face);
+        Rect ring = VisibleBounds(d, Tagged<FrameworkElement>(d, key + "Ring"));
+        Rect button = VisibleBounds(d, Tagged<Button>(d, key + "Toggle"));
+        Console.WriteLine("Timer viewport {0}: state={1}, client={2}, DPI={3:0}, content={4:0}%, face={5}, dial={6:0}, button={7:0}",
+            image, d.WindowState, size, PresentationSource.FromVisual(d).CompositionTarget.TransformToDevice.M11 * 96,
+            scale * 100, block, ring.Width, button.Width);
+        CheckFace(d, key, key == "Tabata" ? 0.7 : 1122.0 / 1500, face.ActualWidth < 680);
+        Assert(Math.Abs(block.Left + block.Right - size.X) < 12 * scale &&
+            Math.Abs(block.Top + block.Bottom - size.Y) < 80 * scale, "Timer block not centred: " + block);
+        Assert(face.ActualWidth <= 1001 && Math.Abs(ring.Width / scale - (face.ActualWidth < 680 ? 127 : 176)) < 2 &&
+            button.Width / scale < 340, "Stretched timer block or action: " + block + " / " + button);
+    }
+
+    private static void SetTimerViewport(Window d, int width, int height, double scale)
+    {
+        // Use the real WPF window and account for its native caption and borders.
+        // LayoutTransform simulates content scale, not a change of monitor DPI.
+        Point client = ClientSize(d);
+        d.Width = d.ActualWidth + width - client.X;
+        d.Height = d.ActualHeight + height - client.Y;
+        ((FrameworkElement)d.Content).LayoutTransform = new ScaleTransform(scale, scale);
+        Drain();
+        client = ClientSize(d);
+        Assert(Math.Abs(client.X - width) < 2 && Math.Abs(client.Y - height) < 2, "Unexpected viewport: " + client);
+    }
+
     private static void TestTimerFaces()
     {
+        Case("WPF rings: native maximize, restore, Full HD and QHD viewports keep both clocks and actions", delegate
+        {
+            MainWindow w = Open(false);
+            try
+            {
+                Live(w).TabataSettings = new TabataIntervals(20, 10, 8, 1, 0, 60,
+                    new[] { "", "", "Приседания с гирей с паузой в нижней точке" });
+                Call(w, "ShowPomodoroWindow"); Drain();
+                Window d = Dialog(w);
+                d.Width = 850; d.Height = 440; Drain();
+                Point normal = ClientSize(d);
+                Click(Tagged<Button>(d, "PomodoroToggle"));
+                Now = Now.AddSeconds(378); Call(w, "TickPomodoro"); Click(Tagged<Button>(d, "PomodoroToggle"));
+                Call(w, "ShowTabataWindow"); Drain();
+                Click(Tagged<Button>(d, "TabataToggle"));
+                Now = Now.AddSeconds(53); Call(w, "TickTabata"); Drain();
+                d.WindowState = WindowState.Maximized; Drain();
+                Assert(d.WindowState == WindowState.Maximized, "Timer did not maximize");
+                CheckExpandedTimer(d, "Tabata", "ring-tabata-maximized", 1);
+                Call(w, "ShowPomodoroWindow"); Drain();
+                Assert(Dialog(w) == d && d.WindowState == WindowState.Maximized, "Switch lost maximized window");
+                CheckExpandedTimer(d, "Pomodoro", "ring-pomodoro-maximized", 1);
+                d.WindowState = WindowState.Normal; Drain();
+                Assert(d.WindowState == WindowState.Normal && (ClientSize(d) - normal).Length < 2, "Restore lost normal size");
+                SetTimerViewport(d, 1920, 1080, 1);
+                CheckExpandedTimer(d, "Pomodoro", "ring-pomodoro-1920-100", 1);
+                Click(Tagged<Button>(d, "PomodoroSettings"));
+                Assert(VisibleBounds(d, Tagged<Border>(d, "PomodoroIntervalsCard")).Width <= 1001, "Pomodoro panel stretched");
+                Click(Tagged<Button>(d, "PomodoroSettings"));
+                Call(w, "ShowTabataWindow"); Drain();
+                CheckExpandedTimer(d, "Tabata", "ring-tabata-1920-100", 1);
+                Click(Tagged<Button>(d, "TabataExercises"));
+                Assert(VisibleBounds(d, Tagged<Border>(d, "TabataSettings")).Width <= 1001, "Exercise panel stretched");
+                Picture(d, "ring-tabata-editor-1920");
+                Click(Tagged<Button>(d, "TabataExercises"));
+                SetTimerViewport(d, 2560, 1440, 1.25);
+                CheckExpandedTimer(d, "Tabata", "ring-tabata-2560-125", 1.25);
+                SetTimerViewport(d, (int)normal.X, (int)normal.Y, 1);
+                Now = Now.AddSeconds(2); Call(w, "TickTabata"); Drain();
+                TabataTimerEngine workout = (TabataTimerEngine)Get(w, "_tabataEngine");
+                Assert(workout.Running && workout.Stage == TabataStage.Rest && workout.Round == 2 &&
+                    Tagged<TextBlock>(d, "TabataClock").Text == "00:05", "Maximize or restore changed the running phase");
+                Call(w, "ShowPomodoroWindow"); Drain();
+                Assert((bool)Get(w, "_pomodoroPaused") && Tagged<TextBlock>(d, "PomodoroClock").Text == "18:42",
+                    "Resize lost the paused interval");
+            }
+            finally { w.Close(); }
+        });
         Case("WPF ring Tabata: running rest, wrapped next exercise, paused narrow, active draft and slot stability", delegate
         {
             MainWindow w = Open(false);
