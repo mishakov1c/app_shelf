@@ -2610,6 +2610,11 @@ namespace AppShelf
             }
         }
 
+        internal bool HasPendingChanges()
+        {
+            return ReadPendingChanges(1).Count!=0;
+        }
+
         internal void AcknowledgePending(ReminderSyncEnvelope receipt)
         {
             lock(gate)
