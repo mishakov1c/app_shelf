@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.34.1-beta.14] — 2026-12-14
+
+### Русский
+- В «Добавить → Встроенный виджет» появились три варианта: «Музыка — строка», «Музыка — карточка» и «Музыка — с обложкой». Можно разместить по одному каждого вида. Прежняя «Музыка» останется на своём месте как карточка.
+- В строке кнопки находятся справа от названия и исполнителя, а при нехватке места переходят вниз. В карточке они расположены под треком. Полное название можно посмотреть в подсказке.
+- Если проигрыватель передаёт обложку в Windows, виджет показывает её рядом с треком. Без обложки он выглядит как обычная карточка. Все три варианта управляют одним активным источником.
+- Включить управление можно в «Настройки → Внешний вид → Панели → Управление музыкой Windows».
+
+### English
+- Add → Built-in widget now offers Music — row, Music — card and Music — with artwork. Add one of each if you like. Your existing Music widget stays in place as a card.
+- The row puts playback controls to the right of the title and artist, moving them below when space is tight. The card centers the controls below the track. Hover over the title to read it in full.
+- The artwork widget uses the cover supplied by the player through Windows. It looks like a regular card when no cover is available. All three layouts control the same active source.
+- Enable controls under Settings → Appearance → Panels → Windows media controls.
+
 ## [2.34.1-beta.13] — 2026-12-14
 
 ### Русский
