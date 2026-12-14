@@ -25,6 +25,9 @@ try {
             $pattern = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\) \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $pattern).Count -ne 1) { throw 'Error boundary missing.' }
             $text = [regex]::Replace($text, $pattern, 'CountdownTests.Errors++;')
+            $anchor = 'if (!ConfirmTabataReduction()) return null;'
+            if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Tabata confirmation boundary missing.' }
+            $text = $text.Replace($anchor, 'if (!CountdownTests.ConfirmTabataReduction()) return null;')
             $anchor = 'bool? savedSettings = dialog.ShowDialog();'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Settings boundary missing.' }
             $text = $text.Replace($anchor, 'bool? savedSettings = CountdownTests.Settings(dialog);')
@@ -284,6 +287,139 @@ public static class CountdownTests
                     ((TabItem)Get(w, "_countdownTab")).Visibility == Visibility.Collapsed, "Hidden tab did not keep its position");
             }
             finally { w.Close(); }
+        });
+    }
+
+    private static int reductionQuestions;
+    private static bool allowReduction;
+    public static bool ConfirmTabataReduction() { reductionQuestions++; return allowReduction; }
+
+    private static void TestTabataNames()
+    {
+        Case("Tabata optional round names: sparse, bounded, immutable, no final preview", delegate
+        {
+            string[] names = new string[64];
+            names[0] = "  First  "; names[2] = "Third"; names[63] = new string('X', 60);
+            TabataIntervals full = new TabataIntervals(1, 1, 64, 1, 0, 1, names);
+            names[0] = "mutated";
+            Assert(full.RoundName(1) == "First" && full.RoundName(2) == "" && full.RoundName(3) == "Third" &&
+                full.RoundName(64).Length == 60 && full.RoundName(0) == "" && full.RoundName(65) == "", "Shifted or mutable round names");
+            Assert(!TabataIntervals.ValidName(new string('a', 61)) && !TabataIntervals.ValidName("a\tb") &&
+                !TabataIntervals.ValidName("\uD800") && TabataIntervals.ValidName("上 \uD83C\uDFCB"), "Invalid round name boundary");
+            var timer = new TabataTimerEngine();
+            timer.Start(new TabataIntervals(2, 1, 3, 1, 1, 1, new[] { "A", "", "C" }), Now);
+            Assert(timer.ExerciseName == "", "Preparation showed a work label");
+            timer.Advance(Now.AddSeconds(1)); Assert(timer.ExerciseName == "A", "First name missing");
+            timer.Advance(Now.AddSeconds(3)); Assert(timer.ExerciseName == "", "Rest skipped an unnamed round");
+            timer.Advance(Now.AddSeconds(4)); Assert(timer.ExerciseName == "", "Unnamed round reused a stale label");
+            timer.Advance(Now.AddSeconds(6)); Assert(timer.ExerciseName == "C", "Rest preview missing");
+            timer.Advance(Now.AddSeconds(9)); Assert(timer.Stage == TabataStage.Complete && timer.ExerciseName == "", "Stale label after completion");
+        });
+        Case("Tabata apps.json: legacy and unknown fields, invalid labels, SQLite reminder isolation", delegate
+        {
+            string original = ConfigStore.DirectoryPath;
+            string folder = Path.Combine(original, "tabata-profile");
+            Directory.CreateDirectory(folder);
+            try
+            {
+                ConfigStore.UseDataDirectory(folder);
+                string json = Path.Combine(folder, "reminders.json"), db = Path.Combine(folder, "reminders.sqlite");
+                new JsonReminderStore(json).Save(new ReminderDocument());
+                string legacy = File.ReadAllText(json);
+                string intervals = "{\"work\":25,\"rest\":7,\"rounds\":3,\"cycles\":2,\"prepare\":0,\"cycleRest\":45,\"futureTiming\":\"retained\"}";
+                string config = "{\"version\":5,\"items\":[],\"groups\":[],\"countdownDurationSeconds\":123,\"tabataPreset\":\"Old\"," +
+                    "\"tabataPresets\":[{\"name\":\"Old\",\"futurePreset\":\"kept\",\"intervals\":" + intervals + "}],\"tabataIntervals\":" + intervals + "}";
+                File.WriteAllText(ConfigStore.FilePath, config);
+                AppConfig old = Load();
+                Assert(old.SelectedTabataPreset == "Old" && old.TabataPresets[0].Intervals.RoundName(1) == "" &&
+                    old.TabataSettings.Work == 25 && File.ReadAllText(ConfigStore.FilePath) == config, "Loading rewrote legacy preferences");
+                ConfigStore.Save(old.Copy());
+                string written = File.ReadAllText(ConfigStore.FilePath);
+                Assert(!written.Contains("roundNames") && written.Contains("futureTiming") && written.Contains("futurePreset") &&
+                    File.ReadAllText(json) == legacy && !File.Exists(db), "Empty extension, unknown data loss, or JSON backend touched");
+                string warning; bool safe;
+                var backend = SqliteProfileReminderStore.ForStartup(folder);
+                backend.Load(out warning, out safe);
+                Assert(safe && backend is SqliteProfileReminderStore && File.Exists(db + ".active"), "SQLite fixture failed: " + warning);
+                byte[] before = File.ReadAllBytes(db);
+                string badName = new string('Z', 61);
+                File.WriteAllText(ConfigStore.FilePath, config.Replace("\"work\":25", "\"work\":25,\"roundNames\":[\"One\",\"" + badName + "\",\"Three\"]"));
+                AppConfig named = Load();
+                Assert(named.TabataSettings.RoundName(2) == "" && named.TabataSettings.RoundName(3) == "Three" &&
+                    named.TabataPresets[0].Intervals.RoundName(1) == "One" && named.SelectedTabataPreset == "Old", "Bad label erased valid settings");
+                string log = File.ReadAllText(ConfigStore.LogPath);
+                Assert(log.Contains("Invalid Tabata roundNames") && !log.Contains(badName), "Missing or sensitive name diagnostics");
+                ConfigStore.Save(named.Copy());
+                AppConfig saved = Load();
+                Assert(saved.CountdownDurationSeconds == 123 && saved.TabataPresets[0].Intervals.RoundName(3) == "Three" &&
+                    saved.TabataSettings.RoundName(1) == "One" && File.ReadAllText(json) == legacy &&
+                    System.Linq.Enumerable.SequenceEqual(before, File.ReadAllBytes(db)), "Settings touched SQLite, legacy JSON, or unrelated settings");
+            }
+            finally { ConfigStore.UseDataDirectory(original); }
+        });
+        Case("Tabata WPF: edit while running and paused, next round and cycle, confirm truncation, ZIP round trip", delegate
+        {
+            MainWindow w = Open(false);
+            try
+            {
+                Call(w, "ShowTabataWindow"); Drain();
+                Window d = Dialog(w);
+                TextBox rounds = Tagged<TextBox>(d, "TabataRounds");
+                rounds.Text = "2";
+                Tagged<TextBox>(d, "TabataCycles").Text = "2";
+                Tagged<TextBox>(d, "TabataPrepare").Text = "0";
+                Tagged<TextBox>(d, "TabataWork").Text = "2";
+                Tagged<TextBox>(d, "TabataRest").Text = "1";
+                Tagged<TextBox>(d, "TabataCycleRest").Text = "3";
+                Click(Tagged<Button>(d, "TabataExercises"));
+                Tagged<TextBox>(d, "TabataRoundName1").Text = "Велосипед";
+                Tagged<TextBox>(d, "TabataRoundName2").Text = "Скакалка";
+                Tagged<TextBox>(d, "TabataPresetName").Text = "Training";
+                Click(Tagged<Button>(d, "TabataCreatePreset"));
+                Button toggle = Tagged<Button>(d, "TabataToggle"), edit = Tagged<Button>(d, "TabataEditPreset");
+                TextBlock label = Tagged<TextBlock>(d, "TabataExercise");
+                Click(toggle);
+                Assert(label.Text == "Велосипед" && label.Visibility == Visibility.Visible, "Work label missing");
+                Tagged<TextBox>(d, "TabataRoundName1").Text = "Новое";
+                Click(edit);
+                Assert(label.Text == "Велосипед" && Load().TabataSettings.RoundName(1) == "Новое", "Live name changed");
+                Now = Now.AddSeconds(2); Call(w, "TickTabata");
+                Assert(label.Text == "Далее: Скакалка", "Rest showed the wrong next exercise");
+                Click(toggle);
+                Tagged<TextBox>(d, "TabataRoundName2").Text = "Второе";
+                Click(edit);
+                Assert(label.Text == "Далее: Скакалка" && Load().TabataPresets[0].Intervals.RoundName(2) == "Второе", "Paused session changed");
+                Click(toggle);
+                Now = Now.AddSeconds(1); Call(w, "TickTabata");
+                Assert(label.Text == "Скакалка", "Resume adopted a new draft");
+                Now = Now.AddSeconds(2); Call(w, "TickTabata");
+                Assert(label.Text == "Далее: Велосипед", "Cycle break did not wrap to round one");
+                Now = Now.AddSeconds(3); Call(w, "TickTabata");
+                Assert(label.Text == "Велосипед", "New cycle lost frozen names");
+                Click(Tagged<Button>(d, "TabataReset"));
+                Assert(label.Visibility == Visibility.Collapsed, "Ready state leaked a name");
+                Click(toggle); Assert(label.Text == "Новое", "Next start lost updated names");
+                Click(Tagged<Button>(d, "TabataReset"));
+                reductionQuestions = 0; allowReduction = false;
+                rounds.Text = "1"; Click(edit);
+                Assert(reductionQuestions == 1 && Load().TabataSettings.Rounds == 2, "Unconfirmed truncation persisted");
+                rounds.Text = "2";
+                Assert(Tagged<TextBox>(d, "TabataRoundName2").Text == "Второе", "Cancelled reduction discarded a draft");
+                rounds.Text = "1"; allowReduction = true; Click(edit);
+                Assert(reductionQuestions == 2 && Load().TabataSettings.Rounds == 1, "Confirmed reduction ignored");
+                rounds.Text = "2";
+                Assert(Tagged<TextBox>(d, "TabataRoundName2").Text == "", "A removed exercise came back");
+                Click(Tagged<Button>(d, "TabataSave"));
+                Assert(Load().SelectedTabataPreset == null && Load().TabataSettings.RoundName(1) == "Новое", "Custom interval save lost names");
+            }
+            finally { w.Close(); allowReduction = false; }
+            string zip = Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "tabata-names.zip");
+            BackupStore.ExportAll(zip, Load(), new ReminderDocument());
+            ConfigStore.Save(new AppConfig()); BackupStore.RestoreAll(zip);
+            AppConfig restored = Load();
+            Assert(restored.TabataSettings.RoundName(1) == "Новое" && restored.TabataSettings.Rounds == 2 &&
+                restored.TabataPresets[0].Intervals.Rounds == 1 && restored.TabataPresets[0].Intervals.RoundName(1) == "Новое",
+                "Backup lost named draft or preset");
         });
     }
 
@@ -811,6 +947,7 @@ public static class CountdownTests
             } finally { w.Close(); }
         }); }
         TestTabata();
+        TestTabataNames();
         TestTimerTabOrder();
         Console.WriteLine("Timer scenarios passed=" + passed + "; failed=" + failed); app.Shutdown(); if (failed != 0) throw new Exception("Timer failures: " + failed);
     }

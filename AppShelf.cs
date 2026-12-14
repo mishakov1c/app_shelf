@@ -2990,7 +2990,7 @@ namespace AppShelf
     // PACKAGE11_ENGINE_END
 
     [DataContract]
-    internal sealed class TabataIntervals
+    internal sealed class TabataIntervals : IExtensibleDataObject
     {
         internal const int MaxSeconds = 3599;
         internal const int MaxRounds = 64;
@@ -3004,7 +3004,17 @@ namespace AppShelf
         [DataMember(Name = "prepare")] internal int Prepare { get; private set; }
         [DataMember(Name = "cycleRest")] internal int CycleRest { get; private set; }
 
+        // Intervals are shared by the draft, a preset and a running workout.
+        // Never expose the backing array, including through AppConfig.Copy().
+        internal const int MaxRoundNameLength = 60;
+        [DataMember(Name = "roundNames", EmitDefaultValue = false)]
+        private string[] roundNames;
+        public ExtensionDataObject ExtensionData { get; set; }
+
         internal TabataIntervals(int work, int rest, int rounds, int cycles, int prepare, int cycleRest)
+            : this(work, rest, rounds, cycles, prepare, cycleRest, null) { }
+
+        internal TabataIntervals(int work, int rest, int rounds, int cycles, int prepare, int cycleRest, string[] names)
         {
             Work = work;
             Rest = rest;
@@ -3012,6 +3022,59 @@ namespace AppShelf
             Cycles = cycles;
             Prepare = prepare;
             CycleRest = cycleRest;
+            roundNames = NormalizeNames(names, false);
+        }
+
+        internal static bool ValidName(string name)
+        {
+            if (name == null || name.Length > MaxRoundNameLength) return false;
+            for (int i = 0; i < name.Length; i++)
+            {
+                if (Char.IsControl(name[i])) return false;
+                if (Char.IsSurrogate(name[i]))
+                {
+                    if (!Char.IsSurrogatePair(name, i)) return false;
+                    i++;
+                }
+            }
+            return true;
+        }
+
+        [OnDeserialized]
+        private void RestoreRoundNames(StreamingContext context)
+        {
+            // Invalid optional labels must not discard the preset or shift later rounds.
+            roundNames = NormalizeNames(roundNames, true);
+        }
+
+        private string[] NormalizeNames(string[] names, bool loading)
+        {
+            if (names == null || Rounds < 1 || Rounds > MaxRounds) return null;
+            int length = Math.Min(Rounds, names.Length);
+            string[] result = new string[length];
+            int used = 0;
+            bool invalid = names.Length > MaxRounds;
+            for (int i = 0; i < length; i++)
+            {
+                string name = names[i] ?? "";
+                if (!ValidName(name)) { name = ""; invalid = true; }
+                result[i] = name.Trim();
+                if (result[i].Length != 0) used = i + 1;
+            }
+            if (invalid)
+            {
+                if (!loading) throw new ArgumentException("Invalid Tabata roundNames.", "names");
+                ConfigStore.Log(new InvalidDataException("Invalid Tabata roundNames; invalid entries ignored."));
+            }
+            if (used == 0) return null;
+            Array.Resize(ref result, used);
+            return result;
+        }
+
+        internal string RoundName(int round)
+        {
+            return roundNames != null && round >= 1 && round <= Rounds && round <= roundNames.Length
+                ? roundNames[round - 1] : "";
         }
 
         internal bool IsValid
@@ -3026,8 +3089,9 @@ namespace AppShelf
     }
 
     [DataContract]
-    internal sealed class TabataPreset
+    internal sealed class TabataPreset : IExtensibleDataObject
     {
+        public ExtensionDataObject ExtensionData { get; set; }
         internal const string StandardKey = "@standard";
         internal const int MaxNameLength = 60;
         [DataMember(Name = "name")] internal string Name { get; private set; }
@@ -3067,6 +3131,17 @@ namespace AppShelf
         internal bool Paused { get; private set; }
         internal bool DelayedSample { get; private set; }
         internal bool Active { get { return Running || Paused; } }
+        internal string ExerciseName
+        {
+            get
+            {
+                if (Stage == TabataStage.Work) return Intervals.RoundName(Round);
+                if (Stage == TabataStage.Rest) return Intervals.RoundName(Round + 1);
+                if (Stage == TabataStage.CycleRest) return Intervals.RoundName(1);
+                return "";
+            }
+        }
+
         internal int FinishedRounds
         {
             get
@@ -3560,7 +3635,7 @@ namespace AppShelf
         private TabItem _tabataTab;
         private ObservableCollection<TabItem> _orderedTimerTabs;
         private TimerTabDrag _timerTabDrag;
-        private TextBlock _tabataStage, _tabataClock, _tabataCounts;
+        private TextBlock _tabataStage, _tabataClock, _tabataCounts, _tabataExercise;
         private ProgressBar _tabataProgress;
         private Button _tabataToggle;
         private int _tabataSoundGeneration;
@@ -8633,7 +8708,7 @@ namespace AppShelf
                     _pomodoroStage = null;
                     _pomodoroToggle = null;
                     _tabataTab = null;
-                    _tabataStage = _tabataClock = _tabataCounts = null;
+                    _tabataStage = _tabataClock = _tabataCounts = _tabataExercise = null;
                     _tabataProgress = null;
                     _tabataToggle = null;
                 };
@@ -8733,6 +8808,10 @@ namespace AppShelf
                 Brush color = stage == TabataStage.Work ? FluentUi.Green : stage == TabataStage.Rest ? FluentUi.Amber :
                     stage == TabataStage.CycleRest ? TabataCycleRestBrush : stage == TabataStage.Complete ? WhiteBrush : AccentBrush;
                 _tabataStage.Foreground = color;
+                string exercise = _tabataEngine.ExerciseName;
+                _tabataExercise.Visibility = exercise.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                _tabataExercise.Text = exercise.Length == 0 || stage == TabataStage.Work ? exercise :
+                    UiLanguage.T("Далее: ", "Next: ") + exercise;
                 _tabataClock.Text = CountdownClock(_tabataEngine.RemainingAt(DateTime.UtcNow)).Substring(3);
                 _tabataCounts.Text = UiLanguage.T("Раунд ", "Round ") + _tabataEngine.Round + "/" + _tabataEngine.Intervals.Rounds +
                     UiLanguage.T(" · Цикл ", " · Cycle ") + _tabataEngine.Cycle + "/" + _tabataEngine.Intervals.Cycles;
@@ -8806,6 +8885,15 @@ namespace AppShelf
             UpdateTabataUi();
         }
 
+        private bool ConfirmTabataReduction()
+        {
+            return MessageBox.Show(_timersWindow,
+                UiLanguage.T("В удаляемых раундах есть названия упражнений. Уменьшить число раундов и убрать эти названия?",
+                    "Removed rounds have exercise names. Reduce the round count and discard those names?"),
+                UiLanguage.T("Табата", "Tabata"), MessageBoxButton.YesNo, MessageBoxImage.Question,
+                MessageBoxResult.No) == MessageBoxResult.Yes;
+        }
+
         private FrameworkElement BuildTabataPage()
         {
             StackPanel panel = new StackPanel { Margin = new Thickness(10, 12, 10, 8) };
@@ -8815,6 +8903,12 @@ namespace AppShelf
             _tabataClock = Text("", 55, WhiteBrush);
             _tabataClock.FontWeight = FontWeights.Bold;
             panel.Children.Add(_tabataClock);
+            _tabataExercise = Text("", 21, WhiteBrush);
+            _tabataExercise.Tag = "TabataExercise";
+            _tabataExercise.FontWeight = FontWeights.SemiBold;
+            _tabataExercise.TextWrapping = TextWrapping.Wrap;
+            _tabataExercise.Visibility = Visibility.Collapsed;
+            panel.Children.Add(_tabataExercise);
             _tabataCounts = Text("", 13, WhiteBrush);
             panel.Children.Add(_tabataCounts);
             _tabataProgress = new ProgressBar { Height = 6, Margin = new Thickness(0, 6, 0, 8), Background = StrokeBrush };
@@ -8845,6 +8939,52 @@ namespace AppShelf
             TextBox cycleRest = TimerNumberBox(secondRow, UiLanguage.T("Между циклами", "Between cycles"), 60, 1, TabataIntervals.MaxSeconds, "TabataCycleRest");
             TextBlock message = Text("", 12, FluentUi.Amber);
             message.TextWrapping = TextWrapping.Wrap;
+            // The editor is a draft. Typing a smaller count (including an
+            // intermediate digit) never destroys hidden names or changes a preset.
+            string[] names = new string[TabataIntervals.MaxRounds];
+            StackPanel exerciseRows = new StackPanel();
+            ScrollViewer editor = new ScrollViewer { Content = exerciseRows, MaxHeight = 210,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed,
+                Margin = new Thickness(0, 0, 0, 6), Tag = "TabataExercisesEditor" };
+            settings.Children.Add(editor);
+            Button exercises = null;
+            Action updateCaption = delegate
+            {
+                int count = 0;
+                foreach (string value in names) if (!String.IsNullOrWhiteSpace(value)) count++;
+                exercises.Content = UiLanguage.T("Упражнения", "Exercises") + (count == 0 ? "" : " (" + count + ")");
+            };
+            Action renderExercises = delegate
+            {
+                if (editor.Visibility != Visibility.Visible) return;
+                int count;
+                if (!TryTimerPart(rounds.Text, 1, TabataIntervals.MaxRounds, out count)) return;
+                exerciseRows.Children.Clear();
+                for (int i = 0; i < count; i++)
+                {
+                    int index = i;
+                    string label = UiLanguage.T("Раунд ", "Round ") + (i + 1);
+                    DockPanel row = new DockPanel { Margin = new Thickness(0, 0, 8, 4) };
+                    TextBlock number = Text(label, 12, MutedBrush);
+                    number.Width = 76;
+                    row.Children.Add(number);
+                    TextBox input = new TextBox { Text = names[i] ?? "", MaxLength = TabataIntervals.MaxRoundNameLength,
+                        Tag = "TabataRoundName" + (i + 1), VerticalContentAlignment = VerticalAlignment.Center };
+                    System.Windows.Automation.AutomationProperties.SetName(input, label);
+                    input.TextChanged += delegate { names[index] = input.Text; updateCaption(); };
+                    row.Children.Add(input);
+                    exerciseRows.Children.Add(row);
+                }
+            };
+            exercises = TimerPresetButton("", "TabataExercises", delegate
+            {
+                editor.Visibility = editor.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+                renderExercises();
+            });
+            exercises.ToolTip = UiLanguage.T("Названия повторяются в каждом цикле. Сохраните интервалы или обновите пресет.",
+                "Names repeat each cycle. Save intervals or update the preset to keep them.");
+            rounds.TextChanged += delegate { renderExercises(); };
+
             Func<TabataIntervals> read = delegate
             {
                 int w, r, rn, c, p, cr;
@@ -8854,7 +8994,23 @@ namespace AppShelf
                     TryTimerPart(cycles.Text, 1, TabataIntervals.MaxCycles, out c) &&
                     TryTimerPart(prepare.Text, 0, TabataIntervals.MaxSeconds, out p) &&
                     TryTimerPart(cycleRest.Text, 1, TabataIntervals.MaxSeconds, out cr))
-                    return new TabataIntervals(w, r, rn, c, p, cr);
+                {
+                    for (int i = 0; i < rn; i++)
+                    {
+                        if (TabataIntervals.ValidName(names[i] ?? "")) continue;
+                        message.Text = UiLanguage.T("Проверьте название упражнения в раунде ", "Check the exercise name in round ") + (i + 1);
+                        return null;
+                    }
+                    for (int i = rn; i < names.Length; i++)
+                    {
+                        if (String.IsNullOrWhiteSpace(names[i])) continue;
+                        if (!ConfirmTabataReduction()) return null;
+                        break;
+                    }
+                    var result = new TabataIntervals(w, r, rn, c, p, cr, names);
+                    if (_config.TabataSettings != null) result.ExtensionData = _config.TabataSettings.ExtensionData;
+                    return result;
+                }
                 message.Text = UiLanguage.T("Интервалы: 1–3599 с; подготовка: 0–3599 с; раунды: 1–64; циклы: 1–32.",
                     "Intervals: 1–3599 s; preparation: 0–3599 s; rounds: 1–64; cycles: 1–32.");
                 return null;
@@ -8867,17 +9023,26 @@ namespace AppShelf
                 cycles.Text = intervals.Cycles.ToString();
                 prepare.Text = intervals.Prepare.ToString();
                 cycleRest.Text = intervals.CycleRest.ToString();
+                for (int i = 0; i < names.Length; i++) names[i] = intervals.RoundName(i + 1);
+                updateCaption();
+                renderExercises();
                 message.Text = "";
             };
             Button reset = ActionButton(UiLanguage.T("Сброс", "Reset"), false);
             reset.Tag = "TabataReset";
             reset.Click += delegate { ResetTabata(); fill(_tabataEngine.Intervals); };
             controls.Children.Add(reset);
+            controls.Children.Add(exercises);
             _tabataToggle.Click += delegate
             {
                 TabataIntervals draft = _tabataEngine.Active ? _tabataEngine.Intervals : read();
                 if (draft == null) return;
                 message.Text = "";
+                if (!_tabataEngine.Active)
+                {
+                    Array.Clear(names, draft.Rounds, names.Length - draft.Rounds);
+                    updateCaption();
+                }
                 ToggleTabata(draft);
             };
 
@@ -8930,7 +9095,11 @@ namespace AppShelf
                     return;
                 }
                 TabataPreset preset = new TabataPreset(title, intervals);
-                if (edit) pending.TabataPresets[current] = preset;
+                if (edit)
+                {
+                    preset.ExtensionData = pending.TabataPresets[current].ExtensionData;
+                    pending.TabataPresets[current] = preset;
+                }
                 else pending.TabataPresets.Add(preset);
                 pending.SelectedTabataPreset = title;
                 pending.TabataSettings = intervals;
