@@ -351,6 +351,370 @@ public static class WorkoutJournalProbe
         Check(chart.HorizontalOffset > 0 && Shows(bars.Children[12], "144"), "newest training day accessible");
     }
 
+    // Only the account/provider dependency is in memory. The entry point, WPF
+    // controls, durable profile, background requests and conflict handlers are real.
+    private sealed class SyntheticCloud
+    {
+        private const string Space = "00000000-0000-4000-8000-000000000001";
+        private const string Workout = "00000000-0000-4000-8000-000000000002";
+        internal readonly Dictionary<string,string> Items = new Dictionary<string,string>();
+        internal readonly System.Threading.ManualResetEvent Entered = new System.Threading.ManualResetEvent(false);
+        internal readonly System.Threading.ManualResetEvent Proceed = new System.Threading.ManualResetEvent(true);
+        internal volatile bool Offline, Switched;
+        internal int Uploads;
+
+        internal void Add(int number, int reps)
+        {
+            string id = "00000000-0000-4000-8000-0000000000" + number;
+            string parents = number == 10 ? "[]" : "[\"00000000-0000-4000-8000-000000000010\"]";
+            string value = reps == 0 ? "null" : "{\"id\":\"" + Workout +
+                "\",\"localDate\":\"2031-02-01\",\"updatedAtUtc\":\"2031-02-01T04:05:06.123456789Z\"," +
+                "\"entries\":[{\"exerciseId\":\"00000000-0000-4000-8000-000000000003\",\"nameAtTime\":\"Remote-A\"," +
+                "\"sets\":[{\"reps\":" + reps + ",\"weightGrams\":null}]}],\"restSeconds\":91,\"future\":{\"flag\":true}}";
+            Items.Add("phw1-" + id + ".json", "{\"schemaVersion\":1,\"spaceId\":\"" + Space + "\",\"eventId\":\"" +
+                id + "\",\"workoutId\":\"" + Workout + "\",\"parents\":" + parents + ",\"workout\":" + value + "}");
+        }
+
+        internal void Block() { Entered.Reset(); Proceed.Reset(); }
+
+        internal void Provide(object editor)
+        {
+            Type endpointType = Host.GetType("AppShelf.Workouts.WorkoutEndpoint",true);
+            object endpoint = endpointType.GetConstructors(Private).Single().Invoke(new object[] {
+                "webdav", Space, "synthetic",
+                new Func<bool>(() => !Switched),
+                new Func<string>(delegate { if (Offline) throw new IOException("synthetic-offline"); return Space; }),
+                new Action<bool>(delegate { }),
+                new Func<IList<string>>(delegate {
+                    Entered.Set();
+                    if (!Proceed.WaitOne(12000)) throw new TimeoutException();
+                    return Items.Keys.ToList();
+                }),
+                new Func<string,string>(name => Items[name]),
+                new Action<string,string>(delegate(string name, string body) {
+                    if (!name.StartsWith("phw1-") || name.Contains("/") || !name.EndsWith(".json")) throw new InvalidDataException();
+                    if (!Items.ContainsKey(name)) { Items.Add(name,body); Uploads++; }
+                })
+            });
+            var field = editor.GetType().GetField("selectedCloud",Private);
+            field.SetValue(editor, System.Linq.Expressions.Expression.Lambda(field.FieldType,
+                System.Linq.Expressions.Expression.Constant(endpoint,endpointType)).Compile());
+        }
+    }
+
+    private static void PumpUntil(Func<bool> done)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(15);
+        while (!done())
+        {
+            Drain();
+            if (DateTime.UtcNow > deadline) throw new TimeoutException("WPF sync did not finish in time.");
+            System.Threading.Thread.Sleep(10);
+        }
+        Drain();
+    }
+
+    private static string ObjectAddress(object store, bool dav, string name)
+    {
+        try
+        {
+            MethodInfo method = store.GetType().GetMethod(dav ? "ObjectUrl" : "LinkRequest",Private);
+            object[] args = dav ? new object[] {name} : new object[] {"download",name,null};
+            return Uri.UnescapeDataString(method.Invoke(store,args).ToString());
+        }
+        catch (TargetInvocationException error)
+        {
+            if (error.InnerException is InvalidDataException) return null;
+            throw;
+        }
+    }
+
+    private static void ProviderRequests(object settings, bool dav, string name)
+    {
+        // Only construct requests. All responses come from this recorder; no
+        // live account, DNS resolution or HTTP connection is ever needed.
+        int calls = 0;
+        bool incomplete = false, foreign = false;
+        string folder = "/Synthetic/workout-v1/";
+        var utf8 = new System.Text.UTF8Encoding(false, true);
+        Func<System.Net.HttpWebRequest,byte[],int,int[],byte[]> record = delegate(
+            System.Net.HttpWebRequest request, byte[] body, int limit, int[] expected)
+        {
+            calls++;
+            Uri address = request.RequestUri;
+            string verb = request.Method;
+            bool api = address.Host == "cloud-api.yandex.net";
+            if (request.AllowAutoRedirect || address.Scheme != "https" ||
+                (request.Headers["Authorization"] != null) != (api || dav))
+                throw new Exception("Unsafe credential route.");
+            if (dav)
+            {
+                if (address.Host != "example.invalid" || !address.AbsolutePath.StartsWith(folder,StringComparison.Ordinal))
+                    throw new Exception("Unexpected WebDAV directory.");
+                if (verb == "MKCOL" && address.AbsolutePath == folder && expected.Contains(405)) return null;
+                if (verb == "PROPFIND" && request.Headers["Depth"] == "1")
+                {
+                    string entry = "<d:response><d:href>{0}</d:href><d:propstat><d:status>HTTP/1.1 200 OK</d:status>" +
+                        "<d:prop><d:resourcetype>{1}</d:resourcetype></d:prop></d:propstat></d:response>";
+                    return utf8.GetBytes("<d:multistatus xmlns:d='DAV:'>" +
+                        (incomplete ? "" : String.Format(entry,folder,"<d:collection/>")) +
+                        String.Format(entry,(foreign ? "https://other.invalid" : "") + folder + name,"") +
+                        "</d:multistatus>");
+                }
+                if (address.AbsolutePath != folder + name) throw new Exception("Unexpected WebDAV filename.");
+                if (verb == "PUT" && (request.Headers["If-None-Match"] != "*" || !expected.Contains(412)))
+                    throw new Exception("WebDAV did not request create-only.");
+            }
+            else if (api)
+            {
+                string query = Uri.UnescapeDataString(address.Query);
+                if (!query.StartsWith("?path=disk:/Synthetic/workout-v1",StringComparison.Ordinal))
+                    throw new Exception("Unexpected Disk directory.");
+                if (verb == "PUT" && expected.Contains(409)) return null;
+                if (address.AbsolutePath.EndsWith("/resources",StringComparison.Ordinal))
+                {
+                    return utf8.GetBytes("{\"type\":\"dir\",\"_embedded\":{\"total\":1,\"offset\":" +
+                        (incomplete ? "3" : "0") + ",\"items\":[{\"type\":\"file\",\"name\":\"" + name + "\"}]}}");
+                }
+                bool upload = address.AbsolutePath.EndsWith("/upload",StringComparison.Ordinal);
+                if (!query.Contains("/" + name) || (upload && !query.EndsWith("&overwrite=false",StringComparison.Ordinal)))
+                    throw new Exception("Unexpected Disk filename or overwrite flag.");
+                return utf8.GetBytes("{\"href\":\"https://" + (foreign ? "other.invalid" : "test.yandex.net") +
+                    "/object\",\"method\":\"" + (upload ? "PUT" : "GET") + "\"}");
+            }
+            else if (address.Host != "test.yandex.net") throw new Exception("Unexpected content host.");
+            if (verb == "PUT" && utf8.GetString(body) == "{}") return null;
+            if (verb == "GET" && limit == 1048576) return utf8.GetBytes("{}");
+            throw new Exception("Unexpected workout request.");
+        };
+        Type type = Host.GetType("AppShelf.Workouts.WorkoutFolder",true);
+        object child = Activator.CreateInstance(type,Private,null,new object[] {settings,true,record},null);
+        MethodInfo list = type.GetMethod("ListNames"), read = type.GetMethod("Read");
+        var names = (IList<string>)list.Invoke(child,null);
+        type.GetMethod("CreateIfAbsent").Invoke(child,new object[] {name,"{}"});
+        string text = (string)read.Invoke(child,new object[] {name});
+        string provider = dav ? "WebDAV" : "Yandex Disk";
+        Check(names.SequenceEqual(new [] {name}) && text == "{}" && calls == (dav ? 4 : 6),
+            provider + " synthetic create-only route, inventory, upload and safe read-back");
+        bool badPage = false, badHost = false;
+        incomplete = true;
+        try { list.Invoke(child,null); }
+        catch (TargetInvocationException e) { badPage = e.InnerException is InvalidDataException; }
+        incomplete = false;
+        foreign = true;
+        try { if (dav) list.Invoke(child,null); else read.Invoke(child,new object[] {name}); }
+        catch (TargetInvocationException e) { badHost = e.InnerException is InvalidDataException; }
+        Check(badPage && badHost,provider + " rejects partial inventory and foreign hosts before any transfer");
+    }
+
+    private static void VerifyCredentialScope(MainWindow main, object saved, bool dav)
+    {
+        Type settingsType = saved.GetType();
+        var provider = new ComboBox { ItemsSource = new [] {"A","B","C","D"} };
+        provider.SelectedIndex = dav ? 3 : 2;
+        var folder = new TextBox { Text = (string)settingsType.GetField("FolderUrl").GetValue(saved) };
+        var user = new TextBox { Text = (string)settingsType.GetField("Username").GetValue(saved) };
+        var input = new PasswordBox();
+        MethodInfo form = typeof(MainWindow).GetMethod("ReadReminderSyncForm",Private);
+        MethodInfo identity = Host.GetType("AppShelf.Workouts.WorkoutEndpoint",true).GetMethod("BindingIdentity",Static);
+        const string deviceId = "00000000-0000-4000-8000-000000000033";
+        FieldInfo envelope = settingsType.GetField("ProtectedPassword");
+        Func<object,string> scope = settings => (string)identity.Invoke(null,
+            new object[] {folder.Text,user.Text,deviceId,envelope.GetValue(settings)});
+        object[] args = {provider,folder,user,input,saved};
+        object unchanged = form.Invoke(main,args);
+        // Same DataContract serializer as Settings.Save(), kept in memory so
+        // the launcher never gets a configured account or background request.
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(settingsType);
+        using (var buffer = new MemoryStream())
+        {
+            serializer.WriteObject(buffer,unchanged);
+            buffer.Position = 0;
+            unchanged = serializer.ReadObject(buffer);
+        }
+        input.Password = "replacement-synthetic";
+        object replaced = form.Invoke(main,args);
+        input.Clear();
+        Check(Object.Equals(envelope.GetValue(unchanged),envelope.GetValue(saved)) &&
+            scope(unchanged) == scope(saved) && scope(replaced) != scope(saved),
+            (dav ? "WebDAV" : "Yandex Disk") + " real settings form preserves opt-in on an ordinary save but renews it after credential change");
+    }
+
+    private static void ProviderPaths(MainWindow main)
+    {
+        // Synthetic credentials and a recording transport only.
+        string marker = "ph-space-v1.json", name = "phw1-00000000-0000-4000-8000-000000000010.json";
+        Type settingsType = Host.GetType("AppShelf.ReminderSyncSettings",true);
+        object protectedValue = Host.GetType("AppShelf.ReminderSyncSecret",true).GetMethod("Protect",Static)
+            .Invoke(null,new object[] {"synthetic"});
+        foreach (bool dav in new [] {true,false})
+        {
+            object settings = Activator.CreateInstance(settingsType,true);
+            string provider = dav ? "webdav" : "yandex";
+            string folder = dav ? "https://example.invalid/Synthetic" : "disk:/Synthetic";
+            settingsType.GetField("Provider").SetValue(settings,provider);
+            settingsType.GetField("FolderUrl").SetValue(settings,folder);
+            settingsType.GetField("Username").SetValue(settings,dav ? "synthetic" : "yandex");
+            settingsType.GetField("ProtectedPassword").SetValue(settings,protectedValue);
+            object parent = settingsType.GetMethod("CreateStore",Private).Invoke(settings,null);
+            object child = Host.GetType("AppShelf.Workouts.WorkoutFolder",true).GetMethod("Open",Static).Invoke(null,new object[] {settings,false});
+            Check(ObjectAddress(parent,dav,marker).Contains(folder + "/" + marker) && ObjectAddress(parent,dav,name) == null &&
+                ObjectAddress(child,dav,name).Contains(folder + "/workout-v1/" + name) &&
+                ObjectAddress(child,dav,marker) == null && ObjectAddress(child,dav,"../" + name) == null,
+                provider + " parent and workout folders have disjoint addressing policies");
+            ProviderRequests(settings,dav,name);
+            VerifyCredentialScope(main,settings,dav);
+        }
+    }
+
+    private static void CloudRoute(MainWindow main, Window w)
+    {
+        Click(w, "CloudTab");
+        string preference = Path.Combine(Path.GetDirectoryName(FilePath),"cloud-v1.json");
+        byte[] original = File.ReadAllBytes(FilePath);
+        Func<string[]> copies = () => Directory.GetFiles(Path.GetDirectoryName(FilePath),"before-sync-*.json");
+        var now = (Button)w.FindName("CloudNow");
+        var note = (TextBlock)w.FindName("CloudStatus");
+        Check(!now.IsEnabled && !File.Exists(preference), "sync is a separate opt-in in the launched journal");
+        Click(w, "CloudToggle");
+        Check(note.Text.Contains("Connect a cloud") && !File.Exists(preference), "no cloud configured; no implicit enable or upload");
+        object editor = typeof(MainWindow).GetField("_workoutEditor",Private).GetValue(main);
+        var cloud = new SyntheticCloud();
+        cloud.Add(10,83);
+        cloud.Provide(editor);
+        FieldInfo running = editor.GetType().GetField("running",Private);
+        Action wait = delegate { PumpUntil(() => running.GetValue(editor) == null); w.UpdateLayout(); };
+        Answer(delegate { Click(w,"CloudToggle"); },false);
+        Check(!now.IsEnabled && !File.Exists(preference) && cloud.Uploads == 0, "declining connection sends nothing");
+        Check(copies().Length == 0, "no local import copy before consent");
+        Click(w,"WorkoutTab"); Click(w,"AddSetButton"); Click(w,"CloudTab");
+        Answer(delegate { Click(w,"CloudToggle"); },true); wait();
+        Trace("synthetic connection: status=" + note.Text + ", enabled=" + now.IsEnabled +
+            ", consent=" + File.Exists(preference) + ", sent=" + cloud.Uploads + ", inventory=" + cloud.Items.Count);
+        Check(now.IsEnabled && note.Text == "Journal synchronized." && File.Exists(preference) &&
+            File.ReadAllText(FilePath).Contains("Remote-A") && File.ReadAllText(FilePath).Contains("Synthetic-A") &&
+            cloud.Uploads == 15 && cloud.Items.Count == 16, "opt-in merges both histories through the real journal window");
+        Click(w,"WorkoutTab");
+        Check(Cell(w,0,5).Text == "", "sync preserves extra empty set columns");
+        Click(w,"CloudTab");
+        Click(w,"CloudNow"); wait();
+        Check(cloud.Uploads == 15, "manual exchange is idempotent");
+        Check(copies().Length == 1 && File.ReadAllBytes(copies()[0]).SequenceEqual(original),
+            "first WPF import retains exact local journal once across manual sync");
+        cloud.Add(11,89); cloud.Add(12,0);
+        Click(w,"CloudNow"); wait();
+        ListBox versions = (ListBox)w.FindName("CloudVariants");
+        Check(versions.IsVisible && versions.Items.Count == 2 && Shows(versions,"Remote-A") && Shows(versions,"Deleted workout") &&
+            !((Button)w.FindName("CloudResolve")).IsEnabled, "conflict shows edit and deletion without preselecting a winner");
+        versions.SelectedIndex = 0; Drain();
+        Answer(delegate { Click(w,"CloudResolve"); },true); wait();
+        Check(!versions.IsVisible && cloud.Uploads == 16 && File.ReadAllText(FilePath).Contains("\"reps\":89") &&
+            File.ReadAllText(FilePath).Contains("\"future\""), "explicit resolution retains the chosen workout and unknown fields");
+
+        cloud.Offline = true;
+        Click(w,"HistoryTab"); Click(w,"NewButton"); Cell(w,0,0).Text = "Offline-X"; Cell(w,0,1).Text = "97";
+        Click(w,"SaveButton"); wait(); Click(w,"CloudTab");
+        Check(File.ReadAllText(FilePath).Contains("Offline-X") && note.Text.Contains("Sync incomplete") &&
+            !note.Text.Contains("synthetic-offline") && now.IsEnabled && cloud.Uploads == 16,
+            "offline save remains local, reports safe error and does not disconnect");
+        cloud.Offline = false;
+        Click(w,"CloudNow"); wait();
+        Check(cloud.Uploads == 17 && cloud.Items.Values.Any(x => x.Contains("Offline-X")), "retry posts only the saved offline workout");
+
+        string saved = File.ReadAllText(FilePath);
+        cloud.Block(); Click(w,"CloudNow"); PumpUntil(() => cloud.Entered.WaitOne(0));
+        Click(w,"WorkoutTab"); Cell(w,0,0).Text = "Unsaved-X";
+        cloud.Proceed.Set(); wait();
+        Check(Cell(w,0,0).Text == "Unsaved-X" && File.ReadAllText(FilePath) == saved && cloud.Uploads == 17,
+            "in-flight sync result cannot overwrite a draft");
+        Answer(delegate { Click(w,"CancelButton"); },true); wait();
+        Click(w,"CloudTab"); cloud.Block(); Click(w,"CloudNow"); PumpUntil(() => cloud.Entered.WaitOne(0));
+        cloud.Switched = true; cloud.Proceed.Set(); wait();
+        Check(note.Text.Contains("Cloud changed") && now.IsEnabled && File.ReadAllText(FilePath) == saved && cloud.Uploads == 17,
+            "account change aborts an in-flight pass without toggling opt-in");
+        Click(w,"CloudToggle");
+        Check(!now.IsEnabled && File.ReadAllText(FilePath) == saved && cloud.Items.Count == 20,
+            "explicit opt-out preserves both histories");
+        Check(copies().Length == 1 && File.ReadAllBytes(copies()[0]).SequenceEqual(original),
+            "resolution, offline edit, retry and disconnect retain the first copy");
+        string archive = Path.Combine(Folder,"after-sync.zip");
+        BackupStore.ExportAll(archive,Read(),new ReminderDocument());
+        using (ZipArchive zip = new ZipArchive(File.OpenRead(archive),ZipArchiveMode.Read))
+            Check(zip.GetEntry("apps.json") != null && zip.Entries.All(entry =>
+                entry.FullName.IndexOf("journal",StringComparison.OrdinalIgnoreCase) < 0 &&
+                entry.FullName.IndexOf("before-sync-",StringComparison.OrdinalIgnoreCase) < 0 &&
+                entry.Name.IndexOf("cloud-",StringComparison.OrdinalIgnoreCase) != 0),
+                "ordinary profile ZIP excludes the journal, cloud state and local import copy");
+        cloud.Entered.Close(); cloud.Proceed.Close();
+    }
+
+    // A clean process and a separate temporary profile. The exact journal bytes
+    // below came from the beta.15 serializer at 2ea7e9c, using synthetic data.
+    private static void UpgradeFromBeta15()
+    {
+        Trace("beta.15 profile: one workout, one reminder, timer widget beside a retired GIF");
+        ru = false;
+        string folder = Path.GetDirectoryName(FilePath);
+        Directory.CreateDirectory(folder);
+        const string legacy = @"{""schemaVersion"":1,""exercises"":[{""id"":""b11e51cc-a73b-47e1-b264-78970bb0857e"",""name"":""Test W""}],""workouts"":[{""id"":""22bbbf66-27a4-47cc-9c42-5d90182c1c42"",""localDate"":""2026-02-01"",""updatedAtUtc"":""2026-02-01T07:00:00.000Z"",""entries"":[{""exerciseId"":""b11e51cc-a73b-47e1-b264-78970bb0857e"",""nameAtTime"":""Test W"",""sets"":[{""reps"":9,""weightGrams"":1500}]}],""restSeconds"":75}]}";
+        byte[] source = new System.Text.UTF8Encoding(false).GetBytes(legacy);
+        File.WriteAllBytes(FilePath,source);
+        var config = new AppConfig { ShowWorkoutJournal = true, InterfaceLanguage = "en-US",
+            ShowWeather = false, ShowNetwork = false, MinimizeToTray = false, CloseToTray = false,
+            AutomaticBackupsEnabled = false, RdpKeepAwake = false, AutoCheckUpdatesAtStartup = false,
+            AutoCheckCoreUpdates = false, AutoCheckPluginUpdates = false, CheckBetaUpdates = true,
+            CountdownDurationSeconds = 253, GroupingEnabled = true, GroupLayoutMode = "canvas" };
+        config.Groups.Add("Synthetic group");
+        ConfigStore.Save(config);
+        File.WriteAllText(Path.Combine(Folder,"plugins-settings.json"),
+            @"{""version"":1,""widgetGroups"":[{""number"":7,""title"":""Timers"",""zone"":""middle-right"",""order"":2,""widgets"":[
+            {""pluginId"":""appshelf.core"",""widgetId"":""gif"",""builtIn"":true,""version"":""1.0.0"",""title"":""GIF"",""size"":""half-horizontal"",""row"":0,""column"":0},
+            {""pluginId"":""appshelf.core"",""widgetId"":""countdown"",""builtIn"":true,""version"":""1.0.0"",""title"":""Countdown"",""size"":""half-horizontal"",""row"":1,""column"":0}]}]}");
+        Check(ReminderStore.FilePath == Path.Combine(Folder,"reminders.json"),"isolated reminder file for upgrade");
+        var reminders = new ReminderDocument { HistoryStartedLocal = ReminderStore.ToValue(DateTime.Today.AddDays(-1)) };
+        reminders.Reminders.Add(new ReminderItem { Id = "synthetic-daily", Title = "Synthetic daily",
+            Active = true, Repeat = "daily", DueLocal = ReminderStore.ToValue(DateTime.Today.AddDays(10).AddHours(9)) });
+        ReminderStore.Save(reminders);
+        byte[] priorReminders = File.ReadAllBytes(ReminderStore.FilePath);
+        MainWindow main = Start();
+        Window w = Open(main);
+        Click(w,"HistoryTab");
+        Check(((ListBox)w.FindName("HistoryList")).Items.Count == 1 && History(w,"edit","Test W").IsVisible &&
+            File.ReadAllBytes(FilePath).SequenceEqual(source) && !File.Exists(Path.Combine(folder,"cloud-v1.json")),
+            "upgrade: exact beta.15 journal opens via the launcher with sync still off");
+        var cloud = new SyntheticCloud();
+        cloud.Add(10,83);
+        object editor = typeof(MainWindow).GetField("_workoutEditor",Private).GetValue(main);
+        cloud.Provide(editor);
+        FieldInfo running = editor.GetType().GetField("running",Private);
+        Click(w,"CloudTab");
+        Answer(delegate { Click(w,"CloudToggle"); },true);
+        PumpUntil(() => running.GetValue(editor) == null);
+        Check(((TextBlock)w.FindName("CloudStatus")).Text == "Journal synchronized." && cloud.Uploads == 1 &&
+            cloud.Items.Count == 2 && cloud.Items.Values.Any(x => x.Contains("22bbbf66-27a4-47cc-9c42-5d90182c1c42") &&
+            x.Contains("b11e51cc-a73b-47e1-b264-78970bb0857e") && x.Contains("\"restSeconds\":75")),
+            "upgrade: exact legacy workout and exercise UUIDs and rest uploaded once to the test endpoint");
+        Click(w,"CloudNow"); PumpUntil(() => running.GetValue(editor) == null);
+        Click(w,"CloudToggle"); w.Close(); main.Close(); Drain();
+        main = Start(); w = Open(main); Click(w,"HistoryTab");
+        Check(((ListBox)w.FindName("HistoryList")).Items.Count == 2 && History(w,"edit","Remote-A").IsVisible &&
+            cloud.Uploads == 1 && File.ReadAllBytes(Directory.GetFiles(folder,"before-sync-*.json").Single()).SequenceEqual(source),
+            "upgrade: both workouts and one immutable pre-import copy after repeat, disconnect and restart");
+        Click(History(w,"edit","Test W")); Drain();
+        Check(Cell(w,0,1).Text == "9" && Cell(w,0,4).Text == "1.5" &&
+            ((TextBox)w.FindName("RestEditor")).Text == "1:15","upgrade: legacy set, weight and rest in the editor");
+        object widgets = typeof(MainWindow).GetField("_pluginWidgets",Private).GetValue(main);
+        MethodInfo contains = widgets.GetType().GetMethod("Contains",Private);
+        AppConfig after = Read();
+        Check((bool)contains.Invoke(widgets,new object[] {"@core","countdown"}) &&
+            !(bool)contains.Invoke(widgets,new object[] {"@core","gif"}) &&
+            after.WidgetGroups.Single().Widgets.Any(p => p.BuiltIn && p.WidgetId == "countdown" && p.Row == 1) &&
+            after.ShowWorkoutJournal && after.CheckBetaUpdates && after.CountdownDurationSeconds == 253 &&
+            after.Groups.Contains("Synthetic group") && File.ReadAllBytes(ReminderStore.FilePath).SequenceEqual(priorReminders),
+            "upgrade: timer widget, group, settings and unrelated daily reminder survive; no built-in GIF");
+        w.Close(); main.Close(); cloud.Entered.Close(); cloud.Proceed.Close();
+    }
+
     private static void Exercise()
     {
         string plugin = Path.Combine(Folder, "Plugins", "Data", "appshelf.workout", "journal.json");
@@ -502,6 +866,8 @@ public static class WorkoutJournalProbe
             "restart and language change preserve optional rest");
         SameDay(w);
         DenseChart(w);
+        ProviderPaths(main);
+        CloudRoute(main, w);
         w.Close(); main.Close();
     }
 
@@ -516,20 +882,21 @@ public static class WorkoutJournalProbe
     }
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
         using (var watchdog = new System.Threading.Timer(delegate { Fail("probe exceeded 120 seconds"); }, null, 120000, -1))
         {
             try
             {
-                Run();
+                if (args.Length != 0 && (args.Length != 1 || args[0] != "--beta15")) throw new ArgumentException();
+                Run(args.Length == 1);
                 return 0;
             }
             catch (Exception ex) { Fail(ex.ToString()); return 1; }
         }
     }
 
-    private static void Run()
+    private static void Run(bool upgrade)
     {
         Directory.CreateDirectory(Folder);
         Host.GetType("AppShelf.AppProfile", true).GetMethod("Configure", Static).Invoke(null, new object[] { Folder });
@@ -552,9 +919,10 @@ public static class WorkoutJournalProbe
                     Logical<Button>(w).Where(b => b.IsVisible).Select(b => Convert.ToString(b.Content)).Take(12)))));
         };
         stall.Start();
-        Exercise();
+        if (upgrade) UpgradeFromBeta15(); else Exercise();
         app.Shutdown();
         stall.Stop();
-        Console.WriteLine("PASS AppShelf Workout Journal Windows route: " + passed + " checks.");
+        Console.WriteLine((upgrade ? "PASS AppShelf beta.15 profile upgrade: " :
+            "PASS AppShelf Workout Journal Windows route: ") + passed + " checks.");
     }
 }

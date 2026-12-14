@@ -107,6 +107,7 @@
                     <Button Name="WorkoutTab" Width="120"/>
                     <Button Name="HistoryTab" Width="104" Margin="3,0,0,0"/>
                     <Button Name="ProgressTab" Width="112" Margin="3,0,0,0"/>
+                    <Button Name="CloudTab" Width="108" Margin="3,0,0,0"/>
                 </StackPanel>
             </Border>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -318,6 +319,35 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
+            </Grid>
+        </Grid>
+        <Grid Name="CloudPane" Grid.Row="1" Margin="0,14,0,10" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
+                    <Button Name="CloudToggle" Margin="0,0,8,0"/>
+                    <Button Name="CloudNow" Style="{StaticResource Blue}"/>
+                </StackPanel>
+                <TextBlock Name="CloudTitle" FontSize="17" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            </DockPanel>
+            <TextBlock Name="CloudInfo" Grid.Row="1" Margin="0,7,0,0" TextWrapping="Wrap" Foreground="#C4D5E9" FontSize="13"/>
+            <TextBlock Name="CloudStatus" Grid.Row="2" Margin="0,8,0,8" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <Grid Name="CloudChoices" Grid.Row="3" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <DockPanel Margin="0,0,0,8">
+                    <Button Name="CloudResolve" DockPanel.Dock="Right" Margin="10,0,0,0"/>
+                    <ComboBox Name="CloudConflict" MinHeight="34" VerticalAlignment="Center"/>
+                </DockPanel>
+                <ListBox Name="CloudVariants" Grid.Row="1" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" VirtualizingPanel.ScrollUnit="Pixel"/>
             </Grid>
         </Grid>
         <Border Grid.Row="2" BorderBrush="#30445E" BorderThickness="0,1,0,0" Padding="0,11,0,0">

@@ -37,7 +37,7 @@ namespace AppShelf.Workouts
         }
 
         // Copy-on-write: failed validation or I/O must not change the in-memory history.
-        private Journal Fork()
+        internal Journal Fork()
         {
             return new Journal { Exercises = new List<Exercise>(Exercises), Workouts = new List<Workout>(Workouts),
                 ExtensionData = ExtensionData };

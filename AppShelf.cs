@@ -4162,9 +4162,6 @@ namespace AppShelf
                 addBuiltIn.Items.Add(choice);
             }
             AddTimerWidgetCommands(addMenu, addBuiltIn);
-            MenuItem addGif = new MenuItem { Header = UiLanguage.T("Гифка", "GIF") };
-            addGif.Click += delegate { _pluginWidgets.AddCore(CoreWidgetSource.Gif); };
-            addBuiltIn.Items.Add(addGif);
             addMenu.Items.Add(addBuiltIn);
             MenuItem addWidget = new MenuItem { Header = UiLanguage.T("Виджет плагина…", "Plugin widget…"), Icon = FluentUi.MenuGlyph("puzzle") };
             addWidget.Click += delegate { ShowAddPluginWidget(); };
@@ -4172,8 +4169,6 @@ namespace AppShelf
             addMenu.Opened += delegate
             {
                 addBuiltIn.IsEnabled = addWidget.IsEnabled = _canSave && WidgetsInFreeLayout();
-                addGif.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(CoreWidgetSource.Gif);
-                addGif.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, CoreWidgetSource.Gif);
                 addWeather.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(CoreWidgetSource.Weather);
                 addWeather.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, CoreWidgetSource.Weather);
                 foreach (MenuItem choice in musicChoices)
@@ -9069,8 +9064,44 @@ namespace AppShelf
         private static readonly Brush TabataAccent = FluentUi.Brush("#BD9AFF");
         private static readonly FontFamily ClockFont = new FontFamily("Consolas, Courier New");
 
+        // A single, vector-scaled surface per timer page. Viewbox normally
+        // measures its child at infinity; give it a finite design width so
+        // wrapping, star columns and the compact breakpoint still work.
+        private sealed class TimerDisplay : Viewbox
+        {
+            internal const double EditorWidth = 1000;
+            private readonly double _designWidth;
+            private bool _editing;
+
+            internal TimerDisplay(FrameworkElement content, string key, double designWidth)
+            {
+                Tag = key + "Display";
+                Child = content;
+                _designWidth = designWidth;
+                Stretch = Stretch.Uniform;
+                HorizontalAlignment = HorizontalAlignment.Center;
+                VerticalAlignment = VerticalAlignment.Center;
+            }
+
+            internal void SetEditing(bool editing)
+            {
+                _editing = editing;
+                // Keep the editor at normal size and give its scrollable form
+                // the remaining height, even after maximizing the window.
+                StretchDirection = editing ? StretchDirection.DownOnly : StretchDirection.Both;
+                Grid.SetRowSpan(this, editing ? 1 : 2);
+            }
+
+            protected override Size MeasureOverride(Size constraint)
+            {
+                ((FrameworkElement)Child).Width = Math.Min(constraint.Width, _editing ? EditorWidth : _designWidth);
+                return base.MeasureOverride(constraint);
+            }
+        }
+
         private sealed class IntervalTimerFace : Grid
         {
+            internal readonly TimerDisplay Display;
             internal readonly TimerArc Ring;
             internal readonly TextBlock Clock = Text("", 45, WhiteBrush);
             internal readonly TextBlock Stage = Text("", 22, WhiteBrush);
@@ -9091,6 +9122,7 @@ namespace AppShelf
             {
                 _accent = accent;
                 Tag = key + "Face";
+                Display = new TimerDisplay(this, key, 744);
                 VerticalAlignment = VerticalAlignment.Center;
                 ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40, GridUnitType.Star) });
                 ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(60, GridUnitType.Star) });
@@ -9191,7 +9223,7 @@ namespace AppShelf
             internal void SetEditing(bool editing)
             {
                 _editing = editing;
-                SetRowSpan(this, editing ? 1 : 2);
+                Display.SetEditing(editing);
                 ArrangeFace();
             }
 
@@ -9276,14 +9308,14 @@ namespace AppShelf
 
         private Grid IntervalPage(IntervalTimerFace face, Border card)
         {
-            // Centre the dial and its open editor together on large displays.
-            Grid page = new Grid { MaxWidth = 1000, Margin = new Thickness(10, 8, 14, 8) };
+            Grid page = new Grid { Margin = new Thickness(10, 8, 14, 8) };
             page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             page.RowDefinitions.Add(new RowDefinition());
             Grid.SetRow(card, 1);
+            card.MaxWidth = TimerDisplay.EditorWidth;
             card.Visibility = Visibility.Collapsed;
             face.SetEditing(false);
-            page.Children.Add(face);
+            page.Children.Add(face.Display);
             page.Children.Add(card);
             return page;
         }
@@ -9675,7 +9707,7 @@ namespace AppShelf
 
         private FrameworkElement BuildCountdownPage()
         {
-            StackPanel panel = new StackPanel { Margin = new Thickness(10, 16, 10, 10) };
+            StackPanel panel = new StackPanel();
             DockPanel summary = new DockPanel();
             Image icon = TimerIcon("Countdown", 36);
             if (icon != null)
@@ -9723,7 +9755,7 @@ namespace AppShelf
             TextBlock soundHint = Text(UiLanguage.T("Звук настраивается в общих настройках AppShelf.", "Sound is configured in AppShelf settings."), 11, MutedBrush);
             soundHint.Margin = new Thickness(0, 12, 0, 0);
             panel.Children.Add(soundHint);
-            return panel;
+            return new TimerDisplay(panel, "Countdown", 500) { Margin = new Thickness(10, 16, 10, 10) };
         }
 
         private string PomodoroPhaseName()

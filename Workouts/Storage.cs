@@ -29,7 +29,7 @@ namespace AppShelf.Workouts
             }
         }
 
-        internal static T Decode<T>(byte[] data)
+        internal static T Decode<T>(byte[] data, int maxText = 65536)
         {
             if (data.Length == 0) throw new InvalidDataException();
             Utf8.GetCharCount(data); // Never silently repair invalid text from disk.
@@ -53,7 +53,7 @@ namespace AppShelf.Workouts
             }
             if (quoted || depth != 0) throw new InvalidDataException();
             XmlDictionaryReaderQuotas limits = new XmlDictionaryReaderQuotas {
-                MaxDepth = 32, MaxStringContentLength = 65536, MaxArrayLength = 262144,
+                MaxDepth = 32, MaxStringContentLength = maxText, MaxArrayLength = 262144,
                 MaxBytesPerRead = 16384, MaxNameTableCharCount = 65536
             };
             using (XmlDictionaryReader reader = JsonReaderWriterFactory.CreateJsonReader(
@@ -75,6 +75,13 @@ namespace AppShelf.Workouts
         private readonly string directory, path;
         private byte[] original;
         internal Journal Current { get; private set; }
+        internal string Folder { get { return directory; } }
+
+        internal bool IsCurrent()
+        {
+            byte[] disk = Read();
+            return original == null ? disk == null : disk != null && original.SequenceEqual(disk);
+        }
 
         internal Storage(string profileFolder)
         {
@@ -133,6 +140,11 @@ namespace AppShelf.Workouts
 
         internal void Commit(Journal next)
         {
+            CommitGuarded(next, null);
+        }
+
+        internal void CommitGuarded(Journal next, Action<byte[]> preserve)
+        {
             Rules.Validate(next);
             byte[] data = Wire.Encode(next);
             if (data.Length > Limit) throw new Problem(Fault.Large);
@@ -145,6 +157,9 @@ namespace AppShelf.Workouts
                 byte[] disk = Read();
                 if (original == null ? disk != null : disk == null || !original.SequenceEqual(disk))
                     throw new Problem(Fault.Changed);
+                // Under the same writer lock, after the stale-file check: the snapshot
+                // must contain the exact old bytes, not a reserialized journal.
+                if (preserve != null && disk != null && Current.Workouts.Count != 0) preserve(disk);
                 string temp = Path.Combine(directory, "journal." + Rules.Id() + ".tmp");
                 try
                 {

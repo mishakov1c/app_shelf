@@ -3209,6 +3209,30 @@ namespace AppShelf
             RefreshReminderViewsAfterMutation();
         }
 
+        // A shared vector, not another action in the row. Image supplies a
+        // native automation peer, while the schedule belongs to each occurrence.
+        private static readonly Lazy<DrawingImage> RepeatGlyph = new Lazy<DrawingImage>(delegate
+        {
+            Pen pen = new Pen(MutedBrush, 2) { StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+            Geometry arrows = Geometry.Parse("M3,11 V9 Q3,6 6,6 H21 M17,2 L21,6 17,10 " +
+                "M21,13 V15 Q21,18 18,18 H3 M7,14 L3,18 7,22");
+            DrawingImage source = new DrawingImage(new GeometryDrawing(null, pen, arrows));
+            source.Freeze();
+            return source;
+        });
+
+        private static Image ReminderRepeatIcon(string rule)
+        {
+            string label = UiLanguage.T("Повтор: ", "Repeat: ") + rule;
+            Image icon = new Image { Source = RepeatGlyph.Value, Width = 16, Height = 16,
+                Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Top,
+                Focusable = false, ToolTip = label, Stretch = Stretch.Uniform };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(icon, "reminder-repeat");
+            System.Windows.Automation.AutomationProperties.SetName(icon, label);
+            return icon;
+        }
+
         private void UpdateReminderList()
         {
             if (_remindersList == null || _reminderDocument == null) return;
@@ -3362,7 +3386,7 @@ namespace AppShelf
                 body.Children.Add(info);
                 TextBlock title = Text(item.Title, 14, ReminderStore.IsTaskClosed(item) ? MutedBrush : WhiteBrush);
                 title.FontWeight = FontWeights.SemiBold;
-                title.TextTrimming = TextTrimming.CharacterEllipsis;
+                title.TextWrapping = TextWrapping.Wrap;
                 info.Children.Add(title);
                 DateTime due;
                 ReminderStore.TryParse(item.DueLocal, out due);
@@ -3372,7 +3396,17 @@ namespace AppShelf
                     : UiLanguage.T(" · сработало, не выполнено", " · fired, not completed");
                 TextBlock summary = Text(due.ToString("dd.MM.yyyy HH:mm", CultureInfo.CurrentCulture) +
                     " · " + repeat + status, 11.5, MutedBrush);
-                info.Children.Add(summary);
+                summary.TextWrapping = TextWrapping.Wrap;
+                // A detached one-off can retain OccurrenceRepeat for history;
+                // only the rule on this row actually schedules another occurrence.
+                if (item.Repeat == "once") info.Children.Add(summary);
+                else
+                {
+                    DockPanel schedule = new DockPanel();
+                    schedule.Children.Add(ReminderRepeatIcon(repeat));
+                    schedule.Children.Add(summary);
+                    info.Children.Add(schedule);
+                }
             }
             if (_showReminderHistory && visibleCount < reminders.Count)
             {
