@@ -8926,7 +8926,7 @@ namespace AppShelf
             panel.Children.Add(controls);
 
             Border card = new Border { Background = TileBrush, BorderBrush = StrokeBrush, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8), Padding = new Thickness(12), Margin = new Thickness(0, 4, 0, 0) };
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 4, 0, 0) };
             DockPanel body = new DockPanel();
             card.Child = body;
             page.Children.Add(card);
@@ -8938,8 +8938,8 @@ namespace AppShelf
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             body.Children.Add(editor);
             settings.Children.Add(Text(UiLanguage.T("Интервалы в секундах", "Intervals in seconds"), 13, WhiteBrush));
-            WrapPanel firstRow = new WrapPanel { Margin = new Thickness(0, 6, 0, 6) };
-            WrapPanel secondRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            WrapPanel firstRow = new WrapPanel { Margin = new Thickness(0, 4, 0, 4) };
+            WrapPanel secondRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
             settings.Children.Add(firstRow);
             settings.Children.Add(secondRow);
             TextBox work = TimerNumberBox(firstRow, UiLanguage.T("Работа", "Work"), 20, 1, TabataIntervals.MaxSeconds, "TabataWork");
@@ -8953,7 +8953,7 @@ namespace AppShelf
             // The editor is a draft. Typing a smaller count (including an
             // intermediate digit) never destroys hidden names or changes a preset.
             string[] names = new string[TabataIntervals.MaxRounds];
-            StackPanel exerciseRows = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 6) };
+            StackPanel exerciseRows = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 4) };
             settings.Children.Add(exerciseRows);
             List<TextBox> fields = new List<TextBox>();
             Button repeat = TimerPresetButton(UiLanguage.T("Повторить последовательность", "Repeat sequence"), "TabataRepeatSequence", delegate
@@ -8993,12 +8993,15 @@ namespace AppShelf
                 {
                     int index = i;
                     string label = UiLanguage.T("Раунд ", "Round ") + (i + 1);
-                    DockPanel row = new DockPanel { Margin = new Thickness(0, 0, 8, 4) };
+                    // Keep the full font and native input metrics. The default 7 DIP
+                    // top/bottom padding per field costs 112 DIP over eight rows.
+                    DockPanel row = new DockPanel { Margin = new Thickness(0, 0, 8, 2) };
                     TextBlock number = Text(label, 12, MutedBrush);
                     number.Width = 76;
                     row.Children.Add(number);
                     TextBox input = new TextBox { Text = names[i] ?? "", MaxLength = TabataIntervals.MaxRoundNameLength,
-                        Tag = "TabataRoundName" + (i + 1), VerticalContentAlignment = VerticalAlignment.Center };
+                        Tag = "TabataRoundName" + (i + 1), Padding = new Thickness(8, 2, 8, 2),
+                        VerticalContentAlignment = VerticalAlignment.Center };
                     System.Windows.Automation.AutomationProperties.SetName(input, label);
                     input.TextChanged += delegate { names[index] = input.Text; updateCaption(); };
                     fields.Add(input);

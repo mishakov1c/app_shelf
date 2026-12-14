@@ -307,6 +307,19 @@ public static class CountdownTests
         Assert(!repeat.IsEnabled, "Nothing left to repeat for " + input);
     }
 
+    private static void MeasureExerciseEditor(Window d, ScrollViewer scroll)
+    {
+        NativeRect client;
+        Assert(GetClientRect(new WindowInteropHelper(d).Handle, out client), "Missing native client");
+        Point size = PresentationSource.FromVisual(d).CompositionTarget.TransformFromDevice.Transform(new Point(client.Right, client.Bottom));
+        FrameworkElement commands = (FrameworkElement)Tagged<Button>(d, "TabataToggle").Parent;
+        FrameworkElement actions = (FrameworkElement)Tagged<Button>(d, "TabataSave").Parent;
+        Console.WriteLine("Tabata layout (DIP): window={0:0.#}x{1:0.#}, client={2:0.#}x{3:0.#}, header={4:0.#} (commands={5:0.#}), footer={6:0.#} (save={7:0.#}), content={8:0.#}, viewport={9:0.#}, row={10:0.#}",
+            d.ActualWidth, d.ActualHeight, size.X, size.Y, ((FrameworkElement)commands.Parent).ActualHeight,
+            commands.ActualHeight, ((FrameworkElement)actions.Parent).ActualHeight, actions.ActualHeight,
+            scroll.ExtentHeight, scroll.ViewportHeight, Tagged<TextBox>(d, "TabataRoundName1").ActualHeight);
+    }
+
     private static void CheckExerciseBounds(Window d, ScrollViewer scroll, int round)
     {
         TextBox field = Tagged<TextBox>(d, "TabataRoundName" + round);
@@ -404,22 +417,26 @@ public static class CountdownTests
                 d.Width = 680; d.Height = 1000; Drain();
                 Click(Tagged<Button>(d, "TabataExercises"));
                 ScrollViewer scroll = Tagged<ScrollViewer>(d, "TabataExercisesEditor");
+                MeasureExerciseEditor(d, scroll);
                 Assert(Controls<ScrollViewer>(d).Count == 1, "Nested Tabata scroll viewers");
                 Assert(scroll.ScrollableHeight < 0.5 && scroll.ComputedVerticalScrollBarVisibility != Visibility.Visible,
                     "Tall editor still capped: " + scroll.ExtentHeight + "/" + scroll.ViewportHeight);
                 for (int i = 1; i <= 8; i++) CheckExerciseBounds(d, scroll, i);
                 Tagged<TextBox>(d, "TabataRoundName1").Text = "Read";
                 d.Height = d.MinHeight; d.Width = d.MinWidth; Drain();
+                MeasureExerciseEditor(d, scroll);
                 Assert(scroll.ScrollableHeight > 0 && scroll.ComputedVerticalScrollBarVisibility == Visibility.Visible,
                     "Short editor has no usable scrollbar");
                 scroll.ScrollToBottom(); Drain(); CheckExerciseBounds(d, scroll, 8);
                 d.Height = 1000; Drain();
+                MeasureExerciseEditor(d, scroll);
                 Assert(scroll.ScrollableHeight < 0.5, "Growing the window did not release editor height");
                 CheckExerciseBounds(d, scroll, 1); CheckExerciseBounds(d, scroll, 8);
                 Tagged<TextBox>(d, "TabataRounds").Text = "64"; Drain();
                 Assert(scroll.ScrollableHeight > 0, "64-round list was clipped rather than scrollable");
                 double tall = scroll.ViewportHeight;
                 d.Height = d.MinHeight; Drain();
+                MeasureExerciseEditor(d, scroll);
                 Assert(scroll.ViewportHeight < tall, "Viewport did not adapt to a short window");
                 scroll.ScrollToBottom(); Drain(); CheckExerciseBounds(d, scroll, 64);
                 Click(Tagged<Button>(d, "TabataRepeatSequence"));
