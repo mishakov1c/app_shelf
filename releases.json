@@ -133,6 +133,32 @@
       ]
     },
     {
+      "tag_name": "2.34.1-beta.16",
+      "body": "### Русский\r\n- В «Дневнике тренировок» откройте «Обмен → Подключить», чтобы синхронизировать записи с PocketHub 0.50.0-beta.12 через выбранное облако. По умолчанию обмен выключен.\r\n- Перед первым изменением непустого дневника из облака AppShelf сохранит копию на ПК. Введённые отдельно тренировки останутся разными записями. При включённом обмене удаление передаётся на другие устройства.\r\n- При увеличении окна таймеров кольцо, цифры, подписи и кнопки растут вместе. Это работает в обычном таймере, Табате и Помодоро.\r\n- Две стрелки перед временем напоминания означают, что оно повторяется. Наведите на них курсор, чтобы увидеть расписание.\r\n- Встроенный виджет «Гифка» убран. Остальные виджеты и сам GIF-файл сохраняются.\r\n\r\n### English\r\n- Open Workout Journal → Sync → Connect to sync your history with PocketHub 0.50.0-beta.12 through your selected cloud. Sync is off by default.\r\n- AppShelf keeps a local copy before the first cloud change to a nonempty journal. Separately entered workouts remain distinct. When sync is on, deleting a workout also removes it from other devices.\r\n- The ring, digits, labels and buttons scale together as you enlarge the timer window. This works in Countdown, Tabata and Pomodoro.\r\n- Two arrows before the reminder time indicate a repeating reminder. Hover over the arrows to see its schedule.\r\n- The built-in GIF widget has been removed. Other widgets and the original GIF file are preserved.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1917952,
+          "digest": "sha256:5924f992dd5f2c930dc2ac98ec9470eedc223e9de0a2650996dd22975009321e",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.16/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23675,
+          "digest": "sha256:d3f0c2b7aa7b0099adff0e9ba0abb54be8d5cc585c40814b7899e3276e822d17",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.16/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21081,
+          "digest": "sha256:1bddf828b5a27d7492244b4d321a488b19fafb0c467d9d3c283cbc3ffd487925",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.16/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.34.1-beta.15",
       "body": "### Русский\r\n- В Табате и Помодоро оставшееся время видно на кольце. Окно таймеров можно развернуть и вернуть к прежнему размеру. У каждого таймера своя иконка.\r\n- В «Добавить → Встроенный виджет» появились «Обычный таймер», «Помодоро» и «Табата». С карточки можно запустить, приостановить или сбросить тот же таймер, что открыт в окне.\r\n- В Дневнике тренировок можно записать отдых между подходами, например 1:30. При повторе тренировки он копируется. На вкладке «Прогресс» видны результаты за 30 дней.\r\n- В заголовке Погоды теперь название населённого пункта. Узкая карточка использует свободную высоту группы. Если виджет один, рядом с названием группы больше нет счётчика.\r\n- Виджет «Гифка» показывает выбранный на компьютере GIF. В меню правой кнопки можно поставить анимацию на паузу, заменить файл или забыть выбор.\r\n\r\n### English\r\n- Tabata and Pomodoro show time remaining on a ring. You can maximize the timer window and restore its previous size. Each timer has its own icon.\r\n- Add → Built-in widget now includes Countdown, Pomodoro and Tabata. Start, pause or reset the same timer from its card or the timer window.\r\n- Record rest between sets in the workout journal, for example 1:30. Repeating a workout copies this value. The Progress tab shows the last 30 days.\r\n- Weather uses the location as its heading. A narrow card makes use of spare group height. Groups with a single widget no longer show an extra count.\r\n- The GIF widget displays a local GIF. Right-click it to pause playback, replace the file or clear the selection.",
       "draft": false,
