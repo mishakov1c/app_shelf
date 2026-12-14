@@ -260,6 +260,80 @@ namespace AppShelf.Workouts
             Check(a.Vault.Graph.Pending.Single().Event.Workout.Id == fresh && a.Store.Current.Workouts.Count == 2, "failed upload retains local changes");
         }
 
+        // Captured from PocketHub's real workout engine in Android CI using two
+        // AppShelf-produced revisions in an in-memory object store. No credentials,
+        // personal data or network transports are involved. Replay the received
+        // bytes through the durable Windows profile, not a second Android stub.
+        private static void RoundTrip(string path, string folder)
+        {
+            byte[] data = File.ReadAllBytes(path);
+            Check(SyncWire.Hash(data) == "f6fe22e46361c843a69ed219dd1d9d5a6f0a2a0048250ba22bb00f791064c2e0",
+                "unmodified five-event output of PocketHub's cross-client test");
+            List<CloudNode> records = new List<CloudNode>();
+            foreach (string line in File.ReadAllLines(path, SyncWire.Utf8))
+            {
+                string eventId = Wire.Decode<SyncEvent>(SyncWire.Utf8.GetBytes(line)).Id;
+                records.Add(new CloudNode(Space,SyncWire.Name(eventId),line,true));
+            }
+            Check(records.Count == 5 && records.Select(x => x.Name).Distinct().Count() == 5,
+                "Android returned five distinct, complete cloud records");
+            CloudNode first = records[0], phone = records[1], second = records[2], edit = records[3], decision = records[4];
+            Check(SyncWire.Hash(SyncWire.Utf8.GetBytes(first.Raw + "\n" + second.Raw + "\n")) ==
+                "f60da1286fc022b97e17a1bacdca7fc07ab62ac932f4d13808eb8e1d4e862473",
+                "both AppShelf records survived Android byte-for-byte");
+            string pcId = first.Event.WorkoutId, phoneId = phone.Event.WorkoutId;
+            Check(pcId != phoneId && first.Event.Workout.Entries[0].Sets[0].Reps == 5 &&
+                second.Event.Parents.Single() == first.Event.Id && edit.Event.Parents.Single() == first.Event.Id &&
+                second.Event.Workout.Entries[0].Sets[0].Reps == 7 && edit.Event.Workout.Entries[0].Sets[0].Reps == 9,
+                "Android and PC independently revised the same five-rep exercise");
+
+            string root = Path.Combine(folder,"roundtrip");
+            var remote = new MemoryCloud();
+            var endpoint = remote.Endpoint();
+            var desktop = new Device(root);
+            desktop.Vault.Set(endpoint.Choice(true));
+            // Restore the two original outgoing events as the exact pending queue.
+            SyncGraph pending = Graph(new CloudNode(Space,first.Name,first.Raw,false),
+                new CloudNode(Space,second.Name,second.Raw,false));
+            desktop.Vault.Commit(pending.Project(desktop.Store.Current), pending, false);
+            desktop = new Device(root);
+            desktop.Run(endpoint);
+            Check(remote.Writes == 2 && remote.Objects[first.Name] == first.Raw && remote.Objects[second.Name] == second.Raw,
+                "AppShelf restarts, sends parent then child and preserves their original IDs");
+            remote.Objects.Add(phone.Name,phone.Raw);
+            remote.Objects.Add(edit.Name,edit.Raw);
+            desktop.Run(endpoint);
+            Check(desktop.Vault.Graph.Conflicts.Single() == pcId && desktop.Vault.Graph.Heads(pcId).Count == 2 &&
+                desktop.Vault.Graph.Heads(pcId).Select(n => n.Event.Id).SequenceEqual(decision.Event.Parents) &&
+                SyncWire.Payload(desktop.Store.Current.Find(pcId)) == second.Payload,
+                "Windows sees the same two conflicting versions as Android and retains its local entry");
+            var fromPhone = desktop.Store.Current.Find(phoneId);
+            Check(desktop.Store.Current.Workouts.Count == 2 && fromPhone.LocalDate == first.Event.Workout.LocalDate &&
+                fromPhone.RestSeconds == null && fromPhone.Entries.Single().NameAtTime == "Test A" &&
+                fromPhone.Entries.Single().Sets.Select(s => s.Reps).SequenceEqual(new [] {4,6,8}) &&
+                fromPhone.Entries.Single().Sets.All(s => s.WeightGrams == 2750) && SyncWire.Payload(fromPhone) == phone.Payload,
+                "same-day Android entry, three individual weighted sets, no implied rest");
+            desktop = new Device(root);
+            desktop.Run(endpoint,false);
+            Check(desktop.Vault.Graph.Conflicts.Single() == pcId && remote.Writes == 2,
+                "restart while conflicted neither resolves nor publishes another copy");
+            remote.Objects.Add(decision.Name,decision.Raw);
+            desktop.Run(endpoint);
+            var resolved = desktop.Store.Current.Find(pcId);
+            Check(!desktop.Vault.Graph.Conflicts.Any() && SyncWire.Payload(resolved) == decision.Payload &&
+                resolved.Entries.Single().NameAtTime == "Test W" && resolved.Entries.Single().Sets.Single().Reps == 9 &&
+                resolved.Entries.Single().Sets.Single().WeightGrams == 1500 && resolved.RestSeconds == 75 &&
+                resolved.Entries[0].ExerciseId == first.Event.Workout.Entries[0].ExerciseId,
+                "Android's explicit decision restores nine repetitions, 1500 grams and 75 seconds on Windows");
+            string before = Json(desktop.Store.Current);
+            desktop = new Device(root);
+            desktop.Run(endpoint); desktop.Run(endpoint,false);
+            Check(Json(desktop.Store.Current) == before && desktop.Store.Current.Workouts.Count == 2 &&
+                desktop.Vault.Graph.Nodes.Count() == 5 && desktop.Vault.Graph.Nodes.All(n => n.Confirmed && remote.Objects[n.Name] == n.Raw) &&
+                remote.Writes == 2 && remote.Objects.Count == 5,
+                "bidirectional replay remains two workouts, five immutable events, no duplicate writes");
+        }
+
         private static void Recovery(string folder)
         {
             string root = Path.Combine(folder,"recovery");
@@ -314,6 +388,7 @@ namespace AppShelf.Workouts
             try
             {
                 Protocol(args.Single());
+                RoundTrip(Path.Combine(Path.GetDirectoryName(args.Single()), "workout-pc-android-v1.jsonl"), folder);
                 Transfer(folder);
                 Recovery(folder);
                 Console.WriteLine("Workout cloud model: " + passed + " checks passed.");
