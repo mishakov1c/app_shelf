@@ -1403,6 +1403,11 @@ public static class BackupTests
             try { BackupStore.SaveImportedReminders(Reminders("Blocked")); }
             catch(IOException) { refused=true; }
             Assert(refused,"Import was allowed in a connected profile");
+            string zip=ExportA();
+            bool restoreRefused=false;
+            try { BackupStore.RestoreAll(zip); }
+            catch(IOException) { restoreRefused=true; }
+            Assert(restoreRefused,"Reminder restore was allowed in a connected profile");
             var store=new SqliteReminderStore(path);
             Assert(store.HasSyncBinding(),"Import test binding missing");
             Assert(store.DisconnectSync(space,delegate { }),"Cleanup disconnect failed");

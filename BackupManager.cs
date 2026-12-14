@@ -594,16 +594,21 @@ namespace AppShelf
             }
         }
 
+        private static void RequireNoSyncBindingForReminderReplace()
+        {
+            if(ReminderStore.UsesProfileDatabase&&ReminderStore.WithSyncWriter(
+                delegate(SqliteReminderStore store) { return store.HasSyncBinding(); }))
+                throw new IOException(UiLanguage.T(
+                    "Импорт и восстановление напоминаний недоступны при подключённой синхронизации. Сначала отключите облако в настройках напоминаний или используйте отдельный профиль.",
+                    "Reminder import and restore are unavailable while cloud synchronization is connected. Disconnect the cloud first or use a separate profile."));
+        }
+
         public static void SaveImportedReminders(ReminderDocument document)
         {
             // A bulk import in a connected profile can resurrect an id that the
             // cloud already deleted and keep it outside the sync journal. Use a
             // disconnected profile or the connected restore path instead.
-            if(ReminderStore.UsesProfileDatabase&&ReminderStore.WithSyncWriter(
-                delegate(SqliteReminderStore store) { return store.HasSyncBinding(); }))
-                throw new IOException(UiLanguage.T(
-                    "Импорт напоминаний недоступен при подключённой синхронизации. Сначала отключите облако в настройках напоминаний или восстановите копию в отдельном профиле.",
-                    "Reminder import is unavailable while cloud synchronization is connected. Disconnect the cloud first or restore the backup in a separate profile."));
+            RequireNoSyncBindingForReminderReplace();
             // Preserve a complete pre-import snapshot when SQLite is active.
             if(ReminderStore.UsesProfileDatabase)
             {
@@ -925,6 +930,9 @@ namespace AppShelf
                 bool restoreCovers = Includes(selected, BackupComponents.Covers);
                 bool restoreConfig = restoreSettings || restoreWidgets || restoreBackgrounds;
                 if (!Includes(selected, BackupComponents.Reminders)) reminders = null;
+                // A full restore replaces reminder rows; never do that in a
+                // connected profile where a cloud deletion may be resurrected.
+                if(reminders!=null) RequireNoSyncBindingForReminderReplace();
                 if (!Includes(selected, BackupComponents.Collections)) collections = null;
                 if (!restoreSettings) shortcuts.Clear();
                 if (!Includes(selected, BackupComponents.PluginData))
