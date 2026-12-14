@@ -2591,6 +2591,21 @@ public static class DueReminderTests
             .Reminders.Exists(delegate(ReminderItem row){return row.Id=="book";}),
             "Editing a kept series returned it to synchronization");
 
+        Assert(deleteStore.DisconnectSync(deleteStore.ReadSyncBinding(),delegate { }),
+            "The kept series blocked disconnect");
+        var reconnect=deleteClient.PrepareFirstSync(Path.Combine(deleteFolder,"reconnect.sqlite"));
+        Assert(reconnect.CanProceed&&reconnect.RemoteAdditions==0,
+            "The old cloud deletion blocked a kept series or scheduled it for upload");
+        deleteClient.ConfirmFirstSync(reconnect);
+        deleteCloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId="book",DeviceId="tablet",
+            Counter=250,SchemaVersion=1,Payload=null });
+        var reconnected=deleteClient.Synchronize();
+        Assert(reconnected.ConflictCount==0&&reconnected.Uploaded==0&&
+            deleteStore.ReadSnapshot(out deleteRevision).Reminders.Exists(delegate(ReminderItem row) {
+                return row.Id=="book"&&row.SyncLocalOnly&&row.Title==edited.Title;
+            }),"Reconnecting lost the local series, uploaded it or reopened a resolved deletion");
+        Console.WriteLine("PASS: kept series stays local when reconnecting and receiving another deletion");
+
         string acceptDeleteFolder=Path.Combine(ConfigStore.DirectoryPath,"series-conflict-delete-accept");
         Directory.CreateDirectory(acceptDeleteFolder);
         ReminderItem goneBook,goneClosed,gonePending;
@@ -2758,8 +2773,23 @@ public static class DueReminderTests
             "Clean disconnect failed");
         long rev;
         Assert(store.ReadSnapshot(out rev).Reminders[0].Favorite&&cloud.ChangeCount()==1,"Disconnect deleted data");
-        var next=new ReminderSyncClient(store,new FakeSyncStore());
-        Assert(next.PrepareFirstSync(Path.Combine(folder,"next.sqlite")).RemoteAdditions==1,"New preview lost reminder");
+        var nextCloud=new FakeSyncStore();
+        var next=new ReminderSyncClient(store,nextCloud);
+        var nextPreview=next.PrepareFirstSync(Path.Combine(folder,"next.sqlite"));
+        Assert(nextPreview.RemoteAdditions==1,"New preview lost reminder");
+        next.ConfirmFirstSync(nextPreview);
+        next.Synchronize();
+        var changed=store.ReadSnapshot(out rev);
+        changed.Reminders[0].ExcludedSlots=new[]{item.DueLocal};
+        store.Save(changed);
+        nextCloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId=item.Id,DeviceId="phone",
+            Counter=100,SchemaVersion=1,Payload=null });
+        Assert(next.Synchronize().ConflictCount==1&&store.ReadSyncConflicts().Count==1,
+            "Expected an unresolved deletion before disconnect");
+        Assert(store.DisconnectSync(store.ReadSyncBinding(),delegate { })&&store.ReadSyncConflicts().Count==0&&
+            store.ReadSnapshot(out rev).Reminders[0].ExcludedSlots.Length==1,
+            "Disconnect retained another account's conflict or discarded local data");
+        Console.WriteLine("PASS: disconnect clears series conflict metadata and retains local data");
         Console.WriteLine("PASS: safe disconnect keeps local favorite and remote data, blocks pending uploads");
     }
 

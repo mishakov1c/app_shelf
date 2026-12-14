@@ -48,6 +48,7 @@ namespace AppShelf
             ReminderDocument local=store.PrepareFirstSyncSnapshot(backup,out revision);
             var plan=new ReminderFirstSyncSeriesPreview(revision,Path.GetFullPath(backup));
             var allLocal=new HashSet<string>(StringComparer.Ordinal);
+            var keptLocal=new HashSet<string>(StringComparer.Ordinal);
             var localWire=new Dictionary<string,string>(StringComparer.Ordinal);
             var remoteIds=new HashSet<string>(StringComparer.Ordinal);
             var deleted=new HashSet<string>(StringComparer.Ordinal);
@@ -55,6 +56,7 @@ namespace AppShelf
             foreach(ReminderItem row in local.Reminders)
             {
                 allLocal.Add(row.Id);
+                if(row.SyncLocalOnly&&String.IsNullOrEmpty(row.ParentId)) keptLocal.Add(row.Id);
                 if(!String.IsNullOrEmpty(row.ParentId)||ReminderStore.IsTaskClosed(row)||
                     ReminderSyncSeries.IsLocalOnly(row))
                 {
@@ -73,7 +75,7 @@ namespace AppShelf
             {
                 if(String.IsNullOrWhiteSpace(id)||!deleted.Add(id))
                     plan.conflicts.Add("Invalid or duplicate remote deletion.");
-                else if(allLocal.Contains(id))
+                else if(allLocal.Contains(id)&&!keptLocal.Contains(id))
                     plan.conflicts.Add("Remote deletion conflicts with local data: "+id);
             }
             foreach(ReminderSyncSeries series in remoteSeries)
@@ -2487,7 +2489,9 @@ namespace AppShelf
                     byId.TryGetValue(entry.RecordId,out existing);
                     if(entry.Payload==null)
                     {
-                        if(existing!=null) throw new InvalidDataException("Deletion conflicts with local reminder.");
+                        // Reconnecting must not undo an explicit "keep here" decision.
+                        if(existing!=null&&(!existing.SyncLocalOnly||!String.IsNullOrEmpty(existing.ParentId)))
+                            throw new InvalidDataException("Deletion conflicts with local reminder.");
                     }
                     else
                     {
@@ -2595,7 +2599,8 @@ namespace AppShelf
                 long currentRevision;
                 if(journal.Pending(1).Count!=0||HasUnsharedSlot(ReadDocument(db,out currentRevision),journal))
                 { db.Exec("ROLLBACK;"); return false; }
-                db.Exec("DELETE FROM sync_connection; DELETE FROM sync_records; DELETE FROM sync_clock; DROP TABLE IF EXISTS sync_slot_base; DROP TABLE IF EXISTS sync_conflicts;");
+                db.Exec("DELETE FROM sync_connection; DELETE FROM sync_records; DELETE FROM sync_clock; "+
+                    "DROP TABLE IF EXISTS sync_slot_base; DELETE FROM sync_conflicts; DELETE FROM sync_series_conflicts;");
                 clearCredentials();
                 db.Exec("COMMIT;");
                 return true;
@@ -2878,6 +2883,8 @@ namespace AppShelf
                 {
                     var entry=group[0];
                     if(entry.Collection=="reminder_occurrences") continue;
+                    Entry existing;
+                    if(before.TryGetValue(entry.RecordId,out existing)&&existing.Item.SyncLocalOnly) continue;
                     // A pending local title can have a higher revision than the
                     // cloud schedule. Keep the cloud identity separate from the
                     // merged payload so the user can still resolve the conflict.
