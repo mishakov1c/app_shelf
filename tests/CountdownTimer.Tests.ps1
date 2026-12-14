@@ -728,16 +728,26 @@ public static class CountdownTests
                 Assert(label.Text.StartsWith("T ") && label.Text.Contains(" · P ") && label.Text.Contains(" · Tb "), "Three active timers not shown together");
                 Button footer = Controls<Button>(w).Find(b => b.Content is TextBlock && ((TextBlock)b.Content).Text == label.Text);
                 Assert(footer != null && footer.MinHeight == 32, "Single-row button missing");
+                Image pageIcon = Tagged<Image>(d, "CountdownIcon");
                 d.Close(); Now = Now.AddSeconds(12);
                 Call(w, "TickTabata");
                 Click(footer);
                 Assert(footer.ContextMenu.IsOpen, "Shared click did not offer all timers");
+                Image menuIcon = ((MenuItem)footer.ContextMenu.Items[0]).Icon as Image;
+                Assert(menuIcon != null && menuIcon.Width == 17 && menuIcon.Height == 17 && !menuIcon.IsHitTestVisible &&
+                    menuIcon != pageIcon && menuIcon.Source == pageIcon.Source, "Countdown menu icon missing or reused the page element");
+                for (int i = 1; i <= 2; i++)
+                {
+                    Image sibling = ((MenuItem)footer.ContextMenu.Items[i]).Icon as Image;
+                    Assert(sibling == null || sibling.Source != menuIcon.Source, "Countdown icon used for another timer");
+                }
                 MenuItem tabata = (MenuItem)footer.ContextMenu.Items[2];
                 tabata.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); footer.ContextMenu.IsOpen = false; Drain();
                 Assert(Dialog(w) != d && ((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_tabataTab") &&
                     ((TextBlock)Get(w, "_tabataClock")).Text == "00:18" && timer.Stage == TabataStage.Work, "Reopen lost current Tabata stage");
                 Assert(!Object.ReferenceEquals(prepareColor, ((TextBlock)Get(w, "_tabataStage")).Foreground) &&
                     ((ProgressBar)Get(w, "_tabataProgress")).Maximum == 8, "Stage colors or round progress missing");
+                Assert(!Controls<Image>(Dialog(w)).Exists(i => Object.Equals(i.Tag, "CountdownIcon")), "Countdown icon on Tabata");
                 Assert(Engine(w).Running && (bool)Get(w, "_pomodoroRunning"), "Other timers stopped on Tabata catch-up");
             }
             finally { w.Close(); }
@@ -1087,12 +1097,18 @@ public static class CountdownTests
         foreach (bool minimum in new bool[] { false, true }) foreach (double scale in new double[] { 1, 1.25, 1.5 }) { bool min = minimum; double s = scale; Case("real WPF layout scale=" + s + " minimum=" + min, delegate {
             MainWindow w = Open(false); try { Show(w); Window d = Dialog(w); d.Width = (min ? d.MinWidth : d.Width) * s; d.Height = (min ? d.MinHeight : d.Height) * s; ((FrameworkElement)d.Content).LayoutTransform = new ScaleTransform(s, s); Drain();
                 Picture(d, "countdown-" + s.ToString(System.Globalization.CultureInfo.InvariantCulture) + (min ? "-min" : ""));
+                Image icon = Tagged<Image>(d, "CountdownIcon");
+                BitmapSource source = icon.Source as BitmapSource;
+                Assert(source != null && source.IsFrozen && source.PixelWidth == 128 && source.PixelHeight == 128 &&
+                    icon.IsVisible && icon.ActualWidth > 0 && icon.ActualHeight > 0 && !icon.IsHitTestVisible, "Countdown icon not rendered");
+                InsideClient(icon, d);
                 foreach (TextBox box in Controls<TextBox>(d)) InsideClient(box, d);
                 TextBlock hint = Controls<TextBlock>(d)[Controls<TextBlock>(d).Count - 1]; Rect h = hint.TransformToAncestor(d).TransformBounds(new Rect(hint.RenderSize));
                 Assert(h.Bottom <= d.RenderSize.Height - 10, "Sound hint clipped: " + h + " in " + d.RenderSize); InsideClient(hint, d);
                 foreach (Button b in Controls<Button>(d)) { Rect r = b.TransformToAncestor(d).TransformBounds(new Rect(b.RenderSize)); Assert(b.IsVisible && r.Bottom <= d.RenderSize.Height - 10, "Buttons clipped"); }
                 Call(w, "ShowPomodoroWindow"); Drain();
                 Assert(Object.ReferenceEquals(d, Dialog(w)), "Layout switched to another window");
+                Assert(!Controls<Image>(d).Exists(i => Object.Equals(i.Tag, "CountdownIcon")), "Countdown icon on Pomodoro");
                 Picture(d, "pomodoro-" + s.ToString(System.Globalization.CultureInfo.InvariantCulture) + (min ? "-min" : ""));
                 foreach (TextBox box in Controls<TextBox>(d)) { Assert(box.IsVisible, "Pomodoro input hidden"); InsideClient(box, d); }
                 foreach (Button button in Controls<Button>(d)) { Assert(button.IsVisible, "Pomodoro action hidden"); InsideClient(button, d); }
@@ -1113,6 +1129,7 @@ public static class CountdownTests
 '@
     $options = New-Object CodeDom.Compiler.CompilerParameters
     $options.GenerateInMemory = $true
+    $options.CompilerOptions = '/resource:"' + (Join-Path $root 'Assets\Countdown.png') + '",AppShelf.Countdown.png'
     $options.TreatWarningsAsErrors = $true
     $framework = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
     foreach ($ref in @('System.dll','System.Core.dll','System.Runtime.Serialization.dll','System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','System.Xml.dll','System.Xaml.dll','WPF\WindowsBase.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll')) { [void]$options.ReferencedAssemblies.Add((Join-Path $framework $ref)) }

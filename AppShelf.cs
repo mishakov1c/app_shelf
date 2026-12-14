@@ -5849,6 +5849,7 @@ namespace AppShelf
             if (key == "timers")
             {
                 MenuItem timer = MenuAction(UiLanguage.T("Обычный таймер", "Countdown"), delegate { ShowCountdownWindow(); });
+                timer.Icon = CountdownIcon(17);
                 timer.IsEnabled = _config.ShowCountdownTimer != false;
                 MenuItem pomodoro = MenuAction(UiLanguage.T("Помодоро", "Pomodoro"), delegate { ShowPomodoroWindow(); });
                 pomodoro.IsEnabled = _config.ShowPomodoro;
@@ -9267,15 +9268,47 @@ namespace AppShelf
             return style;
         }
 
+        private static BitmapSource _countdownIconSource;
+
+        private static Image CountdownIcon(double size)
+        {
+            // Share only the decoded pixels. The menu and timer page need separate WPF elements.
+            if (_countdownIconSource == null)
+            {
+                using (Stream stream = typeof(MainWindow).Assembly.GetManifestResourceStream("AppShelf.Countdown.png"))
+                {
+                    if (stream == null) return null;
+                    _countdownIconSource = BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                    _countdownIconSource.Freeze();
+                }
+            }
+            Image icon = new Image { Source = _countdownIconSource, Width = size, Height = size,
+                VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Focusable = false,
+                SnapsToDevicePixels = true, UseLayoutRounding = true, Tag = "CountdownIcon" };
+            RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
+            return icon;
+        }
+
         private FrameworkElement BuildCountdownPage()
         {
             StackPanel panel = new StackPanel { Margin = new Thickness(10, 16, 10, 10) };
+            DockPanel summary = new DockPanel();
+            Image icon = CountdownIcon(36);
+            if (icon != null)
+            {
+                icon.Margin = new Thickness(0, 0, 10, 0);
+                DockPanel.SetDock(icon, Dock.Left);
+                summary.Children.Add(icon);
+            }
+            StackPanel labels = new StackPanel();
             TextBlock heading = Text(UiLanguage.T("ТАЙМЕР ОБРАТНОГО ОТСЧЁТА", "COUNTDOWN TIMER"), 11, AccentBrush);
             heading.FontWeight = FontWeights.SemiBold;
             heading.Margin = new Thickness(0, 0, 0, 8);
-            panel.Children.Add(heading);
+            labels.Children.Add(heading);
             _countdownStage = Text("", 14, MutedBrush);
-            panel.Children.Add(_countdownStage);
+            labels.Children.Add(_countdownStage);
+            summary.Children.Add(labels);
+            panel.Children.Add(summary);
             _countdownClock = Text("", 55, WhiteBrush);
             _countdownClock.FontWeight = FontWeights.Bold;
             _countdownClock.Margin = new Thickness(0, 8, 0, 15);
