@@ -2449,6 +2449,48 @@ public static class DueReminderTests
         return document;
     }
 
+    private static void CloudScheduleWithPendingTitle()
+    {
+        var morning=new DateTime(2026,12,13,8,0,0);
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"series-pending-title");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite");
+        ReminderItem book,closed,pending;
+        SqliteReminderStore.Create(path,SeriesConflictDocument(morning,out book,out closed,out pending));
+        var store=new SqliteReminderStore(path);
+        var cloud=new FakeSyncStore();
+        var client=new ReminderSyncClient(store,cloud);
+        client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder,"before.sqlite")));
+        client.Synchronize();
+
+        // The schedule changed on the phone while two local title edits were offline.
+        var weekly=HistoryItem("book","weekly",morning.AddDays(1));
+        var remote=new ReminderSyncEnvelope { Collection="reminders",RecordId="book",DeviceId="phone",
+            Counter=CurrentJournalRecord(path,"reminders","book").Counter+1,SchemaVersion=1,
+            Payload=ReminderSyncSeries.Project(weekly).Encode() };
+        cloud.Put(remote);
+        long revision;
+        foreach(string title in new[]{"Draft","Edited title"})
+        {
+            var document=store.ReadSnapshot(out revision);
+            document.Reminders.Find(delegate(ReminderItem row){return row.Id=="book";}).Title=title;
+            store.Save(document);
+        }
+        Assert(CurrentJournalRecord(path,"reminders","book").Counter>remote.Counter,
+            "The pending title must be newer than the remote schedule");
+        var pass=client.Synchronize();
+        Assert(pass.ConflictCount==1&&pass.Uploaded==0,"Schedule conflict leaked a pending title");
+        var conflict=store.ReadSyncConflicts()[0];
+        Assert(conflict.RemoteObject==remote.ObjectName(),"Conflict identifies a local edit as the cloud object");
+        Assert(client.ResolveSeriesConflict("book",false,conflict.RemoteObject).Status=="resolved",
+            "A newer local title made the cloud schedule impossible to accept");
+        var live=store.ReadSnapshot(out revision);
+        var merged=live.Reminders.Find(delegate(ReminderItem row){return row.Id=="book";});
+        Assert(merged.Title=="Edited title"&&merged.Repeat=="weekly"&&store.ReadSyncConflicts().Count==0,
+            "Schedule resolution lost the independent title change or left the conflict open");
+        Console.WriteLine("PASS: pending title and remote schedule resolve using the cloud revision");
+    }
+
     private static void CloudSeriesConflicts()
     {
         var morning=new DateTime(2026,12,13,8,0,0);
@@ -2561,8 +2603,14 @@ public static class DueReminderTests
         acceptDeleteClient.Synchronize();
         acceptDeleteCloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId="book",DeviceId="phone",
             Counter=300,SchemaVersion=1,Payload=null });
+        // A concurrent live revision with a higher counter cannot undo a deletion.
+        acceptDeleteCloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId="book",DeviceId="tablet",
+            Counter=301,SchemaVersion=1,Payload=ReminderSyncSeries.Project(weekly).Encode() });
         Assert(acceptDeleteClient.Synchronize().ConflictCount==1,"Accept deletion fixture did not conflict");
         var acceptDeleteRow=acceptDeleteStore.ReadSyncConflicts()[0];
+        Assert(acceptDeleteRow.SeriesKind=="delete"&&
+            acceptDeleteRow.RemoteObject==acceptDeleteCloud.FindObjectForRecord("book",false),
+            "Higher counter picked a live edit instead of the cloud deletion");
         Assert(acceptDeleteClient.ResolveSeriesConflict("book",false,acceptDeleteRow.RemoteObject).Status=="resolved",
             "Accept deletion decision failed");
         long goneRevision;
@@ -3268,6 +3316,7 @@ public static class DueReminderTests
         CloudActionCausality();
         CloudActionCausalityBenchmark();
         CloudSeriesConflicts();
+        CloudScheduleWithPendingTitle();
         CloudSyncHealthState();
         CloudDisconnectSafety();
         CloudSyncFieldClocks();

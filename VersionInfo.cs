@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.34.1.0")]
 [assembly: AssemblyFileVersion("2.34.1.0")]
-[assembly: AssemblyInformationalVersion("2.34.1-beta.5")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.34.1-beta.5")]
+[assembly: AssemblyInformationalVersion("2.34.1-beta.6")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.34.1-beta.6")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Причинная связь действий, разрешение конфликтов срабатываний и серий, время изменения в карточке конфликта. Перед использованием обновите все устройства до beta.5.")]
+    "Один ползунок регулирует фон обеих панелей. Локальные серии остаются на ПК после правки. Исправлен конфликт расписания при переименовании. В подключённом профиле защищены напоминания при импорте и восстановлении.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Causal action origins, resolvable occurrence and series conflicts, and change times in the conflict card. Update all clients to beta.5 before using it.")]
+    "One slider controls both panel backgrounds. Local-only series stay on this PC after edits. Schedule conflicts can be resolved after renaming a reminder. Import and restore safeguards protect reminders in connected profiles.")]

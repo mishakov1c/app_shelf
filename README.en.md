@@ -23,7 +23,7 @@ To update, open **⋯ → Updates** (AppShelf, Plugins, Automatic checks). The A
 ## Features
 
 - **Launcher:** application, folder and website shortcuts; grouped tiles; search; drag and drop; free-canvas layouts with separate monitor layouts and adaptive behavior.
-- **Appearance:** dark interface, custom wallpapers, adjustable tile size and group/bottom-panel opacity, compact and detailed indicators.
+- **Appearance:** dark interface, custom wallpapers, adjustable tile size, group opacity and a shared background opacity slider for the top and bottom panels, compact and detailed indicators.
 - **Reminders:** one-time and recurring reminders, selected weekdays, quiet hours, snooze, completion history, JSON import/export. AppShelf must be running, including in the tray.
 - **Timers:** countdown timer and Pomodoro focus/break intervals.
 - **Collections:** customizable fields, tags, images, random selection, confirmation history, shopping lists and wishlists; local storage and JSON import/export.

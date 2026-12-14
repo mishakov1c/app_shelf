@@ -548,12 +548,17 @@ namespace AppShelf
             item.FieldRevisions=String.Join(";",clocks);
             return item.Encode();
         }
-        internal static ReminderSyncEnvelope Merge(IList<ReminderSyncEnvelope> entries,out bool derived)
+        internal static ReminderSyncEnvelope Latest(IEnumerable<ReminderSyncEnvelope> entries)
         {
-            derived=false;
             ReminderSyncEnvelope latest=null;
             foreach(var entry in entries)
                 if(latest==null||ReminderSyncClient.Compare(entry,latest)>0) latest=entry;
+            return latest;
+        }
+        internal static ReminderSyncEnvelope Merge(IList<ReminderSyncEnvelope> entries,out bool derived)
+        {
+            derived=false;
+            var latest=Latest(entries);
             if(latest==null||latest.Payload==null) return latest;
             var winners=new ReminderSyncSeries[4]; var clocks=new string[4];
             foreach(var entry in entries)
@@ -2873,6 +2878,10 @@ namespace AppShelf
                 {
                     var entry=group[0];
                     if(entry.Collection=="reminder_occurrences") continue;
+                    // A pending local title can have a higher revision than the
+                    // cloud schedule. Keep the cloud identity separate from the
+                    // merged payload so the user can still resolve the conflict.
+                    var remote=ReminderFieldMerge.Latest(group);
                     var local=journal.Current(entry.Collection,entry.RecordId);
                     if(local!=null) group.Add(local);
                     bool derived;
@@ -2893,7 +2902,7 @@ namespace AppShelf
                     catch(ReminderSyncConflictException conflict)
                     {
                         result.Conflicts.Add(new ReminderSyncConflict(entry.RecordId,conflict.Code,conflict.Message));
-                        AddSeriesConflict(journal,current,entry,conflict.Code);
+                        AddSeriesConflict(journal,current,entry,remote,conflict.Code);
                     }
                 }
                 MergeSlots(db,current,journal,groups,result);
@@ -3154,7 +3163,7 @@ namespace AppShelf
         }
 
         private static void AddSeriesConflict(ReminderSqlSyncJournal journal,ReminderDocument document,
-            ReminderSyncEnvelope entry,string code)
+            ReminderSyncEnvelope entry,ReminderSyncEnvelope remote,string code)
         {
             string kind=code=="delete"?"delete":"schedule";
             ReminderItem local=document.Reminders.Find(delegate(ReminderItem row) {
@@ -3166,7 +3175,7 @@ namespace AppShelf
                 catch(InvalidDataException) { localPayload=null; }
             if(kind!="delete"&&localPayload==null) return;
             var current=journal.Current("reminders",entry.RecordId);
-            string objectName=entry.ObjectName();
+            string objectName=remote.ObjectName();
             long counter=current==null?0:current.Counter;
             string device=current==null?null:current.DeviceId;
             var previous=journal.FindSeriesConflict(entry.RecordId);
@@ -3177,7 +3186,7 @@ namespace AppShelf
                 ?previous.Detected:DateTime.UtcNow.Ticks;
             journal.SaveSeriesConflict(new ReminderSqlSyncJournal.ReminderSeriesConflictRow {
                 RecordId=entry.RecordId,Kind=kind,LocalPayload=localPayload,RemotePayload=entry.Payload,
-                RemoteDevice=entry.DeviceId,RemoteCounter=entry.Counter,RemoteObject=objectName,
+                RemoteDevice=remote.DeviceId,RemoteCounter=remote.Counter,RemoteObject=objectName,
                 LocalDevice=device,LocalCounter=counter,Detected=detected
             });
         }
@@ -3243,14 +3252,10 @@ namespace AppShelf
                 journal.RequireSpace(spaceId);
                 var stored=journal.FindSeriesConflict(recordId);
                 if(stored==null) { db.Exec("COMMIT;"); return "missing"; }
-                ReminderSyncEnvelope remote=null;
                 var mergeGroup=new List<ReminderSyncEnvelope>();
                 foreach(var entry in all.Values)
-                {
-                    if(entry.Collection!="reminders"||entry.RecordId!=recordId) continue;
-                    mergeGroup.Add(entry);
-                    if(remote==null||ReminderSyncClient.Compare(entry,remote)>0) remote=entry;
-                }
+                    if(entry.Collection=="reminders"&&entry.RecordId==recordId) mergeGroup.Add(entry);
+                var remote=ReminderFieldMerge.Latest(mergeGroup);
                 string remoteName=remote==null?"":remote.ObjectName();
                 if(!String.Equals(remoteName,stored.RemoteObject??"",StringComparison.Ordinal)||
                     !String.Equals(expectedRemoteObject,remoteName,StringComparison.Ordinal))
