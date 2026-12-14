@@ -133,6 +133,32 @@
       ]
     },
     {
+      "tag_name": "2.34.1-beta.15",
+      "body": "### Русский\r\n- В Табате и Помодоро оставшееся время видно на кольце. Окно таймеров можно развернуть и вернуть к прежнему размеру. У каждого таймера своя иконка.\r\n- В «Добавить → Встроенный виджет» появились «Обычный таймер», «Помодоро» и «Табата». С карточки можно запустить, приостановить или сбросить тот же таймер, что открыт в окне.\r\n- В Дневнике тренировок можно записать отдых между подходами, например 1:30. При повторе тренировки он копируется. На вкладке «Прогресс» видны результаты за 30 дней.\r\n- В заголовке Погоды теперь название населённого пункта. Узкая карточка использует свободную высоту группы. Если виджет один, рядом с названием группы больше нет счётчика.\r\n- Виджет «Гифка» показывает выбранный на компьютере GIF. В меню правой кнопки можно поставить анимацию на паузу, заменить файл или забыть выбор.\r\n\r\n### English\r\n- Tabata and Pomodoro show time remaining on a ring. You can maximize the timer window and restore its previous size. Each timer has its own icon.\r\n- Add → Built-in widget now includes Countdown, Pomodoro and Tabata. Start, pause or reset the same timer from its card or the timer window.\r\n- Record rest between sets in the workout journal, for example 1:30. Repeating a workout copies this value. The Progress tab shows the last 30 days.\r\n- Weather uses the location as its heading. A narrow card makes use of spare group height. Groups with a single widget no longer show an extra count.\r\n- The GIF widget displays a local GIF. Right-click it to pause playback, replace the file or clear the selection.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1886720,
+          "digest": "sha256:cea1e43be00c5ab5c17080191270dd9aa067fbc7cece91ce75234895521d76b3",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.15/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23678,
+          "digest": "sha256:f42563e3160af63fea04f6c4bd4d834c17d917b839cfe6d88a741fccd5d8a41d",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.15/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21081,
+          "digest": "sha256:70e4821731c8be397585757486668222055ee3ce6f23a91deec52651b9eb4754",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.15/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.34.1-beta.14",
       "body": "### Русский\r\n- В «Добавить → Встроенный виджет» появились три варианта: «Музыка — строка», «Музыка — карточка» и «Музыка — с обложкой». Можно разместить по одному каждого вида. Прежняя «Музыка» останется на своём месте как карточка.\r\n- В строке кнопки находятся справа от названия и исполнителя, а при нехватке места переходят вниз. В карточке они расположены под треком. Полное название можно посмотреть в подсказке.\r\n- Если проигрыватель передаёт обложку в Windows, виджет показывает её рядом с треком. Без обложки он выглядит как обычная карточка. Все три варианта управляют одним активным источником.\r\n- Включить управление можно в «Настройки → Внешний вид → Панели → Управление музыкой Windows».\r\n\r\n### English\r\n- Add → Built-in widget now offers Music — row, Music — card and Music — with artwork. Add one of each if you like. Your existing Music widget stays in place as a card.\r\n- The row puts playback controls to the right of the title and artist, moving them below when space is tight. The card centers the controls below the track. Hover over the title to read it in full.\r\n- The artwork widget uses the cover supplied by the player through Windows. It looks like a regular card when no cover is available. All three layouts control the same active source.\r\n- Enable controls under Settings → Appearance → Panels → Windows media controls.",
       "draft": false,
