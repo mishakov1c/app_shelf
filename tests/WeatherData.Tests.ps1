@@ -940,7 +940,10 @@ public static class WeatherTests
                 object ws = Get(w, "_pluginWidgets");
                 Assert((bool)ws.GetType().GetMethod("AddCore", Private).Invoke(ws, new object[] { "weather" }), "Cannot add weather");
                 Drain();
-                Assert(CardText(w).Contains("Обновление") && requests.Count == 1, "Added widget started another request");
+                Call(w, "ApplyPanelOpacity", 70);
+                double tint = WeatherCard(w).Background.Opacity;
+                Assert(tint > 0 && tint < 1 && CardText(w).Contains("Обновление") && requests.Count == 1,
+                    "Added widget started another request or missed the panel preview");
                 WeatherSnapshot forecast = Snapshot("A", "MET Norway");
                 forecast.Temperature = 17; forecast.Condition = "ясно";
                 requests[0].SetResult(forecast); Drain();
@@ -953,6 +956,22 @@ public static class WeatherTests
                 Window details = (Window)Get(w, "_forecastWindow");
                 Assert(details != null && details.IsVisible && requests.Count == 1, "Card did not reuse forecast window");
                 details.Close(); Drain();
+                ContextMenu menu = null;
+                foreach (DependencyObject control in Controls((DependencyObject)Get(w, "_tileHost"))) {
+                    ContentControl host = control as ContentControl;
+                    ScrollViewer scroll = host == null ? null : host.Content as ScrollViewer;
+                    if (scroll != null && Object.ReferenceEquals(scroll.Content, WeatherCard(w))) menu = host.ContextMenu;
+                }
+                Assert(menu != null && WeatherCard(w).Background.Opacity == tint, "Live refresh lost the card menu or backdrop");
+                foreach (object item in menu.Items) {
+                    MenuItem command = item as MenuItem;
+                    if (command != null && Convert.ToString(command.Header) == "Прогноз на неделю")
+                        command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                }
+                Drain();
+                details = (Window)Get(w, "_forecastWindow");
+                Assert(details != null && details.IsVisible && requests.Count == 1, "Context forecast started another request");
+                details.Close(); Drain();
                 Change(w, "B", "openmeteo");
                 Assert(!CardText(w).Contains("17 °C") && requests.Count == 2, "Old city leaked into new weather card");
                 Call(w, "SetGrouping", false);
@@ -961,9 +980,15 @@ public static class WeatherTests
                 requests[1].SetResult(other); Drain();
                 Call(w, "SetGrouping", true); Drain();
                 Assert(CardText(w).Contains("-9 °C") && requests.Count == 2, "Reattaching missed weather or refetched it");
-                Call(w, "RefreshWeather");
+                foreach (object item in menu.Items) {
+                    MenuItem command = item as MenuItem;
+                    if (command != null && Convert.ToString(command.Header) == "Обновить погоду")
+                        command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                }
+                Assert(requests.Count == 3, "Context refresh did not request exactly one update");
                 requests[2].SetException(new System.Net.WebException("offline", System.Net.WebExceptionStatus.ConnectFailure)); Drain();
                 Assert(CardText(w).Contains("-9 °C") && CardText(w).Contains("сохранено"), "Offline cache presented as live or lost");
+                Assert(WeatherCard(w).Background.Opacity == tint && WeatherCard(w).Opacity == 1, "Offline refresh lost widget tint");
                 Set(w, "_lastWeatherSavedUtc", DateTime.UtcNow.AddHours(-25)); Call(w, "UpdateForecastWindow");
                 Assert(!CardText(w).Contains("-9 °C"), "Expired cache displayed as current");
                 Change(w, "", "openmeteo");

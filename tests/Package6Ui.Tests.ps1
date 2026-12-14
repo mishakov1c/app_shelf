@@ -81,6 +81,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using System.Threading.Tasks;
+using MusicToken = System.Threading.CancellationToken;
 using AppShelf;
 
 public static class Package6Tests
@@ -249,9 +250,11 @@ public static class Package6Tests
         }
         ConfigStore.Save(c);
     }
-    private static MainWindow Open()
+    private static MainWindow Open() { return OpenWithMusic(null); }
+    private static MainWindow OpenWithMusic(Func<MusicToken, Task<IMusicManager>> factory)
     {
         MainWindow w = new MainWindow();
+        if (factory != null) w.MusicManagerFactory = factory;
         w.SourceInitialized -= (EventHandler)Delegate.CreateDelegate(typeof(EventHandler), w, typeof(MainWindow).GetMethod("OnWindowSourceInitialized", Private));
         Set(w, "_weatherTimer", new DispatcherTimer());
         w.ShowInTaskbar = false; w.Show(); Drain();
@@ -426,6 +429,285 @@ public static class Package6Tests
         string[] modes = new string[] { "compact", "normal", "labeled" };
         for (int i=0;i<3;i++) Assert(((MenuItem)TileModeMenu(w).Items[i]).IsChecked == (modes[i] == expected), "Mode checkmark mismatch");
     }
+    private sealed class MediaWatch : IDisposable
+    {
+        private Action stop;
+        internal MediaWatch(Action stop) { this.stop = stop; }
+        public void Dispose() { if (stop != null) stop(); stop = null; }
+    }
+
+    private sealed class FakeMediaManager : IMusicManager
+    {
+        internal Action Changed;
+        internal IMusicSession Session;
+        internal int Opens, Reads;
+        internal Task<IMusicManager> Open(MusicToken token)
+        { Opens++; return Task.FromResult<IMusicManager>(this); }
+        public IDisposable Watch(Action currentChanged)
+        {
+            Assert(Changed == null, "Duplicate manager subscription");
+            Changed = currentChanged;
+            return new MediaWatch(delegate { Changed = null; });
+        }
+        public IMusicSession Current() { Reads++; return Session; }
+    }
+
+    private sealed class FakeSession : IMusicSession
+    {
+        internal Action StateEvent, MediaEvent;
+        internal MusicPlayback State = new MusicPlayback { Playing = true, PlayPause = true, Next = true };
+        internal string Title = "First <track> _&";
+        internal bool Fail;
+        internal int Reads;
+        internal readonly List<MusicCommand> Commands = new List<MusicCommand>();
+        internal TaskCompletionSource<string> SlowTitle;
+        internal TaskCompletionSource<bool> SlowCommand;
+        internal MusicToken LastTrack, LastSend;
+        public IDisposable Watch(Action playback, Action media)
+        {
+            Assert(StateEvent == null && MediaEvent == null, "Duplicate session subscription");
+            StateEvent = playback; MediaEvent = media;
+            return new MediaWatch(delegate { StateEvent = null; MediaEvent = null; });
+        }
+        public MusicPlayback Playback() { return State; }
+        public Task<string> TrackAsync(MusicToken token)
+        {
+            Reads++; LastTrack = token;
+            if (Fail) throw new InvalidOperationException();
+            return SlowTitle == null ? Task.FromResult(Title) : SlowTitle.Task;
+        }
+        public Task<bool> SendAsync(MusicCommand command, MusicPlayback playback, MusicToken token)
+        {
+            Commands.Add(command); LastSend = token;
+            if (Fail) throw new InvalidOperationException();
+            return SlowCommand == null ? Task.FromResult(true) : SlowCommand.Task;
+        }
+    }
+
+    private static void ConfigureMusic(MainWindow w, bool enable, bool save)
+    {
+        settings = delegate(Window d)
+        {
+            CheckBox module = Check(d, "Управление музыкой Windows");
+            Assert(module.IsVisible, "Media module not on Panels page");
+            module.IsChecked = enable;
+            Click(ButtonNamed(d, save ? "Сохранить" : "Отмена"));
+        };
+        Call(w, "ShowSettingsSection", "appearance-panel"); Drain();
+    }
+
+    private static Button MediaControl(DependencyObject root, string caption)
+    {
+        Button result = Controls<Button>(root).Find(delegate(Button b) {
+            return System.Windows.Automation.AutomationProperties.GetName(b) == caption;
+        });
+        Assert(result != null, "Music control missing: " + caption);
+        return result;
+    }
+
+    private static bool MediaText(DependencyObject root, string text)
+    { return Controls<TextBlock>(root).Exists(delegate(TextBlock t) { return t.Text == text; }); }
+
+    private static Border AddMusicWidget(MainWindow w)
+    {
+        PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+        Click(ButtonNamed(w, "+  Добавить"));
+        MenuItem add = Menu(Menu(AddMenu, "Встроенный виджет"), "Музыка");
+        Assert(add.IsEnabled, "Music not available in Add menu");
+        Click(add); AddMenu.IsOpen = false; Drain();
+        Assert(!ws.AddCore("music") && ws.CanvasCards().Count == 1, "Duplicate music widget");
+        return ws.CanvasCards()[0].Value;
+    }
+
+    private static void TestMusic()
+    {
+        Case("music WPF: legacy opt-out, manual card, real Panel settings, no session, restart and removal", delegate {
+            Seed("normal", 1);
+            Assert(!Load().MusicEnabled && !File.ReadAllText(ConfigStore.FilePath).Contains("musicEnabled"),
+                "Old profile unexpectedly opted in");
+            FakeMediaManager manager = new FakeMediaManager();
+            MainWindow w = OpenWithMusic(manager.Open);
+            try {
+                Assert(manager.Opens == 0 && Get(w, "_music") == null && Load().WidgetGroups == null &&
+                    FooterCard(w, "music") == null, "Disabled music initialized spontaneously");
+                Border group = AddMusicWidget(w);
+                Assert(MediaText(group, "Музыка выключена") && manager.Opens == 0, "Adding a view started the service");
+                ConfigureMusic(w, true, false);
+                Assert(!Load().MusicEnabled && manager.Opens == 0, "Cancelled settings started music");
+                ConfigureMusic(w, true, true);
+                Assert(Load().MusicEnabled && Load().BottomPanelFavorites.Contains("music") && manager.Opens == 1 &&
+                    manager.Changed != null && manager.Reads == 1 && FooterCard(w, "music") == null &&
+                    MediaText(group, "Нет активного источника"), "Empty enabled state or footer selection incorrect");
+                PluginWidgetPlacementConfig p = Load().WidgetGroups[0].Widgets[0];
+                Assert(p.BuiltIn && p.WidgetId == "music" && p.Size == "half-horizontal" &&
+                    Load().WidgetIndicators == null, "Music placement leaked into plugins");
+            } finally { w.Close(); }
+            Assert(manager.Changed == null, "Closing left a manager listener");
+            w = OpenWithMusic(manager.Open);
+            try {
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Border group = ws.CanvasCards()[0].Value;
+                Assert(manager.Opens == 2 && MediaText(group, "Нет активного источника"), "Restart lost opt-in or placement");
+                ConfigureMusic(w, false, true);
+                Assert(manager.Changed == null && Get(w, "_music") == null && !Load().MusicEnabled &&
+                    MediaText(group, "Музыка выключена"), "Turning off removed a card or retained a subscription");
+                ContentControl host = (ContentControl)((Grid)((StackPanel)group.Child).Children[1]).Children[0];
+                Click(Menu(host.ContextMenu, "Убрать виджет"));
+                Assert(!ws.HasWidgets && Load().WidgetGroups == null && manager.Opens == 2, "Music card removal failed");
+            } finally { w.Close(); }
+        });
+
+        Case("music WPF: one source for footer and card, events, command capabilities, busy and overflow", delegate {
+            Seed("normal", 1);
+            FakeMediaManager manager = new FakeMediaManager();
+            FakeSession session = new FakeSession();
+            MainWindow w = OpenWithMusic(manager.Open);
+            try {
+                ConfigureMusic(w, true, true);
+                Assert(Load().WidgetGroups == null, "Enabling music auto-placed a card");
+                Border group = AddMusicWidget(w);
+                manager.Session = session;
+                Task.Run(manager.Changed).Wait(); Drain();
+                FrameworkElement card = FooterCard(w, "music");
+                Assert(card != null && manager.Opens == 1 && session.Reads == 1 && MediaText(card, session.Title) &&
+                    MediaText(group, session.Title), "Views did not share the selected session");
+                Assert(!MediaControl(card, "Предыдущий").IsEnabled && !MediaControl(group, "Предыдущий").IsEnabled,
+                    "Unsupported previous button enabled");
+                Click(MediaControl(card, "Предыдущий"));
+                Assert(session.Commands.Count == 0, "Unsupported command sent");
+                Click(MediaControl(group, "Следующий"));
+                Click(MediaControl(card, "Пауза"));
+                Assert(session.Commands.Count == 2 && session.Commands[0] == MusicCommand.Next &&
+                    session.Commands[1] == MusicCommand.PlayPause, "Buttons addressed different sessions or sent twice");
+                session.State = new MusicPlayback { Previous = true, PlayPause = true, Toggle = true };
+                Task.Run(session.StateEvent).Wait(); Drain();
+                Assert(MediaControl(group, "Продолжить").IsEnabled && !MediaControl(card, "Следующий").IsEnabled &&
+                    !MediaControl(group, "Следующий").IsEnabled && session.Reads == 1, "Playback event refetched metadata or lost controls");
+                MenuItem previous = (MenuItem)card.ContextMenu.Items[0];
+                Assert(previous.IsEnabled && Convert.ToString(previous.Header) == "Предыдущий", "Overflow command stale");
+                Click(previous);
+                Assert(session.Commands.Count == 3 && session.Commands[2] == MusicCommand.Previous, "Overflow menu did not dispatch");
+                session.Title = new String('И', 120); session.MediaEvent(); Drain();
+                w.Width = w.MinWidth; Drain();
+                Assert(MediaText(card, session.Title) && MediaText(group, session.Title) &&
+                    ((PluginWidgetWorkspace)Get(w, "_pluginWidgets")).Resize(CoreWidgetSource.Id, "music", "quarter"),
+                    "Narrow placement or new metadata failed");
+                Drain();
+                Assert(MediaControl(group, "Продолжить").IsEnabled && MediaControl(group, "Предыдущий").IsEnabled,
+                    "Smallest widget lost transport");
+                Assert(!File.ReadAllText(ConfigStore.FilePath).Contains("First <track>") &&
+                    !File.ReadAllText(ConfigStore.FilePath).Contains(session.Title), "Media metadata persisted");
+                session.SlowCommand = new TaskCompletionSource<bool>();
+                Click(MediaControl(card, "Продолжить"));
+                Assert(!MediaControl(group, "Продолжить").IsEnabled && !MediaControl(card, "Предыдущий").IsEnabled,
+                    "In-flight command left the other surface enabled");
+                Click(MediaControl(group, "Предыдущий"));
+                Assert(session.Commands.Count == 4, "Concurrent media command escaped the guard");
+                manager.Session = null; Task.Run(manager.Changed).Wait(); Drain();
+                Assert(FooterCard(w, "music") == null && session.StateEvent == null && session.MediaEvent == null &&
+                    session.LastSend.IsCancellationRequested && MediaText(group, "Нет активного источника"),
+                    "Losing the source lost the placement or left stale buttons");
+                Task.Run(delegate { session.SlowCommand.SetResult(true); }).Wait(); Drain();
+                Assert(FooterCard(w, "music") == null, "Late command revived closed player");
+            } finally { w.Close(); }
+        });
+
+        Case("music WPF: superseded metadata, session switch, missing title, provider faults and disable races", delegate {
+            Seed("normal", 1);
+            FakeMediaManager manager = new FakeMediaManager();
+            FakeSession old = new FakeSession(), current = new FakeSession { Title = "Replacement" };
+            manager.Session = old;
+            MainWindow w = OpenWithMusic(manager.Open);
+            try {
+                Border group = AddMusicWidget(w); ConfigureMusic(w, true, true);
+                old.SlowTitle = new TaskCompletionSource<string>(); old.MediaEvent(); Drain();
+                Action stale = old.MediaEvent;
+                manager.Session = current; manager.Changed(); Drain();
+                Assert(old.LastTrack.IsCancellationRequested && old.MediaEvent == null && old.StateEvent == null,
+                    "Old session not detached");
+                Task.Run(delegate { old.SlowTitle.SetResult("Stale"); stale(); }).Wait(); Drain();
+                Assert(MediaText(group, "Replacement") && MediaText(FooterCard(w, "music"), "Replacement"),
+                    "Old metadata overwrote new source");
+                current.Fail = true;
+                current.MediaEvent(); Drain(); Click(MediaControl(group, "Следующий"));
+                Assert(MediaText(group, "Без названия") && MediaControl(FooterCard(w, "music"), "Следующий").IsEnabled,
+                    "Player error took down the controller");
+                current.Fail = false; current.MediaEvent(); Drain();
+                Assert(MediaText(group, current.Title), "Metadata did not recover");
+                current.SlowTitle = new TaskCompletionSource<string>(); current.MediaEvent(); Drain();
+                Action late = manager.Changed;
+                ConfigureMusic(w, false, true);
+                Assert(manager.Changed == null && current.StateEvent == null && current.MediaEvent == null &&
+                    current.LastTrack.IsCancellationRequested && Get(w, "_music") == null, "Disable missed a listener or request");
+                Task.Run(delegate { current.SlowTitle.SetResult("Stale"); late(); }).Wait(); Drain();
+                Assert(FooterCard(w, "music") == null && MediaText(group, "Музыка выключена") && manager.Opens == 1,
+                    "Disabled music revived on a late callback");
+            } finally { w.Close(); }
+        });
+
+        Case("music WPF: cancelled and rejected activation keeps settings, footer and widget usable", delegate {
+            Seed("normal", 1);
+            FakeMediaManager manager = new FakeMediaManager();
+            var activation = new TaskCompletionSource<IMusicManager>();
+            MusicToken request = default(MusicToken);
+            MainWindow w = OpenWithMusic(delegate(MusicToken token) { request = token; return activation.Task; });
+            try {
+                Border group = AddMusicWidget(w); ConfigureMusic(w, true, true); ConfigureMusic(w, false, true);
+                Assert(request.IsCancellationRequested, "Disable did not cancel RequestAsync");
+                Task.Run(delegate { activation.SetResult(manager); }).Wait(); Drain();
+                Assert(manager.Changed == null && manager.Reads == 0, "Cancelled manager subscribed late");
+                w.MusicManagerFactory = delegate { throw new UnauthorizedAccessException(); };
+                ConfigureMusic(w, true, true);
+                Assert(FooterCard(w, "music") == null && MediaText(group, "Управление недоступно"),
+                    "Unavailable broker did not fail closed");
+                ConfigureMusic(w, false, true);
+                Assert(!Load().MusicEnabled && MediaText(group, "Музыка выключена"), "Provider fault broke settings");
+            } finally { w.Close(); }
+        });
+    }
+
+    private static ContentControl FirstWidget(Border group) {
+        return (ContentControl)((Grid)((StackPanel)group.Child).Children[1]).Children[0];
+    }
+    private static Border WidgetFrame(ContentControl host) {
+        return (Border)((ScrollViewer)host.Content).Content;
+    }
+    private static void CheckWidgetPaint(Border group, ContentControl host, double shell, double fill, double action) {
+        Drain(); group.UpdateLayout();
+        Border frame = WidgetFrame(host);
+        Assert(group.Background.IsFrozen && frame.Background.IsFrozen &&
+            Math.Abs(group.Background.Opacity - shell) < .0001 && Math.Abs(frame.Background.Opacity - fill) < .0001 &&
+            ((SolidColorBrush)frame.Background).Color.A == 255, "Unexpected workspace shell/card brushes");
+        Assert(group.Opacity == 1 && host.Opacity == 1 && frame.Opacity == 1 && frame.Child.Opacity == 1 &&
+            frame.BorderBrush.Opacity == 1 && frame.IsHitTestVisible && host.ContextMenu != null, "Faded or inert widget");
+        foreach (TextBlock t in Controls<TextBlock>(group))
+            Assert(t.Opacity == 1 && t.Foreground.Opacity == 1, "Widget labels or drag grip faded");
+        Button button = Controls<Button>(frame).Find(b => Object.Equals(b.Tag, "open"));
+        if (button != null) {
+            button.ApplyTemplate(); Drain();
+            Border painted = (Border)button.Template.FindName("Chrome", button);
+            Assert(button.Opacity == 1 && button.Foreground.Opacity == 1 && button.IsEnabled &&
+                Math.Abs(button.Background.Opacity - action) < .0001 && painted != null && painted.Opacity == 1 &&
+                Math.Abs(painted.Background.Opacity - action) < .0001, "Widget action still paints an opaque fill or faded its content");
+        }
+        foreach (ProgressBar bar in Controls<ProgressBar>(frame))
+            Assert(bar.Opacity == 1 && bar.Foreground.Opacity == 1 && Math.Abs(bar.Background.Opacity - action) < .0001,
+                "Progress tint changed the value instead of the track");
+    }
+    private static void CheckPaintedPixel(Border frame, double expected) {
+        // Sample actual frame padding, clear of the border, text, buttons and group behind it.
+        Rect r = new Rect(frame.RenderSize);
+        Assert(r.Width > 30 && r.Height > 30, "Widget has not been arranged");
+        DrawingVisual visual = new DrawingVisual();
+        using (DrawingContext dc = visual.RenderOpen())
+            dc.DrawRectangle(new VisualBrush(frame) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = r }, null, r);
+        RenderTargetBitmap image = new RenderTargetBitmap((int)Math.Ceiling(r.Width), (int)Math.Ceiling(r.Height),
+            96, 96, PixelFormats.Pbgra32);
+        image.Render(visual);
+        byte[] sample = new byte[4];
+        image.CopyPixels(new Int32Rect(6, 24, 1, 1), sample, 4, 0);
+        Assert(Math.Abs(sample[3] / 255.0 - expected) < .015, "Unexpected rendered widget alpha: " + sample[3]);
+    }
     public static void Run(string publishedNotes)
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"), "Isolation failed");
@@ -490,6 +772,12 @@ public static class Package6Tests
             Window window = new Window { Width = 460, Height = 430, Content = workspace.Surface, ShowInTaskbar = false };
             try {
                 window.Show(); Drain();
+                workspace.ApplyAppearance(FluentUi.MainGroupBackground("graphite", 100), FluentUi.MainGroupBorder("graphite"));
+                workspace.ApplyWorkspaceOpacity(70);
+                CheckWidgetPaint(group, host, .70, .62005, .6175);
+                CheckWidgetPaint(group, remaining, .70, .62005, .6175);
+                Assert(changes == 5 && reads == 0 && invokes == 0 && host.ContextMenu.Items.Count == 5,
+                    "Preview performed work or added weather commands to a package");
                 remaining.ContextMenu.PlacementTarget = remaining;
                 remaining.ContextMenu.IsOpen = true; Drain();
                 MenuItem move = (MenuItem)remaining.ContextMenu.Items[4];
@@ -498,22 +786,30 @@ public static class Package6Tests
                 Click(toNew); remaining.ContextMenu.IsOpen = false; Drain();
                 Assert(workspace.Surface.Children.Count == 2 && cells.Children.Count == 1,
                     "Move to new group failed");
+                CheckWidgetPaint((Border)workspace.Surface.Children[1], remaining, .70, .62005, .6175);
                 Assert(workspace.Resize("test.widget", "quotes", "full"), "Freed cells not reusable");
                 Button old = Controls<Button>(host).Find(delegate(Button button) { return Object.Equals(button.Tag, "open"); });
                 Assert(old != null, "Widget action missing");
+                CheckWidgetPaint(group, host, .70, .62005, .6175);
                 Click(old);
                 Assert(invokes == 1 && invoked == "open", "Widget action did not dispatch");
                 PluginWidget updated = new PluginWidget { Id = "quotes", Title = "Курсы акций", Kind = "card",
-                    Elements = new[] { new PluginWidgetElement { Type = "metric", Label = "AAPL", Value = "201" } } };
+                    Elements = new[] { new PluginWidgetElement { Type = "metric", Label = "AAPL", Value = "201" },
+                        new PluginWidgetElement { Type = "progress", Label = "Progress", Percent = 75 } } };
                 snapshot = new PluginWidgetSnapshot { ProcessId = 42, Widgets = new[] { updated, tile } };
                 Click((MenuItem)host.ContextMenu.Items[0]); Drain();
                 Assert(reads == 1 && Controls<TextBlock>(host).Exists(delegate(TextBlock text) { return text.Text == "201"; }),
                     "Manual refresh did not update data");
+                CheckWidgetPaint(group, host, .70, .62005, .6175);
+                Assert(Controls<ProgressBar>(host).Count == 1, "Updated progress missing");
                 Click(old); Assert(invokes == 1, "Detached widget command still executed");
                 running = new PluginRuntimeState { Status = "error" };
                 workspace.InvalidateStopped();
                 Assert(Controls<TextBlock>(host).Exists(delegate(TextBlock text) { return text.Text.Contains("Плагин недоступен"); }),
                     "Stopped plugin retained live content");
+                CheckWidgetPaint(group, host, .70, .62005, .6175);
+                workspace.ApplyWorkspaceOpacity(100);
+                CheckWidgetPaint(group, host, 1, 1, 1);
                 Assert(!workspace.Add("test.other", "1.0.0", snapshot, "quotes"), "Stopped process accepted");
                 Click((MenuItem)host.ContextMenu.Items[1]);
                 Assert(workspace.Surface.Children.Count == 1, "Empty group was not removed");
@@ -604,6 +900,130 @@ public static class Package6Tests
                 captured[0].Widgets[0].Size == "half-horizontal" && captured[0].Widgets[1].Column == 1,
                 "Restore lost placement metadata or executed plugin");
             workspace.Clear();
+        });
+        TestMusic();
+        Case("music and weather share a workspace tint, not controls, menus or subscriptions", delegate {
+            Seed("normal", 1);
+            FakeSession session = new FakeSession();
+            FakeMediaManager manager = new FakeMediaManager { Session = session };
+            MainWindow w = OpenWithMusic(manager.Open);
+            try {
+                ConfigureMusic(w, true, true);
+                Border group = AddMusicWidget(w);
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Assert(ws.AddCore("weather") && ws.CanvasCards().Count == 1, "Two half-width cards did not share the group");
+                Call(w, "ApplyPanelOpacity", 50); Drain();
+                Grid cells = (Grid)((StackPanel)group.Child).Children[1];
+                ContentControl music = (ContentControl)cells.Children[0], weather = (ContentControl)cells.Children[1];
+                Assert(music.ContextMenu != weather.ContextMenu && Menu(music.ContextMenu, "Обновить виджет") != null &&
+                    Menu(weather.ContextMenu, "Изменить город") != null, "Core widget menus crossed");
+                Border weatherFrame = WidgetFrame(weather);
+                Button pause = MediaControl(music, "Пауза");
+                Assert(WidgetFrame(music).Background == weatherFrame.Background && weatherFrame.Background.Opacity < 1 &&
+                    pause.IsEnabled && pause.Opacity == 1 && pause.Foreground.Opacity == 1 &&
+                    Math.Abs(pause.Background.Opacity - .4375) < .0001, "Music toolbar did not inherit just the backdrop");
+                session.Title = "New track"; session.MediaEvent(); Drain();
+                Assert(WidgetFrame(weather) == weatherFrame && MediaText(music, session.Title) &&
+                    Math.Abs(MediaControl(music, "Пауза").Background.Opacity - .4375) < .0001 &&
+                    manager.Opens == 1 && session.Reads == 2, "Track update lost tint, rebuilt weather or reopened the broker");
+                Click(MediaControl(music, "Пауза"));
+                Assert(session.Commands.Count == 1 && session.Commands[0] == MusicCommand.PlayPause,
+                    "Tinted media control failed to dispatch exactly once");
+            } finally { w.Close(); }
+        });
+        Case("workspace widget paint: live panel slider, sampled alpha, cancel, save, restore and light-group floor", delegate {
+            Seed("normal", 1);
+            AppConfig cfg = Load(); cfg.GroupLayoutMode = "canvas"; cfg.GroupOpacity = 100;
+            cfg.BottomPanelOpacity = 70; cfg.SettingsLastSection = "panel"; ConfigStore.Save(cfg);
+            MainWindow w = Open();
+            try {
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Assert(ws.AddCore("weather"), "Missing built-in weather");
+                Border group = ws.CanvasCards()[0].Value;
+                ContentControl host = FirstWidget(group);
+                Border frame = WidgetFrame(host);
+                CheckWidgetPaint(group, host, .70, .62005, .6175);
+                CheckPaintedPixel(frame, .62005);
+                settings = delegate(Window d) {
+                    Slider slider = Controls<Slider>(d).Find(s => s.Name == "PanelOpacitySlider");
+                    Assert(slider != null && slider.Value == 70, "Existing shared slider not restored");
+                    slider.Value = 0; CheckWidgetPaint(group, host, .70, .50, .25);
+                    slider.Value = 100; CheckWidgetPaint(group, host, 1, 1, 1);
+                    Assert(frame == WidgetFrame(host) && frame.Background == FluentUi.Surface &&
+                        FluentUi.SurfaceRaised.Opacity == 1, "Preview rebuilt the widget or changed a shared brush");
+                    Click(ButtonNamed(d, "Отмена"));
+                };
+                Call(w, "ShowSettings");
+                CheckWidgetPaint(group, host, .70, .62005, .6175);
+                Assert(Load().BottomPanelOpacity == 70 && Load().GroupOpacity == 100, "Cancel affected saved opacity");
+                settings = delegate(Window d) {
+                    Controls<Slider>(d).Find(s => s.Name == "PanelOpacitySlider").Value = 50;
+                    Click(ButtonNamed(d, "Сохранить"));
+                };
+                Call(w, "ShowSettings");
+                Assert(Load().BottomPanelOpacity == 50 && Load().GroupOpacity == 100, "Wrong slider saved");
+            } finally { w.Close(); settings = null; }
+            w = Open();
+            try {
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Border group = ws.CanvasCards()[0].Value;
+                ContentControl host = FirstWidget(group);
+                CheckWidgetPaint(group, host, .70, .53125, .4375);
+                Assert(ws.Resize(CoreWidgetSource.Id, "weather", "quarter"), "Cannot resize tinted widget");
+                CheckWidgetPaint(group, host, .70, .53125, .4375);
+                Call(w, "ApplyPanelOpacity", 0);
+                Call(w, "ApplyGroupAppearancePreview", "graphite", 50);
+                LinearGradientBrush outer = (LinearGradientBrush)group.Background;
+                foreach (GradientStop stop in outer.GradientStops) {
+                    double tint = 1 - (1 - outer.Opacity * stop.Color.A / 255.0) * (1 - WidgetFrame(host).Background.Opacity);
+                    Assert(tint >= .8499 && tint < .95, "Secondary label lost its contrast or the group became opaque");
+                }
+            } finally { w.Close(); }
+        });
+        Case("weather widget menu: localized indicator parity, independent owners, provider, layout and keyboard access", delegate {
+            foreach (string language in new[] { UiLanguage.Russian, UiLanguage.English }) {
+                Seed("normal", 1);
+                AppConfig cfg = Load(); cfg.InterfaceLanguage = language; cfg.GroupLayoutMode = "canvas";
+                cfg.WeatherProvider = "metno"; ConfigStore.Save(cfg);
+                MainWindow w = Open();
+                try {
+                    bool en = language == UiLanguage.English;
+                    PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                    Assert(ws.AddCore("weather"), "Weather unavailable");
+                    ContentControl host = FirstWidget(ws.CanvasCards()[0].Value);
+                    ContextMenu card = host.ContextMenu, indicator = ((Border)Get(w, "_weatherChip")).ContextMenu;
+                    Assert(card != indicator && ContextMenuService.GetContextMenu(host) == card, "Menu shared or keyboard target lost");
+                    indicator.PlacementTarget = w; indicator.IsOpen = true; Drain(); indicator.IsOpen = false; Drain();
+                    MouseButtonEventArgs click = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right);
+                    click.RoutedEvent = UIElement.PreviewMouseRightButtonUpEvent;
+                    host.RaiseEvent(click); Drain();
+                    Assert(click.Handled && card.IsOpen && card.PlacementTarget == host && !indicator.IsOpen &&
+                        card.Items.Count == indicator.Items.Count + 5 && card.Items[indicator.Items.Count] is Separator,
+                        "Wrong right-click target, duplicate refresh or layout separator missing");
+                    for (int i = 0; i < indicator.Items.Count; i++) {
+                        MenuItem a = indicator.Items[i] as MenuItem, b = card.Items[i] as MenuItem;
+                        if (a == null) Assert(card.Items[i] is Separator, "Weather separator lost");
+                        else Assert(b != null && a != b && Object.Equals(a.Header, b.Header) && a.IsChecked == b.IsChecked &&
+                            a.IsCheckable == b.IsCheckable && a.IsEnabled == b.IsEnabled, "Indicator/card mismatch at " + i);
+                    }
+                    Assert(Menu(card, en ? "Weekly forecast" : "Прогноз на неделю").IsEnabled &&
+                        Menu(card, en ? "Change city" : "Изменить город").IsEnabled &&
+                        Menu(card, en ? "Size" : "Размер").Items.Count == 4 &&
+                        Menu(card, en ? "Move to group" : "Переместить в группу").Items.Count > 1 &&
+                        Menu(card, "MET Norway").IsChecked, "Missing weather or layout command");
+                    Click(Menu(card, "Open-Meteo")); card.IsOpen = false; Drain();
+                    Assert(Load().WeatherProvider == "openmeteo" && !Load().ShowWeather, "Provider not saved or weather enabled");
+                    indicator.IsOpen = true; Drain();
+                    Assert(Menu(indicator, "Open-Meteo").IsChecked && !Menu(indicator, "MET Norway").IsChecked,
+                        "Indicator did not follow card provider");
+                    Click(Menu(indicator, "MET Norway")); indicator.IsOpen = false; Drain();
+                    card.IsOpen = true; Drain();
+                    Assert(Menu(card, "MET Norway").IsChecked && !Menu(card, "Open-Meteo").IsChecked,
+                        "Reopening widget retained stale checks");
+                    Click(Menu(card, en ? "Remove widget" : "Убрать виджет")); card.IsOpen = false; Drain();
+                    Assert(!ws.HasWidgets && Load().WidgetGroups == null, "Layout removal lost");
+                } finally { w.Close(); UiLanguage.BeginSession(UiLanguage.Russian, "ru-RU"); }
+            }
         });
         Case("built-in weather: Add menu, four sizes, narrow canvas, rollback, restart and removal", delegate {
             Seed("normal", 1);

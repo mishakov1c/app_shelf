@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.34.1-beta.13] — 2026-12-14
+
+### Русский
+- Название трека и кнопки управления музыкой доступны на нижней панели и в виджете «Музыка». Включите «Настройки → Внешний вид → Панели → Управление музыкой Windows». Виджет добавляется отдельно через «Добавить → Встроенный виджет».
+- Ползунок непрозрачности панелей теперь меняет и фон виджетов. Текст и значки остаются чёткими.
+- Щёлкните правой кнопкой по виджету «Погода», чтобы открыть прогноз на неделю, обновить данные, сменить город или источник прогноза.
+- Новый логотип AppShelf виден в окне приложения, в трее и на значке EXE.
+
+### English
+- See the current track and control playback from the bottom panel or the Music widget. Turn on Settings → Appearance → Panels → Windows media controls. Add the widget separately via Add → Built-in widget.
+- The panel opacity slider now adjusts widget backgrounds too. Text and icons stay sharp.
+- Right-click the Weather widget to see the weekly forecast, refresh data, change the city or switch weather providers.
+- The app window, system tray and EXE icon now use the new AppShelf logo.
+
 ## [2.34.1-beta.12] — 2026-12-14
 
 ### Русский
