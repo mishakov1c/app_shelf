@@ -1,4 +1,4 @@
-// HKCU logon registration and unified, application-owned sound notifications.
+// HKCU logon registration, opt-in Windows media control and app-owned notifications.
 // No administrator rights, external tools, services or scheduled tasks.
 using System;
 using System.Diagnostics;
@@ -7,6 +7,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Text;
 using Microsoft.Win32;
 
@@ -306,6 +307,417 @@ namespace AppShelf
         }
 
         public void Dispose() { tickets.Dispose(); }
+    }
+
+    internal enum MusicCommand { Previous, PlayPause, Next }
+
+    internal sealed class MusicPlayback
+    {
+        internal bool Playing, Previous, Next, PlayPause, Toggle;
+
+        internal bool Allows(MusicCommand command)
+        {
+            return command == MusicCommand.Previous ? Previous :
+                command == MusicCommand.Next ? Next : command == MusicCommand.PlayPause && PlayPause;
+        }
+    }
+
+    // One manager and only the session Windows considers current. Registration
+    // returns the exact unsubscription handles; no poll, enumeration or player ID.
+    internal interface IMusicManager
+    {
+        IDisposable Watch(Action currentChanged);
+        IMusicSession Current();
+    }
+
+    internal interface IMusicSession
+    {
+        IDisposable Watch(Action playbackChanged, Action mediaChanged);
+        MusicPlayback Playback();
+        Task<string> TrackAsync(CancellationToken token);
+        Task<bool> SendAsync(MusicCommand command, MusicPlayback playback, CancellationToken token);
+    }
+
+    // The .NET Framework compiler needs neither a Windows SDK nor a new assembly
+    // alongside the EXE. Resolve system WinMD and the framework async bridge only
+    // after explicit opt-in. The SDK project uses the C#/WinRT projection instead.
+    internal sealed class WindowsMusic : IMusicManager
+    {
+        private const string ManagerName = "Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager";
+        private readonly object manager;
+        private WindowsMusic(object manager) { this.manager = manager; }
+
+        internal static bool Supported()
+        {
+#if NET8_0_OR_GREATER
+            return OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763);
+#else
+            // Environment.OSVersion can report 6.2 in an unmanifested Framework EXE.
+            Type api = Type.GetType("Windows.Foundation.Metadata.ApiInformation, Windows.Foundation, ContentType=WindowsRuntime", false);
+            return api != null && (bool)api.GetMethod("IsTypePresent", new[] { typeof(string) })
+                .Invoke(null, new object[] { ManagerName });
+#endif
+        }
+
+        internal static Task<IMusicManager> OpenAsync(CancellationToken token)
+        {
+            return Task.Run<IMusicManager>(async delegate
+            {
+                token.ThrowIfCancellationRequested();
+                if (!Supported()) return null;
+                object value = await Projection.Call(Projection.Manager, null, "RequestAsync", token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                return value == null ? null : new WindowsMusic(value);
+            }, token);
+        }
+
+        public IDisposable Watch(Action currentChanged)
+        { return new Registration(Projection.Manager, manager, "CurrentSessionChanged", currentChanged); }
+
+        public IMusicSession Current()
+        {
+            object current = Projection.Manager.GetMethod("GetCurrentSession").Invoke(manager, null);
+            return current == null ? null : new Session(current);
+        }
+
+        private sealed class Session : IMusicSession
+        {
+            private readonly object session;
+            internal Session(object session) { this.session = session; }
+
+            public IDisposable Watch(Action playbackChanged, Action mediaChanged)
+            {
+                Registration events = new Registration(Projection.Session, session, "PlaybackInfoChanged", playbackChanged);
+                try { events.Other = new Registration(Projection.Session, session, "MediaPropertiesChanged", mediaChanged); }
+                catch { events.Dispose(); throw; }
+                return events;
+            }
+
+            public MusicPlayback Playback()
+            {
+                object info = Projection.Session.GetMethod("GetPlaybackInfo").Invoke(session, null);
+                if (info == null) return null;
+                string status = Projection.Info.GetProperty("PlaybackStatus").GetValue(info, null).ToString();
+                if (status == "Closed") return null;
+                object controls = Projection.Info.GetProperty("Controls").GetValue(info, null);
+                Func<string, bool> enabled = delegate(string name) {
+                    return controls != null && (bool)Projection.Controls.GetProperty(name).GetValue(controls, null);
+                };
+                bool playing = status == "Playing";
+                bool direct = enabled(playing ? "IsPauseEnabled" : "IsPlayEnabled");
+                bool toggle = !direct && enabled("IsPlayPauseToggleEnabled");
+                return new MusicPlayback { Playing = playing, Previous = enabled("IsPreviousEnabled"),
+                    Next = enabled("IsNextEnabled"), PlayPause = direct || toggle, Toggle = toggle };
+            }
+
+            public async Task<string> TrackAsync(CancellationToken token)
+            {
+                object data = await Projection.Call(Projection.Session, session, "TryGetMediaPropertiesAsync", token).ConfigureAwait(false);
+                if (data == null) return "";
+                string title = Clean(Projection.Media.GetProperty("Title").GetValue(data, null) as string);
+                string artist = Clean(Projection.Media.GetProperty("Artist").GetValue(data, null) as string);
+                return artist.Length == 0 ? title : title.Length == 0 ? artist : title + " · " + artist;
+            }
+
+            public async Task<bool> SendAsync(MusicCommand command, MusicPlayback playback, CancellationToken token)
+            {
+                if (!playback.Allows(command)) return false;
+                string method = command == MusicCommand.Previous ? "TrySkipPreviousAsync" :
+                    command == MusicCommand.Next ? "TrySkipNextAsync" : playback.Toggle ? "TryTogglePlayPauseAsync" :
+                    playback.Playing ? "TryPauseAsync" : "TryPlayAsync";
+                return (bool)await Projection.Call(Projection.Session, session, method, token).ConfigureAwait(false);
+            }
+        }
+
+        // Treat player-supplied text as a short single-line label, never XAML,
+        // configuration, a log message, or a command.
+        private static string Clean(string text)
+        {
+            if (String.IsNullOrEmpty(text)) return "";
+            StringBuilder output = new StringBuilder();
+            for (int i = 0; i < text.Length && output.Length < 128; i++)
+            {
+                char c = text[i];
+                if (Char.IsHighSurrogate(c) && i + 1 < text.Length && Char.IsLowSurrogate(text[i + 1]))
+                    output.Append(c).Append(text[++i]);
+                else if (!Char.IsSurrogate(c)) output.Append(Char.IsControl(c) || Char.IsWhiteSpace(c) ? ' ' : c);
+            }
+            return output.ToString().Trim();
+        }
+
+        private sealed class Registration : IDisposable
+        {
+            private readonly MethodInfo remove;
+            private readonly object target, key;
+            private Action callback;
+            internal Registration Other;
+
+            internal Registration(Type type, object target, string name, Action callback)
+            {
+                this.target = target;
+                this.callback = callback;
+                EventInfo info = type.GetEvent(name);
+                remove = info.GetRemoveMethod();
+                MethodInfo add = info.GetAddMethod();
+                Delegate handler = Handler(add);
+                // Framework exposes add_X -> EventRegistrationToken, remove_X(token).
+                // C#/WinRT projects add_X/remove_X as ordinary managed events.
+                object token = add.Invoke(target, new object[] { handler });
+                key = add.ReturnType == typeof(void) ? (object)handler : token;
+            }
+
+            private void Receive(object sender, object args)
+            {
+                Action notify = Volatile.Read(ref callback);
+                if (notify != null) notify();
+            }
+
+            private Delegate Handler(MethodInfo add)
+            {
+                return Delegate.CreateDelegate(add.GetParameters()[0].ParameterType, this,
+                    typeof(Registration).GetMethod("Receive", BindingFlags.Instance | BindingFlags.NonPublic));
+            }
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref callback, null) == null) return;
+                if (Other != null) Other.Dispose();
+                try { remove.Invoke(target, new[] { key }); }
+                catch (Exception) { /* A disconnected media session cannot retain an active callback. */ }
+            }
+        }
+
+        // All method names and types come from this fixed v7 API surface, never
+        // from the player, a plug-in, or a saved configuration.
+        private static class Projection
+        {
+#if NET8_0_OR_GREATER
+            internal static readonly Type Manager = typeof(Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager);
+            private static readonly Type Extensions = typeof(System.WindowsRuntimeSystemExtensions);
+#else
+            internal static readonly Type Manager = WinRtNotificationSender.Resolve(ManagerName, "Windows.Media");
+            private static readonly Type Extensions = Type.GetType("System.WindowsRuntimeSystemExtensions, System.Runtime.WindowsRuntime, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089", true);
+#endif
+            internal static readonly Type Session = Manager.GetMethod("GetCurrentSession").ReturnType;
+            internal static readonly Type Info = Session.GetMethod("GetPlaybackInfo").ReturnType;
+            internal static readonly Type Controls = Info.GetProperty("Controls").PropertyType;
+            internal static readonly Type Media = Session.GetMethod("TryGetMediaPropertiesAsync").ReturnType.GetGenericArguments()[0];
+            private static readonly MethodInfo Bridge = FindBridge();
+
+            private static MethodInfo FindBridge()
+            {
+                Type operation = Manager.GetMethod("RequestAsync").ReturnType.GetGenericTypeDefinition();
+                foreach (MethodInfo method in Extensions.GetMethods(BindingFlags.Static | BindingFlags.Public))
+                {
+                    if (method.Name != "AsTask" || method.GetGenericArguments().Length != 1) continue;
+                    ParameterInfo[] args = method.GetParameters();
+                    if (args.Length == 2 && args[1].ParameterType == typeof(CancellationToken) &&
+                        args[0].ParameterType.IsGenericType && args[0].ParameterType.GetGenericTypeDefinition() == operation)
+                        return method;
+                }
+                throw new MissingMethodException("AsTask(IAsyncOperation<T>, CancellationToken)");
+            }
+
+            internal static async Task<object> Call(Type type, object target, string name, CancellationToken token)
+            {
+                token.ThrowIfCancellationRequested();
+                MethodInfo method = type.GetMethod(name);
+                Type result = method.ReturnType.GetGenericArguments()[0];
+                MethodInfo bridge = Bridge.MakeGenericMethod(result);
+                object native = method.Invoke(target, null);
+                Task task = (Task)bridge.Invoke(null, new object[] { native, token });
+                await task.ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                return bridge.ReturnType.GetProperty("Result").GetValue(task, null);
+            }
+        }
+    }
+
+    // Created on the WPF dispatcher only while the music module is enabled.
+    // OS callbacks may arrive on any thread (including after unsubscription).
+    internal sealed class MusicController : IDisposable
+    {
+        private readonly System.Windows.Threading.Dispatcher dispatcher;
+        private readonly Action changed;
+        private readonly CancellationTokenSource startup = new CancellationTokenSource();
+        private CancellationTokenSource sessionLife, trackRequest;
+        private IMusicManager manager;
+        private IMusicSession session;
+        private IDisposable managerWatch, sessionWatch;
+        private volatile bool stopped;
+        private int currentVersion, attachedVersion;
+
+        internal MusicPlayback Playback { get; private set; }
+        internal string Track { get; private set; }
+        internal bool Busy { get; private set; }
+        internal bool Failed { get; private set; }
+        internal bool Unavailable { get; private set; }
+
+        internal MusicController(System.Windows.Threading.Dispatcher dispatcher, Action changed)
+        {
+            this.dispatcher = dispatcher;
+            this.changed = changed;
+        }
+
+        // Explicit UI dispatch also works during early startup before there is a
+        // SynchronizationContext. A COM callback never waits on the UI thread.
+        internal async void Start(Func<CancellationToken, Task<IMusicManager>> open)
+        {
+            IMusicManager ready;
+            try { ready = await open(startup.Token).ConfigureAwait(false); }
+            catch (Exception) { ready = null; }
+            Apply(delegate
+            {
+                if (ready != null)
+                {
+                    try
+                    {
+                        manager = ready;
+                        managerWatch = manager.Watch(delegate
+                        {
+                            Interlocked.Increment(ref currentVersion);
+                            Post(Refresh);
+                        });
+                        Refresh();
+                        return;
+                    }
+                    catch (Exception) { Release(ref managerWatch); manager = null; }
+                }
+                Unavailable = true;
+                changed();
+            });
+        }
+
+        private void Apply(Action callback)
+        {
+            if (stopped) return;
+            if (dispatcher.CheckAccess()) callback();
+            else Post(callback);
+        }
+
+        private void Post(Action callback)
+        {
+            if (stopped || dispatcher.HasShutdownStarted) return;
+            try { dispatcher.BeginInvoke(new Action(delegate { if (!stopped) callback(); })); }
+            catch (InvalidOperationException) { /* Dispatcher is shutting down. */ }
+        }
+
+        private static void Cancel(ref CancellationTokenSource source)
+        {
+            CancellationTokenSource old = source;
+            source = null;
+            if (old == null) return;
+            try { old.Cancel(); }
+            catch (Exception) { /* The provider may already have disconnected. */ }
+            finally { old.Dispose(); }
+        }
+
+        private static void Release(ref IDisposable registration)
+        {
+            IDisposable old = registration;
+            registration = null;
+            if (old != null) try { old.Dispose(); } catch (Exception) { }
+        }
+
+        private void Detach()
+        {
+            session = null;
+            Release(ref sessionWatch);
+            Cancel(ref trackRequest);
+            Cancel(ref sessionLife);
+            Playback = null;
+            Track = "";
+            Busy = Failed = false;
+        }
+
+        internal void Refresh()
+        {
+            if (stopped || manager == null) return;
+            Detach();
+            Unavailable = false;
+            attachedVersion = Volatile.Read(ref currentVersion);
+            try
+            {
+                session = manager.Current();
+                if (session != null)
+                {
+                    sessionLife = new CancellationTokenSource();
+                    CancellationToken token = sessionLife.Token;
+                    sessionWatch = session.Watch(
+                        delegate { Post(delegate { if (!token.IsCancellationRequested) ReadPlayback(); }); },
+                        delegate { Post(delegate { if (!token.IsCancellationRequested) ReadTrack(); }); });
+                    ReadPlayback();
+                    return;
+                }
+            }
+            catch (Exception) { Detach(); Unavailable = true; }
+            changed();
+        }
+
+        private void ReadPlayback()
+        {
+            bool first = Playback == null;
+            try { Playback = session.Playback(); Unavailable = false; }
+            catch (Exception) { Playback = null; Unavailable = true; }
+            if (Playback == null) { Cancel(ref trackRequest); Track = ""; }
+            else if (first) { ReadTrack(); return; }
+            changed();
+        }
+
+        private async void ReadTrack()
+        {
+            Cancel(ref trackRequest);
+            if (Playback == null) return;
+            trackRequest = new CancellationTokenSource();
+            CancellationToken token = trackRequest.Token;
+            Track = "";
+            changed(); // Transport controls stay available even when metadata is slow.
+            string value;
+            try { value = await session.TrackAsync(token).ConfigureAwait(false); }
+            catch (Exception) { value = ""; }
+            Apply(delegate {
+                if (token.IsCancellationRequested || attachedVersion != Volatile.Read(ref currentVersion)) return;
+                Track = value ?? "";
+                changed();
+            });
+        }
+
+        internal bool Can(MusicCommand command)
+        {
+            return !stopped && !Busy && Playback != null && Playback.Allows(command) &&
+                attachedVersion == Volatile.Read(ref currentVersion);
+        }
+
+        internal async void Send(MusicCommand command)
+        {
+            if (!Can(command)) return;
+            CancellationToken token = sessionLife.Token;
+            Busy = true;
+            Failed = false;
+            changed();
+            bool accepted;
+            try { accepted = await session.SendAsync(command, Playback, token).ConfigureAwait(false); }
+            catch (Exception) { accepted = false; }
+            Apply(delegate {
+                if (token.IsCancellationRequested || attachedVersion != Volatile.Read(ref currentVersion)) return;
+                Busy = false;
+                Failed = !accepted;
+                // Do not guess whether the player obeyed. Later changes also
+                // arrive via PlaybackInfoChanged.
+                ReadPlayback();
+            });
+        }
+
+        public void Dispose()
+        {
+            if (stopped) return;
+            stopped = true;
+            Release(ref managerWatch);
+            manager = null;
+            Detach();
+            try { startup.Cancel(); } catch (Exception) { }
+            startup.Dispose();
+        }
     }
 
     // Native .NET Framework WinRT projection. The caller must already own
