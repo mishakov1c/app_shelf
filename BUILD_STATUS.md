@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49256488605) · release-beta: AppShelf 2.34.1-beta.10 · 2026-12-14 09:39 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49265466301) · release-beta: AppShelf 2.34.1-beta.11 · 2026-12-14 10:29 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49256488605) · release-beta: AppShelf 2.34.1-beta.10 · 2026-12-14 09:39 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49258293683) · test: run full regression for opt-in core workout journal (AS-005) · 2026-12-14 09:49 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49263876619) · test: run full regression with separate binary and profile directories · 2026-12-14 10:20 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
