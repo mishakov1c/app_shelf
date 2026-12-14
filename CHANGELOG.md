@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+## [2.34.1-beta.15] — 2026-12-14
+
+### Русский
+- В Табате и Помодоро оставшееся время видно на кольце. Окно таймеров можно развернуть и вернуть к прежнему размеру. У каждого таймера своя иконка.
+- В «Добавить → Встроенный виджет» появились «Обычный таймер», «Помодоро» и «Табата». С карточки можно запустить, приостановить или сбросить тот же таймер, что открыт в окне.
+- В Дневнике тренировок можно записать отдых между подходами, например 1:30. При повторе тренировки он копируется. На вкладке «Прогресс» видны результаты за 30 дней.
+- В заголовке Погоды теперь название населённого пункта. Узкая карточка использует свободную высоту группы. Если виджет один, рядом с названием группы больше нет счётчика.
+- Виджет «Гифка» показывает выбранный на компьютере GIF. В меню правой кнопки можно поставить анимацию на паузу, заменить файл или забыть выбор.
+
+### English
+- Tabata and Pomodoro show time remaining on a ring. You can maximize the timer window and restore its previous size. Each timer has its own icon.
+- Add → Built-in widget now includes Countdown, Pomodoro and Tabata. Start, pause or reset the same timer from its card or the timer window.
+- Record rest between sets in the workout journal, for example 1:30. Repeating a workout copies this value. The Progress tab shows the last 30 days.
+- Weather uses the location as its heading. A narrow card makes use of spare group height. Groups with a single widget no longer show an extra count.
+- The GIF widget displays a local GIF. Right-click it to pause playback, replace the file or clear the selection.
+
 ## [2.34.1-beta.14] — 2026-12-14
 
 ### Русский

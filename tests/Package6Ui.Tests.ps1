@@ -15,6 +15,9 @@ try {
             $anchor = 'Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppShelf"'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Isolation anchor missing.' }
             $text = $text.Replace($anchor, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
+            $local = 'Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppShelf"'
+            if ($text.Split(@($local), [StringSplitOptions]::None).Length -ne 2) { throw 'Local isolation anchor missing.' }
+            $text = $text.Replace($local, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "LocalAppShelf"')
             $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\) \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $errorDialog).Count -ne 1) { throw 'Error dialog anchor missing.' }
             $text = [regex]::Replace($text, $errorDialog, 'Package6Tests.Errors++;')
@@ -55,6 +58,12 @@ try {
             $network = 'Func<string, string, AppUpdate.PluginRelease[]> checkPlugins = manual ? (Func<string, string, AppUpdate.PluginRelease[]>)AppUpdate.CheckPluginManualReleases : AppUpdate.CheckPluginReleases;'
             if ($text.Split(@($network), [StringSplitOptions]::None).Length -ne 2) { throw 'Plugin update network boundary missing.' }
             $text = $text.Replace($network, 'Func<string, string, AppUpdate.PluginRelease[]> checkPlugins = manual ? (Func<string, string, AppUpdate.PluginRelease[]>)Package6Tests.CheckAutomaticPlugin : Package6Tests.CheckAutomaticPlugin;')
+        }
+        if ($file -eq 'PluginWidgetView.cs') {
+            # Inject the result of the OS dialog only. Exercise the real validation, decoder and preferences.
+            $picker = 'dialog.ShowDialog(owner) == true ? dialog.FileName : null'
+            if ($text.Split(@($picker), [StringSplitOptions]::None).Length -ne 2) { throw 'GIF picker boundary missing.' }
+            $text = $text.Replace($picker, 'Package6Tests.NextGif')
         }
         if ($file -eq 'BackupManager.cs') {
             $target = '            dialog.ShowDialog();'
@@ -939,6 +948,385 @@ public static class Package6Tests
         image.CopyPixels(new Int32Rect(6, 24, 1, 1), sample, 4, 0);
         Assert(Math.Abs(sample[3] / 255.0 - expected) < .015, "Unexpected rendered widget alpha: " + sample[3]);
     }
+    private static PluginWidget ExampleWeather(MainWindow w, string city, string condition)
+    {
+        Live(w).WeatherCity = city; Live(w).WeatherProvider = "metno"; Live(w).ShowWeather = true;
+        Set(w, "_lastWeatherProvider", "metno"); Set(w, "_lastWeatherCity", city);
+        Set(w, "_lastWeatherSavedUtc", DateTime.UtcNow); Set(w, "_lastWeatherIsCached", true);
+        Set(w, "_lastWeather", new WeatherSnapshot { City = city, Temperature = -18, ApparentTemperature = -23,
+            Condition = condition, UpdatedAt = DateTime.Now, Source = "MET Norway" });
+        try { return (PluginWidget)Call(w, "ReadWeatherWidget"); }
+        finally { Live(w).ShowWeather = false; }
+    }
+
+    private static void WeatherPreview(FreeCanvasBoard board, Border group, string name, double scale)
+    {
+        Rect bounds = new Rect(group.RenderSize);
+        DrawingVisual visual = new DrawingVisual();
+        using (DrawingContext dc = visual.RenderOpen()) {
+            dc.DrawRectangle(FluentUi.Surface, null, bounds);
+            dc.DrawRectangle(new VisualBrush(board) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds }, null, bounds);
+        }
+        RenderTargetBitmap bmp = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width * scale),
+            (int)Math.Ceiling(bounds.Height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        bmp.Render(visual);
+        int width = name == "wide" ? 392 : 192;
+        Assert(bmp.PixelWidth == (int)(width * scale) && bmp.PixelHeight == (int)(272 * scale), "Weather size drift at " + scale);
+        // Only this synthetic fixture, never a desktop capture or a saved profile.
+        if (scale != 1.25 || Environment.GetEnvironmentVariable("GITHUB_REF_NAME") != "feature/weather-widget-narrow-layout") return;
+        PngBitmapEncoder encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bmp));
+        using (MemoryStream file = new MemoryStream()) {
+            encoder.Save(file);
+            string data = Convert.ToBase64String(file.ToArray());
+            for (int i = 0; i < data.Length; i += 360)
+                Console.WriteLine("WEATHER_PREVIEW " + name + " " + data.Substring(i, Math.Min(360, data.Length - i)));
+        }
+    }
+
+    private static void CheckWeatherHeading(ContentControl host, string place)
+    {
+        Border frame = WidgetFrame(host);
+        DockPanel header = (DockPanel)((StackPanel)frame.Child).Children[0];
+        TextBlock grip = (TextBlock)header.Children[0], city = (TextBlock)header.Children[1];
+        Assert(city.Text == place && Object.Equals(city.ToolTip, place) &&
+            System.Windows.Automation.AutomationProperties.GetName(city) == place &&
+            System.Windows.Automation.AutomationProperties.GetName(frame) == place &&
+            Controls<TextBlock>(frame).FindAll(t => t.Text.Contains(place)).Count == 1,
+            "Missing, duplicated or inaccessible place heading: " + place);
+        Assert(grip.Cursor == Cursors.SizeAll && DockPanel.GetDock(grip) == Dock.Right &&
+            city.TranslatePoint(new Point(city.ActualWidth, 0), header).X <= grip.TranslatePoint(new Point(), header).X + .5,
+            "Weather heading overlaps the drag handle");
+    }
+
+    private static void CheckWeatherCanvas(PluginWidget weather, PluginWidget lengthy, bool native)
+    {
+        // A namesake external card retains the original title and split metric.
+        PluginWidget external = new PluginWidget {
+            Id = "weather", Kind = "card", Title = "Погода", DefaultSize = "half-horizontal",
+            Elements = new[] { new PluginWidgetElement { Type = "metric", Label = weather.Title, Value = weather.Elements[0].Value },
+                weather.Elements[1], weather.Elements[2] }
+        };
+        PluginWidgetWorkspace ws = new PluginWidgetWorkspace(
+            delegate { return new PluginRuntimeState { Status = "running", Version = "1.0.0", ProcessId = 42 }; },
+            delegate { throw new Exception("Unexpected activation"); },
+            delegate { throw new Exception("Unexpected external command"); }, delegate {});
+        ws.ConfigureBoard(new[] { "top-left" }, delegate(string key) { return key; }, delegate { return "Мой набор · 1"; }, delegate { return true; });
+        ws.RegisterCore("weather", new CoreWidgetSource { Read = delegate { return weather; }, Invoke = delegate {} });
+        PluginWidgetSnapshot live = new PluginWidgetSnapshot { Version = "1.0.0", ProcessId = 42, Widgets = new[] { external } };
+        Assert(native ? ws.AddCore("weather") : ws.Add("fixture.weather", "1.0.0", live, "weather"), "Weather add failed");
+        KeyValuePair<string, Border> card = ws.AttachCanvas()[0];
+        Border group = card.Value;
+        FreeCanvasBoard board = new FreeCanvasBoard(20);
+        board.SetViewport(480, "scroll");
+        board.AddCard(card.Key, group, 20, new FreeCanvasRect(0, 0, 20, 14) { ManualHeight = 14 });
+        Window window = new Window { Width = 530, Height = 470, ShowInTaskbar = false, Content = board };
+        try {
+            window.Show(); Drain(); window.UpdateLayout();
+            StackPanel body = (StackPanel)group.Child;
+            DockPanel header = (DockPanel)body.Children[0];
+            Grid cells = (Grid)body.Children[1];
+            TextBlock heading = (TextBlock)header.Children[2];
+            Button toggle = (Button)header.Children[0];
+            Action<string, bool> expectTitle = delegate(string caption, bool visible) {
+                Assert(heading.Text == caption && Object.Equals(heading.ToolTip, caption) &&
+                    cells.Visibility == (visible ? Visibility.Visible : Visibility.Collapsed),
+                    "Unexpected group heading or collapse state: " + heading.Text);
+            };
+            expectTitle("Виджеты 1", true);
+            if (native) {
+                ws.ApplyWorkspaceOpacity(70); Drain(); window.UpdateLayout();
+                ContentControl wide = FirstWidget(group);
+                CheckWeatherHeading(wide, "Кемерово");
+                CheckPaintedPixel(WidgetFrame(wide), .5 + .5 * Math.Pow(.7, 4));
+                Inside(Controls<Button>(wide).Find(b => Object.Equals(b.Tag, "open")), (ScrollViewer)wide.Content, "Wide forecast");
+                foreach (double scale in new[] { 1.0, 1.25, 1.5, 2.0 }) WeatherPreview(board, group, "wide", scale);
+            }
+            FreeCanvasRect narrow = board.ResizeCandidate(card.Key, 1, 280);
+            Assert(narrow != null && narrow.Width == 10 && narrow.Height == 14, "Resize to minimum changed canvas geometry");
+            board.SetPreferred(card.Key, narrow); Drain(); window.UpdateLayout();
+            ContentControl host = FirstWidget(group);
+            ScrollViewer scroll = (ScrollViewer)host.Content;
+            TextBlock city = Controls<TextBlock>(host).Find(t => t.Text == "Кемерово");
+            Button open = Controls<Button>(host).Find(b => Object.Equals(b.Tag, "open"));
+            Assert(city != null && open != null && host.ContextMenu != null, "Weather content or actions missing");
+            string label = native ? "after" : "before";
+            Console.WriteLine("Weather " + label + ": group=" + group.RenderSize + ", city=" + city.RenderSize +
+                ", viewport=" + scroll.ViewportHeight + ", extent=" + scroll.ExtentHeight + ", overflow=" + scroll.ScrollableHeight);
+            foreach (double scale in new[] { 1.0, 1.25, 1.5, 2.0 }) WeatherPreview(board, group, label, scale);
+            if (!native) {
+                Assert(host.ActualHeight == 132 && scroll.ScrollableHeight > 0, "Generic plugin card no longer uses its own fixed row");
+                return;
+            }
+            CheckWeatherHeading(host, "Кемерово");
+            Assert(ws.CaptureLayout()[0].Widgets[0].Title == "Погода", "Live city escaped into saved placement");
+            Assert(host.ActualHeight > 185 && scroll.ScrollableHeight < 0.5 && city.ActualHeight < 22,
+                "Unused space, needless scrollbar or split city in the narrow weather card");
+            Inside(open, scroll, "Forecast"); Inside(scroll, group, "Weather viewport");
+            FreeCanvasRect compact = board.ResizeCandidate(card.Key, 1, 1);
+            Assert(compact != null && compact.Height < narrow.Height, "Expanded viewport became the new minimum");
+            board.SetPreferred(card.Key, compact); Drain(); window.UpdateLayout();
+            weather = lengthy; ws.RefreshCoreWidget("weather"); Drain(); window.UpdateLayout();
+            scroll = (ScrollViewer)host.Content;
+            CheckWeatherHeading(host, "Петропавловск-Камчатский");
+            TextBlock longCity = Controls<TextBlock>(host).Find(t => t.Text == lengthy.Title);
+            Assert(scroll.ScrollableHeight > 0 && longCity != null && Object.Equals(longCity.ToolTip, longCity.Text) &&
+                longCity.TextWrapping == TextWrapping.Wrap, "Long name lost or real overflow inaccessible");
+            scroll.ScrollToEnd(); Drain(); window.UpdateLayout();
+            Inside(Controls<Button>(host).Find(b => Object.Equals(b.Tag, "open")), scroll, "Scrolled forecast");
+            board.SetPreferred(card.Key, narrow); Drain(); window.UpdateLayout();
+            Assert(host.ActualHeight > 185 && ws.CaptureLayout()[0].Widgets[0].Size == "half-horizontal", "Regrow lost layout");
+            CheckWeatherHeading(host, lengthy.Title);
+            WeatherPreview(board, group, "long", 1.25);
+            foreach (string size in new[] { "quarter", "half-vertical", "full", "half-horizontal" }) {
+                Assert(ws.Resize(CoreWidgetSource.Id, "weather", size), "Weather size unavailable: " + size);
+                Drain(); window.UpdateLayout();
+                CheckWeatherHeading(host, lengthy.Title);
+                Assert(Controls<TextBlock>(host).Exists(t => t.Text.Contains("сохранено")) &&
+                    Controls<Button>(host).Exists(b => Object.Equals(b.Tag, "open")), "Cache label or action lost in " + size);
+            }
+            Assert(ws.Add("fixture.weather", "1.0.0", live, "weather"), "Cannot share group");
+            Drain(); window.UpdateLayout();
+            Assert(host.ActualHeight == 132 && ws.CanvasCards().Count == 1, "Shared row stretched into a neighbor");
+            expectTitle("Виджеты 1  ·  2", true);
+            Click(toggle); expectTitle("Виджеты 1  ·  2", false);
+            Click(toggle); expectTitle("Виджеты 1  ·  2", true);
+            ContextMenu menu = heading.ContextMenu;
+            menu.PlacementTarget = heading; menu.IsOpen = true; Drain();
+            Click(Menu(menu, "Переименовать группу…")); menu.IsOpen = false; Drain();
+            expectTitle("Мой набор · 1  ·  2", true);
+            Click(Menu(((ContentControl)cells.Children[1]).ContextMenu, "Убрать виджет"));
+            expectTitle("Мой набор · 1", true);
+            Click(toggle); expectTitle("Мой набор · 1", false);
+            Click(toggle); expectTitle("Мой набор · 1", true);
+            Assert(ws.CaptureLayout()[0].Title == "Мой набор · 1" && ws.CaptureLayout()[0].Widgets.Count == 1,
+                "The display count leaked into the saved group name");
+            Console.WriteLine("PASS widget group heading: 1 -> 2 -> 1, collapse, expand and exact custom name");
+        } finally { window.Close(); }
+    }
+
+    internal static string NextGif;
+    private static byte[] GifFixture(ushort width, ushort height, int count)
+    {
+        using (var buffer = new MemoryStream())
+        using (var writer = new BinaryWriter(buffer))
+        {
+            writer.Write(System.Text.Encoding.ASCII.GetBytes("GIF89a"));
+            writer.Write(width); writer.Write(height);
+            writer.Write(new byte[] { 0x81, 0, 0, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255 });
+            for (int i = 0; i < count; i++)
+            {
+                int disposal = i == 1 ? 2 : i == 2 ? 3 : 1;
+                writer.Write(new byte[] { 0x21, 0xf9, 4, (byte)(disposal * 4 + 1), (byte)(i == 0 ? 1 : 8), 0, 0, 0, 0x2c });
+                writer.Write((ushort)(i % 3)); writer.Write((ushort)0);
+                writer.Write((ushort)1); writer.Write((ushort)1);
+                // One indexed pixel: LZW Clear, colour, End (three bits each).
+                int data = 4 | (((i + 1) % 4) << 3) | (5 << 6);
+                writer.Write(new byte[] { 0, 2, 2, (byte)data, (byte)(data >> 8), 0 });
+            }
+            writer.Write((byte)0x3b);
+            return buffer.ToArray();
+        }
+    }
+
+    private static int[] GifPixels(BitmapSource frame)
+    {
+        int[] pixels = new int[frame.PixelWidth * frame.PixelHeight];
+        frame.CopyPixels(pixels, frame.PixelWidth * 4, 0);
+        return pixels;
+    }
+
+    private static void RejectGif(string path, byte[] payload)
+    {
+        File.WriteAllBytes(path, payload);
+        try { GifWidgetAnimation.Read(path, System.Threading.CancellationToken.None); }
+        catch (InvalidDataException) { return; }
+        catch (IOException) { return; }
+        throw new Exception("Invalid or oversized GIF decoded");
+    }
+
+    private static void WaitGif(Func<bool> ready, string condition)
+    {
+        Stopwatch wait = Stopwatch.StartNew();
+        while (!ready() && wait.ElapsedMilliseconds < 5000) { System.Threading.Thread.Sleep(10); Drain(); }
+        Assert(ready(), condition);
+    }
+
+    private static object GifField(GifWidgetCard card, string name)
+    { return typeof(GifWidgetCard).GetField(name, Private).GetValue(card); }
+
+    private static void GifMenu(ContentControl host, string label)
+    {
+        ContextMenu menu = host.ContextMenu;
+        menu.PlacementTarget = host; menu.IsOpen = true; Drain();
+        MenuItem command = Menu(menu, label);
+        Assert(command.IsEnabled, "Unavailable GIF menu command: " + label);
+        Click(command); menu.IsOpen = false; Drain();
+    }
+
+    private static void TestGif()
+    {
+        string root = Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA");
+        string path = Path.Combine(root, "fixture-only.gif");
+        string another = Path.Combine(root, "replacement-only.gif");
+        string rejected = Path.Combine(root, "rejected.gif");
+        string preference = Path.Combine(ConfigStore.LocalDataDirectory, "gif-widget-path.txt");
+        Assert(ConfigStore.LocalDataDirectory == Path.Combine(root, "LocalAppShelf"), "GIF preference is not isolated");
+        Case("WPF GIF: bounded preflight, local paths, transparent patches and disposal 2/3", delegate
+        {
+            Assert(!GifWidgetAnimation.IsLocal(@"\\host\share\x.gif") &&
+                !GifWidgetAnimation.IsLocal("https://example.invalid/x.gif") &&
+                !GifWidgetAnimation.IsLocal(@"C:\photo.png:x.gif") && !GifWidgetAnimation.IsLocal(root) &&
+                !GifWidgetAnimation.IsLocal(Path.ChangeExtension(path, ".mp4")), "Non-local or non-GIF accepted");
+            RejectGif(rejected, GifFixture(4096, 2, 1));
+            RejectGif(rejected, GifFixture(2048, 2048, 4));
+            RejectGif(rejected, GifFixture(3, 2, 241));
+            RejectGif(rejected, GifFixture(1, 2, 2));
+            byte[] truncated = GifFixture(3, 2, 2);
+            Array.Resize(ref truncated, truncated.Length - 3);
+            RejectGif(rejected, truncated);
+            RejectGif(rejected, new byte[8 * 1024 * 1024 + 1]);
+            File.WriteAllBytes(path, GifFixture(3, 2, 4));
+            GifWidgetAnimation movie = GifWidgetAnimation.Read(path, System.Threading.CancellationToken.None);
+            Assert(movie.Frames.Count == 4 && movie.Delays[0] == 50 && movie.Delays[1] == 80 &&
+                movie.Frames[2].IsFrozen && movie.Frames[2].PixelWidth == 3 && movie.Frames[2].PixelHeight == 2,
+                "Invalid composite geometry, ownership or frame rate");
+            int[] a = GifPixels(movie.Frames[0]), b = GifPixels(movie.Frames[1]);
+            int[] c = GifPixels(movie.Frames[2]), d = GifPixels(movie.Frames[3]);
+            Assert(a[0] == unchecked((int)0xffff0000) && a[1] == 0 && b[0] == a[0] && b[1] == unchecked((int)0xff00ff00) &&
+                c[1] == 0 && c[2] == unchecked((int)0xff0000ff) && d[2] == 0 && d[0] == a[0] && d[3] == 0,
+                "Transparency, offset, clear or restore-previous failed");
+        });
+        Case("WPF GIF: real Add and replace, small card, pause, hidden work, standalone preference and removal", delegate
+        {
+            Seed("normal", 1);
+            MainWindow w = Open();
+            try
+            {
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Assert(!ws.HasWidgets && !File.Exists(preference), "Automatic image or preference");
+                w.Width = w.MinWidth; Drain();
+                Click(ButtonNamed(w, "+  Добавить"));
+                Click(Menu(Menu(AddMenu, "Встроенный виджет"), "Гифка")); AddMenu.IsOpen = false; Drain();
+                Assert(!ws.AddCore("gif") && Load().WidgetGroups[0].Widgets[0].BuiltIn, "Duplicate or plugin placement");
+                Border group = ws.CanvasCards()[0].Value;
+                ContentControl host = FirstWidget(group);
+                var card = (GifWidgetCard)host.Content;
+                var surface = (Button)GifField(card, "surface");
+                var timer = (DispatcherTimer)GifField(card, "timer");
+                var picture = (Image)GifField(card, "picture");
+                Assert(surface.IsVisible && surface.IsEnabled && !timer.IsEnabled &&
+                    System.Windows.Automation.AutomationProperties.GetName(surface) == "Выбрать GIF…", "Empty state");
+                NextGif = null; Click(surface);
+                Assert(!File.Exists(preference) && !timer.IsEnabled, "Cancel selected a file");
+                NextGif = path;
+                var gate = (System.Threading.SemaphoreSlim)typeof(GifWidgetAnimation)
+                    .GetField("Decoder", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+                Assert(gate.Wait(2000), "Decoder busy before first selection");
+                try
+                {
+                    Click(surface);
+                    Assert(GifField(card, "pending") != null, "Selection was not queued");
+                    host.Visibility = Visibility.Collapsed; Drain();
+                    Assert(GifField(card, "pending") == null && !timer.IsEnabled && !File.Exists(preference),
+                        "Hidden decoder committed a stale selection");
+                }
+                finally { gate.Release(); }
+                host.Visibility = Visibility.Visible; Drain();
+                var prior = System.Threading.SynchronizationContext.Current;
+                try
+                {
+                    System.Threading.SynchronizationContext.SetSynchronizationContext(null);
+                    Click(surface);
+                    WaitGif(delegate { return timer.IsEnabled && picture.Source != null; }, "First decode did not start");
+                }
+                finally { System.Threading.SynchronizationContext.SetSynchronizationContext(prior); }
+                ImageSource original = picture.Source;
+                WaitGif(delegate { return !Object.ReferenceEquals(picture.Source, original); }, "No real dispatcher frames");
+                Click(surface);
+                Assert(!timer.IsEnabled && (bool)GifField(card, "paused") && File.ReadAllText(preference) == path,
+                    "Pause or local selection lost");
+                Assert(ws.Resize(CoreWidgetSource.Id, "gif", "quarter"), "Cannot shrink GIF"); Drain();
+                Assert(Object.ReferenceEquals(card, host.Content) && !timer.IsEnabled && card.ActualWidth > 65 &&
+                    surface.ActualHeight > 30 && surface.ActualWidth <= card.ActualWidth && picture.Stretch == Stretch.Uniform,
+                    "Quarter card clipped or reset pause");
+                Call(w, "ApplyPanelOpacity", 0); Drain();
+                Assert(card.Background.Opacity < 1 && picture.Opacity == 1 && card.Opacity == 1 &&
+                    surface.IsEnabled && surface.Focusable, "Card lost transparency or input");
+                Rect drawn = picture.TransformToAncestor(card).TransformBounds(new Rect(picture.RenderSize));
+                Assert(drawn.Width > 24 && drawn.Height > 16 && drawn.Left >= -0.5 && drawn.Top >= -0.5 &&
+                    drawn.Right <= card.ActualWidth + .5 && drawn.Bottom <= card.ActualHeight + .5 &&
+                    Math.Abs(drawn.Width * 2 - drawn.Height * 3) < 6, "Distorted or cropped GIF: " + drawn);
+                CheckPaintedPixel(card, card.Background.Opacity);
+                Click(surface); Assert(timer.IsEnabled, "Resume failed");
+                Button collapse = (Button)((DockPanel)((StackPanel)group.Child).Children[0]).Children[0];
+                Click(collapse);
+                Assert(!card.IsVisible && !timer.IsEnabled && GifField(card, "watch") == null, "Collapsed card still active");
+                Click(collapse); WaitGif(delegate { return timer.IsEnabled; }, "Expanded card did not resume");
+                w.WindowState = WindowState.Minimized; Drain();
+                Assert(!timer.IsEnabled && GifField(card, "watch") == null, "Minimized playback");
+                w.WindowState = WindowState.Normal; Drain();
+                WaitGif(delegate { return timer.IsEnabled; }, "Restore did not resume");
+                Click(surface);
+                host.Visibility = Visibility.Collapsed; Drain();
+                Assert(!timer.IsEnabled && GifField(card, "watch") == null, "Hidden card still watches files");
+                host.Visibility = Visibility.Visible; Drain();
+                WaitGif(delegate { return picture.Source != null; }, "Paused frame not restored");
+                Assert(!timer.IsEnabled && (bool)GifField(card, "paused"), "Pause was lost when hidden");
+                NextGif = rejected; GifMenu(host, "Заменить GIF…");
+                WaitGif(delegate { return surface.IsEnabled; }, "Replacement validation stalled");
+                Assert(!timer.IsEnabled && picture.Source != null && File.ReadAllText(preference) == path &&
+                    (bool)GifField(card, "failed"), "Bad replacement clobbered the previous selection");
+                File.WriteAllBytes(another, GifFixture(3, 2, 4));
+                NextGif = another; GifMenu(host, "Заменить GIF…");
+                WaitGif(delegate { return timer.IsEnabled; }, "Valid replacement did not start");
+                Assert(File.ReadAllText(preference) == another && File.Exists(path) &&
+                    !File.ReadAllText(ConfigStore.PluginSettingsPath).Contains("replacement-only") &&
+                    !File.ReadAllText(ConfigStore.FilePath).Contains("replacement-only"), "Private path entered layout or settings");
+                string zip = Path.Combine(root, "gif-layout.zip");
+                BackupStore.ExportSelected(zip, Load(), null, null, BackupComponents.Settings | BackupComponents.WidgetLayout);
+                using (var stream = File.OpenRead(zip))
+                using (var entries = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read))
+                    foreach (var item in entries.Entries)
+                    {
+                        Assert(!item.FullName.EndsWith(".gif") && !item.FullName.Contains("gif-widget-path"), "GIF exported");
+                        using (var reader = new StreamReader(item.Open()))
+                            Assert(!reader.ReadToEnd().Contains("replacement-only"), "Private path exported");
+                    }
+                w.Hide(); Drain();
+                Assert(!timer.IsEnabled && GifField(card, "watch") == null, "Hidden window still active");
+                w.Show(); Drain(); WaitGif(delegate { return timer.IsEnabled; }, "Shown window did not resume");
+                w.Close(); w = null; Drain();
+                Assert(!timer.IsEnabled && GifField(card, "watch") == null, "Window close left a watcher or timer");
+            }
+            finally { if (w != null) w.Close(); }
+            AppConfig cfg = Load(); cfg.InterfaceLanguage = UiLanguage.English; ConfigStore.Save(cfg);
+            w = Open();
+            try
+            {
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                ContentControl host = FirstWidget(ws.CanvasCards()[0].Value);
+                var card = (GifWidgetCard)host.Content;
+                var timer = (DispatcherTimer)GifField(card, "timer");
+                WaitGif(delegate { return timer.IsEnabled; }, "Restart did not restore local GIF");
+                GifMenu(host, "Pause"); Assert(!timer.IsEnabled, "English pause");
+                GifMenu(host, "Resume"); Assert(timer.IsEnabled, "English resume");
+                File.Delete(another);
+                WaitGif(delegate { return !timer.IsEnabled && GifField(card, "watch") == null; }, "Deleted file kept playing");
+                Assert(((Image)GifField(card, "picture")).Source == null, "Stale file still visible");
+                NextGif = path; GifMenu(host, "Replace GIF…");
+                WaitGif(delegate { return timer.IsEnabled; }, "Could not recover missing GIF");
+                GifMenu(host, "Clear selection");
+                Assert(!timer.IsEnabled && !File.Exists(preference) && File.Exists(path), "Forget deleted source or kept choice");
+                NextGif = path; GifMenu(host, "Choose GIF…");
+                WaitGif(delegate { return timer.IsEnabled; }, "Re-add failed");
+                GifMenu(host, "Remove widget");
+                Assert(!ws.HasWidgets && !timer.IsEnabled && GifField(card, "watch") == null && File.Exists(path),
+                    "Removing the widget leaked work or deleted source");
+            }
+            finally { w.Close(); NextGif = null; UiLanguage.BeginSession(UiLanguage.Russian, "ru-RU"); }
+        });
+    }
+
     public static void Run(string publishedNotes)
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"), "Isolation failed");
@@ -1079,7 +1467,7 @@ public static class Package6Tests
                 ContextMenu menu = heading.ContextMenu;
                 menu.PlacementTarget = heading; menu.IsOpen = true; Drain();
                 Click((MenuItem)menu.Items[0]); menu.IsOpen = false; Drain();
-                Assert(heading.Text == "Renamed  ·  1", "Rename failed");
+                Assert(heading.Text == "Renamed" && Object.Equals(heading.ToolTip, "Renamed"), "Rename failed");
                 Click(collapseButton);
                 Assert(cells.Visibility == Visibility.Collapsed, "Collapse button failed");
                 Click(collapseButton);
@@ -1095,7 +1483,7 @@ public static class Package6Tests
                     !workspace.Resize("test.widget", "quotes", "quarter"), "Hidden mode changed placement");
                 editable = true; workspace.AttachBoard(zones, "top-left");
                 Assert(right.Children.Count == 1 && Object.ReferenceEquals(right.Children[0], group) &&
-                    heading.Text == "Renamed  ·  1" && cells.Visibility == Visibility.Collapsed, "Free layout was not restored");
+                    heading.Text == "Renamed" && Object.Equals(heading.ToolTip, "Renamed") && cells.Visibility == Visibility.Collapsed, "Free layout was not restored");
             } finally { window.Close(); }
         });
         Case("widget layout persists, restores without executing and rejects overlap", delegate {
@@ -1132,6 +1520,7 @@ public static class Package6Tests
                 "Restore lost placement metadata or executed plugin");
             workspace.Clear();
         });
+        TestGif();
         TestMusic();
         TestMusicLayouts();
         Case("music and weather share a workspace tint, not controls, menus or subscriptions", delegate {
@@ -1223,6 +1612,8 @@ public static class Package6Tests
                     PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
                     Assert(ws.AddCore("weather"), "Weather unavailable");
                     ContentControl host = FirstWidget(ws.CanvasCards()[0].Value);
+                    Assert(System.Windows.Automation.AutomationProperties.GetName(WidgetFrame(host)) ==
+                        (en ? "Weather" : "Погода"), "Missing localized empty heading");
                     ContextMenu card = host.ContextMenu, indicator = ((Border)Get(w, "_weatherChip")).ContextMenu;
                     Assert(card != indicator && ContextMenuService.GetContextMenu(host) == card, "Menu shared or keyboard target lost");
                     indicator.PlacementTarget = w; indicator.IsOpen = true; Drain(); indicator.IsOpen = false; Drain();
@@ -1256,6 +1647,16 @@ public static class Package6Tests
                     Assert(!ws.HasWidgets && Load().WidgetGroups == null, "Layout removal lost");
                 } finally { w.Close(); UiLanguage.BeginSession(UiLanguage.Russian, "ru-RU"); }
             }
+        });
+        Case("native weather uses spare canvas height at minimum width, scales 100/125/150/200, shrinks, scrolls and shares", delegate {
+            Seed("normal", 1);
+            MainWindow w = Open();
+            try {
+                PluginWidget weather = ExampleWeather(w, "Кемерово", "ясно");
+                PluginWidget lengthy = ExampleWeather(w, "Петропавловск-Камчатский", "переменная облачность");
+                CheckWeatherCanvas(weather, lengthy, false);
+                CheckWeatherCanvas(weather, lengthy, true);
+            } finally { w.Close(); }
         });
         Case("built-in weather: Add menu, four sizes, narrow canvas, rollback, restart and removal", delegate {
             Seed("normal", 1);

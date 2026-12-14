@@ -25,6 +25,8 @@ namespace AppShelf.Workouts
                     "weight in kg: 0.001 to 9999.999, up to 3 decimal places, or leave empty.");
                 case Fault.Mixed: return row + UiLanguage.T("вес по подходам различается. Для нового подхода задайте общий вес или добавьте строку.",
                     "sets have different weights. Enter a common weight or add another row.");
+                case Fault.Rest: return UiLanguage.T("Укажите отдых в мин:сек от 0:00 до 99:59, например 1:30, или оставьте поле пустым.",
+                    "Enter rest as min:sec from 0:00 to 99:59, e.g. 1:30, or leave it blank.");
                 case Fault.Day: return UiLanguage.T("Укажите дату тренировки.", "Enter a valid workout date.");
                 case Fault.Version: return UiLanguage.T("Эта версия дневника не поддерживается. Файл не изменён. Обновите AppShelf.",
                     "Unsupported journal version. The file is unchanged. Update AppShelf.");

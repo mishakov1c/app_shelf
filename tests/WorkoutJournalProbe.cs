@@ -10,6 +10,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AppShelf;
 
@@ -214,6 +215,142 @@ public static class WorkoutJournalProbe
         return main;
     }
 
+    private static bool HasBottomStroke(Button button, double scale)
+    {
+        // Render the actual templated control at the chosen pixel density. The last
+        // four DIPs contain the lower outline and inset, not the label or corner arcs.
+        Rect area = new Rect(button.RenderSize);
+        DrawingVisual drawing = new DrawingVisual();
+        using (DrawingContext dc = drawing.RenderOpen())
+        {
+            VisualBrush brush = new VisualBrush(button) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = area };
+            dc.DrawRectangle(brush, null, area);
+        }
+        int width = (int)Math.Ceiling(area.Width * scale), height = (int)Math.Ceiling(area.Height * scale);
+        RenderTargetBitmap image = new RenderTargetBitmap(width, height, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        image.Render(drawing);
+        byte[] pixels = new byte[width * height * 4];
+        image.CopyPixels(pixels, width * 4, 0);
+        for (int y = (int)Math.Floor((area.Height - 4.5) * scale); y < height; y++)
+        {
+            int found = 0;
+            for (int x = width / 4; x < width * 3 / 4; x++)
+            {
+                int offset = (y * width + x) * 4;
+                // The fill is #172436, the outline #4B759E (brighter when focused).
+                if (pixels[offset] >= 100 && pixels[offset + 1] >= 70 && pixels[offset + 2] >= 42) found++;
+            }
+            if (found >= width * 0.4) return true;
+        }
+        return false;
+    }
+
+    private static Rect Bounds(FrameworkElement element, FrameworkElement ancestor)
+    {
+        return element.TransformToAncestor(ancestor).TransformBounds(new Rect(element.RenderSize));
+    }
+
+    private static void Compact(Window w)
+    {
+        FrameworkElement root = (FrameworkElement)w.Content;
+        double width = w.Width, height = w.Height;
+        Transform original = root.LayoutTransform;
+        foreach (double scale in new double[] { 1, 1.25, 1.5 })
+        {
+            w.Width = 720 * scale; w.Height = 460 * scale;
+            root.LayoutTransform = new ScaleTransform(scale, scale);
+            Drain(); w.UpdateLayout();
+            Button add = (Button)w.FindName("AddSetButton");
+            Border border = (Border)add.Template.FindName("SetOutline", add);
+            ScrollViewer table = (ScrollViewer)w.FindName("TableScroll");
+            Button save = (Button)w.FindName("SaveButton");
+            Rect action = Bounds(add, root), below = Bounds(save, root);
+            string label = " at " + (int)(100 * scale) + "%";
+            Check(table.ViewportHeight > 30 && table.ScrollableHeight > 0 && Bounds(table, root).Bottom < action.Top &&
+                save.IsVisible && below.Bottom <= root.ActualHeight + 1 && below.Top > action.Bottom &&
+                action.Left >= -1 && action.Right <= root.ActualWidth + 1 && Bounds(border, add).Bottom <= add.ActualHeight - 1,
+                "compact view separates scrollable table, add set and save" + label);
+            Check(HasBottomStroke(add, scale), "rendered add-set bottom outline spans the button" + label);
+            table.ScrollToBottom(); Drain();
+            Check(table.VerticalOffset > 0 && Bounds(add, root) == action, "scrolling leaves action in place" + label);
+        }
+        root.LayoutTransform = original;
+        w.Width = width; w.Height = height;
+        Drain(); w.UpdateLayout();
+    }
+
+    private static bool Shows(DependencyObject container, string label)
+    {
+        return Visual<TextBlock>(container).Any(block => block.IsVisible && block.Text.Contains(label));
+    }
+
+    private static void CheckProgress(Window w)
+    {
+        double width = w.Width, height = w.Height;
+        w.Width = 720; w.Height = 460;
+        Click(w, "ProgressTab");
+        ComboBox choice = (ComboBox)w.FindName("ProgressExercise");
+        Panel bars = (Panel)w.FindName("ProgressBars");
+        ListBox details = (ListBox)w.FindName("ProgressDetails");
+        Check(choice.Items.Count == 2 && (string)choice.SelectedItem == "Synthetic-A" &&
+            ((TextBlock)w.FindName("ProgressCount")).Text == "Тренировок за 30 дней: 1", "saved workouts only in the rolling calendar range");
+        Check(bars.IsVisible && bars.Children.Count == 1 && Shows(bars, "162") &&
+            Shows(bars, DateTime.Today.ToString("dd.MM")) && Visual<TextBlock>(bars).All(t => t.ActualHeight > 10 && t.ActualWidth > 5),
+            "readable daily sum and date on a compact window");
+        Check(details.ActualHeight >= 30 && details.Items.Count == 1 && Shows(details, "47  ·  31  ·  41  ·  43") &&
+            Shows(details, "2,345 кг") && Shows(details, "162"), "compact details show individual sets, recorded kg and total");
+        choice.SelectedItem = "Synthetic-B"; Drain(); w.UpdateLayout();
+        Check(Shows(bars, "66") && Shows(details, "29  ·  37") && !Shows(details, "кг"), "changing selection refreshes totals; no inferred kg");
+        choice.SelectedItem = "Synthetic-A";
+        w.Width = width; w.Height = height;
+        Click(w, "HistoryTab");
+    }
+
+    private static void SameDay(Window w)
+    {
+        // Use the journal's real new-workout route, not injected exercise history.
+        Click(w, "HistoryTab"); Click(w, "NewButton");
+        Cell(w, 0, 0).Text = "Example  X"; Cell(w, 0, 1).Text = "71";
+        Cell(w, 0, 4).Text = "1.25";
+        Click(w, "SaveButton"); Click(w, "NewButton");
+        Cell(w, 0, 0).Text = "example x"; Cell(w, 0, 1).Text = "73";
+        Cell(w, 0, 4).Text = "2.75";
+        Click(w, "SaveButton"); Click(w, "ProgressTab");
+        ListBox details = (ListBox)w.FindName("ProgressDetails");
+        Panel bars = (Panel)w.FindName("ProgressBars");
+        Check(((TextBlock)w.FindName("ProgressCount")).Text == "Workouts in 30 days: 2" &&
+            ((ComboBox)w.FindName("ProgressExercise")).Items.Count == 3 && bars.Children.Count == 1 && Shows(bars, "144"),
+            "English progress combines same-day reps across normalized historical names only");
+        Check(details.Items.Count == 2 && Shows(details, "1/2") && Shows(details, "2/2") && Shows(details, "71")
+            && Shows(details, "73") && Shows(details, "1.25 kg") && Shows(details, "2.75 kg"),
+            "same-day workouts each retain their recorded sets and different weights");
+    }
+
+    private static void DenseChart(Window w)
+    {
+        w.Width = 720; w.Height = 460;
+        Click(w, "HistoryTab");
+        for (int i = 1; i <= 12; i++)
+        {
+            Click(w, "NewButton");
+            ((TextBox)w.FindName("DayEditor")).Text = DateTime.Today.AddDays(-i).ToString("yyyy-MM-dd");
+            Cell(w, 0, 0).Text = "Example X";
+            Cell(w, 0, 1).Text = (i * 3).ToString();
+            Click(w, "SaveButton");
+        }
+        Click(w, "ProgressTab");
+        ScrollViewer chart = (ScrollViewer)w.FindName("ChartScroll");
+        Panel bars = (Panel)w.FindName("ProgressBars");
+        ListBox list = (ListBox)w.FindName("ProgressDetails");
+        Check(bars.Children.Count == 13 && list.Items.Count == 14 && list.ActualHeight >= 30 && chart.ScrollableWidth > 0 &&
+            bars.Children.Cast<FrameworkElement>().All(column => column.ActualWidth >= 56),
+            "compact chart scrolls instead of compressing training-day labels and session details");
+        chart.ScrollToLeftEnd(); Drain();
+        Check(chart.HorizontalOffset == 0 && Shows(bars.Children[0], "36"), "oldest training day accessible");
+        chart.ScrollToRightEnd(); Drain();
+        Check(chart.HorizontalOffset > 0 && Shows(bars.Children[12], "144"), "newest training day accessible");
+    }
+
     private static void Exercise()
     {
         string plugin = Path.Combine(Folder, "Plugins", "Data", "appshelf.workout", "journal.json");
@@ -240,6 +377,16 @@ public static class WorkoutJournalProbe
         Window w = Open(main);
         Check(w == Open(main) && Cell(w, 0, 0).Text == "" && !((Button)w.FindName("RepeatButton")).IsEnabled,
             "one empty journal window; no old data imported");
+        BitmapSource mark = ((Image)w.FindName("JournalMark")).Source as BitmapSource;
+        Check(mark != null && mark.PixelWidth == 480 && mark.PixelHeight == 256 && mark.IsFrozen,
+            "original Tabata mark loaded from the executable");
+        TextBox rest = (TextBox)w.FindName("RestEditor");
+        Check(rest.IsVisible && rest.Text == "" && (string)rest.Tag == "мин:сек", "rest is optional on a blank workout");
+        Click(w, "ProgressTab");
+        Check(((TextBlock)w.FindName("ProgressEmpty")).IsVisible &&
+            ((TextBlock)w.FindName("ProgressEmpty")).Text.Contains("нет сохранённых") &&
+            !((ComboBox)w.FindName("ProgressExercise")).IsVisible && !File.Exists(FilePath), "empty progress creates no journal");
+        Click(w, "WorkoutTab");
         Cell(w, 0, 0).Text = "Synthetic-A";
         Cell(w, 0, 1).Text = "23"; Cell(w, 0, 2).Text = "31"; Cell(w, 0, 4).Text = "2,345";
         Cell(w, 1, 0).Text = "Synthetic-B"; Cell(w, 1, 2).Text = "37";
@@ -250,16 +397,31 @@ public static class WorkoutJournalProbe
         Click(w, "AddRowButton");
         Check(Cell(w, 0, 5).Text == "2,345" && Cell(w, 4, 4).Text == "", "extra cell per set; kg preserved");
         Cell(w, 0, 3).Text = "41"; Cell(w, 0, 4).Text = "43";
+        Compact(w);
         ((TextBox)w.FindName("DayEditor")).Text = "not-a-date";
         Click(w, "SaveButton");
         Check(!File.Exists(FilePath), "invalid date cannot silently default");
         ((TextBox)w.FindName("DayEditor")).Text = "2021-02-14";
+        rest.Text = "1:61"; Click(w, "SaveButton");
+        Check(!File.Exists(FilePath) && ((TextBlock)w.FindName("Status")).Text.Contains("мин:сек"), "invalid rest cannot silently default");
+        rest.Text = "1:30";
         Click(w, "SaveButton");
         string original = File.ReadAllText(FilePath);
         Check(original.Contains("\"weightGrams\":2345") && original.Contains("\"weightGrams\":null") &&
             History(w, "edit", "23").IsVisible, "workout saved to local history");
+        Check(original.Contains("\"restSeconds\":90") && Shows((ListBox)w.FindName("HistoryList"), "Отдых: 1:30"),
+            "rest shown in saved history in minutes and seconds");
+        Click(w, "ProgressTab");
+        Check(((TextBlock)w.FindName("ProgressCount")).Text.EndsWith(": 0") &&
+            ((TextBlock)w.FindName("ProgressEmpty")).Text.Contains("30 дней") &&
+            !((Panel)w.FindName("ProgressBars")).IsVisible, "old exercise has an explicit empty-period message");
         Click(w, "WorkoutTab");
         Click(w, "RepeatButton");
+        Check(rest.Text == "1:30", "repeat includes rest in editable draft");
+        Click(w, "ProgressTab");
+        Check(((TextBlock)w.FindName("ProgressCount")).Text.EndsWith(": 0") && File.ReadAllText(FilePath) == original,
+            "repeat stays unsaved and does not change progress");
+        Click(w, "WorkoutTab");
         Check(Cell(w, 0, 4).Text == "43" && Cell(w, 0, 5).Text == "2,345" &&
             File.ReadAllText(FilePath) == original, "repeat includes reps and weight without saving");
         Cell(w, 0, 1).Text = "47";
@@ -268,17 +430,30 @@ public static class WorkoutJournalProbe
         Click(w, "SaveButton");
         Check(History(w, "edit", "47").IsVisible && History(w, "edit", "23").IsVisible,
             "edited copy leaves the original intact");
+        CheckProgress(w);
         Click(History(w, "edit", "47")); Drain();
+        Check(rest.Text == "1:30", "rest opens with exact history record");
+        rest.Text = "2:05";
         Cell(w, 0, 1).Text = "53"; Click(w, "SaveButton");
         Check(History(w, "edit", "53").IsVisible, "edit exact entry in history");
+        Check(Shows((ListBox)w.FindName("HistoryList"), "Отдых: 2:05") && Shows((ListBox)w.FindName("HistoryList"), "Отдых: 1:30"),
+            "edited copy has independent rest");
+        Click(w, "ProgressTab");
+        Check(Shows((Panel)w.FindName("ProgressBars"), "168"), "saved edit refreshes progress");
+        Click(w, "HistoryTab");
         Answer(delegate { Click(History(w, "delete", "53")); }, false);
         Check(History(w, "edit", "53").IsVisible, "delete declined");
         Answer(delegate { Click(History(w, "delete", "53")); }, true);
         Check(((ListBox)w.FindName("HistoryList")).Items.Count == 1, "delete confirmed");
+        Click(w, "ProgressTab");
+        Check(((Panel)w.FindName("ProgressBars")).Children.Count == 0 && ((ListBox)w.FindName("ProgressDetails")).Items.Count == 0 &&
+            ((TextBlock)w.FindName("ProgressEmpty")).IsVisible, "no stale points or details after history changes");
+        Click(w, "HistoryTab");
         Click(w, "NewButton");
         w.Width = 720; w.Height = 460; w.UpdateLayout();
         Check(((Button)w.FindName("SaveButton")).IsVisible &&
             ((ScrollViewer)w.FindName("TableScroll")).ViewportHeight > 30, "compact window keeps editor and actions");
+        Check(rest.Text == "", "new session resets rest");
         Cell(w, 0, 0).Text = "Draft";
         Change(main, false, true, false);
         Check(Read().ShowWorkoutJournal && w.IsVisible && Cell(w, 0, 0).Text == "Draft", "declining disable retains edits and flag");
@@ -323,6 +498,10 @@ public static class WorkoutJournalProbe
         File.WriteAllText(FilePath, before);
         w = Open(main); Click(w, "HistoryTab"); Click(History(w, "edit", "23")); Drain();
         Check(Cell(w, 0, 5).Text == "2.345" && Cell(w, 0, 1).Text == "23", "restart and language change preserve results");
+        Check(((TextBox)w.FindName("RestEditor")).Text == "1:30" && ((TextBlock)w.FindName("RestLabel")).Text == "Rest between sets",
+            "restart and language change preserve optional rest");
+        SameDay(w);
+        DenseChart(w);
         w.Close(); main.Close();
     }
 

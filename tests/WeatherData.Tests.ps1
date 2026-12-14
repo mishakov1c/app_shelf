@@ -306,6 +306,17 @@ public static class WeatherTests
         }
         throw new Exception("Weather card missing from live canvas");
     }
+    private static void CheckPlace(MainWindow window, string name)
+    {
+        Border card = WeatherCard(window);
+        int count = 0;
+        foreach (DependencyObject control in Controls(card)) {
+            TextBlock part = control as TextBlock;
+            if (part != null && part.Text == name) count++;
+        }
+        Assert(count == 1 && System.Windows.Automation.AutomationProperties.GetName(card) == name,
+            "Expected one current place heading: " + name);
+    }
     private static string CardText(MainWindow window)
     {
         StringBuilder text = new StringBuilder();
@@ -944,10 +955,12 @@ public static class WeatherTests
                 double tint = WeatherCard(w).Background.Opacity;
                 Assert(tint > 0 && tint < 1 && CardText(w).Contains("Обновление") && requests.Count == 1,
                     "Added widget started another request or missed the panel preview");
-                WeatherSnapshot forecast = Snapshot("A", "MET Norway");
+                CheckPlace(w, "A");
+                WeatherSnapshot forecast = Snapshot("Town A", "MET Norway");
                 forecast.Temperature = 17; forecast.Condition = "ясно";
                 requests[0].SetResult(forecast); Drain();
                 Assert(CardText(w).Contains("17 °C") && CardText(w).Contains("ясно"), "Current weather did not propagate");
+                CheckPlace(w, "Town A");
                 Button open = null;
                 foreach (DependencyObject control in Controls(WeatherCard(w)))
                     if (control is Button && Object.Equals(((Button)control).Tag, "open")) open = (Button)control;
@@ -973,13 +986,16 @@ public static class WeatherTests
                 Assert(details != null && details.IsVisible && requests.Count == 1, "Context forecast started another request");
                 details.Close(); Drain();
                 Change(w, "B", "openmeteo");
-                Assert(!CardText(w).Contains("17 °C") && requests.Count == 2, "Old city leaked into new weather card");
+                Assert(!CardText(w).Contains("17 °C") && !CardText(w).Contains("Town A") && requests.Count == 2,
+                    "Old city leaked into new weather card");
+                CheckPlace(w, "B");
                 Call(w, "SetGrouping", false);
                 WeatherSnapshot other = Snapshot("B", "Open-Meteo");
                 other.Temperature = -9;
                 requests[1].SetResult(other); Drain();
                 Call(w, "SetGrouping", true); Drain();
                 Assert(CardText(w).Contains("-9 °C") && requests.Count == 2, "Reattaching missed weather or refetched it");
+                CheckPlace(w, "B");
                 foreach (object item in menu.Items) {
                     MenuItem command = item as MenuItem;
                     if (command != null && Convert.ToString(command.Header) == "Обновить погоду")
@@ -989,9 +1005,12 @@ public static class WeatherTests
                 requests[2].SetException(new System.Net.WebException("offline", System.Net.WebExceptionStatus.ConnectFailure)); Drain();
                 Assert(CardText(w).Contains("-9 °C") && CardText(w).Contains("сохранено"), "Offline cache presented as live or lost");
                 Assert(WeatherCard(w).Background.Opacity == tint && WeatherCard(w).Opacity == 1, "Offline refresh lost widget tint");
+                CheckPlace(w, "B");
                 Set(w, "_lastWeatherSavedUtc", DateTime.UtcNow.AddHours(-25)); Call(w, "UpdateForecastWindow");
                 Assert(!CardText(w).Contains("-9 °C"), "Expired cache displayed as current");
+                CheckPlace(w, "B");
                 Change(w, "", "openmeteo");
+                CheckPlace(w, "Погода");
                 Assert(CardText(w).Contains("Укажите город") && requests.Count == 3, "Missing city polled or retained old values");
             } finally { w.Close(); }
         });

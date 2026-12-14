@@ -22,6 +22,9 @@
     <Compile Remove="tools\**\*.cs" />
     <Compile Remove="samples\**\*.cs" />
     <EmbeddedResource Include="Assets\AppShelf.png" LogicalName="AppShelf.Brand.png" />
+    <EmbeddedResource Include="Assets\Countdown.png" LogicalName="AppShelf.Countdown.png" />
+    <EmbeddedResource Include="Assets\Tabata.png" LogicalName="AppShelf.Tabata.png" />
+    <EmbeddedResource Include="Assets\Pomodoro.png" LogicalName="AppShelf.Pomodoro.png" />
     <Page Remove="Workouts\Window.xaml" />
     <EmbeddedResource Include="Workouts\Window.xaml" LogicalName="AppShelf.Workouts.Window.xaml" />
   </ItemGroup>

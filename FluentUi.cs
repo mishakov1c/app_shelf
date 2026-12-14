@@ -401,7 +401,9 @@ namespace AppShelf
             if (window.GetType() == typeof(Window))
             {
                 string title = CanonicalTitle(window.Title ?? "", window.Width);
-                key = title + "#" + Math.Round(window.Width) + "x" + Math.Round(window.Height);
+                // Keep the original shared key even when the first-open ring layout is wider.
+                key = title == "AppShelf — Таймеры" ? title + "#620x560" :
+                    title + "#" + Math.Round(window.Width) + "x" + Math.Round(window.Height);
             }
             else key = window.GetType().FullName;
             if (String.IsNullOrWhiteSpace(key) || key.Length > 150 ||
