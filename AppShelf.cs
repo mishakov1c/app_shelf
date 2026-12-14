@@ -8890,8 +8890,7 @@ namespace AppShelf
             return MessageBox.Show(_timersWindow,
                 UiLanguage.T("В удаляемых раундах есть названия упражнений. Уменьшить число раундов и убрать эти названия?",
                     "Removed rounds have exercise names. Reduce the round count and discard those names?"),
-                UiLanguage.T("Табата", "Tabata"), MessageBoxButton.YesNo, MessageBoxImage.Question,
-                MessageBoxResult.No) == MessageBoxResult.Yes;
+                UiLanguage.T("Табата", "Tabata"), MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
         }
 
         private FrameworkElement BuildTabataPage()
