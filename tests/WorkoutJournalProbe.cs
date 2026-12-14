@@ -18,7 +18,9 @@ public static class WorkoutJournalProbe
     private static readonly Assembly Host = typeof(MainWindow).Assembly;
     private static readonly BindingFlags Static = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
     private static readonly BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static readonly string Folder = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "profile");
+    // Backups must be under the profile but never under the program directory.
+    private static readonly string Folder = Path.GetFullPath(Path.Combine(
+        Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "..", "profile-" + Guid.NewGuid().ToString("N")));
     private static readonly string FilePath = Path.Combine(Folder, "WorkoutJournal", "journal.json");
     private static bool ru;
     private static int passed;

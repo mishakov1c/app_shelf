@@ -19,12 +19,15 @@ try {
     & $model
     if ($LASTEXITCODE -ne 0) { throw 'Workout model or serialization regression.' }
 
-    Copy-Item -LiteralPath $exe -Destination (Join-Path $isolated 'AppShelf.exe')
+    # Keep binaries and the temporary AppShelf profile in sibling directories.
+    $bin = Join-Path $isolated 'bin'
+    [void][IO.Directory]::CreateDirectory($bin)
+    Copy-Item -LiteralPath $exe -Destination (Join-Path $bin 'AppShelf.exe')
     $wpf = @('/r:System.Xaml.dll', '/r:System.IO.Compression.dll', '/r:System.Windows.Forms.dll',
         '/r:System.Drawing.dll', "/r:$framework\WPF\WindowsBase.dll", "/r:$framework\WPF\PresentationFramework.dll",
         "/r:$framework\WPF\PresentationCore.dll")
-    $probe = Join-Path $isolated 'WorkoutUi.exe'
-    & $csc @base @wpf "/r:$isolated\AppShelf.exe" "/out:$probe" "$PSScriptRoot\WorkoutJournalProbe.cs"
+    $probe = Join-Path $bin 'WorkoutUi.exe'
+    & $csc @base @wpf "/r:$bin\AppShelf.exe" "/out:$probe" "$PSScriptRoot\WorkoutJournalProbe.cs"
     if ($LASTEXITCODE -ne 0) { throw 'Workout UI probe compilation failed.' }
     & $probe
     if ($LASTEXITCODE -ne 0) { throw 'Workout application route failed.' }
