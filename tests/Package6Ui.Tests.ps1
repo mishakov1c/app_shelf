@@ -831,8 +831,28 @@ public static class Package6Tests
                     System.Windows.Automation.AutomationProperties.GetName(surface) == "Выбрать GIF…", "Empty state");
                 NextGif = null; Click(surface);
                 Assert(!File.Exists(preference) && !timer.IsEnabled, "Cancel selected a file");
-                NextGif = path; Click(surface);
-                WaitGif(delegate { return timer.IsEnabled && picture.Source != null; }, "First decode did not start");
+                NextGif = path;
+                var gate = (System.Threading.SemaphoreSlim)typeof(GifWidgetAnimation)
+                    .GetField("Decoder", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+                Assert(gate.Wait(2000), "Decoder busy before first selection");
+                try
+                {
+                    Click(surface);
+                    Assert(GifField(card, "pending") != null, "Selection was not queued");
+                    host.Visibility = Visibility.Collapsed; Drain();
+                    Assert(GifField(card, "pending") == null && !timer.IsEnabled && !File.Exists(preference),
+                        "Hidden decoder committed a stale selection");
+                }
+                finally { gate.Release(); }
+                host.Visibility = Visibility.Visible; Drain();
+                var prior = System.Threading.SynchronizationContext.Current;
+                try
+                {
+                    System.Threading.SynchronizationContext.SetSynchronizationContext(null);
+                    Click(surface);
+                    WaitGif(delegate { return timer.IsEnabled && picture.Source != null; }, "First decode did not start");
+                }
+                finally { System.Threading.SynchronizationContext.SetSynchronizationContext(prior); }
                 ImageSource original = picture.Source;
                 WaitGif(delegate { return !Object.ReferenceEquals(picture.Source, original); }, "No real dispatcher frames");
                 Click(surface);
@@ -845,6 +865,11 @@ public static class Package6Tests
                 Call(w, "ApplyPanelOpacity", 0); Drain();
                 Assert(card.Background.Opacity < 1 && picture.Opacity == 1 && card.Opacity == 1 &&
                     surface.IsEnabled && surface.Focusable, "Card lost transparency or input");
+                Rect drawn = picture.TransformToAncestor(card).TransformBounds(new Rect(picture.RenderSize));
+                Assert(drawn.Width > 24 && drawn.Height > 16 && drawn.Left >= -0.5 && drawn.Top >= -0.5 &&
+                    drawn.Right <= card.ActualWidth + .5 && drawn.Bottom <= card.ActualHeight + .5 &&
+                    Math.Abs(drawn.Width * 2 - drawn.Height * 3) < 6, "Distorted or cropped GIF: " + drawn);
+                CheckPaintedPixel(card, card.Background.Opacity);
                 Click(surface); Assert(timer.IsEnabled, "Resume failed");
                 Button collapse = (Button)((DockPanel)((StackPanel)group.Child).Children[0]).Children[0];
                 Click(collapse);

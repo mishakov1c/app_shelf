@@ -626,10 +626,27 @@ namespace AppShelf
             System.Threading.CancellationToken token = request.Token;
             pending = request;
             timer.Stop(); failed = false; Paint();
+            Dispatcher ui = Dispatcher;
+            // Do not assume a synchronization context during early window restoration.
+            GifWidgetAnimation loaded = null;
+            try { loaded = await Task.Run(delegate { return GifWidgetAnimation.Read(path, token); }, token).ConfigureAwait(false); }
+            catch (Exception) { /* Generic local failure only: never log a personal path. */ }
             try
             {
-                GifWidgetAnimation loaded = await Task.Run(delegate { return GifWidgetAnimation.Read(path, token); }, token);
-                if (request != pending || !active) return;
+                if (!ui.HasShutdownStarted)
+                    await ui.InvokeAsync(new Action(delegate { ApplyGif(request, path, replace, loaded); })).Task.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { /* Dispatcher stopped. */ }
+            catch (InvalidOperationException) { if (!ui.HasShutdownStarted) throw; }
+            finally { request.Dispose(); }
+        }
+
+        private void ApplyGif(System.Threading.CancellationTokenSource request, string path, bool replace, GifWidgetAnimation loaded)
+        {
+            if (request != pending || !active) return;
+            try
+            {
+                if (loaded == null) { failed = true; return; }
                 FileSystemWatcher listener = Observe(path);
                 try { if (replace) Remember(path); }
                 catch { listener.Dispose(); throw; }
@@ -638,12 +655,8 @@ namespace AppShelf
                 if (replace || index >= movie.Frames.Count) { paused = false; index = 0; }
                 picture.Source = movie.Frames[index];
             }
-            catch (Exception) { if (pending == request) failed = true; }
-            finally
-            {
-                if (pending == request) { pending = null; Paint(); }
-                request.Dispose();
-            }
+            catch (Exception) { failed = true; }
+            finally { pending = null; Paint(); }
         }
 
         private void Choose()
