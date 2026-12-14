@@ -133,6 +133,32 @@
       ]
     },
     {
+      "tag_name": "2.34.1-beta.14",
+      "body": "### Русский\r\n- В «Добавить → Встроенный виджет» появились три варианта: «Музыка — строка», «Музыка — карточка» и «Музыка — с обложкой». Можно разместить по одному каждого вида. Прежняя «Музыка» останется на своём месте как карточка.\r\n- В строке кнопки находятся справа от названия и исполнителя, а при нехватке места переходят вниз. В карточке они расположены под треком. Полное название можно посмотреть в подсказке.\r\n- Если проигрыватель передаёт обложку в Windows, виджет показывает её рядом с треком. Без обложки он выглядит как обычная карточка. Все три варианта управляют одним активным источником.\r\n- Включить управление можно в «Настройки → Внешний вид → Панели → Управление музыкой Windows».\r\n\r\n### English\r\n- Add → Built-in widget now offers Music — row, Music — card and Music — with artwork. Add one of each if you like. Your existing Music widget stays in place as a card.\r\n- The row puts playback controls to the right of the title and artist, moving them below when space is tight. The card centers the controls below the track. Hover over the title to read it in full.\r\n- The artwork widget uses the cover supplied by the player through Windows. It looks like a regular card when no cover is available. All three layouts control the same active source.\r\n- Enable controls under Settings → Appearance → Panels → Windows media controls.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1563136,
+          "digest": "sha256:4fcabedff591d65c674f9096589a11efdf49e17745a2379e05d019360d6edc63",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.14/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23674,
+          "digest": "sha256:9f3f76b7202a8f07e360df2ef0e9cbc02f5abe4bb220d7c6680a38fd7e71a956",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.14/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21082,
+          "digest": "sha256:f4141ceb23a268b8ce02383a220669c3b3afcee805cb9d192122c250a610c639",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.14/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.34.1-beta.13",
       "body": "### Русский\r\n- Название трека и кнопки управления музыкой доступны на нижней панели и в виджете «Музыка». Включите «Настройки → Внешний вид → Панели → Управление музыкой Windows». Виджет добавляется отдельно через «Добавить → Встроенный виджет».\r\n- Ползунок непрозрачности панелей теперь меняет и фон виджетов. Текст и значки остаются чёткими.\r\n- Щёлкните правой кнопкой по виджету «Погода», чтобы открыть прогноз на неделю, обновить данные, сменить город или источник прогноза.\r\n- Новый логотип AppShelf виден в окне приложения, в трее и на значке EXE.\r\n\r\n### English\r\n- See the current track and control playback from the bottom panel or the Music widget. Turn on Settings → Appearance → Panels → Windows media controls. Add the widget separately via Add → Built-in widget.\r\n- The panel opacity slider now adjusts widget backgrounds too. Text and icons stay sharp.\r\n- Right-click the Weather widget to see the weekly forecast, refresh data, change the city or switch weather providers.\r\n- The app window, system tray and EXE icon now use the new AppShelf logo.",
       "draft": false,
