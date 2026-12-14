@@ -141,6 +141,28 @@ public static class BackgroundTests
             }
         throw new Exception("Background selector missing");
     }
+    private static Slider PanelSlider(Window dialog) {
+        List<Slider> sliders = Controls<Slider>(dialog).FindAll(s => s.Name == "PanelOpacitySlider");
+        Assert(sliders.Count == 1 && sliders[0].Minimum == 0 && sliders[0].Maximum == 100,
+            "Expected one shared panel slider spanning 0 to 100");
+        return sliders[0];
+    }
+    private static void CheckPanels(MainWindow w, int percent) {
+        DockPanel host = Content(w);
+        Border top = (Border)Get(w, "_headerBorder"), bottom = (Border)Get(w, "_footerBorder");
+        Assert(host.Background != null && host.Background.Opacity == 1 &&
+            top.Parent == host && bottom.Parent == host && ((FrameworkElement)Get(w, "_mainContentGrid")).Parent == host,
+            "Wallpaper must span the header, content and footer");
+        Assert(top.Background is LinearGradientBrush && bottom.Background is SolidColorBrush,
+            "Original panel styles were lost");
+        foreach (Border panel in new Border[] { top, bottom }) {
+            Assert(panel.Background.IsFrozen && Math.Abs(panel.Background.Opacity - percent / 100.0) < 0.0001,
+                "Unexpected panel background at " + percent);
+            Assert(panel.Opacity == 1 && panel.Child.Opacity == 1, "Panel controls faded with their background");
+        }
+        Assert(FluentUi.Surface.Opacity == 1 && ((TextBox)Get(w, "_search")).Opacity == 1,
+            "Panel preview changed a shared brush or the search control");
+    }
     private static Slider Opacity(Window dialog) {
         foreach (Slider control in Controls<Slider>(dialog))
             if (control.Minimum == 50 && control.Maximum == 100) return control;
@@ -281,6 +303,39 @@ public static class BackgroundTests
                 Assert(File.ReadAllText(ConfigStore.FilePath) == json,
                     "Loading opacity unexpectedly rewrote JSON");
             }
+        });
+        Case("shared panel opacity, legacy profile, preview, cancel, failed save and reopen", delegate {
+            Seed("blue-arcs");
+            AppConfig legacy = Load();
+            legacy.BottomPanelOpacity = 67;
+            legacy.SettingsLastSection = "panel";
+            ConfigStore.Save(legacy);
+            MainWindow w = Open(); try {
+                CheckPanels(w, 67);
+                settings = delegate(Window d) {
+                    Slider slider = PanelSlider(d);
+                    Assert(slider.Value == 67, "Previous footer opacity not restored");
+                    slider.Value = 0; CheckPanels(w, 0);
+                    slider.Value = 100; CheckPanels(w, 100);
+                    Click(d, "Отмена");
+                };
+                Call(w, "ShowSettings");
+                CheckPanels(w, 67);
+                Assert(Load().BottomPanelOpacity == 67, "Cancel persisted preview");
+                settings = delegate(Window d) {
+                    PanelSlider(d).Value = 35; CheckPanels(w, 35);
+                    Click(d, "Сохранить");
+                };
+                int errors = SaveErrors;
+                using (FileStream locked = new FileStream(ConfigStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    Call(w, "ShowSettings");
+                Assert(SaveErrors == errors + 1 && Load().BottomPanelOpacity == 67, "Failed save changed panel opacity");
+                CheckPanels(w, 67);
+                Call(w, "ShowSettings");
+                Assert(Load().BottomPanelOpacity == 35, "Shared opacity not saved");
+                CheckPanels(w, 35);
+            } finally { w.Close(); }
+            w = Open(); try { CheckPanels(w, 35); } finally { w.Close(); }
         });
         Case("group opacity live preview, save, and cancel", delegate {
             Seed("blue-arcs");

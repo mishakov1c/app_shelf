@@ -3506,6 +3506,7 @@ namespace AppShelf
 
         private static readonly Brush BackgroundBrush = FluentUi.Background;
         private static readonly Brush HeaderBrush = FluentUi.Surface;
+        private static readonly Brush TopPanelBrush = FluentUi.HeaderGradient();
         private static readonly Brush TileBrush = FluentUi.SurfaceRaised;
         private static readonly Brush HoverBrush = FluentUi.SurfaceHover;
         private static readonly Brush StrokeBrush = FluentUi.BorderColor;
@@ -3532,6 +3533,7 @@ namespace AppShelf
         private bool _updatingGroupWidths;
         private Grid _mainContentGrid;
         private DockPanel _mainBackgroundHost;
+        private Border _headerBorder;
         private Border _footerBorder;
         private TextBlock _empty;
         private TextBlock _status;
@@ -3879,30 +3881,30 @@ namespace AppShelf
                 _status.Text = _defaultStatusText;
         }
 
-        // Only the lower panel backdrop is translucent. Its content remains fully visible.
+        // Keep the original bottomPanelOpacity setting for existing profiles.
         internal static int NormalizeBottomPanelOpacity(int? opacity)
         {
             return opacity.HasValue && opacity.Value >= 0 && opacity.Value <= 100
                 ? opacity.Value : 100;
         }
 
-        private void ApplyBottomPanelOpacity(int opacity)
+        // Change only the brushes so controls, text and icons retain full contrast.
+        private static Brush PanelBackdrop(Brush source, int opacity)
         {
-            if (_footerBorder == null) return;
-            opacity = NormalizeBottomPanelOpacity(opacity);
-            if (opacity == 100)
-            {
-                _footerBorder.Background = HeaderBrush;
-                return;
-            }
-            Brush backdrop = HeaderBrush.Clone();
+            if (opacity == 100) return source;
+            Brush backdrop = source.Clone();
             backdrop.Opacity = opacity / 100.0;
             backdrop.Freeze();
-            _footerBorder.Background = backdrop;
+            return backdrop;
         }
 
-        // A single image/backdrop is painted behind both the tiles and the footer,
-        // so making the footer transparent reveals the same continuous wallpaper.
+        private void ApplyPanelOpacity(int? value)
+        {
+            int opacity = NormalizeBottomPanelOpacity(value);
+            if (_headerBorder != null) _headerBorder.Background = PanelBackdrop(TopPanelBrush, opacity);
+            if (_footerBorder != null) _footerBorder.Background = PanelBackdrop(HeaderBrush, opacity);
+        }
+
         private void ApplyMainBackground(string preset)
         {
             if (_mainBackgroundHost == null) return;
@@ -3914,18 +3916,7 @@ namespace AppShelf
         // UI 2.0: updated visual composition. Launch, persistence, DnD and monitors are unchanged.
         private void BuildLayout()
         {
-            DockPanel root = new DockPanel { Background = BackgroundBrush };
-            Content = root;
-
-            // A single row releases vertical space for application groups.
-            Border header = new Border
-            {
-                Background = FluentUi.HeaderGradient(),
-                BorderBrush = StrokeBrush, BorderThickness = new Thickness(0, 0, 0, 1),
-                Padding = new Thickness(14, 9, 14, 8)
-            };
-            DockPanel.SetDock(header, Dock.Top);
-            root.Children.Add(header);
+            // One wallpaper spans the header, tiles and footer, even during preview.
             DockPanel backgroundArea = new DockPanel
             {
                 Background = FluentUi.MainWindowBackground(
@@ -3937,8 +3928,16 @@ namespace AppShelf
                 if (FluentUi.NormalizeMainBackground(_config.MainBackgroundPreset) == "blue-arcs")
                     ApplyMainBackground(_config.MainBackgroundPreset);
             };
-            // The header remains opaque, while the body shares one continuous background.
-            root.Children.Add(backgroundArea);
+            Content = backgroundArea;
+
+            Border header = new Border
+            {
+                BorderBrush = StrokeBrush, BorderThickness = new Thickness(0, 0, 0, 1),
+                Padding = new Thickness(14, 9, 14, 8)
+            };
+            _headerBorder = header;
+            DockPanel.SetDock(header, Dock.Top);
+            backgroundArea.Children.Add(header);
             Grid commandRow = new Grid();
             commandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             commandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -4237,12 +4236,12 @@ namespace AppShelf
 
             Border footer = new Border
             {
-                Background = HeaderBrush, BorderBrush = StrokeBrush,
+                BorderBrush = StrokeBrush,
                 BorderThickness = new Thickness(0, 1, 0, 0),
                 Padding = new Thickness(21, 4, 18, 4)
             };
             _footerBorder = footer;
-            ApplyBottomPanelOpacity(NormalizeBottomPanelOpacity(_config.BottomPanelOpacity));
+            ApplyPanelOpacity(_config.BottomPanelOpacity);
             DockPanel.SetDock(footer, Dock.Bottom);
             backgroundArea.Children.Add(footer);
             StackPanel footerStack = new StackPanel();
@@ -10328,31 +10327,32 @@ namespace AppShelf
             backgroundSetting.SelectionChanged += delegate { refreshBackgroundActions(); };
             refreshBackgroundActions();
 
-            TextBlock bottomOpacityLabel = Text(UiLanguage.T("Непрозрачность нижней панели:", "Bottom panel opacity:"), 12, MutedBrush);
-            bottomOpacityLabel.Margin = new Thickness(0, 0, 0, 2);
-            Grid bottomOpacityRow = new Grid { Height = 27, Margin = new Thickness(0, 0, 0, 11) };
-            bottomOpacityRow.ColumnDefinitions.Add(
+            TextBlock panelOpacityLabel = Text(UiLanguage.T("Непрозрачность верхней и нижней панелей:", "Top and bottom panel opacity:"), 12, MutedBrush);
+            panelOpacityLabel.Margin = new Thickness(0, 0, 0, 2);
+            Grid panelOpacityRow = new Grid { Height = 27, Margin = new Thickness(0, 0, 0, 11) };
+            panelOpacityRow.ColumnDefinitions.Add(
                 new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            bottomOpacityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
-            Slider bottomOpacitySlider = new Slider
+            panelOpacityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
+            Slider panelOpacitySlider = new Slider
             {
+                Name = "PanelOpacitySlider",
                 Minimum = 0, Maximum = 100, TickFrequency = 1,
                 IsSnapToTickEnabled = true,
                 Value = NormalizeBottomPanelOpacity(_config.BottomPanelOpacity),
                 Height = 26, Margin = new Thickness(3, 0, 11, 0)
             };
-            FluentUi.StyleGroupOpacitySlider(bottomOpacitySlider);
-            bottomOpacityRow.Children.Add(bottomOpacitySlider);
-            TextBlock bottomOpacityValue = Text(
+            FluentUi.StyleGroupOpacitySlider(panelOpacitySlider);
+            panelOpacityRow.Children.Add(panelOpacitySlider);
+            TextBlock panelOpacityValue = Text(
                 NormalizeBottomPanelOpacity(_config.BottomPanelOpacity) + "%", 12, WhiteBrush);
-            bottomOpacityValue.TextAlignment = TextAlignment.Right;
-            Grid.SetColumn(bottomOpacityValue, 1);
-            bottomOpacityRow.Children.Add(bottomOpacityValue);
-            bottomOpacitySlider.ValueChanged += delegate
+            panelOpacityValue.TextAlignment = TextAlignment.Right;
+            Grid.SetColumn(panelOpacityValue, 1);
+            panelOpacityRow.Children.Add(panelOpacityValue);
+            panelOpacitySlider.ValueChanged += delegate
             {
-                int value = (int)Math.Round(bottomOpacitySlider.Value);
-                bottomOpacityValue.Text = value + "%";
-                if (dialog.IsVisible) ApplyBottomPanelOpacity(value);
+                int value = (int)Math.Round(panelOpacitySlider.Value);
+                panelOpacityValue.Text = value + "%";
+                if (dialog.IsVisible) ApplyPanelOpacity(value);
             };
 
             TextBlock groupOpacityLabel = Text(UiLanguage.T("Непрозрачность групп:", "Group opacity:"), 12, MutedBrush);
@@ -10642,9 +10642,9 @@ namespace AppShelf
             List<UIElement> bottomPanelItems =
                 SettingsRange(originalSettings, panelTitle, favoriteActions);
             bottomPanelItems.RemoveAt(0);
-            bottomPanelItems.Add(bottomOpacityLabel);
-            bottomPanelItems.Add(bottomOpacityRow);
-            AddSettingsSection(appearanceRows, "appearance-panel", UiLanguage.T("Нижняя панель", "Bottom panel"),
+            bottomPanelItems.Add(panelOpacityLabel);
+            bottomPanelItems.Add(panelOpacityRow);
+            AddSettingsSection(appearanceRows, "appearance-panel", UiLanguage.T("Панели", "Panels"),
                 bottomPanelItems, appearanceBodies, appearanceArrows,
                 appearanceHeaders, toggleAppearance);
 
@@ -10762,7 +10762,7 @@ namespace AppShelf
             // must never leave preview-only changes on the main window.
             if (_mainBackgroundHost != null)
                 _mainBackgroundHost.Background = previousMainBackground;
-            ApplyBottomPanelOpacity(NormalizeBottomPanelOpacity(_config.BottomPanelOpacity));
+            ApplyPanelOpacity(_config.BottomPanelOpacity);
             ApplyGroupAppearancePreview(_config.MainBackgroundPreset,
                 FluentUi.NormalizeGroupOpacity(_config.GroupOpacity));
             bool backgroundsSaved = false;
@@ -10824,7 +10824,7 @@ namespace AppShelf
                 pending.MainBackgroundPreset = (string)((ComboBoxItem)backgroundSetting.SelectedItem).Tag;
                 pending.GroupOpacity = FluentUi.NormalizeGroupOpacity((int)Math.Round(groupOpacitySlider.Value));
                 pending.BottomPanelOpacity = NormalizeBottomPanelOpacity(
-                    (int)Math.Round(bottomOpacitySlider.Value));
+                    (int)Math.Round(panelOpacitySlider.Value));
                 pending.Compact = pending.TileDisplayMode != "labeled";
                 pending.SoundsEnabled = sounds.IsChecked == true;
                 pending.PomodoroSoundEnabled = pomodoroSound.IsChecked == true;
@@ -10882,7 +10882,7 @@ namespace AppShelf
                 Topmost = _config.AlwaysOnTop;
                 UpdateTileModeMenu();
                 ApplyMainBackground(_config.MainBackgroundPreset);
-                ApplyBottomPanelOpacity(NormalizeBottomPanelOpacity(_config.BottomPanelOpacity));
+                ApplyPanelOpacity(_config.BottomPanelOpacity);
                 RenderTiles();
                 UpdateMonitorVisibility();
                 UpdateCountdownAvailability();
