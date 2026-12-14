@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49295622105) · release-beta: AppShelf 2.34.1-beta.14 · 2026-12-14 13:19 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49305760073) · release-beta: AppShelf 2.34.1-beta.15 · 2026-12-14 14:11 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49295622105) · release-beta: AppShelf 2.34.1-beta.14 · 2026-12-14 13:19 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49301363752) · test: run full regression for single-widget names and tooltips across… · 2026-12-14 13:49 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
