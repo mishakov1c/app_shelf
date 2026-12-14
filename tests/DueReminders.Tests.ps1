@@ -2533,6 +2533,21 @@ public static class DueReminderTests
         Assert(localOnly!=null&&localOnly.SyncLocalOnly,"Kept deletion did not mark the series local-only");
         var quiet=deleteClient.Synchronize();
         Assert(quiet.ConflictCount==0&&quiet.Uploaded==0,"Local-only series was uploaded or conflicted again");
+        // An ordinary editor rebuilds the row without the local-only flag.
+        var edited=localOnly.Copy();
+        edited.SyncLocalOnly=false; edited.Title="Книга после правки";
+        ReminderStore.PreserveReminderIntent(edited,localOnly);
+        var editDocument=deleteStore.ReadSnapshot(out deleteRevision);
+        int editIndex=editDocument.Reminders.FindIndex(delegate(ReminderItem row){return row.Id=="book";});
+        editDocument.Reminders[editIndex]=edited;
+        deleteStore.Save(editDocument);
+        Assert(deleteStore.ReadSnapshot(out deleteRevision).Reminders.Find(
+            delegate(ReminderItem row){return row.Id=="book";}).SyncLocalOnly,
+            "Editing a kept series lost its local-only state");
+        var afterEdit=deleteClient.Synchronize();
+        Assert(afterEdit.ConflictCount==0&&afterEdit.Uploaded==0&&deleteStore.ReadSnapshot(out deleteRevision)
+            .Reminders.Exists(delegate(ReminderItem row){return row.Id=="book";}),
+            "Editing a kept series returned it to synchronization");
 
         string acceptDeleteFolder=Path.Combine(ConfigStore.DirectoryPath,"series-conflict-delete-accept");
         Directory.CreateDirectory(acceptDeleteFolder);

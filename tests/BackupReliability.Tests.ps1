@@ -1382,6 +1382,34 @@ public static class BackupTests
         finally { failCommit=false; ReminderStore.SelectBackend(previous); }
     }
 
+    private static void ConnectedProfileRejectsReminderImport()
+    {
+        var backend=new SqliteProfileReminderStore(Root);
+        var previous=ReminderStore.SelectBackend(backend);
+        try
+        {
+            string warning; bool safe;
+            ReminderStore.Load(out warning,out safe);
+            string path=Path.Combine(Root,"reminders.sqlite");
+            string space=Guid.NewGuid().ToString("D");
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("BEGIN IMMEDIATE;");
+                var journal=new ReminderSqlSyncJournal(db);
+                journal.BindSpace(space);
+                db.Exec("COMMIT;");
+            }
+            bool refused=false;
+            try { BackupStore.SaveImportedReminders(Reminders("Blocked")); }
+            catch(IOException) { refused=true; }
+            Assert(refused,"Import was allowed in a connected profile");
+            var store=new SqliteReminderStore(path);
+            Assert(store.HasSyncBinding(),"Import test binding missing");
+            Assert(store.DisconnectSync(space,delegate { }),"Cleanup disconnect failed");
+        }
+        finally { ReminderStore.SelectBackend(previous); }
+    }
+
     private static void Case(string name, Action action)
     {
         try { Reset(); action(); passes++; Console.WriteLine("PASS: " + name); }
@@ -1433,6 +1461,7 @@ public static class BackupTests
         Case("oversized apps.json entry rejected", OversizedJsonEntry);
         Case("100k reminder JSON and ZIP history", LargeReminderHistory);
         Case("SQLite profile backup, import, signature and full restore rollback", SqliteProfileBackupIntegration);
+        Case("connected profile rejects bulk reminder import", ConnectedProfileRejectsReminderImport);
         Case("SQLite missing active database archive recovery", delegate { SqliteProfileDamagedRecovery(true); });
         Case("SQLite corrupt active database archive recovery", delegate { SqliteProfileDamagedRecovery(false); });
         Case("SQLite legacy handoff JSON/native snapshot and failed export", SqliteLegacyHandoff);

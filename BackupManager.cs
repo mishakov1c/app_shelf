@@ -596,6 +596,14 @@ namespace AppShelf
 
         public static void SaveImportedReminders(ReminderDocument document)
         {
+            // A bulk import in a connected profile can resurrect an id that the
+            // cloud already deleted and keep it outside the sync journal. Use a
+            // disconnected profile or the connected restore path instead.
+            if(ReminderStore.UsesProfileDatabase&&ReminderStore.WithSyncWriter(
+                delegate(SqliteReminderStore store) { return store.HasSyncBinding(); }))
+                throw new IOException(UiLanguage.T(
+                    "Импорт напоминаний недоступен при подключённой синхронизации. Сначала отключите облако в настройках напоминаний или восстановите копию в отдельном профиле.",
+                    "Reminder import is unavailable while cloud synchronization is connected. Disconnect the cloud first or restore the backup in a separate profile."));
             // Preserve a complete pre-import snapshot when SQLite is active.
             if(ReminderStore.UsesProfileDatabase)
             {

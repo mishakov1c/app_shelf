@@ -706,6 +706,9 @@ namespace AppShelf
         internal static void PreserveReminderIntent(ReminderItem edited, ReminderItem existing)
         {
             if (!String.IsNullOrEmpty(edited.ParentId)) return;
+            // A series kept here after rejecting a remote deletion must stay
+            // local-only across ordinary title, schedule and plugin edits.
+            edited.SyncLocalOnly = existing != null && existing.SyncLocalOnly;
             edited.ExplicitlyActive = existing == null ? true : existing.ExplicitlyActive;
             bool sameSchedule = existing != null && edited.Repeat == existing.Repeat &&
                 edited.DueLocal == existing.DueLocal && edited.RepeatDay == existing.RepeatDay &&
