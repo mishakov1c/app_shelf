@@ -730,7 +730,9 @@ public static class Package6Tests
             Seed("normal", 1); AppConfig cfg = Load(); cfg.InterfaceLanguage = UiLanguage.English; ConfigStore.Save(cfg);
             MainWindow w = Open();
             try {
-                Click(ButtonNamed(w, "+  Add"));
+                Button add = Controls<Button>(w).Find(b => b.Name == "AddItemButton");
+                Assert(add != null && add.IsEnabled && MediaText(add, "Add"), "English Add button missing");
+                Click(add);
                 MenuItem root = Menu(AddMenu, "Built-in widget");
                 foreach (string label in new[] { "Music — row", "Music — card", "Music — with artwork" })
                     Assert(Menu(root, label).IsEnabled, "Missing " + label);
