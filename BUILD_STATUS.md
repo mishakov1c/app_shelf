@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49277890291) · release-beta: AppShelf 2.34.1-beta.13 · 2026-12-14 11:40 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49269518936) · release-beta: AppShelf 2.34.1-beta.12 · 2026-12-14 10:52 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49277890291) · release-beta: AppShelf 2.34.1-beta.13 · 2026-12-14 11:40 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49278686267) · test: run full regression for shared timer window size across entry p… · 2026-12-14 11:45 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49276923133) · test: run full regression for balanced Tabata wrapping at actual WPF … · 2026-12-14 11:34 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
