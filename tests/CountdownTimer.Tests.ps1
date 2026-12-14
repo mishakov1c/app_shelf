@@ -947,7 +947,9 @@ public static class CountdownTests
                     new[] { "", "", "Приседания с гирей с паузой в нижней точке" });
                 Call(w, "ShowPomodoroWindow"); Drain();
                 Window d = Dialog(w);
-                d.Width = 850; d.Height = 440; Drain();
+                // Both editors require 540 DIP. Start above that minimum so
+                // opening one cannot resize the restored native test window.
+                d.Width = 850; d.Height = 560; Drain();
                 Point normal = ClientSize(d);
                 Click(Tagged<Button>(d, "PomodoroToggle"));
                 Now = Now.AddSeconds(378); Call(w, "TickPomodoro"); Click(Tagged<Button>(d, "PomodoroToggle"));
@@ -981,6 +983,7 @@ public static class CountdownTests
                 tabs.ClearValue(FrameworkElement.LayoutTransformProperty);
                 d.Content = tabs;
                 Drain();
+                Console.WriteLine("Timer restore: expected={0}, actual={1}", normal, ClientSize(d));
                 Assert((ClientSize(d) - normal).Length < 2, "Viewport altered the native restore bounds");
                 Now = Now.AddSeconds(2); Call(w, "TickTabata"); Drain();
                 TabataTimerEngine workout = (TabataTimerEngine)Get(w, "_tabataEngine");
