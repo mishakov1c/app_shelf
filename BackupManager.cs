@@ -596,7 +596,11 @@ namespace AppShelf
 
         private static void RequireNoSyncBindingForReminderReplace()
         {
-            if(ReminderStore.UsesProfileDatabase&&ReminderStore.WithSyncWriter(
+            if(!ReminderStore.UsesProfileDatabase) return;
+            // A missing or corrupt database is repaired by this restore; there
+            // is no healthy binding to protect and no store to query.
+            if(ReminderStore.CanRecoverProfile()) return;
+            if(ReminderStore.WithSyncWriter(
                 delegate(SqliteReminderStore store) { return store.HasSyncBinding(); }))
                 throw new IOException(UiLanguage.T(
                     "Импорт и восстановление напоминаний недоступны при подключённой синхронизации. Сначала отключите облако в настройках напоминаний или используйте отдельный профиль.",
