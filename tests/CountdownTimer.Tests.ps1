@@ -914,10 +914,35 @@ public static class CountdownTests
         Assert(narrow ? a.Top >= dial.Bottom : a.Left > dial.Right, key + " did not adapt at this width");
     }
 
+    // Compare the actual rendered footprint (including any nested clock
+    // Viewbox) with one uniform fit of the logical page into its layout slot.
+    private static double CheckTimerFit(Window d, string key, double contentScale, params FrameworkElement[] parts)
+    {
+        Viewbox frame = Tagged<Viewbox>(d, key + "Display");
+        FrameworkElement body = (FrameworkElement)frame.Child;
+        Rect slot = System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(frame);
+        Thickness m = frame.Margin;
+        double width = slot.Width - m.Left - m.Right, height = slot.Height - m.Top - m.Bottom;
+        double fit = contentScale * Math.Min(width / body.ActualWidth, height / body.ActualHeight);
+        Rect page = VisibleBounds(d, body);
+        Assert(fit > 0 && Math.Abs(page.Width - body.ActualWidth * fit) < 2 &&
+            Math.Abs(page.Height - body.ActualHeight * fit) < 2, key + " did not fill its limiting axis: " + page + " in " + slot);
+        foreach (FrameworkElement part in parts)
+        {
+            Rect local = part.TransformToAncestor(body).TransformBounds(new Rect(part.RenderSize));
+            Rect shown = VisibleBounds(d, part);
+            Assert(Math.Abs(shown.Width - local.Width * fit) < 2 && Math.Abs(shown.Height - local.Height * fit) < 2 &&
+                shown.Left >= page.Left - 1 && shown.Top >= page.Top - 1 &&
+                shown.Right <= page.Right + 1 && shown.Bottom <= page.Bottom + 1,
+                key + " scaled or clipped a part independently: " + part.Tag + " " + shown + " in " + page);
+        }
+        return fit;
+    }
+
     private static void CheckExpandedTimer(Window d, string key, string image, double scale)
     {
         Drain();
-        Picture(d, image);
+        if (image != null) Picture(d, image);
         Point size = LayoutSize(d);
         Grid face = Tagged<Grid>(d, key + "Face");
         Rect block = VisibleBounds(d, face);
@@ -930,8 +955,18 @@ public static class CountdownTests
         CheckFace(d, key, key == "Tabata" ? 0.7 : 1122.0 / 1500, face.ActualWidth < 680);
         Assert(Math.Abs(block.Left + block.Right - size.X) < 12 * scale &&
             Math.Abs(block.Top + block.Bottom - size.Y) < 80 * scale, "Timer block not centred: " + block);
-        Assert(face.ActualWidth <= 1001 && Math.Abs(ring.Width / scale - (face.ActualWidth < 680 ? 127 : 176)) < 2 &&
-            button.Width / scale < 340, "Stretched timer block or action: " + block + " / " + button);
+        double fit = CheckTimerFit(d, key, scale, Tagged<FrameworkElement>(d, key + "Ring"),
+            Tagged<TextBlock>(d, key + "Clock"), Tagged<Image>(d, key + "Icon"),
+            Tagged<TextBlock>(d, key + "Stage"), Tagged<TextBlock>(d, key + "Count"),
+            Tagged<TextBlock>(d, key == "Tabata" ? "TabataExercise" : "PomodoroDetail"),
+            Tagged<Border>(d, key + "Details"), Tagged<Button>(d, key + "Reset"),
+            Tagged<Button>(d, key + "Toggle"), Tagged<Button>(d, key == "Pomodoro" ? "PomodoroSettings" : "TabataExercises"));
+        Assert(Math.Abs(ring.Width / fit - (face.ActualWidth < 680 ? 127 : 176)) < 2 &&
+            Math.Abs(button.Height / fit - 42) < 1 && button.Width / fit < 340,
+            "Stretched timer block or action: " + block + " / " + button);
+        if (size.X >= 1800 && size.Y >= 900)
+            Assert(fit > 2 && block.Width > size.X * 0.88 && ring.Width > 352 && button.Height > 84,
+                key + " stayed at its small window size: " + block + " / " + ring + " / " + button);
     }
 
     private static void SetTimerViewport(Window d, int width, int height, double scale)
@@ -958,6 +993,36 @@ public static class CountdownTests
 
     private static void TestTimerFaces()
     {
+        Case("WPF countdown: resize, maximize and restore scale the running timer, inputs and commands as one", delegate
+        {
+            MainWindow w = Open(false);
+            try
+            {
+                Show(w); Window d = Dialog(w);
+                d.Width = 620; d.Height = 560; Drain();
+                Fill(w, "00", "02", "30");
+                Button toggle = (Button)Get(w, "_countdownToggle");
+                Click(toggle); Now = Now.AddSeconds(10); Call(w, "TickCountdown"); Drain();
+                TextBlock clock = (TextBlock)Get(w, "_countdownClock");
+                FrameworkElement[] controls = { clock, (TextBlock)Get(w, "_countdownStage"), toggle,
+                    (TextBox)Get(w, "_countdownMinutes"), Tagged<Image>(d, "CountdownIcon"), Tagged<Button>(d, "CountdownPreset300") };
+                double normal = CheckTimerFit(d, "Countdown", 1, controls);
+                d.WindowState = WindowState.Maximized; Drain();
+                CheckTimerFit(d, "Countdown", 1, controls);
+                d.WindowState = WindowState.Normal; Drain();
+                Assert(Math.Abs(CheckTimerFit(d, "Countdown", 1, controls) - normal) < 0.02, "Restore changed countdown zoom");
+                SetTimerViewport(d, 1920, 1080, 1);
+                double large = CheckTimerFit(d, "Countdown", 1, controls);
+                Assert(large > normal * 1.7, "Countdown did not grow: " + large + " vs " + normal);
+                SetTimerViewport(d, 1920, 1080, 1.5);
+                CheckTimerFit(d, "Countdown", 1.5, controls);
+                Assert(Engine(w).Running && Engine(w).RemainingAt(Now) == TimeSpan.FromSeconds(140) && clock.Text == "00:02:20",
+                    "Resize reset the active countdown or changed the deadline");
+                Click(toggle);
+                Assert(Engine(w).Paused, "Scaled command no longer works");
+            }
+            finally { w.Close(); }
+        });
         Case("WPF rings: native maximize, restore, Full HD and QHD viewports keep both clocks and actions", delegate
         {
             MainWindow w = Open(false);
@@ -995,6 +1060,18 @@ public static class CountdownTests
                 Assert(VisibleBounds(d, Tagged<Border>(d, "TabataSettings")).Width <= 1001, "Exercise panel stretched");
                 Picture(d, "ring-tabata-editor-1920");
                 Click(Tagged<Button>(d, "TabataExercises"));
+                Rect large = VisibleBounds(d, Tagged<FrameworkElement>(d, "TabataRing"));
+                SetTimerViewport(d, 1920, 390, 1);
+                CheckExpandedTimer(d, "Tabata", null, 1);
+                Rect shortWindow = VisibleBounds(d, Tagged<FrameworkElement>(d, "TabataRing"));
+                SetTimerViewport(d, 630, 930, 1);
+                CheckExpandedTimer(d, "Tabata", null, 1);
+                Assert(large.Width > shortWindow.Width * 1.5 && shortWindow.Width > 127,
+                    "The shorter side must limit the zoom, not stretch the ring");
+                SetTimerViewport(d, 1920, 1080, 1.5);
+                CheckExpandedTimer(d, "Tabata", "ring-tabata-1920-150", 1.5);
+                Assert(Math.Abs(VisibleBounds(d, Tagged<FrameworkElement>(d, "TabataRing")).Width - large.Width) < 45,
+                    "Content DPI multiplied the zoom twice");
                 SetTimerViewport(d, 2560, 1440, 1.25);
                 CheckExpandedTimer(d, "Tabata", "ring-tabata-2560-125", 1.25);
                 Grid surface = ((TimerViewport)d.Content).Surface;
