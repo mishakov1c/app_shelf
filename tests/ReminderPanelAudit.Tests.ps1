@@ -105,9 +105,9 @@ public static class IndependentAudit
         return new ReminderItem { Id = id, Title = "Audit " + id, Active = active,
             Repeat = repeat, DueLocal = ReminderStore.ToValue(due) };
     }
-    private static MainWindow Open()
+    private static MainWindow Open(string language = UiLanguage.Russian)
     {
-        ConfigStore.Save(new AppConfig { ShowNetwork = false, ShowWeather = false,
+        ConfigStore.Save(new AppConfig { InterfaceLanguage = language, ShowNetwork = false, ShowWeather = false,
             MinimizeToTray = false, RdpKeepAwake = false });
         ReminderStore.Save(new ReminderDocument());
         MainWindow w = new MainWindow();
@@ -162,6 +162,89 @@ public static class IndependentAudit
     private static bool HasTitle(Window window, string title)
     {
         return Controls<TextBlock>(window).Exists(delegate(TextBlock t) { return t.Text == title; });
+    }
+    private static List<Image> RepeatIcons(DependencyObject root)
+    {
+        return Controls<Image>(root).FindAll(i =>
+            System.Windows.Automation.AutomationProperties.GetAutomationId(i) == "reminder-repeat");
+    }
+    private static void RepeatIndicators(string language)
+    {
+        MainWindow w = Open(language);
+        try
+        {
+            DateTime monday = ReminderStore.FirstSelectedWeekday(Now.Date.AddDays(1).AddHours(9), 1);
+            foreach (string rule in new[] { "once", "hourly", "daily", "weekly", "monthly", "yearly",
+                "weekdays", "weekends", "custom_weekdays" })
+            {
+                ReminderItem row = Item(rule, rule != "weekly", rule, rule == "weekends" ? monday.AddDays(5) : monday);
+                if (rule == "weekly") row.ExplicitlyActive = false;
+                if (rule == "hourly")
+                {
+                    row.Title += " " + new string('W', 48);
+                    row.RepeatHours = 3; row.QuietHoursEnabled = true; row.QuietStartHour = 22; row.QuietEndHour = 7;
+                }
+                if (rule == "custom_weekdays") row.RepeatWeekdays = 17;
+                Live(w).Reminders.Add(row);
+            }
+            ReminderItem detached = Item("detached", true, "once", monday.AddHours(1));
+            detached.ParentId = "daily"; detached.OccurrenceRepeat = "daily";
+            Live(w).Reminders.Add(detached);
+            ReminderItem history = Item("history", false, "once", monday.AddDays(-7));
+            history.ParentId = "weekly"; history.OccurrenceRepeat = "weekly"; history.TaskCompleted = true;
+            Live(w).Reminders.Add(history);
+            ReminderStore.Save(Live(w)); string before = File.ReadAllText(ReminderStore.FilePath);
+
+            Call(w, "ToggleBottomModuleWindow", "reminders"); Drain();
+            Window list = (Window)Get(w, "_remindersWindow");
+            StackPanel rows = (StackPanel)Get(w, "_remindersList");
+            Assert(rows.Children.Count == 10 && RepeatIcons(rows).Count == 8, "Unexpected number of recurrence markers");
+            foreach (double scale in new[] { 1.0, 1.5 })
+            {
+                list.Width = (scale == 1 ? 680 : list.MinWidth) * scale;
+                list.Height = 440 * scale;
+                ((FrameworkElement)list.Content).LayoutTransform = new ScaleTransform(scale, scale);
+                Drain(); list.UpdateLayout();
+                foreach (Border card in rows.Children)
+                {
+                    List<TextBlock> labels = Controls<TextBlock>(card);
+                    TextBlock title = labels.Find(t => t.Text.StartsWith("Audit ", StringComparison.Ordinal));
+                    ReminderItem item = Live(w).Reminders.Find(x => x.Title == title.Text);
+                    List<Image> icons = RepeatIcons(card);
+                    if (item.Repeat == "once") { Assert(icons.Count == 0, "One-off marked as recurring: " + item.Id); continue; }
+                    string rule = ReminderStore.RepeatLabel(item);
+                    if (item.Repeat == "hourly") Assert(rule == UiLanguage.T("каждые 3 ч. · тихие часы 22:00–07:00",
+                        "every 3 h · quiet hours 22:00–07:00"), "Hour interval or quiet hours missing");
+                    if (item.Repeat == "custom_weekdays") Assert(rule == UiLanguage.T("по дням недели: Пн, Пт",
+                        "on weekdays: Mon, Fri"), "Weekday selection missing");
+                    string expected = UiLanguage.T("Повтор: ", "Repeat: ") + rule;
+                    Image icon = icons[0];
+                    var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(icon);
+                    Assert(icons.Count == 1 && icon.Source is DrawingImage && icon.Source.IsFrozen && icon.IsVisible &&
+                        icon.ActualWidth >= 14 && icon.ActualHeight >= 14 && !icon.Focusable && icon.IsHitTestVisible &&
+                        (string)icon.ToolTip == expected && peer != null && peer.GetName() == expected,
+                        "Repeat icon missing or inaccessible: " + item.Id);
+                    TextBlock summary = labels.Find(t => t.Text.Contains(" · " + rule));
+                    Assert(summary != null && summary.TextWrapping == TextWrapping.Wrap, "Missing visible schedule");
+                    Rect marker = icon.TransformToAncestor(card).TransformBounds(new Rect(icon.RenderSize));
+                    Rect text = summary.TransformToAncestor(card).TransformBounds(new Rect(summary.RenderSize));
+                    Assert(marker.Right <= text.Left && text.Right <= card.ActualWidth && text.Bottom <= card.ActualHeight,
+                        "Repeat icon or label overlapped/clipped");
+                    if (item.Repeat == "hourly" && scale > 1)
+                        Assert(title.ActualHeight > title.FontSize * 2 && title.TextTrimming == TextTrimming.None,
+                            "Long title did not wrap");
+                    foreach (Button b in Controls<Button>(card))
+                        Assert(b.TranslatePoint(new Point(), card).X >= text.Right - 0.5, "Schedule overlaps an action");
+                }
+                ButtonsInside(list);
+            }
+            Click(Button(list, UiLanguage.T("История", "History")));
+            Assert(HasTitle(list, history.Title) && RepeatIcons(rows).Count == 0, "History slot treated as live series");
+            Click(Button(list, UiLanguage.T("Активные", "Active")));
+            Assert(RepeatIcons(rows).Count == 8 && File.ReadAllText(ReminderStore.FilePath) == before,
+                "Rebuilding the list lost markers or changed data");
+        }
+        finally { w.Close(); }
     }
     private static void SelectionReactivation()
     {
@@ -594,6 +677,8 @@ public static class IndependentAudit
         Case("edit preserves occurrence parentId", EditOccurrence);
         Case("quick/custom intervals, validation, cancellation and save failure", Intervals);
         Case("history filters preserve all stored records", CleanupScopes);
+        Case("recurrence icons: eight rules, quiet time, one-offs and narrow rows (RU)", delegate { RepeatIndicators(UiLanguage.Russian); });
+        Case("recurrence icons: eight rules, quiet time, one-offs and narrow rows (EN)", delegate { RepeatIndicators(UiLanguage.English); });
         Case("adaptive panel settings order, visibility and save failure", PanelSettings);
         Case("nearest reminder title/date and empty state on bottom button", ReminderChipShowsNearest);
         foreach (string kind in new string[] { "quick", "custom", "confirm", "alert", "history" })
