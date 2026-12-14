@@ -298,6 +298,23 @@ public static class WeatherTests
     {
         return new WeatherSnapshot { City = city, Source = source, Temperature = 0, ApparentTemperature = -1, UpdatedAt = DateTime.Now };
     }
+    private static Border WeatherCard(MainWindow window)
+    {
+        foreach (DependencyObject control in Controls((DependencyObject)Get(window, "_tileHost"))) {
+            Border border = control as Border;
+            if (border != null && Object.Equals(border.Tag, "weather")) return border;
+        }
+        throw new Exception("Weather card missing from live canvas");
+    }
+    private static string CardText(MainWindow window)
+    {
+        StringBuilder text = new StringBuilder();
+        foreach (DependencyObject control in Controls(WeatherCard(window))) {
+            TextBlock label = control as TextBlock;
+            if (label != null) text.AppendLine(label.Text);
+        }
+        return text.ToString();
+    }
     private static void Switch(bool city, bool error)
     {
         MainWindow window = Window();
@@ -915,6 +932,43 @@ public static class WeatherTests
                 }
             }
             finally { window.Close(); }
+        });
+        Case("weather card reuses pending, live, offline, expired and changed-city forecast without polling", delegate {
+            MainWindow w = Window();
+            try {
+                Call(w, "SetGrouping", true);
+                object ws = Get(w, "_pluginWidgets");
+                Assert((bool)ws.GetType().GetMethod("AddCore", Private).Invoke(ws, new object[] { "weather" }), "Cannot add weather");
+                Drain();
+                Assert(CardText(w).Contains("Обновление") && requests.Count == 1, "Added widget started another request");
+                WeatherSnapshot forecast = Snapshot("A", "MET Norway");
+                forecast.Temperature = 17; forecast.Condition = "ясно";
+                requests[0].SetResult(forecast); Drain();
+                Assert(CardText(w).Contains("17 °C") && CardText(w).Contains("ясно"), "Current weather did not propagate");
+                Button open = null;
+                foreach (DependencyObject control in Controls(WeatherCard(w)))
+                    if (control is Button && Object.Equals(((Button)control).Tag, "open")) open = (Button)control;
+                Assert(open != null, "Forecast command absent");
+                open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+                Window details = (Window)Get(w, "_forecastWindow");
+                Assert(details != null && details.IsVisible && requests.Count == 1, "Card did not reuse forecast window");
+                details.Close(); Drain();
+                Change(w, "B", "openmeteo");
+                Assert(!CardText(w).Contains("17 °C") && requests.Count == 2, "Old city leaked into new weather card");
+                Call(w, "SetGrouping", false);
+                WeatherSnapshot other = Snapshot("B", "Open-Meteo");
+                other.Temperature = -9;
+                requests[1].SetResult(other); Drain();
+                Call(w, "SetGrouping", true); Drain();
+                Assert(CardText(w).Contains("-9 °C") && requests.Count == 2, "Reattaching missed weather or refetched it");
+                Call(w, "RefreshWeather");
+                requests[2].SetException(new System.Net.WebException("offline", System.Net.WebExceptionStatus.ConnectFailure)); Drain();
+                Assert(CardText(w).Contains("-9 °C") && CardText(w).Contains("сохранено"), "Offline cache presented as live or lost");
+                Set(w, "_lastWeatherSavedUtc", DateTime.UtcNow.AddHours(-25)); Call(w, "UpdateForecastWindow");
+                Assert(!CardText(w).Contains("-9 °C"), "Expired cache displayed as current");
+                Change(w, "", "openmeteo");
+                Assert(CardText(w).Contains("Укажите город") && requests.Count == 3, "Missing city polled or retained old values");
+            } finally { w.Close(); }
         });
         Case("provider menu preserves existing weather commands", delegate {
             MainWindow window = Window();

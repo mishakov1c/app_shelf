@@ -596,6 +596,128 @@ public static class Package6Tests
                 "Restore lost placement metadata or executed plugin");
             workspace.Clear();
         });
+        Case("built-in weather: Add menu, four sizes, narrow canvas, rollback, restart and removal", delegate {
+            Seed("normal", 1);
+            MainWindow w = Open();
+            try {
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Assert(!ws.HasWidgets && Load().WidgetGroups == null, "Core widgets appeared without user consent");
+                Call(w, "SetGrouping", false);
+                Click(ButtonNamed(w, "+  Добавить"));
+                Assert(!Menu(AddMenu, "Встроенный виджет").IsEnabled && !ws.AddCore("weather"), "Added with grouping off");
+                AddMenu.IsOpen = false; Drain();
+                Call(w, "SetGrouping", true);
+                w.Width = w.MinWidth; Drain();
+                Click(ButtonNamed(w, "+  Добавить"));
+                MenuItem add = Menu(Menu(AddMenu, "Встроенный виджет"), "Погода");
+                Assert(add.IsEnabled, "Weather unavailable on grouped canvas");
+                Click(add); AddMenu.IsOpen = false; Drain();
+                AppConfig saved = Load();
+                PluginWidgetPlacementConfig p = saved.WidgetGroups[0].Widgets[0];
+                Assert(saved.WidgetGroups.Count == 1 && p.BuiltIn && p.WidgetId == "weather" &&
+                    p.Size == "half-horizontal" && !saved.ShowWeather && saved.WidgetIndicators == null,
+                    "Unexpected placement or weather settings changed");
+                Assert(!ws.AddCore("weather") && ws.CanvasCards().Count == 1, "Duplicate built-in accepted");
+                Click(ButtonNamed(w, "+  Добавить"));
+                Assert(!add.IsEnabled && add.IsChecked, "Already-placed choice not marked");
+                AddMenu.IsOpen = false; Drain();
+                Border group = ws.CanvasCards()[0].Value;
+                Assert(group.IsVisible && Controls<TextBlock>(group).Exists(delegate(TextBlock t) {
+                    return t.Text == "Погода выключена"; }), "Disabled weather rendered as an unavailable plugin");
+                foreach (string size in new[] { "full", "half-vertical", "half-horizontal", "quarter" }) {
+                    Assert(ws.Resize(CoreWidgetSource.Id, "weather", size), "Cannot resize to " + size);
+                    Drain();
+                    Assert(Load().WidgetGroups[0].Widgets[0].Size == size && group.IsVisible, "Size lost: " + size);
+                }
+                Assert(ws.MoveWidget(CoreWidgetSource.Id, "weather", saved.WidgetGroups[0].Number, 1, 1),
+                    "Core tile did not move to a free cell");
+                int errors = Errors;
+                ContentControl host = (ContentControl)((Grid)((StackPanel)group.Child).Children[1]).Children[0];
+                using (FileStream locked = new FileStream(ConfigStore.PluginSettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    Click(Menu(host.ContextMenu, "Убрать виджет"));
+                Assert(Errors == errors + 1 && ws.Contains(CoreWidgetSource.Id, "weather") && Load().WidgetGroups[0].Widgets[0].Row == 1,
+                    "Failed removal did not roll back the saved placement");
+            } finally { w.Close(); }
+            w = Open();
+            try {
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                PluginWidgetPlacementConfig p = ws.CaptureLayout()[0].Widgets[0];
+                Assert(p.BuiltIn && p.Size == "quarter" && p.Row == 1 && p.Column == 1, "Restart lost core placement");
+                Border group = ws.CanvasCards()[0].Value;
+                ContentControl host = (ContentControl)((Grid)((StackPanel)group.Child).Children[1]).Children[0];
+                Assert(Controls<TextBlock>(host).Exists(delegate(TextBlock t) { return t.Text == "Погода выключена"; }),
+                    "Restored weather did not bind to host state");
+                Click(Menu(host.ContextMenu, "Убрать виджет"));
+                Assert(!ws.HasWidgets && Load().WidgetGroups == null && Load().Items.Count == 1,
+                    "Removal lost applications or left a ghost group");
+            } finally { w.Close(); }
+        });
+        Case("built-in and identically named plugin keep distinct identity, lifecycle and ZIP placement", delegate {
+            int stateReads = 0, pluginReads = 0, coreReads = 0, manual = 0;
+            PluginWidget native = new PluginWidget { Kind = "tile", Id = "weather", Title = "Host",
+                Elements = new[] { new PluginWidgetElement { Type = "text", Label = "host value" } } };
+            PluginWidget external = new PluginWidget { Kind = "tile", Id = "weather", Title = "External",
+                Elements = new[] { new PluginWidgetElement { Type = "text", Label = "plugin value" } } };
+            PluginWidgetSnapshot live = new PluginWidgetSnapshot { Version = "1.0.0", ProcessId = 42, Widgets = new[] { external } };
+            PluginWidgetWorkspace ws = new PluginWidgetWorkspace(
+                delegate(string id) { stateReads++; Assert(id == "appshelf.core", "Core widget touched plugin state");
+                    return new PluginRuntimeState { Status = "running", Version = "1.0.0", ProcessId = 42 }; },
+                delegate { throw new Exception("Unexpected plugin activation"); },
+                delegate { throw new Exception("Unexpected plugin command"); }, delegate {});
+            ws.RegisterCore("weather", new CoreWidgetSource {
+                Read = delegate { coreReads++; return native; }, Refresh = delegate { manual++; }, Invoke = delegate {} });
+            ws.ConfigureAutomaticRefresh(delegate(string id, string version, bool activate) {
+                pluginReads++; Assert(id == "appshelf.core" && !activate, "Core entry activated a plugin");
+                return Task.FromResult(live);
+            });
+            ws.ConfigureBoard(new[] { "top-left" }, delegate(string key) { return key; }, delegate { return null; }, delegate { return true; });
+            Assert(ws.AddCore("weather"), "Cannot place host widget");
+            StackPanel board = new StackPanel();
+            Window window = new Window { Content = board, Width = 260, Height = 350, ShowInTaskbar = false };
+            try {
+                ws.AttachBoard(new Dictionary<string, StackPanel> { { "top-left", board } }, "top-left");
+                window.Show(); Drain();
+                int shown = coreReads;
+                ws.InvalidateStopped();
+                ws.RefreshVisibleAsync(delegate { return true; }).GetAwaiter().GetResult();
+                Assert(coreReads == shown && stateReads == 0 && pluginReads == 0, "Core widget participated in polling");
+                Grid cells = (Grid)((StackPanel)((Border)board.Children[0]).Child).Children[1];
+                ContentControl host = (ContentControl)cells.Children[0];
+                object original = host.Content;
+                Click(Menu(host.ContextMenu, "Обновить виджет"));
+                ws.RefreshCoreWidget("weather");
+                Assert(manual == 1 && stateReads == 0 && Object.ReferenceEquals(host.Content, original),
+                    "Manual host refresh used a plugin or rebuilt unchanged content");
+                Assert(ws.Add("appshelf.core", "1.0.0", live, "weather"), "Built-in shadowed a valid package");
+                AppConfig config = new AppConfig { GroupingEnabled = true, GroupLayoutMode = "canvas", WidgetGroups = ws.CaptureLayout() };
+                Assert(config.WidgetGroups[0].Widgets.Count == 2 && config.WidgetGroups[0].Widgets[0].BuiltIn &&
+                    !config.WidgetGroups[0].Widgets[1].BuiltIn, "Mixed identities merged");
+                string zip = Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "core-layout.zip");
+                BackupStore.ExportSelected(zip, config, null, null, BackupComponents.Settings | BackupComponents.WidgetLayout);
+                BackupStore.RestoreAll(zip);
+                AppConfig restored = Load();
+                Assert(restored.WidgetGroups[0].Widgets.Count == 2 &&
+                    !File.ReadAllText(ConfigStore.PluginSettingsPath).Contains("host value"), "Backup lost placement or stored live data");
+                ws.DetachBoard(); stateReads = coreReads = 0;
+                ws.RestoreLayout(restored.WidgetGroups); ws.RefreshCoreWidget("weather");
+                Assert(stateReads == 0 && pluginReads == 0 && coreReads == 0, "Hidden restore executed a source");
+                ws.AttachBoard(new Dictionary<string, StackPanel> { { "top-left", board } }, "top-left"); Drain();
+                ws.RefreshVisibleAsync(delegate { return true; }).GetAwaiter().GetResult();
+                Assert(pluginReads == 1 && Controls<TextBlock>(board).Exists(delegate(TextBlock t) { return t.Text == "host value"; }) &&
+                    Controls<TextBlock>(board).Exists(delegate(TextBlock t) { return t.Text == "plugin value"; }),
+                    "Restored host or plugin not supplied by its own source");
+                AppConfig bad = restored.Copy();
+                bad.WidgetGroups[0].Widgets[1].BuiltIn = true;
+                bool rejected = false;
+                try { PluginWidgetGroupConfig.Validate(bad.WidgetGroups); } catch (InvalidDataException) { rejected = true; }
+                Assert(rejected, "Duplicate host placement accepted");
+                PluginWidgetPlacementConfig invalid = restored.WidgetGroups[0].Widgets[0].Copy();
+                invalid.Size = "indicator"; rejected = false;
+                try { PluginWidgetGroupConfig.Validate(null, new List<PluginWidgetPlacementConfig> { invalid }); }
+                catch (InvalidDataException) { rejected = true; }
+                Assert(rejected, "Host placement accepted as plugin indicator");
+            } finally { window.Close(); ws.Clear(); }
+        });
         Case("automatic widget refresh batches placements, skips hidden layouts and never restarts errors", delegate {
             PluginRuntimeState current = new PluginRuntimeState { Status = "idle" };
             PluginWidget first = new PluginWidget { Id = "one", Kind = "tile", Title = "One",

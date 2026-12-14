@@ -121,6 +121,9 @@ namespace AppShelf
     {
         [DataMember(Name = "pluginId")] public string PluginId;
         [DataMember(Name = "widgetId")] public string WidgetId;
+        // Absent on all historical placements, including a real package named appshelf.core.
+        [DataMember(Name = "builtIn", EmitDefaultValue = false)] public bool BuiltIn;
+        internal string SourceId { get { return BuiltIn ? CoreWidgetSource.Id : PluginId; } }
         [DataMember(Name = "version")] public string Version;
         [DataMember(Name = "title")] public string Title;
         [DataMember(Name = "size")] public string Size;
@@ -156,6 +159,7 @@ namespace AppShelf
         private static bool ValidPlacementIdentity(PluginWidgetPlacementConfig p)
         {
             return p != null && Valid(p.PluginId, 100) &&
+                (!p.BuiltIn || (p.PluginId == CoreWidgetSource.LayoutId && p.Size != "indicator")) &&
                 Match(p.PluginId, @"\A[a-z][a-z0-9-]{0,31}(?:\.[a-z][a-z0-9-]{0,31}){1,3}\z") &&
                 Match(p.WidgetId, @"\A[a-z][a-z0-9_.-]{0,63}\z") &&
                 Match(p.Version, @"\A(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\z") &&
@@ -188,8 +192,8 @@ namespace AppShelf
                 bool[,] cells = new bool[2, 2];
                 foreach (PluginWidgetPlacementConfig p in group.Widgets)
                 {
-                    if (!ValidPlacementIdentity(p) || !keys.Add(p.PluginId + "\n" + p.WidgetId) ||
-                        keys.Count > 32 || indicatorKeys.Contains(p.PluginId + "\n" + p.WidgetId) ||
+                    if (!ValidPlacementIdentity(p) || !keys.Add(p.SourceId + "\n" + p.WidgetId) ||
+                        keys.Count > 32 || indicatorKeys.Contains(p.SourceId + "\n" + p.WidgetId) ||
                         (p.Size != "full" && p.Size != "half-horizontal" && p.Size != "half-vertical" && p.Size != "quarter"))
                         throw new InvalidDataException(UiLanguage.T("Некорректное размещение виджета.", "Invalid widget placement."));
                     int rows = p.Size == "full" || p.Size == "half-vertical" ? 2 : 1;
@@ -4042,10 +4046,20 @@ namespace AppShelf
             MenuItem addFolder = new MenuItem { Header = UiLanguage.T("Папку…", "Folder…") };
             addFolder.Click += delegate { AddFolderFromDialog(); };
             addMenu.Items.Add(addFolder);
+            MenuItem addBuiltIn = new MenuItem { Header = UiLanguage.T("Встроенный виджет", "Built-in widget") };
+            MenuItem addWeather = new MenuItem { Header = UiLanguage.T("Погода", "Weather"), Icon = FluentUi.BottomCategoryIcon("weather") };
+            addWeather.Click += delegate { _pluginWidgets.AddCore(CoreWidgetSource.Weather); };
+            addBuiltIn.Items.Add(addWeather);
+            addMenu.Items.Add(addBuiltIn);
             MenuItem addWidget = new MenuItem { Header = UiLanguage.T("Виджет плагина…", "Plugin widget…"), Icon = FluentUi.MenuGlyph("puzzle") };
             addWidget.Click += delegate { ShowAddPluginWidget(); };
             addMenu.Items.Add(addWidget);
-            addMenu.Opened += delegate { addWidget.IsEnabled = _canSave && WidgetsInFreeLayout(); };
+            addMenu.Opened += delegate
+            {
+                addBuiltIn.IsEnabled = addWidget.IsEnabled = _canSave && WidgetsInFreeLayout();
+                addWeather.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(CoreWidgetSource.Weather);
+                addWeather.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, CoreWidgetSource.Weather);
+            };
             add.Click += delegate
             {
                 addMenu.PlacementTarget = add;
@@ -5674,12 +5688,18 @@ namespace AppShelf
             return message.Length <= 72 ? message : message.Substring(0, 69) + "…";
         }
 
+        private bool WeatherMatchesSettings(string city)
+        {
+            return _config.ShowWeather && _lastWeatherProvider == WeatherProviderKey(_config.WeatherProvider) &&
+                String.Equals(_lastWeatherCity, city, StringComparison.OrdinalIgnoreCase);
+        }
+
         private void UpdateForecastWindow()
         {
+            if (_pluginWidgets != null) _pluginWidgets.RefreshCoreWidget(CoreWidgetSource.Weather);
             if (_forecastWindow == null) return;
             string city = (_config.WeatherCity ?? "").Trim();
-            bool matches = _config.ShowWeather && _lastWeatherProvider == WeatherProviderKey(_config.WeatherProvider) &&
-                String.Equals(_lastWeatherCity, city, StringComparison.OrdinalIgnoreCase);
+            bool matches = WeatherMatchesSettings(city);
             WeatherSnapshot relevant = matches ? _lastWeather : null;
             _forecastWindow.UpdateForecast(relevant, city,
                 matches ? _lastWeatherError : null, _weatherPending && _config.ShowWeather,
