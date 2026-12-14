@@ -16,6 +16,29 @@ AppShelf — панель быстрого запуска приложений �
 
 Windows 10/11 · .NET Framework 4.8 · [GPL-3.0-only](LICENSE)
 
+## Скриншоты
+
+В [2.34.1-beta.14](https://github.com/mishakov1c/app_shelf/releases/tag/2.34.1-beta.14) у виджета музыки три варианта: в одну строку, с кнопками под названием и с обложкой. На снимке показан тестовый трек.
+
+<p align="center">
+  <a href="docs/screenshots/music-widgets.png"><img src="docs/screenshots/music-widgets.png" width="395" alt="Три варианта музыкального виджета с кнопками паузы и переключения треков"></a>
+</p>
+
+<details>
+<summary>Предпросмотр из тестовых веток: Табата и виджеты таймеров</summary>
+
+Оба снимка сделаны в отдельных тестовых сборках, не в 2.34.1-beta.14.
+
+[Табата](https://github.com/mishakov1c/app_shelf/actions/runs/49282971856): время слева, упражнение и номер раунда справа.
+
+![Тренировка Табата: 20 секунд до конца третьего раунда из восьми](docs/screenshots/tabata-preview.png)
+
+[Виджеты таймеров](https://github.com/mishakov1c/app_shelf/actions/runs/49285642206): у каждого таймера свои кнопки паузы и сброса.
+
+![Обычный таймер и Помодоро одновременно работают в одной группе виджетов](docs/screenshots/timer-widgets-preview.png)
+
+</details>
+
 ## Возможности
 
 | | |

@@ -10,6 +10,29 @@ AppShelf is a native Windows desktop launcher and productivity workspace, writte
 
 **Stable releases: [GitHub Releases](https://github.com/mishakov1c/app_shelf/releases/latest).** Download the executable from [GitHub Releases](https://github.com/mishakov1c/app_shelf/releases). This project is licensed under GPL-3.0-only.
 
+## Screenshots
+
+[2.34.1-beta.14](https://github.com/mishakov1c/app_shelf/releases/tag/2.34.1-beta.14) offers three music widget layouts: a single row, controls below the title, or a card with cover art. The screenshot uses a sample track.
+
+<p align="center">
+  <a href="docs/screenshots/music-widgets.png"><img src="docs/screenshots/music-widgets.png" width="395" alt="Three music widget layouts with previous, pause and next controls"></a>
+</p>
+
+<details>
+<summary>Preview from test branches: Tabata and timer widgets</summary>
+
+These screenshots come from separate test builds, not from 2.34.1-beta.14.
+
+[Tabata](https://github.com/mishakov1c/app_shelf/actions/runs/49282971856) shows the countdown on the left and the exercise and round number on the right.
+
+![Tabata with 20 seconds left in round three of eight](docs/screenshots/tabata-preview.png)
+
+[Timer widgets](https://github.com/mishakov1c/app_shelf/actions/runs/49285642206) let you pause or reset each countdown independently.
+
+![A countdown and a Pomodoro timer running together in one widget group](docs/screenshots/timer-widgets-preview.png)
+
+</details>
+
 ## Getting started
 
 1. Download and run `AppShelf.exe` on Windows 10 or 11 with .NET Framework 4.8.
