@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.34.1-beta.11] — 2026-12-14
+
+### Русский
+- В «Таймеры → Табата → Упражнения» введите, например, «Приседания» и «Отжимания», затем нажмите «Повторить последовательность». Заполнятся только пустые раунды.
+- Список упражнений подстраивается под высоту окна. Управление таймером и сохранение пресетов остаются под рукой, пока вы прокручиваете список.
+- При включённой группировке приложений выберите «Добавить → Встроенный виджет → Погода». У карточки четыре размера. Нажмите «Прогноз», чтобы открыть подробности.
+- В окне обновлений двуязычные списки изменений теперь показываются на языке AppShelf. Старые заметки без отдельных языковых разделов остались как есть.
+
+### English
+- In Timers → Tabata → Exercises, enter Squats and Push-ups, then choose Repeat sequence. Only blank rounds are filled in.
+- The exercise list adapts to the window height. Timer controls and preset actions stay in reach while you scroll through the list.
+- With application grouping enabled, choose Add → Built-in widget → Weather. The card supports four sizes. Choose Forecast for more details.
+- The update center now shows bilingual release notes in the language selected in AppShelf. Earlier notes without separate language sections remain unchanged.
+
 ## [2.34.1-beta.10] — 2026-12-14
 
 ### Русский
