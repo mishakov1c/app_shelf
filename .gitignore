@@ -45,6 +45,8 @@ Logs/
 # Пользовательские данные AppShelf
 apps.json
 reminders.json
+journal.json
+journal.write.lock
 AppShelf-reminders*.json
 weather-cache.json
 weather-cache-*.json

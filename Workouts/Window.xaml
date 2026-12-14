@@ -1,0 +1,213 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only. Compiled into the executable as a fixed resource. -->
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="1040" Height="615" MinWidth="720" MinHeight="460"
+        WindowStartupLocation="CenterScreen" Background="#151F2E" Foreground="#EDF3FC"
+        FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#202D41"/>
+            <Setter Property="Foreground" Value="#E7F0FE"/>
+            <Setter Property="BorderBrush" Value="#435B78"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,7"/>
+            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Box" CornerRadius="7" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#9BCBFF"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#F6FAFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Box" Property="Opacity" Value="0.74"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Box" Property="Opacity" Value="0.48"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Blue" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="#91C7FF"/>
+            <Setter Property="Foreground" Value="#0B2542"/>
+            <Setter Property="BorderBrush" Value="#A1CEFF"/>
+        </Style>
+        <Style x:Key="Plain" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="Foreground" Value="#C0D6EE"/>
+            <Setter Property="Padding" Value="7,3"/>
+        </Style>
+        <Style x:Key="Cell" TargetType="TextBox">
+            <Setter Property="MinHeight" Value="35"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="#EDF3FC"/>
+            <Setter Property="Background" Value="#0F1927"/>
+            <Setter Property="BorderBrush" Value="#3A526E"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="9,4"/>
+            <Setter Property="CaretBrush" Value="#ECF5FF"/>
+            <Setter Property="SelectionBrush" Value="#467AB4"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Box" CornerRadius="6" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                            <Grid>
+                                <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+                                              HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                                <TextBlock x:Name="Hint" Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Foreground="#97ADC6"
+                                           VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed"
+                                           IsHitTestVisible="False"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Text" Value="">
+                                <Setter TargetName="Hint" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#A6D7FF"/>
+                                <Setter TargetName="Hint" Property="Visibility" Value="Collapsed"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Headline" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="25"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="#EFF5FF"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="28,20,28,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid>
+            <Border CornerRadius="9" Padding="3" HorizontalAlignment="Left" BorderThickness="1" BorderBrush="#31435B" Background="#0D1724">
+                <StackPanel Orientation="Horizontal">
+                    <Button Name="WorkoutTab" Width="128"/>
+                    <Button Name="HistoryTab" Width="116" Margin="3,0,0,0"/>
+                </StackPanel>
+            </Border>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Path Stroke="#9AC9FA" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Data="M0,4 L0,12 M3,1 L3,15 M3,8 L19,8 M19,1 L19,15 M22,4 L22,12"/>
+                <TextBlock Text="AppShelf" Foreground="#A5BBD4" Margin="10,0,0,0"/>
+            </StackPanel>
+        </Grid>
+        <Grid Name="WorkoutPane" Grid.Row="1" Margin="0,14,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid Margin="0,0,0,11">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Name="Heading" Style="{StaticResource Headline}" TextWrapping="Wrap"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                        <TextBox Name="DayEditor" Width="185" Style="{StaticResource Cell}" Foreground="#BBD0E8"
+                                 Background="#172436" FontSize="14" MinHeight="31" Padding="8,3"/>
+                        <Button Name="CalendarButton" Style="{StaticResource Plain}" FontFamily="Segoe MDL2 Assets"
+                                Content="&#xE787;" FontSize="16" Width="34" Margin="3,0,0,0"/>
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Name="RepeatButton" Margin="0,0,10,0"/>
+                    <Button Name="AddRowButton" Background="#223A56" Foreground="#D0E6FF" BorderBrush="#4B759E"/>
+                </StackPanel>
+            </Grid>
+            <Border Grid.Row="1" CornerRadius="10" Background="#182436" BorderBrush="#344A63" BorderThickness="1" Padding="2" VerticalAlignment="Stretch">
+                <ScrollViewer Name="TableScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Focusable="False">
+                    <Grid Name="Table" VerticalAlignment="Top"/>
+                </ScrollViewer>
+            </Border>
+            <Grid Grid.Row="2" Margin="0,9,0,13">
+                <Button Name="AddSetButton" HorizontalAlignment="Left" Background="Transparent" Foreground="#BBDFFF"/>
+                <TextBlock Name="TabHint" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="#A9BED7" FontSize="13"/>
+            </Grid>
+        </Grid>
+        <Grid Name="HistoryPane" Grid.Row="1" Margin="0,16,0,14" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Grid Margin="0,0,0,12">
+                <TextBlock Name="HistoryHeading" Style="{StaticResource Headline}"/>
+                <Button Name="NewButton" Style="{StaticResource Blue}" HorizontalAlignment="Right"/>
+            </Grid>
+            <TextBlock Name="EmptyHistory" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="#B8CBE3" FontSize="16" TextWrapping="Wrap"/>
+            <ListBox Name="HistoryList" Grid.Row="1" Background="Transparent" BorderThickness="0" Foreground="#EAF3FF"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+                     VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="Focusable" Value="False"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <ContentPresenter HorizontalAlignment="Stretch"/>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="#1B293D" BorderBrush="#354C68" BorderThickness="1"
+                                CornerRadius="9" Padding="15,12" Margin="0,0,4,9">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="{Binding When}" FontWeight="SemiBold" FontSize="16"/>
+                                    <TextBlock Text="{Binding Summary}" Margin="0,7,0,0" TextWrapping="Wrap" Foreground="#C3D7F0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                    <Button Tag="edit" Content="{Binding Edit}" Margin="0,0,8,0"/>
+                                    <Button Tag="delete" Content="{Binding Delete}" Foreground="#FFC5C2" Background="#322633"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Grid>
+        <Border Grid.Row="2" BorderBrush="#30445E" BorderThickness="0,1,0,0" Padding="0,11,0,0">
+            <DockPanel>
+                <StackPanel Name="Actions" DockPanel.Dock="Right" Orientation="Horizontal" Margin="15,0,0,0">
+                    <Button Name="CancelButton" Margin="0,0,9,0"/>
+                    <Button Name="SaveButton" Style="{StaticResource Blue}"/>
+                </StackPanel>
+                <TextBlock Name="Status" VerticalAlignment="Center" Foreground="#B3C9E2" TextWrapping="Wrap" FontSize="13"
+                           AutomationProperties.LiveSetting="Polite"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>
