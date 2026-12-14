@@ -133,6 +133,32 @@
       ]
     },
     {
+      "tag_name": "2.34.1-beta.13",
+      "body": "### Русский\r\n- Название трека и кнопки управления музыкой доступны на нижней панели и в виджете «Музыка». Включите «Настройки → Внешний вид → Панели → Управление музыкой Windows». Виджет добавляется отдельно через «Добавить → Встроенный виджет».\r\n- Ползунок непрозрачности панелей теперь меняет и фон виджетов. Текст и значки остаются чёткими.\r\n- Щёлкните правой кнопкой по виджету «Погода», чтобы открыть прогноз на неделю, обновить данные, сменить город или источник прогноза.\r\n- Новый логотип AppShelf виден в окне приложения, в трее и на значке EXE.\r\n\r\n### English\r\n- See the current track and control playback from the bottom panel or the Music widget. Turn on Settings → Appearance → Panels → Windows media controls. Add the widget separately via Add → Built-in widget.\r\n- The panel opacity slider now adjusts widget backgrounds too. Text and icons stay sharp.\r\n- Right-click the Weather widget to see the weekly forecast, refresh data, change the city or switch weather providers.\r\n- The app window, system tray and EXE icon now use the new AppShelf logo.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1550336,
+          "digest": "sha256:56056cbc10548c40c71c77962d88e639727adb4bd712c7e5a73a3142400cf844",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.13/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23678,
+          "digest": "sha256:4d69ce354498148ce85947ed799e8564ec58d5b720fde8ade67dc8b978b282a8",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.13/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21083,
+          "digest": "sha256:eb60d82a08da68a55dc7d63b3fec505a47aad236f5dbb13ecda9b597d83389b4",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.34.1-beta.13/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.34.1-beta.12",
       "body": "### Русский\r\n- «Дневник тренировок» по умолчанию выключен. Включите его в «Настройки → Встроенные модули», сохраните настройки и откройте «… → Дневник тренировок».\r\n- Введите название упражнения или выберите его из истории. Для каждого подхода есть отдельная ячейка повторов. Вес в килограммах указывать необязательно.\r\n- «Повторить прошлую» копирует упражнения, повторы и вес в черновик на сегодня. Исходная тренировка не меняется. В истории можно исправить или удалить запись.\r\n- Записи хранятся только на этом ПК. Отключение модуля их не удаляет. Синхронизации с PocketHub и резервного копирования дневника в AppShelf пока нет.\r\n\r\n### English\r\n- Workout Journal is off by default. Enable it in Settings → Built-in modules, save your settings, then open … → Workout Journal.\r\n- Enter an exercise name or choose one from your history. Each set has its own cell for repetitions. Weight in kilograms is optional.\r\n- Repeat last workout copies exercises, repetitions and weights into a draft for today without changing the original. You can edit or delete saved workouts in History.\r\n- Entries stay on this PC even if you disable the module. PocketHub sync and AppShelf backups do not include the journal yet.",
       "draft": false,
