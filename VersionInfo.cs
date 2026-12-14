@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.34.1.0")]
 [assembly: AssemblyFileVersion("2.34.1.0")]
-[assembly: AssemblyInformationalVersion("2.34.1-beta.8")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.34.1-beta.8")]
+[assembly: AssemblyInformationalVersion("2.34.1-beta.9")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.34.1-beta.9")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Бегунок непрозрачности теперь меняет фон кликабельных индикаторов плагинов. Прозрачность сохраняется после обновления их данных, а текст и значки не тускнеют.")]
+    "Убраны линии под верхней и над нижней панелью. Отступы сверху и снизу у индикаторов теперь одинаковые, а их высота не изменилась.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "The opacity slider now changes the background of clickable plugin indicators. Refreshing plugin data preserves the backdrop setting without dimming text or icons.")]
+    "Removed the lines below the header and above the footer. The bottom indicators now have equal space above and below them, with no change in height.")]
