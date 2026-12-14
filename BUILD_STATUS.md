@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49218813566) · release-beta: AppShelf 2.34.1-beta.7 · 2026-12-14 05:21 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49202216896) · release-beta: AppShelf 2.34.1-beta.6 · 2026-12-14 03:00 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49218813566) · release-beta: AppShelf 2.34.1-beta.7 · 2026-12-14 05:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49217317066) · test: run full regression for panel chrome and conflict controls · 2026-12-14 05:09 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
