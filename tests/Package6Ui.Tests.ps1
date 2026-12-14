@@ -730,7 +730,8 @@ public static class Package6Tests
         RenderTargetBitmap bmp = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width * scale),
             (int)Math.Ceiling(bounds.Height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         bmp.Render(visual);
-        Assert(bmp.PixelWidth == (int)(192 * scale) && bmp.PixelHeight == (int)(272 * scale), "Weather size drift at " + scale);
+        int width = name == "wide" ? 392 : 192;
+        Assert(bmp.PixelWidth == (int)(width * scale) && bmp.PixelHeight == (int)(272 * scale), "Weather size drift at " + scale);
         // Only this synthetic fixture, never a desktop capture or a saved profile.
         if (scale != 1.25 || Environment.GetEnvironmentVariable("GITHUB_REF_NAME") != "feature/weather-widget-narrow-layout") return;
         PngBitmapEncoder encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bmp));
@@ -742,17 +743,36 @@ public static class Package6Tests
         }
     }
 
+    private static void CheckWeatherHeading(ContentControl host, string place)
+    {
+        Border frame = WidgetFrame(host);
+        DockPanel header = (DockPanel)((StackPanel)frame.Child).Children[0];
+        TextBlock grip = (TextBlock)header.Children[0], city = (TextBlock)header.Children[1];
+        Assert(city.Text == place && Object.Equals(city.ToolTip, place) &&
+            System.Windows.Automation.AutomationProperties.GetName(city) == place &&
+            System.Windows.Automation.AutomationProperties.GetName(frame) == place &&
+            Controls<TextBlock>(frame).FindAll(t => t.Text.Contains(place)).Count == 1,
+            "Missing, duplicated or inaccessible place heading: " + place);
+        Assert(grip.Cursor == Cursors.SizeAll && DockPanel.GetDock(grip) == Dock.Right &&
+            city.TranslatePoint(new Point(city.ActualWidth, 0), header).X <= grip.TranslatePoint(new Point(), header).X + .5,
+            "Weather heading overlaps the drag handle");
+    }
+
     private static void CheckWeatherCanvas(PluginWidget weather, PluginWidget lengthy, bool native)
     {
-        // The same snapshot through a namesake external card exercises the original
-        // fixed 140-DIP row and split metric, with no plugin process or network.
+        // A namesake external card retains the original title and split metric.
+        PluginWidget external = new PluginWidget {
+            Id = "weather", Kind = "card", Title = "Погода", DefaultSize = "half-horizontal",
+            Elements = new[] { new PluginWidgetElement { Type = "metric", Label = weather.Title, Value = weather.Elements[0].Value },
+                weather.Elements[1], weather.Elements[2] }
+        };
         PluginWidgetWorkspace ws = new PluginWidgetWorkspace(
             delegate { return new PluginRuntimeState { Status = "running", Version = "1.0.0", ProcessId = 42 }; },
             delegate { throw new Exception("Unexpected activation"); },
             delegate { throw new Exception("Unexpected external command"); }, delegate {});
         ws.ConfigureBoard(new[] { "top-left" }, delegate(string key) { return key; }, delegate { return null; }, delegate { return true; });
         ws.RegisterCore("weather", new CoreWidgetSource { Read = delegate { return weather; }, Invoke = delegate {} });
-        PluginWidgetSnapshot live = new PluginWidgetSnapshot { Version = "1.0.0", ProcessId = 42, Widgets = new[] { weather } };
+        PluginWidgetSnapshot live = new PluginWidgetSnapshot { Version = "1.0.0", ProcessId = 42, Widgets = new[] { external } };
         Assert(native ? ws.AddCore("weather") : ws.Add("fixture.weather", "1.0.0", live, "weather"), "Weather add failed");
         KeyValuePair<string, Border> card = ws.AttachCanvas()[0];
         Border group = card.Value;
@@ -762,6 +782,14 @@ public static class Package6Tests
         Window window = new Window { Width = 530, Height = 470, ShowInTaskbar = false, Content = board };
         try {
             window.Show(); Drain(); window.UpdateLayout();
+            if (native) {
+                ws.ApplyWorkspaceOpacity(70); Drain(); window.UpdateLayout();
+                ContentControl wide = FirstWidget(group);
+                CheckWeatherHeading(wide, "Кемерово");
+                CheckPaintedPixel(WidgetFrame(wide), .5 + .5 * Math.Pow(.7, 4));
+                Inside(Controls<Button>(wide).Find(b => Object.Equals(b.Tag, "open")), (ScrollViewer)wide.Content, "Wide forecast");
+                foreach (double scale in new[] { 1.0, 1.25, 1.5, 2.0 }) WeatherPreview(board, group, "wide", scale);
+            }
             FreeCanvasRect narrow = board.ResizeCandidate(card.Key, 1, 280);
             Assert(narrow != null && narrow.Width == 10 && narrow.Height == 14, "Resize to minimum changed canvas geometry");
             board.SetPreferred(card.Key, narrow); Drain(); window.UpdateLayout();
@@ -778,6 +806,8 @@ public static class Package6Tests
                 Assert(host.ActualHeight == 132 && scroll.ScrollableHeight > 0, "Generic plugin card no longer uses its own fixed row");
                 return;
             }
+            CheckWeatherHeading(host, "Кемерово");
+            Assert(ws.CaptureLayout()[0].Widgets[0].Title == "Погода", "Live city escaped into saved placement");
             Assert(host.ActualHeight > 185 && scroll.ScrollableHeight < 0.5 && city.ActualHeight < 22,
                 "Unused space, needless scrollbar or split city in the narrow weather card");
             Inside(open, scroll, "Forecast"); Inside(scroll, group, "Weather viewport");
@@ -786,13 +816,23 @@ public static class Package6Tests
             board.SetPreferred(card.Key, compact); Drain(); window.UpdateLayout();
             weather = lengthy; ws.RefreshCoreWidget("weather"); Drain(); window.UpdateLayout();
             scroll = (ScrollViewer)host.Content;
-            TextBlock longCity = Controls<TextBlock>(host).Find(t => t.Text == lengthy.Elements[0].Label);
+            CheckWeatherHeading(host, "Петропавловск-Камчатский");
+            TextBlock longCity = Controls<TextBlock>(host).Find(t => t.Text == lengthy.Title);
             Assert(scroll.ScrollableHeight > 0 && longCity != null && Object.Equals(longCity.ToolTip, longCity.Text) &&
                 longCity.TextWrapping == TextWrapping.Wrap, "Long name lost or real overflow inaccessible");
             scroll.ScrollToEnd(); Drain(); window.UpdateLayout();
             Inside(Controls<Button>(host).Find(b => Object.Equals(b.Tag, "open")), scroll, "Scrolled forecast");
             board.SetPreferred(card.Key, narrow); Drain(); window.UpdateLayout();
             Assert(host.ActualHeight > 185 && ws.CaptureLayout()[0].Widgets[0].Size == "half-horizontal", "Regrow lost layout");
+            CheckWeatherHeading(host, lengthy.Title);
+            WeatherPreview(board, group, "long", 1.25);
+            foreach (string size in new[] { "quarter", "half-vertical", "full", "half-horizontal" }) {
+                Assert(ws.Resize(CoreWidgetSource.Id, "weather", size), "Weather size unavailable: " + size);
+                Drain(); window.UpdateLayout();
+                CheckWeatherHeading(host, lengthy.Title);
+                Assert(Controls<TextBlock>(host).Exists(t => t.Text.Contains("сохранено")) &&
+                    Controls<Button>(host).Exists(b => Object.Equals(b.Tag, "open")), "Cache label or action lost in " + size);
+            }
             Assert(ws.Add("fixture.weather", "1.0.0", live, "weather"), "Cannot share group");
             Drain(); window.UpdateLayout();
             Assert(host.ActualHeight == 132 && ws.CanvasCards().Count == 1, "Shared row stretched into a neighbor");
@@ -1082,6 +1122,8 @@ public static class Package6Tests
                     PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
                     Assert(ws.AddCore("weather"), "Weather unavailable");
                     ContentControl host = FirstWidget(ws.CanvasCards()[0].Value);
+                    Assert(System.Windows.Automation.AutomationProperties.GetName(WidgetFrame(host)) ==
+                        (en ? "Weather" : "Погода"), "Missing localized empty heading");
                     ContextMenu card = host.ContextMenu, indicator = ((Border)Get(w, "_weatherChip")).ContextMenu;
                     Assert(card != indicator && ContextMenuService.GetContextMenu(host) == card, "Menu shared or keyboard target lost");
                     indicator.PlacementTarget = w; indicator.IsOpen = true; Drain(); indicator.IsOpen = false; Drain();
