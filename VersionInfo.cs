@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.34.1.0")]
 [assembly: AssemblyFileVersion("2.34.1.0")]
-[assembly: AssemblyInformationalVersion("2.34.1-beta.7")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.34.1-beta.7")]
+[assembly: AssemblyInformationalVersion("2.34.1-beta.8")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.34.1-beta.8")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Один ползунок регулирует фон панелей, поиска, кнопок и индикаторов, не меняя чёткость текста и значков. Кнопка разрешения конфликтов доступна сразу после обмена.")]
+    "Бегунок непрозрачности теперь меняет фон кликабельных индикаторов плагинов. Прозрачность сохраняется после обновления их данных, а текст и значки не тускнеют.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "One slider controls panel, search, button and indicator backgrounds without dimming text or icons. The conflict button becomes available when sync finishes.")]
+    "The opacity slider now changes the background of clickable plugin indicators. Refreshing plugin data preserves the backdrop setting without dimming text or icons.")]
