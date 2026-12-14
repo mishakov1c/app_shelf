@@ -94,6 +94,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Independent NetworkPlugin compatibility failed" }
 
       - name: Run full isolated Windows PowerShell 5.1 STA regression tests
+        id: regression
+        env:
+          APPSHELF_TIMER_WIDGET_RENDERS: ${{ runner.temp }}/AppShelf-Timer-Widget-Renders
         if: >-
           ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: pwsh
@@ -125,6 +128,15 @@ jobs:
             if ($process.ExitCode -ne 0) { throw "FAIL $($test.Name) (exit $($process.ExitCode))" }
             Write-Host "PASS $($test.Name)"
           }
+
+      - name: Upload isolated WPF timer widget snapshots
+        if: ${{ always() && (steps.regression.outcome == 'success' || steps.regression.outcome == 'failure') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: Timer-Widgets-${{ github.sha }}
+          path: ${{ runner.temp }}/AppShelf-Timer-Widget-Renders/widget-timer-*.png
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Upload Windows application
         uses: actions/upload-artifact@v6

@@ -288,12 +288,127 @@ namespace AppShelf
         internal const string LayoutVersion = "1.0.0";
         internal const string Weather = "weather";
         internal const string Music = "music";
+        internal const string Countdown = "countdown";
+        internal const string Pomodoro = "pomodoro";
+        internal const string Tabata = "tabata";
+        internal Func<Action<string>, TimerWidgetCard> CreateTimer;
         // Optional host-only toolbar; no new wire format or plugin-provided UI.
         internal Func<PluginWidgetElement, Button> ToolbarButton;
         internal Func<PluginWidget> Read;
         internal Action<string> Invoke;
         internal Action Refresh;
         internal Func<ContextMenu> CreateMenu;
+    }
+
+    // A view, not a timer: the main window supplies all state and commands.
+    // The existing group owns the drag grip, placement, opacity and lifetime.
+    internal sealed class TimerWidgetCard : Border
+    {
+        private readonly TextBlock clock, stage, caption, exercise;
+        private readonly Button toggle, reset, open;
+        private readonly Action<TimerWidgetCard> update;
+
+        private static Button Command(string name, Action<string> invoke)
+        {
+            Button button = new Button { Tag = "TimerWidget:" + name, MinHeight = 0, Height = 30,
+                Padding = new Thickness(4, 0, 4, 0), FontSize = 13, Foreground = FluentUi.Foreground,
+                BorderBrush = FluentUi.BorderColor, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            button.SetResourceReference(Control.BackgroundProperty, PluginWidgetView.ActionBrushKey);
+            button.Click += delegate { invoke(name); };
+            return button;
+        }
+
+        private static Viewbox Fit(TextBlock text)
+        {
+            return new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = text };
+        }
+
+        internal TimerWidgetCard(string id, string title, Image icon, Action<string> invoke, Action<TimerWidgetCard> refresh)
+        {
+            Tag = "TimerWidget:" + id;
+            update = refresh;
+            Padding = new Thickness(8, 4, 8, 4);
+            BorderBrush = FluentUi.BorderColor;
+            BorderThickness = new Thickness(1);
+            CornerRadius = new CornerRadius(12);
+            SetResourceReference(BackgroundProperty, PluginWidgetView.CardBrushKey);
+            StackPanel body = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            Child = body;
+            // Keep the first heading compatible with the standard drag grip.
+            TextBlock heading = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold,
+                Foreground = FluentUi.Foreground, TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center, ToolTip = title };
+            if (icon != null)
+            {
+                icon.Margin = new Thickness(0, 0, 6, 0);
+                heading.Inlines.Add(new System.Windows.Documents.InlineUIContainer(icon) { BaselineAlignment = BaselineAlignment.Center });
+            }
+            heading.Inlines.Add(title);
+            body.Children.Add(heading);
+            clock = new TextBlock { Tag = "TimerWidgetClock", Foreground = FluentUi.Foreground, FontSize = 29,
+                FontFamily = new FontFamily("Consolas, Courier New"), FontWeight = FontWeights.Bold };
+            open = Command("open", invoke);
+            open.Content = Fit(clock);
+            open.Height = 36;
+            open.Padding = new Thickness(0);
+            open.Background = Brushes.Transparent;
+            open.BorderThickness = new Thickness(0);
+            body.Children.Add(open);
+            stage = new TextBlock { Tag = "TimerWidgetStage", FontSize = 12, TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis, Foreground = FluentUi.Secondary };
+            body.Children.Add(stage);
+            exercise = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis, Foreground = FluentUi.Foreground };
+            body.Children.Add(exercise);
+            DockPanel actions = new DockPanel { Margin = new Thickness(0, 5, 0, 0) };
+            reset = Command("reset", invoke);
+            reset.Content = UiLanguage.T("Сброс", "Reset");
+            reset.Margin = new Thickness(6, 0, 0, 0);
+            reset.Width = 66;
+            DockPanel.SetDock(reset, Dock.Right);
+            actions.Children.Add(reset);
+            caption = new TextBlock { Foreground = FluentUi.Accent, FontWeight = FontWeights.SemiBold, FontSize = 13 };
+            toggle = Command("toggle", invoke);
+            toggle.Content = Fit(caption);
+            actions.Children.Add(toggle);
+            body.Children.Add(actions);
+            SizeChanged += delegate { LayoutCard(); };
+            Refresh();
+        }
+
+        private void LayoutCard()
+        {
+            bool tall = ActualHeight >= 195;
+            bool narrow = ActualWidth < 192;
+            clock.FontSize = tall ? 38 : 29;
+            open.Height = tall ? 54 : 36;
+            reset.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+            exercise.Visibility = tall && exercise.Text.Length != 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        internal void Refresh() { update(this); }
+
+        internal void ShowState(string time, string phase, string detail, bool running, bool paused, bool enabled)
+        {
+            string label = !enabled ? UiLanguage.T("Настройки", "Settings") :
+                running ? UiLanguage.T("Пауза", "Pause") : paused ? UiLanguage.T("Продолжить", "Resume") :
+                UiLanguage.T("Старт", "Start");
+            string status = enabled ? phase : UiLanguage.T("Таймер выключен", "Timer disabled");
+            if (clock.Text != time) clock.Text = time;
+            if (stage.Text != status || exercise.Text != detail)
+            {
+                stage.Text = status;
+                exercise.Text = detail;
+                stage.ToolTip = detail.Length == 0 ? status : status + "\n" + detail;
+                LayoutCard();
+            }
+            if (caption.Text == label) return;
+            caption.Text = label;
+            AutomationProperties.SetName(toggle, label);
+            reset.IsEnabled = enabled;
+            open.ToolTip = enabled ? UiLanguage.T("Открыть таймер", "Open timer") : label;
+            AutomationProperties.SetName(open, (string)open.ToolTip);
+        }
     }
 
     // Two-by-two widget groups. The host owns all positions and spans.
@@ -1297,6 +1412,21 @@ namespace AppShelf
             entry.UnavailableMessage = null;
             entry.RetryShown = false;
             int revision = ++entry.Revision;
+            CoreWidgetSource timer;
+            if (entry.BuiltIn && core.TryGetValue(entry.WidgetId, out timer) && timer.CreateTimer != null)
+            {
+                TimerWidgetCard view = timer.CreateTimer(delegate(string command)
+                {
+                    if (entry.Revision != revision || !entries.Contains(entry) || entry.ActionBusy || entry.Busy ||
+                        !entry.Host.IsVisible || (zones != null && board == null && !canvasAttached)) return;
+                    entry.ActionBusy = true;
+                    try { timer.Invoke(command); }
+                    finally { entry.ActionBusy = false; }
+                });
+                WireWidgetDrag(entry, view);
+                entry.Host.Content = view;
+                return;
+            }
             Display(entry, SelectedLayout(entry, widget), async delegate(string command)
             {
                 if (!entries.Contains(entry) || entry.Revision != revision || entry.ActionBusy || entry.Busy ||
@@ -1500,8 +1630,14 @@ namespace AppShelf
         // This path never requests activation or consumes a slot in a plugin batch.
         internal void RefreshCoreWidget(string widgetId)
         {
-            Placement entry = entries.Find(delegate(Placement p) { return p.BuiltIn && p.WidgetId == widgetId; });
+            // Synchronous projection only: no extra clock, hidden-card work,
+            // plugin requests, or replacement of a focused button on each tick.
+            Placement entry = null;
+            foreach (Placement p in entries)
+                if (p.BuiltIn && p.WidgetId == widgetId) { entry = p; break; }
             if (entry == null || !entry.Host.IsVisible) return;
+            TimerWidgetCard timer = entry.Host.Content as TimerWidgetCard;
+            if (!entry.Stale && timer != null) { timer.Refresh(); return; }
             CoreWidgetSource source;
             if (!core.TryGetValue(widgetId, out source)) return;
             PluginWidget widget = source.Read();
@@ -1660,6 +1796,157 @@ namespace AppShelf
         private PluginWidgetWorkspace _pluginWidgets;
         private bool _pluginWidgetPickerOpen;
 
+        private static readonly string[] TimerWidgetKeys =
+            { CoreWidgetSource.Countdown, CoreWidgetSource.Pomodoro, CoreWidgetSource.Tabata };
+
+        private static string TimerWidgetTitle(string id)
+        {
+            if (id == CoreWidgetSource.Countdown) return UiLanguage.T("Обычный таймер", "Countdown");
+            return id == CoreWidgetSource.Pomodoro ? UiLanguage.T("Помодоро", "Pomodoro") : UiLanguage.T("Табата", "Tabata");
+        }
+
+        private static Image TimerWidgetImage(string id)
+        {
+            string key = id == CoreWidgetSource.Countdown ? "Countdown" : id == CoreWidgetSource.Pomodoro ? "Pomodoro" : "Tabata";
+            using (var stream = typeof(MainWindow).Assembly.GetManifestResourceStream("AppShelf." + key + ".png"))
+            {
+                if (stream == null) return null;
+                var source = new System.Windows.Media.Imaging.BitmapImage();
+                source.BeginInit();
+                source.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                source.DecodePixelWidth = 48;
+                source.StreamSource = stream;
+                source.EndInit();
+                source.Freeze();
+                Image image = new Image { Width = 18, Height = 18, Source = source, IsHitTestVisible = false };
+                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+                return image;
+            }
+        }
+
+        private void AddTimerWidgetCommands(ContextMenu menu, MenuItem parent)
+        {
+            foreach (string key in TimerWidgetKeys)
+            {
+                string id = key;
+                MenuItem add = MenuAction(TimerWidgetTitle(id), delegate { _pluginWidgets.AddCore(id); });
+                add.Icon = TimerWidgetImage(id);
+                parent.Items.Add(add);
+                menu.Opened += delegate
+                {
+                    add.IsEnabled = _pluginWidgets.CanAddCore(id);
+                    add.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, id);
+                };
+            }
+        }
+
+        private bool TimerWidgetEnabled(string id)
+        {
+            return id == CoreWidgetSource.Countdown ? _config.ShowCountdownTimer != false :
+                id == CoreWidgetSource.Pomodoro ? _config.ShowPomodoro : id == CoreWidgetSource.Tabata;
+        }
+
+        private void RegisterTimerWidget(string id)
+        {
+            _pluginWidgets.RegisterCore(id, new CoreWidgetSource
+            {
+                // Persist only the existing placement metadata, never a clock snapshot.
+                Read = delegate { return new PluginWidget { Id = id, Title = TimerWidgetTitle(id), Kind = "card",
+                    DefaultSize = "half-horizontal", Elements = new PluginWidgetElement[0] }; },
+                Invoke = delegate(string command) { TimerWidgetCommand(id, command); },
+                Refresh = delegate { _pluginWidgets.RefreshCoreWidget(id); },
+                CreateTimer = delegate(Action<string> invoke)
+                {
+                    return new TimerWidgetCard(id, TimerWidgetTitle(id), TimerWidgetImage(id), invoke,
+                        delegate(TimerWidgetCard card) { UpdateTimerWidget(id, card); });
+                },
+                CreateMenu = delegate
+                {
+                    ContextMenu menu = new ContextMenu();
+                    MenuItem open = MenuAction(UiLanguage.T("Открыть таймер", "Open timer"), delegate { TimerWidgetCommand(id, "open"); });
+                    MenuItem reset = MenuAction(UiLanguage.T("Сброс", "Reset"), delegate { TimerWidgetCommand(id, "reset"); });
+                    menu.Items.Add(open);
+                    menu.Items.Add(reset);
+                    menu.Opened += delegate
+                    {
+                        reset.IsEnabled = TimerWidgetEnabled(id);
+                        open.Header = reset.IsEnabled ? UiLanguage.T("Открыть таймер", "Open timer") : UiLanguage.T("Настройки", "Settings");
+                    };
+                    return menu;
+                }
+            });
+        }
+
+        private void TimerWidgetCommand(string id, string command)
+        {
+            if (!_pluginWidgets.Contains(CoreWidgetSource.Id, id)) return;
+            if (!TimerWidgetEnabled(id))
+            {
+                if (command != "reset") ShowSettingsSection("appearance-panel");
+                return;
+            }
+            if (command == "open")
+            {
+                if (id == CoreWidgetSource.Countdown) ShowCountdownWindow();
+                else if (id == CoreWidgetSource.Pomodoro) ShowPomodoroWindow();
+                else ShowTabataWindow();
+            }
+            else if (command == "reset")
+            {
+                if (id == CoreWidgetSource.Countdown) ResetCountdown();
+                else if (id == CoreWidgetSource.Pomodoro) ResetPomodoro(false);
+                else ResetTabata();
+            }
+            else if (command == "toggle")
+            {
+                if (id == CoreWidgetSource.Countdown) ToggleCountdown();
+                else if (id == CoreWidgetSource.Pomodoro) TogglePomodoro();
+                else if (_tabataEngine.Active) ToggleTabata(_tabataEngine.Intervals);
+                else if (_tabataToggle == null) ToggleTabata(_config.TabataSettings ?? TabataIntervals.Standard);
+                else
+                {
+                    // An open editor owns the draft and its validation/confirmation.
+                    _tabataToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    if (!_tabataEngine.Active) ShowTabataWindow();
+                }
+            }
+        }
+
+        private void UpdateTimerWidget(string id, TimerWidgetCard card)
+        {
+            if (!TimerWidgetEnabled(id))
+            {
+                card.ShowState("--:--", "", "", false, false, false);
+                return;
+            }
+            if (id == CoreWidgetSource.Countdown)
+            {
+                CountdownTimerEngine timer = _countdownEngine;
+                string status = timer.Completed ? UiLanguage.T("Время вышло", "Time is up") :
+                    timer.Running ? UiLanguage.T("Идёт отсчёт", "Counting down") :
+                    timer.Paused ? UiLanguage.T("Пауза", "Paused") : UiLanguage.T("Готов к запуску", "Ready to start");
+                card.ShowState(CountdownClock(timer.RemainingAt(DateTime.UtcNow)), status, "", timer.Running, timer.Paused, true);
+            }
+            else if (id == CoreWidgetSource.Pomodoro)
+            {
+                int seconds = Math.Max(0, (int)Math.Ceiling(PomodoroRemainingNow().TotalSeconds));
+                string time = (seconds / 60).ToString("00") + ":" + (seconds % 60).ToString("00");
+                string phase = PomodoroPhaseName() + (_pomodoroPhase == 0 ? " · " + (_completedPomodoros % 4 + 1) + "/4" : "");
+                card.ShowState(time, phase, "", _pomodoroRunning, _pomodoroPaused, true);
+            }
+            else
+            {
+                TabataTimerEngine workout = _tabataEngine;
+                TabataIntervals plan = workout.Intervals;
+                string phase = TabataStageName(workout.Stage) + " · " + workout.Round + "/" + plan.Rounds;
+                if (plan.Cycles > 1) phase += UiLanguage.T(" · цикл ", " · cycle ") + workout.Cycle + "/" + plan.Cycles;
+                string exercise = workout.Stage == TabataStage.Prepare ? plan.RoundName(1) : workout.ExerciseName;
+                if (exercise.Length > 0 && workout.Stage != TabataStage.Work) exercise = UiLanguage.T("Далее: ", "Next: ") + exercise;
+                card.ShowState(CountdownClock(workout.RemainingAt(DateTime.UtcNow)).Substring(3), phase, exercise,
+                    workout.Running, workout.Paused, true);
+            }
+        }
+
         private WrapPanel CreatePluginWidgetSurface()
         {
             _pluginWidgets = new PluginWidgetWorkspace(
@@ -1681,6 +1968,7 @@ namespace AppShelf
             _pluginWidgets.RegisterCore(CoreWidgetSource.Music, new CoreWidgetSource {
                 Read = ReadMusicWidget, Refresh = RefreshMusic, Invoke = MusicWidgetCommand, ToolbarButton = MusicButton
             });
+            foreach (string key in TimerWidgetKeys) RegisterTimerWidget(key);
             _pluginWidgets.ConfigureBoard(FreeGroupZones, FreeGroupZoneLabel,
                 delegate(string title) { return InputDialog(UiLanguage.T("Переименовать группу", "Rename group"), UiLanguage.T("Новое название:", "New name:"), title); },
                 delegate { return _canSave && WidgetsInFreeLayout(); });

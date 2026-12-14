@@ -19,6 +19,9 @@ try {
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Storage isolation anchor missing.' }
             $text = $text.Replace($anchor, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
             $text = $text.Replace('DateTime.UtcNow', 'CountdownTests.UtcNow')
+            $anchor = 'ContextMenu addMenu = new ContextMenu();'
+            if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Add menu boundary missing.' }
+            $text = $text.Replace($anchor, $anchor + ' CountdownTests.WidgetAddMenu = addMenu; CountdownTests.WidgetAddButton = add;')
             $pattern = 'MessageBox.Show\(_timersWindow, UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\),\s*UiLanguage\.T\("AppShelf · Таймер", "AppShelf · Timer"\), MessageBoxButton.OK, MessageBoxImage.Warning\);'
             if ([regex]::Matches($text, $pattern).Count -ne 1) { throw 'Countdown validation boundary missing.' }
             $text = [regex]::Replace($text, $pattern, 'CountdownTests.Warnings++;')
@@ -34,6 +37,9 @@ try {
             $anchor = 'icon.ShowBalloonTip(notice.TimeoutMilliseconds, notice.Title, notice.Message, Forms.ToolTipIcon.Info);'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Legacy Tabata balloon boundary missing.' }
             $text = $text.Replace($anchor, 'CountdownTests.TabataBalloons++;')
+        }
+        if ($file -eq 'PluginWidgetView.cs') {
+            $text = $text.Replace('DateTime.UtcNow', 'CountdownTests.UtcNow')
         }
         if ($file -eq 'WindowsIntegration.cs') {
             $anchor = 'Software\Microsoft\Windows\CurrentVersion\Run'
@@ -816,6 +822,181 @@ public static class CountdownTests
             finally { w.Close(); }
         });
     }
+    public static Button WidgetAddButton;
+    public static ContextMenu WidgetAddMenu;
+
+    private static MainWindow OpenWidgetBoard(string language, bool seed)
+    {
+        if (seed) ConfigStore.Save(new AppConfig { InterfaceLanguage = language, GroupingEnabled = true, GroupLayoutMode = "canvas",
+            ShowWeather = false, ShowNetwork = false, RdpKeepAwake = false, MinimizeToTray = false, BottomPanelOpacity = 70,
+            ShowCountdownTimer = true, CountdownDurationSeconds = 61, ShowPomodoro = true, PomodoroWorkMinutes = 25,
+            TabataSettings = new TabataIntervals(20, 10, 8, 1, 0, 60, new[] { "Планка", "Махи" }) });
+        MainWindow w = Open(false, language, false);
+        w.Width = 930; w.Height = 720; Drain();
+        return w;
+    }
+
+    private static MenuItem WidgetMenuItem(ItemsControl parent, string title)
+    {
+        foreach (object child in parent.Items)
+        {
+            MenuItem item = child as MenuItem;
+            if (item != null && Object.Equals(item.Header, title)) return item;
+        }
+        throw new Exception("Missing timer menu: " + title);
+    }
+
+    private static TimerWidgetCard TimerCard(PluginWidgetWorkspace ws, string id)
+    {
+        foreach (var group in ws.CanvasCards())
+            foreach (TimerWidgetCard card in Controls<TimerWidgetCard>(group.Value))
+                if (Object.Equals(card.Tag, "TimerWidget:" + id)) return card;
+        throw new Exception("Missing timer card " + id);
+    }
+
+    private static Button CardCommand(TimerWidgetCard card, string command)
+    {
+        Button b = Controls<Button>(card).Find(x => Object.Equals(x.Tag, "TimerWidget:" + command));
+        Assert(b != null, "Missing timer command " + command);
+        return b;
+    }
+
+    private static string CardText(TimerWidgetCard card, string tag)
+    {
+        TextBlock text = Controls<TextBlock>(card).Find(x => Object.Equals(x.Tag, tag));
+        Assert(text != null, "Missing timer text " + tag);
+        return text.Text;
+    }
+
+    private static void CheckTimerCard(TimerWidgetCard card)
+    {
+        Assert(card.IsVisible && card.Opacity == 1 && card.ActualWidth > 65, "No usable timer placement: " + card.ActualWidth);
+        foreach (Button b in Controls<Button>(card))
+        {
+            if (!b.IsVisible) continue;
+            Rect bounds = b.TransformToAncestor(card).TransformBounds(new Rect(b.RenderSize));
+            Assert(b.Focusable && b.IsEnabled && bounds.Left >= -0.5 && bounds.Top >= -0.5 &&
+                bounds.Bottom <= card.ActualHeight + 0.5 && bounds.Right <= card.ActualWidth + 0.5,
+                "Clipped timer command " + b.Tag + " " + bounds + " in " + card.RenderSize);
+        }
+    }
+
+    private static void TestTimerWidgets()
+    {
+        Case("WPF timer widgets: opt-in Add menu, simultaneous clocks, shared window controls, removal and restart", delegate
+        {
+            MainWindow w = OpenWidgetBoard("ru", true);
+            try
+            {
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Assert(!ws.HasWidgets && Load().WidgetGroups == null && Dialog(w) == null, "Timer widgets appeared automatically");
+                foreach (string title in new[] { "Обычный таймер", "Помодоро", "Табата" })
+                {
+                    Click(WidgetAddButton);
+                    MenuItem add = WidgetMenuItem(WidgetMenuItem(WidgetAddMenu, "Встроенный виджет"), title);
+                    Assert(add.IsEnabled && !add.IsChecked && add.Icon is Image && ((Image)add.Icon).Source != null,
+                        "Missing Add command or icon: " + title);
+                    add.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    WidgetAddMenu.IsOpen = false; Drain();
+                    Click(WidgetAddButton);
+                    Assert(!add.IsEnabled && add.IsChecked, "Duplicate Add allowed: " + title);
+                    WidgetAddMenu.IsOpen = false; Drain();
+                }
+                Assert(ws.CanvasCards().Count == 2 && Load().WidgetGroups.Count == 2 && !ws.AddCore("countdown"), "Bad timer placements");
+                TimerWidgetCard countdown = TimerCard(ws, "countdown"), focus = TimerCard(ws, "pomodoro"), training = TimerCard(ws, "tabata");
+                CheckTimerCard(countdown); CheckTimerCard(focus); CheckTimerCard(training);
+                Button start = CardCommand(countdown, "toggle");
+                Click(start); Click(CardCommand(focus, "toggle")); Click(CardCommand(training, "toggle"));
+                Now = Now.AddSeconds(3); Call(w, "TickCountdown"); Call(w, "TickPomodoro"); Call(w, "TickTabata"); Drain();
+                Assert(Dialog(w) == null && Engine(w).Running && (bool)Get(w, "_pomodoroRunning") &&
+                    ((TabataTimerEngine)Get(w, "_tabataEngine")).Running && CardText(countdown, "TimerWidgetClock") == "00:00:58" &&
+                    CardText(focus, "TimerWidgetClock") == "24:57" && CardText(training, "TimerWidgetClock") == "00:17" &&
+                    CardText(training, "TimerWidgetStage").Contains("1/8") && CardCommand(countdown, "toggle") == start,
+                    "Clocks diverged, opened an editor or replaced the focused command");
+                Picture(ws.CanvasCards()[0].Value, "widget-timer-pair");
+                Brush original = countdown.Background;
+                ws.ApplyWorkspaceOpacity(100);
+                Assert(countdown.Background != original && countdown.Opacity == 1 && start.Opacity == 1, "Timer did not inherit live panel opacity");
+                ws.ApplyWorkspaceOpacity(70);
+                Click(CardCommand(countdown, "open"));
+                Window d = Dialog(w);
+                Assert(d != null && ((TextBlock)Get(w, "_countdownClock")).Text == "00:00:58", "Wrong countdown in window");
+                Click((Button)Get(w, "_countdownToggle"));
+                Assert(Engine(w).Paused && System.Windows.Automation.AutomationProperties.GetName(start) == "Продолжить", "Window pause not projected");
+                Click(start);
+                Assert(Engine(w).Running && (string)((Button)Get(w, "_countdownToggle")).Content == "Пауза", "Card resume not projected");
+                Click(CardCommand(focus, "open")); Click((Button)Get(w, "_pomodoroToggle"));
+                Assert(Dialog(w) == d && (bool)Get(w, "_pomodoroPaused") &&
+                    System.Windows.Automation.AutomationProperties.GetName(CardCommand(focus, "toggle")) == "Продолжить", "Pomodoro window and card diverged");
+                Click(CardCommand(training, "open")); Click((Button)Get(w, "_tabataToggle"));
+                Assert(Dialog(w) == d && ((TabataTimerEngine)Get(w, "_tabataEngine")).Paused, "Tabata did not share window");
+                Click(CardCommand(training, "toggle")); d.Close(); Drain();
+                Now = Now.AddSeconds(19); Call(w, "TickTabata"); Call(w, "TickCountdown"); Drain();
+                Assert(Dialog(w) == null && CardText(training, "TimerWidgetStage").Contains("Отдых") &&
+                    CardText(training, "TimerWidgetClock") == "00:08" && CardText(focus, "TimerWidgetClock") == "24:57",
+                    "Closing window affected a timer");
+                Picture(ws.CanvasCards()[1].Value, "widget-timer-tabata");
+                Click(CardCommand(training, "reset"));
+                Assert(!((TabataTimerEngine)Get(w, "_tabataEngine")).Active && Engine(w).Running &&
+                    (bool)Get(w, "_pomodoroPaused"), "Reset crossed timers");
+                ContentControl host = Controls<ContentControl>(ws.CanvasCards()[0].Value).Find(x => Object.ReferenceEquals(x.Content, countdown));
+                Assert(host != null, "No countdown host");
+                host.Visibility = Visibility.Collapsed; Drain();
+                string old = CardText(countdown, "TimerWidgetClock");
+                Now = Now.AddSeconds(2); Call(w, "TickCountdown"); Drain();
+                Assert(CardText(countdown, "TimerWidgetClock") == old, "Updated hidden card");
+                host.Visibility = Visibility.Visible; Drain();
+                Assert(CardText(countdown, "TimerWidgetClock") == "00:00:37", "Hidden card failed to catch up");
+                WidgetMenuItem(host.ContextMenu, "Убрать виджет").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
+                Click(start);
+                Assert(Engine(w).Running && !ws.Contains(CoreWidgetSource.Id, "countdown"), "Removed command controlled the timer");
+                int sounds = Sounds;
+                Now = Now.AddSeconds(37); Call(w, "TickCountdown"); Call(w, "TickCountdown"); Drain();
+                Assert(Engine(w).Completed && Sounds == sounds + 1, "Countdown completion sound duplicated or lost");
+                w.Close(); w = OpenWidgetBoard("ru", false);
+                ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Assert(!ws.Contains(CoreWidgetSource.Id, "countdown") && TimerCard(ws, "pomodoro").IsVisible &&
+                    TimerCard(ws, "tabata").IsVisible && !(bool)Get(w, "_pomodoroPaused") && !Engine(w).Running &&
+                    CardText(TimerCard(ws, "pomodoro"), "TimerWidgetClock") == "25:00", "Restart changed placements or resumed stale state");
+            }
+            finally { w.Close(); }
+        });
+        Case("WPF timer widgets: English narrow quarter, all four sizes, menu reset and disabled controls", delegate
+        {
+            MainWindow w = OpenWidgetBoard(UiLanguage.English, true);
+            try
+            {
+                PluginWidgetWorkspace ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Click(WidgetAddButton);
+                MenuItem add = WidgetMenuItem(WidgetMenuItem(WidgetAddMenu, "Built-in widget"), "Pomodoro");
+                add.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); WidgetAddMenu.IsOpen = false; Drain();
+                foreach (string size in new[] { "full", "half-vertical", "half-horizontal", "quarter" })
+                {
+                    Assert(ws.Resize(CoreWidgetSource.Id, "pomodoro", size), "Cannot resize to " + size);
+                    Drain();
+                    CheckTimerCard(TimerCard(ws, "pomodoro"));
+                }
+                TimerWidgetCard card = TimerCard(ws, "pomodoro");
+                card.MaxWidth = 122; Drain();
+                Button toggle = CardCommand(card, "toggle");
+                Click(toggle); Click(toggle);
+                Assert(System.Windows.Automation.AutomationProperties.GetName(toggle) == "Resume" &&
+                    !CardCommand(card, "reset").IsVisible && CardText(card, "TimerWidgetStage").Contains("Work"),
+                    "Compact actions did not adapt");
+                CheckTimerCard(card);
+                Picture(ws.CanvasCards()[0].Value, "widget-timer-english-quarter");
+                ContentControl host = Controls<ContentControl>(ws.CanvasCards()[0].Value).Find(x => Object.ReferenceEquals(x.Content, card));
+                WidgetMenuItem(host.ContextMenu, "Reset").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
+                Assert(!(bool)Get(w, "_pomodoroPaused") && !(bool)Get(w, "_pomodoroRunning"), "Menu reset failed");
+                Live(w).ShowPomodoro = false; Call(w, "UpdatePomodoroUi"); Drain();
+                Assert(System.Windows.Automation.AutomationProperties.GetName(toggle) == "Settings" &&
+                    !CardCommand(card, "reset").IsEnabled && CardText(card, "TimerWidgetStage") == "Timer disabled",
+                    "Disabled feature silently enabled");
+            }
+            finally { w.Close(); }
+        });
+    }
+
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"), "Isolation failed");
@@ -1107,12 +1288,16 @@ public static class CountdownTests
         TestTabataNames();
         TestTabataEditor();
         TestTimerTabOrder();
+        TestTimerWidgets();
         Console.WriteLine("Timer scenarios passed=" + passed + "; failed=" + failed); app.Shutdown(); if (failed != 0) throw new Exception("Timer failures: " + failed);
     }
 }
 '@
     $options = New-Object CodeDom.Compiler.CompilerParameters
     $options.GenerateInMemory = $true
+    foreach ($asset in @('Countdown','Tabata','Pomodoro')) {
+        $options.CompilerOptions += ' /resource:"' + (Join-Path $root "Assets\$asset.png") + '",AppShelf.' + $asset + '.png'
+    }
     $options.TreatWarningsAsErrors = $true
     $framework = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
     foreach ($ref in @('System.dll','System.Core.dll','System.Runtime.Serialization.dll','System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','System.Xml.dll','System.Xaml.dll','WPF\WindowsBase.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll')) { [void]$options.ReferencedAssemblies.Add((Join-Path $framework $ref)) }
@@ -1122,6 +1307,11 @@ public static class CountdownTests
     "PASS isolated timer tests; renders: $temp"
 } finally {
     $provider.Dispose()
+    # Export only synthetic widget renders; never include settings or the temp folder.
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $env:APPSHELF_TIMER_WIDGET_RENDERS) {
+        [void][IO.Directory]::CreateDirectory($env:APPSHELF_TIMER_WIDGET_RENDERS)
+        Get-ChildItem -LiteralPath $temp -File -Filter 'widget-timer-*.png' | Copy-Item -Destination $env:APPSHELF_TIMER_WIDGET_RENDERS
+    }
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($key, $false)
     $env:APPSHELF_TEST_DATA = $previous
     if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force }

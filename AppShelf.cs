@@ -4151,6 +4151,7 @@ namespace AppShelf
             MenuItem addMusic = new MenuItem { Header = BottomIndicatorName("music") };
             addMusic.Click += delegate { _pluginWidgets.AddCore(CoreWidgetSource.Music); };
             addBuiltIn.Items.Add(addMusic);
+            AddTimerWidgetCommands(addMenu, addBuiltIn);
             addMenu.Items.Add(addBuiltIn);
             MenuItem addWidget = new MenuItem { Header = UiLanguage.T("Виджет плагина…", "Plugin widget…"), Icon = FluentUi.MenuGlyph("puzzle") };
             addWidget.Click += delegate { ShowAddPluginWidget(); };
@@ -8669,6 +8670,7 @@ namespace AppShelf
             if (_countdownSeconds != null) _countdownSeconds.IsEnabled = editable;
             if (_countdownDurationPicker != null) _countdownDurationPicker.IsEnabled = editable;
             if (_countdownPresets != null) _countdownPresets.IsEnabled = editable;
+            if (_pluginWidgets != null) _pluginWidgets.RefreshCoreWidget(CoreWidgetSource.Countdown);
             UpdateTimersIndicator();
         }
 
@@ -8689,7 +8691,8 @@ namespace AppShelf
                 }
                 else _countdownEngine.Pause(now);
             }
-            else if (_countdownEngine.Paused) _countdownEngine.Start(now);
+            // With no editor the card starts the existing configured duration.
+            else if (_countdownEngine.Paused || _countdownHours == null) _countdownEngine.Start(now);
             else
             {
                 int h, m, sec;
@@ -8892,6 +8895,7 @@ namespace AppShelf
                 _tabataToggle.Content = _tabataEngine.Running ? UiLanguage.T("Пауза", "Pause") :
                     _tabataEngine.Paused ? UiLanguage.T("Продолжить", "Resume") : UiLanguage.T("Старт", "Start");
             }
+            if (_pluginWidgets != null) _pluginWidgets.RefreshCoreWidget(CoreWidgetSource.Tabata);
             UpdateTimersIndicator();
         }
 
@@ -9395,6 +9399,7 @@ namespace AppShelf
             if (_pomodoroToggle != null)
                 _pomodoroToggle.Content = _pomodoroRunning ? UiLanguage.T("Пауза", "Pause") :
                     _pomodoroPaused ? UiLanguage.T("Продолжить", "Resume") : UiLanguage.T("Старт", "Start");
+            if (_pluginWidgets != null) _pluginWidgets.RefreshCoreWidget(CoreWidgetSource.Pomodoro);
             UpdateTimersIndicator();
         }
 
