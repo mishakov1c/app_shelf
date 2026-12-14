@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49229700740) · release-beta: AppShelf 2.34.1-beta.9 · 2026-12-14 06:46 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49230183399) · release-beta: AppShelf 2.34.1-beta.9 · 2026-12-14 06:50 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49229700740) · release-beta: AppShelf 2.34.1-beta.9 · 2026-12-14 06:46 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49227654403) · test: run full regression for balanced footer insets · 2026-12-14 06:31 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
