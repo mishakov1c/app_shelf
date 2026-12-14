@@ -1,0 +1,325 @@
+﻿// SPDX-License-Identifier: GPL-3.0-only
+// This executable has no network provider, credentials, UI or access to the user's profile.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.Serialization;
+
+namespace AppShelf.Workouts
+{
+    internal static class WorkoutCloudModel
+    {
+        private const string Space = "00000000-0000-4000-8000-000000000001";
+        private const string Item = "00000000-0000-4000-8000-000000000002";
+        private static readonly DateTime Day = new DateTime(2026, 2, 1);
+        private static int passed;
+
+        [DataContract] private sealed class Fixture
+        {
+            [DataMember(Name="events", IsRequired=true)] public SyncEvent[] Events = null;
+        }
+
+        private static void Check(bool success, string label)
+        {
+            if (!success) throw new Exception("FAIL " + label);
+            Console.WriteLine("PASS cloud: " + label);
+            passed++;
+        }
+
+        private static void Reject(Action operation, string label)
+        {
+            try { operation(); }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is InvalidDataException || error is SerializationException ||
+                    error is Problem || error is InvalidOperationException || error is OperationCanceledException)) throw;
+                Check(true, label); return;
+            }
+            throw new Exception("Unsafe success: " + label);
+        }
+
+        private static string Json<T>(T value) { return SyncWire.Utf8.GetString(Wire.Encode(value)); }
+        private static CloudNode Node(SyncEvent e) { return new CloudNode(Space, SyncWire.Name(e.Id), Json(e), true); }
+        private static SyncGraph Graph(params CloudNode[] nodes) { return new SyncGraph(Space, nodes); }
+
+        private static void Protocol(string path)
+        {
+            byte[] data = File.ReadAllBytes(path);
+            Check(SyncWire.Hash(data) == "59403ab523ed4a452118ec67f40ee2b09393b4671261fd4618349d2a74632586",
+                "same A/B/C/D fixture as Android");
+            SyncEvent[] events = Wire.Decode<Fixture>(data).Events;
+            CloudNode a = Node(events[0]), b = Node(events[1]), c = Node(events[2]), d = Node(events[3]);
+            Check(a.Event.Workout.RestSeconds == 90 && a.Raw.Contains("\"future\"") && a.Raw.Contains("\"extra\":\"set\""),
+                "unknown workout and set fields and rest retained");
+            Journal one = Graph(a).Project(new Journal());
+            Check(one.Find(Item).UpdatedAtUtc.EndsWith(".123456789Z") && one.Exercises.Single().Name == "Пример A",
+                "stable exact timestamp and historical exercise catalog");
+            Draft local = Draft.Edit(one.Find(Item), CultureInfo.InvariantCulture);
+            local.Rows[0].Cells[0] = "13";
+            string id;
+            Journal changed = one.Save(local, DateTime.UtcNow, out id);
+            var revised = Graph(a).Record(id, changed.Find(id)).Pending.Single();
+            Check(revised.Raw.Contains("\"future\"") && revised.Raw.Contains("\"extra\":\"set\"") &&
+                revised.Event.Workout.RestSeconds == 90, "local edit round-trips nested v1 extensions");
+            Check(!Graph(b,a,a).Conflicts.Any() && Graph(b,a).Project(one).Find(Item).Entries.Single().Sets.Single().Reps == 8,
+                "out-of-order event replay and duplicate delivery");
+            Check(Graph(c,a).Project(one).Workouts.Count == 0, "explicit child tombstone");
+            SyncGraph conflict = Graph(a,b,c);
+            Check(conflict.Conflicts.Single() == Item && conflict.Heads(Item).Count == 2 &&
+                conflict.Project(one).Find(Item).RestSeconds == 90, "parallel edit/delete never silently wins");
+            Reject(() => conflict.Record(Item, null), "no blind mutation of unresolved heads");
+            Check(conflict.Resolve(Item,b.Event.Id).Pending.Single().Event.Parents.SequenceEqual(d.Event.Parents) &&
+                !Graph(d,c,b,a).Conflicts.Any() && Graph(d,c,b,a).Project(one).Find(Item).Entries[0].Sets[0].Reps == 8,
+                "resolution references all heads and converges independently of delivery order");
+            Check(!conflict.Resolve(Item,c.Event.Id).Project(one).Workouts.Any(), "can explicitly choose a deletion");
+            Check(!Graph().Merge(one,Graph(a)).Pending.Any(), "equal first-sync snapshots need no duplicate root");
+            Check(Graph().Merge(changed,Graph(a)).Conflicts.Single() == Item, "different first-sync snapshots with one UUID stay recoverable");
+            Check(Graph(a).Merge(new Journal(),Graph(a)).Project(new Journal()).Workouts.Count == 1,
+                "absence from a snapshot does not request deletion");
+            Reject(() => Graph(a).Merge(one,Graph()), "missing confirmed inventory fails closed");
+            var other = new CloudNode(Space,b.Name,b.Raw.Replace("\"reps\":8","\"reps\":9"),true);
+            string competingId = Rules.Id();
+            var competing = new CloudNode(Space,SyncWire.Name(competingId),other.Raw.Replace(b.Event.Id,competingId),true);
+            Check(Graph(a,b,competing).Project(new Journal()).Workouts.Count == 0,
+                "fresh device does not project an arbitrary winner for conflicting remote edits");
+            Reject(() => new CloudNode(Space,a.Name,a.Raw.Insert(1,"\"futureEnvelope\":true,"),true),
+                "unknown envelope key rejected, nested extensions still round-trip");
+            Reject(() => Graph(b), "missing parent");
+            Reject(() => Graph(a,new CloudNode(Space,a.Name,a.Raw.Replace("\"reps\":3","\"reps\":4"),true)),
+                "immutable id with changed payload rejected");
+            Reject(() => new CloudNode(Space,b.Name,a.Raw,true), "event filename mismatch");
+            Reject(() => new CloudNode(Rules.Id(),a.Name,a.Raw,true), "wrong space");
+            Reject(() => new CloudNode(Space,a.Name,a.Raw.Replace("\"schemaVersion\":1","\"schemaVersion\":2"),true), "unknown event schema");
+            Reject(() => new CloudNode(Space,a.Name,a.Raw.Replace("\"restSeconds\":90","\"restSeconds\":6000"),true), "invalid rest");
+            Reject(() => new CloudNode(Space,a.Name,a.Raw.Replace("\"reps\":3","\"reps\":3,\"reps\":4"),true),
+                "duplicate JSON property");
+            Reject(() => new CloudNode(Space,a.Name,a.Raw.Replace("\"workoutId\":\"" + Item,"\"workoutId\":\"" + Rules.Id()),true),
+                "payload id mismatch");
+            Reject(() => new CloudNode(Space,a.Name,new String('x', SyncWire.MaxBytes + 1),true), "event size cap");
+            Reject(() => new CloudNode(Space,c.Name,c.Raw.Replace("\"" + a.Event.Id + "\"",""),true), "root tombstone rejected");
+            Reject(() => Graph(new CloudNode(Space,a.Name,a.Raw.Replace("\"parents\":[]","\"parents\":[\"" + b.Event.Id + "\"]"),true), b), "cycle");
+            Reject(() => Graph(a, new CloudNode(Space,c.Name,c.Raw.Replace(Item,Rules.Id()),true)), "parent belongs to another workout");
+            Reject(() => new CloudNode(Space,d.Name,d.Raw.Replace(c.Event.Id,b.Event.Id),true), "duplicated parent");
+            Reject(() => new CloudNode(Space,d.Name,d.Raw.Replace(b.Event.Id + "\",\"" + c.Event.Id,c.Event.Id + "\",\"" + b.Event.Id),true),
+                "unsorted parents");
+            Check(!SyncWire.IsName("ph-space-v1.json") && !SyncWire.IsName("../" + a.Name) &&
+                !SyncWire.IsName("ph1-" + a.Event.Id + ".json") && !SyncWire.IsName("phw1-ABCDEFAB-0000-4000-8000-000000000022.json"),
+                "no access to reminder, noncanonical or parent names");
+            string reordered = a.Raw.Replace("\"schemaVersion\":1,\"spaceId\":\"" + Space + "\"",
+                "\"spaceId\":\"" + Space + "\",\"schemaVersion\":1");
+            Check(reordered != a.Raw && new CloudNode(Space,a.Name,reordered,true).Identity == a.Identity, "object key order is irrelevant");
+            string optional = a.Raw.Replace("\"weightGrams\":null,","").Replace(",\"restSeconds\":90","");
+            string otherId = Rules.Id();
+            var absent = new CloudNode(Space,a.Name,optional,true);
+            var explicitNull = new CloudNode(Space,SyncWire.Name(otherId),a.Raw.Replace(a.Event.Id,otherId).Replace("\"restSeconds\":90","\"restSeconds\":null"),true);
+            Check(!Graph(absent,explicitNull).Conflicts.Any() && Graph(absent,explicitNull).Heads(Item).Count == 2,
+                "absent optional fields equal null across distinct heads only");
+            Reject(() => Graph(absent,new CloudNode(Space,a.Name,explicitNull.Raw.Replace(otherId,a.Event.Id),true)),
+                "presence of null remains significant for an immutable event");
+            Reject(() => new SyncGraph(Space,Enumerable.Range(0,65).Select(k => CloudNode.Next(Space,Item,a.Event.Workout,new CloudNode[0]))),
+                "head cap");
+        }
+
+        private sealed class MemoryCloud
+        {
+            internal string Marker = Space;
+            internal bool Valid = true, Offline, LostAck, Corrupt;
+            internal int Reads, Writes, Opens;
+            internal readonly Dictionary<string,string> Objects = new Dictionary<string,string>();
+            internal WorkoutEndpoint Endpoint(string provider = "webdav", string identity = "synthetic")
+            {
+                return new WorkoutEndpoint(provider,Space,identity,() => Valid,
+                    delegate { Reads++; if (Offline) throw new IOException(); return Marker; },
+                    delegate(bool first) { Opens++; },
+                    () => (IList<string>)Objects.Keys.OrderByDescending(x => x).ToList(),
+                    delegate(string name) { Reads++; return Objects[name]; },
+                    delegate(string name, string body)
+                    {
+                        if (!SyncWire.IsName(name)) throw new InvalidDataException();
+                        SyncEvent e = Wire.Decode<SyncEvent>(SyncWire.Utf8.GetBytes(body));
+                        if (e.Parents.Any(id => !Objects.ContainsKey(SyncWire.Name(id)))) throw new IOException("Child before parent");
+                        if (!Objects.ContainsKey(name)) { Objects.Add(name, Corrupt ? "{}" : body); Writes++; }
+                        if (LostAck) throw new IOException();
+                    });
+            }
+        }
+
+        private sealed class Device
+        {
+            internal readonly Storage Store;
+            internal readonly SyncVault Vault;
+            internal Device(string folder)
+            {
+                Store = new Storage(folder);
+                Vault = new SyncVault(Store);
+            }
+            internal string Save(string name, string reps, string id = null)
+            {
+                Draft draft = id == null ? new Draft(Day) : Draft.Edit(Store.Current.Find(id), CultureInfo.InvariantCulture);
+                draft.Rows[0].Name = name;
+                draft.Rows[0].Cells[0] = reps;
+                draft.Rest = "1:30";
+                Journal next = Store.Current.Save(draft, DateTime.UtcNow, out id);
+                Vault.Edit(next,id,false);
+                return id;
+            }
+            internal void Run(WorkoutEndpoint target, bool manual = true)
+            {
+                WorkoutTransfer request = new WorkoutTransfer(target, () => Vault.Active(target.Key));
+                SyncGraph remote = request.Pull(Vault.Graph,Vault.Last == null,manual);
+                SyncGraph staged = Vault.Graph.Merge(Store.Current,remote);
+                Vault.Commit(staged.Project(Store.Current),staged,false);
+                SyncGraph sent = request.Push(staged);
+                Vault.Commit(Store.Current,sent,true);
+            }
+        }
+
+        private static void Transfer(string folder)
+        {
+            MemoryCloud cloud = new MemoryCloud();
+            WorkoutEndpoint endpoint = cloud.Endpoint();
+            string pa = Path.Combine(folder,"a"), pb = Path.Combine(folder,"b");
+            Device a = new Device(pa), b = new Device(pb);
+            string left = a.Save("Local A", "11"), right = b.Save("Local B", "13");
+            Check(!a.Vault.Enabled && !b.Vault.Enabled && !File.Exists(Path.Combine(pa,"cloud-v1.json")), "off by default for existing journals");
+            Reject(() => new WorkoutTransfer(endpoint,() => false).Pull(Graph(),true,true), "no connection by default");
+            Check(cloud.Reads + cloud.Opens + cloud.Writes == 0, "opt-out has zero remote effects");
+            a.Vault.Set(endpoint.Choice(true));
+            b.Vault.Set(endpoint.Choice(true));
+            a.Run(endpoint); b.Run(endpoint); a.Run(endpoint);
+            Check(a.Store.Current.Workouts.Count == 2 && b.Store.Current.Workouts.Count == 2 &&
+                a.Store.Current.Find(right).RestSeconds == 90 && b.Store.Current.Find(left).RestSeconds == 90 &&
+                cloud.Objects.Count == 2, "independent local histories union without overwriting on same date");
+            string before = Json(a.Store.Current);
+            a.Run(endpoint,false); b.Run(endpoint,false);
+            Check(cloud.Writes == 2 && Json(a.Store.Current) == before && a.Vault.Last != null, "automatic replay is idempotent");
+            a.Save("Local A","17",left);
+            cloud.Offline = true;
+            Reject(() => a.Run(endpoint), "offline failure reported");
+            cloud.Offline = false;
+            a = new Device(pa);
+            string pendingId = a.Vault.Graph.Pending.Single().Event.Id;
+            Check(a.Vault.Enabled && a.Store.Current.Find(left).Entries[0].Sets[0].Reps == 17, "local work survives offline restart");
+            cloud.LostAck = true;
+            Reject(() => a.Run(endpoint), "lost upload confirmation reported");
+            cloud.LostAck = false;
+            a = new Device(pa);
+            Check(a.Vault.Graph.Pending.Single().Event.Id == pendingId && cloud.Objects.Count == 3, "outbox retains original UUID");
+            a.Run(endpoint);
+            Check(!a.Vault.Graph.Pending.Any() && cloud.Writes == 3, "retry consumes existing immutable object without repost");
+            b.Save("Local A","19",left);
+            b.Run(endpoint);
+            a.Run(endpoint);
+            Check(a.Vault.Graph.Conflicts.Single() == left && b.Vault.Graph.Conflicts.Single() == left &&
+                a.Store.Current.Find(left).Entries[0].Sets[0].Reps == 17 && b.Store.Current.Find(left).Entries[0].Sets[0].Reps == 19,
+                "offline competing edits retain both views");
+            SyncGraph choice = a.Vault.Graph.Resolve(left,pendingId);
+            a.Vault.Commit(choice.Project(a.Store.Current),choice,false);
+            a.Run(endpoint); b.Run(endpoint);
+            Check(!b.Vault.Graph.Conflicts.Any() && b.Store.Current.Find(left).Entries[0].Sets[0].Reps == 17,
+                "explicit resolution converges on both devices");
+            a.Vault.Edit(a.Store.Current.Delete(left),left,true);
+            a = new Device(pa);
+            Check(a.Vault.Graph.Pending.Single().Event.Workout == null, "explicit deletion survives restart as tombstone");
+            a.Run(endpoint); b.Run(endpoint);
+            Check(b.Store.Current.Workouts.Single().Id == right, "tombstone affects only selected UUID");
+            b.Save("Local B","23",right); b.Save("Local B","29",right);
+            b.Run(endpoint); a.Run(endpoint);
+            Check(a.Store.Current.Find(right).Entries[0].Sets.Single().Reps == 29, "multiple offline edits published parent-first");
+            cloud.Marker = Rules.Id();
+            int writes = cloud.Writes, opens = cloud.Opens;
+            Reject(() => a.Run(endpoint), "changed marker rejected before folder access");
+            cloud.Marker = Space;
+            cloud.Valid = false;
+            Reject(() => a.Run(endpoint), "switched account cancels request");
+            cloud.Valid = true;
+            Check(writes == cloud.Writes && opens == cloud.Opens && a.Vault.Enabled, "failure preserves opt-in and does not upload");
+            string key = cloud.Objects.Keys.First(), body = cloud.Objects[key];
+            cloud.Objects.Remove(key);
+            Reject(() => a.Run(endpoint,false), "incomplete automatic listing");
+            cloud.Objects[key] = body.Replace("\"schemaVersion\":1","\"schemaVersion\":2");
+            Reject(() => a.Run(endpoint), "manual pass validates old immutable objects");
+            cloud.Objects[key] = body;
+            a.Vault.Set(endpoint.Choice(false));
+            a = new Device(pa);
+            Check(!a.Vault.Enabled && a.Store.Current.Workouts.Single().Id == right && cloud.Writes == writes, "disconnect is nondestructive");
+            var second = new MemoryCloud();
+            var other = second.Endpoint("yandex");
+            a.Vault.Set(other.Choice(true));
+            Reject(() => a.Run(endpoint), "no sending old scope to a new binding");
+            Check(!a.Vault.Graph.Nodes.Any(), "new provider starts with separate history");
+            a.Run(other);
+            Check(second.Objects.Count == 1 && cloud.Objects.Count == writes, "new scope gets visible journal only; no old tombstones");
+            a.Vault.Set(other.Choice(false)); a.Vault.Set(endpoint.Choice(true));
+            Check(a.Vault.Graph.Nodes.Count() == cloud.Objects.Count, "old scope retained across provider change");
+            string fresh = a.Save("Copy","31");
+            cloud.Corrupt = true;
+            Reject(() => a.Run(endpoint), "malformed read-back does not clear outbox");
+            Check(a.Vault.Graph.Pending.Single().Event.Workout.Id == fresh && a.Store.Current.Workouts.Count == 2, "failed upload retains local changes");
+        }
+
+        private static void Recovery(string folder)
+        {
+            string root = Path.Combine(folder,"recovery");
+            var remote = new MemoryCloud();
+            var endpoint = remote.Endpoint();
+            var device = new Device(root);
+            string id = device.Save("Synthetic","1");
+            device.Vault.Set(endpoint.Choice(true));
+            device.Run(endpoint);
+            string state = Path.Combine(root,"cloud-" + endpoint.Key + ".json");
+            string journal = Path.Combine(root,"journal.json");
+            byte[] baseline = File.ReadAllBytes(state), before = File.ReadAllBytes(journal);
+            string preferences = File.ReadAllText(Path.Combine(root,"cloud-v1.json"));
+            Check(!preferences.Contains("synthetic") && !preferences.Contains("Synthetic") &&
+                !preferences.Contains("workouts") && !File.ReadAllText(state).Contains("synthetic"),
+                "account identity hashed and no journal embedded in permission file");
+            device.Save("Synthetic","2",id);
+            byte[] staged = File.ReadAllBytes(state);
+            // Simulate each possible ordering at a process crash, in the disposable test profile.
+            File.WriteAllBytes(state,baseline);
+            File.WriteAllBytes(state + ".pending",staged);
+            var recovered = new Device(root);
+            Check(recovered.Vault.Graph.Pending.Single().Event.Workout.Entries[0].Sets[0].Reps == 2 &&
+                !File.Exists(state + ".pending"), "interrupted state promotion recovers the committed journal revision");
+            File.WriteAllBytes(state,baseline);
+            File.WriteAllBytes(journal,before);
+            File.WriteAllBytes(state + ".pending",staged);
+            recovered = new Device(root);
+            Check(!recovered.Vault.Graph.Pending.Any() && !File.Exists(state + ".pending") &&
+                recovered.Store.Current.Find(id).Entries.First().Sets.First().Reps == 1, "uncommitted edit must not be uploaded on recovery");
+            var stale = new Device(root);
+            recovered.Save("Synthetic","3",id);
+            Reject(() => stale.Save("Synthetic","4",id), "stale offline writer cannot overwrite another instance");
+            Check(new Device(root).Store.Current.Find(id).Entries[0].Sets[0].Reps == 3, "stale edit preserves the newer revision");
+            var rebound = remote.Endpoint("webdav","synthetic-rebound-device");
+            Reject(() => recovered.Run(rebound), "rebound device with an identical provider and space needs new opt-in");
+            Check(recovered.Vault.Enabled && recovered.Vault.Graph.Pending.Count() == 1, "old binding keeps its own queue");
+            Check(!Graph().Record(id,null).Nodes.Any(), "purely local removal never creates a root tombstone");
+            var beyond = new MemoryCloud();
+            for (int i=0; i <= SyncWire.MaxEvents; i++) beyond.Objects.Add(i.ToString(),"ignored");
+            Reject(() => new WorkoutTransfer(beyond.Endpoint(),() => true).Pull(Graph(),false,true), "event-count cap checked before download");
+            int calls = 0;
+            var changing = new WorkoutEndpoint("webdav",Space,"temporary",() => true,() => Space, delegate { },
+                () => ++calls == 1 ? new string[0] : new [] { SyncWire.Name(Rules.Id()) },
+                name => null, delegate { throw new Exception("Unexpected write"); });
+            Reject(() => new WorkoutTransfer(changing,() => true).Pull(Graph(),false,true), "inventory changed between reads");
+        }
+
+        private static int Main(string[] args)
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "WorkoutCloud-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Protocol(args.Single());
+                Transfer(folder);
+                Recovery(folder);
+                Console.WriteLine("Workout cloud model: " + passed + " checks passed.");
+                return 0;
+            }
+            finally { if (Directory.Exists(folder)) Directory.Delete(folder,true); }
+        }
+    }
+}

@@ -19,6 +19,15 @@ try {
     & $model
     if ($LASTEXITCODE -ne 0) { throw 'Workout model or serialization regression.' }
 
+    # No production cloud credentials or HTTP providers are linked into this probe.
+    $cloud = Join-Path $isolated 'WorkoutCloud.exe'
+    & $csc @base "/out:$cloud" "$root\Workouts\Journal.cs" "$root\Workouts\Storage.cs" `
+        "$root\Workouts\SyncWire.cs" "$root\Workouts\SyncGraph.cs" "$root\Workouts\SyncVault.cs" `
+        "$root\Workouts\SyncTransport.cs" "$PSScriptRoot\WorkoutCloudModel.cs"
+    if ($LASTEXITCODE -ne 0) { throw 'Workout cloud model compilation failed.' }
+    & $cloud "$PSScriptRoot\fixtures\workout-v1.json"
+    if ($LASTEXITCODE -ne 0) { throw 'Workout cloud model regression.' }
+
     # Keep binaries and the temporary AppShelf profile in sibling directories.
     $bin = Join-Path $isolated 'bin'
     [void][IO.Directory]::CreateDirectory($bin)

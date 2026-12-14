@@ -38,13 +38,15 @@ namespace AppShelf.Workouts
         private readonly TextBlock status;
         private readonly List<TextBox[]> cells = new List<TextBox[]>();
         private Draft draft;
-        private enum Pane { Workout, History, Progress }
+        private enum Pane { Workout, History, Progress, Cloud }
         private Pane pane;
         private bool dirty, rendering;
         private TElement Get<TElement>(string name) where TElement : class { return (TElement)Window.FindName(name); }
         private Brush Color(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
 
-        internal Editor(Storage store, Messages messages)
+        internal Editor(Storage store, Messages messages) : this(store, messages, CloudProvider.Selected) { }
+
+        internal Editor(Storage store, Messages messages, Func<WorkoutEndpoint> selected)
         {
             storage = store;
             text = messages;
@@ -89,6 +91,7 @@ namespace AppShelf.Workouts
             On("HistoryTab", UiLanguage.T("История", "History"), delegate { Switch(Pane.History); });
             On("ProgressTab", UiLanguage.T("Прогресс", "Progress"), delegate { Switch(Pane.Progress); });
             PrepareProgress();
+            PrepareCloud(selected);
             On("AddRowButton", UiLanguage.T("+ Упражнение", "+ Exercise"), AddRow);
             On("AddSetButton", UiLanguage.T("+ Добавить подход", "+ Add set"), AddColumn);
             On("RepeatButton", UiLanguage.T("Повторить прошлую", "Repeat last workout"), Repeat);
@@ -121,7 +124,7 @@ namespace AppShelf.Workouts
 
         private void Hint(string message = null, bool error = false)
         {
-            status.Text = message ?? UiLanguage.T("Записи хранятся на этом ПК", "Entries are stored on this PC");
+            status.Text = message ?? CloudFooter();
             status.Foreground = Color(error ? "#FFBBAC" : "#B3C9E2");
         }
 
@@ -143,6 +146,7 @@ namespace AppShelf.Workouts
         private void Changed()
         {
             if (rendering) return;
+            PauseForDraft();
             dirty = true;
             Hint(UiLanguage.T("Есть несохранённые изменения", "Unsaved changes"));
         }
@@ -189,7 +193,11 @@ namespace AppShelf.Workouts
 
         private void Reset()
         {
-            if (CanDiscard()) Load(new Draft(DateTime.Today), false);
+            if (CanDiscard())
+            {
+                Load(new Draft(DateTime.Today), false);
+                ResumeCloud();
+            }
         }
 
         private void Repeat()
@@ -203,6 +211,7 @@ namespace AppShelf.Workouts
 
         private void Load(Draft value, bool unsaved)
         {
+            if (unsaved || value.EditingId != null) PauseForDraft();
             draft = value;
             dirty = unsaved;
             rendering = true;
@@ -230,6 +239,9 @@ namespace AppShelf.Workouts
             PaintTab("WorkoutTab", workout);
             PaintTab("HistoryTab", next == Pane.History);
             PaintTab("ProgressTab", next == Pane.Progress);
+            PaintTab("CloudTab", next == Pane.Cloud);
+            Get<Grid>("CloudPane").Visibility = next == Pane.Cloud ? Visibility.Visible : Visibility.Collapsed;
+            if (next == Pane.Cloud) RefreshCloud();
             if (next == Pane.Progress) ShowProgress();
             if (next == Pane.History)
             {
@@ -260,12 +272,13 @@ namespace AppShelf.Workouts
                 day.Focus(); day.SelectAll();
                 return;
             }
+            if (BlockedByConflict(draft.EditingId)) return;
             draft.Day = date.Date;
             string id;
             try
             {
                 Journal next = storage.Current.Save(draft, DateTime.UtcNow, out id);
-                storage.Commit(next);
+                SaveLocal(next, id, false);
             }
             catch (Problem p)
             {
@@ -281,6 +294,7 @@ namespace AppShelf.Workouts
             HistoryRow row = history.Items.Cast<HistoryRow>().First(x => x.Id == id);
             history.ScrollIntoView(row);
             Hint(UiLanguage.T("Тренировка сохранена", "Workout saved"));
+            StartCloud(false);
         }
 
         private string SetSummary(IList<SetResult> sets)
@@ -309,6 +323,7 @@ namespace AppShelf.Workouts
             HistoryRow row = button == null ? null : button.DataContext as HistoryRow;
             if (row == null) return;
             e.Handled = true;
+            if (BlockedByConflict(row.Id)) return;
             if ((string)button.Tag == "edit")
             {
                 if (draft.EditingId == row.Id) { Switch(Pane.Workout); return; }
@@ -321,14 +336,16 @@ namespace AppShelf.Workouts
                     "\nUnsaved edits to this workout will also be lost.") : "";
                 string sample = row.Summary.Split('\n')[0].Trim();
                 if (sample.Length > 90) sample = sample.Substring(0, 87) + "…";
-                if (!Ask(UiLanguage.T("Удалить тренировку за ", "Delete the workout for ") + row.When + "?\n" + sample + extra)) return;
-                try { storage.Commit(storage.Current.Delete(row.Id)); }
+                PauseForDraft();
+                if (!Ask(UiLanguage.T("Удалить тренировку за ", "Delete the workout for ") + row.When + "?\n" + sample + extra)) { ResumeCloud(); return; }
+                try { SaveLocal(storage.Current.Delete(row.Id), row.Id, true); }
                 catch (Problem p) { Hint(text.ProblemText(p), true); return; }
                 catch (Exception) { Hint(text.ProblemText(new Problem(Fault.IO)), true); return; }
                 if (active) Load(new Draft(DateTime.Today), false);
                 Get<Button>("RepeatButton").IsEnabled = storage.Current.Workouts.Count > 0;
                 Switch(Pane.History);
                 Hint(UiLanguage.T("Тренировка удалена", "Workout deleted"));
+                StartCloud(false);
             }
         }
     }
