@@ -104,6 +104,7 @@ jobs:
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
+          $env:APPSHELF_REMINDER_CHIP_ARTIFACTS = Join-Path $env:RUNNER_TEMP 'reminder-indicator-ui'
           foreach ($test in $tests) {
             Write-Host "START $($test.Name)"
             $process = New-Object System.Diagnostics.Process
@@ -129,6 +130,9 @@ jobs:
             Write-Host "PASS $($test.Name)"
           }
           if ($env:APPSHELF_WIDGET_CI_IMAGES) {
+            foreach ($window in 'planning-today-ru-RU', 'planning-week-sidebar-ru-RU') {
+              if (!(Test-Path -LiteralPath (Join-Path $env:APPSHELF_WIDGET_CI_IMAGES "$window.png") -PathType Leaf)) { throw "Missing synthetic window screenshot: $window" }
+            }
             foreach ($size in 'compact', 'normal', 'wide') {
               $file = Join-Path $env:APPSHELF_WIDGET_CI_IMAGES "reminder-widget-$size.png"
               if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -lt 300) {
@@ -137,13 +141,30 @@ jobs:
             }
           }
 
+          foreach ($name in @('empty', 'ru', 'en')) {
+            $png = Join-Path $env:APPSHELF_REMINDER_CHIP_ARTIFACTS "reminder-indicator-$name.png"
+            if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing synthetic reminder indicator screenshot: $name" }
+          }
+
       - name: Upload synthetic WPF reminder widget screenshots
         if: >-
           ${{ !cancelled() && github.ref == 'refs/heads/feature/reminders-window-widget-integration' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-reminder-widget-WPF-${{ github.sha }}
-          path: ${{ runner.temp }}/appshelf-reminder-widget-images/reminder-widget-*.png
+          path: |
+            ${{ runner.temp }}/appshelf-reminder-widget-images/reminder-widget-*.png
+            ${{ runner.temp }}/appshelf-reminder-widget-images/planning-*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload synthetic reminder indicator screenshots
+        if: >-
+          ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Reminder-Indicator-${{ github.sha }}
+          path: ${{ runner.temp }}/reminder-indicator-ui/reminder-indicator-*.png
           if-no-files-found: error
           retention-days: 14
 

@@ -1578,13 +1578,8 @@ namespace AppShelf
 
         private void CreateRemindersChip()
         {
-            _remindersChipText = Text(UiLanguage.T("Нет напоминаний", "No reminders"), 12, WhiteBrush);
-            // Keep the full reminder name readable even in the detailed bottom panel.
-            _remindersChipText.TextWrapping = TextWrapping.Wrap;
-            _remindersChipText.MaxWidth = 310;
+            _remindersChipText = Text("", 12, WhiteBrush);
             _remindersChip = FluentUi.Chip(_remindersChipText, AccentBrush, true);
-            _remindersChip.ToolTip = UiLanguage.T("Открыть список напоминаний", "Open reminder list");
-            _remindersChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("reminders"); };
             UpdateReminderChip();
         }
 
@@ -1611,6 +1606,9 @@ namespace AppShelf
                 (_reminderView == ReminderView.Today || _reminderView == ReminderView.Week))
                 UpdateReminderList();
             if (_widgetPlanDate != now.Date) RefreshReminderWidget();
+            // A date boundary or the passage of the next slot can change the
+            // footer even if today's persistent snapshot did not need a write.
+            UpdateReminderChipIfNeeded(now);
         }
 
         private ReminderDocument _historyReconciledDocument;
@@ -1695,25 +1693,152 @@ namespace AppShelf
             }
         }
 
-        private void UpdateReminderChip()
+        private sealed class ReminderChipSummary
         {
-            if (_remindersChipText == null || _reminderDocument == null) return;
-            ReminderItem closest = null;
-            DateTime nearest = DateTime.MaxValue;
-            foreach (ReminderItem item in _reminderDocument.Reminders)
+            internal DateTime Day;
+            internal int Completed, Remaining, Overdue;
+            internal DateTime? NextAt;
+            internal string NextTitle;
+            internal int Total { get { return Completed + Remaining; } }
+            internal int? Percent { get { return CompletionPercent(Completed, Total); } }
+
+            internal string Tally
             {
-                DateTime date;
-                if (!item.Active || !ReminderStore.TryParse(item.DueLocal, out date)) continue;
-                if (date < nearest)
+                get
                 {
-                    closest = item;
-                    nearest = date;
+                    if (Total == 0) return UiLanguage.T("Нет дел на сегодня", "No tasks today");
+                    return String.Format(CultureInfo.CurrentCulture,
+                        UiLanguage.T("Выполнено {0} из {1}", "Completed {0} of {1}"), Completed, Total);
                 }
             }
-            // The button is useful only when it identifies the upcoming reminder.
-            // Keep the full name and time; the bottom-panel buttons wrap long text.
-            _remindersChipText.Text = closest == null ? UiLanguage.T("Нет напоминаний", "No reminders") :
-                closest.Title + " · " + nearest.ToString("dd.MM HH:mm", CultureInfo.CurrentCulture);
+            internal string Upcoming
+            {
+                get
+                {
+                    return NextAt.Value.ToString("HH:mm", CultureInfo.InvariantCulture) + " · " + NextTitle;
+                }
+            }
+            internal string OverdueCaption
+            {
+                get { return UiLanguage.T("Просрочено: ", "Overdue: ") + Overdue; }
+            }
+            internal string Description
+            {
+                get
+                {
+                    return UiLanguage.T("Сегодня. ", "Today. ") + Tally +
+                        (Percent.HasValue ? ". " + Percent.Value + "%" : "") +
+                        (NextAt.HasValue ? ". " + UiLanguage.T("Ближайшее: ", "Next: ") + Upcoming : "") +
+                        (Overdue > 0 ? ". " + OverdueCaption : "");
+                }
+            }
+        }
+
+        private void UpdateReminderChip() { UpdateReminderChipAt(DateTime.Now); }
+
+        private void UpdateReminderChipIfNeeded(DateTime now)
+        {
+            if (_remindersChipText == null) return;
+            ReminderChipSummary previous = _remindersChipText.Tag as ReminderChipSummary;
+            if (previous == null || previous.Day != now.Date ||
+                (previous.NextAt.HasValue && previous.NextAt.Value <= now))
+                UpdateReminderChipAt(now);
+        }
+
+        private void UpdateReminderChipAt(DateTime now)
+        {
+            if (_remindersChipText == null || _reminderDocument == null) return;
+            ReminderPlan plan = BuildReminderPlan(_reminderDocument, now.Date, null);
+            var summary = new ReminderChipSummary { Day = now.Date, Overdue = plan.Overdue.Count };
+            foreach (PlanSlot slot in plan.Days[0].Slots)
+            {
+                if (slot.Skipped || slot.Overdue) continue;
+                if (slot.Completed) { summary.Completed++; continue; }
+                summary.Remaining++;
+                // Today's plan is already ordered by due time and stable ID.
+                if (!summary.NextAt.HasValue && slot.Due > now)
+                {
+                    summary.NextAt = slot.Due;
+                    summary.NextTitle = slot.Expected.Title;
+                }
+            }
+            _remindersChipText.Text = UiLanguage.T("Дел: ", "Tasks: ") + summary.Remaining;
+            _remindersChipText.ToolTip = summary.Description;
+            _remindersChipText.Tag = summary;
+        }
+
+        private void AttachReminderChipDetails(Button button)
+        {
+            var surface = Background as SolidColorBrush;
+            bool light = surface != null &&
+                (surface.Color.R * 2126 + surface.Color.G * 7152 + surface.Color.B * 722) > 1270000;
+            bool contrast = SystemParameters.HighContrast;
+            Brush foreground = contrast ? SystemColors.WindowTextBrush : light ? FluentUi.Brush("#192B43") : WhiteBrush;
+            Brush muted = contrast ? foreground : light ? FluentUi.Brush("#4E6079") : MutedBrush;
+            Brush overdue = contrast ? foreground : light ? FluentUi.Brush("#8D343B") : FluentUi.Brush("#EBA5A7");
+            Brush track = contrast ? SystemColors.GrayTextBrush : light ? FluentUi.Brush("#CDD9E8") : StrokeBrush;
+            Brush fill = contrast ? SystemColors.HighlightBrush : light ? FluentUi.Brush("#277760") : FluentUi.Green;
+
+            var contents = new StackPanel { Width = 280 };
+            contents.DataContextChanged += delegate(object sender, DependencyPropertyChangedEventArgs e)
+            {
+                contents.Children.Clear();
+                ReminderChipSummary summary = e.NewValue as ReminderChipSummary;
+                if (summary == null) return;
+                var today = Text(UiLanguage.T("Сегодня", "Today"), 13, foreground);
+                today.FontWeight = FontWeights.SemiBold;
+                contents.Children.Add(today);
+                var row = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
+                if (summary.Percent.HasValue)
+                {
+                    TextBlock percent = Text(summary.Percent.Value + "%", 12, foreground);
+                    percent.FontWeight = FontWeights.SemiBold;
+                    DockPanel.SetDock(percent, Dock.Right);
+                    row.Children.Add(percent);
+                }
+                row.Children.Add(Text(summary.Tally, 12, muted));
+                contents.Children.Add(row);
+                if (summary.Total > 0)
+                {
+                    var line = new Grid { Height = 4, Background = track, Margin = new Thickness(0, 6, 0, 0) };
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(summary.Completed, GridUnitType.Star) });
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(summary.Remaining, GridUnitType.Star) });
+                    line.Children.Add(new Border { Background = fill });
+                    contents.Children.Add(line);
+                }
+                if (summary.NextAt.HasValue)
+                {
+                    var upcoming = Text(summary.Upcoming, 12, foreground);
+                    upcoming.TextWrapping = TextWrapping.Wrap;
+                    upcoming.Margin = new Thickness(0, 9, 0, 0);
+                    contents.Children.Add(upcoming);
+                }
+                if (summary.Overdue > 0)
+                {
+                    var past = Text(summary.OverdueCaption, 12, overdue);
+                    past.Margin = new Thickness(0, 7, 0, 0);
+                    contents.Children.Add(past);
+                }
+            };
+            contents.SetBinding(FrameworkElement.DataContextProperty, new System.Windows.Data.Binding("Tag") {
+                Source = _remindersChipText, Mode = System.Windows.Data.BindingMode.OneWay
+            });
+
+            button.ToolTip = new ToolTip {
+                Content = contents, Placement = System.Windows.Controls.Primitives.PlacementMode.Top,
+                Padding = new Thickness(10, 8, 10, 8),
+                Background = contrast ? SystemColors.WindowBrush : light ? FluentUi.Brush("#F5F8FC") : FluentUi.SurfaceRaised,
+                Foreground = foreground, BorderBrush = track, BorderThickness = new Thickness(1)
+            };
+            // A native Button owns a normal tooltip, so tab focus and pointer
+            // hover work without a separate focus trap or timer.
+            ToolTipService.SetShowsToolTipOnKeyboardFocus(button, true);
+            ToolTipService.SetShowDuration(button, 15000);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(button, "reminder-chip");
+            button.SetBinding(System.Windows.Automation.AutomationProperties.NameProperty,
+                new System.Windows.Data.Binding("Text") { Source = _remindersChipText });
+            button.SetBinding(System.Windows.Automation.AutomationProperties.HelpTextProperty,
+                new System.Windows.Data.Binding("ToolTip") { Source = _remindersChipText });
         }
 
         // Hourly occurrences become one-off rows. New rows carry a snapshot;
@@ -2278,16 +2403,15 @@ namespace AppShelf
             internal DateTime Date;
             internal readonly List<PlanSlot> Slots = new List<PlanSlot>();
             internal int Completed;
-            internal int? Percent
-            {
-                get
-                {
-                    if (Slots.Count == 0) return null;
-                    if (Completed == 0 || Completed == Slots.Count) return Completed == 0 ? 0 : 100;
-                    return Math.Min(99, Math.Max(1, (int)Math.Round(100.0 * Completed / Slots.Count,
-                        MidpointRounding.AwayFromZero)));
-                }
-            }
+            internal int? Percent { get { return CompletionPercent(Completed, Slots.Count); } }
+        }
+
+        private static int? CompletionPercent(int completed, int total)
+        {
+            if (total == 0) return null;
+            if (completed == 0 || completed == total) return completed == 0 ? 0 : 100;
+            return Math.Min(99, Math.Max(1, (int)Math.Round(100.0 * completed / total,
+                MidpointRounding.AwayFromZero)));
         }
 
         internal sealed class ReminderPlan
