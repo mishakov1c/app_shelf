@@ -507,22 +507,21 @@ public static class WorkoutJournalProbe
         Check(badPage && badHost,provider + " rejects partial inventory and foreign hosts before any transfer");
     }
 
-    private static void VerifyCredentialScope(MainWindow main, object saved, bool dav)
+    private static void VerifyCredentialScope(object saved, bool dav)
     {
         Type settingsType = saved.GetType();
-        var provider = new ComboBox { ItemsSource = new [] {"A","B","C","D"} };
-        provider.SelectedIndex = dav ? 3 : 2;
-        var folder = new TextBox { Text = (string)settingsType.GetField("FolderUrl").GetValue(saved) };
-        var user = new TextBox { Text = (string)settingsType.GetField("Username").GetValue(saved) };
-        var input = new PasswordBox();
-        MethodInfo form = typeof(MainWindow).GetMethod("ReadReminderSyncForm",Private);
+        int provider = dav ? 1 : 2; // Actual shared settings indices: Nextcloud/WebDAV and Yandex Disk.
+        string folder = (string)settingsType.GetField("FolderUrl").GetValue(saved);
+        string user = (string)settingsType.GetField("Username").GetValue(saved);
+        MethodInfo form = typeof(MainWindow).GetMethod("ReadReminderSyncForm",Static);
+        if (form == null) throw new MissingMethodException("Shared cloud form parser.");
         MethodInfo identity = Host.GetType("AppShelf.Workouts.WorkoutEndpoint",true).GetMethod("BindingIdentity",Static);
         const string deviceId = "00000000-0000-4000-8000-000000000033";
         FieldInfo envelope = settingsType.GetField("ProtectedPassword");
         Func<object,string> scope = settings => (string)identity.Invoke(null,
-            new object[] {folder.Text,user.Text,deviceId,envelope.GetValue(settings)});
-        object[] args = {provider,folder,user,input,saved};
-        object unchanged = form.Invoke(main,args);
+            new object[] {folder,user,deviceId,envelope.GetValue(settings)});
+        object[] args = {provider,folder,user,"",saved,null};
+        object unchanged = form.Invoke(null,args);
         // Same DataContract serializer as Settings.Save(), kept in memory so
         // the launcher never gets a configured account or background request.
         var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(settingsType);
@@ -532,15 +531,33 @@ public static class WorkoutJournalProbe
             buffer.Position = 0;
             unchanged = serializer.ReadObject(buffer);
         }
-        input.Password = "replacement-synthetic";
-        object replaced = form.Invoke(main,args);
-        input.Clear();
+        args[3] = "replacement-synthetic";
+        object replaced = form.Invoke(null,args);
         Check(Object.Equals(envelope.GetValue(unchanged),envelope.GetValue(saved)) &&
             scope(unchanged) == scope(saved) && scope(replaced) != scope(saved),
             (dav ? "WebDAV" : "Yandex Disk") + " real settings form preserves opt-in on an ordinary save but renews it after credential change");
+        if (!dav)
+        {
+            const string publicId = "synthetic-public-app-client";
+            long expires = DateTime.UtcNow.AddMinutes(5).Ticks;
+            args[3] = "";
+            args[5] = Activator.CreateInstance(Host.GetType("AppShelf.YandexOAuthGrant",true),Private,null,
+                new object[] {publicId,"synthetic-browser-token",expires},null);
+            object browser = form.Invoke(null,args);
+            using (var buffer = new MemoryStream())
+            {
+                serializer.WriteObject(buffer,browser);
+                buffer.Position = 0;
+                browser = serializer.ReadObject(buffer);
+            }
+            Check(scope(browser) != scope(saved) &&
+                (string)settingsType.GetField("YandexPublicClient").GetValue(browser) == publicId &&
+                (long)settingsType.GetField("YandexAccessExpiresUtc").GetValue(browser) == expires,
+                "Browser sign-in preserves only the shared settings and requires renewed workout consent");
+        }
     }
 
-    private static void ProviderPaths(MainWindow main)
+    private static void ProviderPaths()
     {
         // Synthetic credentials and a recording transport only.
         string marker = "ph-space-v1.json", name = "phw1-00000000-0000-4000-8000-000000000010.json";
@@ -563,7 +580,7 @@ public static class WorkoutJournalProbe
                 ObjectAddress(child,dav,marker) == null && ObjectAddress(child,dav,"../" + name) == null,
                 provider + " parent and workout folders have disjoint addressing policies");
             ProviderRequests(settings,dav,name);
-            VerifyCredentialScope(main,settings,dav);
+            VerifyCredentialScope(settings,dav);
         }
     }
 
@@ -986,7 +1003,7 @@ public static class WorkoutJournalProbe
             "restart and language change preserve optional rest");
         SameDay(w);
         DenseChart(w);
-        ProviderPaths(main);
+        ProviderPaths();
         CloudRoute(main, w);
         w.Close(); main.Close();
     }
