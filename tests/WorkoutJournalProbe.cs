@@ -631,10 +631,13 @@ public static class WorkoutJournalProbe
                 "unbound reminder shortcut opens the preview explanation, not a transfer");
             Modal(delegate { Click(Tagged<Button>(settings,"SyncManage")); },delegate(Window connection)
             {
+                var check = Tagged<Button>(connection, "CloudCheck");
+                var preview = Tagged<Button>(connection, "CloudContinue");
                 Check(Logical<PasswordBox>(connection).Count() == 1 &&
-                    !Logical<CheckBox>(connection).Any(x=>Object.Equals(x.Tag,"ReminderSyncAuto")) &&
-                    !Caption(connection,T("Подключить и объединить","Connect and merge")).IsEnabled,
-                    "account dialog cannot merge before preview and has no duplicate auto switch");
+                    !Logical<CheckBox>(connection).Any(x => Object.Equals(x.Tag, "ReminderSyncAuto")) &&
+                    check.IsVisible && preview.IsVisible && !Object.ReferenceEquals(check, preview) &&
+                    !Logical<Button>(connection).Any(x => Object.Equals(x.Tag, "CloudConfirm")),
+                    "account dialog separates read-only check and preview, with no premature merge or duplicate auto switch");
                 Click(Caption(connection,T("Закрыть","Close")));
             },"AppShelf — " + T("Подключение облака","Cloud connection"));
         });

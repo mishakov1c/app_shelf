@@ -106,7 +106,13 @@ jobs:
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           if ($env:APPSHELF_CLOUD_SHOTS) {
             # The feature's expensive native UI gate runs first, once, with the full suite unchanged.
-            $tests = @($tests | Sort-Object @{ Expression = { if ($_.Name -eq 'Package6Ui.Tests.ps1') { 0 } else { 1 } } }, Name)
+            $tests = @($tests | Sort-Object @{ Expression = {
+              switch ($_.Name) {
+                'Package6Ui.Tests.ps1' { 0 }
+                'WorkoutJournal.Tests.ps1' { 1 }
+                default { 2 }
+              }
+            } }, Name)
           }
           foreach ($test in $tests) {
             Write-Host "START $($test.Name)"
@@ -130,11 +136,16 @@ jobs:
             Write-Host $out.Result
             Write-Host $err.Result
             if ($process.ExitCode -ne 0) { throw "FAIL $($test.Name) (exit $($process.ExitCode))" }
+            if ($env:APPSHELF_CLOUD_SHOTS -and $test.Name -eq 'Package6Ui.Tests.ps1') {
+              $images = @(Get-ChildItem -LiteralPath $env:APPSHELF_CLOUD_SHOTS -Filter '*.png')
+              if ($images.Count -ne 13) { throw "Expected 13 synthetic cloud dialog images" }
+              'APPSHELF_CLOUD_SHOTS_VERIFIED=yes' >> $env:GITHUB_ENV
+            }
             Write-Host "PASS $($test.Name)"
           }
 
       - name: Upload synthetic WPF cloud dialog images
-        if: github.ref_name == 'feature/cloud-connection-dialogs' && success()
+        if: always() && github.ref_name == 'feature/cloud-connection-dialogs' && env.APPSHELF_CLOUD_SHOTS_VERIFIED == 'yes'
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-cloud-dialogs-${{ github.sha }}

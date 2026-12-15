@@ -4668,11 +4668,11 @@ public static class Package6Tests
                             if (en)
                             {
                                 cloud.Width = 390; cloud.Height = 320;
-                                CloudShot(cloud, "02-mail-light-narrow-150", 1.5);
+                                CloudShot(cloud, "02-mail-legacy-light-narrow-150", 1.5);
                             }
                             else
                             {
-                                CloudShot(cloud, "01-mail-dark", 1);
+                                CloudShot(cloud, "01-mail-legacy-dark", 1);
                                 var tone = (SolidColorBrush)secret.Background;
                                 Assert(tone.Color.R < 65 && ((SolidColorBrush)secret.Foreground).Color.R > 180,
                                     "PasswordBox light background or unreadable foreground in dark theme");
@@ -4734,6 +4734,7 @@ public static class Package6Tests
                     {
                         if (provider == 2) FillCloud(cloud, provider, true);
                         FillCloud(cloud, provider, false);
+                        if (provider == 0) CloudShot(cloud, "13-mail-setup-dark", 1);
                         if (provider == 1) CloudShot(cloud, "05-webdav-light", 1.25);
                         if (provider == 2) CloudShot(cloud, "06-yandex-signed-in-dark", 1);
                         var check = CloudTag<Button>(cloud, "CloudCheck");
