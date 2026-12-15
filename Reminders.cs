@@ -4968,6 +4968,7 @@ namespace AppShelf
 
         internal static string SafeReminderSyncError(Exception error)
         {
+            if (error is YandexOAuthException) return YandexOAuthMessage(error);
             string message = error.Message ?? "";
             var match = System.Text.RegularExpressions.Regex.Match(message, @"HTTP (\d{3})");
             if (match.Success)
@@ -5009,32 +5010,43 @@ namespace AppShelf
             return path;
         }
 
-        private ReminderSyncSettings ReadReminderSyncForm(ComboBox provider, TextBox folder, TextBox login,
-            PasswordBox secret, ReminderSyncSettings existing)
+        internal static ReminderSyncSettings ReadReminderSyncForm(int provider, string folder, string login,
+            string password, ReminderSyncSettings existing, YandexOAuthGrant oauth)
         {
-            string providerId = provider.SelectedIndex == 2 ? "yandex" : "webdav";
-            string url = (folder.Text ?? "").Trim();
-            if (provider.SelectedIndex == 0 && !String.IsNullOrWhiteSpace(url) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                url = "https://webdav.cloud.mail.ru/" + String.Join("/", Array.ConvertAll<string,string>(url.Trim('/').Split('/'), Uri.EscapeDataString)) + "/";
-            if (provider.SelectedIndex == 0 && !url.StartsWith("https://webdav.cloud.mail.ru/", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException(UiLanguage.T("Укажите имя папки Mail.ru.", "Enter the Mail.ru folder name."));
-            string user = providerId == "yandex" ? "yandex" : (login.Text ?? "").Trim();
+            string providerId = provider == 2 ? "yandex" : "webdav";
+            string url = (folder ?? "").Trim();
+            if (provider == 0)
+            {
+                try { url = ReminderMailFolder.ToAddress(folder, existing != null && existing.Provider == "webdav" ? existing.FolderUrl : null); }
+                catch (Exception error)
+                {
+                    if (!(error is InvalidDataException || error is UriFormatException)) throw;
+                    throw new InvalidDataException(UiLanguage.T("Укажите имя папки Mail.ru, например AppShelf.",
+                        "Enter a Mail.ru folder name, for example AppShelf."));
+                }
+            }
+            string user = providerId == "yandex" ? "yandex" : (login ?? "").Trim();
             if (String.IsNullOrWhiteSpace(url)) throw new InvalidDataException(UiLanguage.T("Укажите адрес папки в облаке.", "Enter the cloud folder URL."));
-            string protectedPassword = null;
-            string password = secret.Password;
-            if (!String.IsNullOrEmpty(password)) protectedPassword = ReminderSyncSecret.Protect(password);
+            var settings = new ReminderSyncSettings { Version = 1, Provider = providerId, FolderUrl = url, Username = user };
+            if (!String.IsNullOrEmpty(password)) settings.ProtectedPassword = ReminderSyncSecret.Protect(password);
+            else if (provider == 2 && oauth != null)
+            {
+                settings.ProtectedPassword = oauth.ProtectedToken;
+                settings.YandexPublicClient = oauth.ClientId;
+                settings.YandexAccessExpiresUtc = oauth.ExpiresUtc;
+            }
             else if (existing != null && existing.Provider == providerId &&
                 existing.FolderUrl == url && existing.Username == user)
-                protectedPassword = existing.ProtectedPassword;
-            if (String.IsNullOrWhiteSpace(protectedPassword))
-                throw new InvalidDataException(providerId == "yandex"
-                    ? UiLanguage.T("Укажите OAuth-токен Яндекс Диска.", "Enter the Yandex Disk OAuth token.")
-                    : UiLanguage.T("Укажите пароль приложения WebDAV.", "Enter the WebDAV app password."));
-            var settings = new ReminderSyncSettings
             {
-                Version = 1, Provider = providerId, FolderUrl = url, Username = user,
-                ProtectedPassword = protectedPassword
-            };
+                settings.ProtectedPassword = existing.ProtectedPassword;
+                settings.YandexPublicClient = existing.YandexPublicClient;
+                settings.YandexAccessExpiresUtc = existing.YandexAccessExpiresUtc;
+            }
+            if (String.IsNullOrWhiteSpace(settings.ProtectedPassword))
+                throw new InvalidDataException(providerId == "yandex"
+                    ? UiLanguage.T("Войдите через браузер или введите OAuth-токен Яндекс Диска.",
+                        "Sign in through the browser or enter a Yandex Disk OAuth token.")
+                    : UiLanguage.T("Укажите пароль приложения WebDAV.", "Enter the WebDAV app password."));
             settings.CreateStore(); // Validate URL/login/secret before saving.
             return settings;
         }
@@ -5078,7 +5090,7 @@ namespace AppShelf
         private static string SyncFolderSummary(ReminderSyncSettings config)
         {
             string provider = config.Provider == "yandex" ? UiLanguage.T("Яндекс Диск", "Yandex Disk") :
-                config.FolderUrl.StartsWith("https://webdav.cloud.mail.ru/", StringComparison.OrdinalIgnoreCase)
+                ReminderMailFolder.IsAddress(config.FolderUrl)
                     ? UiLanguage.T("Облако Mail.ru", "Mail.ru Cloud") : "WebDAV";
             string leaf = "";
             Uri uri;
@@ -5258,6 +5270,171 @@ namespace AppShelf
             });
         }
 
+        private static string YandexOAuthMessage(Exception error)
+        {
+            var oauth = error as YandexOAuthException;
+            if (oauth == null)
+                return UiLanguage.T("Не удалось войти в Яндекс.", "Could not sign in to Yandex.");
+            switch (oauth.Issue)
+            {
+                case YandexOAuthIssue.ClientId:
+                    return UiLanguage.T("Укажите публичный Client ID приложения Яндекса.", "Enter the Yandex app's public Client ID.");
+                case YandexOAuthIssue.Port:
+                    return UiLanguage.T("Локальный порт недоступен. Выберите вход с кодом из браузера.",
+                        "The local port is unavailable. Choose the browser-code option.");
+                case YandexOAuthIssue.Browser:
+                    return UiLanguage.T("Не удалось открыть браузер по умолчанию.", "Could not open your default browser.");
+                case YandexOAuthIssue.Expired:
+                    return UiLanguage.T("Срок действия входа истёк. Войдите в Яндекс снова.",
+                        "The sign-in expired. Sign in to Yandex again.");
+                case YandexOAuthIssue.Code:
+                    return UiLanguage.T("Введите одноразовый код из браузера.", "Enter the one-time code from the browser.");
+                case YandexOAuthIssue.Denied:
+                    return UiLanguage.T("Доступ в браузере не подтверждён.", "Access was not authorized in the browser.");
+                default:
+                    return UiLanguage.T("Яндекс не выдал доступ. Проверьте Client ID, адрес возврата и права или войдите снова.",
+                        "Yandex did not issue access. Check the Client ID, redirect address and permissions, or sign in again.");
+            }
+        }
+
+        // The injected operations are used by the Windows UI regression. The
+        // real entry always supplies a browser and the fixed HTTPS endpoint.
+        internal YandexOAuthGrant ShowYandexSignIn(Window owner, string publicClientId, Action<Uri> open,
+            Func<string, CancellationToken, byte[]> post)
+        {
+            Window dialog = NewReminderWindow(UiLanguage.T("Вход на Яндекс Диск", "Yandex Disk sign-in"), 550, 475);
+            dialog.Owner = owner;
+            dialog.MinHeight = 365;
+            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            FluentUi.StyleSettingsScroll(scroll);
+            dialog.Content = scroll;
+            var body = new StackPanel { Margin = new Thickness(18) };
+            scroll.Content = body;
+            body.Children.Add(SyncCaption(UiLanguage.T(
+                "AppShelf откроет Яндекс в вашем браузере. Пароль Яндекса в AppShelf не вводится.",
+                "AppShelf opens Yandex in your browser. You do not enter your Yandex password in AppShelf.")));
+            body.Children.Add(SyncCaption(UiLanguage.T("Публичный Client ID приложения", "Public app Client ID")));
+            var id = new TextBox { Text = publicClientId ?? "", MaxLength = 80, Tag = "YandexClientId",
+                MinHeight = 30, Margin = new Thickness(0, 2, 0, 8) };
+            body.Children.Add(id);
+            var setup = SyncButton("YandexRegistration", UiLanguage.T("Где взять Client ID", "Where to find the Client ID"));
+            setup.Click += delegate
+            {
+                try { open(new Uri("https://yandex.ru/dev/id/doc/ru/register-auth")); }
+                catch (Exception error) { /* Only a fixed link leaves this dialog. */ id.ToolTip = YandexOAuthMessage(error); }
+            };
+            body.Children.Add(setup);
+            var codeMode = new CheckBox { Tag = "YandexCodeMode", Foreground = WhiteBrush,
+                Content = UiLanguage.T("Ввести код из браузера вместо автоматического возврата",
+                    "Enter a browser code instead of returning automatically"),
+                Margin = new Thickness(0, 10, 0, 5) };
+            body.Children.Add(codeMode);
+            var redirect = SyncCaption("");
+            body.Children.Add(redirect);
+            var codeInput = new PasswordBox { Tag = "YandexOneTimeCode", MaxLength = 1024, MinHeight = 30,
+                Margin = new Thickness(0, 3, 0, 6), Visibility = Visibility.Collapsed };
+            System.Windows.Automation.AutomationProperties.SetName(codeInput,
+                UiLanguage.T("Одноразовый код из браузера", "One-time code from the browser"));
+            body.Children.Add(codeInput);
+            var status = SyncCaption("");
+            status.Tag = "YandexSignInStatus";
+            body.Children.Add(status);
+            var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            body.Children.Add(actions);
+            var start = SyncButton("YandexStart", UiLanguage.T("Открыть браузер", "Open browser"));
+            start.Margin = new Thickness(0, 0, 6, 6);
+            actions.Children.Add(start);
+            var redeem = SyncButton("YandexRedeem", UiLanguage.T("Подтвердить код", "Confirm code"));
+            redeem.Margin = new Thickness(0, 0, 6, 6);
+            actions.Children.Add(redeem);
+            var cancel = SyncButton("YandexCancel", UiLanguage.T("Отмена", "Cancel"));
+            cancel.Margin = new Thickness(0, 0, 6, 6);
+            cancel.Click += delegate { dialog.Close(); };
+            actions.Children.Add(cancel);
+
+            var cancellation = new CancellationTokenSource();
+            bool working = false, closed = false;
+            YandexOAuthAttempt screenAttempt = null;
+            YandexOAuthGrant grant = null;
+            Action refresh = delegate
+            {
+                bool screen = codeMode.IsChecked == true;
+                redirect.Text = UiLanguage.T("Адрес возврата в регистрации: ", "Registered redirect address: ") +
+                    (screen ? YandexOAuthAttempt.ScreenRedirect : YandexOAuthAttempt.LoopbackRedirect);
+                codeInput.Visibility = redeem.Visibility = screen && screenAttempt != null ? Visibility.Visible : Visibility.Collapsed;
+                id.IsEnabled = codeMode.IsEnabled = start.IsEnabled = setup.IsEnabled = !working;
+                codeInput.IsEnabled = redeem.IsEnabled = !working;
+            };
+            codeMode.Click += delegate { screenAttempt = null; codeInput.Clear(); status.Text = ""; refresh(); };
+            id.TextChanged += delegate { screenAttempt = null; codeInput.Clear(); status.Text = ""; refresh(); };
+            Action<Func<YandexOAuthGrant>> background = delegate(Func<YandexOAuthGrant> operation)
+            {
+                working = true;
+                refresh();
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    YandexOAuthGrant result = null;
+                    Exception failure = null;
+                    try { result = operation(); }
+                    catch (Exception error) { failure = error; }
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        working = false;
+                        if (closed) { cancellation.Dispose(); return; }
+                        if (result != null) { grant = result; dialog.DialogResult = true; return; }
+                        status.Text = YandexOAuthMessage(failure);
+                        screenAttempt = null;
+                        codeInput.Clear();
+                        refresh();
+                    }));
+                });
+            };
+            start.Click += delegate
+            {
+                try
+                {
+                    bool typedCode = codeMode.IsChecked == true;
+                    var attempt = new YandexOAuthAttempt(id.Text, typedCode);
+                    if (typedCode)
+                    {
+                        open(attempt.AuthorizationUri);
+                        screenAttempt = attempt;
+                        codeInput.Clear();
+                        status.Text = UiLanguage.T("Скопируйте одноразовый код со страницы Яндекса и введите его здесь.",
+                            "Copy the one-time code shown on the Yandex page and enter it here.");
+                        refresh();
+                        codeInput.Focus();
+                    }
+                    else
+                    {
+                        status.Text = UiLanguage.T("Подтвердите доступ в браузере. Ожидаем возврат в AppShelf…",
+                            "Approve access in your browser. Waiting to return to AppShelf…");
+                        background(delegate { return attempt.SignInLoopback(open, cancellation.Token, post); });
+                    }
+                }
+                catch (Exception error) { status.Text = YandexOAuthMessage(error); }
+            };
+            redeem.Click += delegate
+            {
+                var attempt = screenAttempt;
+                if (attempt == null || working) return;
+                string code = codeInput.Password;
+                if (String.IsNullOrWhiteSpace(code))
+                {
+                    status.Text = YandexOAuthMessage(new YandexOAuthException(YandexOAuthIssue.Code));
+                    return;
+                }
+                codeInput.Clear();
+                status.Text = UiLanguage.T("Проверяем код…", "Checking the code…");
+                background(delegate { return attempt.Redeem(code, cancellation.Token, post); });
+            };
+            dialog.Closed += delegate { closed = true; cancellation.Cancel(); codeInput.Clear(); screenAttempt = null; };
+            refresh();
+            dialog.ShowDialog();
+            if (!working) cancellation.Dispose();
+            return grant;
+        }
+
         private void ShowCloudConnection(Window owner)
         {
             if (_reminderSyncWindow != null)
@@ -5269,6 +5446,8 @@ namespace AppShelf
             try { connectionState[0] = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.HasSyncBinding(); }); }
             catch (Exception error) { ConfigStore.Log(new IOException(SafeReminderSyncError(error))); }
             ReminderSyncSettings existing = ReminderSyncSettings.Load();
+            YandexOAuthGrant oauth = null;
+            bool connecting = false;
 
             Window dialog = NewReminderWindow(UiLanguage.T("Подключение облака", "Cloud connection"), 600, 610);
             dialog.MinHeight = 430;
@@ -5297,17 +5476,23 @@ namespace AppShelf
             ComboBox provider = new ComboBox { MinHeight = 33, Margin = new Thickness(0, 3, 0, 10) };
             provider.Items.Add(UiLanguage.T("Mail.ru Облако (WebDAV)", "Mail.ru Cloud (WebDAV)"));
             provider.Items.Add("Nextcloud");
-            provider.Items.Add(UiLanguage.T("Яндекс Диск (OAuth-токен)", "Yandex Disk (OAuth token)"));
+            provider.Items.Add(UiLanguage.T("Яндекс Диск", "Yandex Disk"));
             provider.Items.Add(UiLanguage.T("Другой WebDAV", "Other WebDAV"));
             provider.SelectedIndex = existing != null && existing.Provider == "yandex" ? 2 :
-                existing != null && (existing.FolderUrl ?? "").StartsWith("https://webdav.cloud.mail.ru/", StringComparison.OrdinalIgnoreCase) ? 0 : 3;
+                existing != null && ReminderMailFolder.IsAddress(existing.FolderUrl) ? 0 : 3;
+            provider.Tag = "CloudProvider";
+            int lastProvider = provider.SelectedIndex;
+            var folderDrafts = new string[provider.Items.Count];
             body.Children.Add(provider);
 
             TextBlock folderLabel = Text(UiLanguage.T("Папка WebDAV", "WebDAV folder"), 12, MutedBrush);
             body.Children.Add(folderLabel);
             TextBox folder = new TextBox { MinHeight = 30, Margin = new Thickness(0, 3, 0, 10) };
-            folder.Text = existing == null ? "" : existing.FolderUrl;
+            folder.Tag = "CloudFolder";
+            folder.Text = existing == null ? "" : lastProvider == 0 ? ReminderMailFolder.Display(existing.FolderUrl) : existing.FolderUrl;
             body.Children.Add(folder);
+            TextBlock folderHint = SyncCaption("");
+            body.Children.Add(folderHint);
 
             TextBlock loginLabel = Text(UiLanguage.T("Логин", "Login"), 12, MutedBrush);
             body.Children.Add(loginLabel);
@@ -5319,22 +5504,93 @@ namespace AppShelf
             body.Children.Add(secretLabel);
             PasswordBox secret = new PasswordBox { MinHeight = 30, Margin = new Thickness(0, 3, 0, 4) };
             body.Children.Add(secret);
-            TextBlock secretHint = Text(existing == null
-                ? UiLanguage.T("Пароль хранится локально и защищён Windows DPAPI.", "The password is stored locally and protected by Windows DPAPI.")
-                : UiLanguage.T("Оставьте поле пустым, чтобы сохранить прежний пароль.", "Leave empty to keep the saved password."), 11, MutedBrush);
+            TextBlock secretHint = Text("", 11, MutedBrush);
             secretHint.TextWrapping = TextWrapping.Wrap;
             body.Children.Add(secretHint);
+            var mailPassword = SyncButton("CloudMailPassword", UiLanguage.T("Создать пароль приложения…", "Create an app password…"));
+            mailPassword.Margin = new Thickness(0, 6, 0, 5);
+            mailPassword.Click += delegate
+            {
+                try { YandexOAuthAttempt.OpenBrowser(new Uri(ReminderMailFolder.AppPasswordPage)); }
+                catch (Exception)
+                {
+                    if (_reminderSyncStatus != null) _reminderSyncStatus.Text = UiLanguage.T(
+                        "Не удалось открыть страницу Mail.ru.", "Could not open the Mail.ru page.");
+                }
+            };
+            body.Children.Add(mailPassword);
+            var yandexSignIn = SyncButton("CloudYandexSignIn", UiLanguage.T("Войти через браузер…", "Sign in with browser…"));
+            yandexSignIn.Margin = new Thickness(0, 6, 0, 5);
+            body.Children.Add(yandexSignIn);
+            var oauthNote = SyncCaption("");
+            body.Children.Add(oauthNote);
 
             Action updateProvider = delegate
             {
                 bool yandex = provider.SelectedIndex == 2;
-                login.IsEnabled = !yandex;
-                secretLabel.Text = yandex ? UiLanguage.T("OAuth-токен", "OAuth token") : UiLanguage.T("Пароль приложения", "App password");
+                bool mail = provider.SelectedIndex == 0;
+                login.IsEnabled = !yandex && !connecting;
+                loginLabel.Text = mail ? UiLanguage.T("Адрес почты Mail", "Mail email address") : UiLanguage.T("Логин", "Login");
+                loginLabel.Visibility = login.Visibility = yandex ? Visibility.Collapsed : Visibility.Visible;
+                provider.IsEnabled = folder.IsEnabled = secret.IsEnabled = yandexSignIn.IsEnabled = mailPassword.IsEnabled = !connecting;
+                mailPassword.Visibility = mail ? Visibility.Visible : Visibility.Collapsed;
+                yandexSignIn.Visibility = oauthNote.Visibility = yandex ? Visibility.Visible : Visibility.Collapsed;
+                secretLabel.Text = yandex ? UiLanguage.T("OAuth-токен (вручную)", "OAuth token (manual)") :
+                    UiLanguage.T("Пароль приложения", "App password");
+                secretHint.Text = existing == null ? "" : yandex
+                    ? UiLanguage.T("Оставьте поле пустым, чтобы сохранить прежний вход.", "Leave empty to keep the saved sign-in.")
+                    : UiLanguage.T("Для прежней папки и логина пароль можно не вводить повторно.",
+                        "For the saved folder and login, you do not need to re-enter the password.");
+                secretHint.Visibility = String.IsNullOrEmpty(secretHint.Text) ? Visibility.Collapsed : Visibility.Visible;
                 folderLabel.Text = yandex ? UiLanguage.T("Папка на Диске", "Disk folder") :
-                    provider.SelectedIndex == 0 ? UiLanguage.T("Имя папки Mail.ru", "Mail.ru folder name") : UiLanguage.T("HTTPS-папка WebDAV", "HTTPS WebDAV folder");
-                folder.ToolTip = yandex ? "disk:/AppShelf" : "https://webdav.cloud.mail.ru/AppShelf/";
+                    mail ? UiLanguage.T("Имя папки Mail.ru", "Mail.ru folder name") : UiLanguage.T("HTTPS-папка WebDAV", "HTTPS WebDAV folder");
+                folder.ToolTip = yandex ? "disk:/AppShelf" : mail ? "AppShelf" : "https://cloud.example.com/dav/AppShelf/";
+                folderHint.Visibility = mail ? Visibility.Visible : Visibility.Collapsed;
+                folderHint.Text = existing != null && ReminderMailFolder.IsAddress(existing.FolderUrl) &&
+                    String.IsNullOrEmpty(ReminderMailFolder.Display(existing.FolderUrl))
+                        ? UiLanguage.T("Пустое поле сохранит прежнюю папку. Для новой укажите имя относительно корня.",
+                            "An empty field keeps the saved folder. To change it, enter the name relative to the root.")
+                        : UiLanguage.T("Относительно корня, например AppShelf или Семья/AppShelf. Не URL и не путь Windows.",
+                            "Relative to the root, e.g. AppShelf or Family/AppShelf. Not a URL or a Windows path.");
+                if (!yandex) oauthNote.Text = "";
+                else if (oauth != null)
+                    oauthNote.Text = UiLanguage.T("Доступ получен. Проверьте папку перед сохранением подключения.",
+                        "Access obtained. Check the folder before saving the connection.");
+                else if (existing != null && existing.YandexAccessExpiresUtc > 0)
+                    oauthNote.Text = existing.YandexAccessExpiresUtc <= DateTime.UtcNow.Ticks
+                        ? UiLanguage.T("Срок действия входа истёк. Войдите через браузер снова.",
+                            "Sign-in has expired. Sign in with the browser again.")
+                        : UiLanguage.T("Вход через браузер уже сохранён.", "Browser sign-in is already saved.");
+                else oauthNote.Text = UiLanguage.T("Можно войти в браузере или оставить прежний способ с токеном.",
+                    "Use browser sign-in or keep using a token.");
             };
-            provider.SelectionChanged += delegate { updateProvider(); };
+            provider.SelectionChanged += delegate
+            {
+                int next = provider.SelectedIndex;
+                if (next < 0 || next == lastProvider) return;
+                folderDrafts[lastProvider] = folder.Text;
+                folder.Text = folderDrafts[next] ?? "";
+                lastProvider = next;
+                secret.Clear(); oauth = null;
+                updateProvider();
+            };
+            secret.PasswordChanged += delegate
+            {
+                if (!String.IsNullOrEmpty(secret.Password)) oauth = null;
+                updateProvider();
+            };
+            yandexSignIn.Click += delegate
+            {
+                var grant = ShowYandexSignIn(dialog, oauth != null ? oauth.ClientId : existing == null ? null : existing.YandexPublicClient,
+                    YandexOAuthAttempt.OpenBrowser, YandexOAuthAttempt.PostToken);
+                if (grant == null) return;
+                secret.Clear();
+                oauth = grant;
+                _reminderSyncPrepared = null;
+                if (_reminderSyncConfirm != null) _reminderSyncConfirm.IsEnabled = false;
+                if (_reminderSyncPreview != null) _reminderSyncPreview.Text = "";
+                updateProvider();
+            };
             updateProvider();
 
             _reminderSyncStatus = Text(connectionState[0] ? UiLanguage.T("Облако уже подключено.", "The cloud is already connected.") : "", 12, MutedBrush);
@@ -5395,7 +5651,18 @@ namespace AppShelf
             close.Click += delegate { dialog.Close(); };
             buttons.Children.Add(close);
 
-            bool connecting = false;
+            Action invalidatePreview = delegate
+            {
+                if (_reminderSyncPrepared == null || connecting) return;
+                _reminderSyncPrepared = null;
+                _reminderSyncConfirm.IsEnabled = false;
+                _reminderSyncPreview.Text = "";
+            };
+            folder.TextChanged += delegate { invalidatePreview(); };
+            login.TextChanged += delegate { invalidatePreview(); };
+            secret.PasswordChanged += delegate { invalidatePreview(); };
+            provider.SelectionChanged += delegate { invalidatePreview(); };
+
             dialog.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
             {
                 if (connecting && !_remindersShuttingDown) e.Cancel = true;
@@ -5403,6 +5670,7 @@ namespace AppShelf
             Action<bool> setBusy = delegate(bool busy)
             {
                 connecting = busy;
+                updateProvider();
                 if (!busy) ReleaseReminderSyncBusy();
                 else RefreshReminderConflictButton();
                 if (_reminderSyncWindow == null || _reminderSyncConfirm == null || _reminderSyncStatus == null) return;
@@ -5419,8 +5687,13 @@ namespace AppShelf
             preview.Click += delegate
             {
                 ReminderSyncSettings configured;
-                try { configured = ReadReminderSyncForm(provider, folder, login, secret, existing); }
-                catch (Exception error) { _reminderSyncStatus.Text = error.Message; return; }
+                try { configured = ReadReminderSyncForm(provider.SelectedIndex, folder.Text, login.Text, secret.Password, existing, oauth); }
+                catch (Exception error)
+                {
+                    _reminderSyncStatus.Text = error is YandexOAuthException ? YandexOAuthMessage(error) :
+                        error is InvalidDataException ? error.Message : SafeReminderSyncError(error);
+                    return;
+                }
                 if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0)
                 {
                     _reminderSyncStatus.Text = UiLanguage.T("Синхронизация уже выполняется.", "Synchronization is already running.");
@@ -5438,7 +5711,14 @@ namespace AppShelf
                             string checkText = UiLanguage.T("Подключение работает. Получено: ", "Connection works. Received: ") +
                                 result.Applied + UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".";
                             checkText += ReminderSyncConflictSummary(result);
+                            if (existing != null && existing.ProtectedPassword != configured.ProtectedPassword)
+                                checkText += UiLanguage.T(" Если включён обмен дневником, проверьте его отдельное подключение.",
+                                    " If journal sync was enabled, check its separate connection.");
                             SetReminderSyncStatus(checkText, true);
+                            Dispatcher.BeginInvoke(new Action(delegate
+                            {
+                                existing = configured; oauth = null; secret.Clear(); updateProvider();
+                            }));
                             ReloadRemindersAfterCloudSync();
                         }
                         catch (Exception error)
@@ -5464,6 +5744,7 @@ namespace AppShelf
                         configured.Save(); _reminderSyncSettings = configured;
                         Dispatcher.BeginInvoke(new Action(delegate
                         {
+                            existing = configured; oauth = null; secret.Clear();
                             _reminderSyncPrepared = prepared;
                             _reminderSyncPreview.Text = UiLanguage.T("Будет добавлено на этом ПК: ", "Added on this PC: ") + prepared.LocalAdditions +
                                 UiLanguage.T(". Будет отправлено в облако: ", ". Uploaded to the cloud: ") + prepared.RemoteAdditions +

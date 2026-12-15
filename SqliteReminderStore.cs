@@ -5,6 +5,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
+using System.Threading;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
@@ -649,6 +651,394 @@ namespace AppShelf
         }
     }
 
+    internal static class ReminderMailFolder
+    {
+        internal const string Root = "https://webdav.cloud.mail.ru/";
+        internal const string AppPasswordPage = "https://account.mail.ru/user/2-step-auth/passwords";
+
+        internal static bool IsAddress(string value)
+        {
+            Uri parsed;
+            return Uri.TryCreate(value, UriKind.Absolute, out parsed) && parsed.Scheme == Uri.UriSchemeHttps &&
+                String.Equals(parsed.Host, "webdav.cloud.mail.ru", StringComparison.OrdinalIgnoreCase) &&
+                parsed.IsDefaultPort && parsed.UserInfo.Length == 0 && parsed.Query.Length == 0 && parsed.Fragment.Length == 0;
+        }
+
+        internal static string Display(string saved)
+        {
+            if (!IsAddress(saved)) return "";
+            string[] parts = new Uri(saved).AbsolutePath.Trim('/').Split('/');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                parts[i] = Uri.UnescapeDataString(parts[i]);
+                if (!ValidSegment(parts[i])) return "";
+            }
+            return String.Join("/", parts);
+        }
+
+        private static bool ValidSegment(string text)
+        {
+            if (String.IsNullOrWhiteSpace(text) || text.Trim() == "." || text.Trim() == ".." ||
+                text.IndexOfAny(new[] { ':', '/', '\\', '<', '>', '"', '*', '|' }) >= 0) return false;
+            foreach (char c in text) if (Char.IsControl(c)) return false;
+            return true;
+        }
+
+        internal static string ToAddress(string text, string saved)
+        {
+            string raw = text ?? "";
+            // Round-trip the exact stored URL, including old escaped segments,
+            // nesting, casing, root-only targets or a nonstandard trailing slash.
+            if (IsAddress(saved) && String.Equals(raw, Display(saved), StringComparison.Ordinal)) return saved;
+            string name = raw.Trim().TrimEnd('/');
+            if (name.Length == 0 || name.Length > 1024) throw new InvalidDataException("Invalid Mail.ru folder name.");
+            var parts = name.Split('/');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (!ValidSegment(parts[i])) throw new InvalidDataException("Invalid Mail.ru folder name.");
+                parts[i] = Uri.EscapeDataString(parts[i]);
+            }
+            return Root + String.Join("/", parts) + "/";
+        }
+    }
+
+    internal enum YandexOAuthIssue { ClientId, Browser, Port, Expired, Code, Denied, Token }
+
+    internal sealed class YandexOAuthException : Exception
+    {
+        internal readonly YandexOAuthIssue Issue;
+        internal YandexOAuthException(YandexOAuthIssue issue) : base("Yandex OAuth: " + issue.ToString() + ".") { Issue = issue; }
+    }
+
+    internal sealed class YandexOAuthGrant
+    {
+        internal readonly string ClientId, ProtectedToken;
+        internal readonly long ExpiresUtc;
+        internal YandexOAuthGrant(string clientId, string accessToken, long expiresUtc)
+        {
+            ClientId = clientId;
+            ProtectedToken = ReminderSyncSecret.Protect(accessToken);
+            ExpiresUtc = expiresUtc;
+        }
+    }
+
+    // Desktop public client. Only an explicit action creates an attempt.
+    // No client secret, stored authorization code, refresh token or browser cookies.
+    internal sealed class YandexOAuthAttempt
+    {
+        internal const int CallbackPort = 49191;
+        internal const string CallbackPath = "/appshelf/oauth-return/";
+        internal const string LoopbackRedirect = "http://127.0.0.1:49191" + CallbackPath;
+        internal const string ScreenRedirect = "https://oauth.yandex.ru/verification_code";
+        internal const string Scope = "cloud_api:disk.read cloud_api:disk.write";
+        private const int ReplyLimit = 32768;
+        private const int HeaderLimit = 8192;
+        private readonly string clientId, state, verifier;
+        private readonly bool screen;
+        private readonly TimeSpan lifetime;
+        private readonly System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
+        private readonly int port;
+        private int used;
+
+        internal YandexOAuthAttempt(string id, bool screen) : this(id, screen, CallbackPort, TimeSpan.FromMinutes(5)) { }
+        internal YandexOAuthAttempt(string id, bool screen, int port, TimeSpan lifetime)
+        {
+            clientId = (id ?? "").Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(clientId, @"\A[A-Za-z0-9_-]{20,80}\z"))
+                throw new YandexOAuthException(YandexOAuthIssue.ClientId);
+            if (port < 1024 || port > 65535 || lifetime <= TimeSpan.Zero || lifetime > TimeSpan.FromMinutes(10))
+                throw new ArgumentOutOfRangeException();
+            this.port = port; this.lifetime = lifetime; this.screen = screen;
+            state = NewNonce(); verifier = NewNonce();
+        }
+
+        private static string NewNonce()
+        {
+            var bytes = new byte[32];
+            using (var random = System.Security.Cryptography.RandomNumberGenerator.Create()) random.GetBytes(bytes);
+            return Base64Url(bytes);
+        }
+
+        private static string Base64Url(byte[] bytes)
+        {
+            return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        }
+
+        internal static string Challenge(string value)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                return Base64Url(sha.ComputeHash(Encoding.ASCII.GetBytes(value)));
+        }
+
+        private string Host { get { return "127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture); } }
+        private string Redirect { get { return screen ? ScreenRedirect : "http://" + Host + CallbackPath; } }
+
+        internal Uri AuthorizationUri
+        {
+            get
+            {
+                return new Uri("https://oauth.yandex.ru/authorize?" + Form(
+                    "response_type", "code", "client_id", clientId, "redirect_uri", Redirect,
+                    "scope", Scope, "force_confirm", "yes", "state", state,
+                    "code_challenge", Challenge(verifier), "code_challenge_method", "S256"));
+            }
+        }
+
+        private static string Form(params string[] values)
+        {
+            var fields = new List<string>();
+            for (int i = 0; i < values.Length; i += 2)
+                fields.Add(Uri.EscapeDataString(values[i]) + "=" + Uri.EscapeDataString(values[i + 1]));
+            return String.Join("&", fields);
+        }
+
+        private void Check(CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (elapsed.Elapsed >= lifetime) throw new YandexOAuthException(YandexOAuthIssue.Expired);
+        }
+
+        private static bool CodeValid(string value)
+        {
+            if (String.IsNullOrEmpty(value) || value.Length > 1024) return false;
+            foreach (char c in value) if (c < '!' || c > '~') return false;
+            return true;
+        }
+
+        // Same code exchange for both documented flows. The caller passes only
+        // the displayed one-time code, never an access token or callback URL.
+        internal YandexOAuthGrant Redeem(string code, CancellationToken cancellation,
+            Func<string, CancellationToken, byte[]> post)
+        {
+            Check(cancellation);
+            string value = screen ? (code ?? "").Trim() : code;
+            if (!CodeValid(value) || Interlocked.Exchange(ref used, 1) != 0)
+                throw new YandexOAuthException(YandexOAuthIssue.Code);
+            byte[] json = null;
+            try
+            {
+                json = post(Form("grant_type", "authorization_code", "code", value,
+                    "client_id", clientId, "code_verifier", verifier), cancellation);
+                Check(cancellation);
+                if (json == null || json.Length == 0 || json.Length > ReplyLimit)
+                    throw new YandexOAuthException(YandexOAuthIssue.Token);
+                using (var stream = new MemoryStream(json, false))
+                {
+                    var reply = (TokenReply)new DataContractJsonSerializer(typeof(TokenReply)).ReadObject(stream);
+                    if (reply == null || !String.Equals(reply.Type, "bearer", StringComparison.OrdinalIgnoreCase) ||
+                        reply.Expires < 1 || !CodeValid(reply.Access))
+                        throw new YandexOAuthException(YandexOAuthIssue.Token);
+                    long utc = DateTime.UtcNow.Ticks;
+                    long seconds = Math.Min(reply.Expires, (DateTime.MaxValue.Ticks - utc) / TimeSpan.TicksPerSecond);
+                    return new YandexOAuthGrant(clientId, reply.Access, utc + seconds * TimeSpan.TicksPerSecond);
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (YandexOAuthException) { throw; }
+            catch (Exception) { throw new YandexOAuthException(YandexOAuthIssue.Token); }
+            finally { if (json != null) Array.Clear(json, 0, json.Length); }
+        }
+
+        [DataContract]
+        private sealed class TokenReply
+        {
+            [DataMember(Name = "access_token")] public string Access = null;
+            [DataMember(Name = "token_type")] public string Type = null;
+            [DataMember(Name = "expires_in")] public long Expires = 0;
+        }
+
+        internal static void OpenBrowser(Uri uri)
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
+            catch (Exception) { throw new YandexOAuthException(YandexOAuthIssue.Browser); }
+        }
+
+        internal static byte[] PostToken(string form, CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            NetworkTls.Configure();
+            var request = (HttpWebRequest)WebRequest.Create("https://oauth.yandex.ru/token");
+            request.Method = "POST";
+            request.AllowAutoRedirect = false;
+            request.Timeout = request.ReadWriteTimeout = 20000;
+            request.ContentType = "application/x-www-form-urlencoded";
+            request.Accept = "application/json";
+            byte[] data = Encoding.ASCII.GetBytes(form);
+            try
+            {
+                request.ContentLength = data.Length;
+                using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
+                {
+                    deadline.CancelAfter(25000);
+                    using (deadline.Token.Register(request.Abort))
+                    {
+                        using (var send = request.GetRequestStream()) send.Write(data, 0, data.Length);
+                        using (var response = (HttpWebResponse)request.GetResponse())
+                        {
+                            if (response.StatusCode != HttpStatusCode.OK || response.ContentLength > ReplyLimit)
+                                throw new YandexOAuthException(YandexOAuthIssue.Token);
+                            using (var from = response.GetResponseStream())
+                            using (var to = new MemoryStream())
+                            {
+                                var buffer = new byte[4096];
+                                try
+                                {
+                                    int n;
+                                    while ((n = from.Read(buffer, 0, buffer.Length)) != 0)
+                                    {
+                                        cancellation.ThrowIfCancellationRequested();
+                                        if (to.Length + n > ReplyLimit) throw new YandexOAuthException(YandexOAuthIssue.Token);
+                                        to.Write(buffer, 0, n);
+                                    }
+                                    return to.ToArray();
+                                }
+                                finally { Array.Clear(buffer, 0, buffer.Length); Array.Clear(to.GetBuffer(), 0, (int)to.Length); }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (WebException error)
+            {
+                if (error.Response != null) error.Response.Close();
+                cancellation.ThrowIfCancellationRequested();
+                throw new YandexOAuthException(YandexOAuthIssue.Token);
+            }
+            finally { Array.Clear(data, 0, data.Length); }
+        }
+
+        // No HTTP.sys URL reservations or elevated privileges. Listen on the
+        // exact IPv4 loopback address only, during an explicit browser attempt.
+        internal YandexOAuthGrant SignInLoopback(Action<Uri> open, CancellationToken cancellation,
+            Func<string, CancellationToken, byte[]> post)
+        {
+            if (screen) throw new InvalidOperationException();
+            Check(cancellation);
+            var listener = new TcpListener(IPAddress.Loopback, port);
+            try
+            {
+                try { listener.ExclusiveAddressUse = true; listener.Start(4); }
+                catch (SocketException) { throw new YandexOAuthException(YandexOAuthIssue.Port); }
+                open(AuthorizationUri);
+                string code = null;
+                while (code == null)
+                {
+                    Check(cancellation);
+                    if (!listener.Pending())
+                    {
+                        if (cancellation.WaitHandle.WaitOne(40)) cancellation.ThrowIfCancellationRequested();
+                        continue;
+                    }
+                    using (var browser = listener.AcceptTcpClient())
+                    {
+                        browser.ReceiveTimeout = browser.SendTimeout = 750;
+                        using (var stream = browser.GetStream())
+                        {
+                            try
+                            {
+                                string headers = ReadHeaders(stream, cancellation);
+                                bool refused;
+                                code = CallbackCode(headers, out refused);
+                                Reply(stream, code != null || refused);
+                                if (refused) throw new YandexOAuthException(YandexOAuthIssue.Denied);
+                            }
+                            catch (IOException) { /* A partial request is not authorization. */ }
+                            catch (SocketException) { }
+                        }
+                    }
+                }
+                listener.Stop();
+                return Redeem(code, cancellation, post);
+            }
+            finally { listener.Stop(); }
+        }
+
+        private string ReadHeaders(Stream stream, CancellationToken cancellation)
+        {
+            var bytes = new byte[HeaderLimit];
+            var client = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                for (int i = 0; i < bytes.Length; i++)
+                {
+                    Check(cancellation);
+                    if (client.ElapsedMilliseconds > 1200) return null;
+                    int next = stream.ReadByte();
+                    if (next < 0 || next > 127) return null;
+                    bytes[i] = (byte)next;
+                    if (i >= 3 && bytes[i - 3] == 13 && bytes[i - 2] == 10 && bytes[i - 1] == 13 && bytes[i] == 10)
+                        return Encoding.ASCII.GetString(bytes, 0, i + 1);
+                }
+                return null;
+            }
+            finally { Array.Clear(bytes, 0, bytes.Length); }
+        }
+
+        internal string CallbackCode(string headers, out bool refused)
+        {
+            refused = false;
+            if (headers == null || headers.Length > HeaderLimit || headers.IndexOf('\0') >= 0) return null;
+            string[] lines = headers.Split(new[] { "\r\n" }, StringSplitOptions.None);
+            string[] method = lines[0].Split(' ');
+            if (method.Length != 3 || method[0] != "GET" || method[2] != "HTTP/1.1" ||
+                !method[1].StartsWith(CallbackPath + "?", StringComparison.Ordinal) || method[1].IndexOf('#') >= 0)
+                return null;
+            int hosts = 0;
+            for (int i = 1; i < lines.Length && lines[i].Length != 0; i++)
+            {
+                int split = lines[i].IndexOf(':');
+                if (split < 1 || Char.IsWhiteSpace(lines[i][0])) return null;
+                string name = lines[i].Substring(0, split);
+                if (String.Equals(name, "Host", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (lines[i].Substring(split + 1).Trim() != Host) return null;
+                    hosts++;
+                }
+            }
+            if (hosts != 1) return null;
+            var query = new Dictionary<string,string>(StringComparer.Ordinal);
+            foreach (string pair in method[1].Substring(CallbackPath.Length + 1).Split('&'))
+            {
+                int split = pair.IndexOf('=');
+                if (split < 1) return null;
+                string key = Uri.UnescapeDataString(pair.Substring(0, split));
+                if (query.ContainsKey(key)) return null;
+                query[key] = Uri.UnescapeDataString(pair.Substring(split + 1).Replace('+', ' '));
+            }
+            string actual, code;
+            if (!query.TryGetValue("state", out actual) || !SameState(actual, state)) return null;
+            if (query.ContainsKey("error"))
+            {
+                refused = !query.ContainsKey("code");
+                return null;
+            }
+            return query.TryGetValue("code", out code) && CodeValid(code) ? code : null;
+        }
+
+        private static bool SameState(string first, string second)
+        {
+            if (first.Length != second.Length) return false;
+            int delta = 0;
+            for (int i = 0; i < first.Length; i++) delta |= (int)first[i] ^ (int)second[i];
+            return delta == 0;
+        }
+
+        private static void Reply(Stream stream, bool accepted)
+        {
+            // Never reflect the query, state or code, even in an error.
+            string body = accepted
+                ? "AppShelf received the browser response. Return to AppShelf to finish."
+                : "Invalid AppShelf authorization response.";
+            byte[] bytes = Encoding.ASCII.GetBytes("HTTP/1.1 " + (accepted ? "200 OK" : "400 Bad Request") +
+                "\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer" +
+                "\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: " +
+                body.Length.ToString(CultureInfo.InvariantCulture) + "\r\n\r\n" + body);
+            try { stream.Write(bytes, 0, bytes.Length); }
+            catch (IOException) { }
+            catch (SocketException) { }
+        }
+    }
+
     [DataContract]
     internal sealed class ReminderSyncSettings
     {
@@ -657,6 +1047,8 @@ namespace AppShelf
         [DataMember(Name = "folderUrl")] public string FolderUrl;
         [DataMember(Name = "username")] public string Username;
         [DataMember(Name = "protectedPassword")] public string ProtectedPassword;
+        [DataMember(Name = "yandexPublicClient", EmitDefaultValue = false)] public string YandexPublicClient;
+        [DataMember(Name = "yandexAccessExpiresUtc", EmitDefaultValue = false)] public long YandexAccessExpiresUtc;
 
         internal static string FilePath
         {
@@ -675,7 +1067,12 @@ namespace AppShelf
 
         internal string Password
         {
-            get { return ReminderSyncSecret.Unprotect(ProtectedPassword); }
+            get
+            {
+                if (Provider == "yandex" && YandexAccessExpiresUtc != 0 && YandexAccessExpiresUtc <= DateTime.UtcNow.Ticks)
+                    throw new YandexOAuthException(YandexOAuthIssue.Expired);
+                return ReminderSyncSecret.Unprotect(ProtectedPassword);
+            }
         }
 
         internal IReminderSyncObjectStore CreateStore()

@@ -44,6 +44,14 @@ try {
             if ([regex]::Matches($text, $rdpConfirm, 'Singleline').Count -ne 2) { throw 'RDP confirmation boundaries missing.' }
             $text = [regex]::Replace($text, $rdpConfirm, 'Package6Tests.ConfirmRdp()', 'Singleline')
         }
+        if ($file -eq 'Reminders.cs') {
+            $oauth = 'YandexOAuthAttempt.OpenBrowser, YandexOAuthAttempt.PostToken'
+            $mail = 'YandexOAuthAttempt.OpenBrowser(new Uri(ReminderMailFolder.AppPasswordPage))'
+            if ($text.Split(@($oauth), [StringSplitOptions]::None).Length -ne 2 -or
+                $text.Split(@($mail), [StringSplitOptions]::None).Length -ne 2) { throw 'Cloud browser isolation anchor missing.' }
+            $text = $text.Replace($oauth, 'Package6Tests.OpenYandexFixture, Package6Tests.PostYandexFixture')
+            $text = $text.Replace($mail, 'Package6Tests.OpenMailFixture(new Uri(ReminderMailFolder.AppPasswordPage))')
+        }
         if ($file -eq 'AppUpdateWindow.cs') {
             $text = $text.Replace('await PluginManagerWindow.RunOnlineUpdate(dialog, store, GetPluginRuntime(),', 'await Package6Tests.RunTestOnlineUpdate(dialog, store, GetPluginRuntime(),')
             $target = 'try { dialog.ShowDialog(); } // Automatic update center boundary.'
@@ -1193,6 +1201,99 @@ public static class Package6Tests
             ws.Clear();
             Assert(ws.CaptureLayout() == null, "Dormant record leaked into a different profile");
         });
+    }
+
+    private const string OAuthFixtureId = "appshelf-fixture-client-only";
+    private const string OAuthFixtureAccess = "synthetic-access-no-network";
+    private static Uri FixtureAuthorize, FixtureMail;
+    private static int OAuthFixturePosts;
+
+    internal static void OpenYandexFixture(Uri uri) { FixtureAuthorize = uri; }
+    internal static void OpenMailFixture(Uri uri) { FixtureMail = uri; }
+    private static Dictionary<string,string> OAuthFields(string raw)
+    {
+        var data = new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach (string pair in raw.TrimStart('?').Split('&'))
+        {
+            int split = pair.IndexOf('=');
+            Assert(split > 0, "Malformed test form");
+            data.Add(Uri.UnescapeDataString(pair.Substring(0, split)),
+                Uri.UnescapeDataString(pair.Substring(split + 1).Replace("+", " ")));
+        }
+        return data;
+    }
+    internal static byte[] PostYandexFixture(string form, System.Threading.CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        var request = OAuthFields(FixtureAuthorize.Query);
+        var token = OAuthFields(form);
+        Assert(FixtureAuthorize.Host == "oauth.yandex.ru" && FixtureAuthorize.AbsolutePath == "/authorize" &&
+            request["response_type"] == "code" && request["scope"] == YandexOAuthAttempt.Scope &&
+            request["code_challenge_method"] == "S256" && request["state"].Length == 43 &&
+            !request.ContainsKey("optional_scope") && !request.ContainsKey("device_id"), "Incorrect authorization request");
+        Assert(token.Count == 4 && token["grant_type"] == "authorization_code" && token["code"] == "424242" &&
+            token["client_id"] == OAuthFixtureId && token["code_verifier"].Length == 43 &&
+            YandexOAuthAttempt.Challenge(token["code_verifier"]) == request["code_challenge"] &&
+            !token.ContainsKey("client_secret"), "PKCE exchange is not bound to the browser attempt");
+        System.Threading.Interlocked.Increment(ref OAuthFixturePosts);
+        return System.Text.Encoding.UTF8.GetBytes(
+            "{\"access_token\":\"" + OAuthFixtureAccess + "\",\"expires_in\":3600,\"token_type\":\"bearer\",\"refresh_token\":\"unused-fixture\"}");
+    }
+    private static T CloudTag<T>(Window dialog, string name) where T : FrameworkElement
+    {
+        var control = Controls<T>(dialog).Find(x => Object.Equals(x.Tag, name));
+        Assert(control != null, "Missing cloud dialog control " + name);
+        return control;
+    }
+    private static void DriveCloudModal(string title, Action show, Action<Window> drive)
+    {
+        title = "AppShelf — " + title;
+        Exception issue = null;
+        bool seen = false;
+        DateTime end = DateTime.UtcNow.AddSeconds(5);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+        timer.Tick += delegate
+        {
+            Window selected = null;
+            foreach (Window w in Application.Current.Windows)
+                if (w.IsVisible && w.Title == title) { selected = w; break; }
+            if (selected == null)
+            {
+                if (DateTime.UtcNow < end) return;
+                timer.Stop();
+                issue = new Exception("Expected cloud modal did not open: " + title);
+                // Fail fast instead of hanging the entire Windows suite.
+                Window active = null;
+                foreach (Window w in Application.Current.Windows) if (w.IsActive && w.Owner != null) active = w;
+                if (active != null) active.Close();
+                return;
+            }
+            seen = true;
+            timer.Stop();
+            try { drive(selected); }
+            catch (Exception error) { issue = error; }
+            finally { if (selected.IsVisible) selected.Close(); }
+        };
+        timer.Start();
+        try { show(); } finally { timer.Stop(); }
+        if (issue != null) throw issue;
+        Assert(seen, "Cloud modal did not open");
+    }
+    private static string CallbackWith(int port, string target, string origin)
+    {
+        using (var client = new System.Net.Sockets.TcpClient())
+        {
+            client.ReceiveTimeout = client.SendTimeout = 3000;
+            client.Connect(System.Net.IPAddress.Loopback, port);
+            using (var stream = client.GetStream())
+            {
+                byte[] raw = System.Text.Encoding.ASCII.GetBytes(
+                    "GET " + target + " HTTP/1.1\r\nHost: " + origin + "\r\nConnection: close\r\n\r\n");
+                stream.Write(raw, 0, raw.Length);
+                using (var read = new StreamReader(stream, System.Text.Encoding.ASCII))
+                    return read.ReadToEnd();
+            }
+        }
     }
 
     public static void Run(string publishedNotes)
@@ -4265,6 +4366,164 @@ public static class Package6Tests
                         scroller.ComputedVerticalScrollBarVisibility != Visibility.Visible, "Scrollbars stuck after moving back");
                 }
             } finally { w.Close(); }
+        });
+        Case("Mail cloud folder form preserves exact legacy nested targets and passwords", delegate
+        {
+            string legacy = ReminderMailFolder.Root + "%D0%A1%D0%B5%D0%BC%D1%8C%D1%8F/AppShelf%20Old";
+            string secret = ReminderSyncSecret.Protect("synthetic-app-password");
+            var old = new ReminderSyncSettings { Provider = "webdav", FolderUrl = legacy, Username = "fixture@example.invalid",
+                ProtectedPassword = secret };
+            Assert(ReminderMailFolder.Display(legacy) == "Семья/AppShelf Old" &&
+                ReminderMailFolder.ToAddress("Семья/AppShelf Old", legacy) == legacy,
+                "Nested saved Mail folder was normalized or redirected");
+            var read = MainWindow.ReadReminderSyncForm(0, ReminderMailFolder.Display(legacy), old.Username, "", old, null);
+            Assert(read.FolderUrl == legacy && read.Provider == "webdav" && read.ProtectedPassword == secret,
+                "An unchanged nested folder unexpectedly required new credentials");
+            Assert(ReminderMailFolder.ToAddress("Family/AppShelf #1", null) == ReminderMailFolder.Root + "Family/AppShelf%20%231/" &&
+                ReminderMailFolder.ToAddress("", ReminderMailFolder.Root) == ReminderMailFolder.Root &&
+                ReminderMailFolder.ToAddress(ReminderMailFolder.Display(ReminderMailFolder.Root + "old%2Fembedded/"), ReminderMailFolder.Root + "old%2Fembedded/") == ReminderMailFolder.Root + "old%2Fembedded/",
+                "Relative encoding or exact preservation of unusual legacy targets changed");
+            foreach (string value in new[] { "https://webdav.cloud.mail.ru/AppShelf/", "C:\\Photos", "/AppShelf",
+                "Family//AppShelf", "Family/../Other", "Family/ ./Other", "Folder\nline" })
+            {
+                bool invalid = false;
+                try { ReminderMailFolder.ToAddress(value, null); }
+                catch (InvalidDataException) { invalid = true; }
+                Assert(invalid, "A URL, traversal or a Windows path was accepted as a Mail folder");
+            }
+        });
+        Case("Yandex PKCE: real localhost callback rejects tampering before DPAPI token", delegate
+        {
+            Assert(YandexOAuthAttempt.Challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+                == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", "RFC 7636 S256 vector changed");
+            int port;
+            var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            probe.Start(); port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port; probe.Stop();
+            string host = "127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture);
+            var attempt = new YandexOAuthAttempt(OAuthFixtureId, false, port, TimeSpan.FromSeconds(10));
+            Task callback = null;
+            OAuthFixturePosts = 0;
+            YandexOAuthGrant result = attempt.SignInLoopback(delegate(Uri authorize)
+            {
+                FixtureAuthorize = authorize;
+                var request = OAuthFields(authorize.Query);
+                Assert(request["redirect_uri"] == "http://" + host + YandexOAuthAttempt.CallbackPath,
+                    "Callback did not target the numeric local address");
+                callback = Task.Run(delegate
+                {
+                    string path = YandexOAuthAttempt.CallbackPath + "?code=424242&state=";
+                    Assert(CallbackWith(port, path + "wrong", host).StartsWith("HTTP/1.1 400"), "Wrong state was accepted");
+                    Assert(CallbackWith(port, path + request["state"], "foreign.invalid").StartsWith("HTTP/1.1 400"), "Wrong host was accepted");
+                    Assert(CallbackWith(port, path + request["state"] + "&code=11", host).StartsWith("HTTP/1.1 400"), "Duplicate code accepted");
+                    string response = CallbackWith(port, path + request["state"], host);
+                    Assert(response.StartsWith("HTTP/1.1 200") && !response.Contains("424242") && !response.Contains(request["state"]),
+                        "Callback reflected credentials or did not receive the valid browser response");
+                });
+            }, System.Threading.CancellationToken.None, PostYandexFixture);
+            Assert(callback != null && callback.Wait(3000) && OAuthFixturePosts == 1 && result.ClientId == OAuthFixtureId &&
+                ReminderSyncSecret.Unprotect(result.ProtectedToken) == OAuthFixtureAccess &&
+                !result.ProtectedToken.Contains(OAuthFixtureAccess), "A valid callback did not obtain a protected token once");
+            bool replay = false;
+            try { attempt.Redeem("424242", System.Threading.CancellationToken.None, PostYandexFixture); }
+            catch (YandexOAuthException ex) { replay = ex.Issue == YandexOAuthIssue.Code; }
+            Assert(replay && OAuthFixturePosts == 1, "One-time code was redeemed again");
+            using (var cancelled = new System.Threading.CancellationTokenSource())
+            {
+                var untouched = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                untouched.Start(); int cancelPort = ((System.Net.IPEndPoint)untouched.LocalEndpoint).Port;
+                untouched.Stop();
+                bool stopped = false;
+                try { new YandexOAuthAttempt(OAuthFixtureId, false, cancelPort, TimeSpan.FromSeconds(5))
+                    .SignInLoopback(delegate(Uri uri) { cancelled.Cancel(); }, cancelled.Token, PostYandexFixture); }
+                catch (OperationCanceledException) { stopped = true; }
+                Assert(stopped && OAuthFixturePosts == 1, "Closing sign-in did not abort the loopback or contacted the token endpoint");
+            }
+            var configured = MainWindow.ReadReminderSyncForm(2, "disk:/Family/AppShelf", "", "",
+                null, result);
+            Assert(configured.Provider == "yandex" && configured.FolderUrl == "disk:/Family/AppShelf" &&
+                configured.Password == OAuthFixtureAccess && configured.YandexAccessExpiresUtc > DateTime.UtcNow.Ticks,
+                "Authorization changed the namespace or lost the token");
+            configured.YandexAccessExpiresUtc = DateTime.UtcNow.AddSeconds(-1).Ticks;
+            bool expired = false;
+            try { configured.CreateStore(); }
+            catch (YandexOAuthException ex) { expired = ex.Issue == YandexOAuthIssue.Expired; }
+            Assert(expired, "Expired browser credentials were sent to Disk");
+            var manual = MainWindow.ReadReminderSyncForm(2, configured.FolderUrl, "", "synthetic-manual-no-network", configured, null);
+            Assert(manual.YandexAccessExpiresUtc == 0 && manual.YandexPublicClient == null &&
+                manual.Password == "synthetic-manual-no-network", "The legacy manual mode no longer works");
+        });
+        Case("Core cloud dialog opens Mail app-password link and Yandex browser code without saving on cancel", delegate
+        {
+            string file = ReminderSyncSettings.FilePath;
+            byte[] priorFile = File.Exists(file) ? File.ReadAllBytes(file) : null;
+            try
+            {
+                foreach (string language in new[] { UiLanguage.Russian, UiLanguage.English })
+                {
+                    Seed("normal", 1);
+                    AppConfig cfg = Load(); cfg.InterfaceLanguage = language; ConfigStore.Save(cfg);
+                    bool en = language == UiLanguage.English;
+                    string mail = ReminderMailFolder.Root + Uri.EscapeDataString("Семья") + "/AppShelf%20Old/";
+                    new ReminderSyncSettings { Provider = "webdav", FolderUrl = mail,
+                        Username = "fixture@example.invalid", ProtectedPassword = ReminderSyncSecret.Protect("synthetic") }.Save();
+                    string original = File.ReadAllText(file);
+                    MainWindow w = Open();
+                    try
+                    {
+                        OAuthFixturePosts = 0; FixtureAuthorize = null; FixtureMail = null;
+                        DriveCloudModal(en ? "Cloud connection" : "Подключение облака",
+                            delegate { Call(w, "ShowCloudConnection", w); }, delegate(Window cloud)
+                        {
+                            var provider = CloudTag<ComboBox>(cloud, "CloudProvider");
+                            var folder = CloudTag<TextBox>(cloud, "CloudFolder");
+                            var mailLink = CloudTag<Button>(cloud, "CloudMailPassword");
+                            var signIn = CloudTag<Button>(cloud, "CloudYandexSignIn");
+                            Assert(provider.SelectedIndex == 0 && folder.Text == "Семья/AppShelf Old" &&
+                                mailLink.IsVisible && !signIn.IsVisible && Controls<PasswordBox>(cloud)[0].Password.Length == 0,
+                                "Saved Mail path or masked input is not presented correctly");
+                            Click(mailLink);
+                            Assert(FixtureMail != null && FixtureMail.AbsoluteUri == ReminderMailFolder.AppPasswordPage,
+                                "Mail button targets an unexpected site");
+                            provider.SelectedIndex = 2; Drain();
+                            Assert(folder.Text == "" && signIn.IsVisible && !mailLink.IsVisible, "Changing providers copied the old path");
+                            DriveCloudModal(en ? "Yandex Disk sign-in" : "Вход на Яндекс Диск",
+                                delegate { Click(signIn); }, delegate(Window login)
+                            {
+                                var status = CloudTag<TextBlock>(login, "YandexSignInStatus");
+                                var id = CloudTag<TextBox>(login, "YandexClientId");
+                                var start = CloudTag<Button>(login, "YandexStart");
+                                Click(start);
+                                Assert(status.Text.Contains("Client ID") && FixtureAuthorize == null, "Blank ID invoked the browser");
+                                id.Text = OAuthFixtureId;
+                                var mode = CloudTag<CheckBox>(login, "YandexCodeMode");
+                                mode.IsChecked = true;
+                                mode.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+                                Click(start);
+                                Assert(OAuthFields(FixtureAuthorize.Query)["redirect_uri"] == YandexOAuthAttempt.ScreenRedirect,
+                                    "Browser code fallback did not use the official Yandex callback");
+                                var code = CloudTag<PasswordBox>(login, "YandexOneTimeCode");
+                                Assert(code.IsVisible, "Missing one-time code field");
+                                code.Password = "424242";
+                                Click(CloudTag<Button>(login, "YandexRedeem"));
+                                DateTime limit = DateTime.UtcNow.AddSeconds(5);
+                                while (login.IsVisible && DateTime.UtcNow < limit) { Drain(); System.Threading.Thread.Sleep(10); }
+                                Assert(!login.IsVisible && OAuthFixturePosts == 1, "Confirmed code did not return to account form");
+                            });
+                            Assert(File.ReadAllText(file) == original && Controls<PasswordBox>(cloud)[0].Password.Length == 0,
+                                "Browser authorization alone persisted the draft or displayed the token");
+                            provider.SelectedIndex = 0; Drain();
+                            Assert(folder.Text == "Семья/AppShelf Old", "Returning to Mail lost the exact nested folder");
+                            Click(ButtonNamed(cloud, en ? "Close" : "Закрыть"));
+                        });
+                        Assert(File.ReadAllText(file) == original, "Closing account dialog rewrote legacy credentials");
+                    }
+                    finally { w.Close(); UiLanguage.BeginSession(UiLanguage.Russian, "ru-RU"); }
+                }
+            }
+            finally
+            {
+                if (priorFile == null) File.Delete(file); else File.WriteAllBytes(file, priorFile);
+            }
         });
         Case("shared synchronization: preserve SQLite account, independent reminder pause and manual command", delegate {
             Seed("normal",1);
