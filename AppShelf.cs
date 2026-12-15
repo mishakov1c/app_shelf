@@ -11254,8 +11254,8 @@ namespace AppShelf
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 5)
             };
             TextBlock workoutHint = Text(UiLanguage.T(
-                "Записи хранятся на этом ПК. Отключение их не удаляет. Они пока не входят в резервные копии AppShelf.",
-                "Workouts stay on this PC. Disabling keeps your entries. AppShelf backups do not include them yet."),
+                "Отключение не удаляет записи. Облачный обмен настраивается в «Синхронизации». Обычные резервные копии AppShelf не включают дневник.",
+                "Disabling keeps your entries. Cloud sync is optional under Synchronization. Standard AppShelf backups exclude the journal."),
                 12, MutedBrush);
             workoutHint.TextWrapping = TextWrapping.Wrap;
             string pendingZipRestore = null;
@@ -11332,7 +11332,7 @@ namespace AppShelf
             if (lastSection == "network") lastSection = "plugins";
             if (requestedSection == "network") requestedSection = "plugins";
             if (lastSection != "weather" &&
-                lastSection != "time" && lastSection != "windows" &&
+                lastSection != "time" && lastSection != "sync" && lastSection != "windows" &&
                 lastSection != "appearance" && lastSection != "data" && lastSection != "collections" && lastSection != "plugins" && lastSection != "updates" && lastSection != "language")
                 lastSection = "appearance";
             if (requestedSection == "appearance-panel")
@@ -11341,7 +11341,7 @@ namespace AppShelf
                 lastAppearance = "appearance-panel";
             }
             else if (requestedSection == "weather" ||
-                requestedSection == "time" || requestedSection == "windows" ||
+                requestedSection == "time" || requestedSection == "sync" || requestedSection == "windows" ||
                 requestedSection == "appearance" || requestedSection == "data" || requestedSection == "collections" || requestedSection == "plugins" || requestedSection == "updates" || requestedSection == "language")
                 lastSection = requestedSection;
             Action<string> toggleSection = delegate(string key)
@@ -11480,6 +11480,8 @@ namespace AppShelf
             timeItems.AddRange(SettingsRange(originalSettings, soundsTitle, soundNote));
             AddSettingsSection(accordionRows, "time", UiLanguage.T("Таймеры и напоминания", "Timers and reminders"),
                 timeItems, sections, arrows, headers, toggleSection);
+            AddSettingsSection(accordionRows, "sync", UiLanguage.T("Синхронизация", "Synchronization"),
+                new List<UIElement> { SyncSettings(dialog) }, sections, arrows, headers, toggleSection);
             List<UIElement> windowsItems = SettingsRange(originalSettings, sessionTitle, rdpNote);
             windowsItems.Add(tray);
             windowsItems.AddRange(SettingsRange(originalSettings, startupTitle, startupNote));
@@ -11537,6 +11539,12 @@ namespace AppShelf
             cancel.Click += delegate { dialog.DialogResult = false; };
             buttons.Children.Add(ok);
             buttons.Children.Add(cancel);
+            if (lastSection == "sync")
+                dialog.ContentRendered += delegate
+                {
+                    if (sections["sync"].Visibility == Visibility.Visible)
+                        settingsScroll.ScrollToVerticalOffset(Math.Max(0, headers["sync"].TranslatePoint(new Point(), layout).Y - 5));
+                };
             bool? savedSettings = dialog.ShowDialog();
             // The existing navigation preference holds the last Appearance
             // subsection too, without introducing another apps.json field.
@@ -11546,6 +11554,9 @@ namespace AppShelf
                     : lastAppearance == "appearance-background" ? "appearance-background"
                     : "appearance"
                 : lastSection;
+            // A shortcut to sync should not change the normal landing page.
+            if ((requestedSection == "sync" || savedSettings != true) && lastSection == "sync")
+                selectedSettingsSection = savedSection;
             // Restore before applying the saved configuration; Cancel and failed saves
             // must never leave preview-only changes on the main window.
             if (_mainBackgroundHost != null)

@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [2.36.0-beta.1] — 2026-12-15
+
+### Русский
+- Облачный обмен напоминаниями и дневником тренировок теперь на странице «Настройки → Синхронизация». Подключение к облаку и отдельные переключатели сохраняются при обновлении.
+- В окне «Напоминания» появились вкладки «Сегодня» и «Неделя»: можно отметить задачи и увидеть процент выполнения.
+
+### English
+- Manage cloud sync for reminders and the workout journal in Settings → Sync. Updates preserve the cloud connection and each module’s setting.
+- Reminders now has Today and Week tabs for checking off tasks and seeing completion progress.
+
 ## [2.35.0] — 2026-12-15
 
 ### Русский

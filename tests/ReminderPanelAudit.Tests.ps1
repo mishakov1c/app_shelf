@@ -197,6 +197,7 @@ public static class IndependentAudit
 
             Call(w, "ToggleBottomModuleWindow", "reminders"); Drain();
             Window list = (Window)Get(w, "_remindersWindow");
+            Click(Button(list, UiLanguage.T("Активные", "Active")));
             StackPanel rows = (StackPanel)Get(w, "_remindersList");
             Assert(rows.Children.Count == 10 && RepeatIcons(rows).Count == 8, "Unexpected number of recurrence markers");
             foreach (double scale in new[] { 1.0, 1.5 })
@@ -246,6 +247,215 @@ public static class IndependentAudit
         }
         finally { w.Close(); }
     }
+    private static void MyDayProjection()
+    {
+        DateTime day = new DateTime(2026, 12, 14); // Monday
+        ReminderDocument doc = new ReminderDocument { HistoryStartedLocal = ReminderStore.ToValue(day.AddDays(-7)) };
+        var empty = MainWindow.BuildReminderPlan(doc, day, null);
+        Assert(empty.Days.Count == 1 && empty.Overdue.Count == 0 && !empty.Days[0].Percent.HasValue,
+            "An empty plan must not be reported as 0%");
+        var week = MainWindow.BuildReminderPlan(doc, day, day.AddDays(6));
+        Assert(week.Days.Count == 7 && week.Days[0].Date == day && week.Days[6].Date == day.AddDays(6) &&
+            week.Days.TrueForAll(d => !d.Percent.HasValue), "Week must be Monday through Sunday");
+        Assert(MainWindow.PlanMonday(new DateTime(2027, 1, 1)) == new DateTime(2026, 12, 28), "New year split a week");
+
+        ReminderItem past = Item("past", true, "once", day.AddDays(-1).AddHours(9));
+        ReminderItem skip = Item("manual", false, "once", day.AddDays(-1).AddHours(10));
+        skip.TaskCompleted = false; skip.TaskSkipped = true; skip.SkipReason = "manual";
+        ReminderItem repeat = Item("repeat", true, "daily", day.AddDays(-1).AddHours(11));
+        ReminderItem off = ReminderStore.WithReminderEnabled(Item("off", true, "once", day.AddHours(12)), false);
+        doc.Reminders.AddRange(new[] { past, skip, repeat, off });
+        ReminderDocument rolled; bool caughtUp;
+        Assert(ReminderStore.PrepareHistoryRollover(doc, day, 100, out rolled, out caughtUp) && caughtUp,
+            "Synthetic history rollover failed");
+        var plan = MainWindow.BuildReminderPlan(rolled, day, null);
+        Assert(plan.Overdue.Count == 1 && plan.Overdue[0].Expected.Id == past.Id && !plan.Overdue[0].Skipped &&
+            plan.Overdue[0].Due == day.AddDays(-1).AddHours(9), "Missing one-off or carried a manual skip / old recurrence");
+        Assert(plan.Days[0].Slots.Count == 1 && plan.Days[0].Percent == 0 && plan.Days[0].Slots[0].Expected.Id == repeat.Id,
+            "Overdue or disabled task counted in today's percentage");
+        ReminderItem done = Item("done", false, "once", day.AddHours(10));
+        done.TaskCompleted = true;
+        ReminderItem missed = Item("missed", false, "once", day.AddHours(10));
+        missed.TaskCompleted = false; missed.TaskSkipped = true; missed.SkipReason = "manual";
+        rolled.Reminders.AddRange(new[] { missed, done });
+        plan = MainWindow.BuildReminderPlan(rolled, day, null);
+        Assert(plan.Days[0].Percent == 33 && plan.Days[0].Completed == 1 && plan.Days[0].Slots.Count == 3 &&
+            plan.Days[0].Slots[0].Completed && plan.Days[0].Slots[1].Skipped, "Skipped/same-time result or order incorrect");
+
+        ReminderItem hourly = Item("hour", true, "hourly", day.AddHours(9));
+        hourly.RepeatHours = 2; hourly.QuietHoursEnabled = true; hourly.QuietStartHour = 22; hourly.QuietEndHour = 7;
+        ReminderItem before = hourly.Copy(), updated;
+        ReminderItem moved = MainWindow.DetachFutureSlot(hourly, day.AddHours(11), "reschedule",
+            day.AddHours(13), out updated);
+        Assert(moved != null && hourly.SameState(before), "Move modified the source");
+        ReminderDocument projected = new ReminderDocument();
+        projected.Reminders.AddRange(new[] { moved, updated });
+        var slots = MainWindow.BuildReminderPlan(projected, day, day).Days;
+        Assert(slots[0].Slots.Count == 7 && slots[0].Slots.FindAll(s => s.Due.Hour == 13).Count == 2 &&
+            slots[0].Slots.TrueForAll(s => s.Due.Hour >= 9 && s.Due.Hour <= 21 && s.Due.Hour != 11) &&
+            slots[1].Slots.Count == 8 && slots[1].Slots[0].Due.Hour == 7, "Moved slot lost, duplicated, or quiet hours ignored");
+        Assert(projected.Reminders.Count == 2 && updated.DueLocal == before.DueLocal && updated.ExcludedSlots.Length == 1 &&
+            updated.ExcludedSlots[0] == ReminderStore.ToValue(day.AddHours(11)), "Projection persisted or mutated a series");
+
+        ReminderItem selected = Item("days", true, "custom_weekdays", day.AddHours(14));
+        selected.RepeatWeekdays = 5; // Monday and Wednesday
+        var sparse = new ReminderDocument(); sparse.Reminders.Add(selected);
+        var selectedWeek = MainWindow.BuildReminderPlan(sparse, day, day);
+        Assert(selectedWeek.Days.FindAll(d => d.Slots.Count == 1).Count == 2 &&
+            selectedWeek.Days[0].Percent == 0 && selectedWeek.Days[2].Percent == 0, "Weekday mask ignored");
+        var previous = MainWindow.BuildReminderPlan(sparse, day, day.AddDays(-1));
+        Assert(previous.Days.TrueForAll(d => d.Slots.Count == 0), "Invented previous results before known activity");
+    }
+    private static T PlanControl<T>(DependencyObject root, string id, string contains = "") where T : FrameworkElement
+    {
+        foreach (T control in Controls<T>(root))
+            if (System.Windows.Automation.AutomationProperties.GetAutomationId(control) == "plan-" + id &&
+                (String.IsNullOrEmpty(contains) || System.Windows.Automation.AutomationProperties.GetName(control).Contains(contains))) return control;
+        throw new Exception("Missing plan control: " + id + " " + contains);
+    }
+    private static void Mark(CheckBox box)
+    {
+        Assert(box.IsEnabled && box.IsVisible && box.Focusable, "Task is not reachable");
+        box.BringIntoView(); Drain();
+        // Exercise the real ToggleButton transition, not just its routed event.
+        typeof(CheckBox).GetMethod("OnClick", Private).Invoke(box, null); Drain();
+    }
+    private static StackPanel DayRows(Window list, string key)
+    {
+        Button heading = PlanControl<Button>(list, "day-" + key);
+        StackPanel group = (StackPanel)LogicalTreeHelper.GetParent(heading);
+        return (StackPanel)group.Children[group.Children.IndexOf(heading) + 1];
+    }
+    private static void MyDay(string language)
+    {
+        DateTime previous = Now, day = new DateTime(2026, 12, 14);
+        Now = day.AddHours(8);
+        MainWindow w = null;
+        try
+        {
+            w = Open(language);
+            string today = UiLanguage.T("Сегодня", "Today"), week = UiLanguage.T("Неделя", "Week");
+            Call(w, "ToggleBottomModuleWindow", "reminders"); Drain();
+            Window list = (Window)Get(w, "_remindersWindow");
+            Assert(System.Windows.Automation.AutomationProperties.GetItemStatus(Button(list, today)) ==
+                UiLanguage.T("Выбрано", "Selected") && PlanControl<TextBlock>(list, "progress").Text == UiLanguage.T("Нет дел", "No tasks"),
+                "Indicator did not open an empty Today plan");
+
+            var once = Item("once", true, "once", day.AddHours(10));
+            once.Title += " · " + new string('W', 48);
+            var daily = Item("daily", true, "daily", day.AddHours(9));
+            var future = Item("future", true, "once", day.AddDays(1).AddHours(12));
+            var late = Item("late", false, "once", day.AddDays(-1).AddHours(10));
+            late.TaskCompleted = false; late.TaskSkipped = true; late.SkipReason = "dayEnded";
+            var another = late.Copy(); another.Id = "late-skip"; another.Title = "Audit explicit skip";
+            var yesterday = late.Copy(); yesterday.Id = "occ"; yesterday.ParentId = daily.Id;
+            yesterday.Title = "Audit missed recurrence"; yesterday.OccurrenceRepeat = "daily";
+            Live(w).HistoryStartedLocal = ReminderStore.ToValue(day.AddDays(-7));
+            Live(w).Reminders.AddRange(new[] { once, daily, future, late, another, yesterday });
+            ReminderStore.Save(Live(w));
+            string before = File.ReadAllText(ReminderStore.FilePath);
+            Call(w, "UpdateReminderList"); Drain();
+            Assert(PlanControl<TextBlock>(list, "progress").Text == "0 / 2 · 0%" && HasTitle(list, late.Title) &&
+                !HasTitle(list, yesterday.Title) && !HasTitle(list, future.Title) &&
+                Controls<CheckBox>(list).Count == 4 && RepeatIcons(list).Count == 1, "Today included the wrong tasks");
+            Assert(((string)PlanControl<CheckBox>(list, "check", late.Title).ToolTip).Contains("13.12.2026 10:00"),
+                "Overdue lost original date");
+            list.Width = list.MinWidth * 1.5; list.Height = 440 * 1.5;
+            ((FrameworkElement)list.Content).LayoutTransform = new ScaleTransform(1.5, 1.5);
+            Drain(); list.UpdateLayout();
+            ButtonsInside(list);
+            ScrollViewer viewport = (ScrollViewer)Get(w, "_reminderScroll");
+            foreach (CheckBox box in Controls<CheckBox>(list))
+            {
+                box.BringIntoView(); Drain();
+                Rect r = box.TransformToAncestor(viewport).TransformBounds(new Rect(box.RenderSize));
+                Assert(r.Width >= 32 && r.Height >= 32 && r.Top >= -0.5 && r.Right <= viewport.ActualWidth + 0.5 &&
+                    r.Left >= -0.5 && r.Bottom <= viewport.ActualHeight + 0.5, "Task check clipped at minimum width");
+            }
+            viewport.ScrollToTop(); Drain();
+            Picture(list, "myday-today-" + language);
+            Click(Button(list, week));
+            Assert(Controls<Button>(list).FindAll(b =>
+                (System.Windows.Automation.AutomationProperties.GetAutomationId(b) ?? "").StartsWith("plan-day-", StringComparison.Ordinal)).Count == 7 &&
+                DayRows(list, "20261214").IsVisible && !DayRows(list, "20261215").IsVisible, "Wrong expanded day");
+            ButtonsInside(list);
+            Click(PlanControl<Button>(list, "next"));
+            Assert(PlanControl<Button>(list, "day-20261221") != null, "Next week missing");
+            Click(PlanControl<Button>(list, "prev"));
+            Click(PlanControl<Button>(list, "prev"));
+            Assert(PlanControl<Button>(list, "day-20261207") != null, "Previous week missing");
+            Click(PlanControl<Button>(list, "current"));
+            Assert(File.ReadAllText(ReminderStore.FilePath) == before && Get(w, "_reminderAlertWindow") == null &&
+                ((List<string>)Get(w, "_pendingReminderIds")).Count == 0, "Browsing generated deliveries or wrote reminders");
+            typeof(MainWindow).GetField("_remindersCanSave", Private).SetValue(w, false);
+            Call(w, "UpdateReminderList"); Drain();
+            Assert(!PlanControl<CheckBox>(list, "check", daily.Title).IsEnabled, "Read-only plan exposed a live check");
+            typeof(MainWindow).GetField("_remindersCanSave", Private).SetValue(w, true);
+            Call(w, "UpdateReminderList"); Drain();
+            viewport.ScrollToTop(); Drain();
+            Picture(list, "myday-week-" + language);
+
+            Click(PlanControl<Button>(list, "day-20261215"));
+            CheckBox tomorrow = PlanControl<CheckBox>(DayRows(list, "20261215"), "check", daily.Title);
+            Mark(tomorrow);
+            string id = ReminderStore.OccurrenceId(daily, day.AddDays(1).AddHours(9));
+            ReminderItem child = Live(w).Reminders.Find(x => x.Id == id);
+            Assert(child != null && child.TaskCompleted == true && child.ParentId == daily.Id &&
+                daily.Active && daily.DueLocal == ReminderStore.ToValue(day.AddHours(9)) &&
+                daily.ExcludedSlots.Length == 1 && daily.ExcludedSlots[0] == child.DueLocal &&
+                PlanControl<CheckBox>(DayRows(list, "20261215"), "check", daily.Title).IsChecked == true &&
+                PlanControl<CheckBox>(DayRows(list, "20261214"), "check", daily.Title).IsChecked == false,
+                "Checking Tuesday completed Monday, changed the cadence, or lost status");
+            Assert(PlanControl<Button>(list, "day-20261215", "1 / 2 · 50%") != null, "Wrong Tuesday percentage");
+            Mark(PlanControl<CheckBox>(DayRows(list, "20261215"), "check", daily.Title));
+            Assert(child.Active && !ReminderStore.IsTaskClosed(child) &&
+                Controls<CheckBox>(DayRows(list, "20261215")).Count == 2, "Undo duplicated or dropped a future slot");
+
+            Click(Button(list, today));
+            Mark(PlanControl<CheckBox>(list, "check", late.Title));
+            Click(PlanControl<Button>(list, "skip-overdue", another.Title));
+            Assert(late.TaskCompleted == true && late.SkipReason == null && late.DueLocal == ReminderStore.ToValue(day.AddDays(-1).AddHours(10)) &&
+                another.TaskSkipped && another.SkipReason == "manual" && !HasTitle(list, late.Title) && !HasTitle(list, another.Title) &&
+                PlanControl<TextBlock>(list, "progress").Text == "0 / 2 · 0%", "Overdue status or attribution incorrect");
+            using (FileStream locked = new FileStream(ReminderStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                int errors = Errors;
+                Mark(PlanControl<CheckBox>(list, "check", once.Title));
+                Assert(Errors == errors + 1 && once.Active && PlanControl<CheckBox>(list, "check", once.Title).IsChecked == false,
+                    "Failed save left a phantom check");
+            }
+            Mark(PlanControl<CheckBox>(list, "check", once.Title));
+            Assert(PlanControl<TextBlock>(list, "progress").Text == "1 / 2 · 50%" && !HasTitle(list, once.Title),
+                "One-off was not moved into the collapsed results");
+            Click(PlanControl<Button>(list, "done"));
+            Mark(PlanControl<CheckBox>(list, "check", once.Title));
+            Assert(once.Active && PlanControl<TextBlock>(list, "progress").Text == "0 / 2 · 0%", "Could not undo a one-off");
+            var snapshot = MainWindow.BuildReminderPlan(Live(w), day, null).Days[0].Slots[0];
+            Mark(PlanControl<CheckBox>(list, "check", daily.Title));
+            Assert(daily.DueLocal == ReminderStore.ToValue(day.AddDays(2).AddHours(9)) && child.Active && daily.Active &&
+                PlanControl<TextBlock>(list, "progress").Text == "1 / 2 · 50%", "Series advanced past the wrong occurrence");
+            Assert(!(bool)Call(w, "ApplyReminderTaskActionsCore", new[] { snapshot.Expected }, "complete", DateTime.MinValue,
+                true, snapshot), "Stale click completed the next slot");
+            var oldDay = MainWindow.BuildReminderPlan(Live(w), day, null).Days[0].Slots.Find(s => s.Expected.Id == once.Id);
+            Now = Now.AddDays(1);
+            Assert(!(bool)Call(w, "ApplyReminderTaskActionsCore", new[] { oldDay.Expected }, "complete", DateTime.MinValue,
+                true, oldDay) && once.Active, "Click from yesterday was accepted");
+            Now = Now.AddDays(-1);
+            Mark(PlanControl<CheckBox>(list, "check", once.Title));
+            Assert(PlanControl<TextBlock>(list, "progress").Text == "2 / 2 · 100%", "Completion total wrong");
+            Click(Button(list, UiLanguage.T("Активные", "Active")));
+            Assert(HasTitle(list, future.Title) && !HasTitle(list, once.Title), "Could not return to the existing list");
+            list.Close(); Call(w, "ToggleBottomModuleWindow", "reminders"); Drain();
+            list = (Window)Get(w, "_remindersWindow");
+            string warning; bool safe;
+            var persisted = ReminderStore.Load(out warning, out safe);
+            Assert(safe && persisted.Reminders.Find(x => x.Id == id).Active &&
+                PlanControl<TextBlock>(list, "progress").Text == "2 / 2 · 100%" &&
+                Get(w, "_reminderAlertWindow") == null && ((List<string>)Get(w, "_pendingReminderIds")).Count == 0,
+                "Reopen lost checked status, changed an independent slot, or replayed a notification");
+        }
+        finally { if (w != null) w.Close(); Now = previous; }
+    }
     private static void SelectionReactivation()
     {
         MainWindow w = Open();
@@ -255,6 +465,7 @@ public static class IndependentAudit
             Live(w).Reminders.Add(item); ReminderStore.Save(Live(w));
             Call(w, "ShowRemindersWindow");
             Window list = (Window)Get(w, "_remindersWindow");
+            Click(Button(list, "Активные"));
             Assert(!HasTitle(list, item.Title), "Completed task visible in active list");
             Click(Button(list, "История"));
             Assert(HasTitle(list, item.Title), "Completed task missing in history");
@@ -393,6 +604,9 @@ public static class IndependentAudit
             Call(w, "ShowRemindersWindow");
             Window list = (Window)Get(w, "_remindersWindow");
             Button activeNav = Button(list, "Активные"), historyNav = Button(list, "История");
+            Assert(System.Windows.Automation.AutomationProperties.GetItemStatus(Button(list, "Сегодня")) == "Выбрано",
+                "Today must open first");
+            Click(activeNav);
             Assert(activeNav.IsEnabled && historyNav.IsEnabled &&
                 System.Windows.Automation.AutomationProperties.GetItemStatus(activeNav)=="Выбрано" &&
                 System.Windows.Automation.AutomationProperties.GetItemStatus(historyNav)==String.Empty &&
@@ -427,7 +641,10 @@ public static class IndependentAudit
             Assert(!HasTitle(list, "Audit old") && HasTitle(list, "Audit skipped"), "Skipped filter incorrect");
             list.Close(); Call(w, "ShowRemindersWindow");
             list = (Window)Get(w, "_remindersWindow");
-            Assert(HasTitle(list, "Audit future") && !HasTitle(list, "Audit skipped"), "Window did not reopen on active tab");
+            Assert(System.Windows.Automation.AutomationProperties.GetItemStatus(Button(list, "Сегодня")) == "Выбрано",
+                "Window did not reopen on Today");
+            Click(Button(list, "Активные"));
+            Assert(HasTitle(list, "Audit future") && !HasTitle(list, "Audit skipped"), "Window lost active tasks on reopen");
             Assert(Live(w).Reminders.Count == 4 && File.ReadAllText(ReminderStore.FilePath) == before,
                 "Browsing changed history on disk");
         }
@@ -677,6 +894,9 @@ public static class IndependentAudit
         Case("edit preserves occurrence parentId", EditOccurrence);
         Case("quick/custom intervals, validation, cancellation and save failure", Intervals);
         Case("history filters preserve all stored records", CleanupScopes);
+        Case("My Day: projection, rollover, empty versus 0%, quiet time, moved slots and weekday masks", MyDayProjection);
+        Case("My Day: Today/Week, completion, undo, isolation and narrow layout (RU)", delegate { MyDay(UiLanguage.Russian); });
+        Case("My Day: Today/Week, completion, undo, isolation and narrow layout (EN)", delegate { MyDay(UiLanguage.English); });
         Case("recurrence icons: eight rules, quiet time, one-offs and narrow rows (RU)", delegate { RepeatIndicators(UiLanguage.Russian); });
         Case("recurrence icons: eight rules, quiet time, one-offs and narrow rows (EN)", delegate { RepeatIndicators(UiLanguage.English); });
         Case("adaptive panel settings order, visibility and save failure", PanelSettings);

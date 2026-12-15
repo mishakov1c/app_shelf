@@ -59,6 +59,17 @@ namespace AppShelf.Workouts
         internal string Last { get; private set; }
         internal bool Enabled { get { return Choice != null && Choice.Enabled; } }
 
+        // The settings page needs only the tiny opt-in record. Do not open the
+        // journal or its graph, create lock files, or recover pending writes here.
+        internal static SyncChoice InspectChoice(string folder)
+        {
+            byte[] data = Read(Path.Combine(folder, "cloud-v1.json"), 2048);
+            if (data == null) return null;
+            var choice = Wire.Decode<SyncChoice>(data);
+            choice.Validate();
+            return choice;
+        }
+
         internal SyncVault(Storage source)
         {
             storage = source;

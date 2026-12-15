@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
@@ -19,11 +20,68 @@ namespace AppShelf.Workouts
         private bool Connected { get { return vault != null && vault.Enabled; } }
         private bool DraftOpen { get { return dirty || (draft != null && draft.EditingId != null); } }
 
+        // Use the journal's one controller even when the editor isn't open.
+        // This path is created only on an explicit settings command. It needs a
+        // dispatcher and consent owner, but no hidden editor, window or timer.
+        private readonly Window settingsHost;
+        internal Action ShowSyncSettings;
+        internal event Action SyncSettingsChanged;
+
+        internal Editor(Storage source, Window host, Func<WorkoutEndpoint> selected)
+        {
+            if (host == null) throw new ArgumentNullException("host");
+            settingsHost = host;
+            text = new Messages();
+            storage = source;
+            selectedCloud = selected;
+            vault = new SyncVault(source);
+            host.Closed += delegate
+            {
+                cloudClosed = true;
+                if (running != null) running.Cancelled = true;
+            };
+        }
+
+        internal SyncChoice SettingsChoice
+        {
+            get
+            {
+                if (vault == null) throw new InvalidDataException();
+                return vault.Choice;
+            }
+        }
+
+        internal bool SettingsBusy { get { return running != null; } }
+        internal WorkoutEndpoint SettingsEndpoint() { return selectedCloud(); }
+        internal void SyncFromSettings() { StartCloud(true); }
+
+        internal string SettingsSummary()
+        {
+            string note = cloudNote ?? "";
+            if (!Connected) return note;
+            string when = vault.Last == null ? UiLanguage.T("ещё не было", "not yet") :
+                Rules.Instant(vault.Last).ToLocalTime().ToString("g", text.Culture);
+            return UiLanguage.T("Последний успешный обмен: ", "Last successful sync: ") + when +
+                UiLanguage.T(" · К отправке: ", " · Pending: ") + vault.Graph.Pending.Count() +
+                UiLanguage.T(" · Конфликты: ", " · Conflicts: ") + vault.Graph.Conflicts.Count() +
+                (String.IsNullOrEmpty(note) ? "" : "\n" + note);
+        }
+
+        private void NotifySettings()
+        {
+            Action changed = SyncSettingsChanged;
+            if (changed != null) changed();
+        }
+
         private void PrepareCloud(Func<WorkoutEndpoint> selected)
         {
             selectedCloud = selected;
             On("CloudTab", UiLanguage.T("Обмен", "Sync"), delegate { Switch(Pane.Cloud); });
-            On("CloudToggle", "", ToggleCloud);
+            On("CloudToggle", UiLanguage.T("Настройки…", "Settings…"), delegate
+            {
+                if (ShowSyncSettings != null) ShowSyncSettings();
+            });
+            Get<Button>("CloudToggle").ToolTip = UiLanguage.T("Настройки → Синхронизация", "Settings → Synchronization");
             On("CloudNow", UiLanguage.T("Синхронизировать", "Sync now"), delegate { StartCloud(true); });
             On("CloudResolve", UiLanguage.T("Оставить выбранное", "Keep selected"), ResolveWorkout);
             ComboBox conflicts = Get<ComboBox>("CloudConflict");
@@ -67,6 +125,8 @@ namespace AppShelf.Workouts
         {
             cloudNote = note;
             cloudWarning = warning;
+            NotifySettings();
+            if (settingsHost != null) return;
             UpdateCloudTab();
             if (pane == Pane.Cloud) RefreshCloud();
             if (!DraftOpen) Hint(null, warning);
@@ -74,9 +134,6 @@ namespace AppShelf.Workouts
 
         private void RefreshCloud()
         {
-            Button toggle = Get<Button>("CloudToggle");
-            toggle.Content = Connected ? UiLanguage.T("Отключить", "Disconnect") : UiLanguage.T("Подключить", "Connect");
-            toggle.IsEnabled = vault != null;
             Get<Button>("CloudNow").IsEnabled = Connected && running == null;
             Get<TextBlock>("CloudTitle").Text = Connected ? UiLanguage.T("Дневник · ", "Journal · ") + ProviderTitle(vault.Choice.Provider) :
                 UiLanguage.T("Обмен дневником", "Journal sync");
@@ -145,7 +202,7 @@ namespace AppShelf.Workouts
             Get<Button>("CloudResolve").IsEnabled = running == null && Connected && Get<ListBox>("CloudVariants").SelectedIndex >= 0;
         }
 
-        private void ToggleCloud()
+        internal void ChangeCloudConsent(Window owner)
         {
             if (vault == null) return;
             try
@@ -163,14 +220,15 @@ namespace AppShelf.Workouts
                 WorkoutEndpoint target = selectedCloud();
                 if (target == null)
                 {
-                    CloudMessage(UiLanguage.T("Сначала подключите облако в разделе «Напоминания». Дневник пока не отправлен.",
-                        "Connect a cloud in Reminders first. The journal has not been uploaded."), true);
+                    CloudMessage(UiLanguage.T("Подключите облако в разделе «Настройки → Синхронизация». Дневник пока не отправлен.",
+                        "Connect a cloud in Settings → Synchronization first. The journal has not been uploaded."), true);
                     return;
                 }
                 string title = ProviderTitle(target.Provider);
-                if (!Ask(UiLanguage.T("Включить обмен дневником через ", "Enable journal sync via ") + title + "?\n\n" +
+                if (AppDialog.Show(owner, UiLanguage.T("Включить обмен дневником через ", "Enable journal sync via ") + title + "?\n\n" +
                     UiLanguage.T("Истории объединятся. Все записи и изменения будут храниться в workout-v1/ без дополнительного шифрования. Перед первым изменением непустого дневника из облака останется копия на ПК. Обмен при открытии и сохранении. Удаление тренировки передаётся на другие устройства.",
-                        "Histories will merge. All workouts and changes are stored in workout-v1/ without additional encryption. A local copy is kept before the first cloud change to a nonempty journal. Sync runs on open and save. Deleting a workout also syncs to other devices."))) return;
+                        "Histories will merge. All workouts and changes are stored in workout-v1/ without additional encryption. A local copy is kept before the first cloud change to a nonempty journal. Sync runs on open and save. Deleting a workout also syncs to other devices."),
+                    text.Title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 if (!target.Current()) throw new OperationCanceledException();
                 vault.Set(target.Choice(true));
                 StartCloud(true);

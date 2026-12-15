@@ -81,6 +81,7 @@ namespace AppShelf.Workouts
 
         private void ReloadAfterSync()
         {
+            if (settingsHost != null) return;
             // An empty row or set column is layout, not a dirty draft. Keep those
             // choices too, even if a background pass just added the first catalog item.
             Get<System.Windows.Controls.Button>("RepeatButton").IsEnabled = storage.Current.Workouts.Count != 0;
@@ -144,13 +145,14 @@ namespace AppShelf.Workouts
 
         private void Work(CloudJob job, Action request, Action apply)
         {
+            var dispatcher = (settingsHost ?? Window).Dispatcher;
             ThreadPool.QueueUserWorkItem(delegate
             {
                 Exception failure = null;
                 try { request(); }
                 catch (Exception error) { failure = error; }
-                if (Window.Dispatcher.HasShutdownStarted) return;
-                Window.Dispatcher.BeginInvoke(new Action(delegate
+                if (dispatcher.HasShutdownStarted) return;
+                dispatcher.BeginInvoke(new Action(delegate
                 {
                     if (cloudClosed || running != job) return;
                     if (job.Cancelled || !Connected || DraftOpen)
@@ -158,7 +160,11 @@ namespace AppShelf.Workouts
                         running = null;
                         if (Connected && DraftOpen) WarnDraft();
                         else if (Connected) ResumeCloud();
-                        else { UpdateCloudTab(); if (pane == Pane.Cloud) RefreshCloud(); }
+                        else
+                        {
+                            NotifySettings();
+                            if (settingsHost == null) { UpdateCloudTab(); if (pane == Pane.Cloud) RefreshCloud(); }
+                        }
                         return;
                     }
                     try

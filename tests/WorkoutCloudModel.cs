@@ -435,6 +435,8 @@ namespace AppShelf.Workouts
         private static void Recovery(string folder)
         {
             string root = Path.Combine(folder,"recovery");
+            Check(SyncVault.InspectChoice(root) == null && !Directory.Exists(root),
+                "settings inspect a clean profile without creating the journal directory");
             var remote = new MemoryCloud();
             var endpoint = remote.Endpoint();
             var device = new Device(root);
@@ -453,6 +455,15 @@ namespace AppShelf.Workouts
             // Simulate each possible ordering at a process crash, in the disposable test profile.
             File.WriteAllBytes(state,baseline);
             File.WriteAllBytes(state + ".pending",staged);
+            byte[] written = File.ReadAllBytes(journal);
+            SyncChoice inspected = SyncVault.InspectChoice(root);
+            Check(inspected.Enabled && inspected.Key == endpoint.Key &&
+                File.ReadAllBytes(state).SequenceEqual(baseline) && File.ReadAllBytes(state + ".pending").SequenceEqual(staged) &&
+                File.ReadAllBytes(journal).SequenceEqual(written) && preferences == File.ReadAllText(Path.Combine(root,"cloud-v1.json")),
+                "opening settings preserves a pending transaction, journal bytes and account binding");
+            using (new FileStream(journal, FileMode.Open, FileAccess.Read, FileShare.None))
+            using (new FileStream(state, FileMode.Open, FileAccess.Read, FileShare.None))
+                Check(SyncVault.InspectChoice(root).Enabled, "settings do not read workout entries or the cloud graph");
             var recovered = new Device(root);
             Check(recovered.Vault.Graph.Pending.Single().Event.Workout.Entries[0].Sets[0].Reps == 2 &&
                 !File.Exists(state + ".pending"), "interrupted state promotion recovers the committed journal revision");

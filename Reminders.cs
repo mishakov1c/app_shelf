@@ -1495,7 +1495,14 @@ namespace AppShelf
         private bool _checkingDueReminders;
         private bool _dueReminderSaveFailed;
         private bool _remindersShuttingDown;
-        private bool _showReminderHistory;
+        private enum ReminderView { Active, History, Today, Week }
+        private ReminderView _reminderView;
+        private bool _showReminderHistory { get { return _reminderView == ReminderView.History; } }
+        private DateTime _planToday;
+        private DateTime? _planWeek;
+        private readonly Dictionary<string, bool> _planExpansion = new Dictionary<string, bool>(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _planLimits = new Dictionary<string, int>(StringComparer.Ordinal);
+        private ScrollViewer _reminderScroll;
         private int _reminderHistoryFilter;
         private int _reminderHistoryLimit = 100;
         private Window _reminderSyncWindow;
@@ -1587,6 +1594,10 @@ namespace AppShelf
             if (!ReconcileReminderHistory(now)) return;
             CheckDueReminders();
             RecoverUnacknowledgedReminders();
+            // Even a day without a delivery or a history write changes the visible plan.
+            if (_remindersList != null && _planToday != now.Date &&
+                (_reminderView == ReminderView.Today || _reminderView == ReminderView.Week))
+                UpdateReminderList();
         }
 
         private ReminderDocument _historyReconciledDocument;
@@ -1964,12 +1975,15 @@ namespace AppShelf
             return ApplyReminderTaskActionsCore(expected, action, when, true);
         }
 
-        private bool ApplyReminderTaskActionsCore(IList<ReminderItem> expected, string action, DateTime when, bool interactive)
+        private bool ApplyReminderTaskActionsCore(IList<ReminderItem> expected, string action, DateTime when,
+            bool interactive, PlanSlot selected = null)
         {
             if (!Dispatcher.CheckAccess() || !_remindersCanSave || _reminderDocument == null ||
                 expected == null || expected.Count == 0 ||
                 (action != "complete" && action != "skip" && action != "restore" && action != "reschedule")) return false;
             DateTime now = DateTime.Now;
+            if (selected != null && (expected.Count != 1 || !Object.ReferenceEquals(expected[0], selected.Expected) ||
+                now.Date != selected.ShownOn || (action != "complete" && action != "restore" && action != "skip"))) return false;
             if (action == "reschedule" && when <= now) return false;
             ReminderDocument pending = _reminderDocument.Stage();
             List<KeyValuePair<ReminderItem, ReminderItem>> updates =
@@ -1988,9 +2002,31 @@ namespace AppShelf
                     bool done = ReminderStore.IsTaskClosed(original);
                     DateTime due;
                     if (!ReminderStore.TryParse(original.DueLocal, out due)) return false;
-                    if (action == "restore" ? !done : done) return false;
+                    // Only an explicit action on an auto-closed root one-off may
+                    // replace dayEnded. Never restore first or replay an old alert.
+                    bool elapsed = selected != null && selected.Overdue && original.TaskSkipped &&
+                        original.SkipReason == "dayEnded" && IsOutstandingOneOff(original, due, now);
+                    if (action == "restore" ? !done : (done && !elapsed)) return false;
                     ReminderItem row = original.Copy();
+                    if (elapsed && action == "complete") row.SkippedScheduledDueLocal = null;
                     bool recurring = original.Repeat != "once";
+                    if (selected != null && selected.Due != due)
+                    {
+                        // Only this later occurrence, not the next one or the whole series.
+                        // DetachFutureSlot validates membership, quiet hours and exclusions.
+                        if (!recurring) return false;
+                        ReminderItem updated;
+                        ReminderItem detached = DetachFutureSlot(original, selected.Due, action, when, out updated);
+                        if (detached == null || pending.Reminders.Exists(delegate(ReminderItem candidate) {
+                            return candidate.Id == detached.Id; })) return false;
+                        ApplyHistoryMetadata(detached, action, detached.DueLocal, now);
+                        if (!ReminderStore.IsValid(detached)) return false;
+                        pending.Reminders[index] = updated;
+                        updates.Add(new KeyValuePair<ReminderItem, ReminderItem>(original, updated));
+                        pending.Reminders.Add(detached);
+                        additions.Add(detached);
+                        continue;
+                    }
                     if (recurring)
                     {
                         if (!original.Active || action == "restore") return false;
@@ -2203,6 +2239,111 @@ namespace AppShelf
             catch (ArgumentOutOfRangeException) { }
             catch (InvalidOperationException) { }
             return slots;
+        }
+
+        // Project a view, never generate reminders while browsing. A projected slot
+        // is identified by its series and original local time, not by its label.
+        internal sealed class PlanSlot
+        {
+            internal ReminderItem Expected;
+            internal DateTime Due;
+            internal DateTime ShownOn;
+            internal bool Overdue;
+            internal bool Completed { get { return ReminderStore.IsTaskCompleted(Expected); } }
+            internal bool Skipped { get { return Expected.TaskSkipped && !Overdue; } }
+        }
+
+        internal sealed class PlanDay
+        {
+            internal DateTime Date;
+            internal readonly List<PlanSlot> Slots = new List<PlanSlot>();
+            internal int Completed;
+            internal int? Percent
+            {
+                get
+                {
+                    if (Slots.Count == 0) return null;
+                    if (Completed == 0 || Completed == Slots.Count) return Completed == 0 ? 0 : 100;
+                    return Math.Min(99, Math.Max(1, (int)Math.Round(100.0 * Completed / Slots.Count,
+                        MidpointRounding.AwayFromZero)));
+                }
+            }
+        }
+
+        internal sealed class ReminderPlan
+        {
+            internal readonly List<PlanDay> Days = new List<PlanDay>();
+            internal readonly List<PlanSlot> Overdue = new List<PlanSlot>();
+        }
+
+        private static bool IsOutstandingOneOff(ReminderItem item, DateTime due, DateTime today)
+        {
+            // Rollover records an automatic dayEnded result even for a one-off.
+            // Keep this known date, never revive an explicit skip, an ambiguous
+            // legacy result, a disabled reminder or a detached repeat.
+            return due.Date < today.Date && item.Repeat == "once" && String.IsNullOrEmpty(item.ParentId) &&
+                item.ExplicitlyActive != false && (!ReminderStore.IsTaskClosed(item) ||
+                    (item.TaskSkipped && item.SkipReason == "dayEnded"));
+        }
+
+        internal static DateTime PlanMonday(DateTime day)
+        {
+            return day.Date.AddDays(-ReminderStore.WeekdayIndex(day.DayOfWeek));
+        }
+
+        private static int ComparePlanSlots(PlanSlot x, PlanSlot y)
+        {
+            int byTime = x.Due.CompareTo(y.Due);
+            return byTime != 0 ? byTime : String.CompareOrdinal(x.Expected.Id, y.Expected.Id);
+        }
+
+        internal static ReminderPlan BuildReminderPlan(ReminderDocument document, DateTime today, DateTime? week)
+        {
+            today = today.Date;
+            DateTime first = week.HasValue ? PlanMonday(week.Value) : today;
+            ReminderPlan plan = new ReminderPlan();
+            for (int i = 0; i < (week.HasValue ? 7 : 1); i++)
+                plan.Days.Add(new PlanDay { Date = first.AddDays(i) });
+            HashSet<string> owned = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ReminderItem item in document.Reminders) owned.Add(item.Id);
+            foreach (ReminderItem item in document.Reminders)
+            {
+                DateTime due;
+                if (!ReminderStore.TryParse(item.DueLocal, out due) ||
+                    (item.ExplicitlyActive == false && !ReminderStore.IsTaskClosed(item))) continue;
+                if (item.Repeat == "once")
+                {
+                    int index = (due.Date - first).Days;
+                    bool carry = IsOutstandingOneOff(item, due, today);
+                    if (index < 0 || index >= plan.Days.Count)
+                    {
+                        if (!week.HasValue && carry) plan.Overdue.Add(new PlanSlot {
+                            Expected = item.Copy(), Due = due, Overdue = true, ShownOn = today });
+                        continue;
+                    }
+                    PlanDay day = plan.Days[index];
+                    PlanSlot slot = new PlanSlot { Expected = item.Copy(), Due = due, ShownOn = today, Overdue = carry };
+                    day.Slots.Add(slot);
+                    if (slot.Completed) day.Completed++;
+                    continue;
+                }
+                if (!item.Active || due.Date > plan.Days[plan.Days.Count - 1].Date) continue;
+                ReminderItem expected = item.Copy();
+                foreach (PlanDay day in plan.Days)
+                {
+                    // Older dates show recorded history only. Delivery and the
+                    // bounded history reconciliation belong to the existing timer.
+                    if (day.Date < today || day.Date < due.Date) continue;
+                    foreach (DateTime slot in ProjectReminderSlots(item, day.Date))
+                    {
+                        if (!owned.Add(ReminderStore.OccurrenceId(item, slot))) continue;
+                        day.Slots.Add(new PlanSlot { Expected = expected, Due = slot, ShownOn = today });
+                    }
+                }
+            }
+            foreach (PlanDay day in plan.Days) day.Slots.Sort(ComparePlanSlots);
+            plan.Overdue.Sort(ComparePlanSlots);
+            return plan;
         }
 
         // One transaction for stored rows and arbitrary projected slots, including
@@ -3083,7 +3224,7 @@ namespace AppShelf
             TextBlock help = Text(UiLanguage.T("Локальные уведомления. AppShelf должен быть запущен, в том числе в трее.", "Local notifications. AppShelf must be running, including in the tray."), 12, MutedBrush);
             help.TextWrapping = TextWrapping.Wrap;
             header.Children.Add(help);
-            _showReminderHistory = false;
+            _reminderView = ReminderView.Today;
             _reminderHistoryFilter = 0;
             _reminderHistoryLimit = 100;
             Grid toolbar = new Grid { Margin = new Thickness(0, 10, 0, 0) };
@@ -3092,12 +3233,17 @@ namespace AppShelf
             toolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             toolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             header.Children.Add(toolbar);
-            StackPanel tabs = new StackPanel { Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center };
+            WrapPanel tabs = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+            Button todayTab = ReminderNavigationTab(UiLanguage.T("Сегодня", "Today"));
+            Button weekTab = ReminderNavigationTab(UiLanguage.T("Неделя", "Week"));
             Button activeTab = ReminderNavigationTab(UiLanguage.T("Активные", "Active"));
             Button historyTab = ReminderNavigationTab(UiLanguage.T("История", "History"));
-            tabs.Children.Add(activeTab);
-            tabs.Children.Add(historyTab);
+            foreach (Button tab in new[] { todayTab, weekTab, activeTab, historyTab })
+            {
+                tab.Padding = new Thickness(6, 5, 6, 5);
+                tab.Margin = new Thickness(0, 0, 2, 0);
+                tabs.Children.Add(tab);
+            }
             toolbar.Children.Add(tabs);
             WrapPanel actions = new WrapPanel { VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12, 0, 0, 0) };
@@ -3130,8 +3276,9 @@ namespace AppShelf
             actions.Children.Add(refresh);
             Button sync = ActionButton(UiLanguage.T("Синхронизация…", "Sync…"), false);
             sync.Margin = new Thickness(6, 0, 0, 0);
-            sync.ToolTip = UiLanguage.T("Подключить облако и синхронизировать напоминания", "Connect a cloud and synchronize reminders");
-            sync.Click += delegate { ShowReminderSyncWindow(); };
+            sync.Tag = "ReminderSyncSettingsLink";
+            sync.ToolTip = UiLanguage.T("Настройки → Синхронизация", "Settings → Synchronization");
+            sync.Click += delegate { ShowSettingsSection("sync"); };
             actions.Children.Add(sync);
             // Measure the two groups at their natural widths. Move the actions
             // as a group to row two when the available width is insufficient.
@@ -3148,6 +3295,7 @@ namespace AppShelf
                     actionWidth += child.DesiredSize.Width;
                 }
                 bool wrap = toolbar.ActualWidth > 0 && toolbar.ActualWidth < tabs.DesiredSize.Width + actionWidth + 16;
+                Grid.SetColumnSpan(tabs, wrap ? 2 : 1);
                 Grid.SetRow(actions, wrap ? 1 : 0);
                 Grid.SetColumn(actions, wrap ? 0 : 1);
                 Grid.SetColumnSpan(actions, wrap ? 2 : 1);
@@ -3160,15 +3308,20 @@ namespace AppShelf
             header.Children.Add(separator);
             Action switchTab = delegate
             {
-                SetReminderNavigationTab(activeTab, !_showReminderHistory);
+                SetReminderNavigationTab(todayTab, _reminderView == ReminderView.Today);
+                SetReminderNavigationTab(weekTab, _reminderView == ReminderView.Week);
+                SetReminderNavigationTab(activeTab, _reminderView == ReminderView.Active);
                 SetReminderNavigationTab(historyTab, _showReminderHistory);
                 add.Visibility = _showReminderHistory ? Visibility.Collapsed : Visibility.Visible;
                 historyFilter.Visibility = _showReminderHistory ? Visibility.Visible : Visibility.Collapsed;
                 arrangeToolbar();
                 UpdateReminderList();
+                _reminderScroll.ScrollToTop();
             };
-            activeTab.Click += delegate { _showReminderHistory = false; switchTab(); };
-            historyTab.Click += delegate { _showReminderHistory = true; switchTab(); };
+            todayTab.Click += delegate { _reminderView = ReminderView.Today; switchTab(); };
+            weekTab.Click += delegate { _reminderView = ReminderView.Week; switchTab(); };
+            activeTab.Click += delegate { _reminderView = ReminderView.Active; switchTab(); };
+            historyTab.Click += delegate { _reminderView = ReminderView.History; switchTab(); };
             historyFilter.SelectionChanged += delegate
             {
                 _reminderHistoryFilter = Math.Max(0, historyFilter.SelectedIndex);
@@ -3180,11 +3333,17 @@ namespace AppShelf
             root.Children.Add(scroll);
             _remindersList = new StackPanel { Margin = new Thickness(0, 2, 0, 0) };
             scroll.Content = _remindersList;
+            _reminderScroll = scroll;
             dialog.Closed += delegate
             {
                 _remindersWindow = null;
                 _remindersList = null;
-                _showReminderHistory = false;
+                _reminderScroll = null;
+                _reminderView = ReminderView.Active;
+                _planToday = DateTime.MinValue;
+                _planWeek = null;
+                _planExpansion.Clear();
+                _planLimits.Clear();
                 _reminderHistoryFilter = 0;
                 _reminderHistoryLimit = 100;
             };
@@ -3233,10 +3392,300 @@ namespace AppShelf
             return icon;
         }
 
+        private static readonly Lazy<ControlTemplate> PlanCheckTemplate = new Lazy<ControlTemplate>(delegate
+        {
+            // A real, keyboard-toggleable CheckBox with a 34-DIP hit area.
+            ControlTemplate t = new ControlTemplate(typeof(CheckBox));
+            FrameworkElementFactory hit = new FrameworkElementFactory(typeof(Border));
+            hit.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            FrameworkElementFactory ring = new FrameworkElementFactory(typeof(Border));
+            ring.Name = "Ring";
+            ring.SetValue(FrameworkElement.WidthProperty, 22.0);
+            ring.SetValue(FrameworkElement.HeightProperty, 22.0);
+            ring.SetValue(Border.CornerRadiusProperty, new CornerRadius(11));
+            ring.SetValue(Border.BorderThicknessProperty, new Thickness(1.5));
+            ring.SetValue(Border.BorderBrushProperty, MutedBrush);
+            FrameworkElementFactory tick = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));
+            tick.Name = "Tick";
+            tick.SetValue(System.Windows.Shapes.Path.DataProperty, Geometry.Parse("M0,4 L4,8 12,0"));
+            tick.SetValue(System.Windows.Shapes.Shape.StrokeProperty, BackgroundBrush);
+            tick.SetValue(System.Windows.Shapes.Shape.StrokeThicknessProperty, 2.0);
+            tick.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            tick.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            tick.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
+            ring.AppendChild(tick);
+            hit.AppendChild(ring);
+            t.VisualTree = hit;
+            Trigger done = new Trigger { Property = CheckBox.IsCheckedProperty, Value = true };
+            done.Setters.Add(new Setter(Border.BackgroundProperty, FluentUi.Green, "Ring"));
+            done.Setters.Add(new Setter(Border.BorderBrushProperty, FluentUi.Green, "Ring"));
+            done.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "Tick"));
+            t.Triggers.Add(done);
+            foreach (DependencyProperty state in new[] { UIElement.IsMouseOverProperty, UIElement.IsKeyboardFocusedProperty })
+            {
+                Trigger highlight = new Trigger { Property = state, Value = true };
+                highlight.Setters.Add(new Setter(Border.BorderBrushProperty, AccentBrush, "Ring"));
+                highlight.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(2.5), "Ring"));
+                t.Triggers.Add(highlight);
+            }
+            return t;
+        });
+
+        private void ApplyPlanAction(PlanSlot slot, string action)
+        {
+            if (_remindersList == null || !_remindersCanSave ||
+                (_reminderView != ReminderView.Today && _reminderView != ReminderView.Week)) return;
+            if (ApplyReminderTaskActionsCore(new[] { slot.Expected }, action, DateTime.MinValue, true, slot)) return;
+            // Do not leave a checked box after a stale snapshot, a full exclusion
+            // list, or a failed atomic save.
+            if (_remindersList == null) return;
+            UpdateReminderList();
+            TextBlock error = Text(UiLanguage.T("Не удалось изменить дело. Проверьте обновлённый список.",
+                "Could not change the task. Check the refreshed list."), 13, FluentUi.Amber);
+            error.TextWrapping = TextWrapping.Wrap;
+            error.Margin = new Thickness(0, 0, 0, 8);
+            _remindersList.Children.Insert(0, error);
+            error.BringIntoView();
+        }
+
+        private Border PlanCard(PlanSlot slot)
+        {
+            Border card = new Border { Background = TileBrush, CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(6, 6, 10, 6), Margin = new Thickness(0, 0, 0, 5) };
+            DockPanel row = new DockPanel();
+            card.Child = row;
+            string time = slot.Due.ToString(slot.Overdue ? "dd.MM.yyyy HH:mm" : "HH:mm", CultureInfo.InvariantCulture);
+            string description = slot.Expected.Title + " · " + time;
+            if (slot.Skipped)
+            {
+                Button restore = ReminderActionIcon(UiLanguage.T("Восстановить: ", "Restore: ") + description,
+                    "M2,8 L2,2 M2,8 L8,8 M2,8 A8,8 0 1 1 4,16");
+                restore.Margin = new Thickness(0, 0, 7, 0);
+                restore.IsEnabled = _remindersCanSave;
+                System.Windows.Automation.AutomationProperties.SetAutomationId(restore, "plan-restore");
+                restore.Click += delegate { ApplyPlanAction(slot, "restore"); };
+                row.Children.Add(restore);
+            }
+            else
+            {
+                string label = (slot.Completed ? UiLanguage.T("Отменить выполнение: ", "Undo completion: ") :
+                    UiLanguage.T("Выполнить: ", "Complete: ")) + description;
+                CheckBox mark = new CheckBox { Template = PlanCheckTemplate.Value, IsChecked = slot.Completed,
+                    IsEnabled = _remindersCanSave, ToolTip = label, Width = 34, Height = 34,
+                    Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 7, 0) };
+                System.Windows.Automation.AutomationProperties.SetName(mark, label);
+                System.Windows.Automation.AutomationProperties.SetAutomationId(mark, "plan-check");
+                // Register only after initialization. This also handles TogglePattern
+                // from assistive technology, which need not raise a mouse click.
+                if (slot.Completed) mark.Unchecked += delegate { ApplyPlanAction(slot, "restore"); };
+                else mark.Checked += delegate { ApplyPlanAction(slot, "complete"); };
+                row.Children.Add(mark);
+            }
+            if (slot.Overdue)
+            {
+                Button skip = ReminderActionIcon(UiLanguage.T("Пропустить: ", "Skip: ") + description,
+                    "M3,3 L12,10 3,17 Z M16,3 L16,17");
+                skip.IsEnabled = _remindersCanSave;
+                DockPanel.SetDock(skip, Dock.Right);
+                System.Windows.Automation.AutomationProperties.SetAutomationId(skip, "plan-skip-overdue");
+                skip.Click += delegate { ApplyPlanAction(slot, "skip"); };
+                row.Children.Add(skip);
+            }
+            StackPanel info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            TextBlock title = Text(slot.Expected.Title, 14, slot.Completed || slot.Skipped ? MutedBrush : WhiteBrush);
+            title.TextWrapping = TextWrapping.Wrap;
+            title.FontWeight = FontWeights.SemiBold;
+            info.Children.Add(title);
+            string state = slot.Skipped ? UiLanguage.T(" · пропущено", " · skipped") :
+                slot.Completed ? UiLanguage.T(" · выполнено", " · completed") :
+                slot.Overdue ? UiLanguage.T(" · просрочено", " · overdue") : "";
+            string repeat = slot.Expected.Repeat == "once" ? "" : " · " + ReminderStore.RepeatLabel(slot.Expected);
+            TextBlock detail = Text(time + repeat + state, 12, slot.Overdue ? FluentUi.Amber : MutedBrush);
+            detail.TextWrapping = TextWrapping.Wrap;
+            if (repeat.Length == 0) info.Children.Add(detail);
+            else
+            {
+                DockPanel schedule = new DockPanel();
+                schedule.Children.Add(ReminderRepeatIcon(ReminderStore.RepeatLabel(slot.Expected)));
+                schedule.Children.Add(detail);
+                info.Children.Add(schedule);
+            }
+            row.Children.Add(info);
+            return card;
+        }
+
+        private void AddPlanRows(StackPanel panel, string key, List<PlanSlot> slots)
+        {
+            int limit;
+            if (!_planLimits.TryGetValue(key, out limit)) limit = 50;
+            for (int i = 0; i < Math.Min(limit, slots.Count); i++) panel.Children.Add(PlanCard(slots[i]));
+            if (slots.Count <= limit) return;
+            Button more = ActionButton(UiLanguage.T("Показать ещё", "Show more"), false);
+            more.Click += delegate
+            {
+                _planLimits[key] = limit + 50;
+                UpdateReminderList();
+            };
+            panel.Children.Add(more);
+        }
+
+        private void AddPlanGroup(string key, string heading, string tally, bool initial, bool highlight,
+            List<PlanSlot> slots)
+        {
+            Button group = ActionButton("", false);
+            group.Style = FluentUi.BottomCategoryButtonStyle();
+            group.Margin = new Thickness(0, 0, 0, 6);
+            group.MinHeight = 38;
+            group.IsEnabled = slots.Count != 0;
+            if (highlight) group.BorderBrush = AccentBrush;
+            DockPanel label = new DockPanel();
+            group.Content = label;
+            TextBlock arrow = Text("", 12, MutedBrush);
+            arrow.Width = 20;
+            label.Children.Add(arrow);
+            TextBlock count = Text(tally, 12, highlight ? AccentBrush : MutedBrush);
+            count.Margin = new Thickness(6, 0, 0, 0);
+            DockPanel.SetDock(count, Dock.Right);
+            label.Children.Add(count);
+            TextBlock name = Text(heading, 13, highlight ? AccentBrush : WhiteBrush);
+            name.TextWrapping = TextWrapping.Wrap;
+            label.Children.Add(name);
+            StackPanel rows = new StackPanel { Margin = new Thickness(9, 0, 0, 3) };
+            System.Windows.Automation.AutomationProperties.SetName(group, heading + " · " + tally);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(group, "plan-" + key);
+            // An explicit choice survives refreshes, even if a group's count
+            // crosses the threshold used for its initial expanded state.
+            bool open;
+            if (!_planExpansion.TryGetValue(key, out open)) open = initial;
+            Action redraw = delegate
+            {
+                arrow.Text = slots.Count == 0 ? "" : open ? "▼" : "▶";
+                System.Windows.Automation.AutomationProperties.SetItemStatus(group, open ?
+                    UiLanguage.T("Развёрнуто", "Expanded") : UiLanguage.T("Свёрнуто", "Collapsed"));
+                rows.Children.Clear();
+                rows.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                if (open) AddPlanRows(rows, key, slots);
+            };
+            group.Click += delegate
+            {
+                _planExpansion[key] = open = !open;
+                redraw();
+            };
+            _remindersList.Children.Add(group);
+            _remindersList.Children.Add(rows);
+            redraw();
+        }
+
+        private static string PlanTally(PlanDay day)
+        {
+            if (!day.Percent.HasValue) return UiLanguage.T("Нет дел", "No tasks");
+            return day.Completed + " / " + day.Slots.Count + " · " + day.Percent.Value + "%";
+        }
+
+        private void ShowPlanWeek(DateTime monday)
+        {
+            _planWeek = monday == PlanMonday(DateTime.Now) ? (DateTime?)null : monday;
+            _planExpansion.Clear();
+            _planLimits.Clear();
+            UpdateReminderList();
+            _reminderScroll.ScrollToTop();
+        }
+
+        private void RenderReminderWeek(ReminderPlan plan)
+        {
+            DateTime monday = plan.Days[0].Date;
+            DateTime sunday = plan.Days[6].Date;
+            DockPanel nav = new DockPanel { Margin = new Thickness(0, 0, 0, 9) };
+            Button prev = ReminderActionIcon(UiLanguage.T("Предыдущая неделя", "Previous week"), "M12,3 L5,10 12,17");
+            Button next = ReminderActionIcon(UiLanguage.T("Следующая неделя", "Next week"), "M5,3 L12,10 5,17");
+            System.Windows.Automation.AutomationProperties.SetAutomationId(prev, "plan-prev");
+            System.Windows.Automation.AutomationProperties.SetAutomationId(next, "plan-next");
+            prev.Margin = new Thickness(0, 0, 4, 0);
+            prev.IsEnabled = monday >= DateTime.MinValue.AddDays(7);
+            next.IsEnabled = sunday <= DateTime.MaxValue.Date.AddDays(-7);
+            prev.Click += delegate { ShowPlanWeek(monday.AddDays(-7)); };
+            next.Click += delegate { ShowPlanWeek(monday.AddDays(7)); };
+            nav.Children.Add(prev);
+            DockPanel.SetDock(next, Dock.Right);
+            nav.Children.Add(next);
+            Button current = ActionButton(monday.ToString(monday.Year == sunday.Year ? "dd.MM" : "dd.MM.yyyy",
+                CultureInfo.InvariantCulture) + " – " + sunday.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture), false);
+            current.Margin = new Thickness(0);
+            current.ToolTip = UiLanguage.T("К текущей неделе", "Go to current week");
+            System.Windows.Automation.AutomationProperties.SetName(current, current.Content + " · " + current.ToolTip);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(current, "plan-current");
+            current.Click += delegate { ShowPlanWeek(PlanMonday(DateTime.Now)); };
+            nav.Children.Add(current);
+            _remindersList.Children.Add(nav);
+            CultureInfo culture = CultureInfo.GetCultureInfo(UiLanguage.Current);
+            foreach (PlanDay day in plan.Days)
+            {
+                bool today = day.Date == _planToday;
+                string heading = day.Date.ToString("ddd, dd.MM", culture) +
+                    (today ? UiLanguage.T(" · Сегодня", " · Today") : "");
+                AddPlanGroup("day-" + day.Date.ToString("yyyyMMdd", CultureInfo.InvariantCulture),
+                    heading, PlanTally(day), today, today, day.Slots);
+            }
+        }
+
+        private void RenderReminderPlan(DateTime today)
+        {
+            if (today != _planToday)
+            {
+                _planToday = today;
+                _planExpansion.Clear();
+                _planLimits.Clear();
+            }
+            bool week = _reminderView == ReminderView.Week;
+            ReminderPlan plan = BuildReminderPlan(_reminderDocument, today,
+                week ? (_planWeek ?? PlanMonday(today)) : (DateTime?)null);
+            if (week) { RenderReminderWeek(plan); return; }
+            PlanDay day = plan.Days[0];
+            DockPanel summary = new DockPanel { Margin = new Thickness(0, 2, 0, 6) };
+            TextBlock count = Text(PlanTally(day), 14, day.Completed > 0 ? FluentUi.Green : MutedBrush);
+            count.FontWeight = FontWeights.SemiBold;
+            System.Windows.Automation.AutomationProperties.SetAutomationId(count, "plan-progress");
+            System.Windows.Automation.AutomationProperties.SetName(count, day.Percent.HasValue ?
+                UiLanguage.T("Выполнено: ", "Completed: ") + count.Text : count.Text);
+            DockPanel.SetDock(count, Dock.Right);
+            summary.Children.Add(count);
+            TextBlock date = Text(today.ToString(UiLanguage.T("dddd, d MMMM", "dddd, MMM d"),
+                CultureInfo.GetCultureInfo(UiLanguage.Current)), 14, WhiteBrush);
+            date.TextWrapping = TextWrapping.Wrap;
+            summary.Children.Add(date);
+            _remindersList.Children.Add(summary);
+            if (day.Slots.Count > 0)
+            {
+                Grid bar = new Grid { Height = 5, Background = StrokeBrush, Margin = new Thickness(0, 0, 0, 12) };
+                bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(day.Completed, GridUnitType.Star) });
+                bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(day.Slots.Count - day.Completed, GridUnitType.Star) });
+                bar.Children.Add(new Border { Background = FluentUi.Green });
+                _remindersList.Children.Add(bar);
+            }
+            if (plan.Overdue.Count > 0)
+                AddPlanGroup("overdue", UiLanguage.T("Просроченные", "Overdue"), plan.Overdue.Count.ToString(),
+                    plan.Overdue.Count <= 5, false, plan.Overdue);
+            AddPlanRows(_remindersList, "active", day.Slots.FindAll(x => !x.Completed && !x.Skipped));
+            List<PlanSlot> completed = day.Slots.FindAll(x => x.Completed);
+            List<PlanSlot> skipped = day.Slots.FindAll(x => x.Skipped);
+            if (completed.Count > 0)
+                AddPlanGroup("done", UiLanguage.T("Выполненные", "Completed"), completed.Count.ToString(),
+                    false, false, completed);
+            if (skipped.Count > 0)
+                AddPlanGroup("skipped", UiLanguage.T("Пропущенные", "Skipped"), skipped.Count.ToString(),
+                    false, false, skipped);
+        }
+
         private void UpdateReminderList()
         {
             if (_remindersList == null || _reminderDocument == null) return;
             _remindersList.Children.Clear();
+            if (_reminderView == ReminderView.Today || _reminderView == ReminderView.Week)
+            {
+                RenderReminderPlan(DateTime.Now.Date);
+                return;
+            }
             List<ReminderItem> reminders = _reminderDocument.Reminders.FindAll(delegate(ReminderItem item)
             {
                 bool closed = ReminderStore.IsTaskClosed(item);
@@ -3904,6 +4353,7 @@ namespace AppShelf
 
         private void RefreshReminderConflictButton()
         {
+            if (_refreshSyncCommands != null) _refreshSyncCommands();
             if (_reminderSyncResolve != null)
                 _reminderSyncResolve.IsEnabled = _reminderSyncConflictRows != null &&
                     _reminderSyncConflictRows.Count != 0 &&
@@ -4266,7 +4716,226 @@ namespace AppShelf
             return settings;
         }
 
-        private void ShowReminderSyncWindow()
+        // Keep sync controls out of the Save/Cancel draft. These commands apply
+        // immediately, using the existing per-profile opt-ins and connection.
+        private Action _refreshSyncCommands;
+        partial void AddWorkoutSyncControls(Window owner, StackPanel card, ref Action refresh);
+
+        private static TextBlock SyncCaption(string text)
+        {
+            TextBlock label = Text(text, 12, MutedBrush);
+            label.TextWrapping = TextWrapping.Wrap;
+            label.Margin = new Thickness(0, 0, 0, 5);
+            return label;
+        }
+
+        private static StackPanel SyncCard(StackPanel host, string tag, string caption)
+        {
+            var card = new StackPanel();
+            var title = Text(caption, 14, WhiteBrush);
+            title.FontWeight = FontWeights.SemiBold;
+            title.Margin = new Thickness(0, 0, 0, 6);
+            card.Children.Add(title);
+            host.Children.Add(new Border { Tag = tag, Background = TileBrush, BorderBrush = StrokeBrush,
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 10, 12, 6), Margin = new Thickness(0, 6, 0, 2), Child = card });
+            return card;
+        }
+
+        private static Button SyncButton(string id, string label)
+        {
+            var b = ActionButton(label, false);
+            b.Tag = id;
+            b.HorizontalAlignment = HorizontalAlignment.Left;
+            return b;
+        }
+
+        // Do not display credentials, query strings, account/folder prefixes,
+        // personal host names or opaque identifiers in the settings summary.
+        private static string SyncFolderSummary(ReminderSyncSettings config)
+        {
+            string provider = config.Provider == "yandex" ? UiLanguage.T("Яндекс Диск", "Yandex Disk") :
+                config.FolderUrl.StartsWith("https://webdav.cloud.mail.ru/", StringComparison.OrdinalIgnoreCase)
+                    ? UiLanguage.T("Облако Mail.ru", "Mail.ru Cloud") : "WebDAV";
+            string leaf = "";
+            Uri uri;
+            if (Uri.TryCreate(config.FolderUrl, UriKind.Absolute, out uri) &&
+                (uri.Scheme == "https" || uri.Scheme == "disk"))
+            {
+                string path = uri.AbsolutePath.TrimEnd('/');
+                leaf = Uri.UnescapeDataString(path.Substring(path.LastIndexOf('/') + 1));
+            }
+            if (!System.Text.RegularExpressions.Regex.IsMatch(leaf, @"\A[\p{L}\p{Nd} _.-]{1,32}\z") ||
+                String.Equals(leaf, config.Username, StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(leaf, config.ProtectedPassword, StringComparison.Ordinal) ||
+                System.Text.RegularExpressions.Regex.IsMatch(leaf, @"[A-Za-z0-9_-]{20}") ||
+                leaf.Trim(' ', '.').Length == 0)
+                leaf = "•••";
+            return provider + UiLanguage.T(" · папка …/", " · folder …/") + leaf;
+        }
+
+        private StackPanel SyncSettings(Window owner)
+        {
+            var panel = new StackPanel { Tag = "Synchronization" };
+            TextBlock account = SyncCaption("");
+            account.Tag = "SyncAccount";
+            account.Foreground = WhiteBrush;
+            panel.Children.Add(account);
+            TextBlock boundary = SyncCaption("");
+            boundary.Tag = "SyncBoundary";
+            panel.Children.Add(boundary);
+            Button manage = SyncButton("SyncManage", UiLanguage.T("Настроить облако…", "Cloud connection…"));
+            panel.Children.Add(manage);
+            var reminder = SyncCard(panel, "ReminderSyncCard", UiLanguage.T("Напоминания", "Reminders"));
+            var automatic = new CheckBox {
+                Content = UiLanguage.T("Автообмен напоминаний", "Automatic reminder sync"),
+                Tag = "ReminderSyncAuto", Foreground = WhiteBrush, Margin = new Thickness(0, 1, 0, 5)
+            };
+            reminder.Children.Add(automatic);
+            var mode = SyncCaption("");
+            mode.Tag = "ReminderSyncMode";
+            reminder.Children.Add(mode);
+            var health = SyncCaption("");
+            health.Tag = "ReminderSyncHealth";
+            reminder.Children.Add(health);
+            var status = SyncCaption("");
+            status.Tag = "ReminderSyncStatus";
+            reminder.Children.Add(status);
+            var conflicts = SyncCaption("");
+            reminder.Children.Add(conflicts);
+            var actions = new WrapPanel();
+            Button now = SyncButton("ReminderSyncNow", UiLanguage.T("Синхронизировать", "Sync now"));
+            Button resolve = SyncButton("ReminderSyncResolve", UiLanguage.T("Разрешить конфликты", "Resolve conflicts"));
+            System.Windows.Automation.AutomationProperties.SetName(now,
+                UiLanguage.T("Синхронизировать напоминания", "Sync reminders now"));
+            actions.Children.Add(now);
+            actions.Children.Add(resolve);
+            reminder.Children.Add(actions);
+            var errors = SyncCaption("");
+            reminder.Children.Add(new Expander { Header = UiLanguage.T("Последние ошибки", "Recent errors"),
+                Foreground = WhiteBrush, Content = errors, Margin = new Thickness(0, 2, 0, 6) });
+            var journal = SyncCard(panel, "WorkoutSyncCard", UiLanguage.T("Дневник тренировок", "Workout Journal"));
+            Action refreshJournal = null;
+            AddWorkoutSyncControls(owner, journal, ref refreshJournal);
+            panel.Children.Add(SyncCaption(UiLanguage.T("Настройки обмена применяются сразу, отдельно от кнопки «Сохранить».",
+                "Sync changes apply immediately, independently of Save.")));
+
+            bool bound = false;
+            Action commands = delegate
+            {
+                bool idle = Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) == 0;
+                manage.IsEnabled = idle;
+                now.IsEnabled = idle && bound;
+                resolve.Visibility = bound && _reminderSyncConflictRows.Count != 0 ? Visibility.Visible : Visibility.Collapsed;
+                automatic.IsEnabled = bound;
+                mode.Text = !bound ? UiLanguage.T("Нет подтверждённого подключения.", "No confirmed connection.") :
+                    automatic.IsChecked == true ? UiLanguage.T("Автообмен включён.", "Automatic sync is on.") :
+                    UiLanguage.T("Автообмен на паузе. Синхронизация вручную доступна.",
+                        "Automatic sync is paused. You can still sync manually.");
+            };
+            Action refresh = delegate
+            {
+                // Inspect only when this section is actually displayed. No secrets
+                // are decrypted, no preview is built and no transfer is scheduled.
+                var config = ReminderSyncSettings.Load();
+                bool configured = config != null && config.IsConfigured &&
+                    (config.Provider == "webdav" || config.Provider == "yandex");
+                bound = false;
+                if (configured)
+                {
+                    try { bound = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.HasSyncBinding(); }); }
+                    catch (Exception) { /* Unavailable legacy store: do not claim a live connection. */ }
+                }
+                account.Text = configured ? SyncFolderSummary(config) : UiLanguage.T("Облако не подключено", "No cloud connected");
+                boundary.Text = bound ? UiLanguage.T("Одно облако, два независимых режима обмена.",
+                    "One cloud, with separate sync controls.") : UiLanguage.T(
+                    "Для первого подключения нужен предварительный просмотр и подтверждение объединения напоминаний. Обмен дневником включается отдельно.",
+                    "First preview and confirm the reminder merge to connect a cloud. Journal sync is a separate choice.");
+                automatic.IsChecked = bound && !ReminderSyncHealth.Read().Paused;
+                _reminderSyncStatus = status;
+                _reminderSyncHealthText = health;
+                _reminderSyncErrors = errors;
+                _reminderSyncConflicts = conflicts;
+                _reminderSyncResolve = resolve;
+                _refreshSyncCommands = commands;
+                RefreshSyncHealth();
+                if (bound) RefreshReminderConflicts();
+                else { conflicts.Text = ""; resolve.IsEnabled = false; }
+                commands();
+                if (refreshJournal != null) refreshJournal();
+            };
+            panel.IsVisibleChanged += delegate { if (panel.IsVisible) refresh(); };
+            owner.Closed += delegate
+            {
+                if (_refreshSyncCommands != commands) return;
+                _refreshSyncCommands = null;
+                _reminderSyncStatus = null;
+                _reminderSyncHealthText = null;
+                _reminderSyncErrors = null;
+                _reminderSyncConflicts = null;
+                _reminderSyncResolve = null;
+            };
+            automatic.Click += delegate
+            {
+                if (!bound) return;
+                try
+                {
+                    ReminderSyncHealth.Pause(automatic.IsChecked != true);
+                    if (automatic.IsChecked == true) QueueReminderSync();
+                    else if (_reminderSyncDebounce != null) _reminderSyncDebounce.Stop();
+                }
+                catch (Exception)
+                {
+                    automatic.IsChecked = !ReminderSyncHealth.Read().Paused;
+                    SetReminderSyncStatus(UiLanguage.T("Не удалось сохранить режим обмена.", "Cannot save sync mode."), false);
+                }
+                commands();
+            };
+            resolve.Click += delegate { ShowReminderConflictWindow(owner); };
+            now.Click += delegate { SyncRemindersNow(); };
+            manage.Click += delegate
+            {
+                ShowCloudConnection(owner);
+                status.Text = "";
+                refresh();
+            };
+            return panel;
+        }
+
+        private void SyncRemindersNow()
+        {
+            ReminderSyncSettings configured = ReminderSyncSettings.Load();
+            if (configured == null || !configured.IsConfigured)
+            {
+                SetReminderSyncStatus(UiLanguage.T("Сначала подключите облако.", "Connect a cloud first."), false);
+                return;
+            }
+            if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
+            RefreshReminderConflictButton();
+            SetReminderSyncStatus(UiLanguage.T("Выполняется обмен…", "Synchronizing…"), true);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    var result = RunConnectedReminderSync(configured);
+                    ReloadRemindersAfterCloudSync();
+                    string text = UiLanguage.T("Синхронизировано. Получено: ", "Synchronized. Received: ") + result.Applied +
+                        UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".";
+                    if (result.SkippedOccurrences > 0)
+                        text += UiLanguage.T(" Не все действия удалось сопоставить с расписанием.", " Some actions could not be matched to the schedule.");
+                    if (result.MorePending) text += UiLanguage.T(" Повторите синхронизацию.", " Synchronize again.");
+                    SetReminderSyncStatus(text + ReminderSyncConflictSummary(result), true);
+                }
+                catch (Exception error)
+                {
+                    ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
+                    SetReminderSyncStatus(UiLanguage.T("Синхронизация не выполнена: ", "Synchronization failed: ") + SafeReminderSyncError(error), false);
+                }
+                finally { ReleaseReminderSyncBusy(); }
+            });
+        }
+
+        private void ShowCloudConnection(Window owner)
         {
             if (_reminderSyncWindow != null)
             {
@@ -4278,9 +4947,9 @@ namespace AppShelf
             catch (Exception error) { ConfigStore.Log(new IOException(SafeReminderSyncError(error))); }
             ReminderSyncSettings existing = ReminderSyncSettings.Load();
 
-            Window dialog = NewReminderWindow(UiLanguage.T("Синхронизация напоминаний", "Reminder synchronization"), 600, 610);
+            Window dialog = NewReminderWindow(UiLanguage.T("Подключение облака", "Cloud connection"), 600, 610);
             dialog.MinHeight = 430;
-            dialog.Owner = this;
+            dialog.Owner = owner;
             _reminderSyncWindow = dialog;
             DockPanel root = new DockPanel { Margin = new Thickness(18) };
             dialog.Content = root;
@@ -4290,12 +4959,12 @@ namespace AppShelf
             StackPanel body = new StackPanel();
             scroll.Content = body;
 
-            TextBlock title = Text(UiLanguage.T("Синхронизация напоминаний", "Reminder synchronization"), 23, WhiteBrush);
+            TextBlock title = Text(UiLanguage.T("Подключение облака", "Cloud connection"), 23, WhiteBrush);
             title.FontWeight = FontWeights.Bold;
             body.Children.Add(title);
             TextBlock help = Text(UiLanguage.T(
-                "Личное облако без регистрации в AppShelf. Создайте папку в облаке и укажите её HTTPS-адрес WebDAV. Перед первым объединением создаётся проверенная резервная копия базы напоминаний.",
-                "Use your own cloud without AppShelf registration. Create a folder in the cloud and enter its HTTPS WebDAV URL. A verified reminder database backup is created before the first merge."), 12, MutedBrush);
+                "Перед первым объединением напоминаний создаётся проверенная копия базы и показывается предварительный просмотр. Проверка уже подключённого облака выполняет обмен напоминаниями. Для дневника нужно отдельное согласие.",
+                "The first reminder merge requires a verified database backup and a preview. Testing a connected cloud syncs reminders. Workout Journal needs separate consent."), 12, MutedBrush);
             help.TextWrapping = TextWrapping.Wrap;
             help.Margin = new Thickness(0, 6, 0, 12);
             body.Children.Add(help);
@@ -4349,41 +5018,10 @@ namespace AppShelf
             _reminderSyncStatus.TextWrapping = TextWrapping.Wrap;
             _reminderSyncStatus.Margin = new Thickness(0, 12, 0, 4);
             body.Children.Add(_reminderSyncStatus);
-            var automatic = new CheckBox {
-                Content = UiLanguage.T("Автоматическая синхронизация", "Automatic synchronization"),
-                IsChecked = !ReminderSyncHealth.Read().Paused, Foreground = WhiteBrush,
-                Margin = new Thickness(0, 6, 0, 6)
-            };
-            automatic.Click += delegate {
-                try
-                {
-                    ReminderSyncHealth.Pause(automatic.IsChecked != true);
-                    if (automatic.IsChecked == true) QueueReminderSync();
-                    else if (_reminderSyncDebounce != null) _reminderSyncDebounce.Stop();
-                }
-                catch (Exception)
-                {
-                    automatic.IsChecked = !ReminderSyncHealth.Read().Paused;
-                    SetReminderSyncStatus(UiLanguage.T("Не удалось сохранить режим обмена.", "Cannot save sync mode."), false);
-                }
-            };
-            body.Children.Add(automatic);
-            _reminderSyncHealthText = Text("", 12, MutedBrush);
-            _reminderSyncHealthText.TextWrapping = TextWrapping.Wrap;
-            body.Children.Add(_reminderSyncHealthText);
-            _reminderSyncErrors = Text("", 12, MutedBrush);
-            _reminderSyncErrors.TextWrapping = TextWrapping.Wrap;
-            body.Children.Add(new Expander { Header = UiLanguage.T("Последние ошибки", "Recent errors"),
-                Foreground = WhiteBrush, Content = _reminderSyncErrors, Margin = new Thickness(0, 4, 0, 6) });
-            RefreshSyncHealth();
             _reminderSyncPreview = Text("", 12, MutedBrush);
             _reminderSyncPreview.TextWrapping = TextWrapping.Wrap;
             _reminderSyncPreview.Margin = new Thickness(0, 0, 0, 8);
             body.Children.Add(_reminderSyncPreview);
-            _reminderSyncConflicts = Text("", 12, MutedBrush);
-            _reminderSyncConflicts.TextWrapping = TextWrapping.Wrap;
-            _reminderSyncConflicts.Margin = new Thickness(0, 0, 0, 6);
-            body.Children.Add(_reminderSyncConflicts);
 
             WrapPanel buttons = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
             body.Children.Add(buttons);
@@ -4396,20 +5034,10 @@ namespace AppShelf
             _reminderSyncConfirm.Margin = new Thickness(0, 0, 6, 6);
             _reminderSyncConfirm.IsEnabled = false;
             buttons.Children.Add(_reminderSyncConfirm);
-            Button synchronize = ActionButton(UiLanguage.T("Синхронизировать сейчас", "Synchronize now"), false);
-            synchronize.Margin = new Thickness(0, 0, 6, 6);
-            synchronize.IsEnabled = connectionState[0];
-            buttons.Children.Add(synchronize);
             Button disconnect = ActionButton(UiLanguage.T("Отключить облако", "Disconnect cloud"), false);
             disconnect.Margin = new Thickness(0, 0, 6, 6);
             disconnect.IsEnabled = connectionState[0];
             buttons.Children.Add(disconnect);
-            _reminderSyncResolve = ActionButton(UiLanguage.T("Разрешить конфликты", "Resolve conflicts"), false);
-            _reminderSyncResolve.Margin = new Thickness(0, 0, 6, 6);
-            _reminderSyncResolve.IsEnabled = false;
-            _reminderSyncResolve.Click += delegate { ShowReminderConflictWindow(dialog); };
-            buttons.Children.Add(_reminderSyncResolve);
-            RefreshReminderConflicts();
             disconnect.Click += delegate
             {
                 if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
@@ -4418,8 +5046,8 @@ namespace AppShelf
                 {
                     string space = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.ReadSyncBinding(); });
                     if (!ConfirmReminderAction(dialog, UiLanguage.T(
-                        "Отключить облако и удалить сохранённые данные входа? Напоминания на ПК и файлы в облаке сохранятся. Для смены папки потребуется новое объединение.",
-                        "Disconnect and forget credentials? Reminders on this PC and files in the cloud are kept. Changing folders requires a new merge."),
+                        "Отключить облако и удалить данные входа? Обмен напоминаниями и дневником станет недоступен. Записи на ПК и в облаке сохранятся. Новое подключение потребует объединения напоминаний и повторного согласия для дневника.",
+                        "Disconnect and forget credentials? Both syncs will be unavailable. Local and cloud data will remain. Reconnecting requires a reminder merge and new journal consent."),
                         UiLanguage.T("Отключить", "Disconnect"))) return;
                     bool done = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) {
                         return store.DisconnectSync(space, delegate {
@@ -4435,7 +5063,6 @@ namespace AppShelf
                     _reminderSyncSettings = null;
                     connectionState[0] = false;
                     dialog.Close();
-                    ShowReminderSyncWindow();
                 }
                 catch (Exception error) { SetReminderSyncStatus(SafeReminderSyncError(error), false); }
                 finally { ReleaseReminderSyncBusy(); }
@@ -4445,13 +5072,18 @@ namespace AppShelf
             close.Click += delegate { dialog.Close(); };
             buttons.Children.Add(close);
 
+            bool connecting = false;
+            dialog.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
+            {
+                if (connecting && !_remindersShuttingDown) e.Cancel = true;
+            };
             Action<bool> setBusy = delegate(bool busy)
             {
+                connecting = busy;
                 if (!busy) ReleaseReminderSyncBusy();
                 else RefreshReminderConflictButton();
                 if (_reminderSyncWindow == null || _reminderSyncConfirm == null || _reminderSyncStatus == null) return;
                 preview.IsEnabled = !busy;
-                synchronize.IsEnabled = !busy && connectionState[0];
                 disconnect.IsEnabled = !busy && connectionState[0];
                 _reminderSyncConfirm.IsEnabled = !busy && !connectionState[0] && _reminderSyncPrepared != null && _reminderSyncPrepared.CanProceed;
                 if (busy)
@@ -4583,7 +5215,6 @@ namespace AppShelf
                             _reminderSyncConfirm.IsEnabled = false;
                             connectionState[0] = true;
                             disconnect.IsEnabled = true;
-                            synchronize.IsEnabled = true;
                             setBusy(false);
                         }));
                     }
@@ -4596,50 +5227,15 @@ namespace AppShelf
                 });
             };
 
-            synchronize.Click += delegate
-            {
-                ReminderSyncSettings configured;
-                try { configured = ReadReminderSyncForm(provider, folder, login, secret, existing); }
-                catch (Exception error) { _reminderSyncStatus.Text = error.Message; return; }
-                if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
-                setBusy(true);
-                ThreadPool.QueueUserWorkItem(delegate
-                {
-                    try
-                    {
-                        var result = RunConnectedReminderSync(configured);
-                        configured.Save(); _reminderSyncSettings = configured;
-                        ReloadRemindersAfterCloudSync();
-                        string text = UiLanguage.T("Синхронизировано. Получено: ", "Synchronized. Received: ") + result.Applied +
-                            UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".";
-                        if (result.SkippedOccurrences > 0)
-                            text += UiLanguage.T(" Не все действия удалось сопоставить с расписанием.", " Some actions could not be matched to the schedule.");
-                        if (result.MorePending) text += UiLanguage.T(" Повторите синхронизацию.", " Synchronize again.");
-                        text += ReminderSyncConflictSummary(result);
-                        SetReminderSyncStatus(text, true);
-                    }
-                    catch (Exception error)
-                    {
-                        ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
-                        SetReminderSyncStatus(UiLanguage.T("Синхронизация не выполнена: ", "Synchronization failed: ") + SafeReminderSyncError(error), false);
-                    }
-                    finally { Dispatcher.BeginInvoke(new Action(delegate { setBusy(false); })); }
-                });
-            };
-
             dialog.Closed += delegate
             {
                 _reminderSyncWindow = null;
                 _reminderSyncConfirm = null;
                 _reminderSyncStatus = null;
-                _reminderSyncHealthText = null;
-                _reminderSyncErrors = null;
                 _reminderSyncPreview = null;
                 _reminderSyncPrepared = null;
-                _reminderSyncConflicts = null;
-                _reminderSyncResolve = null;
             };
-            dialog.Show();
+            dialog.ShowDialog();
         }
     }
 }

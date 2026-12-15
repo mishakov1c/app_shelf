@@ -2663,7 +2663,7 @@ public static class Package6Tests
                         d.Width = d.MinWidth * s; d.Height = d.MinHeight * s;
                         ((FrameworkElement)d.Content).LayoutTransform = new ScaleTransform(s, s); Drain();
                         ScrollViewer scroll = Controls<ScrollViewer>(d)[0];
-                        string[] keys = new string[] { "appearance", "weather", "time", "windows", "collections", "plugins", "data" };
+                        string[] keys = new string[] { "appearance", "weather", "time", "sync", "windows", "collections", "plugins", "data" };
                         Click(ButtonNamed(d, "Свернуть всё"));
                         foreach (string key in keys)
                             Assert(Body(d, key).Visibility == Visibility.Collapsed, "Collapse all missed " + key);
@@ -3097,7 +3097,7 @@ public static class Package6Tests
         Case("settings accordion and saved navigation", delegate {
             Seed("normal", 1); MainWindow w = Open(); try {
                 settings = delegate(Window d) {
-                    string[] main = { "appearance", "weather", "time", "windows", "collections", "plugins", "updates", "language", "data" };
+                    string[] main = { "appearance", "weather", "time", "sync", "windows", "collections", "plugins", "updates", "language", "data" };
                     string[] nested = { "appearance-tiles", "appearance-background", "appearance-panel" };
                     Dictionary<string, Button> headers = new Dictionary<string, Button>();
                     foreach (Button b in Controls<Button>(d))
@@ -3122,9 +3122,9 @@ public static class Package6Tests
                         "Main accordion is not using the reference dark fill");
                     StackPanel rows = frames[0].Child as StackPanel;
                     StackPanel nestedRows = subframes.Count == 1 ? subframes[0].Child as StackPanel : null;
-                    Assert(rows != null && rows.Children.Count == 17 && nestedRows != null &&
-                        nestedRows.Children.Count == 5 && dividers.Count == 10,
-                        "Expected nine main sections and three nested Appearance subsections");
+                    Assert(rows != null && rows.Children.Count == 19 && nestedRows != null &&
+                        nestedRows.Children.Count == 5 && dividers.Count == 11,
+                        "Expected ten main sections and three nested Appearance subsections");
                     foreach (string key in main) {
                         StackPanel caption = Section(d, key).Content as StackPanel;
                         System.Windows.Shapes.Path chevron = caption == null ? null :
@@ -3869,6 +3869,7 @@ public static class Package6Tests
                 Call(window, "ShowRemindersWindow");
                 Window reminders = (Window)Get(window, "_remindersWindow");
                 Assert(reminders != null && reminders.IsVisible, "Reminder window not visible");
+                Click(ButtonNamed(reminders, "Активные")); // All 16 records are scheduled after today.
                 reminders.Width = reminders.MinWidth; reminders.Height = reminders.MinHeight; Drain();
                 List<ScrollViewer> views = Controls<ScrollViewer>(reminders);
                 Assert(views.Count == 1, "Reminders list scroll viewport not found");
@@ -4264,6 +4265,78 @@ public static class Package6Tests
                         scroller.ComputedVerticalScrollBarVisibility != Visibility.Visible, "Scrollbars stuck after moving back");
                 }
             } finally { w.Close(); }
+        });
+        Case("shared synchronization: preserve SQLite account, independent reminder pause and manual command", delegate {
+            Seed("normal",1);
+            string testRoot = Path.Combine(ConfigStore.DirectoryPath, "isolated-sync-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(testRoot);
+            var prior = ReminderStore.SelectBackend(new SqliteProfileReminderStore(testRoot));
+            MainWindow w = null;
+            try
+            {
+                string warning; bool safe;
+                ReminderStore.Load(out warning, out safe);
+                Assert(safe && warning == null, "Isolated SQLite startup failed");
+                string space = Guid.NewGuid().ToString("D");
+                using (var db = new ReminderSqlConnection(Path.Combine(testRoot,"reminders.sqlite"),2))
+                {
+                    db.Exec("BEGIN IMMEDIATE;");
+                    new ReminderSqlSyncJournal(db).BindSpace(space);
+                    db.Exec("COMMIT;");
+                }
+                // The envelope cannot be decoded. A manual click must stop before
+                // constructing any network client, and retain the saved opt-ins.
+                var account = new ReminderSyncSettings { Provider = "webdav",
+                    FolderUrl = "https://example.invalid/hidden-user/AppShelf%20Tests/?private=hidden-query",
+                    Username = "hidden-login", ProtectedPassword = "!invalid-synthetic!" };
+                account.Save();
+                ReminderSyncHealth.Pause(true);
+                string credentials = File.ReadAllText(ReminderSyncSettings.FilePath);
+                string health = Path.Combine(ConfigStore.DirectoryPath,"reminders-sync-status.json");
+                string pause = File.ReadAllText(health);
+                string diary = Path.Combine(ConfigStore.DirectoryPath,"WorkoutJournal","cloud-v1.json");
+                Assert(!File.Exists(diary), "Unexpected diary consent before opening Settings");
+                w = Open();
+                Assert(Get(w, "_reminderSyncDebounce") == null, "Automatic requests must be off in this fixture");
+                settings = delegate(Window d)
+                {
+                    CheckBox toggle = Check(d,"Автообмен напоминаний");
+                    var accountNote = Controls<TextBlock>(d).Find(x=>Object.Equals(x.Tag,"SyncAccount"));
+                    var syncNow = Controls<Button>(d).Find(x=>Object.Equals(x.Tag,"ReminderSyncNow"));
+                    var mode = Controls<TextBlock>(d).Find(x=>Object.Equals(x.Tag,"ReminderSyncMode"));
+                    var status = Controls<TextBlock>(d).Find(x=>Object.Equals(x.Tag,"ReminderSyncStatus"));
+                    Assert(Body(d,"sync").IsVisible && toggle.IsEnabled && toggle.IsChecked == false &&
+                        syncNow.IsEnabled && mode.Text.Contains("вручную"), "A pause must not disable explicit sync");
+                    Assert(accountNote.Text=="WebDAV · папка …/AppShelf Tests" &&
+                        !accountNote.Text.Contains("hidden") && !accountNote.Text.Contains("invalid"),
+                        "Cloud summary exposed account, prefix, query or credential");
+                    Assert(File.ReadAllText(health)==pause && File.ReadAllText(ReminderSyncSettings.FilePath)==credentials,
+                        "Opening settings rewrote opt-in or credentials");
+                    var click = typeof(System.Windows.Controls.Primitives.ToggleButton).GetMethod("OnClick",Private);
+                    click.Invoke(toggle,null); Drain();
+                    Assert(!ReminderSyncHealth.Read().Paused && !File.Exists(diary), "Automatic reminders enabled another module");
+                    click.Invoke(toggle,null); Drain();
+                    Assert(ReminderSyncHealth.Read().Paused && syncNow.IsEnabled, "Pausing disabled the manual command");
+                    Click(syncNow);
+                    DateTime limit=DateTime.UtcNow.AddSeconds(6);
+                    while ((!syncNow.IsEnabled || !status.Text.Contains("не выполнена")) && DateTime.UtcNow<limit)
+                    { Drain(); System.Threading.Thread.Sleep(10); }
+                    Assert(syncNow.IsEnabled && status.Text.Contains("не выполнена") && !status.Text.Contains("hidden") &&
+                        !status.Text.Contains("invalid-synthetic"), "Offline error was hidden or exposed secrets");
+                    Click(ButtonNamed(d,"Отмена"));
+                };
+                Call(w,"ShowSettingsSection","sync"); Drain();
+                Assert(ReminderSyncHealth.Read().Paused && File.ReadAllText(ReminderSyncSettings.FilePath)==credentials &&
+                    !File.Exists(diary) && ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
+                    { return store.ReadSyncBinding(); })==space, "Changing reminders replaced credentials, binding or diary opt-in");
+                Assert(Get(w,"_reminderSyncStatus")==null && Get(w,"_refreshSyncCommands")==null,
+                    "Closed synchronization page is still subscribed");
+            }
+            finally
+            {
+                if (w!=null) w.Close();
+                ReminderStore.SelectBackend(prior);
+            }
         });
         Console.WriteLine("Package6 scenarios passed=" + passed + "; failed=" + failed);
         app.Shutdown(); if (failed != 0) throw new Exception("Package6 failures: " + failed);

@@ -396,7 +396,7 @@ public static class WorkoutJournalProbe
                     if (!Items.ContainsKey(name)) { Items.Add(name,body); Uploads++; }
                 })
             });
-            var field = editor.GetType().GetField("selectedCloud",Private);
+            var field = editor.GetType().GetField(editor is MainWindow ? "_workoutCloudProvider" : "selectedCloud",Private);
             field.SetValue(editor, System.Linq.Expressions.Expression.Lambda(field.FieldType,
                 System.Linq.Expressions.Expression.Constant(endpoint,endpointType)).Compile());
         }
@@ -567,6 +567,117 @@ public static class WorkoutJournalProbe
         }
     }
 
+    private static TElement Tagged<TElement>(Window window, string name) where TElement : FrameworkElement
+    {
+        return Logical<TElement>(window).Single(x => Object.Equals(x.Tag,name));
+    }
+
+    private static void Press(CheckBox control)
+    {
+        if (!control.IsVisible || !control.IsEnabled) throw new Exception("Unavailable checkbox: " + control.Tag);
+        typeof(System.Windows.Controls.Primitives.ToggleButton).GetMethod("OnClick", Private).Invoke(control, null);
+        Drain();
+    }
+
+    private static void SyncPage(Action enter, Action<Window> inspect, bool fromMainMenu = false)
+    {
+        Modal(enter, delegate(Window page)
+        {
+            if (fromMainMenu && !Tagged<StackPanel>(page,"Synchronization").IsVisible)
+                Click(Tagged<Button>(page, "sync"));
+            Drain(); page.UpdateLayout();
+            Check(Tagged<Border>(page,"ReminderSyncCard").IsVisible &&
+                Tagged<Border>(page,"WorkoutSyncCard").IsVisible &&
+                Tagged<Button>(page,"ReminderSyncNow").Content.ToString() == T("Синхронизировать","Sync now") &&
+                Tagged<Button>(page,"WorkoutSyncNow").Content.ToString() == T("Синхронизировать","Sync now") &&
+                Tagged<CheckBox>(page,"ReminderSyncAuto").Content.ToString() == T("Автообмен напоминаний","Automatic reminder sync") &&
+                !Logical<PasswordBox>(page).Any(x => x.IsVisible), "one localized section, two sync cards, no credentials");
+            inspect(page);
+            Click(Caption(page,T("Отмена","Cancel")));
+        }, T("AppShelf — настройки","AppShelf — settings"));
+    }
+
+    private static void ReminderLink(MainWindow main)
+    {
+        var open = typeof(MainWindow).GetMethod("ToggleBottomModuleWindow",Private);
+        open.Invoke(main,new object[] {"reminders"}); Drain();
+        Window reminders = (Window)typeof(MainWindow).GetField("_remindersWindow",Private).GetValue(main);
+        string previous = Read().SettingsLastSection;
+        Check(!Logical<CheckBox>(reminders).Any(x=>Object.Equals(x.Tag,"ReminderSyncAuto")),
+            "no duplicate switch on reminder list");
+        SyncPage(delegate { Click(Tagged<Button>(reminders,"ReminderSyncSettingsLink")); },delegate(Window settings)
+        {
+            Check(!Tagged<CheckBox>(settings,"ReminderSyncAuto").IsEnabled &&
+                !Tagged<Button>(settings,"ReminderSyncNow").IsEnabled &&
+                !Tagged<Button>(settings,"WorkoutSyncNow").IsEnabled &&
+                Tagged<TextBlock>(settings,"SyncBoundary").Text.Contains(T("предварительный просмотр","preview")),
+                "unbound reminder shortcut opens the preview explanation, not a transfer");
+            Modal(delegate { Click(Tagged<Button>(settings,"SyncManage")); },delegate(Window connection)
+            {
+                Check(Logical<PasswordBox>(connection).Count() == 1 &&
+                    !Logical<CheckBox>(connection).Any(x=>Object.Equals(x.Tag,"ReminderSyncAuto")) &&
+                    !Caption(connection,T("Подключить и объединить","Connect and merge")).IsEnabled,
+                    "account dialog cannot merge before preview and has no duplicate auto switch");
+                Click(Caption(connection,T("Закрыть","Close")));
+            },T("Подключение облака","Cloud connection"));
+        });
+        Check(Read().SettingsLastSection == previous && !File.Exists(Path.Combine(Folder,"reminders-sync.json")) &&
+            !File.Exists(Path.Combine(Folder,"reminders-sync-status.json")),
+            "shortcut and Cancel keep settings, keys and opt-ins untouched");
+        reminders.Close(); Drain();
+    }
+
+    private static void SetCloud(Window journal, bool? approval)
+    {
+        SyncPage(delegate { Click(journal,"CloudToggle"); },delegate(Window page)
+        {
+            CheckBox toggle = Tagged<CheckBox>(page,"WorkoutSyncToggle");
+            bool wasOn = toggle.IsChecked == true;
+            Check(wasOn != approval.HasValue && toggle.IsEnabled,"existing journal consent reflected in shared settings");
+            if (approval.HasValue) Answer(delegate { Press(toggle); },approval.Value);
+            else Press(toggle);
+            Check((toggle.IsChecked == true) == (approval == true) &&
+                !Tagged<CheckBox>(page,"ReminderSyncAuto").IsEnabled &&
+                !File.Exists(Path.Combine(Folder,"reminders-sync-status.json")),
+                "journal decision leaves reminder preferences alone");
+        });
+    }
+
+    private static void ClosedJournalSync(MainWindow main, SyntheticCloud cloud)
+    {
+        cloud.Provide(main);
+        int writes = cloud.Uploads;
+        string folder = Path.GetDirectoryName(FilePath);
+        byte[] entries = File.ReadAllBytes(FilePath);
+        byte[] consent = File.ReadAllBytes(Path.Combine(folder,"cloud-v1.json"));
+        Button more = (Button)typeof(MainWindow).GetField("_panelMoreButton", Private).GetValue(main);
+        Click(more); Drain();
+        ContextMenu menu = (ContextMenu)ItemsControl.ItemsControlFromItemContainer(Command(main));
+        MenuItem settings = menu.Items.OfType<MenuItem>().Single(x=>Convert.ToString(x.Header)==T("Настройки…","Settings…"));
+        menu.IsOpen=false;
+        SyncPage(delegate { MenuClick(settings); },delegate(Window page)
+        {
+            var toggle=Tagged<CheckBox>(page,"WorkoutSyncToggle");
+            var now=Tagged<Button>(page,"WorkoutSyncNow");
+            var message=Tagged<TextBlock>(page,"WorkoutSyncStatus");
+            Check(toggle.IsEnabled && toggle.IsChecked==false && !now.IsEnabled &&
+                consent.SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"cloud-v1.json"))) && cloud.Uploads==writes,
+                "opening shared settings with journal closed is read-only");
+            Answer(delegate { Press(toggle); },true);
+            PumpUntil(()=>now.IsEnabled && message.Text.Contains("Journal synchronized."));
+            cloud.Entered.Reset();
+            Click(now);
+            PumpUntil(()=>now.IsEnabled && cloud.Entered.WaitOne(0));
+            Check(Tagged<CheckBox>(page,"ReminderSyncAuto").IsChecked==false &&
+                typeof(MainWindow).GetField("_workoutEditor",Private).GetValue(main)==null &&
+                !Application.Current.Windows.Cast<Window>().Any(x=>x.Title=="AppShelf — Workout Journal") &&
+                entries.SequenceEqual(File.ReadAllBytes(FilePath)) && cloud.Uploads==writes,
+                "closed journal sync reuses opt-in and graph without a hidden window, duplicate upload or rewrite");
+            Press(toggle);
+            Check(!now.IsEnabled && toggle.IsChecked==false,"disconnect journal only from shared settings");
+        },true);
+    }
+
     private static void CloudRoute(MainWindow main, Window w)
     {
         Click(w, "CloudTab");
@@ -576,19 +687,24 @@ public static class WorkoutJournalProbe
         var now = (Button)w.FindName("CloudNow");
         var note = (TextBlock)w.FindName("CloudStatus");
         Check(!now.IsEnabled && !File.Exists(preference), "sync is a separate opt-in in the launched journal");
-        Click(w, "CloudToggle");
-        Check(note.Text.Contains("Connect a cloud") && !File.Exists(preference), "no cloud configured; no implicit enable or upload");
+        ReminderLink(main);
+        SyncPage(delegate { Click(w,"CloudToggle"); },delegate(Window page)
+        {
+            Check(!Tagged<CheckBox>(page,"WorkoutSyncToggle").IsEnabled &&
+                Tagged<TextBlock>(page,"WorkoutSyncMode").Text.Contains("Connect a cloud") &&
+                !File.Exists(preference), "no cloud configured; no implicit enable or upload");
+        });
         object editor = typeof(MainWindow).GetField("_workoutEditor",Private).GetValue(main);
         var cloud = new SyntheticCloud();
         cloud.Add(10,83);
         cloud.Provide(editor);
         FieldInfo running = editor.GetType().GetField("running",Private);
         Action wait = delegate { PumpUntil(() => running.GetValue(editor) == null); w.UpdateLayout(); };
-        Answer(delegate { Click(w,"CloudToggle"); },false);
+        SetCloud(w,false);
         Check(!now.IsEnabled && !File.Exists(preference) && cloud.Uploads == 0, "declining connection sends nothing");
         Check(copies().Length == 0, "no local import copy before consent");
         Click(w,"WorkoutTab"); Click(w,"AddSetButton"); Click(w,"CloudTab");
-        Answer(delegate { Click(w,"CloudToggle"); },true); wait();
+        SetCloud(w,true); wait();
         Trace("synthetic connection: status=" + note.Text + ", enabled=" + now.IsEnabled +
             ", consent=" + File.Exists(preference) + ", sent=" + cloud.Uploads + ", inventory=" + cloud.Items.Count);
         Check(now.IsEnabled && note.Text == "Journal synchronized." && File.Exists(preference) &&
@@ -632,7 +748,7 @@ public static class WorkoutJournalProbe
         cloud.Switched = true; cloud.Proceed.Set(); wait();
         Check(note.Text.Contains("Cloud changed") && now.IsEnabled && File.ReadAllText(FilePath) == saved && cloud.Uploads == 17,
             "account change aborts an in-flight pass without toggling opt-in");
-        Click(w,"CloudToggle");
+        SetCloud(w,null);
         Check(!now.IsEnabled && File.ReadAllText(FilePath) == saved && cloud.Items.Count == 20,
             "explicit opt-out preserves both histories");
         Check(copies().Length == 1 && File.ReadAllBytes(copies()[0]).SequenceEqual(original),
@@ -688,14 +804,14 @@ public static class WorkoutJournalProbe
         cloud.Provide(editor);
         FieldInfo running = editor.GetType().GetField("running",Private);
         Click(w,"CloudTab");
-        Answer(delegate { Click(w,"CloudToggle"); },true);
+        SetCloud(w,true);
         PumpUntil(() => running.GetValue(editor) == null);
         Check(((TextBlock)w.FindName("CloudStatus")).Text == "Journal synchronized." && cloud.Uploads == 1 &&
             cloud.Items.Count == 2 && cloud.Items.Values.Any(x => x.Contains("22bbbf66-27a4-47cc-9c42-5d90182c1c42") &&
             x.Contains("b11e51cc-a73b-47e1-b264-78970bb0857e") && x.Contains("\"restSeconds\":75")),
             "upgrade: exact legacy workout and exercise UUIDs and rest uploaded once to the test endpoint");
         Click(w,"CloudNow"); PumpUntil(() => running.GetValue(editor) == null);
-        Click(w,"CloudToggle"); w.Close(); main.Close(); Drain();
+        SetCloud(w,null); w.Close(); main.Close(); Drain();
         main = Start(); w = Open(main); Click(w,"HistoryTab");
         Check(((ListBox)w.FindName("HistoryList")).Items.Count == 2 && History(w,"edit","Remote-A").IsVisible &&
             cloud.Uploads == 1 && File.ReadAllBytes(Directory.GetFiles(folder,"before-sync-*.json").Single()).SequenceEqual(source),
@@ -712,7 +828,9 @@ public static class WorkoutJournalProbe
             after.ShowWorkoutJournal && after.CheckBetaUpdates && after.CountdownDurationSeconds == 253 &&
             after.Groups.Contains("Synthetic group") && File.ReadAllBytes(ReminderStore.FilePath).SequenceEqual(priorReminders),
             "upgrade: timer widget, group, settings and unrelated daily reminder survive; no built-in GIF");
-        w.Close(); main.Close(); cloud.Entered.Close(); cloud.Proceed.Close();
+        w.Close(); Drain();
+        ClosedJournalSync(main,cloud);
+        main.Close(); cloud.Entered.Close(); cloud.Proceed.Close();
     }
 
     private static void Exercise()
@@ -733,6 +851,8 @@ public static class WorkoutJournalProbe
             "no data directory or menu when disabled");
         MenuClick(Command(main)); Drain();
         Check(!File.Exists(FilePath), "hidden command has a second disabled guard");
+        ReminderLink(main);
+        Check(!Directory.Exists(Path.GetDirectoryName(FilePath)), "disabled journal settings do not touch storage");
         Change(main, true, false, null);
         Check(!Read().ShowWorkoutJournal && Command(main).Visibility == Visibility.Collapsed, "settings cancel has no effect");
         Change(main, true, true, null);
