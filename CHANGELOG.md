@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [2.36.0-beta.3] — 2026-12-15
+
+### Русский
+- В «Настройки → Синхронизация» для облака Mail.ru теперь достаточно имени папки, например AppShelf. Существующая папка и сохранённый пароль не меняются.
+- Кнопка «Создать пароль приложения» открывает официальную страницу Mail.
+
+### English
+- For Mail.ru Cloud in Settings → Sync, enter a folder name such as AppShelf. Existing connections keep their folder and saved password.
+- Create an app password opens the official Mail page.
+
 ## [2.36.0-beta.2] — 2026-12-15
 
 ### Русский
