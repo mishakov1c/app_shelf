@@ -2196,15 +2196,23 @@ namespace AppShelf
                 show.IsHitTestVisible = false;
                 Grid.SetColumn(show, 3);
                 row.Children.Add(show);
+                bool pointerInside = false, keyboardInside = false;
                 Action affordance = delegate
                 {
-                    bool visible = row.IsMouseOver || row.IsKeyboardFocusWithin;
+                    bool visible = pointerInside || keyboardInside;
                     show.Opacity = visible ? 1 : 0;
                     show.IsHitTestVisible = visible;
                 };
-                row.MouseEnter += delegate { affordance(); };
-                row.MouseLeave += delegate { affordance(); };
-                row.IsKeyboardFocusWithinChanged += delegate { affordance(); };
+                row.MouseEnter += delegate { pointerInside = true; affordance(); };
+                row.MouseLeave += delegate { pointerInside = false; affordance(); };
+                KeyboardFocusChangedEventHandler focus = delegate(object sender, KeyboardFocusChangedEventArgs e)
+                {
+                    Visual target = e.NewFocus as Visual;
+                    keyboardInside = target != null && (Object.ReferenceEquals(target, row) || row.IsAncestorOf(target));
+                    affordance();
+                };
+                row.AddHandler(Keyboard.GotKeyboardFocusEvent, focus, true);
+                row.AddHandler(Keyboard.LostKeyboardFocusEvent, focus, true);
                 show.Click += delegate { run(delegate { owner.OpenReminderWidgetOccurrence(slot); }); };
                 return row;
             }

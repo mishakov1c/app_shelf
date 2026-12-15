@@ -761,16 +761,22 @@ public static class IndependentAudit
     {
         return item.TransformToAncestor(ancestor).TransformBounds(new Rect(item.RenderSize));
     }
-    private static void WidgetMouse(FrameworkElement element)
+    private static void WidgetMouse(FrameworkElement element, RoutedEvent route)
     {
-        Point at = element.PointToScreen(new Point(Math.Max(1, element.ActualWidth / 2), 8));
-        System.Windows.Forms.Cursor.Position = new System.Drawing.Point((int)at.X, (int)at.Y);
-        Mouse.Synchronize(); Drain();
+        // A hosted runner's desktop need not accept SetCursorPos. Use WPF's
+        // routed enter/leave, then verify the real arranged visual hit target.
+        element.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = route });
+        Drain();
+    }
+    private static bool WidgetHits(Button action, FrameworkElement inside)
+    {
+        var point = action.TranslatePoint(new Point(action.ActualWidth / 2, action.ActualHeight / 2), inside);
+        DependencyObject hit = inside.InputHitTest(point) as DependencyObject;
+        return hit != null && (Object.ReferenceEquals(action, hit) || action.IsAncestorOf(hit));
     }
     private static void CompactWidgetLayout(string language)
     {
         DateTime previous = Now, day = new DateTime(2026, 12, 14);
-        var previousMouse = System.Windows.Forms.Cursor.Position;
         MainWindow w = null;
         Now = day.AddHours(23).AddMinutes(52);
         try
@@ -823,7 +829,7 @@ public static class IndependentAudit
                 var grip = WidgetControl<TextBlock>(card, "grip");
                 var bar = WidgetControl<Grid>(card, "bar");
                 viewport = WidgetControl<ScrollViewer>(card, "list");
-                viewport.ScrollToTop(); Drain(); WidgetMouse(header);
+                viewport.ScrollToTop(); Drain();
                 Assert(((TextBlock)open.Content).Text == UiLanguage.T("Сегодня ↗", "Today ↗") &&
                     progress.Text == "4/10" && progress.Foreground == FluentUi.Green &&
                     grip.Cursor == Cursors.SizeAll && grip.IsHitTestVisible && !String.IsNullOrEmpty((string)grip.ToolTip),
@@ -872,20 +878,49 @@ public static class IndependentAudit
             }
             var rowAction = WidgetControl<Button>(firstRow, "open-row");
             Size original = firstRow.RenderSize;
-            WidgetMouse(firstRow);
-            Assert(firstRow.IsMouseOver && rowAction.Opacity == 1 && rowAction.IsHitTestVisible &&
-                original == firstRow.RenderSize, "Pointer did not reveal the row action without reflow");
+            Assert(!WidgetHits(rowAction, card), "An invisible row action intercepts input");
+            WidgetMouse(firstRow, UIElement.MouseEnterEvent);
+            Assert(rowAction.Opacity == 1 && rowAction.IsHitTestVisible && WidgetHits(rowAction, card) &&
+                original == firstRow.RenderSize, "WPF pointer enter did not reveal the row action at its real hit target");
             var wideHeader = WidgetControl<DockPanel>(card, "header");
-            WidgetMouse(wideHeader);
-            Assert(rowAction.Opacity == 0 && !rowAction.IsHitTestVisible, "Mouse leave didn't hide the row action");
+            WidgetMouse(firstRow, UIElement.MouseLeaveEvent);
+            Assert(rowAction.Opacity == 0 && !rowAction.IsHitTestVisible && !WidgetHits(rowAction, card),
+                "WPF pointer leave didn't hide the row action");
             var targetRow = Controls<Grid>(card).FindAll(x => AutomationProperties.GetAutomationId(x) == "reminder-widget-row")[3];
             var targetAction = WidgetControl<Button>(targetRow, "open-row");
+            var targetCheck = WidgetControl<CheckBox>(targetRow, "check");
             targetAction.BringIntoView(); w.Activate(); Drain();
-            Keyboard.Focus(targetAction); Drain();
+            Keyboard.Focus(targetCheck); Drain();
+            bool desktopFocus = targetCheck.IsKeyboardFocused;
+            if (!desktopFocus)
+            {
+                // The same bubbling WPF focus event can be tested when Windows
+                // withholds foreground ownership from the isolated STA runner.
+                targetCheck.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount,
+                    null, targetCheck) { RoutedEvent = Keyboard.GotKeyboardFocusEvent });
+                Drain();
+            }
+            Assert(targetAction.Opacity == 1, "Focusing a row checkbox did not disclose the next command");
+            if (desktopFocus)
+            {
+                Assert(targetCheck.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next)), "Tab did not move focus");
+                Drain();
+                Assert(targetAction.IsKeyboardFocused, "Tab jumped over the disclosed command");
+            }
+            else targetAction.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount,
+                targetCheck, targetAction) { RoutedEvent = Keyboard.GotKeyboardFocusEvent });
+            Console.WriteLine("WPF row focus " + language + ": " + (desktopFocus ? "native keyboard" : "routed event in STA"));
             Rect targetBounds = WidgetBounds(targetAction, card);
-            Assert(targetAction.IsKeyboardFocused && targetAction.Opacity == 1 && !targetRow.IsMouseOver &&
+            Assert(targetAction.Focusable && targetAction.IsTabStop &&
+                targetAction.Opacity == 1 && WidgetHits(targetAction, card) &&
                 targetBounds.Right <= card.ActualWidth && targetBounds.Bottom <= WidgetBounds(viewport, card).Bottom + 1,
                 "A keyboard-only user cannot see or reach the selected row action");
+            if (desktopFocus) Keyboard.Focus(WidgetControl<Button>(wideHeader, "open"));
+            else targetAction.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount,
+                targetAction, WidgetControl<Button>(wideHeader, "open")) { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+            Drain();
+            Assert(targetAction.Opacity == 0 && !WidgetHits(targetAction, card), "Leaving the row focus didn't hide its action");
+            // A real WPF button raises this same Click for Enter/Space.
             Click(targetAction);
             var reminders = (Window)Get(w, "_remindersWindow");
             var selected = FocusManager.GetFocusedElement(reminders) as Border;
@@ -895,7 +930,7 @@ public static class IndependentAudit
                 File.ReadAllText(ReminderStore.FilePath) == before,
                 "Open action missed the exact recurring slot among identical labels/times or wrote data");
         }
-        finally { if (w != null) w.Close(); System.Windows.Forms.Cursor.Position = previousMouse; Now = previous; }
+        finally { if (w != null) w.Close(); Now = previous; }
     }
     private static void SelectionReactivation()
     {
