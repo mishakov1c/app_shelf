@@ -1377,7 +1377,7 @@ public static class Package6Tests
         using (var dc = visual.RenderOpen())
         {
             const double inset = 12;
-            dc.DrawRectangle(dialog.Background, null, new Rect(bounds.Width + inset * 2, bounds.Height + inset * 2));
+            dc.DrawRectangle(dialog.Background, null, new Rect(0, 0, bounds.Width + inset * 2, bounds.Height + inset * 2));
             dc.DrawRectangle(new VisualBrush(root) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds },
                 null, new Rect(inset, inset, bounds.Width, bounds.Height));
         }

@@ -104,6 +104,10 @@ jobs:
           }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
+          if ($env:APPSHELF_CLOUD_SHOTS) {
+            # The feature's expensive native UI gate runs first, once, with the full suite unchanged.
+            $tests = @($tests | Sort-Object @{ Expression = { if ($_.Name -eq 'Package6Ui.Tests.ps1') { 0 } else { 1 } } }, Name)
+          }
           foreach ($test in $tests) {
             Write-Host "START $($test.Name)"
             $process = New-Object System.Diagnostics.Process
