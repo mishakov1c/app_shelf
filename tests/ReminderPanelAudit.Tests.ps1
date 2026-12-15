@@ -1137,42 +1137,234 @@ public static class IndependentAudit
         }
         finally { w.Close(); }
     }
-    private static void ReminderChipShowsNearest()
+    private static Button ReminderChip(MainWindow window)
     {
+        return (Button)FooterCards(window).Find(x => MainWindow.GetBottomOrderKey(x) == "reminders");
+    }
+    private static ToolTip ReminderTip(Button chip) { return (ToolTip)chip.ToolTip; }
+    private static StackPanel TipContents(Button chip) { return (StackPanel)ReminderTip(chip).Content; }
+    private static string TipText(Button chip)
+    {
+        return String.Join("\n", Controls<TextBlock>(TipContents(chip)).ConvertAll(t => t.Text).ToArray());
+    }
+    private static void ChipPicture(Button chip, string name, double dpi)
+    {
+        ToolTip tip = ReminderTip(chip);
+        tip.PlacementTarget = chip;
+        tip.IsOpen = true;
+        try
+        {
+            Drain(); tip.UpdateLayout(); chip.UpdateLayout();
+            Assert(tip.IsOpen && tip.ActualWidth > 280 && tip.ActualHeight > 30, "Real WPF tooltip did not lay out");
+            double width = Math.Max(chip.ActualWidth, tip.ActualWidth) + 24;
+            double height = tip.ActualHeight + chip.ActualHeight + 35;
+            RenderTargetBitmap bmp = new RenderTargetBitmap((int)Math.Ceiling(width * dpi / 96),
+                (int)Math.Ceiling(height * dpi / 96), dpi, dpi, PixelFormats.Pbgra32);
+            DrawingVisual drawing = new DrawingVisual();
+            using (DrawingContext c = drawing.RenderOpen())
+            {
+                c.DrawRectangle(FluentUi.Background, null, new Rect(0, 0, width, height));
+                c.DrawRectangle(new VisualBrush(tip), null, new Rect(12, 12, tip.ActualWidth, tip.ActualHeight));
+                c.DrawRectangle(new VisualBrush(chip), null,
+                    new Rect(12, tip.ActualHeight + 22, chip.ActualWidth, chip.ActualHeight));
+            }
+            bmp.Render(drawing);
+            PngBitmapEncoder encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bmp));
+            string root = Environment.GetEnvironmentVariable("APPSHELF_REMINDER_CHIP_ARTIFACTS");
+            if (String.IsNullOrEmpty(root)) root = Artifacts;
+            Directory.CreateDirectory(root);
+            using (FileStream file = File.Create(Path.Combine(root, name + ".png"))) encoder.Save(file);
+        }
+        finally { tip.IsOpen = false; Drain(); }
+    }
+
+    private static void ReminderChipToday(string language)
+    {
+        DateTime previousClock = Now;
+        Now = new DateTime(2027, 1, 15, 12, 0, 0);
+        MainWindow w = Open(language);
+        try
+        {
+            bool ru = language == UiLanguage.Russian;
+            string prefix = ru ? "Дел: " : "Tasks: ";
+            string todayWord = ru ? "Сегодня" : "Today";
+            string emptyWord = ru ? "Нет дел на сегодня" : "No tasks today";
+            string title = ru
+                ? "Синтетическое дело: проверить длинное название и убедиться, что вся последняя строка остаётся видна после переноса"
+                : "Synthetic task: check that a very long reminder title wraps and the entire final line remains visible";
+            AppConfig config = (AppConfig)Get(w, "_config");
+            config.BottomPanelMode = "compact";
+            config.BottomPanelFavorites = new List<string> { "reminders", "timers" };
+            Call(w, "ApplyBottomPanelMode");
+            w.Width = 510 * 1.5; w.Height = 520 * 1.5;
+            ((FrameworkElement)w.Content).LayoutTransform = new ScaleTransform(1.5, 1.5);
+            Drain(); w.UpdateLayout();
+            Button chip = ReminderChip(w);
+            TextBlock label = (TextBlock)chip.Content;
+            StackPanel tip = TipContents(chip);
+            Assert(label.Text == prefix + "0" && TipText(chip) == todayWord + "\n" + emptyWord &&
+                tip.Children.Count == 2, "Empty chip or tooltip has blank blocks or a misleading percentage");
+            if (ru) ChipPicture(chip, "reminder-indicator-empty", 96);
+
+            var records = Live(w);
+            records.HistoryStartedLocal = ReminderStore.ToValue(Now.Date.AddDays(-2));
+            for (int i = 0; i < 4; i++)
+            {
+                var done = Item("done-" + i, false, "once", Now.Date.AddHours(8).AddMinutes(i));
+                done.TaskCompleted = true;
+                records.Reminders.Add(done);
+            }
+            var skipped = Item("skipped", false, "once", Now.AddMinutes(20));
+            skipped.TaskCompleted = false; skipped.TaskSkipped = true; skipped.SkipReason = "manual";
+            records.Reminders.Add(skipped);
+            var disabled = ReminderStore.WithReminderEnabled(Item("disabled", true, "once", Now.AddMinutes(10)), false);
+            records.Reminders.Add(disabled);
+            var earlier = Item("earlier-today", true, "once", Now.Date.AddHours(9));
+            records.Reminders.Add(earlier);
+            var first = Item("first", true, "once", Now.Date.AddHours(14).AddMinutes(30));
+            first.Title = title; records.Reminders.Add(first);
+            for (int i = 0; i < 3; i++) records.Reminders.Add(Item("later-" + i, true, "once", Now.Date.AddHours(17 + i)));
+            records.Reminders.Add(Item("projected", true, "daily", Now.Date.AddHours(21)));
+            records.Reminders.Add(Item("previous", true, "once", Now.Date.AddDays(-1).AddHours(12)));
+            var rolled = Item("rolled", false, "once", Now.Date.AddDays(-2).AddHours(12));
+            rolled.TaskCompleted = false; rolled.TaskSkipped = true; rolled.SkipReason = "dayEnded";
+            records.Reminders.Add(rolled);
+            var oldSkip = Item("old-skip", false, "once", Now.Date.AddDays(-1).AddHours(12));
+            oldSkip.TaskCompleted = false; oldSkip.TaskSkipped = true; oldSkip.SkipReason = "manual";
+            records.Reminders.Add(oldSkip);
+            var tomorrow = Item("tomorrow", true, "once", Now.Date.AddDays(1).AddHours(6));
+            records.Reminders.Add(tomorrow);
+            ReminderStore.Save(records);
+            Call(w, "RefreshReminderViewsAfterMutation"); Drain(); w.UpdateLayout();
+
+            string content = TipText(chip);
+            Assert(label.Text == prefix + "6" && label.TextTrimming == TextTrimming.None &&
+                label.TextWrapping == TextWrapping.NoWrap && chip.IsVisible && label.ActualWidth > 30 &&
+                chip.ActualWidth < 140 && label.ActualHeight <= 22,
+                "One-line task count clipped or included skipped, disabled or previous-day reminders");
+            Assert(content.Contains(ru ? "Выполнено 4 из 10" : "Completed 4 of 10") && content.Contains("40%") &&
+                content.Contains("14:30 · " + title) && content.Contains(ru ? "Просрочено: 2" : "Overdue: 2") &&
+                !content.Contains(earlier.Title) && !content.Contains(tomorrow.Title), "Wrong denominator, next or overdue");
+            Grid bar = tip.Children[2] as Grid;
+            Assert(bar != null && bar.Height == 4 && bar.ColumnDefinitions[0].Width.Value == 4 &&
+                bar.ColumnDefinitions[1].Width.Value == 6, "Progress fill does not reflect the displayed tally");
+            var upcoming = Controls<TextBlock>(tip).Find(t => t.Text.Contains(title));
+            upcoming.Measure(new Size(tip.Width, Double.PositiveInfinity));
+            Assert(upcoming.TextWrapping == TextWrapping.Wrap && upcoming.TextTrimming == TextTrimming.None &&
+                upcoming.DesiredSize.Height > upcoming.FontSize * 2, "Long next title was trimmed or did not wrap");
+            Assert(chip.Focusable && chip.IsTabStop && ToolTipService.GetShowsToolTipOnKeyboardFocus(chip) == true &&
+                System.Windows.Automation.AutomationProperties.GetName(chip) == prefix + "6" &&
+                System.Windows.Automation.AutomationProperties.GetHelpText(chip).Contains(title),
+                "Screen reader or keyboard focus does not expose the same summary");
+            if (!ru)
+            {
+                // Test normal-light styling too, without mutating Windows theme.
+                Brush prior = w.Background; w.Background = Brushes.White;
+                config.BottomPanelFavorites.Remove("reminders"); Call(w, "ApplyBottomPanelMode");
+                config.BottomPanelFavorites.Insert(0, "reminders"); Call(w, "ApplyBottomPanelMode");
+                Drain(); w.UpdateLayout();
+                chip = ReminderChip(w);
+                Assert(SystemParameters.HighContrast || ((SolidColorBrush)ReminderTip(chip).Background).Color.R >= 240,
+                    "Tooltip is not readable over a light owner theme");
+                w.Background = prior;
+            }
+            ChipPicture(chip, "reminder-indicator-" + language, 144);
+
+            Click(chip);
+            Window reminderWindow = (Window)Get(w, "_remindersWindow");
+            Assert(reminderWindow != null && reminderWindow.IsVisible, "Footer button does not open Reminders");
+            if (PlanControl<CheckBox>(reminderWindow, "check", title) == null)
+                Click(Button(reminderWindow, todayWord));
+            CheckBox complete = PlanControl<CheckBox>(reminderWindow, "check", title);
+            Assert(complete != null, "Today view omitted the next reminder");
+            Mark(complete);
+            Assert(((TextBlock)chip.Content).Text == prefix + "5" && TipText(chip).Contains("50%") &&
+                TipText(chip).Contains("17:00") && !TipText(chip).Contains(title),
+                "A live completion did not update the open summary and next title");
+            reminderWindow.Close(); Drain();
+            Now = Now.Date.AddHours(23).AddMinutes(50);
+            Call(w, "UpdateReminderChipIfNeeded", Now); Drain();
+            Assert(((TextBlock)chip.Content).Text == prefix + "5" && !TipText(chip).Contains("17:00") &&
+                !TipText(chip).Contains(tomorrow.Title), "No next time should remain after the last future slot");
+        }
+        finally { w.Close(); Now = previousClock; }
+    }
+
+    private static void ReminderChipDayBoundary()
+    {
+        DateTime previousClock = Now;
+        Now = new DateTime(2027, 1, 15, 23, 58, 0);
         MainWindow w = Open();
         try
         {
-            TextBlock chip = (TextBlock)Get(w, "_remindersChipText");
-            Assert(chip.Text == "Нет напоминаний", "Empty reminders chip should say 'Нет напоминаний'");
-            Assert(chip.TextWrapping == TextWrapping.Wrap && chip.MaxWidth <= 310,
-                "Detailed reminder chip must wrap long text");
-
-            DateTime baseDate = Now.Date.AddDays(4).AddHours(9).AddMinutes(30);
-            ReminderItem later = Item("later", true, "once", baseDate.AddHours(5));
-            later.Title = "Позднее напоминание";
-            ReminderItem nearest = Item("closest", true, "monthly", baseDate);
-            nearest.Title = "Оплатить кладовую и сохранить квитанцию";
-            ReminderItem inactive = Item("inactive", false, "once", baseDate.AddDays(-2));
-            inactive.Title = "Неактивное напоминание";
-            ReminderItem invalid = Item("invalid", true, "once", baseDate.AddDays(-3));
-            invalid.DueLocal = "bad-date";
-            Live(w).Reminders.AddRange(new ReminderItem[] { later, inactive, invalid, nearest });
-            Call(w, "UpdateReminderChip");
-            Assert(chip.Text == nearest.Title + " · " + baseDate.ToString("dd.MM HH:mm", CultureInfo.CurrentCulture),
-                "Reminder chip did not show nearest active title and date");
-            Assert(!chip.Text.StartsWith("Напоминания:", StringComparison.Ordinal),
-                "Reminder chip still shows the old count prefix");
-
-            nearest.Active = false;
-            Call(w, "UpdateReminderChip");
-            Assert(chip.Text == later.Title + " · " + baseDate.AddHours(5).ToString("dd.MM HH:mm", CultureInfo.CurrentCulture),
-                "Reminder chip failed to update after the nearest reminder was disabled");
-
-            later.Active = false;
-            Call(w, "UpdateReminderChip");
-            Assert(chip.Text == "Нет напоминаний", "No active reminders should display empty state");
+            ReminderDocument doc = Live(w);
+            doc.HistoryStartedLocal = ReminderStore.ToValue(Now.Date);
+            var carried = Item("carried", true, "once", Now.Date.AddHours(20));
+            var next = Item("next-date", true, "once", Now.Date.AddDays(1).AddHours(9));
+            doc.Reminders.AddRange(new[] { carried, next });
+            ReminderStore.Save(doc);
+            Call(w, "RefreshReminderViewsAfterMutation"); Drain();
+            Button chip = ReminderChip(w);
+            Assert(((TextBlock)chip.Content).Text == "Дел: 1" && !TipText(chip).Contains(next.Title),
+                "Tomorrow leaked before day rollover");
+            Now = Now.Date.AddDays(1);
+            Call(w, "ProcessReminderTick"); Drain();
+            Assert(((TextBlock)chip.Content).Text == "Дел: 1" && TipText(chip).Contains("09:00 · " + next.Title) &&
+                TipText(chip).Contains("Просрочено: 1") && !TipText(chip).Contains(carried.Title),
+                "Normal reminder tick did not rebuild footer after day change");
         }
-        finally { w.Close(); }
+        finally { w.Close(); Now = previousClock; }
+    }
+
+    private sealed class IndicatorCloud : IReminderSyncObjectStore
+    {
+        private readonly Dictionary<string, string> files = new Dictionary<string, string>(StringComparer.Ordinal);
+        public IList<string> ListNames() { return new List<string>(files.Keys); }
+        public string Read(string name) { return files[name]; }
+        public void CreateIfAbsent(string name, string content)
+        {
+            string previous;
+            if (files.TryGetValue(name, out previous))
+                Assert(previous == content, "Immutable fake object changed");
+            else files.Add(name, content);
+        }
+    }
+
+    private static void ReminderChipReloadAfterSync()
+    {
+        DateTime previousClock = Now;
+        Now = new DateTime(2027, 1, 16, 8, 0, 0);
+        string folder = Path.Combine(Artifacts, "reminder-indicator-fake-sync");
+        Directory.CreateDirectory(folder);
+        IReminderStore previous = ReminderStore.SelectBackend(SqliteProfileReminderStore.ForStartup(folder));
+        MainWindow w = null;
+        try
+        {
+            w = Open();
+            Button chip = ReminderChip(w);
+            var fake = new IndicatorCloud();
+            var client = ReminderStore.WithSyncWriter(store => new ReminderSyncClient(store, fake));
+            client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder, "before-sync.sqlite")));
+            var incoming = Item("fixture-phone-task", true, "once", Now.AddHours(2));
+            var change = new ReminderSyncEnvelope {
+                Collection = "reminders", RecordId = incoming.Id, DeviceId = "fixture-phone",
+                Counter = 3, SchemaVersion = 1, Payload = ReminderSyncSeries.Project(incoming).Encode()
+            };
+            fake.CreateIfAbsent(change.ObjectName(), change.Encode());
+            Assert(client.Synchronize().Applied == 1 && ((TextBlock)chip.Content).Text == "Дел: 0",
+                "Expected a real inbound sync to SQLite before updating the view");
+            Call(w, "ReloadRemindersAfterCloudSync"); Drain(); w.UpdateLayout();
+            Assert(((TextBlock)chip.Content).Text == "Дел: 1" && TipText(chip).Contains("10:00 · " + incoming.Title) &&
+                TipText(chip).Contains("Выполнено 0 из 1") && TipText(chip).Contains("0%"),
+                "Cloud reload and footer did not observe the same persisted revision");
+        }
+        finally
+        {
+            if (w != null) w.Close();
+            ReminderStore.SelectBackend(previous);
+            Now = previousClock;
+        }
     }
     public static void Run()
     {
@@ -1195,7 +1387,10 @@ public static class IndependentAudit
         Case("recurrence icons: eight rules, quiet time, one-offs and narrow rows (RU)", delegate { RepeatIndicators(UiLanguage.Russian); });
         Case("recurrence icons: eight rules, quiet time, one-offs and narrow rows (EN)", delegate { RepeatIndicators(UiLanguage.English); });
         Case("adaptive panel settings order, visibility and save failure", PanelSettings);
-        Case("nearest reminder title/date and empty state on bottom button", ReminderChipShowsNearest);
+        Case("reminder indicator: count, full tooltip, keyboard and completion (RU, 150%)", delegate { ReminderChipToday(UiLanguage.Russian); });
+        Case("reminder indicator: count, full tooltip, keyboard and completion (EN, 150%)", delegate { ReminderChipToday(UiLanguage.English); });
+        Case("reminder indicator: midnight changes both count context and next slot", ReminderChipDayBoundary);
+        Case("reminder indicator: SQLite updates after synthetic cloud exchange", ReminderChipReloadAfterSync);
         foreach (string kind in new string[] { "quick", "custom", "confirm", "alert", "history" })
             foreach (bool minimum in new bool[] { false, true })
             {

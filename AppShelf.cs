@@ -5577,14 +5577,15 @@ namespace AppShelf
         private Button BottomIndicatorButton(string key, bool compact)
         {
             // A single adaptive row uses full bound text with ellipsis and a tooltip.
-            bool multiline = !compact && (key == "weather" || key == "reminders");
+            bool reminder = key == "reminders";
+            bool multiline = !compact && key == "weather";
             TextBlock label = new TextBlock
             {
                 FontSize = compact ? 11 : 12,
                 Foreground = WhiteBrush,
                 TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
-                TextTrimming = multiline ? TextTrimming.None : TextTrimming.CharacterEllipsis,
-                MaxWidth = compact ? (multiline || key == "timers" ? 210 : 145) : 310
+                TextTrimming = multiline || reminder ? TextTrimming.None : TextTrimming.CharacterEllipsis,
+                MaxWidth = reminder ? Double.PositiveInfinity : compact ? (multiline || key == "timers" ? 210 : 145) : 310
             };
             label.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Text")
             {
@@ -5595,7 +5596,8 @@ namespace AppShelf
             button.Background = _panelButtonBackdrop;
             button.Content = label;
             button.ToolTip = BottomIndicatorName(key) + UiLanguage.T(". Нажми для открытия инструмента.", ". Click to open the tool.");
-            if (key != "weather")
+            if (reminder) AttachReminderChipDetails(button);
+            else if (key != "weather")
                 button.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("Text") { Source = label });
             if (key == "weather")
                 button.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("ToolTip")

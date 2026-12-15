@@ -101,6 +101,7 @@ jobs:
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
+          $env:APPSHELF_REMINDER_CHIP_ARTIFACTS = Join-Path $env:RUNNER_TEMP 'reminder-indicator-ui'
           foreach ($test in $tests) {
             Write-Host "START $($test.Name)"
             $process = New-Object System.Diagnostics.Process
@@ -125,6 +126,20 @@ jobs:
             if ($process.ExitCode -ne 0) { throw "FAIL $($test.Name) (exit $($process.ExitCode))" }
             Write-Host "PASS $($test.Name)"
           }
+          foreach ($name in @('empty', 'ru', 'en')) {
+            $png = Join-Path $env:APPSHELF_REMINDER_CHIP_ARTIFACTS "reminder-indicator-$name.png"
+            if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing synthetic reminder indicator screenshot: $name" }
+          }
+
+      - name: Upload synthetic reminder indicator screenshots
+        if: >-
+          ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Reminder-Indicator-${{ github.sha }}
+          path: ${{ runner.temp }}/reminder-indicator-ui/reminder-indicator-*.png
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload Windows application
         uses: actions/upload-artifact@v6

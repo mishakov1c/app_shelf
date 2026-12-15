@@ -3839,7 +3839,7 @@ public static class Package6Tests
                 Live(w).BottomPanelMode="compact";Live(w).RdpKeepAwake=true;Live(w).ShowWeather=true;Live(w).ShowPomodoro=true;
                 Live(w).ShowCountdownTimer=true;Live(w).BottomPanelFavorites=new List<string>{"rdp","weather","pomodoro","countdown","reminders"};
                 string forecast="Погода · Тестовый город: -17 °C · ощущается как -25 °C · переменная облачность и снег";
-                string reminder="Оплатить кладовую и не забыть подготовить документы к оплате · 29.11 18:00";
+                string reminder="Дел: 6";
                 ((TextBlock)Get(w,"_rdpStatus")).Text="RDP: Test interface";
                 ((TextBlock)Get(w,"_weather")).Text=forecast;
                 ((TextBlock)Get(w,"_remindersChipText")).Text=reminder;
@@ -3851,15 +3851,15 @@ public static class Package6Tests
                     if(!card.IsVisible)hidden=true;else {Assert(!hidden,"Overflow did not preserve prefix");Inside(card,FooterStrip(w),"Visible indicator");}
                 }
                 Assert(hidden,"Narrow fixture did not overflow");
-                foreach(string key in new[]{"weather","reminders"}){
-                    var button=(Button)FooterCard(w,key);var label=(TextBlock)button.Content;
-                    Assert(label.Text==(key=="weather"?forecast:reminder)&&label.TextWrapping==TextWrapping.NoWrap&&
-                        label.TextTrimming==TextTrimming.CharacterEllipsis,"Long text not retained in compact row");
-                }
+                var weatherLabel=(TextBlock)((Button)FooterCard(w,"weather")).Content;
+                Assert(weatherLabel.Text==forecast&&weatherLabel.TextWrapping==TextWrapping.NoWrap&&
+                    weatherLabel.TextTrimming==TextTrimming.CharacterEllipsis,"Long weather text not retained in compact row");
+                var reminderLabel=(TextBlock)((Button)FooterCard(w,"reminders")).Content;
+                Assert(reminderLabel.Text==reminder&&reminderLabel.TextWrapping==TextWrapping.NoWrap&&
+                    reminderLabel.TextTrimming==TextTrimming.None,"Short reminder count can be clipped in compact row");
                 TextBlock overflowReminder = MainWindow.CreateBottomOverflowLabel(FooterCard(w,"reminders"),"Fallback");
-                ((TextBlock)Get(w,"_remindersChipText")).Text="Updated reminder";Drain();
-                Assert(((TextBlock)((Button)FooterCard(w,"reminders")).Content).Text=="Updated reminder" &&
-                    overflowReminder.Text=="Updated reminder","Live footer/overflow binding stale");
+                ((TextBlock)Get(w,"_remindersChipText")).Text="Дел: 4";Drain();
+                Assert(reminderLabel.Text=="Дел: 4" && overflowReminder.Text=="Дел: 4","Live footer/overflow binding stale");
                 w.Width=1500;Drain();w.UpdateLayout();
                 Assert(FooterCards(w).Count==cards.Count,"Resize changed count");
                 for(int i=0;i<cards.Count;i++)Assert(FooterCards(w)[i]==cards[i],"Resize recreated or reordered cards");
