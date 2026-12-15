@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.2",
+      "body": "### Русский\r\n- На вкладке «Неделя» выберите день в полосе из семи дат. Кольца и счётчики показывают прогресс за каждый день.\r\n- Просроченное дело можно перенести на выбранные дату и время. У повтора меняется только одно срабатывание.\r\n- В меню «Добавить → Встроенный виджет» появились «Напоминания»: дела на сегодня, прогресс, просроченные дела и быстрое добавление.\r\n\r\n### English\r\n- Select a day in the seven-day strip on the Week tab. Rings and counters show each day’s progress.\r\n- Move an overdue task to a new date and time. For a recurring reminder, only that occurrence moves.\r\n- Add → Built-in widget now includes Reminders, with today’s unfinished tasks, progress, an overdue count and quick add.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1953792,
+          "digest": "sha256:b6de7103d9a2db976259abb855e0a2e876d588fad6a78b04b6870f2b64b40975",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.2/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23678,
+          "digest": "sha256:b44e70142325f6c6275f52cbf88d140571ddbd0ce67d507bcb6a3dde00e0fd2d",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.2/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21081,
+          "digest": "sha256:3922939ac3e294c7465b3f9efa4a29a4486862369cc1f9ba82f8f4a41aaca808",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.2/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.1",
       "body": "### Русский\r\n- Облачный обмен напоминаниями и дневником тренировок теперь на странице «Настройки → Синхронизация». Подключение к облаку и отдельные переключатели сохраняются при обновлении.\r\n- В окне «Напоминания» появились вкладки «Сегодня» и «Неделя»: можно отметить задачи и увидеть процент выполнения.\r\n\r\n### English\r\n- Manage cloud sync for reminders and the workout journal in Settings → Sync. Updates preserve the cloud connection and each module’s setting.\r\n- Reminders now has Today and Week tabs for checking off tasks and seeing completion progress.",
       "draft": false,
