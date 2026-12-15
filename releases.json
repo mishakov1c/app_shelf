@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.4",
+      "body": "### Русский\r\n- Компактный список «Сегодня» и боковой календарь недели. Из выбранного дня можно добавить напоминание, перенести или пропустить одно срабатывание, не меняя серию.\r\n- Виджет напоминаний компактнее: закреплённая шапка с прогрессом и быстрое добавление. Индикатор нижней панели показывает краткую сводку и ближайшее напоминание.\r\n- Первое подключение и управление текущим облаком теперь в отдельных компактных окнах. «Проверить подключение» проверяет только чтение, отдельно от обмена.\r\n- Яндекс Диск поддерживает вход через браузер с зарегистрированным публичным Client ID. Прежние подключения и токены сохранены.\r\n\r\n### English\r\n- Today uses a compact list and Week has a side calendar. Add a reminder to the selected day, or move or skip a single occurrence without changing its series.\r\n- The Reminders widget has a pinned progress header and quick add. The footer indicator shows a short summary and the next reminder.\r\n- Cloud setup and management now have compact, separate dialogs. Check connection only tests read access; it does not run sync.\r\n- Yandex Disk supports browser sign-in with a registered public Client ID. Existing connections and legacy tokens remain compatible.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2012672,
+          "digest": "sha256:229c6a3b276f6ffdecf7a75734ec97a27a994cebafa72743b062ea04fcb0dc32",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.4/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23679,
+          "digest": "sha256:44c1660b5c2093821fad7557c1a538e1935991b21d9e43999a365e180f29b324",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.4/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21082,
+          "digest": "sha256:a34b9a666c0bf565109b67eb89bf3c9016d02d6adcdc85c6ceca161d27efe8d1",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.4/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.3",
       "body": "### Русский\r\n- В «Настройки → Синхронизация» для облака Mail.ru теперь достаточно имени папки, например AppShelf. Существующая папка и сохранённый пароль не меняются.\r\n- Кнопка «Создать пароль приложения» открывает официальную страницу Mail.\r\n\r\n### English\r\n- For Mail.ru Cloud in Settings → Sync, enter a folder name such as AppShelf. Existing connections keep their folder and saved password.\r\n- Create an app password opens the official Mail page.",
       "draft": false,
