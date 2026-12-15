@@ -619,7 +619,7 @@ public static class WorkoutJournalProbe
                     !Caption(connection,T("Подключить и объединить","Connect and merge")).IsEnabled,
                     "account dialog cannot merge before preview and has no duplicate auto switch");
                 Click(Caption(connection,T("Закрыть","Close")));
-            },T("Подключение облака","Cloud connection"));
+            },"AppShelf — " + T("Подключение облака","Cloud connection"));
         });
         Check(Read().SettingsLastSection == previous && !File.Exists(Path.Combine(Folder,"reminders-sync.json")) &&
             !File.Exists(Path.Combine(Folder,"reminders-sync-status.json")),
