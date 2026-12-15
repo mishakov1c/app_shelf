@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [2.36.0-beta.2] — 2026-12-15
+
+### Русский
+- На вкладке «Неделя» выберите день в полосе из семи дат. Кольца и счётчики показывают прогресс за каждый день.
+- Просроченное дело можно перенести на выбранные дату и время. У повтора меняется только одно срабатывание.
+- В меню «Добавить → Встроенный виджет» появились «Напоминания»: дела на сегодня, прогресс, просроченные дела и быстрое добавление.
+
+### English
+- Select a day in the seven-day strip on the Week tab. Rings and counters show each day’s progress.
+- Move an overdue task to a new date and time. For a recurring reminder, only that occurrence moves.
+- Add → Built-in widget now includes Reminders, with today’s unfinished tasks, progress, an overdue count and quick add.
+
 ## [2.36.0-beta.1] — 2026-12-15
 
 ### Русский

@@ -410,6 +410,8 @@ namespace AppShelf
         internal const string Pomodoro = "pomodoro";
         internal const string Tabata = "tabata";
         internal Func<Action<string>, TimerWidgetCard> CreateTimer;
+        internal const string Reminders = "reminders";
+        internal Func<Func<Action, bool>, MainWindow.ReminderWidgetCard> CreateReminders;
         // Optional host-only toolbar; no new wire format or plugin-provided UI.
         internal Func<PluginWidgetElement, Button> ToolbarButton;
         internal Func<PluginWidget> Read;
@@ -1009,17 +1011,18 @@ namespace AppShelf
         private void UpdateGroupHeight(WidgetGroup group)
         {
             int used = 1, count = 0;
-            bool weather = false;
+            bool flexible = false;
             foreach (Placement p in entries)
             {
                 if (p.Group != group) continue;
                 used = Math.Max(used, p.Row + Rows(p.Size));
                 count++;
-                weather = p.BuiltIn && p.WidgetId == CoreWidgetSource.Weather && p.Row == 0;
+                flexible = p.BuiltIn && p.Row == 0 && (p.WidgetId == CoreWidgetSource.Weather ||
+                    p.WidgetId == CoreWidgetSource.Reminders);
             }
             if (draggingWidget != null) used = 2;
             // Keep shared cells, manually offset widgets and drag targets on their original grid.
-            ((WidgetGroupBody)group.Card.Child).SetRows(used, count == 1 && weather && draggingWidget == null);
+            ((WidgetGroupBody)group.Card.Child).SetRows(used, count == 1 && flexible && draggingWidget == null);
         }
 
         private void SetDropHints(bool visible)
@@ -1055,10 +1058,12 @@ namespace AppShelf
             StackPanel body = view.Child as StackPanel;
             TextBlock heading = body == null || body.Children.Count == 0 ? null : body.Children[0] as TextBlock;
             PluginWidgetView.MusicPanel music = view.Child as PluginWidgetView.MusicPanel;
-            if (heading == null && music == null) return;
+            MainWindow.ReminderWidgetCard reminders = view as MainWindow.ReminderWidgetCard;
+            if (heading == null && music == null && reminders == null) return;
             TextBlock grip = DragGrip();
             grip.ToolTip = UiLanguage.T("Перетащите виджет в свободные ячейки.", "Drag the widget into free cells.");
-            if (music != null) music.AttachGrip(grip);
+            if (reminders != null) reminders.AttachGrip(grip);
+            else if (music != null) music.AttachGrip(grip);
             else
             {
                 DockPanel header = new DockPanel { LastChildFill = true };
@@ -1624,6 +1629,22 @@ namespace AppShelf
             entry.UnavailableMessage = null;
             entry.RetryShown = false;
             int revision = ++entry.Revision;
+            CoreWidgetSource reminders;
+            if (entry.BuiltIn && core.TryGetValue(entry.WidgetId, out reminders) && reminders.CreateReminders != null)
+            {
+                MainWindow.ReminderWidgetCard card = reminders.CreateReminders(delegate(Action command)
+                {
+                    if (entry.Revision != revision || !entries.Contains(entry) || entry.ActionBusy || entry.Busy ||
+                        !entry.Host.IsVisible || (zones != null && board == null && !canvasAttached)) return false;
+                    entry.ActionBusy = true;
+                    try { command(); return true; }
+                    finally { entry.ActionBusy = false; }
+                });
+                WireWidgetDrag(entry, card);
+                entry.Host.Content = card;
+                if (entry.Host.IsVisible) card.Refresh();
+                return;
+            }
             CoreWidgetSource timer;
             if (entry.BuiltIn && core.TryGetValue(entry.WidgetId, out timer) && timer.CreateTimer != null)
             {
@@ -1848,6 +1869,8 @@ namespace AppShelf
             foreach (Placement p in entries)
                 if (p.BuiltIn && p.WidgetId == widgetId) { entry = p; break; }
             if (entry == null || !entry.Host.IsVisible) return;
+            MainWindow.ReminderWidgetCard reminders = entry.Host.Content as MainWindow.ReminderWidgetCard;
+            if (!entry.Stale && reminders != null) { reminders.Refresh(); return; }
             TimerWidgetCard timer = entry.Host.Content as TimerWidgetCard;
             if (!entry.Stale && timer != null) { timer.Refresh(); return; }
             CoreWidgetSource source;
@@ -2187,6 +2210,7 @@ namespace AppShelf
                 });
             }
             foreach (string key in TimerWidgetKeys) RegisterTimerWidget(key);
+            RegisterReminderWidget();
             _pluginWidgets.ConfigureBoard(FreeGroupZones, FreeGroupZoneLabel,
                 delegate(string title) { return InputDialog(UiLanguage.T("Переименовать группу", "Rename group"), UiLanguage.T("Новое название:", "New name:"), title); },
                 delegate { return _canSave && WidgetsInFreeLayout(); });

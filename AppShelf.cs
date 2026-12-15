@@ -4162,6 +4162,10 @@ namespace AppShelf
                 addBuiltIn.Items.Add(choice);
             }
             AddTimerWidgetCommands(addMenu, addBuiltIn);
+            MenuItem addReminders = new MenuItem { Header = UiLanguage.T("Напоминания", "Reminders"),
+                Icon = FluentUi.BottomCategoryIcon("reminders"), Tag = CoreWidgetSource.Reminders };
+            addReminders.Click += delegate { _pluginWidgets.AddCore(CoreWidgetSource.Reminders); };
+            addBuiltIn.Items.Add(addReminders);
             addMenu.Items.Add(addBuiltIn);
             MenuItem addWidget = new MenuItem { Header = UiLanguage.T("Виджет плагина…", "Plugin widget…"), Icon = FluentUi.MenuGlyph("puzzle") };
             addWidget.Click += delegate { ShowAddPluginWidget(); };
@@ -4171,6 +4175,8 @@ namespace AppShelf
                 addBuiltIn.IsEnabled = addWidget.IsEnabled = _canSave && WidgetsInFreeLayout();
                 addWeather.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(CoreWidgetSource.Weather);
                 addWeather.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, CoreWidgetSource.Weather);
+                addReminders.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(CoreWidgetSource.Reminders);
+                addReminders.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, CoreWidgetSource.Reminders);
                 foreach (MenuItem choice in musicChoices)
                 {
                     string id = (string)choice.Tag;

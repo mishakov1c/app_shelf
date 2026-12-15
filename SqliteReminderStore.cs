@@ -329,7 +329,7 @@ namespace AppShelf
         {
             string original=ReminderStore.ToValue(slot);
             string state=row.TaskSkipped&&row.SkipReason!="dayEnded"?"skipped":
-                row.TaskCompleted==true?"completed":row.RestoredLocal!=null?"moved":
+                row.TaskCompleted==true?"completed":row.RestoredLocal!=null||(row.MovedByUser&&row.Snoozed)?"moved":
                 row.Snoozed||row.DueLocal!=original?"snoozed":null;
             if(state==null||row.SkipReason=="dayEnded") return null;
             // The Windows snooze button uses DateTime.Now.AddMinutes and can
@@ -379,6 +379,7 @@ namespace AppShelf
             row.PendingAlert=false; row.CompletedLocal=null; row.RestoredLocal=null;
             row.SkipReason=row.TaskSkipped?"manual":null; row.SkippedScheduledDueLocal=null;
             row.Snoozed=State=="moved"||State=="snoozed";
+            row.MovedByUser=State=="moved";
             bool restored=existing!=null&&ReminderStore.IsTaskClosed(existing)&&State=="moved";
             if(restored) row.RestoredLocal=ReminderStore.ToValue(DateTime.Now);
             row.Active=row.Snoozed&&root.ExplicitlyActive!=false&&due>DateTime.Now;

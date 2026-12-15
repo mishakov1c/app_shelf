@@ -2,11 +2,13 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.36.0.0")]
 [assembly: AssemblyFileVersion("2.36.0.0")]
-[assembly: AssemblyInformationalVersion("2.36.0-beta.1")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.1")]
+[assembly: AssemblyInformationalVersion("2.36.0-beta.2")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.2")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Облачный обмен напоминаниями и дневником тренировок теперь на странице «Настройки → Синхронизация». Подключение к облаку и отдельные переключатели сохраняются при обновлении.\n" +
-    "В окне «Напоминания» появились вкладки «Сегодня» и «Неделя»: можно отметить задачи и увидеть процент выполнения.")]
+    "На вкладке «Неделя» выберите день в полосе из семи дат. Кольца и счётчики показывают прогресс за каждый день.\n" +
+    "Просроченное дело можно перенести на выбранные дату и время. У повтора меняется только одно срабатывание.\n" +
+    "В меню «Добавить → Встроенный виджет» появились «Напоминания»: дела на сегодня, прогресс, просроченные дела и быстрое добавление.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Manage cloud sync for reminders and the workout journal in Settings → Sync. Updates preserve the cloud connection and each module’s setting.\n" +
-    "Reminders now has Today and Week tabs for checking off tasks and seeing completion progress.")]
+    "Select a day in the seven-day strip on the Week tab. Rings and counters show each day’s progress.\n" +
+    "Move an overdue task to a new date and time. For a recurring reminder, only that occurrence moves.\n" +
+    "Add → Built-in widget now includes Reminders, with today’s unfinished tasks, progress, an overdue count and quick add.")]
