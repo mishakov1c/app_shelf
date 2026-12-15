@@ -2,6 +2,7 @@
 // This class has no storage, polling, process launch or placement responsibilities.
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -540,9 +541,9 @@ namespace AppShelf
         private sealed class WidgetGroupBody : StackPanel
         {
             private double minimum;
-            internal void SetRows(int used, bool fill)
+            internal void SetRows(int used, bool fill, double compactMinimum = 0)
             {
-                double next = fill ? 140 * used : 0;
+                double next = fill ? (compactMinimum > 0 ? compactMinimum : 140 * used) : 0;
                 if (minimum != next) { minimum = next; InvalidateMeasure(); }
                 Grid cells = (Grid)Children[1];
                 GridLength row = fill ? new GridLength(1, GridUnitType.Star) : new GridLength(140);
@@ -1012,17 +1013,19 @@ namespace AppShelf
         {
             int used = 1, count = 0;
             bool flexible = false;
+            bool reminderOnly = false;
             foreach (Placement p in entries)
             {
                 if (p.Group != group) continue;
                 used = Math.Max(used, p.Row + Rows(p.Size));
                 count++;
-                flexible = p.BuiltIn && p.Row == 0 && (p.WidgetId == CoreWidgetSource.Weather ||
-                    p.WidgetId == CoreWidgetSource.Reminders);
+                reminderOnly = p.BuiltIn && p.Row == 0 && p.WidgetId == CoreWidgetSource.Reminders;
+                flexible = reminderOnly || (p.BuiltIn && p.Row == 0 && p.WidgetId == CoreWidgetSource.Weather);
             }
             if (draggingWidget != null) used = 2;
             // Keep shared cells, manually offset widgets and drag targets on their original grid.
-            ((WidgetGroupBody)group.Card.Child).SetRows(used, count == 1 && flexible && draggingWidget == null);
+            ((WidgetGroupBody)group.Card.Child).SetRows(used, count == 1 && flexible && draggingWidget == null,
+                reminderOnly ? 116 : 0);
         }
 
         private void SetDropHints(bool visible)
@@ -2029,6 +2032,233 @@ namespace AppShelf
 
     public sealed partial class MainWindow
     {
+        // Presentation only. The owning window supplies the same plan, save
+        // path and stable occurrence IDs as every other entry point.
+        internal sealed class ReminderWidgetCard : Border
+        {
+            private readonly MainWindow owner;
+            private readonly Func<Action, bool> run;
+            private readonly DockPanel header = new DockPanel();
+            private readonly Button add, overdue;
+            private readonly TextBlock tally = Text("", 12, FluentUi.Green);
+            private readonly ColumnDefinition doneColumn = new ColumnDefinition();
+            private readonly ColumnDefinition restColumn = new ColumnDefinition();
+            private readonly StackPanel rows = new StackPanel();
+            private readonly StackPanel scrollBody = new StackPanel();
+            private readonly ScrollViewer scroll;
+            private DateTime displayedDay;
+
+            private static Button Command(string key, string label, double height = 24)
+            {
+                Button button = ReminderNavigationTab("");
+                button.Height = button.MinHeight = height;
+                button.Padding = new Thickness(0);
+                button.BorderThickness = new Thickness(0);
+                button.Margin = new Thickness(0);
+                button.ToolTip = label;
+                AutomationProperties.SetAutomationId(button, "reminder-widget-" + key);
+                AutomationProperties.SetName(button, label);
+                return button;
+            }
+
+            internal ReminderWidgetCard(MainWindow window, Func<Action, bool> execute)
+            {
+                owner = window;
+                run = execute;
+                UseLayoutRounding = true;
+                SetResourceReference(BackgroundProperty, PluginWidgetView.CardBrushKey);
+                CornerRadius = new CornerRadius(12);
+                Padding = new Thickness(5, 3, 5, 4);
+                BorderBrush = StrokeBrush;
+                BorderThickness = new Thickness(1);
+                DockPanel body = new DockPanel();
+                Child = body;
+                AutomationProperties.SetAutomationId(header, "reminder-widget-header");
+                DockPanel.SetDock(header, Dock.Top);
+                body.Children.Add(header);
+                add = Command("add", UiLanguage.T("Добавить напоминание", "Add reminder"));
+                add.Content = Text("+", 18, AccentBrush);
+                add.Width = 24;
+                add.SetResourceReference(Control.BackgroundProperty, PluginWidgetView.ActionBrushKey);
+                add.Click += delegate { run(delegate { if (owner._remindersCanSave) owner.EditReminder(null); }); };
+                DockPanel.SetDock(add, Dock.Right);
+                header.Children.Add(add);
+
+                tally.FontWeight = FontWeights.SemiBold;
+                AutomationProperties.SetAutomationId(tally, "reminder-widget-progress");
+                Viewbox count = new Viewbox { Height = 15, MaxWidth = 48, StretchDirection = StretchDirection.DownOnly,
+                    Child = tally, Margin = new Thickness(2, 0, 4, 0) };
+                DockPanel.SetDock(count, Dock.Right);
+                header.Children.Add(count);
+                Button open = Command("open", UiLanguage.T("Открыть напоминания на сегодня", "Open today's reminders"));
+                string title = UiLanguage.T("Сегодня ↗", "Today ↗");
+                TextBlock caption = Text(title, 13, WhiteBrush);
+                caption.FontWeight = FontWeights.SemiBold;
+                open.Content = caption;
+                open.MinWidth = 20;
+                open.HorizontalAlignment = HorizontalAlignment.Left;
+                open.SizeChanged += delegate { caption.Text = header.ActualWidth < 118 ? "↗" : title; };
+                header.SizeChanged += delegate { caption.Text = header.ActualWidth < 118 ? "↗" : title; };
+                open.Click += delegate { run(delegate { owner.OpenReminderWidgetDay(false); }); };
+                header.Children.Add(open);
+
+                Grid bar = new Grid { Height = 3, Background = StrokeBrush, Margin = new Thickness(1, 1, 1, 3) };
+                bar.ColumnDefinitions.Add(doneColumn);
+                bar.ColumnDefinitions.Add(restColumn);
+                bar.Children.Add(new Border { Background = FluentUi.Green, CornerRadius = new CornerRadius(1) });
+                AutomationProperties.SetAutomationId(bar, "reminder-widget-bar");
+                AutomationProperties.SetName(bar, UiLanguage.T("Прогресс за сегодня", "Today's progress"));
+                DockPanel.SetDock(bar, Dock.Top);
+                body.Children.Add(bar);
+
+                overdue = Command("overdue", "", 23);
+                overdue.HorizontalAlignment = HorizontalAlignment.Left;
+                overdue.Click += delegate { run(delegate { owner.OpenReminderWidgetDay(true); }); };
+                scrollBody.Children.Add(overdue);
+                scrollBody.Children.Add(rows);
+                scroll = new ScrollViewer { Content = scrollBody, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, CanContentScroll = false };
+                AutomationProperties.SetAutomationId(scroll, "reminder-widget-list");
+                FluentUi.StyleSettingsScroll(scroll);
+                body.Children.Add(scroll);
+            }
+
+            internal void AttachGrip(TextBlock grip)
+            {
+                grip.Margin = new Thickness(2, 0, 0, 0);
+                AutomationProperties.SetAutomationId(grip, "reminder-widget-grip");
+                DockPanel.SetDock(grip, Dock.Right);
+                header.Children.Insert(0, grip);
+            }
+
+            private void Message(string message, Brush brush)
+            {
+                TextBlock notice = Text(message, 12, brush);
+                notice.TextWrapping = TextWrapping.Wrap;
+                notice.Margin = new Thickness(2);
+                rows.Children.Insert(0, notice);
+            }
+
+            private FrameworkElement TaskRow(PlanSlot slot, DateTime now)
+            {
+                Grid row = new Grid { MinHeight = 25, Background = Brushes.Transparent };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(25) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(21) });
+                AutomationProperties.SetAutomationId(row, "reminder-widget-row");
+                string time = slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture);
+                bool late = slot.Due <= now;
+                string description = time + " · " + slot.Expected.Title;
+                string lateStatus = late ? UiLanguage.T("Просрочено", "Overdue") : "";
+                AutomationProperties.SetName(row, description);
+                AutomationProperties.SetItemStatus(row, lateStatus);
+                CheckBox mark = new CheckBox { Template = PlanCheckTemplate.Value, IsEnabled = owner._remindersCanSave,
+                    Width = 24, Height = 25, VerticalAlignment = VerticalAlignment.Top,
+                    Cursor = Cursors.Hand, ToolTip = UiLanguage.T("Выполнить: ", "Complete: ") + description };
+                AutomationProperties.SetName(mark, (string)mark.ToolTip);
+                AutomationProperties.SetItemStatus(mark, lateStatus);
+                AutomationProperties.SetAutomationId(mark, "reminder-widget-check");
+                mark.Checked += delegate
+                {
+                    if (!run(delegate
+                    {
+                        if (owner.ApplyReminderTaskActionsCore(new[] { slot.Expected }, "complete",
+                            DateTime.MinValue, true, slot)) return;
+                        Refresh();
+                        Message(UiLanguage.T("Не удалось изменить дело. Проверьте список.",
+                            "Could not change the task. Check the list."), FluentUi.Amber);
+                        scroll.ScrollToTop();
+                    })) mark.IsChecked = false;
+                };
+                row.Children.Add(mark);
+
+                TextBlock title = Text(slot.Expected.Title, 13, late ? FluentUi.Amber : WhiteBrush);
+                title.TextWrapping = TextWrapping.Wrap;
+                title.VerticalAlignment = VerticalAlignment.Top;
+                title.Margin = new Thickness(2, 3, 2, 2);
+                title.ToolTip = description;
+                AutomationProperties.SetAutomationId(title, "reminder-widget-title");
+                Grid.SetColumn(title, 1);
+                row.Children.Add(title);
+                TextBlock clock = Text(time, 11, late ? FluentUi.Amber : MutedBrush);
+                clock.VerticalAlignment = VerticalAlignment.Top;
+                clock.TextAlignment = TextAlignment.Right;
+                clock.Margin = new Thickness(0, 4, 1, 0);
+                Grid.SetColumn(clock, 2);
+                AutomationProperties.SetAutomationId(clock, "reminder-widget-time");
+                row.Children.Add(clock);
+
+                Button show = Command("open-row", UiLanguage.T("Открыть в напоминаниях: ", "Open in Reminders: ") + description, 23);
+                show.Content = Text("↗", 13, AccentBrush);
+                show.VerticalAlignment = VerticalAlignment.Top;
+                show.Opacity = 0;
+                show.IsHitTestVisible = false;
+                Grid.SetColumn(show, 3);
+                row.Children.Add(show);
+                bool pointerInside = false, keyboardInside = false;
+                Action affordance = delegate
+                {
+                    bool visible = pointerInside || keyboardInside;
+                    show.Opacity = visible ? 1 : 0;
+                    show.IsHitTestVisible = visible;
+                };
+                row.MouseEnter += delegate { pointerInside = true; affordance(); };
+                row.MouseLeave += delegate { pointerInside = false; affordance(); };
+                KeyboardFocusChangedEventHandler focus = delegate(object sender, KeyboardFocusChangedEventArgs e)
+                {
+                    Visual target = e.NewFocus as Visual;
+                    keyboardInside = target != null && (Object.ReferenceEquals(target, row) || row.IsAncestorOf(target));
+                    affordance();
+                };
+                row.AddHandler(Keyboard.GotKeyboardFocusEvent, focus, true);
+                row.AddHandler(Keyboard.LostKeyboardFocusEvent, focus, true);
+                show.Click += delegate { run(delegate { owner.OpenReminderWidgetOccurrence(slot); }); };
+                return row;
+            }
+
+            internal void Refresh()
+            {
+                DateTime now = ReminderWidgetClock();
+                if (displayedDay != now.Date) scroll.ScrollToTop();
+                displayedDay = now.Date;
+                rows.Children.Clear();
+                add.IsEnabled = owner._remindersCanSave && owner._reminderDocument != null;
+                overdue.Visibility = Visibility.Collapsed;
+                if (owner._reminderDocument == null)
+                {
+                    tally.Text = "–";
+                    tally.ToolTip = UiLanguage.T("Нет данных", "No data");
+                    doneColumn.Width = new GridLength(0);
+                    restColumn.Width = new GridLength(1, GridUnitType.Star);
+                    Message((string)tally.ToolTip, MutedBrush);
+                    return;
+                }
+                ReminderPlan plan = BuildReminderPlan(owner._reminderDocument, now.Date, null);
+                PlanDay day = plan.Days[0];
+                tally.Text = day.Completed.ToString(CultureInfo.InvariantCulture) + "/" +
+                    day.Slots.Count.ToString(CultureInfo.InvariantCulture);
+                tally.ToolTip = PlanTally(day);
+                AutomationProperties.SetName(tally, UiLanguage.T("Выполнено: ", "Completed: ") + PlanTally(day));
+                doneColumn.Width = new GridLength(day.Completed, GridUnitType.Star);
+                restColumn.Width = new GridLength(Math.Max(day.Slots.Count == 0 ? 1 : 0, day.Slots.Count - day.Completed),
+                    GridUnitType.Star);
+                if (plan.Overdue.Count != 0)
+                {
+                    string label = UiLanguage.T("Просроченные: ", "Overdue: ") + plan.Overdue.Count;
+                    overdue.ToolTip = label;
+                    AutomationProperties.SetName(overdue, label);
+                    overdue.Content = new Viewbox { StretchDirection = StretchDirection.DownOnly,
+                        Child = Text(label, 12, FluentUi.Amber) };
+                    overdue.Visibility = Visibility.Visible;
+                }
+                foreach (PlanSlot slot in day.Slots)
+                    if (!slot.Completed && !slot.Skipped) rows.Children.Add(TaskRow(slot, now));
+                if (rows.Children.Count == 0)
+                    Message(UiLanguage.T("На сегодня дел нет", "No unfinished tasks today"), MutedBrush);
+            }
+        }
+
         private PluginWidgetWorkspace _pluginWidgets;
         private bool _pluginWidgetPickerOpen;
 

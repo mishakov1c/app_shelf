@@ -98,6 +98,9 @@ jobs:
           ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: pwsh
         run: |
+          if ($env:GITHUB_REF -eq 'refs/heads/feature/reminders-window-widget-integration') {
+            $env:APPSHELF_WIDGET_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-widget-images'
+          }
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
@@ -125,6 +128,24 @@ jobs:
             if ($process.ExitCode -ne 0) { throw "FAIL $($test.Name) (exit $($process.ExitCode))" }
             Write-Host "PASS $($test.Name)"
           }
+          if ($env:APPSHELF_WIDGET_CI_IMAGES) {
+            foreach ($size in 'compact', 'normal', 'wide') {
+              $file = Join-Path $env:APPSHELF_WIDGET_CI_IMAGES "reminder-widget-$size.png"
+              if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -lt 300) {
+                throw "Missing rendered WPF reminder widget: $size"
+              }
+            }
+          }
+
+      - name: Upload synthetic WPF reminder widget screenshots
+        if: >-
+          ${{ !cancelled() && github.ref == 'refs/heads/feature/reminders-window-widget-integration' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-reminder-widget-WPF-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-reminder-widget-images/reminder-widget-*.png
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload Windows application
         uses: actions/upload-artifact@v6
