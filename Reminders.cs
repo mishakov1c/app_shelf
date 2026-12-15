@@ -1514,9 +1514,7 @@ namespace AppShelf
         private int _reminderHistoryFilter;
         private int _reminderHistoryLimit = 100;
         private Window _reminderSyncWindow;
-        private Button _reminderSyncConfirm;
         private TextBlock _reminderSyncStatus;
-        private TextBlock _reminderSyncPreview;
         private TextBlock _reminderSyncHealthText;
         private TextBlock _reminderSyncErrors;
         private TextBlock _reminderSyncConflicts;
@@ -1534,8 +1532,6 @@ namespace AppShelf
             else if (state.Incomplete) _reminderSyncHealthText.Text += UiLanguage.T(" · есть необработанные изменения", " · incomplete");
             _reminderSyncErrors.Text = String.Join("\n", state.Errors ?? new string[0]);
         }
-        private ReminderSyncFirstPreview _reminderSyncPrepared;
-        private ReminderSyncSettings _reminderSyncSettings;
         private DispatcherTimer _reminderSyncTimer;
         private DispatcherTimer _reminderSyncInitialTimer;
         private DispatcherTimer _reminderSyncDebounce;
@@ -4968,6 +4964,7 @@ namespace AppShelf
 
         internal static string SafeReminderSyncError(Exception error)
         {
+            if (error is YandexOAuthException) return YandexOAuthMessage(error);
             string message = error.Message ?? "";
             var match = System.Text.RegularExpressions.Regex.Match(message, @"HTTP (\d{3})");
             if (match.Success)
@@ -5009,14 +5006,14 @@ namespace AppShelf
             return path;
         }
 
-        private ReminderSyncSettings ReadReminderSyncForm(ComboBox provider, TextBox folder, TextBox login,
-            PasswordBox secret, ReminderSyncSettings existing)
+        internal static ReminderSyncSettings ReadReminderSyncForm(int provider, string folder, string login,
+            string password, ReminderSyncSettings existing, YandexOAuthGrant oauth)
         {
-            string providerId = provider.SelectedIndex == 2 ? "yandex" : "webdav";
-            string url = (folder.Text ?? "").Trim();
-            if (provider.SelectedIndex == 0)
+            string providerId = provider == 2 ? "yandex" : "webdav";
+            string url = (folder ?? "").Trim();
+            if (provider == 0)
             {
-                try { url = ReminderMailFolder.ToAddress(folder.Text, existing != null && existing.Provider == "webdav" ? existing.FolderUrl : null); }
+                try { url = ReminderMailFolder.ToAddress(folder, existing != null && existing.Provider == "webdav" ? existing.FolderUrl : null); }
                 catch (Exception error)
                 {
                     if (!(error is InvalidDataException || error is UriFormatException)) throw;
@@ -5024,23 +5021,28 @@ namespace AppShelf
                         "Enter a Mail.ru folder name, for example AppShelf."));
                 }
             }
-            string user = providerId == "yandex" ? "yandex" : (login.Text ?? "").Trim();
+            string user = providerId == "yandex" ? "yandex" : (login ?? "").Trim();
             if (String.IsNullOrWhiteSpace(url)) throw new InvalidDataException(UiLanguage.T("Укажите адрес папки в облаке.", "Enter the cloud folder URL."));
-            string protectedPassword = null;
-            string password = secret.Password;
-            if (!String.IsNullOrEmpty(password)) protectedPassword = ReminderSyncSecret.Protect(password);
+            var settings = new ReminderSyncSettings { Version = 1, Provider = providerId, FolderUrl = url, Username = user };
+            if (!String.IsNullOrEmpty(password)) settings.ProtectedPassword = ReminderSyncSecret.Protect(password);
+            else if (provider == 2 && oauth != null)
+            {
+                settings.ProtectedPassword = oauth.ProtectedToken;
+                settings.YandexPublicClient = oauth.ClientId;
+                settings.YandexAccessExpiresUtc = oauth.ExpiresUtc;
+            }
             else if (existing != null && existing.Provider == providerId &&
                 existing.FolderUrl == url && existing.Username == user)
-                protectedPassword = existing.ProtectedPassword;
-            if (String.IsNullOrWhiteSpace(protectedPassword))
-                throw new InvalidDataException(providerId == "yandex"
-                    ? UiLanguage.T("Укажите OAuth-токен Яндекс Диска.", "Enter the Yandex Disk OAuth token.")
-                    : UiLanguage.T("Укажите пароль приложения WebDAV.", "Enter the WebDAV app password."));
-            var settings = new ReminderSyncSettings
             {
-                Version = 1, Provider = providerId, FolderUrl = url, Username = user,
-                ProtectedPassword = protectedPassword
-            };
+                settings.ProtectedPassword = existing.ProtectedPassword;
+                settings.YandexPublicClient = existing.YandexPublicClient;
+                settings.YandexAccessExpiresUtc = existing.YandexAccessExpiresUtc;
+            }
+            if (String.IsNullOrWhiteSpace(settings.ProtectedPassword))
+                throw new InvalidDataException(providerId == "yandex"
+                    ? UiLanguage.T("Войдите через браузер или введите OAuth-токен Яндекс Диска.",
+                        "Sign in through the browser or enter a Yandex Disk OAuth token.")
+                    : UiLanguage.T("Укажите пароль приложения WebDAV.", "Enter the WebDAV app password."));
             settings.CreateStore(); // Validate URL/login/secret before saving.
             return settings;
         }
@@ -5175,6 +5177,8 @@ namespace AppShelf
                     try { bound = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.HasSyncBinding(); }); }
                     catch (Exception) { /* Unavailable legacy store: do not claim a live connection. */ }
                 }
+                manage.Content = bound ? UiLanguage.T("Управление облаком…", "Manage cloud…") :
+                    UiLanguage.T("Настроить облако…", "Cloud connection…");
                 account.Text = configured ? SyncFolderSummary(config) : UiLanguage.T("Облако не подключено", "No cloud connected");
                 boundary.Text = bound ? UiLanguage.T("Одно облако, два независимых режима обмена.",
                     "One cloud, with separate sync controls.") : UiLanguage.T(
@@ -5264,352 +5268,1031 @@ namespace AppShelf
             });
         }
 
+        private static string YandexOAuthMessage(Exception error)
+        {
+            var oauth = error as YandexOAuthException;
+            if (oauth == null)
+                return UiLanguage.T("Не удалось войти в Яндекс.", "Could not sign in to Yandex.");
+            switch (oauth.Issue)
+            {
+                case YandexOAuthIssue.ClientId:
+                    return UiLanguage.T("Укажите публичный Client ID приложения Яндекса.", "Enter the Yandex app's public Client ID.");
+                case YandexOAuthIssue.Port:
+                    return UiLanguage.T("Локальный порт недоступен. Выберите вход с кодом из браузера.",
+                        "The local port is unavailable. Choose the browser-code option.");
+                case YandexOAuthIssue.Browser:
+                    return UiLanguage.T("Не удалось открыть браузер по умолчанию.", "Could not open your default browser.");
+                case YandexOAuthIssue.Expired:
+                    return UiLanguage.T("Срок действия входа истёк. Войдите в Яндекс снова.",
+                        "The sign-in expired. Sign in to Yandex again.");
+                case YandexOAuthIssue.Code:
+                    return UiLanguage.T("Введите одноразовый код из браузера.", "Enter the one-time code from the browser.");
+                case YandexOAuthIssue.Denied:
+                    return UiLanguage.T("Доступ в браузере не подтверждён.", "Access was not authorized in the browser.");
+                default:
+                    return UiLanguage.T("Яндекс не выдал доступ. Проверьте Client ID, адрес возврата и права или войдите снова.",
+                        "Yandex did not issue access. Check the Client ID, redirect address and permissions, or sign in again.");
+            }
+        }
+
+        // The injected operations are used by the Windows UI regression. The
+        // real entry always supplies a browser and the fixed HTTPS endpoint.
+        internal YandexOAuthGrant ShowYandexSignIn(Window owner, string publicClientId, Action<Uri> open,
+            Func<string, CancellationToken, byte[]> post)
+        {
+            bool dark = !(owner.Background == Brushes.White);
+            var palette = new CloudPalette(dark);
+            Window dialog = NewCloudWindow(owner, UiLanguage.T("Вход на Яндекс Диск", "Yandex Disk sign-in"), 435, dark);
+            dialog.Tag = "YandexLogin";
+            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            FluentUi.StyleSettingsScroll(scroll);
+            dialog.Content = scroll;
+            var body = new StackPanel { Margin = new Thickness(18) };
+            scroll.Content = body;
+            body.Children.Add(palette.Label(UiLanguage.T(
+                "AppShelf откроет Яндекс в вашем браузере. Пароль Яндекса в AppShelf не вводится.",
+                "AppShelf opens Yandex in your browser. You do not enter your Yandex password in AppShelf."), 12, palette.Secondary));
+            body.Children.Add(palette.Label(UiLanguage.T("Публичный Client ID приложения", "Public app Client ID"), 12, palette.Secondary));
+            var id = new TextBox { Text = publicClientId ?? "", MaxLength = 80, Tag = "YandexClientId",
+                MinHeight = 30, Margin = new Thickness(0, 2, 0, 8) };
+            palette.StyleInput(id, UiLanguage.T("Публичный Client ID приложения", "Public app Client ID"));
+            body.Children.Add(id);
+            var setup = palette.Button("YandexRegistration", UiLanguage.T("Где взять Client ID", "Where to find the Client ID"), false, true);
+            setup.Click += delegate
+            {
+                try { open(new Uri("https://yandex.ru/dev/id/doc/ru/register-auth")); }
+                catch (Exception error) { /* Only a fixed link leaves this dialog. */ id.ToolTip = YandexOAuthMessage(error); }
+            };
+            body.Children.Add(setup);
+            bool builtInLoopback = !String.IsNullOrWhiteSpace(publicClientId) &&
+                String.Equals(publicClientId, RegisteredYandexClientId, StringComparison.Ordinal);
+            var codeMode = new CheckBox { IsChecked = !builtInLoopback, Tag = "YandexCodeMode", Foreground = palette.Text,
+                Content = UiLanguage.T("Ввести код из браузера вместо автоматического возврата",
+                    "Enter a browser code instead of returning automatically"),
+                Margin = new Thickness(0, 10, 0, 5) };
+            body.Children.Add(codeMode);
+            var redirect = palette.Label("", 12, palette.Secondary);
+            body.Children.Add(redirect);
+            var codeInput = new PasswordBox { Tag = "YandexOneTimeCode", MaxLength = 1024, MinHeight = 30,
+                Margin = new Thickness(0, 3, 0, 6), Visibility = Visibility.Collapsed };
+            System.Windows.Automation.AutomationProperties.SetName(codeInput,
+                UiLanguage.T("Одноразовый код из браузера", "One-time code from the browser"));
+            palette.StyleInput(codeInput, UiLanguage.T("Одноразовый код из браузера", "One-time code from the browser"));
+            body.Children.Add(codeInput);
+            var status = palette.Label("", 12, palette.Secondary);
+            status.Tag = "YandexSignInStatus";
+            body.Children.Add(status);
+            var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            body.Children.Add(actions);
+            var start = palette.Button("YandexStart", UiLanguage.T("Открыть браузер", "Open browser"), true);
+            start.Margin = new Thickness(0, 0, 6, 6);
+            actions.Children.Add(start);
+            var redeem = palette.Button("YandexRedeem", UiLanguage.T("Подтвердить код", "Confirm code"), true);
+            redeem.Margin = new Thickness(0, 0, 6, 6);
+            actions.Children.Add(redeem);
+            var cancel = palette.Button("YandexCancel", UiLanguage.T("Отмена", "Cancel"), false);
+            cancel.Margin = new Thickness(0, 0, 6, 6);
+            cancel.IsCancel = true;
+            cancel.Click += delegate { dialog.Close(); };
+            actions.Children.Add(cancel);
+
+            var cancellation = new CancellationTokenSource();
+            bool working = false, closed = false;
+            YandexOAuthAttempt screenAttempt = null;
+            YandexOAuthGrant grant = null;
+            Action refresh = delegate
+            {
+                bool screen = codeMode.IsChecked == true;
+                redirect.Text = UiLanguage.T("Адрес возврата в регистрации: ", "Registered redirect address: ") +
+                    (screen ? YandexOAuthAttempt.ScreenRedirect : YandexOAuthAttempt.LoopbackRedirect);
+                codeInput.Visibility = redeem.Visibility = screen && screenAttempt != null ? Visibility.Visible : Visibility.Collapsed;
+                id.IsEnabled = codeMode.IsEnabled = start.IsEnabled = setup.IsEnabled = !working;
+                codeInput.IsEnabled = redeem.IsEnabled = !working;
+            };
+            codeMode.Click += delegate { screenAttempt = null; codeInput.Clear(); status.Text = ""; refresh(); };
+            id.TextChanged += delegate { screenAttempt = null; codeInput.Clear(); status.Text = ""; refresh(); };
+            Action<Func<YandexOAuthGrant>> background = delegate(Func<YandexOAuthGrant> operation)
+            {
+                working = true;
+                refresh();
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    YandexOAuthGrant result = null;
+                    Exception failure = null;
+                    try { result = operation(); }
+                    catch (Exception error) { failure = error; }
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        working = false;
+                        if (closed) { cancellation.Dispose(); return; }
+                        if (result != null) { grant = result; dialog.DialogResult = true; return; }
+                        status.Text = YandexOAuthMessage(failure);
+                        screenAttempt = null;
+                        codeInput.Clear();
+                        refresh();
+                    }));
+                });
+            };
+            start.Click += delegate
+            {
+                try
+                {
+                    bool typedCode = codeMode.IsChecked == true;
+                    var attempt = new YandexOAuthAttempt(id.Text, typedCode);
+                    if (typedCode)
+                    {
+                        open(attempt.AuthorizationUri);
+                        screenAttempt = attempt;
+                        codeInput.Clear();
+                        status.Text = UiLanguage.T("Скопируйте одноразовый код со страницы Яндекса и введите его здесь.",
+                            "Copy the one-time code shown on the Yandex page and enter it here.");
+                        refresh();
+                        codeInput.Focus();
+                    }
+                    else
+                    {
+                        status.Text = UiLanguage.T("Подтвердите доступ в браузере. Ожидаем возврат в AppShelf…",
+                            "Approve access in your browser. Waiting to return to AppShelf…");
+                        background(delegate { return attempt.SignInLoopback(open, cancellation.Token, post); });
+                    }
+                }
+                catch (Exception error) { status.Text = YandexOAuthMessage(error); }
+            };
+            redeem.Click += delegate
+            {
+                var attempt = screenAttempt;
+                if (attempt == null || working) return;
+                string code = codeInput.Password;
+                if (String.IsNullOrWhiteSpace(code))
+                {
+                    status.Text = YandexOAuthMessage(new YandexOAuthException(YandexOAuthIssue.Code));
+                    return;
+                }
+                codeInput.Clear();
+                status.Text = UiLanguage.T("Проверяем код…", "Checking the code…");
+                background(delegate { return attempt.Redeem(code, cancellation.Token, post); });
+            };
+            dialog.Closed += delegate { closed = true; cancellation.Cancel(); codeInput.Clear(); screenAttempt = null; };
+            refresh();
+            if (builtInLoopback)
+                dialog.Loaded += delegate { start.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); };
+            dialog.ShowDialog();
+            if (!working) cancellation.Dispose();
+            return grant;
+        }
+
+        private enum CloudMode { Setup, Preview, Manage, Folder, Credentials }
+        private const int MailCloud = 0, WebDavCloud = 1, DiskCloud = 2;
+        // A public Client ID belongs to the AppShelf owner's registration. It is
+        // intentionally empty until that registration exists, never a secret.
+        private static readonly string RegisteredYandexClientId = "";
+
+        private static int CloudProviderIndex(ReminderSyncSettings settings)
+        {
+            if (settings == null) return MailCloud;
+            if (settings.Provider == "yandex") return DiskCloud;
+            return ReminderMailFolder.IsAddress(settings.FolderUrl) ? MailCloud : WebDavCloud;
+        }
+
+        private static string CloudProviderName(int provider)
+        {
+            return provider == MailCloud ? UiLanguage.T("Облако Mail.ru", "Mail.ru Cloud") :
+                provider == DiskCloud ? UiLanguage.T("Яндекс Диск", "Yandex Disk") : "WebDAV";
+        }
+
+        private static string CloudFolderDisplay(int provider, ReminderSyncSettings settings)
+        {
+            if (settings == null) return "";
+            string folder = settings.FolderUrl ?? "";
+            if (provider == MailCloud) return ReminderMailFolder.Display(folder);
+            if (provider == DiskCloud && folder.StartsWith("disk:/", StringComparison.Ordinal)) return folder.Substring(6);
+            return folder;
+        }
+
+        internal static string YandexFolderPath(string input)
+        {
+            string path = (input ?? "").Trim();
+            if (path.StartsWith("disk:/", StringComparison.Ordinal)) path = path.Substring(6);
+            if (path.Length == 0 || path.Length > 1024)
+                throw new InvalidDataException(UiLanguage.T("Укажите имя папки на Диске.", "Enter a folder name on Disk."));
+            foreach (string part in path.Split('/'))
+            {
+                if (String.IsNullOrWhiteSpace(part) || part.Trim() == "." || part.Trim() == ".." ||
+                    part.IndexOfAny(new[] { ':', '\\', '<', '>', '"', '*', '|', '\r', '\n', '\t' }) >= 0)
+                    throw new InvalidDataException(UiLanguage.T("Укажите имя или относительный путь папки на Диске.",
+                        "Enter a folder name or relative path on Disk."));
+                foreach (char c in part) if (Char.IsControl(c)) throw new InvalidDataException();
+            }
+            return "disk:/" + path;
+        }
+
+        internal static ReminderSyncSettings ChangeCloudFolderDraft(ReminderSyncSettings saved, string input)
+        {
+            int provider = CloudProviderIndex(saved);
+            string next = provider == MailCloud ? ReminderMailFolder.ToAddress(input, saved.FolderUrl) :
+                provider == DiskCloud ? YandexFolderPath(input) : (input ?? "").Trim();
+            if (provider == WebDavCloud)
+            {
+                Uri oldUri, newUri;
+                // Do not send an established password to a different host or
+                // transfer consent to another account from a folder editor.
+                if (!Uri.TryCreate(saved.FolderUrl, UriKind.Absolute, out oldUri) ||
+                    !Uri.TryCreate(next, UriKind.Absolute, out newUri) ||
+                    newUri.Scheme != Uri.UriSchemeHttps || oldUri.Scheme != newUri.Scheme ||
+                    !String.Equals(oldUri.IdnHost, newUri.IdnHost, StringComparison.OrdinalIgnoreCase) ||
+                    oldUri.Port != newUri.Port || ReminderMailFolder.IsAddress(next) ||
+                    newUri.UserInfo.Length != 0 || newUri.Query.Length != 0 || newUri.Fragment.Length != 0)
+                    throw new InvalidDataException(UiLanguage.T("При смене сервера сначала отключите старое облако, затем подключите новое.",
+                        "To change the server, disconnect this cloud first, then connect the new one."));
+            }
+            return new ReminderSyncSettings { Version = saved.Version, Provider = saved.Provider,
+                FolderUrl = next, Username = saved.Username, ProtectedPassword = saved.ProtectedPassword,
+                YandexPublicClient = saved.YandexPublicClient, YandexAccessExpiresUtc = saved.YandexAccessExpiresUtc };
+        }
+
+        private static bool SameCloudSettings(ReminderSyncSettings left, ReminderSyncSettings right)
+        {
+            if (left == null || right == null) return left == right;
+            return left.Version == right.Version && left.Provider == right.Provider &&
+                left.FolderUrl == right.FolderUrl && left.Username == right.Username &&
+                left.ProtectedPassword == right.ProtectedPassword && left.YandexPublicClient == right.YandexPublicClient &&
+                left.YandexAccessExpiresUtc == right.YandexAccessExpiresUtc;
+        }
+
+        private static IReminderSyncObjectStore CloudConnectionStore(ReminderSyncSettings config)
+        {
+            return config.CreateStore(); // Cloud UI transport boundary.
+        }
+
+        internal static void CheckCloudReadOnly(IReminderSyncObjectStore target)
+        {
+            // WebDAV issues PROPFIND and Yandex issues GET. No object content
+            // (including the space marker) is read, and nothing is written.
+            target.ListNames();
+        }
+
+        internal static void CheckCloudIdentity(IReminderSyncObjectStore target, string binding)
+        {
+            // Used only on explicit Save of an existing connection, never from
+            // the "Check connection" action. A different or missing marker
+            // cannot inherit this profile's opt-ins or queue.
+            new ReminderSyncSpaceStore(target).RequireBound(binding);
+        }
+
+        private static bool CloudDarkTheme()
+        {
+            if (SystemParameters.HighContrast) return false;
+            try
+            {
+                object value = Microsoft.Win32.Registry.GetValue(
+                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    "AppsUseLightTheme", 0);
+                return !(value is int) || (int)value == 0;
+            }
+            catch (Exception) { return true; }
+        }
+
+        private sealed class CloudPalette
+        {
+            internal readonly Brush Back, Surface, Input, Text, Secondary, Line, Accent, AccentText, Hover, Wrong;
+            internal CloudPalette(bool dark)
+            {
+                bool contrast = SystemParameters.HighContrast;
+                Back = contrast ? SystemColors.WindowBrush : dark ? BackgroundBrush : Brushes.White;
+                Surface = contrast ? SystemColors.WindowBrush : dark ? TileBrush : CloudColor("#F0F4FA");
+                Input = contrast ? SystemColors.WindowBrush : dark ? CloudColor("#172338") : Brushes.White;
+                Text = contrast ? SystemColors.WindowTextBrush : dark ? WhiteBrush : CloudColor("#19273A");
+                Secondary = contrast ? SystemColors.WindowTextBrush : dark ? MutedBrush : CloudColor("#44566F");
+                Line = contrast ? SystemColors.WindowTextBrush : dark ? StrokeBrush : CloudColor("#A6B5C9");
+                Accent = contrast ? SystemColors.HighlightBrush : dark ? CloudColor("#92C4FF") : CloudColor("#1254B0");
+                AccentText = contrast ? SystemColors.HighlightTextBrush : dark ? CloudColor("#132238") : Brushes.White;
+                Hover = contrast ? SystemColors.WindowBrush : dark ? CloudColor("#314665") : CloudColor("#DCE9FE");
+                Wrong = contrast ? SystemColors.WindowTextBrush : dark ? CloudColor("#FFB0AD") : CloudColor("#9B221B");
+            }
+
+            private static Brush CloudColor(string value)
+            {
+                var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(value));
+                b.Freeze();
+                return b;
+            }
+
+            internal TextBlock Label(string value, double size, Brush foreground)
+            {
+                return new TextBlock { Text = value, FontSize = size, Foreground = foreground,
+                    TextWrapping = TextWrapping.Wrap };
+            }
+
+            private FrameworkElementFactory Frame()
+            {
+                var frame = new FrameworkElementFactory(typeof(Border));
+                frame.Name = "CloudFrame";
+                frame.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
+                foreach (var property in new[] { Border.BackgroundProperty, Border.BorderBrushProperty,
+                    Border.BorderThicknessProperty, Border.PaddingProperty })
+                    frame.SetBinding(property, new System.Windows.Data.Binding(property.Name) {
+                        RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+                return frame;
+            }
+
+            internal Button Button(string tag, string caption, bool primary, bool link = false)
+            {
+                var frame = Frame();
+                var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+                presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+                presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+                frame.AppendChild(presenter);
+                var template = new ControlTemplate(typeof(Button)) { VisualTree = frame };
+                var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+                if (!primary) hover.Setters.Add(new Setter(Border.BackgroundProperty, Hover, "CloudFrame"));
+                hover.Setters.Add(new Setter(Border.BorderBrushProperty, Accent, "CloudFrame"));
+                template.Triggers.Add(hover);
+                var focus = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
+                focus.Setters.Add(new Setter(Border.BorderBrushProperty, primary ? Text : Accent, "CloudFrame"));
+                focus.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(2), "CloudFrame"));
+                template.Triggers.Add(focus);
+                var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+                disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.55, "CloudFrame"));
+                template.Triggers.Add(disabled);
+                var button = new Button { Tag = tag, Content = caption, Template = template,
+                    Background = primary ? Accent : link ? Brushes.Transparent : Surface,
+                    Foreground = primary ? AccentText : link ? Accent : Text,
+                    BorderBrush = primary ? Accent : link ? Brushes.Transparent : Line,
+                    BorderThickness = new Thickness(1), MinHeight = link ? 29 : 34,
+                    Padding = link ? new Thickness(5, 3, 5, 3) : new Thickness(10, 4, 10, 4),
+                    Margin = new Thickness(0, 0, 6, 4), FontSize = 12.5, Cursor = Cursors.Hand };
+                System.Windows.Automation.AutomationProperties.SetName(button, caption);
+                return button;
+            }
+
+            internal void StyleInput(Control input, string name)
+            {
+                var frame = Frame();
+                var box = new FrameworkElementFactory(typeof(ScrollViewer));
+                box.Name = "PART_ContentHost";
+                box.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Hidden);
+                box.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Hidden);
+                frame.AppendChild(box);
+                var template = new ControlTemplate(input.GetType()) { VisualTree = frame };
+                var focus = new Trigger { Property = UIElement.IsKeyboardFocusWithinProperty, Value = true };
+                focus.Setters.Add(new Setter(Border.BorderBrushProperty, Accent, "CloudFrame"));
+                focus.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(2), "CloudFrame"));
+                template.Triggers.Add(focus);
+                input.Template = template;
+                input.Background = Input; input.Foreground = Text; input.BorderBrush = Line;
+                input.BorderThickness = new Thickness(1); input.MinHeight = 32;
+                input.FontSize = 13; input.Padding = new Thickness(8, 5, 8, 5);
+                input.VerticalContentAlignment = VerticalAlignment.Center;
+                if (input is TextBox) ((TextBox)input).CaretBrush = Text;
+                if (input is PasswordBox) ((PasswordBox)input).CaretBrush = Text;
+                System.Windows.Automation.AutomationProperties.SetName(input, name);
+            }
+
+            internal Border Card(UIElement child)
+            {
+                return new Border { Child = child, Background = Surface, BorderBrush = Line,
+                    BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(10), Margin = new Thickness(0, 4, 0, 8) };
+            }
+        }
+
+        private static Window NewCloudWindow(Window owner, string caption, double height, bool dark)
+        {
+            var palette = new CloudPalette(dark);
+            double maximumHeight = Math.Max(285, SystemParameters.WorkArea.Height - 20);
+            var window = new Window { Title = "AppShelf — " + caption, Owner = owner, Width = 520,
+                MinWidth = 370, Height = Math.Min(height, maximumHeight), MinHeight = 284,
+                MaxHeight = maximumHeight, ShowInTaskbar = false, UseLayoutRounding = true,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            FluentUi.PrepareWindow(window, dark, false);
+            window.Background = palette.Back;
+            window.Foreground = palette.Text;
+            return window;
+        }
+
+        // Icons are display-only and never downloaded at runtime. Unlicensed
+        // provider marks fall back to the same neutral protocol/cloud artwork.
+        private static ImageSource _cloudDiskMark;
+        private static FrameworkElement CloudProviderIcon(int provider, CloudPalette palette)
+        {
+            if (provider == DiskCloud)
+            {
+                if (_cloudDiskMark == null)
+                {
+                    using (var resource = typeof(MainWindow).Assembly.GetManifestResourceStream("AppShelf.YandexDisk.png"))
+                    {
+                        if (resource != null)
+                        {
+                            var image = new System.Windows.Media.Imaging.BitmapImage();
+                            image.BeginInit();
+                            image.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                            image.StreamSource = resource;
+                            image.EndInit();
+                            image.Freeze();
+                            _cloudDiskMark = image;
+                        }
+                    }
+                }
+                if (_cloudDiskMark != null) return new Image { Tag = "CloudOfficialYandexMark", Source = _cloudDiskMark,
+                    Width = 24, Height = 24, Stretch = Stretch.Uniform, Focusable = false, IsHitTestVisible = false };
+            }
+            string data = provider == WebDavCloud
+                ? "M 3,4 L 21,4 21,10 3,10 Z M 3,14 L 21,14 21,20 3,20 Z M 6,7 L 7,7 M 6,17 L 7,17"
+                : "M 6,19 C 2,19 1,12 6,11 C 7,3 18,3 19,11 C 25,12 24,19 20,19 Z";
+            return new System.Windows.Shapes.Path { Data = Geometry.Parse(data), Stroke = palette.Accent,
+                StrokeThickness = 1.6, Width = 24, Height = 24, Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                Focusable = false, IsHitTestVisible = false };
+        }
+
         private void ShowCloudConnection(Window owner)
         {
-            if (_reminderSyncWindow != null)
+            ShowCloudConnectionDialog(owner, CloudDarkTheme());
+        }
+
+        private void ShowCloudConnectionDialog(Window owner, bool dark)
+        {
+            if (_reminderSyncWindow != null) { _reminderSyncWindow.Activate(); return; }
+            string profile = ConfigStore.DirectoryPath;
+            string bound;
+            try { bound = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore s) { return s.ReadSyncBinding(); }); }
+            catch (Exception error)
             {
-                _reminderSyncWindow.Activate();
+                ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
+                SetReminderSyncStatus(SafeReminderSyncError(error), false);
                 return;
             }
-            bool[] connectionState = new bool[1];
-            try { connectionState[0] = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.HasSyncBinding(); }); }
-            catch (Exception error) { ConfigStore.Log(new IOException(SafeReminderSyncError(error))); }
-            ReminderSyncSettings existing = ReminderSyncSettings.Load();
+            ReminderSyncSettings persisted = ReminderSyncSettings.Load();
+            ReminderSyncSettings saved = persisted;
+            if (saved != null && (!saved.IsConfigured || (saved.Provider != "yandex" && saved.Provider != "webdav")))
+                saved = null;
 
-            Window dialog = NewReminderWindow(UiLanguage.T("Подключение облака", "Cloud connection"), 600, 610);
-            dialog.MinHeight = 430;
-            dialog.Owner = owner;
+            var palette = new CloudPalette(dark);
+            var dialog = NewCloudWindow(owner, bound == null
+                ? UiLanguage.T("Подключение облака", "Cloud connection") : UiLanguage.T("Управление облаком", "Manage cloud"), 468, dark);
             _reminderSyncWindow = dialog;
-            DockPanel root = new DockPanel { Margin = new Thickness(18) };
+            dialog.Tag = "CloudConnection";
+            var root = new DockPanel { Margin = new Thickness(16) };
             dialog.Content = root;
-            ScrollViewer scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var heading = palette.Label("", 21, palette.Text);
+            heading.FontWeight = FontWeights.SemiBold;
+            heading.Margin = new Thickness(0, 0, 0, 8);
+            DockPanel.SetDock(heading, Dock.Top);
+            root.Children.Add(heading);
+            var footer = new WrapPanel { Margin = new Thickness(0, 9, 0, 0) };
+            DockPanel.SetDock(footer, Dock.Bottom);
+            root.Children.Add(footer);
+            var scroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             FluentUi.StyleSettingsScroll(scroll);
             root.Children.Add(scroll);
-            StackPanel body = new StackPanel();
+            var body = new StackPanel { Margin = new Thickness(0, 0, 4, 0) };
             scroll.Content = body;
-
-            TextBlock title = Text(UiLanguage.T("Подключение облака", "Cloud connection"), 23, WhiteBrush);
-            title.FontWeight = FontWeights.Bold;
-            body.Children.Add(title);
-            TextBlock help = Text(UiLanguage.T(
-                "Перед первым объединением напоминаний создаётся проверенная копия базы и показывается предварительный просмотр. Проверка уже подключённого облака выполняет обмен напоминаниями. Для дневника нужно отдельное согласие.",
-                "The first reminder merge requires a verified database backup and a preview. Testing a connected cloud syncs reminders. Workout Journal needs separate consent."), 12, MutedBrush);
-            help.TextWrapping = TextWrapping.Wrap;
-            help.Margin = new Thickness(0, 6, 0, 12);
-            body.Children.Add(help);
-
-            TextBlock providerLabel = Text(UiLanguage.T("Провайдер", "Provider"), 12, MutedBrush);
-            body.Children.Add(providerLabel);
-            ComboBox provider = new ComboBox { Tag = "CloudProvider", MinHeight = 33, Margin = new Thickness(0, 3, 0, 10) };
-            provider.Items.Add(UiLanguage.T("Mail.ru Облако (WebDAV)", "Mail.ru Cloud (WebDAV)"));
-            provider.Items.Add("Nextcloud");
-            provider.Items.Add(UiLanguage.T("Яндекс Диск (OAuth-токен)", "Yandex Disk (OAuth token)"));
-            provider.Items.Add(UiLanguage.T("Другой WebDAV", "Other WebDAV"));
-            bool existingMail = existing != null && existing.Provider == "webdav" && ReminderMailFolder.IsAddress(existing.FolderUrl);
-            provider.SelectedIndex = existing != null && existing.Provider == "yandex" ? 2 : existingMail ? 0 : 3;
-            int previousProvider = provider.SelectedIndex;
-            string mailFolder = existingMail ? ReminderMailFolder.Display(existing.FolderUrl) : "";
-            string otherFolder = existing == null || existingMail ? "" : existing.FolderUrl;
-            body.Children.Add(provider);
-
-            TextBlock folderLabel = Text(UiLanguage.T("Папка WebDAV", "WebDAV folder"), 12, MutedBrush);
-            body.Children.Add(folderLabel);
-            TextBox folder = new TextBox { Tag = "CloudFolder", MinHeight = 30, Margin = new Thickness(0, 3, 0, 6) };
-            folder.Text = existingMail ? mailFolder : otherFolder;
-            body.Children.Add(folder);
-            TextBlock folderHint = SyncCaption("");
-            folderHint.Tag = "CloudMailFolderHint";
-            body.Children.Add(folderHint);
-
-            TextBlock loginLabel = Text(UiLanguage.T("Логин", "Login"), 12, MutedBrush);
-            body.Children.Add(loginLabel);
-            TextBox login = new TextBox { Tag = "CloudLogin", MinHeight = 30, Margin = new Thickness(0, 3, 0, 10) };
-            login.Text = existing == null || existing.Provider == "yandex" ? "" : existing.Username;
-            body.Children.Add(login);
-
-            TextBlock secretLabel = Text(UiLanguage.T("Пароль приложения или токен", "App password or token"), 12, MutedBrush);
-            body.Children.Add(secretLabel);
-            PasswordBox secret = new PasswordBox { Tag = "CloudAppPassword", MinHeight = 30, Margin = new Thickness(0, 3, 0, 4) };
-            body.Children.Add(secret);
-            Button mailPassword = SyncButton("CloudMailPassword",
-                UiLanguage.T("Создать пароль приложения", "Create an app password"));
-            mailPassword.Margin = new Thickness(0, 2, 0, 5);
-            body.Children.Add(mailPassword);
-            mailPassword.Click += delegate
+            var status = palette.Label("", 12, palette.Secondary);
+            status.Tag = "CloudStatus";
+            status.Margin = new Thickness(0, 7, 0, 1);
+            System.Windows.Automation.AutomationProperties.SetHelpText(status, UiLanguage.T("Состояние операции", "Operation status"));
+            CloudMode mode = bound == null ? CloudMode.Setup : CloudMode.Manage;
+            int provider = CloudProviderIndex(saved);
+            string[] folders = new string[3], users = new string[3];
+            if (saved != null)
             {
-                try
-                {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ReminderMailFolder.AppPasswordPage) { UseShellExecute = true });
-                }
-                catch (Exception)
-                {
-                    if (_reminderSyncStatus != null)
-                        _reminderSyncStatus.Text = UiLanguage.T("Не удалось открыть страницу Mail в браузере.",
-                            "The Mail page could not be opened in the browser.");
-                }
+                folders[provider] = CloudFolderDisplay(provider, saved);
+                users[provider] = saved.Username;
+            }
+            YandexOAuthGrant oauth = null;
+            PasswordBox password = null;
+            ReminderSyncSettings candidate = null;
+            ReminderSyncFirstPreview plan = null;
+            bool busy = false, closed = false, advanced = false;
+            Action render = null;
+
+            Action<string, bool> report = delegate(string message, bool error)
+            {
+                status.Text = message;
+                status.Foreground = error ? palette.Wrong : palette.Secondary;
             };
-            TextBlock secretHint = SyncCaption("");
-            body.Children.Add(secretHint);
-
-            Action updateProvider = delegate
+            Func<Button, RoutedEventHandler, Button> wire = delegate(Button button, RoutedEventHandler handler)
             {
-                bool yandex = provider.SelectedIndex == 2;
-                bool mail = provider.SelectedIndex == 0;
-                login.IsEnabled = !yandex;
-                loginLabel.Text = mail ? UiLanguage.T("Адрес почты Mail", "Mail email address") : UiLanguage.T("Логин", "Login");
-                secretLabel.Text = yandex ? UiLanguage.T("OAuth-токен", "OAuth token") : UiLanguage.T("Пароль приложения", "App password");
-                folderLabel.Text = yandex ? UiLanguage.T("Папка на Диске", "Disk folder") :
-                    mail ? UiLanguage.T("Имя папки Mail.ru", "Mail.ru folder name") : UiLanguage.T("HTTPS-папка WebDAV", "HTTPS WebDAV folder");
-                folder.ToolTip = yandex ? "disk:/AppShelf" : mail ? "AppShelf" : "https://webdav.cloud.mail.ru/AppShelf/";
-                folderHint.Visibility = mailPassword.Visibility = mail ? Visibility.Visible : Visibility.Collapsed;
-                folderHint.Text = existingMail && String.IsNullOrEmpty(ReminderMailFolder.Display(existing.FolderUrl))
-                    ? UiLanguage.T("Пустое поле сохранит прежнюю папку. Для новой укажите имя относительно корня.",
-                        "An empty field keeps the saved folder. To change it, enter the name relative to the root.")
-                    : UiLanguage.T("Относительно корня, например AppShelf или Семья/AppShelf. Не URL и не путь Windows.",
-                        "Relative to the root, e.g. AppShelf or Family/AppShelf. Not a URL or a Windows path.");
-                secretHint.Text = mail && existingMail
-                    ? UiLanguage.T("Для прежней папки и адреса пароль вводить заново не нужно.",
-                        "For the saved folder and email address, you do not need to re-enter the password.")
-                    : existing == null
-                        ? UiLanguage.T("Пароль хранится локально и защищён Windows DPAPI.", "The password is stored locally and protected by Windows DPAPI.")
-                        : UiLanguage.T("Оставьте поле пустым, чтобы сохранить прежний пароль.", "Leave empty to keep the saved password.");
+                button.Click += handler;
+                return button;
             };
-            provider.SelectionChanged += delegate
+            Func<SqliteReminderStore, bool> stillCurrent = delegate(SqliteReminderStore s)
             {
-                int next = provider.SelectedIndex;
-                if (next < 0 || next == previousProvider) return;
-                if (next == 0 || previousProvider == 0)
+                return profile == ConfigStore.DirectoryPath && s.ReadSyncBinding() == bound &&
+                    SameCloudSettings(ReminderSyncSettings.Load(), persisted);
+            };
+            Action<Func<object>, Action<object>, string> run = delegate(Func<object> operation, Action<object> done, string failed)
+            {
+                if (busy || Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0)
                 {
-                    if (next == 0) { otherFolder = folder.Text; folder.Text = mailFolder; }
-                    else { mailFolder = folder.Text; folder.Text = otherFolder; }
-                    secret.Clear();
+                    report(UiLanguage.T("Обмен уже выполняется. Попробуйте чуть позже.", "Sync is already running. Try again shortly."), true);
+                    return;
                 }
-                previousProvider = next;
-                updateProvider();
-            };
-            updateProvider();
-
-            _reminderSyncStatus = Text(connectionState[0] ? UiLanguage.T("Облако уже подключено.", "The cloud is already connected.") : "", 12, MutedBrush);
-            _reminderSyncStatus.TextWrapping = TextWrapping.Wrap;
-            _reminderSyncStatus.Margin = new Thickness(0, 12, 0, 4);
-            body.Children.Add(_reminderSyncStatus);
-            _reminderSyncPreview = Text("", 12, MutedBrush);
-            _reminderSyncPreview.TextWrapping = TextWrapping.Wrap;
-            _reminderSyncPreview.Margin = new Thickness(0, 0, 0, 8);
-            body.Children.Add(_reminderSyncPreview);
-
-            WrapPanel buttons = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
-            body.Children.Add(buttons);
-            Button preview = ActionButton(connectionState[0]
-                ? UiLanguage.T("Проверить подключение", "Check connection")
-                : UiLanguage.T("Проверить и показать объединение", "Preview merge"), true);
-            preview.Margin = new Thickness(0, 0, 6, 6);
-            buttons.Children.Add(preview);
-            _reminderSyncConfirm = ActionButton(UiLanguage.T("Подключить и объединить", "Connect and merge"), false);
-            _reminderSyncConfirm.Margin = new Thickness(0, 0, 6, 6);
-            _reminderSyncConfirm.IsEnabled = false;
-            buttons.Children.Add(_reminderSyncConfirm);
-            Button disconnect = ActionButton(UiLanguage.T("Отключить облако", "Disconnect cloud"), false);
-            disconnect.Margin = new Thickness(0, 0, 6, 6);
-            disconnect.IsEnabled = connectionState[0];
-            buttons.Children.Add(disconnect);
-            disconnect.Click += delegate
-            {
-                if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
+                busy = true;
+                body.IsEnabled = footer.IsEnabled = false;
+                report(UiLanguage.T("Выполняется…", "Working…"), false);
                 RefreshReminderConflictButton();
-                try
+                ThreadPool.QueueUserWorkItem(delegate
                 {
-                    string space = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.ReadSyncBinding(); });
-                    if (!ConfirmReminderAction(dialog, UiLanguage.T(
-                        "Отключить облако и удалить данные входа? Обмен напоминаниями и дневником станет недоступен. Записи на ПК и в облаке сохранятся. Новое подключение потребует объединения напоминаний и повторного согласия для дневника.",
-                        "Disconnect and forget credentials? Both syncs will be unavailable. Local and cloud data will remain. Reconnecting requires a reminder merge and new journal consent."),
-                        UiLanguage.T("Отключить", "Disconnect"))) return;
-                    bool done = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) {
-                        return store.DisconnectSync(space, delegate {
-                            ReminderSyncHealth.ResetConnection();
-                            File.Delete(ReminderSyncSettings.FilePath);
-                        });
-                    });
-                    if (!done)
+                    object result = null; Exception issue = null;
+                    try { result = operation(); }
+                    catch (Exception ex) { issue = ex; }
+                    finally { Interlocked.Exchange(ref _reminderSyncBusy, 0); }
+                    Dispatcher.BeginInvoke(new Action(delegate
                     {
-                        SetReminderSyncStatus(UiLanguage.T("Сначала отправьте накопленные изменения.", "Sync pending changes first."), false);
-                        return;
-                    }
-                    _reminderSyncSettings = null;
-                    connectionState[0] = false;
-                    dialog.Close();
-                }
-                catch (Exception error) { SetReminderSyncStatus(SafeReminderSyncError(error), false); }
-                finally { ReleaseReminderSyncBusy(); }
+                        busy = false;
+                        if (closed) return;
+                        body.IsEnabled = footer.IsEnabled = true;
+                        RefreshReminderConflictButton();
+                        if (issue != null)
+                        {
+                            // No raw server response/link/credential should reach UI or logs.
+                            string safe = SafeReminderSyncError(issue);
+                            ConfigStore.Log(new IOException(safe));
+                            report(failed + safe, true);
+                        }
+                        else done(result);
+                    }));
+                });
             };
-            Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
-            close.Margin = new Thickness(0, 0, 0, 6);
-            close.Click += delegate { dialog.Close(); };
-            buttons.Children.Add(close);
+            Action<ReminderSyncSettings> check = delegate(ReminderSyncSettings configured)
+            {
+                run(delegate { CheckCloudReadOnly(CloudConnectionStore(configured)); return null; },
+                    delegate { report(UiLanguage.T("Папка доступна для чтения. Обмен не запускался.",
+                        "The folder is readable. No sync ran."), false); },
+                    UiLanguage.T("Проверка не удалась: ", "Check failed: "));
+            };
+            Func<ReminderSyncSettings> readDraft = delegate
+            {
+                if (mode == CloudMode.Folder) return ChangeCloudFolderDraft(saved, folders[provider]);
+                string folder = mode == CloudMode.Credentials || (mode == CloudMode.Setup && saved != null &&
+                    CloudProviderIndex(saved) == provider && provider == DiskCloud &&
+                    folders[provider] == CloudFolderDisplay(provider, saved))
+                    ? saved.FolderUrl : provider == DiskCloud ? YandexFolderPath(folders[provider]) : folders[provider];
+                string user = mode == CloudMode.Credentials ? saved.Username : users[provider];
+                if (provider == MailCloud && (String.IsNullOrWhiteSpace(user) || user.IndexOf('@') < 1) &&
+                    (saved == null || saved.Username != user))
+                    throw new InvalidDataException(UiLanguage.T("Укажите адрес почты Mail.", "Enter your Mail email address."));
+                if (mode == CloudMode.Credentials && oauth == null && (password == null || password.Password.Length == 0))
+                    throw new InvalidDataException(UiLanguage.T("Укажите новые данные для входа.", "Enter new sign-in credentials."));
+                if (mode == CloudMode.Credentials && provider == MailCloud) folder = CloudFolderDisplay(provider, saved);
+                return ReadReminderSyncForm(provider, folder, user, password == null ? null : password.Password,
+                    saved != null && CloudProviderIndex(saved) == provider ? saved : null, oauth);
+            };
+            Action<Action<ReminderSyncSettings>> withDraft = delegate(Action<ReminderSyncSettings> action)
+            {
+                ReminderSyncSettings current;
+                try { current = readDraft(); }
+                catch (Exception ex)
+                {
+                    report(ex is YandexOAuthException ? YandexOAuthMessage(ex) :
+                        ex is InvalidDataException && ex.Message != new InvalidDataException().Message
+                            ? ex.Message : SafeReminderSyncError(ex), true);
+                    return;
+                }
+                action(current);
+            };
+            Action<CloudMode> switchMode = delegate(CloudMode next)
+            {
+                if (password != null) password.Clear();
+                password = null; oauth = null; advanced = false;
+                candidate = null; plan = null; mode = next;
+                if (next == CloudMode.Manage || next == CloudMode.Folder || next == CloudMode.Credentials)
+                {
+                    provider = CloudProviderIndex(saved);
+                    folders[provider] = CloudFolderDisplay(provider, saved);
+                    users[provider] = saved == null ? "" : saved.Username;
+                }
+                report("", false);
+                render();
+            };
 
-            bool connecting = false;
+            Func<string, string, string, Action<string>, StackPanel> field = delegate(string tag, string label, string value, Action<string> changed)
+            {
+                var group = new StackPanel { Margin = new Thickness(0, 3, 0, 6) };
+                var caption = palette.Label(label, 12, palette.Secondary);
+                caption.Margin = new Thickness(0, 0, 0, 3);
+                group.Children.Add(caption);
+                var input = new TextBox { Tag = tag, MaxLength = 2048, Text = value ?? "" };
+                palette.StyleInput(input, label);
+                System.Windows.Automation.AutomationProperties.SetLabeledBy(input, caption);
+                input.TextChanged += delegate { changed(input.Text); report("", false); };
+                group.Children.Add(input);
+                return group;
+            };
+            Action<StackPanel, string, string> secretField = delegate(StackPanel parent, string tag, string label)
+            {
+                var caption = palette.Label(label, 12, palette.Secondary);
+                caption.Margin = new Thickness(0, 3, 0, 3);
+                parent.Children.Add(caption);
+                password = new PasswordBox { Tag = tag, MaxLength = 2048, Margin = new Thickness(0, 0, 0, 4) };
+                palette.StyleInput(password, label);
+                System.Windows.Automation.AutomationProperties.SetLabeledBy(password, caption);
+                password.PasswordChanged += delegate { report("", false); };
+                parent.Children.Add(password);
+            };
+            Func<string> folderLabel = delegate
+            {
+                return provider == WebDavCloud ? UiLanguage.T("Адрес папки (HTTPS)", "Folder address (HTTPS)") :
+                    UiLanguage.T("Имя папки", "Folder name");
+            };
+            Action<StackPanel> authFields = delegate(StackPanel parent)
+            {
+                if (provider == DiskCloud)
+                {
+                    string knownId = saved != null && saved.Provider == "yandex" ? saved.YandexPublicClient : null;
+                    if (String.IsNullOrWhiteSpace(knownId)) knownId = RegisteredYandexClientId;
+                    var signIn = palette.Button("CloudYandexSignIn", UiLanguage.T("Войти через Яндекс", "Sign in with Yandex"), false);
+                    signIn.HorizontalAlignment = HorizontalAlignment.Left;
+                    signIn.Click += delegate
+                    {
+                        var grant = ShowYandexSignIn(dialog, knownId, YandexOAuthAttempt.OpenBrowser, YandexOAuthAttempt.PostToken);
+                        if (grant == null)
+                        {
+                            report(UiLanguage.T("Вход отменён. Прежние настройки не изменены.",
+                                "Sign-in cancelled. Previous settings are unchanged."), false);
+                            return;
+                        }
+                        if (password != null) password.Clear();
+                        password = null; advanced = false; oauth = grant;
+                        report("", false);
+                        render();
+                    };
+                    parent.Children.Add(signIn);
+                    if (oauth != null)
+                        parent.Children.Add(palette.Label(UiLanguage.T("Вход выполнен. Обмен ещё не подключён.",
+                            "Signed in. Sync is not connected yet."), 12, palette.Secondary));
+                    else if (saved != null && saved.Provider == "yandex" && saved.IsConfigured && mode == CloudMode.Setup)
+                        parent.Children.Add(palette.Label(UiLanguage.T("Есть сохранённый вход для прежней папки.",
+                            "Saved sign-in is available for the existing folder."), 12, palette.Secondary));
+                    var legacy = palette.Button("CloudYandexLegacy", advanced ?
+                        UiLanguage.T("Скрыть дополнительные настройки", "Hide advanced options") :
+                        UiLanguage.T("Дополнительные настройки", "Advanced options"), false, true);
+                    legacy.HorizontalAlignment = HorizontalAlignment.Left;
+                    legacy.Click += delegate
+                    {
+                        if (password != null) password.Clear();
+                        password = null; advanced = !advanced; render();
+                    };
+                    parent.Children.Add(legacy);
+                    if (advanced) secretField(parent, "CloudLegacyYandexToken", UiLanguage.T("Токен старого подключения (необязательно)",
+                        "Legacy connection token (optional)"));
+                    return;
+                }
+                secretField(parent, "CloudAppPassword", UiLanguage.T("Пароль приложения", "App password"));
+                if (provider == MailCloud)
+                {
+                    var help = palette.Button("CloudMailPassword", UiLanguage.T("Создать пароль приложения", "Create an app password"), false, true);
+                    help.HorizontalAlignment = HorizontalAlignment.Left;
+                    help.Click += delegate
+                    {
+                        try { YandexOAuthAttempt.OpenBrowser(new Uri(ReminderMailFolder.AppPasswordPage)); }
+                        catch (Exception) { report(UiLanguage.T("Не удалось открыть страницу Mail в браузере.",
+                            "Could not open the Mail page in your browser."), true); }
+                    };
+                    parent.Children.Add(help);
+                }
+            };
+
+            render = delegate
+            {
+                if (status.Parent is Panel) ((Panel)status.Parent).Children.Remove(status);
+                body.Children.Clear(); footer.Children.Clear();
+                scroll.ScrollToTop();
+                string caption = mode == CloudMode.Manage ? UiLanguage.T("Управление облаком", "Manage cloud") :
+                    mode == CloudMode.Folder ? UiLanguage.T("Изменить папку", "Change folder") :
+                    mode == CloudMode.Credentials ? UiLanguage.T("Настройки подключения", "Connection settings") :
+                    mode == CloudMode.Preview ? UiLanguage.T("Предварительный просмотр", "Preview") :
+                    UiLanguage.T("Подключение облака", "Cloud connection");
+                dialog.Title = "AppShelf — " + caption;
+                heading.Text = caption;
+
+                if (mode == CloudMode.Setup)
+                {
+                    var choices = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1,
+                        Margin = new Thickness(0, 0, 0, 3) };
+                    body.Children.Add(choices);
+                    for (int i = 0; i < 3; i++)
+                    {
+                        int current = i;
+                        string name = CloudProviderName(i);
+                        var tab = palette.Button("CloudProvider" + i, name, false);
+                        tab.Padding = new Thickness(4, 5, 4, 5); tab.MinHeight = 68;
+                        tab.BorderBrush = i == provider ? palette.Accent : palette.Line;
+                        tab.BorderThickness = new Thickness(i == provider ? 2 : 1);
+                        var face = new StackPanel();
+                        face.Children.Add(CloudProviderIcon(i, palette));
+                        var label = palette.Label(name, 12, palette.Text);
+                        label.TextAlignment = TextAlignment.Center; label.Margin = new Thickness(0, 4, 0, 0);
+                        face.Children.Add(label);
+                        tab.Content = face;
+                        System.Windows.Automation.AutomationProperties.SetItemStatus(tab, i == provider
+                            ? UiLanguage.T("Выбрано", "Selected") : "");
+                        tab.Click += delegate
+                        {
+                            if (provider == current) return;
+                            if (password != null) password.Clear();
+                            password = null; oauth = null; advanced = false; provider = current;
+                            report("", false); render();
+                            foreach (Button button in ((System.Windows.Controls.Primitives.UniformGrid)body.Children[0]).Children)
+                                if (Object.Equals(button.Tag, "CloudProvider" + provider)) { button.Focus(); break; }
+                        };
+                        choices.Children.Add(tab);
+                    }
+                    if (provider == MailCloud)
+                    {
+                        var row = new Grid();
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+                        var login = field("CloudLogin", UiLanguage.T("Почта Mail", "Mail email"), users[provider],
+                            delegate(string value) { users[provider] = value; });
+                        login.Margin = new Thickness(0, 3, 7, 6);
+                        var directory = field("CloudFolder", folderLabel(), folders[provider],
+                            delegate(string value) { folders[provider] = value; });
+                        Grid.SetColumn(directory, 1);
+                        row.Children.Add(login); row.Children.Add(directory);
+                        body.Children.Add(row);
+                    }
+                    else if (provider == WebDavCloud)
+                    {
+                        body.Children.Add(field("CloudFolder", folderLabel(), folders[provider],
+                            delegate(string value) { folders[provider] = value; }));
+                        body.Children.Add(field("CloudLogin", UiLanguage.T("Имя пользователя", "Username"), users[provider],
+                            delegate(string value) { users[provider] = value; }));
+                    }
+                    authFields(body);
+                    if (provider == DiskCloud && (oauth != null || advanced || (saved != null && saved.Provider == "yandex")))
+                        body.Children.Add(field("CloudFolder", folderLabel(), folders[provider],
+                            delegate(string value) { folders[provider] = value; }));
+                    else if (provider == DiskCloud)
+                        body.Children.Add(palette.Label(UiLanguage.T("После входа укажите существующую папку на Диске.",
+                            "After signing in, enter an existing folder on Disk."), 12, palette.Secondary));
+
+                    bool ready = provider != DiskCloud || oauth != null || advanced || (saved != null && saved.Provider == "yandex");
+                    var test = wire(palette.Button("CloudCheck", UiLanguage.T("Проверить подключение", "Check connection"), false),
+                        delegate { withDraft(check); });
+                    var next = wire(palette.Button("CloudContinue", UiLanguage.T("Продолжить", "Continue"), true),
+                        delegate
+                        {
+                            withDraft(delegate(ReminderSyncSettings draft)
+                            {
+                                run(delegate
+                                {
+                                    // Preview is allowed only by Continue. No draft is
+                                    // persisted and no cloud object is written yet.
+                                    return ReminderStore.WithSyncWriter(delegate(SqliteReminderStore s)
+                                    {
+                                        if (!stillCurrent(s) || bound != null) throw new IOException("Cloud connection changed.");
+                                        return new ReminderSyncClient(s, CloudConnectionStore(draft)).PrepareFirstSync(ReminderSyncBackupPath());
+                                    });
+                                }, delegate(object value)
+                                {
+                                    candidate = draft; plan = (ReminderSyncFirstPreview)value;
+                                    if (password != null) password.Clear();
+                                    password = null; mode = CloudMode.Preview; report("", false); render();
+                                }, UiLanguage.T("Не удалось подготовить просмотр: ", "Could not prepare preview: "));
+                            });
+                        });
+                    test.IsEnabled = next.IsEnabled = ready;
+                    footer.Children.Add(test); footer.Children.Add(next);
+                }
+                else if (mode == CloudMode.Preview)
+                {
+                    var details = palette.Label(
+                        UiLanguage.T("Добавится на ПК: ", "Added locally: ") + plan.LocalAdditions +
+                        UiLanguage.T(" · Отправится в облако: ", " · Uploaded: ") + plan.RemoteAdditions +
+                        UiLanguage.T("\nСовпадает: ", "\nMatching: ") + plan.Matching +
+                        UiLanguage.T(" · Удалений в облаке: ", " · Remote deletions: ") + plan.RemoteDeletions +
+                        UiLanguage.T(" · Конфликтов: ", " · Conflicts: ") + plan.Conflicts.Count + "." +
+                        UiLanguage.T("\nПроверенная копия базы создана.", "\nA verified database backup was created.") +
+                        (plan.RemoteOccurrences != 0 ? UiLanguage.T("\nБудут учтены переносы, пропуски и отметки о выполнении.",
+                            "\nMoves, skips and completions will be included.") : ""), 14, palette.Text);
+                    details.Tag = "CloudPreview";
+                    body.Children.Add(palette.Card(details));
+                    body.Children.Add(palette.Label(plan.CanProceed ? UiLanguage.T(
+                        "Изменения начнутся только после подтверждения. Дневник подключается отдельно.",
+                        "Nothing syncs until you confirm. Connect the journal separately.") : UiLanguage.T(
+                        "Объединение заблокировано. Проверьте конфликтующие записи вручную.",
+                        "Merge is blocked. Review the conflicting records manually."), 12,
+                        plan.CanProceed ? palette.Secondary : palette.Wrong));
+                    var confirm = wire(palette.Button("CloudConfirm", UiLanguage.T("Подключить и объединить", "Connect and merge"), true),
+                        delegate
+                        {
+                            ReminderSyncSettings draft = candidate;
+                            var prepared = plan;
+                            run(delegate
+                            {
+                                // Save only after explicit confirmation. SQLite still
+                                // rechecks the preview. Restore the previous profile
+                                // on failure instead of silently keeping the draft.
+                                string warning = null;
+                                string space = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore s)
+                                {
+                                    if (!stillCurrent(s) || bound != null) throw new IOException("Cloud connection changed.");
+                                    if (File.Exists(ReminderSyncSettings.FilePath) &&
+                                        (persisted == null || !persisted.IsConfigured))
+                                        throw new IOException("Existing cloud settings cannot be safely replaced.");
+                                    var client = new ReminderSyncClient(s, CloudConnectionStore(draft));
+                                    draft.Save();
+                                    try { client.ConfirmFirstSync(prepared); }
+                                    catch
+                                    {
+                                        if (!s.HasSyncBinding())
+                                        {
+                                            if (persisted != null && persisted.IsConfigured) persisted.Save();
+                                            else File.Delete(ReminderSyncSettings.FilePath);
+                                        }
+                                        throw;
+                                    }
+                                    string identity = s.ReadSyncBinding();
+                                    try
+                                    {
+                                        var pass = client.Synchronize();
+                                        ReminderSyncHealth.Record(pass, null);
+                                        if (pass.ConflictCount > 0) warning = ReminderSyncConflictSummary(pass);
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        ReminderSyncHealth.Record(null, ex); warning = SafeReminderSyncError(ex);
+                                    }
+                                    return identity;
+                                });
+                                return Tuple.Create(space, warning);
+                            }, delegate(object value)
+                            {
+                                var result = (Tuple<string, string>)value;
+                                bound = result.Item1; persisted = saved = draft;
+                                switchMode(CloudMode.Manage);
+                                ReloadRemindersAfterCloudSync();
+                                report(result.Item2 == null ? UiLanguage.T("Облако подключено. Резервная копия сохранена.",
+                                    "Cloud connected. The backup was saved.") :
+                                    UiLanguage.T("Облако подключено, обмен не завершён: ", "Connected, sync incomplete: ") + result.Item2,
+                                    result.Item2 != null);
+                            }, UiLanguage.T("Объединение не выполнено: ", "Merge failed: "));
+                        });
+                    confirm.IsEnabled = plan.CanProceed;
+                    footer.Children.Add(wire(palette.Button("CloudBack", UiLanguage.T("Назад", "Back"), false),
+                        delegate { switchMode(CloudMode.Setup); }));
+                    footer.Children.Add(confirm);
+                }
+                else if (mode == CloudMode.Manage)
+                {
+                    if (saved != null)
+                    {
+                        var account = new StackPanel();
+                        var title = palette.Label(CloudProviderName(provider), 15, palette.Text);
+                        title.FontWeight = FontWeights.SemiBold;
+                        var iconAndLabel = new StackPanel { Orientation = Orientation.Horizontal };
+                        var icon = CloudProviderIcon(provider, palette);
+                        icon.Margin = new Thickness(0, 0, 9, 0);
+                        iconAndLabel.Children.Add(icon); iconAndLabel.Children.Add(title);
+                        account.Children.Add(iconAndLabel);
+                        var name = palette.Label(provider == DiskCloud ?
+                            (saved.YandexAccessExpiresUtc > 0 ? UiLanguage.T("Аккаунт Яндекса · вход через браузер", "Yandex account · browser sign-in") :
+                                UiLanguage.T("Аккаунт Яндекса · прежний вход", "Yandex account · legacy sign-in")) :
+                            saved.Username, 13, palette.Text);
+                        name.Tag = "CloudAccountName"; account.Children.Add(name);
+                        string state = saved.YandexAccessExpiresUtc > 0 && saved.YandexAccessExpiresUtc <= DateTime.UtcNow.Ticks
+                            ? UiLanguage.T("Срок входа истёк. Войдите снова в настройках подключения.",
+                                "Sign-in expired. Sign in again in connection settings.")
+                            : UiLanguage.T("Подключено · доступ можно проверить отдельно", "Connected · access can be checked separately");
+                        account.Children.Add(palette.Label(state, 12, palette.Secondary));
+                        body.Children.Add(palette.Card(account));
+
+                        var path = new DockPanel();
+                        var edit = wire(palette.Button("CloudEditFolder", UiLanguage.T("Изменить", "Change"), false),
+                            delegate { switchMode(CloudMode.Folder); });
+                        DockPanel.SetDock(edit, Dock.Right); path.Children.Add(edit);
+                        var current = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
+                        current.Children.Add(palette.Label(UiLanguage.T("Папка", "Folder"), 12, palette.Secondary));
+                        string displayFolder = CloudFolderDisplay(provider, saved);
+                        if (provider == WebDavCloud)
+                        {
+                            Uri parsed;
+                            displayFolder = Uri.TryCreate(displayFolder, UriKind.Absolute, out parsed) && parsed.Scheme == "https"
+                                && parsed.UserInfo.Length == 0
+                                ? parsed.GetLeftPart(UriPartial.Path) : UiLanguage.T("Адрес скрыт", "Address hidden");
+                        }
+                        var pathText = palette.Label(displayFolder, 13, palette.Text);
+                        pathText.Tag = "CloudSavedFolder"; current.Children.Add(pathText);
+                        path.Children.Add(current);
+                        body.Children.Add(palette.Card(path));
+                        var settings = wire(palette.Button("CloudEditCredentials", UiLanguage.T("Настройки подключения", "Connection settings"), false, true),
+                            delegate { switchMode(CloudMode.Credentials); });
+                        settings.HorizontalAlignment = HorizontalAlignment.Left;
+                        body.Children.Add(settings);
+                        var test = wire(palette.Button("CloudCheck", UiLanguage.T("Проверить подключение", "Check connection"), false),
+                            delegate { check(saved); });
+                        test.HorizontalAlignment = HorizontalAlignment.Left;
+                        body.Children.Add(test);
+                    }
+                    else body.Children.Add(palette.Label(UiLanguage.T("Облако привязано, но сохранённые данные для входа недоступны.",
+                        "A cloud is bound, but saved credentials are unavailable."), 13, palette.Wrong));
+                    var disconnect = wire(palette.Button("CloudDisconnect", UiLanguage.T("Отключить облако", "Disconnect cloud"), false),
+                        delegate
+                        {
+                            if (!ConfirmReminderAction(dialog, UiLanguage.T(
+                                "Остановить обмен напоминаниями и дневником и удалить сохранённый вход? Записи на ПК и в облаке останутся.",
+                                "Stop reminder and journal sync and forget the saved sign-in? Local and cloud entries will remain."),
+                                UiLanguage.T("Отключить", "Disconnect"))) return;
+                            run(delegate
+                            {
+                                return ReminderStore.WithSyncWriter(delegate(SqliteReminderStore s)
+                                {
+                                    if (!stillCurrent(s)) throw new IOException("Cloud connection changed.");
+                                    return s.DisconnectSync(bound, delegate
+                                    {
+                                        ReminderSyncHealth.ResetConnection();
+                                        File.Delete(ReminderSyncSettings.FilePath);
+                                    });
+                                });
+                            }, delegate(object value)
+                            {
+                                if (!(bool)value)
+                                {
+                                    report(UiLanguage.T("Сначала отправьте накопленные изменения.", "Sync pending changes first."), true);
+                                    return;
+                                }
+                                persisted = saved = null; bound = null;
+                                Array.Clear(folders, 0, folders.Length); Array.Clear(users, 0, users.Length);
+                                provider = MailCloud; switchMode(CloudMode.Setup);
+                                report(UiLanguage.T("Облако отключено. Записи остались на ПК и в облаке.",
+                                    "Cloud disconnected. Local and cloud entries were kept."), false);
+                            }, UiLanguage.T("Отключение не выполнено: ", "Disconnect failed: "));
+                        });
+                    disconnect.Foreground = palette.Wrong;
+                    footer.Children.Add(disconnect);
+                }
+                else
+                {
+                    if (mode == CloudMode.Folder)
+                    {
+                        body.Children.Add(field("CloudFolder", folderLabel(), folders[provider],
+                            delegate(string value) { folders[provider] = value; }));
+                        body.Children.Add(palette.Label(UiLanguage.T(
+                            "Новая папка должна уже содержать это же облачное пространство. Данные не переносятся. Для другого облака отключите старое и подключите новое.",
+                            "The new folder must already contain the same cloud space. Data is not moved. For a different cloud, disconnect and reconnect."), 12, palette.Secondary));
+                    }
+                    else
+                    {
+                        body.Children.Add(palette.Label(CloudProviderName(provider) +
+                            (provider == DiskCloud ? "" : " · " + saved.Username), 13, palette.Text));
+                        authFields(body);
+                    }
+                    var verify = wire(palette.Button("CloudCheck", UiLanguage.T("Проверить подключение", "Check connection"), false),
+                        delegate { withDraft(check); });
+                    footer.Children.Add(verify);
+                    footer.Children.Add(wire(palette.Button("CloudSave", UiLanguage.T("Сохранить", "Save"), true), delegate
+                    {
+                        withDraft(delegate(ReminderSyncSettings draft)
+                        {
+                            bool moved = mode == CloudMode.Folder && draft.FolderUrl != saved.FolderUrl;
+                            run(delegate
+                            {
+                                CheckCloudIdentity(CloudConnectionStore(draft), bound);
+                                return ReminderStore.WithSyncWriter(delegate(SqliteReminderStore s)
+                                {
+                                    if (!stillCurrent(s)) throw new IOException("Cloud connection changed.");
+                                    if (moved) ReminderSyncHealth.Pause(true);
+                                    if (!SameCloudSettings(draft, saved)) draft.Save();
+                                    return null;
+                                });
+                            }, delegate
+                            {
+                                persisted = saved = draft; switchMode(CloudMode.Manage);
+                                report(moved ? UiLanguage.T("Папка сохранена. Автообмен на паузе. Для дневника подтвердите подключение отдельно.",
+                                    "Folder saved. Automatic sync is paused. Confirm the journal connection separately.") :
+                                    UiLanguage.T("Настройки сохранены. Обмен не запускался.",
+                                        "Settings saved. No sync ran."), false);
+                            }, UiLanguage.T("Не удалось сохранить. Проверьте привязку папки: ",
+                                "Could not save. Check the folder binding: "));
+                        });
+                    }));
+                    footer.Children.Add(wire(palette.Button("CloudCancelEdit", UiLanguage.T("Отмена", "Cancel"), false),
+                        delegate { switchMode(CloudMode.Manage); }));
+                }
+                body.Children.Add(status);
+                var close = wire(palette.Button("CloudClose", UiLanguage.T("Закрыть", "Close"), false),
+                    delegate { dialog.Close(); });
+                footer.Children.Add(close);
+            };
+            dialog.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape && !busy) { e.Handled = true; dialog.Close(); }
+            };
             dialog.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
             {
-                if (connecting && !_remindersShuttingDown) e.Cancel = true;
+                if (busy && !_remindersShuttingDown) e.Cancel = true;
             };
-            Action<bool> setBusy = delegate(bool busy)
-            {
-                connecting = busy;
-                if (!busy) ReleaseReminderSyncBusy();
-                else RefreshReminderConflictButton();
-                if (_reminderSyncWindow == null || _reminderSyncConfirm == null || _reminderSyncStatus == null) return;
-                preview.IsEnabled = !busy;
-                disconnect.IsEnabled = !busy && connectionState[0];
-                _reminderSyncConfirm.IsEnabled = !busy && !connectionState[0] && _reminderSyncPrepared != null && _reminderSyncPrepared.CanProceed;
-                if (busy)
-                {
-                    _reminderSyncStatus.Text = UiLanguage.T("Выполняется…", "Working…");
-                    _reminderSyncStatus.Foreground = MutedBrush;
-                }
-            };
-
-            preview.Click += delegate
-            {
-                ReminderSyncSettings configured;
-                try { configured = ReadReminderSyncForm(provider, folder, login, secret, existing); }
-                catch (Exception error) { _reminderSyncStatus.Text = error.Message; return; }
-                if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0)
-                {
-                    _reminderSyncStatus.Text = UiLanguage.T("Синхронизация уже выполняется.", "Synchronization is already running.");
-                    return;
-                }
-                if (connectionState[0])
-                {
-                    setBusy(true);
-                    ThreadPool.QueueUserWorkItem(delegate
-                    {
-                        try
-                        {
-                            var result = RunConnectedReminderSync(configured);
-                            configured.Save(); _reminderSyncSettings = configured;
-                            string checkText = UiLanguage.T("Подключение работает. Получено: ", "Connection works. Received: ") +
-                                result.Applied + UiLanguage.T(", отправлено: ", ", uploaded: ") + result.Uploaded + ".";
-                            checkText += ReminderSyncConflictSummary(result);
-                            SetReminderSyncStatus(checkText, true);
-                            ReloadRemindersAfterCloudSync();
-                        }
-                        catch (Exception error)
-                        {
-                            ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
-                            SetReminderSyncStatus(UiLanguage.T("Проверка не удалась: ", "Check failed: ") + SafeReminderSyncError(error), false);
-                        }
-                        finally { Dispatcher.BeginInvoke(new Action(delegate { setBusy(false); })); }
-                    });
-                    return;
-                }
-                string backup = ReminderSyncBackupPath();
-                setBusy(true);
-                _reminderSyncPrepared = null;
-                ThreadPool.QueueUserWorkItem(delegate
-                {
-                    try
-                    {
-                        var prepared = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
-                        {
-                            return new ReminderSyncClient(store, configured.CreateStore()).PrepareFirstSync(backup);
-                        });
-                        configured.Save(); _reminderSyncSettings = configured;
-                        Dispatcher.BeginInvoke(new Action(delegate
-                        {
-                            _reminderSyncPrepared = prepared;
-                            _reminderSyncPreview.Text = UiLanguage.T("Будет добавлено на этом ПК: ", "Added on this PC: ") + prepared.LocalAdditions +
-                                UiLanguage.T(". Будет отправлено в облако: ", ". Uploaded to the cloud: ") + prepared.RemoteAdditions +
-                                UiLanguage.T(". Совпадает: ", ". Matching: ") + prepared.Matching +
-                                UiLanguage.T(". Удалений в облаке: ", ". Remote deletions: ") + prepared.RemoteDeletions +
-                                UiLanguage.T(". Конфликтов: ", ". Conflicts: ") + prepared.Conflicts.Count + "." +
-                                UiLanguage.T("\nРезервная копия: ", "\nBackup: ") + prepared.BackupPath;
-                            if (prepared.Conflicts.Count != 0)
-                                _reminderSyncPreview.Text += UiLanguage.T("\nОбъединение заблокировано. Разрешите конфликты вручную.", "\nMerge is blocked. Resolve the conflicts manually.");
-                            if (prepared.RemoteOccurrences != 0)
-                                _reminderSyncPreview.Text += UiLanguage.T("\nПосле объединения будут учтены переносы, пропуски и отметки о выполнении.", "\nMoves, skips and completions will be included after merging.");
-                            _reminderSyncStatus.Text = UiLanguage.T("Предварительный просмотр готов.", "Preview ready.");
-                            _reminderSyncStatus.Foreground = WhiteBrush;
-                            setBusy(false);
-                        }));
-                    }
-                    catch (Exception error)
-                    {
-                        ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
-                        SetReminderSyncStatus(UiLanguage.T("Не удалось построить предварительный просмотр: ", "Could not build the preview: ") + SafeReminderSyncError(error), false);
-                        Dispatcher.BeginInvoke(new Action(delegate { setBusy(false); }));
-                    }
-                });
-            };
-
-            _reminderSyncConfirm.Click += delegate
-            {
-                ReminderSyncFirstPreview prepared = _reminderSyncPrepared;
-                ReminderSyncSettings configured = _reminderSyncSettings;
-                if (prepared == null || configured == null || !prepared.CanProceed) return;
-                if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
-                setBusy(true);
-                ThreadPool.QueueUserWorkItem(delegate
-                {
-                    try
-                    {
-                        string uploadFailure = null;
-                        ReminderDocument merged = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
-                        {
-                            var client = new ReminderSyncClient(store, configured.CreateStore());
-                            var document = client.ConfirmFirstSync(prepared);
-                            // Upload local rows after the additive merge; a failed
-                            // upload leaves the durable outbox for the next pass.
-                            try
-                            {
-                                var pass = client.Synchronize();
-                                ReminderSyncHealth.Record(pass, null);
-                                if (pass.ConflictCount > 0) uploadFailure = ReminderSyncConflictSummary(pass);
-                            }
-                            catch (Exception uploadError) {
-                                ReminderSyncHealth.Record(null, uploadError);
-                                uploadFailure = SafeReminderSyncError(uploadError);
-                            }
-                            return document;
-                        });
-                        Dispatcher.BeginInvoke(new Action(delegate
-                        {
-                            string warning;
-                            bool safe;
-                            ReminderDocument latest = ReminderStore.ReadPersisted(out warning, out safe);
-                            if (safe && latest != null)
-                            {
-                                _reminderDocument = latest;
-                                _remindersCanSave = true;
-                                RefreshReminderViewsAfterMutation();
-                            }
-                            _reminderSyncPreview.Text = UiLanguage.T("Первое объединение выполнено. Резервная копия сохранена.", "The first merge is complete. The backup is saved.");
-                            RefreshSyncHealth();
-                            _reminderSyncStatus.Text = uploadFailure == null ? UiLanguage.T("Облако подключено.", "The cloud is connected.") :
-                                UiLanguage.T("Облако подключено, обмен не завершён: ", "Connected, sync incomplete: ") + uploadFailure;
-                            _reminderSyncStatus.Foreground = uploadFailure == null ? WhiteBrush : new SolidColorBrush(Color.FromRgb(240, 148, 148));
-                            _reminderSyncConfirm.IsEnabled = false;
-                            connectionState[0] = true;
-                            disconnect.IsEnabled = true;
-                            setBusy(false);
-                        }));
-                    }
-                    catch (Exception error)
-                    {
-                        ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
-                        SetReminderSyncStatus(UiLanguage.T("Объединение не выполнено: ", "Merge failed: ") + SafeReminderSyncError(error), false);
-                        Dispatcher.BeginInvoke(new Action(delegate { setBusy(false); }));
-                    }
-                });
-            };
-
             dialog.Closed += delegate
             {
+                closed = true;
+                if (password != null) password.Clear();
+                candidate = null; plan = null; oauth = null;
                 _reminderSyncWindow = null;
-                _reminderSyncConfirm = null;
-                _reminderSyncStatus = null;
-                _reminderSyncPreview = null;
-                _reminderSyncPrepared = null;
             };
+            render();
             dialog.ShowDialog();
         }
     }

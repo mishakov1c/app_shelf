@@ -99,6 +99,9 @@ jobs:
         shell: pwsh
         run: |
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          if ($env:GITHUB_REF_NAME -eq 'feature/cloud-connection-dialogs') {
+            $env:APPSHELF_CLOUD_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-cloud-developer-fixture'
+          }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           foreach ($test in $tests) {
@@ -125,6 +128,15 @@ jobs:
             if ($process.ExitCode -ne 0) { throw "FAIL $($test.Name) (exit $($process.ExitCode))" }
             Write-Host "PASS $($test.Name)"
           }
+
+      - name: Upload synthetic WPF cloud dialog images
+        if: github.ref_name == 'feature/cloud-connection-dialogs' && success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-cloud-dialogs-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-cloud-developer-fixture/*.png
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload Windows application
         uses: actions/upload-artifact@v6

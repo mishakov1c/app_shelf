@@ -25,6 +25,7 @@
     <EmbeddedResource Include="Assets\Countdown.png" LogicalName="AppShelf.Countdown.png" />
     <EmbeddedResource Include="Assets\Tabata.png" LogicalName="AppShelf.Tabata.png" />
     <EmbeddedResource Include="Assets\Pomodoro.png" LogicalName="AppShelf.Pomodoro.png" />
+    <EmbeddedResource Include="Assets\YandexDisk.png" LogicalName="AppShelf.YandexDisk.png" />
     <Page Remove="Workouts\Window.xaml" />
     <EmbeddedResource Include="Workouts\Window.xaml" LogicalName="AppShelf.Workouts.Window.xaml" />
   </ItemGroup>

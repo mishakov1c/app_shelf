@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+### Русский
+- Первое подключение и управление текущим облаком теперь в отдельных компактных окнах. «Проверить подключение» проверяет только чтение, отдельно от обмена.
+- Яндекс Диск поддерживает вход через браузер с зарегистрированным публичным Client ID. Прежние подключения и токены сохранены.
+
+### English
+- Cloud setup and management now have compact, separate dialogs. Check connection only tests read access; it does not run sync.
+- Yandex Disk supports browser sign-in with a registered public Client ID. Existing connections and legacy tokens remain compatible.
+
 ## [2.36.0-beta.3] — 2026-12-15
 
 ### Русский
