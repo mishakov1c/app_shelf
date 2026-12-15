@@ -4708,7 +4708,8 @@ public static class Package6Tests
                         }
                         Click(check);
                         WaitCloud(cloud, delegate { return note.Text.Contains("доступна для чтения"); }, "read-only check");
-                        Assert(CloudStoreMock.ReadAttempts >= 1 && CloudStoreMock.ObjectReads == 0 &&
+                        Assert((provider != 2 || CloudStoreMock.LastFolder == "disk:/Family/AppShelf") &&
+                            CloudStoreMock.ReadAttempts >= 1 && CloudStoreMock.ObjectReads == 0 &&
                             CloudStoreMock.Writes == 0 && !File.Exists(credentials) && File.ReadAllText(statusFile) == existingStatus &&
                             (Directory.Exists(backupRoot) ? Directory.GetFiles(backupRoot, "*.sqlite").Length : 0) == backupsBefore,
                             "Check prepared preview, wrote to profile/cloud, read contents or synchronized");

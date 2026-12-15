@@ -5324,8 +5324,9 @@ namespace AppShelf
                 catch (Exception error) { /* Only a fixed link leaves this dialog. */ id.ToolTip = YandexOAuthMessage(error); }
             };
             body.Children.Add(setup);
-            bool builtInLoopback = !String.IsNullOrWhiteSpace(publicClientId) &&
+            bool builtIn = !String.IsNullOrWhiteSpace(publicClientId) &&
                 String.Equals(publicClientId, RegisteredYandexClientId, StringComparison.Ordinal);
+            bool builtInLoopback = builtIn && RegisteredYandexLoopbackVerified;
             var codeMode = new CheckBox { IsChecked = !builtInLoopback, Tag = "YandexCodeMode", Foreground = palette.Text,
                 Content = UiLanguage.T("Ввести код из браузера вместо автоматического возврата",
                     "Enter a browser code instead of returning automatically"),
@@ -5434,7 +5435,7 @@ namespace AppShelf
             };
             dialog.Closed += delegate { closed = true; cancellation.Cancel(); codeInput.Clear(); screenAttempt = null; };
             refresh();
-            if (builtInLoopback)
+            if (builtIn)
                 dialog.Loaded += delegate { start.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); };
             dialog.ShowDialog();
             if (!working) cancellation.Dispose();
@@ -5446,6 +5447,9 @@ namespace AppShelf
         // A public Client ID belongs to the AppShelf owner's registration. It is
         // intentionally empty until that registration exists, never a secret.
         private static readonly string RegisteredYandexClientId = "";
+        // Enable automatic loopback only after the exact callback has been
+        // registered and verified for this Client ID. Code-only works without it.
+        private static readonly bool RegisteredYandexLoopbackVerified = false;
 
         private static int CloudProviderIndex(ReminderSyncSettings settings)
         {
@@ -6251,7 +6255,7 @@ namespace AppShelf
                             run(delegate
                             {
                                 CheckCloudIdentity(CloudConnectionStore(draft), bound);
-                                return ReminderStore.WithSyncWriter(delegate(SqliteReminderStore s)
+                                return ReminderStore.WithSyncWriter<object>(delegate(SqliteReminderStore s)
                                 {
                                     if (!stillCurrent(s)) throw new IOException("Cloud connection changed.");
                                     if (moved) ReminderSyncHealth.Pause(true);
