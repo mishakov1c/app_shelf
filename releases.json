@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.1",
+      "body": "### Русский\r\n- Облачный обмен напоминаниями и дневником тренировок теперь на странице «Настройки → Синхронизация». Подключение к облаку и отдельные переключатели сохраняются при обновлении.\r\n- В окне «Напоминания» появились вкладки «Сегодня» и «Неделя»: можно отметить задачи и увидеть процент выполнения.\r\n\r\n### English\r\n- Manage cloud sync for reminders and the workout journal in Settings → Sync. Updates preserve the cloud connection and each module’s setting.\r\n- Reminders now has Today and Week tabs for checking off tasks and seeing completion progress.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1943040,
+          "digest": "sha256:3f78e8f9cc2e546c82eff97717a31560560438dbe5383568b71c5c36d3ea26ef",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23680,
+          "digest": "sha256:eb70857a5666af93bf57a9e5ee7f61f6d3d4d8e09c71452292469ec9bdf05654",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21078,
+          "digest": "sha256:4ff59bf36e87235f1bf12d6da955c048b2df1016c3f5a7fd754da06dc0296272",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.35.0",
       "body": "### Русский\r\n- Дневник тренировок: повтор предыдущей тренировки, отдых между подходами и вкладка «Прогресс». Обмен с PocketHub 0.50.0-beta.12 или новее через личное облако включается отдельно. Перед первым изменением непустого дневника из облака сохраняется локальная копия.\r\n- Повторяющиеся напоминания отмечены двумя стрелками. Действия над отдельными срабатываниями синхронизируются с совместимым PocketHub.\r\n- Обычный таймер, Помодоро и Табата доступны как виджеты. В окне таймера кольцо, цифры и кнопки масштабируются вместе; в Табате можно назвать упражнения в раундах.\r\n- Управление музыкой Windows доступно с панели и в трёх вариантах виджета. Фон виджетов регулируется отдельно от текста; в заголовке погоды отображается населённый пункт.\r\n- Если синхронизация включена, удаление тренировки передаётся на другие устройства. Перед обновлением рекомендуем сделать резервную копию.\r\n\r\n### English\r\n- Workout Journal can repeat a previous session, record rest between sets and show progress. Enable sync with PocketHub 0.50.0-beta.12 or later through your personal cloud separately. AppShelf keeps a local copy before the first cloud change to a nonempty journal.\r\n- Recurring reminders show a repeat icon. Actions on individual occurrences sync with a compatible PocketHub version.\r\n- Countdown, Pomodoro and Tabata are available as widgets. In the timer window, the ring, digits and controls scale together; Tabata supports named rounds.\r\n- Control Windows playback from the bottom panel or one of three Music widgets. Widget backgrounds can be adjusted without fading the text; the Weather heading shows the location.\r\n- When sync is on, deleting a workout also removes it from other devices. Back up your data before updating.",
       "draft": false,
