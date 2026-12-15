@@ -35,7 +35,8 @@ if ($Worker) {
     function Host-Type([string]$name) { return $hostAssembly.GetType("AppShelf.$name", $true) }
     $config = Host-Type 'ConfigStore'
     $configType = Host-Type 'AppConfig'
-    Assert ($config.GetField('DirectoryPath').GetValue($null) -eq $profileRoot) 'Product assembly uses a different profile'
+    Assert ($config.GetProperty('DirectoryPath', $static).GetValue($null, $null) -eq $profileRoot -and
+        $config.GetProperty('LocalDataDirectory', $static).GetValue($null, $null) -eq $localRoot) 'Product assembly uses a different profile'
     $settings = Host-Type 'ReminderSyncSettings'
     $backendType = Host-Type 'SqliteProfileReminderStore'
     $reminders = Host-Type 'ReminderStore'
