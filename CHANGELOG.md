@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [2.36.0-beta.4] — 2026-12-15
+
+### Русский
+- Компактный список «Сегодня» и боковой календарь недели. Из выбранного дня можно добавить напоминание, перенести или пропустить одно срабатывание, не меняя серию.
+- Виджет напоминаний компактнее: закреплённая шапка с прогрессом и быстрое добавление. Индикатор нижней панели показывает краткую сводку и ближайшее напоминание.
+- Первое подключение и управление текущим облаком теперь в отдельных компактных окнах. «Проверить подключение» проверяет только чтение, отдельно от обмена.
+- Яндекс Диск поддерживает вход через браузер с зарегистрированным публичным Client ID. Прежние подключения и токены сохранены.
+
+### English
+- Today uses a compact list and Week has a side calendar. Add a reminder to the selected day, or move or skip a single occurrence without changing its series.
+- The Reminders widget has a pinned progress header and quick add. The footer indicator shows a short summary and the next reminder.
+- Cloud setup and management now have compact, separate dialogs. Check connection only tests read access; it does not run sync.
+- Yandex Disk supports browser sign-in with a registered public Client ID. Existing connections and legacy tokens remain compatible.
+
 ## [2.36.0-beta.3] — 2026-12-15
 
 ### Русский

@@ -26,6 +26,7 @@ To update, open **⋯ → Updates** (AppShelf, Plugins, Automatic checks). The A
 - **Appearance:** dark interface, custom wallpapers, adjustable tile size, group opacity and a shared background opacity slider for the top and bottom panels, compact and detailed indicators.
 - **Reminders:** one-time and recurring reminders, selected weekdays, quiet hours, snooze, completion history, JSON import/export. AppShelf must be running, including in the tray.
 - **Timers:** countdown timer and Pomodoro focus/break intervals.
+- **Cloud sync (beta):** [cloud setup](docs/cloud-connection.md) for reminders and the workout journal, with Mail.ru Cloud, WebDAV, or <img src="Assets/YandexDisk.png" alt="" width="24"> Yandex Disk.
 - **Collections:** customizable fields, tags, images, random selection, confirmation history, shopping lists and wishlists; local storage and JSON import/export.
 - **Weather:** 7-day forecasts from MET Norway or Open-Meteo, with local caching and attribution.
 - **Plugins:** separate trusted packages (`.asplugin`) with API v1, command windows, indicators and widgets. [NetworkPlugin](https://github.com/mishakov1c/app_shelf_network/releases) is available separately.

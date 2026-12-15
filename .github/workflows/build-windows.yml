@@ -98,13 +98,26 @@ jobs:
           ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF -eq 'refs/heads/feature/reminders-window-widget-integration') {
+          if ($env:GITHUB_REF -eq 'refs/heads/feature/appshelf-beta4-aggregate') {
             $env:APPSHELF_WIDGET_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-widget-images'
           }
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          if ($env:GITHUB_REF_NAME -eq 'feature/appshelf-beta4-aggregate') {
+            $env:APPSHELF_CLOUD_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-cloud-developer-fixture'
+          }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           $env:APPSHELF_REMINDER_CHIP_ARTIFACTS = Join-Path $env:RUNNER_TEMP 'reminder-indicator-ui'
+          if ($env:APPSHELF_CLOUD_SHOTS) {
+            # The feature's expensive native UI gate runs first, once, with the full suite unchanged.
+            $tests = @($tests | Sort-Object @{ Expression = {
+              switch ($_.Name) {
+                'Package6Ui.Tests.ps1' { 0 }
+                'WorkoutJournal.Tests.ps1' { 1 }
+                default { 2 }
+              }
+            } }, Name)
+          }
           foreach ($test in $tests) {
             Write-Host "START $($test.Name)"
             $process = New-Object System.Diagnostics.Process
@@ -127,6 +140,11 @@ jobs:
             Write-Host $out.Result
             Write-Host $err.Result
             if ($process.ExitCode -ne 0) { throw "FAIL $($test.Name) (exit $($process.ExitCode))" }
+            if ($env:APPSHELF_CLOUD_SHOTS -and $test.Name -eq 'Package6Ui.Tests.ps1') {
+              $images = @(Get-ChildItem -LiteralPath $env:APPSHELF_CLOUD_SHOTS -Filter '*.png')
+              if ($images.Count -ne 14) { throw "Expected 14 synthetic cloud dialog images" }
+              'APPSHELF_CLOUD_SHOTS_VERIFIED=yes' >> $env:GITHUB_ENV
+            }
             Write-Host "PASS $($test.Name)"
           }
           if ($env:APPSHELF_WIDGET_CI_IMAGES) {
@@ -148,7 +166,7 @@ jobs:
 
       - name: Upload synthetic WPF reminder widget screenshots
         if: >-
-          ${{ !cancelled() && github.ref == 'refs/heads/feature/reminders-window-widget-integration' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && github.ref == 'refs/heads/feature/appshelf-beta4-aggregate' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-reminder-widget-WPF-${{ github.sha }}
@@ -167,6 +185,15 @@ jobs:
           path: ${{ runner.temp }}/reminder-indicator-ui/reminder-indicator-*.png
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload synthetic WPF cloud dialog images
+        if: always() && github.ref_name == 'feature/appshelf-beta4-aggregate' && env.APPSHELF_CLOUD_SHOTS_VERIFIED == 'yes'
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-cloud-dialogs-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-cloud-developer-fixture/*.png
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload Windows application
         uses: actions/upload-artifact@v6

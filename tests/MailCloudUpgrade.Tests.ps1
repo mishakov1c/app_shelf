@@ -1,4 +1,4 @@
-# Exercise the public beta.2 EXE and the candidate using one disposable Windows profile.
+# Exercise the pinned public beta EXE and the candidate using one disposable Windows profile.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     Write-Output 'SKIP: Mail profile transition requires a fresh GitHub-hosted Windows VM.'
@@ -83,7 +83,7 @@ internal static class MailCloudUpgradeProbe
         {
             Check(Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
                 Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted", "Probe restricted to hosted CI.");
-            Check(args.Length == 4 && ConfigStore.DirectoryPath == args[1] && ConfigStore.LocalDataDirectory == args[2],
+            Check(args.Length == 5 && ConfigStore.DirectoryPath == args[1] && ConfigStore.LocalDataDirectory == args[2],
                 "Product assembly uses a different profile");
             DateTime day = DateTime.ParseExact(args[3], "yyyy-MM-dd", CultureInfo.InvariantCulture);
             string due = ReminderStore.ToValue(day.AddDays(-1).AddHours(8));
@@ -100,9 +100,9 @@ internal static class MailCloudUpgradeProbe
             ReminderDocument doc = ReminderStore.Load(out warning, out save);
             Check(save && warning == null, "Reminder database could not be loaded safely");
 
-            if (args[0] == "seed-beta2")
+            if (args[0] == "seed-baseline")
             {
-                Check(version == "2.36.0-beta.2" && doc.Reminders.Count == 0, "Unexpected beta.2 executable or nonempty seed");
+                Check(version == args[4] && doc.Reminders.Count == 0, "Unexpected baseline executable or nonempty seed");
                 ConfigStore.Save(new AppConfig {
                     CloseToTray = false, ShowNetwork = false, ShowWeather = false, AutomaticBackupsEnabled = false,
                     RdpKeepAwake = false, AutoCheckCoreUpdates = false, AutoCheckPluginUpdates = false,
@@ -147,9 +147,17 @@ internal static class MailCloudUpgradeProbe
 $versioned = Join-Path (Split-Path $PSScriptRoot -Parent) 'AppShelf.exe'
 Assert (Test-Path -LiteralPath $versioned -PathType Leaf) 'Current compiled AppShelf.exe is missing'
 $version = (Get-Item -LiteralPath $versioned).VersionInfo.ProductVersion
-if ($version -notin @('2.36.0-beta.2', '2.36.0-beta.3')) {
-    Write-Output 'SKIP: pinned Mail cloud transition applies to the beta.2 candidate and beta.3.'
+if ($version -notin @('2.36.0-beta.2', '2.36.0-beta.3', '2.36.0-beta.4')) {
+    Write-Output 'SKIP: pinned Mail cloud transition applies to beta.2 through beta.4.'
     return
+}
+$baseline = '2.36.0-beta.2'
+$publishedLength = 1953792
+$publishedSha = 'b6de7103d9a2db976259abb855e0a2e876d588fad6a78b04b6870f2b64b40975'
+if ($version -eq '2.36.0-beta.4') {
+    $baseline = '2.36.0-beta.3'
+    $publishedLength = 1957376
+    $publishedSha = '91f0ebff68e56d5ad814c982262872f2ee1109dd6fad31e1cdde45d669e404a2'
 }
 Assert (-not (Test-Path -LiteralPath $profileRoot) -and -not (Test-Path -LiteralPath $localRoot)) 'Refusing to use a nonempty profile'
 Assert (-not (Get-Process -Name AppShelf -ErrorAction SilentlyContinue)) 'Refusing to share a live AppShelf session'
@@ -167,7 +175,7 @@ function Build-Probe([string]$product, [string]$output) {
     Assert ($LASTEXITCODE -eq 0) "Could not compile a probe against ProductVersion $((Get-Item -LiteralPath $product).VersionInfo.ProductVersion)"
 }
 function Run-Worker([string]$phase, [string]$exe) {
-    & $exe $phase $profileRoot $localRoot $day
+    & $exe $phase $profileRoot $localRoot $day $baseline
     Assert ($LASTEXITCODE -eq 0) "Worker failed: $phase"
 }
 function Run-Application([string]$exe) {
@@ -191,30 +199,30 @@ function Run-Application([string]$exe) {
     }
 }
 try {
-    $assetUri = 'https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.2/AppShelf.exe'
+    $assetUri = "https://github.com/mishakov1c/app_shelf/releases/download/$baseline/AppShelf.exe"
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 22 -Uri $assetUri -OutFile $baseExe }
     catch [Net.WebException] {
         Start-Sleep -Seconds 2
         Invoke-WebRequest -UseBasicParsing -TimeoutSec 22 -Uri $assetUri -OutFile $baseExe
     }
     $asset = Get-Item -LiteralPath $baseExe
-    Assert ($asset.Length -eq 1953792 -and
-        (Get-Sha256 $baseExe) -ieq 'b6de7103d9a2db976259abb855e0a2e876d588fad6a78b04b6870f2b64b40975') 'Published beta.2 EXE integrity mismatch'
+    Assert ($asset.Length -eq $publishedLength -and
+        (Get-Sha256 $baseExe) -ieq $publishedSha) "Published $baseline EXE integrity mismatch"
     [void][IO.Directory]::CreateDirectory($candidateDirectory)
     Copy-Item -LiteralPath $versioned -Destination $candidateExe
     $oldProbe = Join-Path $temp 'MailCloudUpgradeProbe.exe'
     $newProbe = Join-Path $candidateDirectory 'MailCloudUpgradeProbe.exe'
     Build-Probe $baseExe $oldProbe
     Build-Probe $candidateExe $newProbe
-    Run-Worker 'seed-beta2' $oldProbe
+    Run-Worker 'seed-baseline' $oldProbe
     Assert (Test-Path -LiteralPath (Join-Path $profileRoot 'reminders.sqlite')) 'Old product did not persist a SQLite profile'
     $mailFile = Join-Path $profileRoot 'reminders-sync.json'
     $stored = [IO.File]::ReadAllText($mailFile)
     Run-Application $baseExe
     Run-Application $candidateExe
     Run-Worker 'verify-candidate' $newProbe
-    Assert (([IO.File]::ReadAllText($mailFile)) -ceq $stored) 'Update rewrote the beta.2 cloud configuration'
-    Write-Output 'PASS: published beta.2 to candidate preserves actual SQLite history, preferences and the exact Mail cloud configuration.'
+    Assert (([IO.File]::ReadAllText($mailFile)) -ceq $stored) "Update rewrote the $baseline cloud configuration"
+    Write-Output "PASS: published $baseline to $version preserves actual SQLite history, preferences and the exact Mail cloud configuration."
 } finally {
     foreach ($owned in @($profileRoot, $localRoot, $temp)) {
         if (Test-Path -LiteralPath $owned) { Remove-Item -LiteralPath $owned -Recurse -Force }

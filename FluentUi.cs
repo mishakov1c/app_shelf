@@ -1057,13 +1057,13 @@ namespace AppShelf
             return resources;
         }
 
-        public static void PrepareWindow(Window window)
+        public static void PrepareWindow(Window window, bool darkCaption = true, bool rememberSize = true)
         {
             window.Background = Background;
             window.Foreground = Foreground;
             window.FontFamily = new FontFamily("Segoe UI");
-            window.SourceInitialized += delegate { EnableDarkCaption(window); };
-            WindowSizeStore.Attach(window);
+            if (darkCaption) window.SourceInitialized += delegate { EnableDarkCaption(window); };
+            if (rememberSize) WindowSizeStore.Attach(window);
         }
 
         [DllImport("dwmapi.dll", PreserveSig = true)]
