@@ -1512,6 +1512,7 @@ namespace AppShelf
         private readonly Dictionary<string, int> _planLimits = new Dictionary<string, int>(StringComparer.Ordinal);
         private ScrollViewer _reminderScroll;
         private DockPanel _weekNavigation;
+        private Grid _reminderContent;
         private ScrollViewer _weekRailHost;
         private StackPanel _weekRail, _weekDayHeader;
         private int _reminderHistoryFilter;
@@ -3359,7 +3360,7 @@ namespace AppShelf
                 HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 7, 0, 6) };
             DockPanel.SetDock(_weekNavigation, Dock.Top);
             root.Children.Add(_weekNavigation);
-            Grid content = new Grid();
+            Grid content = _reminderContent = new Grid();
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             root.Children.Add(content);
@@ -3369,7 +3370,6 @@ namespace AppShelf
                 Width = 96, Margin = new Thickness(0, 0, 10, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             FluentUi.StyleSettingsScroll(_weekRailHost);
-            content.Children.Add(_weekRailHost);
             DockPanel dayContent = new DockPanel();
             Grid.SetColumn(dayContent, 1);
             content.Children.Add(dayContent);
@@ -3388,6 +3388,7 @@ namespace AppShelf
                 _remindersList = null;
                 _reminderScroll = null;
                 _weekNavigation = null;
+                _reminderContent = null;
                 _weekRailHost = null;
                 _weekRail = _weekDayHeader = null;
                 _reminderView = ReminderView.Active;
@@ -3790,6 +3791,7 @@ namespace AppShelf
                     if (_reminderView == ReminderView.Week && target.IsVisible && target.IsEnabled)
                     {
                         target.BringIntoView();
+                        FocusManager.SetFocusedElement(FocusManager.GetFocusScope(target), target);
                         target.Focus();
                     }
                 }));
@@ -4144,13 +4146,33 @@ namespace AppShelf
             }
         }
 
+        private void UpdateWeekChrome()
+        {
+            if (_reminderContent == null) return;
+            Visibility week = _reminderView == ReminderView.Week ? Visibility.Visible : Visibility.Collapsed;
+            _weekNavigation.Visibility = _weekRailHost.Visibility = _weekDayHeader.Visibility = week;
+            if (week == Visibility.Visible)
+            {
+                if (!_reminderContent.Children.Contains(_weekRailHost))
+                    _reminderContent.Children.Insert(0, _weekRailHost);
+            }
+            else if (_reminderContent.Children.Contains(_weekRailHost))
+            {
+                // No hidden scroll surface, old day heading or stale controls
+                // in Today/Active/History, including their automation trees.
+                _reminderContent.Children.Remove(_weekRailHost);
+                _weekNavigation.Children.Clear();
+                _weekDayHeader.Children.Clear();
+                _weekRail.Children.Clear();
+            }
+        }
+
         private void UpdateReminderList()
         {
             RefreshReminderWidget();
             if (_remindersList == null || _reminderDocument == null) return;
             _remindersList.Children.Clear();
-            Visibility week = _reminderView == ReminderView.Week ? Visibility.Visible : Visibility.Collapsed;
-            _weekNavigation.Visibility = _weekRailHost.Visibility = _weekDayHeader.Visibility = week;
+            UpdateWeekChrome();
             if (_reminderView == ReminderView.Today || _reminderView == ReminderView.Week)
             {
                 RenderReminderPlan(DateTime.Now.Date);

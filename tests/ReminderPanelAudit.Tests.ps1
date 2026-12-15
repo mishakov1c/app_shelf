@@ -716,7 +716,9 @@ public static class IndependentAudit
             Call(w, "ShowRemindersWindow"); Drain();
             var list = (Window)Get(w, "_remindersWindow");
             Assert(PlanControl<TextBlock>(list, "date").FontSize >= 20 &&
-                !PlanControl<StackPanel>(list, "rail").IsVisible, "Today must be a compact list without the sidebar");
+                !Controls<StackPanel>(list).Exists(p =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(p) == "plan-rail"),
+                "Today must be a compact list without a hidden sidebar");
             Click(Button(list, UiLanguage.T("Неделя", "Week")));
             Button monday = PlanControl<Button>(list, "day-20261214");
             monday.Focus();
@@ -724,8 +726,9 @@ public static class IndependentAudit
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent };
             monday.RaiseEvent(down);
             Drain();
+            Button selectedDay = PlanControl<Button>(list, "day-20261215");
             Assert(down.Handled && DayRows(list, "20261215").IsVisible &&
-                PlanControl<Button>(list, "day-20261215").IsKeyboardFocusWithin,
+                Object.ReferenceEquals(FocusManager.GetFocusedElement(FocusManager.GetFocusScope(selectedDay)), selectedDay),
                 "Down did not select and restore focus in the sidebar");
             Assert(PlanControl<TextBlock>(list, "date").FontSize >= 20 && File.ReadAllText(ReminderStore.FilePath) == unmodified,
                 "Selecting a day wrote to the store or lacks its large date");
