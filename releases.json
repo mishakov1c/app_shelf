@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.3",
+      "body": "### Русский\r\n- В «Настройки → Синхронизация» для облака Mail.ru теперь достаточно имени папки, например AppShelf. Существующая папка и сохранённый пароль не меняются.\r\n- Кнопка «Создать пароль приложения» открывает официальную страницу Mail.\r\n\r\n### English\r\n- For Mail.ru Cloud in Settings → Sync, enter a folder name such as AppShelf. Existing connections keep their folder and saved password.\r\n- Create an app password opens the official Mail page.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 1957376,
+          "digest": "sha256:91f0ebff68e56d5ad814c982262872f2ee1109dd6fad31e1cdde45d669e404a2",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.3/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23678,
+          "digest": "sha256:80f01fcdc99917c20b4d24bc0cd51cc32a04416754e22ec079cbe06af34efab7",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.3/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21082,
+          "digest": "sha256:2caffd1e46ea60085c2690bebbd8ab9e7e1f1f8fbc961a2c80a5fbe6da6d8c10",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.3/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.2",
       "body": "### Русский\r\n- На вкладке «Неделя» выберите день в полосе из семи дат. Кольца и счётчики показывают прогресс за каждый день.\r\n- Просроченное дело можно перенести на выбранные дату и время. У повтора меняется только одно срабатывание.\r\n- В меню «Добавить → Встроенный виджет» появились «Напоминания»: дела на сегодня, прогресс, просроченные дела и быстрое добавление.\r\n\r\n### English\r\n- Select a day in the seven-day strip on the Week tab. Rings and counters show each day’s progress.\r\n- Move an overdue task to a new date and time. For a recurring reminder, only that occurrence moves.\r\n- Add → Built-in widget now includes Reminders, with today’s unfinished tasks, progress, an overdue count and quick add.",
       "draft": false,
