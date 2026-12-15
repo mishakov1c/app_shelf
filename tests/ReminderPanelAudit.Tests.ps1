@@ -1269,7 +1269,7 @@ public static class IndependentAudit
                     "Tooltip is not readable over a light owner theme");
                 w.Background = prior;
             }
-            ChipPicture(chip, "reminder-indicator-" + language, 144);
+            ChipPicture(chip, ru ? "reminder-indicator-ru" : "reminder-indicator-en", 144);
 
             Click(chip);
             Window reminderWindow = (Window)Get(w, "_remindersWindow");
