@@ -10,6 +10,14 @@ if ($PSVersionTable.PSEdition -eq 'Core' -or [Threading.Thread]::CurrentThread.A
     throw 'Use Windows PowerShell 5.1 in STA.'
 }
 function Assert($condition, [string]$message) { if (-not $condition) { throw $message } }
+function Get-Sha256([string]$path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($path)
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
 $profileRoot = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)) 'AppShelf'
 $localRoot = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'AppShelf'
 $fixtureFolder = 'https://webdav.cloud.mail.ru/Family/Legacy%20Archive'
@@ -139,7 +147,7 @@ try {
     }
     $asset = Get-Item -LiteralPath $baseExe
     Assert ($asset.Length -eq 1953792 -and
-        (Get-FileHash -LiteralPath $baseExe -Algorithm SHA256).Hash -ieq 'b6de7103d9a2db976259abb855e0a2e876d588fad6a78b04b6870f2b64b40975') 'Published beta.2 EXE integrity mismatch'
+        (Get-Sha256 $baseExe) -ieq 'b6de7103d9a2db976259abb855e0a2e876d588fad6a78b04b6870f2b64b40975') 'Published beta.2 EXE integrity mismatch'
     Run-Worker 'seed-beta2' $baseExe
     Assert (Test-Path -LiteralPath (Join-Path $profileRoot 'reminders.sqlite')) 'Old product did not persist a SQLite profile'
     $mailFile = Join-Path $profileRoot 'reminders-sync.json'
