@@ -1341,7 +1341,14 @@ public static class IndependentAudit
         MainWindow w = null;
         try
         {
-            w = Open();
+            // Let the real window load/activate SQLite. Open's usual JSON
+            // seeding helper saves before loading and is not a valid SQLite entry point.
+            ConfigStore.Save(new AppConfig {
+                InterfaceLanguage = UiLanguage.Russian, ShowWeather = false,
+                BottomPanelMode = "compact", BottomPanelFavorites = new List<string> { "reminders" }
+            });
+            w = Open(seed: false);
+            Assert((bool)Get(w, "_remindersCanSave"), "Synthetic SQLite profile did not activate");
             Button chip = ReminderChip(w);
             var fake = new IndicatorCloud();
             var client = ReminderStore.WithSyncWriter(store => new ReminderSyncClient(store, fake));
