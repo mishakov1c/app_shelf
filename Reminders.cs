@@ -5014,10 +5014,16 @@ namespace AppShelf
         {
             string providerId = provider.SelectedIndex == 2 ? "yandex" : "webdav";
             string url = (folder.Text ?? "").Trim();
-            if (provider.SelectedIndex == 0 && !String.IsNullOrWhiteSpace(url) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                url = "https://webdav.cloud.mail.ru/" + String.Join("/", Array.ConvertAll<string,string>(url.Trim('/').Split('/'), Uri.EscapeDataString)) + "/";
-            if (provider.SelectedIndex == 0 && !url.StartsWith("https://webdav.cloud.mail.ru/", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException(UiLanguage.T("Укажите имя папки Mail.ru.", "Enter the Mail.ru folder name."));
+            if (provider.SelectedIndex == 0)
+            {
+                try { url = ReminderMailFolder.ToAddress(folder.Text, existing != null && existing.Provider == "webdav" ? existing.FolderUrl : null); }
+                catch (Exception error)
+                {
+                    if (!(error is InvalidDataException || error is UriFormatException)) throw;
+                    throw new InvalidDataException(UiLanguage.T("Укажите имя папки Mail.ru, например AppShelf.",
+                        "Enter a Mail.ru folder name, for example AppShelf."));
+                }
+            }
             string user = providerId == "yandex" ? "yandex" : (login.Text ?? "").Trim();
             if (String.IsNullOrWhiteSpace(url)) throw new InvalidDataException(UiLanguage.T("Укажите адрес папки в облаке.", "Enter the cloud folder URL."));
             string protectedPassword = null;
@@ -5078,7 +5084,7 @@ namespace AppShelf
         private static string SyncFolderSummary(ReminderSyncSettings config)
         {
             string provider = config.Provider == "yandex" ? UiLanguage.T("Яндекс Диск", "Yandex Disk") :
-                config.FolderUrl.StartsWith("https://webdav.cloud.mail.ru/", StringComparison.OrdinalIgnoreCase)
+                ReminderMailFolder.IsAddress(config.FolderUrl)
                     ? UiLanguage.T("Облако Mail.ru", "Mail.ru Cloud") : "WebDAV";
             string leaf = "";
             Uri uri;
@@ -5294,47 +5300,93 @@ namespace AppShelf
 
             TextBlock providerLabel = Text(UiLanguage.T("Провайдер", "Provider"), 12, MutedBrush);
             body.Children.Add(providerLabel);
-            ComboBox provider = new ComboBox { MinHeight = 33, Margin = new Thickness(0, 3, 0, 10) };
+            ComboBox provider = new ComboBox { Tag = "CloudProvider", MinHeight = 33, Margin = new Thickness(0, 3, 0, 10) };
             provider.Items.Add(UiLanguage.T("Mail.ru Облако (WebDAV)", "Mail.ru Cloud (WebDAV)"));
             provider.Items.Add("Nextcloud");
             provider.Items.Add(UiLanguage.T("Яндекс Диск (OAuth-токен)", "Yandex Disk (OAuth token)"));
             provider.Items.Add(UiLanguage.T("Другой WebDAV", "Other WebDAV"));
-            provider.SelectedIndex = existing != null && existing.Provider == "yandex" ? 2 :
-                existing != null && (existing.FolderUrl ?? "").StartsWith("https://webdav.cloud.mail.ru/", StringComparison.OrdinalIgnoreCase) ? 0 : 3;
+            bool existingMail = existing != null && existing.Provider == "webdav" && ReminderMailFolder.IsAddress(existing.FolderUrl);
+            provider.SelectedIndex = existing != null && existing.Provider == "yandex" ? 2 : existingMail ? 0 : 3;
+            int previousProvider = provider.SelectedIndex;
+            string mailFolder = existingMail ? ReminderMailFolder.Display(existing.FolderUrl) : "";
+            string otherFolder = existing == null || existingMail ? "" : existing.FolderUrl;
             body.Children.Add(provider);
 
             TextBlock folderLabel = Text(UiLanguage.T("Папка WebDAV", "WebDAV folder"), 12, MutedBrush);
             body.Children.Add(folderLabel);
-            TextBox folder = new TextBox { MinHeight = 30, Margin = new Thickness(0, 3, 0, 10) };
-            folder.Text = existing == null ? "" : existing.FolderUrl;
+            TextBox folder = new TextBox { Tag = "CloudFolder", MinHeight = 30, Margin = new Thickness(0, 3, 0, 6) };
+            folder.Text = existingMail ? mailFolder : otherFolder;
             body.Children.Add(folder);
+            TextBlock folderHint = SyncCaption("");
+            folderHint.Tag = "CloudMailFolderHint";
+            body.Children.Add(folderHint);
 
             TextBlock loginLabel = Text(UiLanguage.T("Логин", "Login"), 12, MutedBrush);
             body.Children.Add(loginLabel);
-            TextBox login = new TextBox { MinHeight = 30, Margin = new Thickness(0, 3, 0, 10) };
+            TextBox login = new TextBox { Tag = "CloudLogin", MinHeight = 30, Margin = new Thickness(0, 3, 0, 10) };
             login.Text = existing == null || existing.Provider == "yandex" ? "" : existing.Username;
             body.Children.Add(login);
 
             TextBlock secretLabel = Text(UiLanguage.T("Пароль приложения или токен", "App password or token"), 12, MutedBrush);
             body.Children.Add(secretLabel);
-            PasswordBox secret = new PasswordBox { MinHeight = 30, Margin = new Thickness(0, 3, 0, 4) };
+            PasswordBox secret = new PasswordBox { Tag = "CloudAppPassword", MinHeight = 30, Margin = new Thickness(0, 3, 0, 4) };
             body.Children.Add(secret);
-            TextBlock secretHint = Text(existing == null
-                ? UiLanguage.T("Пароль хранится локально и защищён Windows DPAPI.", "The password is stored locally and protected by Windows DPAPI.")
-                : UiLanguage.T("Оставьте поле пустым, чтобы сохранить прежний пароль.", "Leave empty to keep the saved password."), 11, MutedBrush);
-            secretHint.TextWrapping = TextWrapping.Wrap;
+            Button mailPassword = SyncButton("CloudMailPassword",
+                UiLanguage.T("Создать пароль приложения", "Create an app password"));
+            mailPassword.Margin = new Thickness(0, 2, 0, 5);
+            body.Children.Add(mailPassword);
+            mailPassword.Click += delegate
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ReminderMailFolder.AppPasswordPage) { UseShellExecute = true });
+                }
+                catch (Exception)
+                {
+                    if (_reminderSyncStatus != null)
+                        _reminderSyncStatus.Text = UiLanguage.T("Не удалось открыть страницу Mail в браузере.",
+                            "The Mail page could not be opened in the browser.");
+                }
+            };
+            TextBlock secretHint = SyncCaption("");
             body.Children.Add(secretHint);
 
             Action updateProvider = delegate
             {
                 bool yandex = provider.SelectedIndex == 2;
+                bool mail = provider.SelectedIndex == 0;
                 login.IsEnabled = !yandex;
+                loginLabel.Text = mail ? UiLanguage.T("Адрес почты Mail", "Mail email address") : UiLanguage.T("Логин", "Login");
                 secretLabel.Text = yandex ? UiLanguage.T("OAuth-токен", "OAuth token") : UiLanguage.T("Пароль приложения", "App password");
                 folderLabel.Text = yandex ? UiLanguage.T("Папка на Диске", "Disk folder") :
-                    provider.SelectedIndex == 0 ? UiLanguage.T("Имя папки Mail.ru", "Mail.ru folder name") : UiLanguage.T("HTTPS-папка WebDAV", "HTTPS WebDAV folder");
-                folder.ToolTip = yandex ? "disk:/AppShelf" : "https://webdav.cloud.mail.ru/AppShelf/";
+                    mail ? UiLanguage.T("Имя папки Mail.ru", "Mail.ru folder name") : UiLanguage.T("HTTPS-папка WebDAV", "HTTPS WebDAV folder");
+                folder.ToolTip = yandex ? "disk:/AppShelf" : mail ? "AppShelf" : "https://webdav.cloud.mail.ru/AppShelf/";
+                folderHint.Visibility = mailPassword.Visibility = mail ? Visibility.Visible : Visibility.Collapsed;
+                folderHint.Text = existingMail && String.IsNullOrEmpty(ReminderMailFolder.Display(existing.FolderUrl))
+                    ? UiLanguage.T("Пустое поле сохранит прежнюю папку. Для новой укажите имя относительно корня.",
+                        "An empty field keeps the saved folder. To change it, enter the name relative to the root.")
+                    : UiLanguage.T("Относительно корня, например AppShelf или Семья/AppShelf. Не URL и не путь Windows.",
+                        "Relative to the root, e.g. AppShelf or Family/AppShelf. Not a URL or a Windows path.");
+                secretHint.Text = mail && existingMail
+                    ? UiLanguage.T("Для прежней папки и адреса пароль вводить заново не нужно.",
+                        "For the saved folder and email address, you do not need to re-enter the password.")
+                    : existing == null
+                        ? UiLanguage.T("Пароль хранится локально и защищён Windows DPAPI.", "The password is stored locally and protected by Windows DPAPI.")
+                        : UiLanguage.T("Оставьте поле пустым, чтобы сохранить прежний пароль.", "Leave empty to keep the saved password.");
             };
-            provider.SelectionChanged += delegate { updateProvider(); };
+            provider.SelectionChanged += delegate
+            {
+                int next = provider.SelectedIndex;
+                if (next < 0 || next == previousProvider) return;
+                if (next == 0 || previousProvider == 0)
+                {
+                    if (next == 0) { otherFolder = folder.Text; folder.Text = mailFolder; }
+                    else { mailFolder = folder.Text; folder.Text = otherFolder; }
+                    secret.Clear();
+                }
+                previousProvider = next;
+                updateProvider();
+            };
             updateProvider();
 
             _reminderSyncStatus = Text(connectionState[0] ? UiLanguage.T("Облако уже подключено.", "The cloud is already connected.") : "", 12, MutedBrush);

@@ -649,6 +649,57 @@ namespace AppShelf
         }
     }
 
+    internal static class ReminderMailFolder
+    {
+        internal const string Root = "https://webdav.cloud.mail.ru/";
+        internal const string AppPasswordPage = "https://account.mail.ru/user/2-step-auth/passwords";
+
+        internal static bool IsAddress(string value)
+        {
+            Uri parsed;
+            return Uri.TryCreate(value, UriKind.Absolute, out parsed) && parsed.Scheme == Uri.UriSchemeHttps &&
+                String.Equals(parsed.Host, "webdav.cloud.mail.ru", StringComparison.OrdinalIgnoreCase) &&
+                parsed.IsDefaultPort && parsed.UserInfo.Length == 0 && parsed.Query.Length == 0 && parsed.Fragment.Length == 0;
+        }
+
+        internal static string Display(string saved)
+        {
+            if (!IsAddress(saved)) return "";
+            string[] parts = new Uri(saved).AbsolutePath.Trim('/').Split('/');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                parts[i] = Uri.UnescapeDataString(parts[i]);
+                if (!ValidSegment(parts[i])) return "";
+            }
+            return String.Join("/", parts);
+        }
+
+        private static bool ValidSegment(string text)
+        {
+            if (String.IsNullOrWhiteSpace(text) || text.Trim() == "." || text.Trim() == ".." ||
+                text.IndexOfAny(new[] { ':', '/', '\\', '<', '>', '"', '*', '|' }) >= 0) return false;
+            foreach (char c in text) if (Char.IsControl(c)) return false;
+            return true;
+        }
+
+        internal static string ToAddress(string text, string saved)
+        {
+            string raw = text ?? "";
+            // Round-trip the exact stored URL, including old escaped segments,
+            // nesting, casing, root-only targets or a nonstandard trailing slash.
+            if (IsAddress(saved) && String.Equals(raw, Display(saved), StringComparison.Ordinal)) return saved;
+            string name = raw.Trim().TrimEnd('/');
+            if (name.Length == 0 || name.Length > 1024) throw new InvalidDataException("Invalid Mail.ru folder name.");
+            var parts = name.Split('/');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (!ValidSegment(parts[i])) throw new InvalidDataException("Invalid Mail.ru folder name.");
+                parts[i] = Uri.EscapeDataString(parts[i]);
+            }
+            return Root + String.Join("/", parts) + "/";
+        }
+    }
+
     [DataContract]
     internal sealed class ReminderSyncSettings
     {

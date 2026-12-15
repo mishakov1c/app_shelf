@@ -44,6 +44,11 @@ try {
             if ([regex]::Matches($text, $rdpConfirm, 'Singleline').Count -ne 2) { throw 'RDP confirmation boundaries missing.' }
             $text = [regex]::Replace($text, $rdpConfirm, 'Package6Tests.ConfirmRdp()', 'Singleline')
         }
+        if ($file -eq 'Reminders.cs') {
+            $anchor = 'System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ReminderMailFolder.AppPasswordPage) { UseShellExecute = true });'
+            if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Mail password browser boundary missing.' }
+            $text = $text.Replace($anchor, 'Package6Tests.OpenMailFixture(ReminderMailFolder.AppPasswordPage);')
+        }
         if ($file -eq 'AppUpdateWindow.cs') {
             $text = $text.Replace('await PluginManagerWindow.RunOnlineUpdate(dialog, store, GetPluginRuntime(),', 'await Package6Tests.RunTestOnlineUpdate(dialog, store, GetPluginRuntime(),')
             $target = 'try { dialog.ShowDialog(); } // Automatic update center boundary.'
@@ -1195,6 +1200,48 @@ public static class Package6Tests
         });
     }
 
+    private static string FixtureMail;
+    internal static void OpenMailFixture(string url) { FixtureMail = url; }
+    private static T CloudTag<T>(Window dialog, string name) where T : FrameworkElement
+    {
+        var control = Controls<T>(dialog).Find(x => Object.Equals(x.Tag, name));
+        Assert(control != null, "Missing cloud dialog control " + name);
+        return control;
+    }
+    private static void DriveCloudModal(string title, Action show, Action<Window> drive)
+    {
+        title = "AppShelf — " + title;
+        Exception issue = null;
+        bool seen = false;
+        DateTime end = DateTime.UtcNow.AddSeconds(5);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+        timer.Tick += delegate
+        {
+            Window selected = null;
+            foreach (Window w in Application.Current.Windows)
+                if (w.IsVisible && w.Title == title) { selected = w; break; }
+            if (selected == null)
+            {
+                if (DateTime.UtcNow < end) return;
+                timer.Stop();
+                issue = new Exception("Expected cloud modal did not open: " + title);
+                // Fail fast instead of hanging the entire Windows suite.
+                Window active = null;
+                foreach (Window w in Application.Current.Windows) if (w.IsActive && w.Owner != null) active = w;
+                if (active != null) active.Close();
+                return;
+            }
+            seen = true;
+            timer.Stop();
+            try { drive(selected); }
+            catch (Exception error) { issue = error; }
+            finally { if (selected.IsVisible) selected.Close(); }
+        };
+        timer.Start();
+        try { show(); } finally { timer.Stop(); }
+        if (issue != null) throw issue;
+        Assert(seen, "Cloud modal did not open");
+    }
     public static void Run(string publishedNotes)
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"), "Isolation failed");
@@ -4265,6 +4312,89 @@ public static class Package6Tests
                         scroller.ComputedVerticalScrollBarVisibility != Visibility.Visible, "Scrollbars stuck after moving back");
                 }
             } finally { w.Close(); }
+        });
+        Case("Mail folders preserve exact legacy nested targets and encode only relative names", delegate
+        {
+            string legacy = ReminderMailFolder.Root + "%D0%A1%D0%B5%D0%BC%D1%8C%D1%8F/AppShelf%20Old";
+            Assert(ReminderMailFolder.Display(legacy) == "Семья/AppShelf Old" &&
+                ReminderMailFolder.ToAddress("Семья/AppShelf Old", legacy) == legacy,
+                "Nested saved Mail folder was normalized or redirected");
+            Assert(ReminderMailFolder.ToAddress("Family/AppShelf #1", null) == ReminderMailFolder.Root + "Family/AppShelf%20%231/" &&
+                ReminderMailFolder.ToAddress("", ReminderMailFolder.Root) == ReminderMailFolder.Root &&
+                ReminderMailFolder.ToAddress(ReminderMailFolder.Display(ReminderMailFolder.Root + "old%2Fembedded/"), ReminderMailFolder.Root + "old%2Fembedded/") == ReminderMailFolder.Root + "old%2Fembedded/",
+                "Relative encoding or exact preservation of unusual legacy targets changed");
+            foreach (string value in new[] { "https://webdav.cloud.mail.ru/AppShelf/", "C:\\Photos", "/AppShelf",
+                "Family//AppShelf", "Family/../Other", "Family/ ./Other", "Folder\nline" })
+            {
+                bool invalid = false;
+                try { ReminderMailFolder.ToAddress(value, null); }
+                catch (InvalidDataException) { invalid = true; }
+                Assert(invalid, "A URL, traversal or a Windows path was accepted as a Mail folder");
+            }
+        });
+        Case("Settings Sync Mail keeps the beta.2 folder and password and opens the official password page", delegate
+        {
+            string file = ReminderSyncSettings.FilePath;
+            byte[] priorFile = File.Exists(file) ? File.ReadAllBytes(file) : null;
+            try
+            {
+                foreach (string language in new[] { UiLanguage.Russian, UiLanguage.English })
+                {
+                    Seed("normal", 1);
+                    AppConfig cfg = Load(); cfg.InterfaceLanguage = language; cfg.CheckBetaUpdates = true;
+                    cfg.AutoCheckCoreUpdates = false; cfg.AutoCheckPluginUpdates = false; cfg.AutoCheckUpdatesAtStartup = false; ConfigStore.Save(cfg);
+                    bool en = language == UiLanguage.English;
+                    string mail = ReminderMailFolder.Root + Uri.EscapeDataString("Семья") + "/AppShelf%20Old";
+                    var old = new ReminderSyncSettings { Provider = "webdav", FolderUrl = mail,
+                        Username = "fixture@example.invalid", ProtectedPassword = ReminderSyncSecret.Protect("synthetic") };
+                    old.Save();
+                    string original = File.ReadAllText(file);
+                    MainWindow w = Open();
+                    try
+                    {
+                        FixtureMail = null;
+                        settings = delegate(Window page)
+                        {
+                            var manage = CloudTag<Button>(page, "SyncManage");
+                            Assert(Body(page, "sync").IsVisible && manage.IsVisible, "Actual Sync settings entry is unavailable");
+                            DriveCloudModal(en ? "Cloud connection" : "Подключение облака",
+                                delegate { Click(manage); }, delegate(Window cloud)
+                            {
+                                var provider = CloudTag<ComboBox>(cloud, "CloudProvider");
+                                var folder = CloudTag<TextBox>(cloud, "CloudFolder");
+                                var user = CloudTag<TextBox>(cloud, "CloudLogin");
+                                var secret = CloudTag<PasswordBox>(cloud, "CloudAppPassword");
+                                var mailLink = CloudTag<Button>(cloud, "CloudMailPassword");
+                                Assert(provider.SelectedIndex == 0 && folder.Text == "Семья/AppShelf Old" &&
+                                    mailLink.IsVisible && secret.Password.Length == 0 &&
+                                    Object.Equals(mailLink.Content, en ? "Create an app password" : "Создать пароль приложения"),
+                                    "Legacy Mail account was not rendered as an accessible short name");
+                                var read = (ReminderSyncSettings)Call(w,"ReadReminderSyncForm",provider,folder,user,secret,old);
+                                Assert(read.FolderUrl == mail && read.Provider == "webdav" && read.ProtectedPassword == old.ProtectedPassword,
+                                    "An unchanged nested folder unexpectedly required new credentials");
+                                Click(mailLink);
+                                Assert(FixtureMail == ReminderMailFolder.AppPasswordPage, "Unexpected Mail password website");
+                                secret.Password = "unsaved-fixture";
+                                provider.SelectedIndex = 2; Drain();
+                                Assert(!mailLink.IsVisible && folder.Text == "" && secret.Password.Length == 0,
+                                    "Switching away from Mail leaked the folder or password draft");
+                                provider.SelectedIndex = 0; Drain();
+                                Assert(folder.Text == "Семья/AppShelf Old", "Returning to Mail lost the exact folder draft");
+                                Click(ButtonNamed(cloud, en ? "Close" : "Закрыть"));
+                            });
+                            Click(ButtonNamed(page, en ? "Cancel" : "Отмена"));
+                        };
+                        Call(w,"ShowSettingsSection","sync"); Drain();
+                        Assert(File.ReadAllText(file) == original && Load().CheckBetaUpdates,
+                            "Opening and dismissing settings rewrote the existing credentials or preview preference");
+                    }
+                    finally { settings = null; w.Close(); UiLanguage.BeginSession(UiLanguage.Russian, "ru-RU"); }
+                }
+            }
+            finally
+            {
+                if (priorFile == null) File.Delete(file); else File.WriteAllBytes(file, priorFile);
+            }
         });
         Case("shared synchronization: preserve SQLite account, independent reminder pause and manual command", delegate {
             Seed("normal",1);
