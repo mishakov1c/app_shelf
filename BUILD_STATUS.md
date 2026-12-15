@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49559259630) · release-beta: AppShelf 2.36.0-beta.2 · 2026-12-15 14:09 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49596400936) · release-beta: AppShelf 2.36.0-beta.3 · 2026-12-15 16:59 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49559259630) · release-beta: AppShelf 2.36.0-beta.2 · 2026-12-15 14:09 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49439679159) · release: AppShelf 2.35.0 · 2026-12-15 01:36 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49595395575) · test: run full regression with week-only reminder navigation · 2026-12-15 16:54 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49593742307) · test: run full regression for compact reminder planning and week actions · 2026-12-15 16:47 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
