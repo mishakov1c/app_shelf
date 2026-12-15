@@ -3587,6 +3587,8 @@ namespace AppShelf
             string name = UiLanguage.T("Действия: ", "Actions: ") + description;
             Button more = ReminderNavigationTab("…");
             more.Width = 34;
+            more.Height = 34;
+            more.VerticalAlignment = VerticalAlignment.Center;
             more.FontSize = 17;
             more.Margin = new Thickness(0);
             more.Padding = new Thickness(0);
