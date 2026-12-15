@@ -138,11 +138,25 @@ jobs:
             if ($process.ExitCode -ne 0) { throw "FAIL $($test.Name) (exit $($process.ExitCode))" }
             if ($env:APPSHELF_CLOUD_SHOTS -and $test.Name -eq 'Package6Ui.Tests.ps1') {
               $images = @(Get-ChildItem -LiteralPath $env:APPSHELF_CLOUD_SHOTS -Filter '*.png')
-              if ($images.Count -ne 13) { throw "Expected 13 synthetic cloud dialog images" }
+              if ($images.Count -ne 14) { throw "Expected 14 synthetic cloud dialog images" }
               'APPSHELF_CLOUD_SHOTS_VERIFIED=yes' >> $env:GITHUB_ENV
             }
             Write-Host "PASS $($test.Name)"
           }
+
+      - name: Re-capture synthetic cloud dialogs (feature evidence only)
+        if: >-
+          github.ref_name == 'feature/cloud-connection-dialogs' &&
+          startsWith(github.event.head_commit.message, 'test: capture synthetic cloud dialogs')
+        shell: pwsh
+        run: |
+          $env:APPSHELF_CLOUD_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-cloud-developer-fixture'
+          $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\Package6Ui.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic WPF tests failed' }
+          $images = @(Get-ChildItem -LiteralPath $env:APPSHELF_CLOUD_SHOTS -Filter '*.png')
+          if ($images.Count -ne 14) { throw 'Expected 14 synthetic cloud dialog images' }
+          'APPSHELF_CLOUD_SHOTS_VERIFIED=yes' >> $env:GITHUB_ENV
 
       - name: Upload synthetic WPF cloud dialog images
         if: always() && github.ref_name == 'feature/cloud-connection-dialogs' && env.APPSHELF_CLOUD_SHOTS_VERIFIED == 'yes'

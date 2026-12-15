@@ -1367,6 +1367,11 @@ public static class Package6Tests
         dialog.UpdateLayout(); Drain();
         Rect bounds = new Rect(root.RenderSize);
         Assert(bounds.Width >= 310 && bounds.Height >= 210, "Unsized cloud surface");
+        // VisualBrush paints the layout offset as well as the content; include
+        // the root margins, otherwise the right and bottom capture edges clip.
+        Thickness margin = root.Margin;
+        Rect canvas = new Rect(0, 0, bounds.Width + margin.Left + margin.Right,
+            bounds.Height + margin.Top + margin.Bottom);
         var close = Controls<Button>(dialog).Find(x => Object.Equals(x.Tag, "CloudClose"));
         if (close != null)
         {
@@ -1380,13 +1385,27 @@ public static class Package6Tests
         using (var dc = visual.RenderOpen())
         {
             const double inset = 12;
-            dc.DrawRectangle(dialog.Background, null, new Rect(0, 0, bounds.Width + inset * 2, bounds.Height + inset * 2));
-            dc.DrawRectangle(new VisualBrush(root) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds },
-                null, new Rect(inset, inset, bounds.Width, bounds.Height));
+            dc.DrawRectangle(dialog.Background, null, new Rect(0, 0, canvas.Width + inset * 2, canvas.Height + inset * 2));
+            dc.DrawRectangle(new VisualBrush(root) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = canvas },
+                null, new Rect(inset, inset, canvas.Width, canvas.Height));
         }
-        var bitmap = new RenderTargetBitmap((int)Math.Ceiling((bounds.Width + 24) * scale),
-            (int)Math.Ceiling((bounds.Height + 24) * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling((canvas.Width + 24) * scale),
+            (int)Math.Ceiling((canvas.Height + 24) * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         bitmap.Render(visual);
+        // Independently check that the bottom of the footer button made it to
+        // the bitmap, rather than trusting the visual-tree geometry alone.
+        var surface = dialog.Background as SolidColorBrush;
+        if (close != null && surface != null)
+        {
+            Point point = close.TranslatePoint(new Point(close.ActualWidth * .4, close.ActualHeight - 3), root);
+            int x = (int)Math.Round((12 + margin.Left + point.X) * scale);
+            int y = (int)Math.Round((12 + margin.Top + point.Y) * scale);
+            Assert(x >= 0 && x < bitmap.PixelWidth && y >= 0 && y < bitmap.PixelHeight, "Footer missing from captured canvas");
+            byte[] pixel = new byte[4];
+            bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+            Assert(Math.Abs(pixel[2] - surface.Color.R) + Math.Abs(pixel[1] - surface.Color.G) +
+                Math.Abs(pixel[0] - surface.Color.B) > 16, "Footer bottom was clipped from the captured PNG");
+        }
         var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
         using (var output = File.Create(Path.Combine(target, name + ".png"))) png.Save(output);
     }
@@ -4793,6 +4812,13 @@ public static class Package6Tests
                         {
                             cloud.Width = 390; cloud.Height = 320;
                             CloudShot(cloud, "08-manage-mail-dark-narrow-150", 1.5);
+                            var checkButton = CloudTag<Button>(cloud, "CloudCheck");
+                            var viewport = Controls<ScrollViewer>(cloud).Find(s => s.Content is StackPanel &&
+                                Controls<Button>((StackPanel)s.Content).Contains(checkButton));
+                            Assert(viewport != null && viewport.ScrollableHeight > 0, "Short management window lost its scrollable actions");
+                            checkButton.BringIntoView(); Drain();
+                            Inside(checkButton, viewport, "Read-only check after scrolling a short management window");
+                            CloudShot(cloud, "14-manage-mail-dark-narrow-scrolled-150", 1.5);
                         }
                         else if (provider == 1) CloudShot(cloud, "09-manage-webdav-light", 1);
                         else CloudShot(cloud, "10-manage-yandex-dark", 1);
