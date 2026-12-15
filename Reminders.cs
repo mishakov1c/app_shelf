@@ -3491,6 +3491,7 @@ namespace AppShelf
                 Padding = new Thickness(6, 6, 10, 6), Margin = new Thickness(0, 0, 0, 5) };
             DockPanel row = new DockPanel();
             card.Child = row;
+            card.Tag = ReminderWidgetEntryId(slot);
             string time = slot.Due.ToString(slot.Overdue ? "dd.MM.yyyy HH:mm" : "HH:mm", CultureInfo.InvariantCulture);
             string description = slot.Expected.Title + " · " + time;
             if (slot.Skipped)
@@ -3829,157 +3830,56 @@ namespace AppShelf
             _openReminderToday();
         }
 
-        // A view of the very same day as the window. No private timer, storage,
-        // sync or completion logic. The host rejects commands from old placements.
-        internal sealed class ReminderWidgetCard : Border
+        private static DateTime ReminderWidgetClock() { return DateTime.Now; }
+
+        private static string ReminderWidgetEntryId(PlanSlot slot)
         {
-            private readonly MainWindow owner;
-            private readonly Func<Action, bool> run;
-            private readonly DockPanel header = new DockPanel();
-            private readonly Button add, overdue;
-            private readonly TextBlock tally = Text("", 12, WhiteBrush);
-            private readonly StackPanel rows = new StackPanel();
-            private readonly ScrollViewer scroll;
-            private DateTime displayedDay;
+            return slot.Expected.Repeat == "once" ? slot.Expected.Id : ReminderStore.OccurrenceId(slot.Expected, slot.Due);
+        }
 
-            private static Button Command(string key, string label)
+        private void OpenReminderWidgetOccurrence(PlanSlot slot)
+        {
+            string id = ReminderWidgetEntryId(slot);
+            ShowRemindersWindow();
+            if (_openReminderToday == null || _reminderDocument == null) return;
+            _openReminderToday();
+            DateTime today = DateTime.Now.Date;
+            var slots = BuildReminderPlan(_reminderDocument, today, null).Days[0].Slots.FindAll(x => !x.Completed && !x.Skipped);
+            int index = slots.FindIndex(x => ReminderWidgetEntryId(x) == id);
+            if (index < 0) return;
+            int limit;
+            if (!_planLimits.TryGetValue("active", out limit)) limit = 50;
+            if (index >= limit)
             {
-                Button button = ReminderNavigationTab("");
-                button.Padding = new Thickness(0);
-                button.MinHeight = 24;
-                button.BorderThickness = new Thickness(0);
-                button.Margin = new Thickness(0);
-                button.ToolTip = label;
-                System.Windows.Automation.AutomationProperties.SetAutomationId(button, "reminder-widget-" + key);
-                System.Windows.Automation.AutomationProperties.SetName(button, label);
-                return button;
+                _planLimits["active"] = index + 1;
+                UpdateReminderList();
             }
-
-            internal ReminderWidgetCard(MainWindow window, Func<Action, bool> execute)
+            Border target = FindReminderWidgetTarget(_remindersList, id);
+            if (target == null) return;
+            target.BorderBrush = AccentBrush;
+            target.BorderThickness = new Thickness(1);
+            target.Focusable = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(delegate
             {
-                owner = window;
-                run = execute;
-                SetResourceReference(BackgroundProperty, PluginWidgetView.CardBrushKey);
-                CornerRadius = new CornerRadius(12);
-                Padding = new Thickness(5, 4, 5, 4);
-                BorderBrush = StrokeBrush;
-                BorderThickness = new Thickness(1);
-                DockPanel body = new DockPanel();
-                Child = body;
-                DockPanel.SetDock(header, Dock.Top);
-                body.Children.Add(header);
-                add = Command("add", UiLanguage.T("Добавить напоминание", "Add reminder"));
-                add.Content = Text("+", 19, AccentBrush);
-                add.Width = 26;
-                add.SetResourceReference(Control.BackgroundProperty, PluginWidgetView.ActionBrushKey);
-                add.Click += delegate { run(delegate { if (owner._remindersCanSave) owner.EditReminder(null); }); };
-                DockPanel.SetDock(add, Dock.Right);
-                header.Children.Add(add);
-                Button open = Command("open", UiLanguage.T("Открыть напоминания на сегодня", "Open today's reminders"));
-                string title = UiLanguage.T("Сегодня ↗", "Today ↗");
-                TextBlock caption = Text(title, 13, AccentBrush);
-                caption.FontWeight = FontWeights.SemiBold;
-                open.Content = caption;
-                open.SizeChanged += delegate { caption.Text = open.ActualWidth < 78 ? "↗" : title; };
-                open.Click += delegate { run(delegate { owner.OpenReminderWidgetDay(false); }); };
-                header.Children.Add(open);
+                if (!target.IsVisible) return;
+                target.BringIntoView();
+                FocusManager.SetFocusedElement(FocusManager.GetFocusScope(target), target);
+                target.Focus();
+            }));
+        }
 
-                System.Windows.Automation.AutomationProperties.SetAutomationId(tally, "reminder-widget-progress");
-                Viewbox progress = new Viewbox { Height = 20, StretchDirection = StretchDirection.DownOnly, Child = tally };
-                DockPanel.SetDock(progress, Dock.Top);
-                body.Children.Add(progress);
-                overdue = Command("overdue", "");
-                overdue.Click += delegate { run(delegate { owner.OpenReminderWidgetDay(true); }); };
-                DockPanel.SetDock(overdue, Dock.Top);
-                body.Children.Add(overdue);
-                scroll = new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, CanContentScroll = false };
-                System.Windows.Automation.AutomationProperties.SetAutomationId(scroll, "reminder-widget-list");
-                FluentUi.StyleSettingsScroll(scroll);
-                body.Children.Add(scroll);
-            }
-
-            internal void AttachGrip(TextBlock grip)
+        private static Border FindReminderWidgetTarget(DependencyObject view, string id)
+        {
+            Border current = view as Border;
+            if (current != null && Object.Equals(current.Tag, id)) return current;
+            foreach (object child in LogicalTreeHelper.GetChildren(view))
             {
-                grip.Margin = new Thickness(2, 0, 0, 0);
-                DockPanel.SetDock(grip, Dock.Right);
-                header.Children.Insert(0, grip);
+                DependencyObject element = child as DependencyObject;
+                if (element == null) continue;
+                Border match = FindReminderWidgetTarget(element, id);
+                if (match != null) return match;
             }
-
-            private void Message(string message, Brush brush)
-            {
-                TextBlock notice = Text(message, 12, brush);
-                notice.TextWrapping = TextWrapping.Wrap;
-                notice.Margin = new Thickness(3);
-                rows.Children.Insert(0, notice);
-            }
-
-            private FrameworkElement TaskRow(PlanSlot slot)
-            {
-                DockPanel row = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
-                string time = slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture);
-                string description = time + " · " + slot.Expected.Title;
-                CheckBox mark = new CheckBox { Template = PlanCheckTemplate.Value, IsEnabled = owner._remindersCanSave,
-                    Width = 30, Height = 34, VerticalAlignment = VerticalAlignment.Center,
-                    Cursor = Cursors.Hand, ToolTip = UiLanguage.T("Выполнить: ", "Complete: ") + description };
-                System.Windows.Automation.AutomationProperties.SetName(mark, (string)mark.ToolTip);
-                System.Windows.Automation.AutomationProperties.SetAutomationId(mark, "reminder-widget-check");
-                mark.Checked += delegate
-                {
-                    if (!run(delegate
-                    {
-                        if (owner.ApplyReminderTaskActionsCore(new[] { slot.Expected }, "complete",
-                            DateTime.MinValue, true, slot)) return;
-                        Refresh();
-                        Message(UiLanguage.T("Не удалось изменить дело. Проверьте список.",
-                            "Could not change the task. Check the list."), FluentUi.Amber);
-                        scroll.ScrollToTop();
-                    })) mark.IsChecked = false;
-                };
-                row.Children.Add(mark);
-                StackPanel details = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                TextBlock clock = Text(time, 12, MutedBrush);
-                TextBlock title = Text(slot.Expected.Title, 13, WhiteBrush);
-                title.TextWrapping = TextWrapping.Wrap;
-                title.ToolTip = description;
-                details.Children.Add(clock);
-                details.Children.Add(title);
-                row.Children.Add(details);
-                return row;
-            }
-
-            internal void Refresh()
-            {
-                DateTime today = DateTime.Now.Date;
-                if (displayedDay != today) scroll.ScrollToTop();
-                displayedDay = today;
-                rows.Children.Clear();
-                add.IsEnabled = owner._remindersCanSave && owner._reminderDocument != null;
-                overdue.Visibility = Visibility.Collapsed;
-                if (owner._reminderDocument == null)
-                {
-                    tally.Text = UiLanguage.T("Нет данных", "No data");
-                    return;
-                }
-                ReminderPlan plan = BuildReminderPlan(owner._reminderDocument, today, null);
-                PlanDay day = plan.Days[0];
-                tally.Text = PlanTally(day);
-                tally.ToolTip = tally.Text;
-                tally.Foreground = day.Completed > 0 ? FluentUi.Green : MutedBrush;
-                if (plan.Overdue.Count != 0)
-                {
-                    string label = UiLanguage.T("Просроченные: ", "Overdue: ") + plan.Overdue.Count;
-                    overdue.ToolTip = label;
-                    System.Windows.Automation.AutomationProperties.SetName(overdue, label);
-                    overdue.Content = new Viewbox { StretchDirection = StretchDirection.DownOnly,
-                        Child = Text(label, 12, FluentUi.Amber) };
-                    overdue.Visibility = Visibility.Visible;
-                }
-                foreach (PlanSlot slot in day.Slots)
-                    if (!slot.Completed && !slot.Skipped) rows.Children.Add(TaskRow(slot));
-                if (rows.Children.Count == 0 && day.Slots.Count > 0)
-                    Message(UiLanguage.T("Невыполненных дел нет", "No unfinished tasks"), MutedBrush);
-            }
+            return null;
         }
 
         private void UpdateReminderList()
