@@ -5278,8 +5278,8 @@ namespace AppShelf
                 case YandexOAuthIssue.ClientId:
                     return UiLanguage.T("Укажите публичный Client ID приложения Яндекса.", "Enter the Yandex app's public Client ID.");
                 case YandexOAuthIssue.Port:
-                    return UiLanguage.T("Локальный порт недоступен. Выберите вход с кодом из браузера.",
-                        "The local port is unavailable. Choose the browser-code option.");
+                    return UiLanguage.T("Локальный порт недоступен. Закройте другие окна входа и попробуйте снова.",
+                        "The local port is unavailable. Close other sign-in windows and try again.");
                 case YandexOAuthIssue.Browser:
                     return UiLanguage.T("Не удалось открыть браузер по умолчанию.", "Could not open your default browser.");
                 case YandexOAuthIssue.Expired:
@@ -5302,7 +5302,7 @@ namespace AppShelf
         {
             bool dark = !(owner.Background == Brushes.White);
             var palette = new CloudPalette(dark);
-            Window dialog = NewCloudWindow(owner, UiLanguage.T("Вход на Яндекс Диск", "Yandex Disk sign-in"), 435, dark);
+            Window dialog = NewCloudWindow(owner, UiLanguage.T("Вход на Яндекс Диск", "Yandex Disk sign-in"), 370, dark);
             dialog.Tag = "YandexLogin";
             var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             FluentUi.StyleSettingsScroll(scroll);
@@ -5312,28 +5312,34 @@ namespace AppShelf
             body.Children.Add(palette.Label(UiLanguage.T(
                 "AppShelf откроет Яндекс в вашем браузере. Пароль Яндекса в AppShelf не вводится.",
                 "AppShelf opens Yandex in your browser. You do not enter your Yandex password in AppShelf."), 12, palette.Secondary));
-            body.Children.Add(palette.Label(UiLanguage.T("Публичный Client ID приложения", "Public app Client ID"), 12, palette.Secondary));
+            var developer = new StackPanel();
+            developer.Children.Add(palette.Label(UiLanguage.T("Публичный Client ID приложения", "Public app Client ID"), 12, palette.Secondary));
             var id = new TextBox { Text = publicClientId ?? "", MaxLength = 80, Tag = "YandexClientId",
                 MinHeight = 30, Margin = new Thickness(0, 2, 0, 8) };
             palette.StyleInput(id, UiLanguage.T("Публичный Client ID приложения", "Public app Client ID"));
-            body.Children.Add(id);
+            developer.Children.Add(id);
             var setup = palette.Button("YandexRegistration", UiLanguage.T("Где взять Client ID", "Where to find the Client ID"), false, true);
             setup.Click += delegate
             {
                 try { open(new Uri("https://yandex.ru/dev/id/doc/ru/register-auth")); }
                 catch (Exception error) { /* Only a fixed link leaves this dialog. */ id.ToolTip = YandexOAuthMessage(error); }
             };
-            body.Children.Add(setup);
+            developer.Children.Add(setup);
             bool builtIn = !String.IsNullOrWhiteSpace(publicClientId) &&
                 String.Equals(publicClientId, RegisteredYandexClientId, StringComparison.Ordinal);
-            bool builtInLoopback = builtIn && RegisteredYandexLoopbackVerified;
+            bool builtInLoopback = builtIn && RegisteredYandexLoopbackRegistered;
             var codeMode = new CheckBox { IsChecked = !builtInLoopback, Tag = "YandexCodeMode", Foreground = palette.Text,
                 Content = UiLanguage.T("Ввести код из браузера вместо автоматического возврата",
                     "Enter a browser code instead of returning automatically"),
                 Margin = new Thickness(0, 10, 0, 5) };
             body.Children.Add(codeMode);
             var redirect = palette.Label("", 12, palette.Secondary);
-            body.Children.Add(redirect);
+            developer.Children.Add(redirect);
+            if (builtIn)
+                body.Children.Add(new Expander { Tag = "YandexDeveloperOptions", Header = UiLanguage.T(
+                    "Параметры для разработчика", "Developer options"), Foreground = palette.Secondary,
+                    Content = developer, Margin = new Thickness(0, 2, 0, 5) });
+            else body.Children.Add(developer);
             var codeInput = new PasswordBox { Tag = "YandexOneTimeCode", MaxLength = 1024, MinHeight = 30,
                 Margin = new Thickness(0, 3, 0, 6), Visibility = Visibility.Collapsed };
             System.Windows.Automation.AutomationProperties.SetName(codeInput,
@@ -5363,6 +5369,10 @@ namespace AppShelf
             YandexOAuthGrant grant = null;
             Action refresh = delegate
             {
+                bool currentBuiltIn = String.Equals(id.Text.Trim(), RegisteredYandexClientId, StringComparison.Ordinal);
+                bool codeAvailable = !currentBuiltIn || RegisteredYandexCodeRegistered;
+                codeMode.Visibility = codeAvailable ? Visibility.Visible : Visibility.Collapsed;
+                if (!codeAvailable) codeMode.IsChecked = false;
                 bool screen = codeMode.IsChecked == true;
                 redirect.Text = UiLanguage.T("Адрес возврата в регистрации: ", "Registered redirect address: ") +
                     (screen ? YandexOAuthAttempt.ScreenRedirect : YandexOAuthAttempt.LoopbackRedirect);
@@ -5444,12 +5454,13 @@ namespace AppShelf
 
         private enum CloudMode { Setup, Preview, Manage, Folder, Credentials }
         private const int MailCloud = 0, WebDavCloud = 1, DiskCloud = 2;
-        // A public Client ID belongs to the AppShelf owner's registration. It is
-        // intentionally empty until that registration exists, never a secret.
-        private static readonly string RegisteredYandexClientId = "";
-        // Enable automatic loopback only after the exact callback has been
-        // registered and verified for this Client ID. Code-only works without it.
-        private static readonly bool RegisteredYandexLoopbackVerified = false;
+        // Public identifier from AppShelf's app registration. Never use or
+        // store a Client secret in a desktop binary.
+        private static readonly string RegisteredYandexClientId = "f1a3012caaaa403ebb81f439ebcdc9e7";
+        // The public app metadata confirms the exact loopback callback.
+        // Do not offer an unregistered screen-code redirect for this Client ID.
+        private static readonly bool RegisteredYandexLoopbackRegistered = true;
+        private static readonly bool RegisteredYandexCodeRegistered = false;
 
         private static int CloudProviderIndex(ReminderSyncSettings settings)
         {
@@ -5718,13 +5729,16 @@ namespace AppShelf
         {
             if (_reminderSyncWindow != null) { _reminderSyncWindow.Activate(); return; }
             string profile = ConfigStore.DirectoryPath;
-            string bound;
-            try { bound = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore s) { return s.ReadSyncBinding(); }); }
-            catch (Exception error)
+            string bound = null;
+            bool canMerge = ReminderStore.SupportsHistoryQueries;
+            if (canMerge)
             {
-                ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
-                SetReminderSyncStatus(SafeReminderSyncError(error), false);
-                return;
+                try { bound = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore s) { return s.ReadSyncBinding(); }); }
+                catch (Exception error)
+                {
+                    ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
+                    canMerge = false;
+                }
             }
             ReminderSyncSettings persisted = ReminderSyncSettings.Load();
             ReminderSyncSettings saved = persisted;
@@ -6058,7 +6072,17 @@ namespace AppShelf
                                 }, UiLanguage.T("Не удалось подготовить просмотр: ", "Could not prepare preview: "));
                             });
                         });
-                    test.IsEnabled = next.IsEnabled = ready;
+                    test.IsEnabled = ready;
+                    next.IsEnabled = ready && canMerge;
+                    if (!canMerge)
+                    {
+                        var storage = palette.Label(UiLanguage.T(
+                            "Для объединения нужна база SQLite. AppShelf подготавливает её при обычном запуске. Перезапустите приложение; здесь пока можно проверить папку.",
+                            "Merging requires the SQLite database. AppShelf prepares it at startup. Restart the app; you can still check the folder here."),
+                            12, palette.Secondary);
+                        storage.Tag = "CloudStorageUnavailable";
+                        body.Children.Add(storage);
+                    }
                     footer.Children.Add(test); footer.Children.Add(next);
                 }
                 else if (mode == CloudMode.Preview)

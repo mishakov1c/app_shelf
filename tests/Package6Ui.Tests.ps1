@@ -1212,7 +1212,8 @@ public static class Package6Tests
 
     private const string OAuthFixtureId = "appshelf-fixture-client-only";
     private const string OAuthFixtureAccess = "synthetic-access-no-network";
-    private static Uri FixtureAuthorize, FixtureMail;
+    private static volatile Uri FixtureAuthorize;
+    private static Uri FixtureMail;
     private static int OAuthFixturePosts;
 
     internal static void OpenYandexFixture(Uri uri) { FixtureAuthorize = uri; }
@@ -1239,7 +1240,9 @@ public static class Package6Tests
             request["code_challenge_method"] == "S256" && request["state"].Length == 43 &&
             !request.ContainsKey("optional_scope") && !request.ContainsKey("device_id"), "Incorrect authorization request");
         Assert(token.Count == 4 && token["grant_type"] == "authorization_code" && token["code"] == "424242" &&
-            token["client_id"] == OAuthFixtureId && token["code_verifier"].Length == 43 &&
+            token["client_id"] == request["client_id"] &&
+            (token["client_id"] == OAuthFixtureId || token["client_id"] == "f1a3012caaaa403ebb81f439ebcdc9e7") &&
+            token["code_verifier"].Length == 43 &&
             YandexOAuthAttempt.Challenge(token["code_verifier"]) == request["code_challenge"] &&
             !token.ContainsKey("client_secret"), "PKCE exchange is not bound to the browser attempt");
         System.Threading.Interlocked.Increment(ref OAuthFixturePosts);
@@ -1412,22 +1415,38 @@ public static class Package6Tests
             DriveCloudModal("Вход на Яндекс Диск", delegate { Click(CloudTag<Button>(dialog, "CloudYandexSignIn")); }, delegate(Window login)
             {
                 var id = CloudTag<TextBox>(login, "YandexClientId");
-                id.Text = OAuthFixtureId;
+                Assert(id.Text == "f1a3012caaaa403ebb81f439ebcdc9e7" && !id.IsVisible,
+                    "Standard browser sign-in requires entering a Client ID or does not use the registered ID");
                 var mode = CloudTag<CheckBox>(login, "YandexCodeMode");
-                Assert(mode.IsChecked == true, "Unregistered default must use the documented code path");
-                Click(CloudTag<Button>(login, "YandexStart")); Drain();
-                Assert(FixtureAuthorize != null && OAuthFields(FixtureAuthorize.Query)["redirect_uri"] ==
-                    YandexOAuthAttempt.ScreenRedirect, "Unexpected browser redirect");
+                Assert(mode.IsChecked == false && !mode.IsVisible,
+                    "A registered loopback-only application exposes an unavailable callback");
+                WaitCloud(login, delegate { return FixtureAuthorize != null; }, "automatic browser start");
+                var request = OAuthFields(FixtureAuthorize.Query);
+                Assert(request["client_id"] == "f1a3012caaaa403ebb81f439ebcdc9e7" && request["redirect_uri"] == YandexOAuthAttempt.LoopbackRedirect,
+                    "Registered browser flow uses the wrong client or redirect");
                 if (cancellation) { CloudShot(login, "04-yandex-browser-pending", 1.25); return; }
-                CloudTag<PasswordBox>(login, "YandexOneTimeCode").Password = "424242";
-                Click(CloudTag<Button>(login, "YandexRedeem"));
-                WaitCloud(login, delegate { return !login.IsVisible; }, "one-time code");
-                Assert(OAuthFixturePosts == 1, "Expected exactly one synthetic token exchange");
+                var callback = new Uri(request["redirect_uri"]);
+                var reply = Task.Run(delegate { return CallbackWith(callback.Port,
+                    callback.AbsolutePath + "?code=424242&state=" + request["state"], callback.Authority); });
+                WaitCloud(login, delegate { return !login.IsVisible; }, "loopback browser callback");
+                Assert(reply.Wait(3000) && reply.Result.StartsWith("HTTP/1.1 200") &&
+                    !reply.Result.Contains(request["state"]) && OAuthFixturePosts == 1,
+                    "Expected synthetic browser callback and exactly one protected token exchange");
             });
             if (cancellation)
             {
                 Assert(OAuthFixturePosts == 0 && !File.Exists(ReminderSyncSettings.FilePath),
                     "Cancelling Yandex attempted to exchange or save credentials");
+                DateTime releaseDeadline = DateTime.UtcNow.AddSeconds(3);
+                bool listenerReleased = false;
+                do
+                {
+                    var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, YandexOAuthAttempt.CallbackPort);
+                    try { probe.ExclusiveAddressUse = true; probe.Start(); listenerReleased = true; }
+                    catch (System.Net.Sockets.SocketException) { Drain(); System.Threading.Thread.Sleep(20); }
+                    finally { probe.Stop(); }
+                } while (!listenerReleased && DateTime.UtcNow < releaseDeadline);
+                Assert(listenerReleased, "Cancelling the modal left the loopback listener running");
                 return;
             }
             CloudTag<TextBox>(dialog, "CloudFolder").Text = "Family/AppShelf";
@@ -4610,15 +4629,33 @@ public static class Package6Tests
                     old.Save();
                     ReminderSyncHealth.Pause(true);
                     string original = File.ReadAllText(file);
-                    MainWindow w = Open();
+                    var previousStore = ReminderStore.SelectBackend(new JsonReminderStore(
+                        Path.Combine(ConfigStore.DirectoryPath, "legacy-cloud-window-fixture.json")));
+                    MainWindow w = null;
                     try
                     {
+                        w = Open();
                         OpenCloudFromSettings(w, en ? "Cloud connection" : "Подключение облака", delegate(Window cloud)
                         {
                             var folder = CloudTag<TextBox>(cloud, "CloudFolder");
                             var secret = CloudTag<PasswordBox>(cloud, "CloudAppPassword");
                             Assert(folder.Text == "Семья/AppShelf Old" && secret.Password.Length == 0,
                                 "Existing Mail account is not a short name or displays a password");
+                            Assert(!ReminderStore.UsesProfileDatabase && !CloudTag<Button>(cloud, "CloudContinue").IsEnabled &&
+                                CloudTag<TextBlock>(cloud, "CloudStorageUnavailable").Text.Contains("SQLite"),
+                                "Legacy JSON incorrectly permits merge or does not identify the storage requirement");
+                            CloudStoreMock.Active = new CloudStoreMock("webdav");
+                            try
+                            {
+                                var status = CloudTag<TextBlock>(cloud, "CloudStatus");
+                                Click(CloudTag<Button>(cloud, "CloudCheck"));
+                                WaitCloud(cloud, delegate { return status.Text.Contains(en ? "readable" : "доступна для чтения"); },
+                                    "legacy JSON read-only connection check");
+                                Assert(CloudStoreMock.ReadAttempts == 1 && CloudStoreMock.ObjectReads == 0 &&
+                                    CloudStoreMock.Writes == 0 && !ReminderStore.UsesProfileDatabase &&
+                                    File.ReadAllText(file) == original, "Checking legacy JSON migrated, wrote, or replaced its profile");
+                            }
+                            finally { CloudStoreMock.Active = null; }
                             var unchanged = MainWindow.ReadReminderSyncForm(0, folder.Text,
                                 CloudTag<TextBox>(cloud, "CloudLogin").Text, "", old, null);
                             Assert(unchanged.FolderUrl == mail && unchanged.ProtectedPassword == old.ProtectedPassword,
@@ -4656,7 +4693,12 @@ public static class Package6Tests
                         Assert(File.ReadAllText(file) == original && Load().CheckBetaUpdates,
                             "Dismissing cloud form rewrote beta.3 credentials or unrelated options");
                     }
-                    finally { w.Close(); UiLanguage.BeginSession(UiLanguage.Russian, "ru-RU"); }
+                    finally
+                    {
+                        if (w != null) w.Close();
+                        ReminderStore.SelectBackend(previousStore);
+                        UiLanguage.BeginSession(UiLanguage.Russian, "ru-RU");
+                    }
                 }
             }
             finally { if (previous == null) File.Delete(file); else File.WriteAllBytes(file, previous); }
