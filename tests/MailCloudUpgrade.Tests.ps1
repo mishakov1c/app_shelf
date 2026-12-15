@@ -1,8 +1,6 @@
 # Exercise the public beta.2 EXE and the candidate using one disposable Windows profile.
-param([string]$Worker = '', [string]$Binary = '', [string]$ExpectedProfile = '', [string]$FixtureDay = '')
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
-    if ($Worker) { throw 'Worker only allowed in GitHub-hosted CI.' }
     Write-Output 'SKIP: Mail profile transition requires a fresh GitHub-hosted Windows VM.'
     return
 }
@@ -22,85 +20,129 @@ $profileRoot = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolde
 $localRoot = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'AppShelf'
 $fixtureFolder = 'https://webdav.cloud.mail.ru/Family/Legacy%20Archive'
 $fixtureUser = 'mail-transition@example.invalid'
-$day = if ($FixtureDay) { [DateTime]::ParseExact($FixtureDay, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } else { [DateTime]::Today }
-$fixtureDue = $day.AddDays(-1).AddHours(8).ToString("yyyy-MM-dd'T'HH:mm:ss")
-$fixtureCompleted = $day.AddDays(-1).AddHours(9).ToString("yyyy-MM-dd'T'HH:mm:ss")
-$fixtureId = '5c79dccc-208c-4c7e-9017-5063e64b0311'
+$day = [DateTime]::Today.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+$source = @'
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Reflection;
+using AppShelf;
 
-if ($Worker) {
-    Assert ($profileRoot -eq $ExpectedProfile) 'Worker profile mismatch'
-    $hostAssembly = [Reflection.Assembly]::LoadFrom($Binary)
-    $static = [Reflection.BindingFlags]'Static,Public,NonPublic'
-    $instance = [Reflection.BindingFlags]'Instance,Public,NonPublic'
-    function Host-Type([string]$name) { return $hostAssembly.GetType("AppShelf.$name", $true) }
-    $config = Host-Type 'ConfigStore'
-    $configType = Host-Type 'AppConfig'
-    Assert ($config.GetProperty('DirectoryPath', $static).GetValue($null, $null) -eq $profileRoot -and
-        $config.GetProperty('LocalDataDirectory', $static).GetValue($null, $null) -eq $localRoot) 'Product assembly uses a different profile'
-    $settings = Host-Type 'ReminderSyncSettings'
-    $backendType = Host-Type 'SqliteProfileReminderStore'
-    $reminders = Host-Type 'ReminderStore'
-    $create = $backendType.GetMethod('ForStartup', $static, $null, [type[]]@([string]), $null)
-    $backend = $create.Invoke($null, [object[]]@($profileRoot))
-    $null = $reminders.GetMethod('SelectBackend', $static).Invoke($null, [object[]]@($backend))
-    Assert ($reminders.GetProperty('UsesProfileDatabase', $static).GetValue($null, $null)) 'Native SQLite is not active'
-    $status = [object[]]@($null, $false)
-    $doc = $reminders.GetMethod('Load').Invoke($null, $status)
-    Assert ($status[1] -eq $true -and $null -eq $status[0]) 'Reminder database could not be loaded safely'
+internal static class MailCloudUpgradeProbe
+{
+    private const BindingFlags Static = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+    private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    private const string Folder = "https://webdav.cloud.mail.ru/Family/Legacy%20Archive";
+    private const string User = "mail-transition@example.invalid";
+    private const string Password = "only-synthetic";
+    private const string PastId = "5c79dccc-208c-4c7e-9017-5063e64b0311";
+    private static readonly Assembly App = typeof(ConfigStore).Assembly;
+    private static readonly Type Settings = TypeOf("ReminderSyncSettings");
 
-    if ($Worker -eq 'seed-beta2') {
-        Assert ((Get-Item -LiteralPath $Binary).VersionInfo.ProductVersion -eq '2.36.0-beta.2') 'Unexpected old product version'
-        Assert ($doc.Reminders.Count -eq 0) 'Upgrade seed is not empty'
-        $c = [Activator]::CreateInstance($configType)
-        $c.CloseToTray = $false; $c.ShowNetwork = $false; $c.ShowWeather = $false
-        $c.AutomaticBackupsEnabled = $false; $c.RdpKeepAwake = $false
-        $c.AutoCheckCoreUpdates = $false; $c.AutoCheckPluginUpdates = $false; $c.AutoCheckUpdatesAtStartup = $false
-        $c.CheckBetaUpdates = $true; $c.WeatherCity = 'Mail upgrade fixture'
-        $config.GetMethod('Save', [type[]]@($configType)).Invoke($null, [object[]]@($c))
-        $account = [Activator]::CreateInstance($settings, $true)
-        $settings.GetField('Provider').SetValue($account, 'webdav')
-        $settings.GetField('Username').SetValue($account, $fixtureUser)
-        $settings.GetField('FolderUrl').SetValue($account, $fixtureFolder)
-        $protected = (Host-Type 'ReminderSyncSecret').GetMethod('Protect', $static).Invoke($null, [object[]]@('only-synthetic'))
-        $settings.GetField('ProtectedPassword').SetValue($account, $protected)
-        $settings.GetMethod('Save', $instance).Invoke($account, $null)
-        (Host-Type 'ReminderSyncHealth').GetMethod('Pause', $static).Invoke($null, [object[]]@($true))
-        $itemType = Host-Type 'ReminderItem'
-        $past = [Activator]::CreateInstance($itemType)
-        $past.Id = $fixtureId; $past.Title = 'Previous completed reminder'; $past.Repeat = 'once'
-        $past.DueLocal = $fixtureDue; $past.Active = $false; $past.TaskCompleted = $true
-        $past.OriginalDueLocal = $fixtureDue; $past.CompletedLocal = $fixtureCompleted
-        $doc.Reminders.Add($past)
-        $next = [Activator]::CreateInstance($itemType)
-        $next.Id = '177fe70c-5395-4546-8f33-a726a6575943'; $next.Title = 'Future reminder'
-        $next.DueLocal = $day.AddDays(2).AddHours(8).ToString("yyyy-MM-dd'T'HH:mm:ss")
-        $doc.Reminders.Add($next)
-        $reminders.GetMethod('Save').Invoke($null, [object[]]@($doc))
-    } elseif ($Worker -eq 'verify-candidate') {
-        $state = [object[]]@($null, $false)
-        $c = $config.GetMethod('Load').Invoke($null, $state)
-        Assert ($state[1] -eq $true -and $null -eq $state[0] -and $c.CheckBetaUpdates -and
-            $c.WeatherCity -eq 'Mail upgrade fixture' -and -not $c.AutoCheckCoreUpdates) 'Existing app/update preferences changed'
-        $old = $settings.GetMethod('Load', $static).Invoke($null, $null)
-        Assert ($null -ne $old -and $old.Provider -eq 'webdav' -and $old.Username -eq $fixtureUser -and
-            $old.FolderUrl -eq $fixtureFolder -and
-            $settings.GetProperty('Password', $instance).GetValue($old, $null) -eq 'only-synthetic') 'Mail target or DPAPI app password changed'
-        $healthType = Host-Type 'ReminderSyncHealth'
-        $health = $healthType.GetMethod('Read', $static).Invoke($null, $null)
-        Assert ($healthType.GetField('Paused', $instance).GetValue($health)) 'Manual sync preference changed'
-        $past = @($doc.Reminders | Where-Object Id -eq $fixtureId)
-        $next = @($doc.Reminders | Where-Object Title -eq 'Future reminder')
-        Assert ($doc.Reminders.Count -eq 2 -and $past.Count -eq 1 -and $past[0].TaskCompleted -eq $true -and
-            $past[0].OriginalDueLocal -eq $fixtureDue -and $past[0].CompletedLocal -eq $fixtureCompleted -and
-            $next.Count -eq 1 -and $next[0].Active) 'Existing reminder history or schedule changed'
-        $mail = Host-Type 'ReminderMailFolder'
-        $display = $mail.GetMethod('Display', $static).Invoke($null, [object[]]@($old.FolderUrl))
-        $same = $mail.GetMethod('ToAddress', $static).Invoke($null, [object[]]@($display, $old.FolderUrl))
-        Assert ($display -eq 'Family/Legacy Archive' -and $same -ceq $fixtureFolder) 'Beta.2 path does not round-trip under short display'
-    } else { throw "Unknown worker: $Worker" }
-    Write-Output "PASS: $Worker used ProductVersion $((Get-Item -LiteralPath $Binary).VersionInfo.ProductVersion)"
-    return
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static Type TypeOf(string name) { return App.GetType("AppShelf." + name, true); }
+
+    private static object Call(Type type, string name, object target, BindingFlags flags, params object[] args)
+    {
+        MethodInfo method = type.GetMethod(name, flags);
+        if (method == null) throw new MissingMethodException(type.FullName, name);
+        return method.Invoke(target, args);
+    }
+
+    private static void ReadPreferences()
+    {
+        string warning;
+        bool save;
+        AppConfig config = ConfigStore.Load(out warning, out save);
+        Check(save && warning == null && config.CheckBetaUpdates && config.AutoCheckCoreUpdates == false &&
+            config.WeatherCity == "Mail upgrade fixture", "Existing app/update preferences changed");
+        object old = Call(Settings, "Load", null, Static);
+        Check(old != null && (string)Settings.GetField("FolderUrl").GetValue(old) == Folder &&
+            (string)Settings.GetField("Username").GetValue(old) == User &&
+            (string)Settings.GetField("Provider").GetValue(old) == "webdav" &&
+            (string)Settings.GetProperty("Password", Instance).GetValue(old, null) == Password,
+            "Mail target or DPAPI app password changed");
+        Type health = TypeOf("ReminderSyncHealth");
+        Check((bool)health.GetField("Paused", Instance).GetValue(Call(health, "Read", null, Static)),
+            "Manual sync preference changed");
+        Type mail = TypeOf("ReminderMailFolder");
+        string display = (string)Call(mail, "Display", null, Static, Folder);
+        Check(display == "Family/Legacy Archive" && (string)Call(mail, "ToAddress", null, Static, display, Folder) == Folder,
+            "Beta.2 path does not round-trip under short display");
+    }
+
+    [STAThread]
+    internal static int Main(string[] args)
+    {
+        try
+        {
+            Check(Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+                Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted", "Probe restricted to hosted CI.");
+            Check(args.Length == 4 && ConfigStore.DirectoryPath == args[1] && ConfigStore.LocalDataDirectory == args[2],
+                "Product assembly uses a different profile");
+            DateTime day = DateTime.ParseExact(args[3], "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string due = ReminderStore.ToValue(day.AddDays(-1).AddHours(8));
+            string done = ReminderStore.ToValue(day.AddDays(-1).AddHours(9));
+            string version = FileVersionInfo.GetVersionInfo(App.Location).ProductVersion;
+            MethodInfo start = TypeOf("SqliteProfileReminderStore").GetMethod("ForStartup", Static, null,
+                new[] { typeof(string) }, null);
+            object store = start.Invoke(null, new object[] { ConfigStore.DirectoryPath });
+            Call(typeof(ReminderStore), "SelectBackend", null, Static, store);
+            Check((bool)typeof(ReminderStore).GetProperty("UsesProfileDatabase", Static).GetValue(null, null),
+                "Native SQLite is not active");
+            string warning;
+            bool save;
+            ReminderDocument doc = ReminderStore.Load(out warning, out save);
+            Check(save && warning == null, "Reminder database could not be loaded safely");
+
+            if (args[0] == "seed-beta2")
+            {
+                Check(version == "2.36.0-beta.2" && doc.Reminders.Count == 0, "Unexpected beta.2 executable or nonempty seed");
+                ConfigStore.Save(new AppConfig {
+                    CloseToTray = false, ShowNetwork = false, ShowWeather = false, AutomaticBackupsEnabled = false,
+                    RdpKeepAwake = false, AutoCheckCoreUpdates = false, AutoCheckPluginUpdates = false,
+                    AutoCheckUpdatesAtStartup = false, CheckBetaUpdates = true, WeatherCity = "Mail upgrade fixture"
+                });
+                object account = Activator.CreateInstance(Settings, true);
+                Settings.GetField("Provider").SetValue(account, "webdav");
+                Settings.GetField("Username").SetValue(account, User);
+                Settings.GetField("FolderUrl").SetValue(account, Folder);
+                Settings.GetField("ProtectedPassword").SetValue(account, Call(TypeOf("ReminderSyncSecret"), "Protect", null, Static, Password));
+                Call(Settings, "Save", account, Instance);
+                Call(TypeOf("ReminderSyncHealth"), "Pause", null, Static, true);
+                doc.HistoryStartedLocal = ReminderStore.ToValue(day.AddDays(-3));
+                doc.Reminders.Add(new ReminderItem {
+                    Id = PastId, Title = "Previous completed reminder", Repeat = "once", Active = false, TaskCompleted = true,
+                    DueLocal = due, OriginalDueLocal = due, CompletedLocal = done
+                });
+                doc.Reminders.Add(new ReminderItem {
+                    Id = "177fe70c-5395-4546-8f33-a726a6575943", Title = "Future reminder",
+                    DueLocal = ReminderStore.ToValue(day.AddDays(2).AddHours(8))
+                });
+                ReminderStore.Save(doc);
+            }
+            else if (args[0] == "verify-candidate")
+            {
+                ReadPreferences();
+                ReminderItem past = doc.Reminders.SingleOrDefault(x => x.Id == PastId);
+                ReminderItem next = doc.Reminders.SingleOrDefault(x => x.Id == "177fe70c-5395-4546-8f33-a726a6575943");
+                Check(doc.Reminders.Count == 2 && past != null && past.TaskCompleted == true &&
+                    past.OriginalDueLocal == due && past.CompletedLocal == done && next != null && next.Active,
+                    "Existing reminder history or schedule changed");
+            }
+            else throw new InvalidOperationException("Unknown probe phase");
+            Console.WriteLine("PASS: " + args[0] + " used ProductVersion " + version);
+            return 0;
+        }
+        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+    }
 }
+'@
 
 $versioned = Join-Path (Split-Path $PSScriptRoot -Parent) 'AppShelf.exe'
 Assert (Test-Path -LiteralPath $versioned -PathType Leaf) 'Current compiled AppShelf.exe is missing'
@@ -114,9 +156,18 @@ Assert (-not (Get-Process -Name AppShelf -ErrorAction SilentlyContinue)) 'Refusi
 $temp = Join-Path $env:RUNNER_TEMP ('AppShelf-Mail-Transition-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($temp)
 $baseExe = Join-Path $temp 'AppShelf.exe'
-$ps = Join-Path $PSHOME 'powershell.exe'
+$candidateDirectory = Join-Path $temp 'candidate'
+$candidateExe = Join-Path $candidateDirectory 'AppShelf.exe'
+$sourcePath = Join-Path $temp 'MailCloudUpgradeProbe.cs'
+[IO.File]::WriteAllText($sourcePath, $source)
+$framework = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
+$csc = Join-Path $framework 'csc.exe'
+function Build-Probe([string]$product, [string]$output) {
+    & $csc /nologo /target:exe /platform:anycpu /warnaserror+ "/out:$output" "/r:$product" /r:System.dll /r:System.Core.dll "/r:$framework\WPF\WindowsBase.dll" "/r:$framework\WPF\PresentationCore.dll" "/r:$framework\WPF\PresentationFramework.dll" $sourcePath
+    Assert ($LASTEXITCODE -eq 0) "Could not compile a probe against ProductVersion $((Get-Item -LiteralPath $product).VersionInfo.ProductVersion)"
+}
 function Run-Worker([string]$phase, [string]$exe) {
-    & $ps -NoProfile -STA -ExecutionPolicy Bypass -File $PSCommandPath -Worker $phase -Binary $exe -ExpectedProfile $profileRoot -FixtureDay ($day.ToString("yyyy-MM-dd"))
+    & $exe $phase $profileRoot $localRoot $day
     Assert ($LASTEXITCODE -eq 0) "Worker failed: $phase"
 }
 function Run-Application([string]$exe) {
@@ -149,13 +200,19 @@ try {
     $asset = Get-Item -LiteralPath $baseExe
     Assert ($asset.Length -eq 1953792 -and
         (Get-Sha256 $baseExe) -ieq 'b6de7103d9a2db976259abb855e0a2e876d588fad6a78b04b6870f2b64b40975') 'Published beta.2 EXE integrity mismatch'
-    Run-Worker 'seed-beta2' $baseExe
+    [void][IO.Directory]::CreateDirectory($candidateDirectory)
+    Copy-Item -LiteralPath $versioned -Destination $candidateExe
+    $oldProbe = Join-Path $temp 'MailCloudUpgradeProbe.exe'
+    $newProbe = Join-Path $candidateDirectory 'MailCloudUpgradeProbe.exe'
+    Build-Probe $baseExe $oldProbe
+    Build-Probe $candidateExe $newProbe
+    Run-Worker 'seed-beta2' $oldProbe
     Assert (Test-Path -LiteralPath (Join-Path $profileRoot 'reminders.sqlite')) 'Old product did not persist a SQLite profile'
     $mailFile = Join-Path $profileRoot 'reminders-sync.json'
     $stored = [IO.File]::ReadAllText($mailFile)
     Run-Application $baseExe
-    Run-Application $versioned
-    Run-Worker 'verify-candidate' $versioned
+    Run-Application $candidateExe
+    Run-Worker 'verify-candidate' $newProbe
     Assert (([IO.File]::ReadAllText($mailFile)) -ceq $stored) 'Update rewrote the beta.2 cloud configuration'
     Write-Output 'PASS: published beta.2 to candidate preserves actual SQLite history, preferences and the exact Mail cloud configuration.'
 } finally {
