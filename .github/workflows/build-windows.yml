@@ -138,7 +138,8 @@ jobs:
           }
 
       - name: Upload synthetic WPF reminder widget screenshots
-        if: ${{ github.ref == 'refs/heads/feature/reminder-widget-compact' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        if: >-
+          ${{ github.ref == 'refs/heads/feature/reminder-widget-compact' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-reminder-widget-WPF-${{ github.sha }}

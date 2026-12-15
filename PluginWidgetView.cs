@@ -2095,6 +2095,7 @@ namespace AppShelf
                 TextBlock caption = Text(title, 13, WhiteBrush);
                 caption.FontWeight = FontWeights.SemiBold;
                 open.Content = caption;
+                open.MinWidth = 20;
                 open.HorizontalAlignment = HorizontalAlignment.Left;
                 open.SizeChanged += delegate { caption.Text = header.ActualWidth < 118 ? "↗" : title; };
                 header.SizeChanged += delegate { caption.Text = header.ActualWidth < 118 ? "↗" : title; };
