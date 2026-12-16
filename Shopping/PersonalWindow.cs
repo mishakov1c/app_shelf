@@ -43,20 +43,20 @@ namespace AppShelf.Shopping
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(152) });
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var left = new DockPanel { Margin = new Thickness(0, 0, 12, 0) };
-            Dock(left, Button(T("+ Список", "+ List"), NewList), Dock.Top);
+            Put(left, Button(T("+ Список", "+ List"), NewList), Dock.Top);
             left.Children.Add(Scroll(lists)); root.Children.Add(left);
             var right = new DockPanel(); Grid.SetColumn(right, 1); root.Children.Add(right);
             var top = new DockPanel();
             var local = Button("○", delegate { MessageBox.Show(this, T("Данные хранятся на этом устройстве.", "Data stays on this device."), Title); });
             local.ToolTip = T("На этом устройстве", "On this device");
             AutomationProperties.SetName(local, (string)local.ToolTip);
-            Dock(top, local, Dock.Right);
+            Put(top, local, Dock.Right);
             heading.FontSize = 20; heading.FontWeight = FontWeights.SemiBold;
             heading.TextTrimming = TextTrimming.CharacterEllipsis; heading.VerticalAlignment = VerticalAlignment.Center;
-            top.Children.Add(heading); Dock(right, top, Dock.Top);
+            top.Children.Add(heading); Put(right, top, Dock.Top);
             var input = new DockPanel { Margin = new Thickness(0, 9, 0, 10) };
-            Dock(input, Button(T("Добавить", "Add"), Add), Dock.Right);
-            Dock(input, Button(T("С количеством…", "With quantity…"), delegate {
+            Put(input, Button(T("Добавить", "Add"), Add), Dock.Right);
+            Put(input, Button(T("С количеством…", "With quantity…"), delegate {
                 if (Current == null) return;
                 string value, quantity;
                 if (Edit(T("Добавить товар", "Add item"), entry.Text, "", out value, out quantity))
@@ -71,13 +71,13 @@ namespace AppShelf.Shopping
             entry.Padding = new Thickness(7, 4, 7, 4);
             AutomationProperties.SetName(entry, T("Название товара", "Item title"));
             entry.KeyDown += delegate(object s, KeyEventArgs e) { if (e.Key == Key.Enter) { e.Handled = true; Add(); } };
-            input.Children.Add(entry); Dock(right, input, Dock.Top);
+            input.Children.Add(entry); Put(right, input, Dock.Top);
             var bottom = new DockPanel();
             undo.Content = T("Отменить", "Undo"); undo.Visibility = Visibility.Collapsed;
             undo.Click += delegate { Undo(); };
-            Dock(bottom, undo, Dock.Right);
+            Put(bottom, undo, Dock.Right);
             status.TextWrapping = TextWrapping.Wrap; status.Foreground = muted;
-            bottom.Children.Add(status); Dock(right, bottom, Dock.Bottom);
+            bottom.Children.Add(status); Put(right, bottom, Dock.Bottom);
             right.Children.Add(Scroll(rows)); Content = root;
             try { board = store.Snapshot(); Paint(); }
             catch (Exception) { status.Text = T("Не удалось открыть списки. Данные не изменены.", "Could not open lists. Data was not changed."); }
@@ -85,7 +85,7 @@ namespace AppShelf.Shopping
 
         private static Brush Brush(string value) { return (Brush)new BrushConverter().ConvertFromString(value); }
         private string T(string ru, string english) { return en ? english : ru; }
-        private static void Dock(DockPanel p, UIElement e, Dock side) { DockPanel.SetDock(e, side); p.Children.Add(e); }
+        private static void Put(DockPanel p, UIElement e, Dock side) { DockPanel.SetDock(e, side); p.Children.Add(e); }
         private static ScrollViewer Scroll(Panel panel) { return new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; }
         private Button Button(string title, Action action)
         {
@@ -207,7 +207,7 @@ namespace AppShelf.Shopping
                 var ids = purchased.Select(x => x.Id).ToArray();
                 ChangeCurrent(l => l.Items.RemoveAll(x => x.Purchased && ids.Contains(x.Id)));
             });
-            clear.IsEnabled = purchased.Length != 0; Dock(section, clear, Dock.Right);
+            clear.IsEnabled = purchased.Length != 0; Put(section, clear, Dock.Right);
             section.Children.Add(Button((current.Collapsed ? "› " : "⌄ ") + T("Куплено", "Purchased") + " · " + purchased.Length,
                 delegate { ChangeCurrent(x => x.Collapsed = !x.Collapsed); }));
             rows.Children.Add(section);
@@ -223,7 +223,7 @@ namespace AppShelf.Shopping
                 if (Change(b => b.Lists.Single(l => l.Id == listId).Items.Single(x => x.Id == item.Id).Purchased = box.IsChecked == true) && box.IsChecked == true)
                 { purchaseList = listId; purchaseItem = item.Id; status.Text = T("Отмечено купленным", "Marked purchased"); undo.Visibility = Visibility.Visible; }
             };
-            Dock(row, box, Dock.Left);
+            Put(row, box, Dock.Left);
             var menu = Menu(T("Изменить", "Edit"), delegate {
                 string value, qty;
                 if (Edit(T("Изменить товар", "Edit item"), item.Title, item.Quantity, out value, out qty))
@@ -233,9 +233,9 @@ namespace AppShelf.Shopping
             var more = Button("⋯", delegate { }); more.ContextMenu = menu;
             AutomationProperties.SetName(more, T("Действия товара", "Item actions"));
             more.Click += delegate { menu.PlacementTarget = more; menu.IsOpen = true; };
-            Dock(row, more, Dock.Right);
+            Put(row, more, Dock.Right);
             if (!String.IsNullOrEmpty(item.Quantity))
-                Dock(row, new TextBlock { Text = item.Quantity, Foreground = muted, MaxWidth = 130,
+                Put(row, new TextBlock { Text = item.Quantity, Foreground = muted, MaxWidth = 130,
                     TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(6, 0, 8, 0),
                     TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }, Dock.Right);
             row.Children.Add(new TextBlock { Text = item.Title, Foreground = item.Purchased ? muted : ink,

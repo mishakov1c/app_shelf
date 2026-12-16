@@ -5,6 +5,8 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
 using AppShelf.Shopping;
 
 internal static class PersonalShoppingProbe
@@ -20,6 +22,19 @@ internal static class PersonalShoppingProbe
             if (item != null) return item;
         }
         return null;
+    }
+    private static void Capture(PersonalWindow window, string name)
+    {
+        window.UpdateLayout();
+        var target = new RenderTargetBitmap((int)((FrameworkElement)window.Content).ActualWidth,
+            (int)((FrameworkElement)window.Content).ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        target.Render((FrameworkElement)window.Content);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(target));
+        using (var bytes = new MemoryStream()) {
+            png.Save(bytes);
+            Console.WriteLine("SHOPPING-PNG " + name + " " + Convert.ToBase64String(bytes.ToArray()));
+        }
     }
     [STAThread]
     private static void Main(string[] args)
@@ -44,7 +59,11 @@ internal static class PersonalShoppingProbe
         var entry = Find<TextBox>(w, x => true);
         var add = Find<Button>(w, x => (x.Content as string) == "Add");
         Check(entry != null && add != null);
-        entry.Text = "Apples"; add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        entry.Text = "Apples";
+        var enter = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(entry), 0, Key.Enter)
+            { RoutedEvent = Keyboard.KeyDownEvent };
+        entry.RaiseEvent(enter);
+        Check(enter.Handled);
         w.UpdateLayout();
         Check(store.Snapshot().Lists[1].Items.Last().Title == "Apples");
         var purchased = Find<CheckBox>(w, x => System.Windows.Automation.AutomationProperties.GetName(x) == "Bread");
@@ -55,7 +74,12 @@ internal static class PersonalShoppingProbe
         Check(undo != null && store.Snapshot().Lists[1].Items[0].Purchased);
         undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(!store.Snapshot().Lists[1].Items[0].Purchased);
+        Capture(w, "light");
         w.Close();
+        var dark = new PersonalWindow(args[0], false, false);
+        dark.Show(); dark.UpdateLayout();
+        Capture(dark, "dark");
+        dark.Close();
         string file = Path.Combine(args[0], "ShoppingLists", "personal-v1.json");
         File.WriteAllText(file, "{invalid");
         bool blocked = false;
