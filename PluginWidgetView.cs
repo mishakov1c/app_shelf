@@ -3079,11 +3079,13 @@ namespace AppShelf
         {
             ShowInTaskbar = true;
             ShowActivated = true;
+            // WPF defers WindowState changes while the HWND is hidden.
+            // Show the existing minimized HWND before restoring its placement.
+            if (!IsVisible) Show();
             if (WindowState == WindowState.Minimized)
                 WindowState = _fullscreenRestore == null && _lastNonMinimizedWasMaximized ? WindowState.Maximized : WindowState.Normal;
-            if (!IsVisible) Show();
-            ApplyMainTopmost();
             Activate();
+            ApplyMainTopmost();
             _search.Focus();
         }
 
