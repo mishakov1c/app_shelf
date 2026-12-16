@@ -62,7 +62,7 @@ jobs:
           Write-Host "Release metadata validated: $version"
 
       - name: Prepare exact embedded reminder wake
-        if: env.APP_RELEASE_VERSION == '2.36.0-beta.5' || env.APP_RELEASE_VERSION == '2.36.0-beta.6' || env.APP_RELEASE_VERSION == '2.36.0-beta.7'
+        if: env.APP_RELEASE_VERSION == '2.36.0-beta.5' || env.APP_RELEASE_VERSION == '2.36.0-beta.6' || env.APP_RELEASE_VERSION == '2.36.0-beta.7' || env.APP_RELEASE_VERSION == '2.36.0-beta.8'
         uses: ./.github/actions/prepare-reminder-wake
 
       - name: Build .NET Framework Windows EXE
@@ -70,14 +70,14 @@ jobs:
         run: Build-AppShelf.cmd --no-start --no-pause
 
       - name: Verify embedded reminder wake without real network
-        if: env.APP_RELEASE_VERSION == '2.36.0-beta.5' || env.APP_RELEASE_VERSION == '2.36.0-beta.6' || env.APP_RELEASE_VERSION == '2.36.0-beta.7'
+        if: env.APP_RELEASE_VERSION == '2.36.0-beta.5' || env.APP_RELEASE_VERSION == '2.36.0-beta.6' || env.APP_RELEASE_VERSION == '2.36.0-beta.7' || env.APP_RELEASE_VERSION == '2.36.0-beta.8'
         uses: ./.github/actions/verify-reminder-wake
 
       - name: Run isolated Windows PowerShell 5.1 STA regression tests
         shell: pwsh
         run: |
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          if ($env:APP_RELEASE_VERSION -eq '2.36.0-beta.7') {
+          if ($env:APP_RELEASE_VERSION -in @('2.36.0-beta.7', '2.36.0-beta.8')) {
             $env:APPSHELF_DISPLAY_UPGRADE = '1'
             $env:APPSHELF_DISPLAY_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-release-display'
             $env:APPSHELF_BACKGROUND_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-release-background'
@@ -125,13 +125,17 @@ jobs:
               'floating-mini-acrylic-request','floating-desktop-dark','floating-desktop-light','floating-desktop-acrylic-request')
             Confirm-SyntheticScreens $env:APPSHELF_BACKGROUND_SHOTS @('background-main-preview','background-settings-ru',
               'background-settings-en','background-acrylic-before','background-acrylic-normal','background-acrylic-maximized')
+            if ($env:APP_RELEASE_VERSION -eq '2.36.0-beta.8') {
+              Confirm-SyntheticScreens $env:APPSHELF_BACKGROUND_SHOTS @('background-acrylic-wallpaper-off',
+                'background-acrylic-wallpaper-radius-8','background-acrylic-wallpaper-radius-60')
+            }
           }
 
       - name: Upload exact release-build synthetic appearance screenshots
-        if: env.APP_RELEASE_VERSION == '2.36.0-beta.7'
+        if: env.APP_RELEASE_VERSION == '2.36.0-beta.7' || env.APP_RELEASE_VERSION == '2.36.0-beta.8'
         uses: actions/upload-artifact@v6
         with:
-          name: AppShelf-Appearance-Beta7-${{ github.sha }}
+          name: AppShelf-Appearance-${{ env.APP_RELEASE_VERSION }}-${{ github.sha }}
           path: |
             ${{ runner.temp }}/appshelf-release-display/display-*.png
             ${{ runner.temp }}/appshelf-release-background/background-*.png
@@ -186,10 +190,10 @@ jobs:
           foreach ($asset in $assets) {
             if ((Get-Item -LiteralPath $asset -ErrorAction Stop).Length -le 0) { throw "Empty release asset: $asset" }
           }
-          if ($version -eq '2.36.0-beta.7') {
+          if ($version -in @('2.36.0-beta.7', '2.36.0-beta.8')) {
             $existing = @(git ls-remote --refs origin "refs/tags/$version")
             if ($LASTEXITCODE -ne 0 -or $existing.Count -ne 0) {
-              throw "Refusing to publish over an existing or unverifiable beta.7 tag."
+              throw "Refusing to publish over an existing or unverifiable $version tag."
             }
           }
           gh release create "$version" @assets `

@@ -3,6 +3,18 @@
 Проект использует версионирование `MAJOR.MINOR.PATCH`. История версий приложения в этом CHANGELOG начинается с 2.6.1. Git-история нового чистого репозитория начинается с переноса исходников 2.19.0: прежние коммиты и обсуждения PR остались в приватном архивном репозитории и не реконструируются.
 
 
+## [2.36.0-beta.8] — 2026-12-16
+
+### Русский
+- В главном окне теперь размываются только обои, и под панелями, и в свободном пространстве между ними.
+- Панели, кнопки, надписи и значки остаются чёткими. Плотность оттенка панелей и силу размытия обоев можно изменить отдельно в настройках главного окна.
+- Выбранные обои и настройки сохраняются при обновлении. Мини-панель и виджет рабочего стола не менялись.
+
+### English
+- In the main window, only the wallpaper is blurred, continuously beneath panels and through the gaps between them.
+- Panels, buttons, text and icons stay sharp. Adjust panel tint and wallpaper blur independently in the main-window settings.
+- The selected wallpaper and saved appearance settings are kept on upgrade. The mini panel and desktop widget are unchanged.
+
 ## [2.36.0-beta.7] — 2026-12-16
 
 ### Русский
