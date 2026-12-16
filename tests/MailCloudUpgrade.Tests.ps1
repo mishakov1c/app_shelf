@@ -237,7 +237,7 @@ try {
     Run-Application $candidateExe
     Run-Worker 'verify-candidate' $newProbe
     Assert (([IO.File]::ReadAllText($mailFile)) -ceq $stored) "Update rewrote the $baseline cloud configuration"
-    Write-Output "PASS: published $baseline to $version preserves actual SQLite history, preferences and the exact Mail cloud configuration."
+    Write-Output "PASS: pinned $baseline to $version preserves actual SQLite history, preferences and the exact Mail cloud configuration."
 } finally {
     foreach ($owned in @($profileRoot, $localRoot, $temp)) {
         if (Test-Path -LiteralPath $owned) { Remove-Item -LiteralPath $owned -Recurse -Force }

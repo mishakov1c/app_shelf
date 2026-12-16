@@ -1983,6 +1983,8 @@ public static class IndependentAudit
                 "Disable left usable credentials");
         }
         finally { ConfigStore.UseDataDirectory(oldProfile); }
+    }
+
     private sealed class FloatingMedia : IMusicManager, IMusicSession, IDisposable
     {
         internal int Watches, Sends, Opens;
