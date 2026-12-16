@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49790349400) · release-beta: AppShelf 2.36.0-beta.6 · 2026-12-16 11:53 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49785555311) · release-beta: AppShelf 2.36.0-beta.6 · 2026-12-16 11:25 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49790349400) · release-beta: AppShelf 2.36.0-beta.6 · 2026-12-16 11:53 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49792084798) · test: run full regression after restoring hidden window placement · 2026-12-16 12:03 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49790105585) · test: run full regression with isolated AppShelf display fixtures · 2026-12-16 11:52 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
