@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### Русский
+- Главное окно и мини-панель переключаются через «Вид» и трей. Виджет рабочего стола открывается и закрывается независимо. Режим и расположение каждого окна сохраняются на этом ПК.
+- F11 или «Вид → Полноэкранный режим» разворачивает главное окно на текущий монитор без принудительного закрепления. Повторное нажатие восстанавливает рамку, положение, размеры и прежнюю максимизацию.
+- Для панелей, групп и виджетов главного окна можно включить Acrylic и настроить плотность и размытие. Случайный фон умеет брать уже добавленные изображения из коллекции AppShelf.
+
+### English
+- Switch between the main window and mini panel from View or the tray. The desktop widget opens and closes independently. The selected view and window positions are remembered on this PC.
+- F11 or View → Fullscreen fills the current monitor without forcing the window on top. Toggle again to restore the frame, placement, size, and maximized state.
+- Enable Acrylic and adjust tint and blur for the main window panels, groups and widgets. Random wallpaper can use the existing AppShelf collection without reimporting files.
+
 ## [2.36.0-beta.6] — 2026-12-16
 
 ### Русский

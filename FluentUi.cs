@@ -290,7 +290,7 @@ namespace AppShelf
             if (value == null) return null;
             BackgroundRotationSettings result = new BackgroundRotationSettings {
                 Mode = Active(value) ? value.Mode : null,
-                Source = value.Source == "folder" ? "folder" : null,
+                Source = value.Source == "folder" || value.Source == "library" ? value.Source : null,
                 Folder = LocalPath(value.Folder, false),
                 Minutes = value.Minutes < 1 || value.Minutes > MaxMinutes ? DefaultMinutes : value.Minutes
             };
@@ -306,7 +306,7 @@ namespace AppShelf
                     result.Files.Add(path);
                 }
             }
-            if (Active(result) && (result.Source == "folder" ? result.Folder == null : result.Files == null))
+            if (Active(result) && (result.Source == "folder" ? result.Folder == null : result.Source == null && result.Files == null))
                 result.Mode = null;
             return result;
         }
@@ -343,6 +343,7 @@ namespace AppShelf
             if (a == null || b == null) return a == b;
             if (a.Source != b.Source) return false;
             if (a.Source == "folder") return StringComparer.OrdinalIgnoreCase.Equals(a.Folder, b.Folder);
+            if (a.Source == "library") return true;
             int count = a.Files == null ? 0 : a.Files.Count;
             if (count != (b.Files == null ? 0 : b.Files.Count)) return false;
             if (count == 0) return true;
@@ -411,6 +412,27 @@ namespace AppShelf
         {
             List<string> candidates = new List<string>();
             if (settings == null) return candidates;
+            if (settings.Source == "library")
+            {
+                try
+                {
+                    string root = CustomBackgroundStore.DirectoryPath;
+                    if (!IsOrdinaryLocalPath(root, true)) return candidates;
+                    var distinct = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    int visited = 0;
+                    foreach (string path in Directory.EnumerateFileSystemEntries(root, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (++visited > MaxDirectoryEntries || candidates.Count == MaxCandidates) break;
+                        if (CustomBackgroundStore.IsValidFileName(Path.GetFileName(path)) &&
+                            distinct.Add(path)) candidates.Add(path);
+                    }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                catch (System.Security.SecurityException) { }
+                return candidates;
+            }
             if (settings.Source != "folder")
             {
                 if (settings.Files != null) candidates.AddRange(settings.Files);
@@ -499,7 +521,10 @@ namespace AppShelf
                 ImageBrush brush = new ImageBrush(image) { Stretch = Stretch.UniformToFill,
                     AlignmentX = AlignmentX.Center, AlignmentY = AlignmentY.Center };
                 brush.Freeze();
-                return new BackgroundRotationImage(brush, id, Path.GetFileName(path));
+                string name = Path.GetFileName(path);
+                if (StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(path), CustomBackgroundStore.DirectoryPath) &&
+                    CustomBackgroundStore.IsValidFileName(name)) name = CustomBackgroundStore.DisplayName("custom:" + name);
+                return new BackgroundRotationImage(brush, id, name);
             }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
@@ -610,7 +635,7 @@ namespace AppShelf
         {
             if (_mainBackgroundHost == null) return;
             if (_backgroundImage != null && BackgroundRotationSettings.Active(_config.BackgroundRotation))
-                _mainBackgroundHost.Background = _backgroundImage.Brush;
+                SetMainWallpaper(_backgroundImage.Brush);
             else ApplyMainBackground(_config.MainBackgroundPreset);
         }
 
@@ -819,9 +844,11 @@ namespace AppShelf
                 StackPanel rotating = new StackPanel();
                 View.Children.Add(rotating);
                 _source = Select("MainBackgroundSource",
-                    Pair(null, UiLanguage.T("Список изображений", "Image list")),
-                    Pair("folder", UiLanguage.T("Локальная папка", "Local folder")));
-                _source.SelectedIndex = settings.Source == "folder" ? 1 : 0;
+                    Pair("library", UiLanguage.T("Коллекция фонов AppShelf", "AppShelf wallpaper collection")),
+                    Pair("folder", UiLanguage.T("Локальная папка", "Local folder")),
+                    Pair(null, UiLanguage.T("Отдельный список изображений", "Separate image list")));
+                _source.SelectedIndex = settings.Source == "folder" ? 1 :
+                    settings.Source == "library" || settings.Files == null ? 0 : 2;
                 rotating.Children.Add(Label(UiLanguage.T("Источник изображений", "Image source"), _source));
                 rotating.Children.Add(_source);
                 StackPanel interval = new StackPanel { Margin = new Thickness(0, 0, 0, 9) };
@@ -884,10 +911,13 @@ namespace AppShelf
                     interval.Visibility = Choice(_mode) == "interval" ? Visibility.Visible : Visibility.Collapsed;
                     bool folder = Choice(_source) == "folder";
                     folderFields.Visibility = folder ? Visibility.Visible : Visibility.Collapsed;
-                    fileFields.Visibility = folder ? Visibility.Collapsed : Visibility.Visible;
+                    bool library = Choice(_source) == "library";
+                    fileFields.Visibility = folder || library ? Visibility.Collapsed : Visibility.Visible;
                     _folderLabel.Text = _folder ?? UiLanguage.T("Папка не выбрана", "No folder selected");
                     _hint.Text = folder ? UiLanguage.T("JPG и PNG из этой папки, без вложенных папок.",
                         "JPG and PNG from this folder only; subfolders are not included.") :
+                        library ? UiLanguage.T("Используются уже добавленные фоны. Повторно добавлять их не нужно.",
+                            "Uses your existing wallpapers; nothing needs to be added again.") :
                         UiLanguage.T("JPG и PNG. Убираются только из списка: исходные файлы не меняются.",
                             "JPG and PNG. Removing an entry does not change the original file.");
                 };
@@ -994,7 +1024,7 @@ namespace AppShelf
                     FocusInvalid();
                     return false;
                 }
-                if (mode != null && (source == "folder" ? String.IsNullOrEmpty(_folder) : _files.Items.Count == 0))
+                if (mode != null && (source == "folder" ? String.IsNullOrEmpty(_folder) : source == null && _files.Items.Count == 0))
                 {
                     _status.Text = source == "folder"
                         ? UiLanguage.T("Сначала выбери локальную папку.", "Choose a local folder first.")
@@ -1007,7 +1037,7 @@ namespace AppShelf
                 List<string> files = new List<string>();
                 foreach (ListBoxItem item in _files.Items) files.Add((string)item.Tag);
                 minutes = number ? minutes : BackgroundRotationSettings.DefaultMinutes;
-                if (mode != null || source != null || _folder != null || files.Count > 0 ||
+                if (mode != null || source == "folder" || _folder != null || files.Count > 0 ||
                     minutes != BackgroundRotationSettings.DefaultMinutes)
                     result = new BackgroundRotationSettings { Mode = mode, Source = source, Folder = _folder,
                         Files = files.Count == 0 ? null : files, Minutes = minutes };
@@ -1047,7 +1077,7 @@ namespace AppShelf
                     _preview.Background = next.Brush;
                     _preview.Visibility = Visibility.Visible;
                     _status.Text = next.Name;
-                    _owner._mainBackgroundHost.Background = next.Brush;
+                    _owner.SetMainWallpaper(next.Brush);
                 }
                 catch (OperationCanceledException)
                 {
@@ -2544,6 +2574,294 @@ namespace AppShelf
                 Padding = new Thickness(11, 8, 11, 8), Margin = new Thickness(0, 0, 8, 8),
                 Cursor = interactive ? Cursors.Hand : Cursors.Arrow };
             return chip;
+        }
+    }
+    internal static class MainWallpaperGlass
+    {
+        internal const int MaxRaster = 720;
+        internal const int DefaultAlpha = 78, DefaultRadius = 30;
+        internal static int Alpha(int? value) { return Math.Max(74, Math.Min(94, value ?? DefaultAlpha)); }
+        internal static int Radius(int? value) { return Math.Max(8, Math.Min(60, value ?? DefaultRadius)); }
+
+        // A uniformly scaled rendition of only the wallpaper brush, never of the visual tree.
+        // Pbgra32 and a dark base also handle transparent PNGs, gradients and unmapped edges.
+        internal static byte[] Sample(Brush wallpaper, double width, double height, out int w, out int h)
+        {
+            double scale = Math.Min(1, MaxRaster / Math.Max(width, height));
+            w = Math.Max(1, (int)Math.Ceiling(width * scale)); h = Math.Max(1, (int)Math.Ceiling(height * scale));
+            var visual = new DrawingVisual();
+            using (DrawingContext dc = visual.RenderOpen())
+            {
+                dc.PushTransform(new ScaleTransform(w / width, h / height));
+                Rect bounds = new Rect(0, 0, width, height);
+                dc.DrawRectangle(FluentUi.Surface, null, bounds);
+                dc.DrawRectangle(wallpaper, null, bounds);
+                dc.Pop();
+            }
+            var bitmap = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            var data = new byte[w * h * 4];
+            bitmap.CopyPixels(data, w * 4, 0);
+            return data;
+        }
+
+        // Three separable box blurs approximate a Gaussian with O(pixels) cost.
+        // Each pass clamps to edge pixels; no dark halo is introduced at window bounds.
+        internal static byte[] Blur(byte[] data, int w, int h, int radius, CancellationToken token)
+        {
+            var scratch = new byte[data.Length];
+            for (int pass = 0; pass < 3; ++pass)
+            {
+                Sweep(data, scratch, h, w, w * 4, 4, radius, token);
+                Sweep(scratch, data, w, h, 4, w * 4, radius, token);
+            }
+            return data;
+        }
+
+        private static void Sweep(byte[] input, byte[] output, int lines, int length,
+            int lineStep, int pixelStep, int radius, CancellationToken token)
+        {
+            int divisor = radius * 2 + 1;
+            for (int line = 0; line < lines; ++line)
+            {
+                if ((line & 15) == 0) token.ThrowIfCancellationRequested();
+                int start = line * lineStep;
+                for (int channel = 0; channel < 4; ++channel)
+                {
+                    int offset = start + channel;
+                    int sum = input[offset] * (radius + 1);
+                    for (int i = 1; i <= radius; ++i)
+                        sum += input[offset + Math.Min(i, length - 1) * pixelStep];
+                    for (int x = 0; x < length; ++x)
+                    {
+                        output[offset + x * pixelStep] = (byte)(sum / divisor);
+                        int a = Math.Min(length - 1, x + radius + 1);
+                        int b = Math.Max(0, x - radius);
+                        sum += input[offset + a * pixelStep] - input[offset + b * pixelStep];
+                    }
+                }
+            }
+        }
+
+        internal static DrawingGroup Drawing(BitmapSource frame, int tint)
+        {
+            var size = new Rect(0, 0, 1, 1);
+            var color = Color.FromArgb((byte)(255 * tint / 100), 2, 8, 16);
+            var group = new DrawingGroup();
+            group.Children.Add(new ImageDrawing(frame, size));
+            group.Children.Add(new GeometryDrawing(new SolidColorBrush(color), null, new RectangleGeometry(size)));
+            group.Freeze();
+            return group;
+        }
+
+        internal static Brush Pane(Drawing drawing, Rect viewport)
+        {
+            var b = new DrawingBrush(drawing) { ViewportUnits = BrushMappingMode.Absolute,
+                Viewport = viewport, Stretch = Stretch.Fill, TileMode = TileMode.None };
+            b.Freeze();
+            return b;
+        }
+    }
+
+    public sealed partial class MainWindow
+    {
+        private sealed class MainGlassPane
+        {
+            internal Brush Base, Painted;
+            internal Rect Viewport;
+            internal Drawing Drawing;
+        }
+
+        private readonly Dictionary<Border, MainGlassPane> _mainGlassPanes = new Dictionary<Border, MainGlassPane>();
+        private DispatcherTimer _mainGlassTimer;
+        private CancellationTokenSource _mainGlassWorker;
+        private Brush _mainGlassWallpaper;
+        private BitmapSource _mainGlassFrame;
+        private DrawingGroup _mainGlassDrawing;
+        private int _mainGlassTakeWidth, _mainGlassTakeHeight, _mainGlassTakeRadius, _mainGlassTint;
+        private bool _mainGlassClosed, _mainGlassPreview, _mainGlassPreviewEnabled;
+        private int _mainGlassPreviewAlpha, _mainGlassPreviewRadius;
+
+        private bool MainGlassEnabled { get {
+            return !SystemParameters.HighContrast && (_mainGlassPreview ? _mainGlassPreviewEnabled : _config.MainGlass == true);
+        } }
+
+        private void SetupMainGlass(DockPanel host)
+        {
+            _mainGlassTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) {
+                Interval = TimeSpan.FromMilliseconds(110)
+            };
+            _mainGlassTimer.Tick += MainGlassTick;
+            host.LayoutUpdated += MainGlassLayout;
+        }
+
+        private void MainGlassLayout(object sender, EventArgs args)
+        {
+            if (MainGlassEnabled) QueueMainGlass();
+        }
+
+        private void QueueMainGlass()
+        {
+            if (_mainGlassTimer == null || _mainGlassClosed || _mainGlassTimer.IsEnabled) return;
+            _mainGlassTimer.Start();
+        }
+
+        private void SetMainWallpaper(Brush brush)
+        {
+            if (_mainBackgroundHost == null) return;
+            if (!ReferenceEquals(_mainBackgroundHost.Background, brush))
+            {
+                _mainBackgroundHost.Background = brush;
+                if (_mainGlassWorker != null) _mainGlassWorker.Cancel();
+                _mainGlassWallpaper = null;
+                _mainGlassFrame = null;
+                _mainGlassDrawing = null;
+                if (MainGlassEnabled) QueueMainGlass();
+            }
+        }
+
+        private void PreviewMainGlass(bool enabled, int alpha, int radius)
+        {
+            _mainGlassPreview = true;
+            _mainGlassPreviewEnabled = enabled;
+            _mainGlassPreviewAlpha = alpha;
+            _mainGlassPreviewRadius = radius;
+            QueueMainGlass();
+        }
+
+        private FrameworkElement MainGlassSettings(CheckBox enabled, Slider alpha, Slider radius)
+        {
+            var pane = new StackPanel { Margin = new Thickness(0, 7, 0, 3) };
+            var label = Text(UiLanguage.T("Acrylic главного окна", "Main window Acrylic"), 13, WhiteBrush);
+            label.FontWeight = FontWeights.SemiBold; pane.Children.Add(label);
+            enabled.Tag = "MainAcrylicEnabled";
+            enabled.Content = UiLanguage.T("Матовое стекло на главном окне", "Frosted glass in the main window");
+            enabled.Foreground = WhiteBrush; enabled.Margin = new Thickness(0, 8, 0, 4);
+            enabled.IsChecked = _config.MainGlass == true; pane.Children.Add(enabled);
+            Action<Slider, string, string, int, int, int> add = delegate(Slider slider, string tag,
+                string title, int min, int max, int value) {
+                var text = Text("", 12, WhiteBrush); pane.Children.Add(text);
+                slider.Tag = tag; slider.Minimum = min; slider.Maximum = max; slider.TickFrequency = 1;
+                slider.IsSnapToTickEnabled = true; slider.Value = value; slider.Width = 210;
+                slider.HorizontalAlignment = HorizontalAlignment.Left;
+                System.Windows.Automation.AutomationProperties.SetName(slider, title);
+                FluentUi.StyleGroupOpacitySlider(slider); pane.Children.Add(slider);
+                Action show = delegate { text.Text = title + ": " + slider.Value.ToString("0"); };
+                slider.ValueChanged += delegate { show(); }; show();
+            };
+            add(alpha, "MainAcrylicAlpha", UiLanguage.T("Плотность оттенка, %", "Tint opacity, %"), 74, 94, MainWallpaperGlass.Alpha(_config.MainGlassAlpha));
+            add(radius, "MainAcrylicRadius", UiLanguage.T("Размытие фона", "Wallpaper blur"), 8, 60, MainWallpaperGlass.Radius(_config.MainGlassRadius));
+            var reset = ActionButton(UiLanguage.T("Сбросить настройки главного окна", "Reset main window settings"), false);
+            reset.Tag = "MainAcrylicReset"; reset.HorizontalAlignment = HorizontalAlignment.Left;
+            reset.Click += delegate { enabled.IsChecked = false; alpha.Value = MainWallpaperGlass.DefaultAlpha; radius.Value = MainWallpaperGlass.DefaultRadius; };
+            pane.Children.Add(reset);
+            var note = Text(UiLanguage.T("Предпросмотр на главном окне. Размывается только фон AppShelf, текст остаётся чётким.",
+                "Live preview on the main window. Only the AppShelf wallpaper is blurred; text stays sharp."), 12, MutedBrush);
+            note.TextWrapping = TextWrapping.Wrap; pane.Children.Add(note);
+            Action preview = delegate { PreviewMainGlass(enabled.IsChecked == true, (int)alpha.Value, (int)radius.Value); };
+            alpha.ValueChanged += delegate { preview(); }; radius.ValueChanged += delegate { preview(); };
+            enabled.Checked += delegate { preview(); }; enabled.Unchecked += delegate { preview(); };
+            return pane;
+        }
+
+        private void RestoreMainGlass()
+        {
+            foreach (KeyValuePair<Border, MainGlassPane> row in _mainGlassPanes)
+                if (ReferenceEquals(row.Key.Background, row.Value.Painted)) row.Key.Background = row.Value.Base;
+            _mainGlassPanes.Clear();
+            if (_pluginWidgets != null) _pluginWidgets.SetMainAcrylic(false);
+        }
+
+        private void StopMainGlass()
+        {
+            _mainGlassClosed = true;
+            if (_mainBackgroundHost != null) _mainBackgroundHost.LayoutUpdated -= MainGlassLayout;
+            if (_mainGlassTimer != null) { _mainGlassTimer.Stop(); _mainGlassTimer.Tick -= MainGlassTick; }
+            if (_mainGlassWorker != null) _mainGlassWorker.Cancel();
+            RestoreMainGlass();
+            _mainGlassWallpaper = null; _mainGlassFrame = null; _mainGlassDrawing = null;
+        }
+
+        private async void MainGlassTick(object sender, EventArgs args)
+        {
+            _mainGlassTimer.Stop();
+            if (_mainGlassClosed) return;
+            if (!MainGlassEnabled)
+            {
+                if (_mainGlassWorker != null) _mainGlassWorker.Cancel();
+                RestoreMainGlass();
+                _mainGlassWallpaper = null; _mainGlassFrame = null; _mainGlassDrawing = null;
+                return;
+            }
+            double width = _mainBackgroundHost.ActualWidth, height = _mainBackgroundHost.ActualHeight;
+            if (!IsVisible || width < 1 || height < 1 || _mainBackgroundHost.Background == null) return;
+            int rw = (int)Math.Round(width / 24) * 24, rh = (int)Math.Round(height / 24) * 24;
+            int radius = MainWallpaperGlass.Radius(_mainGlassPreview ? (int?)_mainGlassPreviewRadius : _config.MainGlassRadius);
+            bool changed = !ReferenceEquals(_mainGlassWallpaper, _mainBackgroundHost.Background) ||
+                _mainGlassTakeWidth != rw || _mainGlassTakeHeight != rh || _mainGlassTakeRadius != radius;
+            if (changed && _mainGlassWorker == null)
+            {
+                var wallpaper = _mainBackgroundHost.Background;
+                var request = new CancellationTokenSource();
+                _mainGlassWorker = request;
+                _mainGlassWallpaper = wallpaper; _mainGlassTakeWidth = rw; _mainGlassTakeHeight = rh; _mainGlassTakeRadius = radius;
+                try
+                {
+                    int w, h;
+                    byte[] pixels = MainWallpaperGlass.Sample(wallpaper, width, height, out w, out h);
+                    int r = Math.Max(1, (int)Math.Round(radius * w / width / 1.6));
+                    await Task.Run(delegate { MainWallpaperGlass.Blur(pixels, w, h, r, request.Token); }, request.Token);
+                    if (_mainGlassClosed || !MainGlassEnabled || request.IsCancellationRequested ||
+                        !ReferenceEquals(wallpaper, _mainBackgroundHost.Background)) return;
+                    _mainGlassFrame = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, w * 4);
+                    _mainGlassFrame.Freeze(); _mainGlassDrawing = null;
+                }
+                catch (OperationCanceledException) { }
+                catch (InvalidOperationException) { RestoreMainGlass(); }
+                catch (ArgumentException) { RestoreMainGlass(); }
+                finally { _mainGlassWorker = null; request.Dispose(); if (!_mainGlassClosed) QueueMainGlass(); }
+            }
+            if (_mainGlassFrame == null) { RestoreMainGlass(); return; }
+            if (_mainGlassClosed || !MainGlassEnabled) return;
+            int tint = MainWallpaperGlass.Alpha(_mainGlassPreview ? (int?)_mainGlassPreviewAlpha : _config.MainGlassAlpha);
+            if (_mainGlassDrawing == null || tint != _mainGlassTint)
+            { _mainGlassDrawing = MainWallpaperGlass.Drawing(_mainGlassFrame, tint); _mainGlassTint = tint; }
+            var panes = new HashSet<Border>();
+            if (_headerBorder != null) panes.Add(_headerBorder);
+            if (_footerBorder != null) panes.Add(_footerBorder);
+            foreach (GroupLayoutCard row in _groupLayoutCards) panes.Add(row.Card);
+            if (_pluginWidgets != null)
+            {
+                _pluginWidgets.SetMainAcrylic(true);
+                foreach (Border row in _pluginWidgets.WorkspaceCards()) panes.Add(row);
+            }
+            // A retired/hidden group can remain in the workspace model for later use.
+            // It must not retain a different old image through the per-pane snapshot.
+            panes.RemoveWhere(card => !card.IsVisible || card.ActualWidth < 1 || !card.IsDescendantOf(_mainBackgroundHost));
+            foreach (Border card in panes)
+            {
+                Point pos = card.TranslatePoint(new Point(), _mainBackgroundHost);
+                Rect viewport = new Rect(-pos.X, -pos.Y, _mainBackgroundHost.ActualWidth, _mainBackgroundHost.ActualHeight);
+                MainGlassPane row;
+                if (!_mainGlassPanes.TryGetValue(card, out row)) _mainGlassPanes.Add(card, row = new MainGlassPane());
+                if (row.Painted == null || !ReferenceEquals(card.Background, row.Painted))
+                { row.Base = card.Background; row.Painted = null; }
+                if (row.Painted == null || !ReferenceEquals(row.Drawing, _mainGlassDrawing) || row.Viewport != viewport)
+                {
+                    row.Drawing = _mainGlassDrawing; row.Viewport = viewport;
+                    row.Painted = MainWallpaperGlass.Pane(row.Drawing, viewport);
+                    card.Background = row.Painted;
+                }
+            }
+            var retired = new List<Border>();
+            foreach (KeyValuePair<Border, MainGlassPane> row in _mainGlassPanes)
+                if (!panes.Contains(row.Key)) retired.Add(row.Key);
+            foreach (Border card in retired)
+            {
+                MainGlassPane row = _mainGlassPanes[card];
+                if (ReferenceEquals(row.Painted, card.Background)) card.Background = row.Base;
+                _mainGlassPanes.Remove(card);
+            }
         }
     }
 }

@@ -37,6 +37,11 @@ if ((Get-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'AppShe
     $pinnedLength = 7027200
     $pinnedSha = '8be1f7a64fcac7c22f0a6cdf96150a9b5e2ccdc74104a1c226564eab5ec86b91'
 }
+if ($env:APPSHELF_VERIFY_MAIN_ACRYLIC_UPGRADE -eq '1') {
+    $baseline = '2.36.0-beta.6'
+    $pinnedLength = 7080448
+    $pinnedSha = '04e802457dc5c1496bdc514c8c4b0933a93b0e0e03c2cb8f9e7ad5ba53a9b1ca'
+}
 $source = @'
 using System;
 using System.Diagnostics;
@@ -101,6 +106,15 @@ internal static class BackgroundUpgradeProbe
                 if (rotation == null || rotation.GetValue(data) != null || File.Exists(
                     Path.Combine(ConfigStore.LocalDataDirectory, "background-rotation-last.txt")))
                     throw new Exception("Upgrade opted into rotation.");
+                if (args[2] == "2.36.0-beta.6")
+                {
+                    foreach (string name in new[] { "MainGlass", "MainGlassAlpha", "MainGlassRadius" })
+                    {
+                        FieldInfo field = typeof(AppConfig).GetField(name, inst);
+                        if (field == null || field.GetValue(data) != null)
+                            throw new Exception("The existing profile silently enabled or preset new Acrylic.");
+                    }
+                }
                 Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 MainWindow w = new MainWindow();
                 try {

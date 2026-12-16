@@ -115,7 +115,7 @@ public static class IndependentAudit
         return new ReminderItem { Id = id, Title = "Audit " + id, Active = active,
             Repeat = repeat, DueLocal = ReminderStore.ToValue(due) };
     }
-    private static MainWindow Open(string language = UiLanguage.Russian, bool canvas = false, bool seed = true)
+    private static MainWindow Open(string language = UiLanguage.Russian, bool canvas = false, bool seed = true, bool keepTray = false)
     {
         if (seed)
         {
@@ -129,7 +129,7 @@ public static class IndependentAudit
         w.SourceInitialized -= (EventHandler)Delegate.CreateDelegate(typeof(EventHandler), w,
             typeof(MainWindow).GetMethod("OnWindowSourceInitialized", Private));
         System.Windows.Forms.NotifyIcon tray = (System.Windows.Forms.NotifyIcon)Get(w, "_trayIcon");
-        if (tray != null) { tray.Dispose(); typeof(MainWindow).GetField("_trayIcon", Private).SetValue(w, null); }
+        if (!keepTray && tray != null) { tray.Dispose(); typeof(MainWindow).GetField("_trayIcon", Private).SetValue(w, null); }
         w.ShowActivated = false;
         w.Show(); Drain();
         return w;
@@ -2038,7 +2038,7 @@ public static class IndependentAudit
             var b = MainWindow.FloatingShelfView.Preferences.Default(true);
             b.Theme = "dark"; b.Acrylic = false;
             MainWindow.FloatingShelfView.WritePreferences(b, true);
-            w = Open();
+            w = Open(keepTray: true);
             var doc = Live(w);
             string[] titles = { "Проверить тестовый отчёт", "Ответить на письмо", "Заказать фильтр", "Проверить список" };
             string[] ids = { "floating-one", "floating-two", "floating-three", "floating-four" };
@@ -2062,8 +2062,9 @@ public static class IndependentAudit
             Drain();
             var mini = (MainWindow.FloatingShelfView)Get(w, "_miniShelf");
             var desk = (MainWindow.FloatingShelfView)Get(w, "_desktopShelf");
-            Assert(w.IsVisible && mini.IsVisible && desk.IsVisible && mini.Dispatcher == desk.Dispatcher &&
-                !desk.ShowInTaskbar && !mini.Topmost, "Independent single-process windows or default pin broke");
+            Assert(!w.IsVisible && mini.IsVisible && desk.IsVisible && mini.Dispatcher == desk.Dispatcher &&
+                !desk.ShowInTaskbar && !mini.Topmost && mini.Owner == null && desk.Owner == null,
+                "Main and mini must be exclusive while the independent desktop widget and default pin are unchanged");
             var row = Floater<WrapPanel>(mini, "MiniIndicators");
             var quick = Floater<WrapPanel>(mini, "FloatingLaunchers");
             Assert(row.IsVisible && quick.IsVisible, "Default two mini rows missing");

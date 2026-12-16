@@ -1,5 +1,9 @@
 ﻿// Windows RDP idle prevention and read-only legacy network settings validation.
 using System;
+using System.Drawing;
+using System.IO;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
 using System.Runtime.InteropServices;
 
 namespace AppShelf
@@ -154,5 +158,157 @@ namespace AppShelf
             return target.Mode == "default" ? DefaultHost(index) : target.Value ?? (UiLanguage.T("Проверка ", "Check ") + index);
         }
 
+    }
+
+    // Window selection belongs to this machine, not the portable app/reminder data.
+    [DataContract]
+    internal sealed class ShelfDisplayPreferences
+    {
+        [DataMember(Name = "version", IsRequired = true)] internal int Version = 1;
+        [DataMember(Name = "mini", EmitDefaultValue = false)] internal bool Mini;
+        [DataMember(Name = "hidden", EmitDefaultValue = false)] internal bool Hidden;
+        [DataMember(Name = "desktop", EmitDefaultValue = false)] internal bool Desktop;
+        private bool mayWrite = true;
+
+        private static string FileName
+        { get { return Path.Combine(ConfigStore.LocalDataDirectory, "display-modes.json"); } }
+
+        internal static ShelfDisplayPreferences Read()
+        {
+            try
+            {
+                if (!File.Exists(FileName)) return new ShelfDisplayPreferences();
+                using (var input = new FileStream(FileName, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    if (input.Length > 4096) throw new InvalidDataException();
+                    var value = (ShelfDisplayPreferences)new DataContractJsonSerializer(typeof(ShelfDisplayPreferences)).ReadObject(input);
+                    if (value == null || value.Version != 1) throw new InvalidDataException();
+                    value.mayWrite = true;
+                    return value;
+                }
+            }
+            catch (Exception error)
+            {
+                ConfigStore.Log(error);
+                // Don't replace a damaged/newer preference with our defaults.
+                return new ShelfDisplayPreferences { mayWrite = false };
+            }
+        }
+
+        internal void Save()
+        {
+            if (!mayWrite) return;
+            string file = FileName;
+            string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+                {
+                    new DataContractJsonSerializer(typeof(ShelfDisplayPreferences)).WriteObject(output, this);
+                    output.Flush(true);
+                }
+                if (File.Exists(file)) File.Replace(temp, file, null);
+                else File.Move(temp, file);
+            }
+            catch (Exception error) { ConfigStore.Log(error); }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); }
+                catch (Exception error) { ConfigStore.Log(error); }
+            }
+        }
+    }
+
+    // Coordinates go from Win32 monitor bounds straight to the same HWND, not
+    // through the primary display or through another monitor's WPF DIP scale.
+    internal static class ShelfDisplayNative
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PixelRect
+        {
+            public int Left, Top, Right, Bottom;
+            internal Rectangle Value { get { return Rectangle.FromLTRB(Left, Top, Right, Bottom); } }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MonitorInfo
+        {
+            public uint Size;
+            public PixelRect Monitor, Work;
+            public uint Flags;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+        [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetWindowRect(IntPtr window, out PixelRect rect);
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+        internal static IntPtr MonitorFor(IntPtr window) { return MonitorFromWindow(window, 2); }
+
+        internal static bool GetBounds(IntPtr monitor, out Rectangle screen, out Rectangle work)
+        {
+            var data = new MonitorInfo { Size = (uint)Marshal.SizeOf(typeof(MonitorInfo)) };
+            bool ok = monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref data);
+            screen = ok ? data.Monitor.Value : Rectangle.Empty;
+            work = ok ? data.Work.Value : Rectangle.Empty;
+            return ok && !screen.IsEmpty && !work.IsEmpty;
+        }
+
+        internal static Rectangle WindowBounds(IntPtr window)
+        {
+            PixelRect rect;
+            return GetWindowRect(window, out rect) ? rect.Value : Rectangle.Empty;
+        }
+
+        internal static bool Place(IntPtr window, Rectangle bounds)
+        {
+            const uint flags = 0x0004 | 0x0010 | 0x0020 | 0x0200; // NOZORDER, NOACTIVATE, FRAMECHANGED, NOOWNERZORDER
+            return SetWindowPos(window, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, flags);
+        }
+
+        internal static Rectangle RestoreBounds(Rectangle previous, Rectangle work, bool sameDisplay)
+        {
+            Rectangle visible = Rectangle.Intersect(previous, work);
+            if (sameDisplay && visible.Width >= 100 && visible.Height >= 75) return previous;
+            int width = Math.Min(Math.Max(1, previous.Width), work.Width);
+            int height = Math.Min(Math.Max(1, previous.Height), work.Height);
+            return new Rectangle(work.Left + (work.Width - width) / 2, work.Top + (work.Height - height) / 2, width, height);
+        }
+
+        // ITaskbarList2 is optional (headless/non-Explorer sessions still get a
+        // correctly sized window). Never hide/move the system taskbar globally.
+        [ComImport, Guid("602D4995-B13A-429B-A66E-1935E44F4317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface ITaskbarList2
+        {
+            [PreserveSig] int HrInit();
+            [PreserveSig] int AddTab(IntPtr window);
+            [PreserveSig] int DeleteTab(IntPtr window);
+            [PreserveSig] int ActivateTab(IntPtr window);
+            [PreserveSig] int SetActiveAlt(IntPtr window);
+            [PreserveSig] int MarkFullscreenWindow(IntPtr window, [MarshalAs(UnmanagedType.Bool)] bool fullscreen);
+        }
+
+        internal static void MarkFullscreen(IntPtr window, bool fullscreen)
+        {
+            if (window == IntPtr.Zero) return;
+            object instance = null;
+            try
+            {
+                Type cls = Type.GetTypeFromCLSID(new Guid("56FDF344-FD6D-11d0-958A-006097C9A090"));
+                instance = Activator.CreateInstance(cls);
+                var taskbar = (ITaskbarList2)instance;
+                if (taskbar.HrInit() >= 0) taskbar.MarkFullscreenWindow(window, fullscreen);
+            }
+            catch (Exception) { /* The shell can still recognise an ordinary borderless window. */ }
+            finally { if (instance != null && Marshal.IsComObject(instance)) Marshal.ReleaseComObject(instance); }
+        }
     }
 }
