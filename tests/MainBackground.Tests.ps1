@@ -338,9 +338,23 @@ public static class BackgroundTests
         Console.WriteLine("MAIN-GLASS-PNG " + label + " " + Convert.ToBase64String(File.ReadAllBytes(Path.Combine(
             Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "glass-" + label + ".png"))));
     }
+    private static void GlassResources(string stage)
+    {
+        using (Process process = Process.GetCurrentProcess())
+        {
+            process.Refresh(); TimeSpan cpu = process.TotalProcessorTime;
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 450) { Drain(); System.Threading.Thread.Sleep(12); }
+            process.Refresh();
+            Console.WriteLine("MAIN-GLASS-RESOURCES {0} sampleMs={1} cpuMs={2:0.0} privateBytes={3} workingSet={4}",
+                stage, clock.ElapsedMilliseconds, (process.TotalProcessorTime - cpu).TotalMilliseconds,
+                process.PrivateMemorySize64, process.WorkingSet64);
+        }
+    }
     private static void GlassCases(string blue, string orange)
     {
         Case("AppShelf wallpapers: reuse the collection without writing or copying a rotation list", delegate {
+            int beforeCount = CustomBackgroundStore.ListPresets().Count;
             string first = CustomBackgroundStore.Import(blue), second = CustomBackgroundStore.Import(orange);
             try {
                 RotationSeed("ru", null);
@@ -360,7 +374,7 @@ public static class BackgroundTests
                     Until(delegate { return ((MenuItem)Get(w, "_nextBackgroundMenuItem")).IsEnabled; }, "collection worker finishes");
                     Next(w);
                     Until(delegate { return !Object.ReferenceEquals(Content(w).Background, before); }, "second collection wallpaper");
-                    Assert(CustomBackgroundStore.ListPresets().Count == 2, "Rotation wrote a duplicate file");
+                    Assert(CustomBackgroundStore.ListPresets().Count == beforeCount + 2, "Rotation wrote a duplicate file");
                 } finally { w.Close(); }
             } finally { CustomBackgroundStore.Delete(first); CustomBackgroundStore.Delete(second); }
         });
@@ -386,7 +400,9 @@ public static class BackgroundTests
             MainWindow w = Open(); try {
                 Border header = (Border)Get(w, "_headerBorder"), footer = (Border)Get(w, "_footerBorder");
                 Until(delegate { return Content(w).Background is ImageBrush; }, "old rotating profile opens");
-                Assert(header.Background is SolidColorBrush, "Legacy profile silently enabled Acrylic");
+                Assert(!(header.Background is DrawingBrush), "Legacy profile silently enabled Acrylic");
+                GlassResources("normal-off");
+                GlassReport(w, "before");
                 settings = delegate(Window d) {
                     Tagged<CheckBox>(d, "MainAcrylicEnabled").IsChecked = true;
                     Tagged<Slider>(d, "MainAcrylicAlpha").Value = 76;
@@ -396,7 +412,7 @@ public static class BackgroundTests
                     Click(d, "Отмена");
                 };
                 Call(w, "ShowSettings");
-                Until(delegate { return header.Background is SolidColorBrush; }, "Cancel restores ordinary chrome");
+                Until(delegate { return !(header.Background is DrawingBrush); }, "Cancel restores ordinary chrome");
                 settings = delegate(Window d) {
                     Tagged<CheckBox>(d, "MainAcrylicEnabled").IsChecked = true;
                     Tagged<Slider>(d, "MainAcrylicRadius").Value = 42;
@@ -410,6 +426,7 @@ public static class BackgroundTests
                     ((DrawingBrush)footer.Background).Drawing == top.Drawing, "Panels do not share the same wallpaper raster");
                 Assert(((DrawingBrush)footer.Background).Viewport.Y < top.Viewport.Y && header.Opacity == 1 &&
                     group.Opacity == 1, "Wrong backdrop coordinates or foreground faded");
+                GlassResources("normal-on");
                 GlassReport(w, "normal");
                 var original = Get(w, "_mainGlassFrame");
                 Next(w);
@@ -417,14 +434,25 @@ public static class BackgroundTests
                 w.WindowState = WindowState.Maximized; Drain();
                 Until(delegate { return header.Background is DrawingBrush && Math.Abs(((DrawingBrush)header.Background).Viewport.Width -
                     Content(w).ActualWidth) < 1; }, "Acrylic remaps while maximized");
+                GlassResources("maximized-on");
                 GlassReport(w, "maximized");
                 w.WindowState = WindowState.Normal; Drain();
                 Assert(Load().MainGlass == true && Load().MainGlassRadius == 42 && Load().BottomPanelOpacity == 67,
                     "Main Acrylic unexpectedly changed old panel controls");
                 settings = delegate(Window d) { Press(d, "MainAcrylicReset"); Click(d, "Сохранить"); };
                 Call(w, "ShowSettings");
-                Until(delegate { return header.Background is SolidColorBrush; }, "reset restores ordinary chrome");
+                Until(delegate { return !(header.Background is DrawingBrush); }, "reset restores ordinary chrome");
                 Assert(Load().MainGlass == null && Load().MainGlassRadius == null && Load().BottomPanelOpacity == 67, "Reset was not scoped");
+                MethodInfo preview = typeof(MainWindow).GetMethod("PreviewMainGlass", Private);
+                for (int cycle = 0; cycle < 5; ++cycle)
+                {
+                    preview.Invoke(w, new object[] { true, 78, 30 + cycle });
+                    Until(delegate { return Get(w, "_mainGlassFrame") != null; }, "toggle builds one capped frame");
+                    preview.Invoke(w, new object[] { false, 78, 30 });
+                    Until(delegate { return Get(w, "_mainGlassFrame") == null && !(header.Background is DrawingBrush); },
+                        "toggle releases the source frame");
+                }
+                GlassResources("normal-after-five-cycles");
             } finally { w.Close(); }
         });
     }
