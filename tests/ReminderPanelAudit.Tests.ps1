@@ -2300,7 +2300,7 @@ public static class IndependentAudit
                 "Hover is not a whole reminder row");
             CheckInteractionLayers(checks[0], "Ring", "Desktop ring lost hover, press or keyboard focus");
             Assert(ToolTipService.GetShowOnDisabled(checks[0]) &&
-                ToolTipService.GetShowsToolTipOnKeyboardFocus(checks[0]), "Reminder action lost its accessible tooltip");
+                ToolTipService.GetShowsToolTipOnKeyboardFocus(checks[0]) == true, "Reminder action lost its accessible tooltip");
             var redraw = typeof(MainWindow.FloatingShelfView).GetMethod("Changed", Private);
             var prefsField = typeof(MainWindow.FloatingShelfView).GetField("prefs", Private);
             var desk = (MainWindow.FloatingShelfView.Preferences)prefsField.GetValue(desktop);
