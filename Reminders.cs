@@ -16,6 +16,137 @@ using System.Windows.Threading;
 
 namespace AppShelf
 {
+    internal sealed class ReminderWakePair
+    {
+        internal readonly string Endpoint, PublicKey, Auth;
+        internal readonly byte[] WakeKey;
+        private ReminderWakePair(string endpoint, string publicKey, string auth, byte[] wakeKey)
+        { Endpoint = endpoint; PublicKey = publicKey; Auth = auth; WakeKey = wakeKey; }
+
+        internal static bool Allows(string endpoint)
+        {
+            if (endpoint == null || endpoint.Length > 170) return false;
+            // Exact URI bytes, not a host-suffix match or a normalized redirect.
+            return System.Text.RegularExpressions.Regex.IsMatch(endpoint,
+                @"\Ahttps://ntfy\.sh/up[A-Za-z0-9]{12}\?up=1\z",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        }
+
+        private static byte[] ReadB64(string value, int bytes)
+        {
+            if (String.IsNullOrEmpty(value) || value.Length != (bytes * 8 + 5) / 6 ||
+                !System.Text.RegularExpressions.Regex.IsMatch(value, @"\A[A-Za-z0-9_-]+\z"))
+                throw new FormatException("Invalid pairing key.");
+            string encoded = value.Replace('-', '+').Replace('_', '/');
+            byte[] data = Convert.FromBase64String(encoded.PadRight((encoded.Length + 3) / 4 * 4, '='));
+            if (data.Length != bytes || Convert.ToBase64String(data).TrimEnd('=').Replace('+', '-').Replace('/', '_') != value)
+                throw new FormatException("Invalid pairing key.");
+            return data;
+        }
+
+        internal static ReminderWakePair Parse(string json)
+        {
+            if (String.IsNullOrEmpty(json) || json.Length > 4096) throw new FormatException("Invalid pairing file.");
+            var parts = new Dictionary<string, string>(StringComparer.Ordinal);
+            using (var reader = JsonReaderWriterFactory.CreateJsonReader(new UTF8Encoding(false, true).GetBytes(json),
+                new System.Xml.XmlDictionaryReaderQuotas()))
+            {
+                reader.MoveToContent();
+                if (reader.LocalName != "root" || reader.GetAttribute("type") != "object")
+                    throw new FormatException("Invalid pairing file.");
+                reader.ReadStartElement();
+                while (reader.MoveToContent() == System.Xml.XmlNodeType.Element)
+                {
+                    string name = reader.LocalName;
+                    if (reader.GetAttribute("type") != "string" || parts.ContainsKey(name) ||
+                        (name != "kind" && name != "endpoint" && name != "p256dh" && name != "auth" && name != "wakeKey"))
+                        throw new FormatException("Invalid pairing file.");
+                    parts.Add(name, reader.ReadElementContentAsString());
+                }
+                reader.ReadEndElement();
+                if (reader.MoveToContent() != System.Xml.XmlNodeType.None || parts.Count != 5 ||
+                    parts["kind"] != "ph-sync-webpush-pair-v1" || !Allows(parts["endpoint"]))
+                    throw new FormatException("Invalid pairing file.");
+            }
+            if (ReadB64(parts["p256dh"], 65)[0] != 4) throw new FormatException("Invalid public key.");
+            ReadB64(parts["auth"], 16);
+            string hex = parts["wakeKey"];
+            if (hex.Length != 64 || !System.Text.RegularExpressions.Regex.IsMatch(hex, @"\A[0-9a-f]{64}\z"))
+                throw new FormatException("Invalid wake key.");
+            byte[] key = new byte[32];
+            for (int i = 0; i < key.Length; i++) key[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+            return new ReminderWakePair(parts["endpoint"], parts["p256dh"], parts["auth"], key);
+        }
+    }
+
+    internal static class ReminderWakePairStore
+    {
+        private static readonly object Gate = new object();
+        private static string PathForProfile { get { return Path.Combine(ConfigStore.LocalDataDirectory, "reminder-wake.dat"); } }
+        internal static bool Configured { get { lock (Gate) return File.Exists(PathForProfile); } }
+
+        internal static string ReadSmall(string path, int limit)
+        {
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (stream.Length <= 0 || stream.Length > limit) throw new InvalidDataException("Invalid pairing size.");
+                using (var reader = new StreamReader(stream, new UTF8Encoding(false, true), false))
+                {
+                    var buffer = new char[limit + 1];
+                    int count = reader.ReadBlock(buffer, 0, buffer.Length);
+                    if (count == 0 || count > limit) throw new InvalidDataException("Invalid pairing size.");
+                    return new string(buffer, 0, count);
+                }
+            }
+        }
+
+        internal static void Enable(string space, string pairingJson)
+        {
+            Guid id;
+            if (!Guid.TryParseExact(space, "D", out id) || id == Guid.Empty) throw new InvalidDataException("No cloud binding.");
+            ReminderWakePair.Parse(pairingJson);
+            byte[] bytes = Encoding.ASCII.GetBytes(ReminderSyncSecret.Protect(space + "\n" + pairingJson));
+            lock (Gate)
+            {
+                string file = PathForProfile;
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    { stream.Write(bytes, 0, bytes.Length); stream.Flush(true); }
+                    if (File.Exists(file)) File.Replace(temp, file, null);
+                    else File.Move(temp, file);
+                }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
+            }
+        }
+
+        internal static void Disable() { lock (Gate) File.Delete(PathForProfile); }
+
+        // Read only after reporting a successful upload. Changing clouds cannot
+        // silently reuse the former phone pairing.
+        internal static ReminderWakePair Load(string space, out string revision)
+        {
+            revision = null;
+            lock (Gate)
+            {
+                if (String.IsNullOrEmpty(space) || !File.Exists(PathForProfile)) return null;
+                try
+                {
+                    string protectedPair = ReadSmall(PathForProfile, 16384);
+                    string raw = ReminderSyncSecret.Unprotect(protectedPair);
+                    int end = raw.IndexOf('\n');
+                    if (end <= 0 || !String.Equals(space, raw.Substring(0, end), StringComparison.Ordinal)) return null;
+                    ReminderWakePair pair = ReminderWakePair.Parse(raw.Substring(end + 1));
+                    revision = protectedPair;
+                    return pair;
+                }
+                catch (Exception) { return null; }
+            }
+        }
+    }
+
     // Experimental, inert without an explicitly paired encrypted transport.
     // The transport seam accepts only a wake envelope, never cloud credentials
     // or a reminder record. No plaintext ntfy fallback is provided.
@@ -92,6 +223,48 @@ namespace AppShelf
                 catch (Exception) { lock (gate) running = false; }
             }
             catch (Exception) { /* No endpoint, ciphertext, or credential is logged. */ }
+        }
+    }
+
+    internal sealed class ReminderWakeSession
+    {
+        private readonly Action<ReminderWakePair, string> transmit;
+        private readonly object gate = new object();
+        private string pairRevision;
+        private string boundSpace;
+        private ReminderCloudWake sender;
+        private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+
+        internal ReminderWakeSession(Action<ReminderWakePair, string> transport) { transmit = transport; }
+        internal bool Available { get { return transmit != null; } }
+
+        internal void AfterPublish(ReminderSyncPassResult pass)
+        {
+            if (!Available || pass == null || pass.Uploaded <= 0 || String.IsNullOrEmpty(pass.PublishedSpace)) return;
+            try
+            {
+                string space = pass.PublishedSpace, revision;
+                var pair = ReminderWakePairStore.Load(space, out revision);
+                if (pair == null) return;
+                lock (gate)
+                {
+                    if (sender == null || boundSpace != space || pairRevision != revision)
+                    {
+                        boundSpace = space;
+                        pairRevision = revision;
+                        sender = new ReminderCloudWake(space, pair.WakeKey, delegate(string body)
+                        {
+                            string current;
+                            var verified = ReminderWakePairStore.Load(space, out current);
+                            if (verified == null || current != revision) return;
+                            transmit(verified, body);
+                        }, delegate(Action job) { ThreadPool.QueueUserWorkItem(delegate { job(); }); },
+                        delegate { return DateTimeOffset.UtcNow.ToUnixTimeSeconds(); }, delegate { return clock.ElapsedMilliseconds; });
+                    }
+                    sender.AfterPublish(pass);
+                }
+            }
+            catch (Exception) { /* Optional wake does not affect the successful reminder sync. */ }
         }
     }
 
@@ -5189,7 +5362,8 @@ namespace AppShelf
 
         // Network I/O must not hold the profile lock that local UI writes need.
         // Individual database operations still validate the active profile.
-        private readonly ReminderCloudWake _reminderCloudWake = new ReminderCloudWake();
+        // Non-packaged builds expose no switch and send nothing.
+        private readonly ReminderWakeSession _reminderCloudWake = new ReminderWakeSession(null);
 
         private ReminderSyncPassResult RunConnectedReminderSync(ReminderSyncSettings settings)
         {
@@ -5456,10 +5630,14 @@ namespace AppShelf
             var actions = new WrapPanel();
             Button now = SyncButton("ReminderSyncNow", UiLanguage.T("Синхронизировать", "Sync now"));
             Button resolve = SyncButton("ReminderSyncResolve", UiLanguage.T("Разрешить конфликты", "Resolve conflicts"));
+            Button wake = SyncButton("ReminderWakePair", UiLanguage.T("Быстрый сигнал телефону…", "Quick phone wake…"));
+            wake.Visibility = _reminderCloudWake.Available ? Visibility.Visible : Visibility.Collapsed;
+            wake.Click += delegate { ShowReminderWakePair(owner); };
             System.Windows.Automation.AutomationProperties.SetName(now,
                 UiLanguage.T("Синхронизировать напоминания", "Sync reminders now"));
             actions.Children.Add(now);
             actions.Children.Add(resolve);
+            actions.Children.Add(wake);
             reminder.Children.Add(actions);
             var errors = SyncCaption("");
             reminder.Children.Add(new Expander { Header = UiLanguage.T("Последние ошибки", "Recent errors"),
@@ -5476,6 +5654,7 @@ namespace AppShelf
                 bool idle = Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) == 0;
                 manage.IsEnabled = idle;
                 now.IsEnabled = idle && bound;
+                wake.IsEnabled = _reminderCloudWake.Available && idle && (bound || ReminderWakePairStore.Configured);
                 resolve.Visibility = bound && _reminderSyncConflictRows.Count != 0 ? Visibility.Visible : Visibility.Collapsed;
                 automatic.IsEnabled = bound;
                 mode.Text = !bound ? UiLanguage.T("Нет подтверждённого подключения.", "No confirmed connection.") :
@@ -5552,6 +5731,54 @@ namespace AppShelf
                 refresh();
             };
             return panel;
+        }
+
+        private void ShowReminderWakePair(Window owner)
+        {
+            if (!_reminderCloudWake.Available) return;
+            var dialog = NewCloudWindow(owner, UiLanguage.T("Быстрый сигнал телефону", "Quick phone wake"), 320, CloudDarkTheme());
+            var body = new StackPanel { Margin = new Thickness(16) };
+            dialog.Content = body;
+            body.Children.Add(SyncCaption(UiLanguage.T(
+                "Необязательно. После записи напоминаний в облако AppShelf отправит через ntfy.sh зашифрованный сигнал одному телефону. Тексты напоминаний и доступ к облаку не передаются.",
+                "Optional. After publishing reminder changes to the cloud, AppShelf sends an encrypted wake to one phone via ntfy.sh. Reminder contents and cloud credentials are not sent.")));
+            var status = SyncCaption("");
+            body.Children.Add(status);
+            Button pair = SyncButton("ReminderWakeImport", UiLanguage.T("Выбрать файл с телефона…", "Choose pairing file…"));
+            Button disable = SyncButton("ReminderWakeDisable", UiLanguage.T("Отключить сигнал", "Turn off quick wake"));
+            Button close = SyncButton("ReminderWakeClose", UiLanguage.T("Закрыть", "Close"));
+            close.IsCancel = true;
+            var commands = new WrapPanel();
+            foreach (var button in new[] { pair, disable, close }) commands.Children.Add(button);
+            body.Children.Add(commands);
+            Action refresh = delegate
+            {
+                disable.IsEnabled = ReminderWakePairStore.Configured;
+                status.Text = disable.IsEnabled ?
+                    UiLanguage.T("На этом ПК сохранена пара.", "This PC has a saved pairing.") :
+                    UiLanguage.T("Сигнал выключен.", "Quick wake is off.");
+            };
+            disable.Click += delegate
+            {
+                try { ReminderWakePairStore.Disable(); refresh(); }
+                catch (Exception) { status.Text = UiLanguage.T("Не удалось отключить сигнал.", "Could not turn off quick wake."); }
+            };
+            pair.Click += delegate
+            {
+                var picker = new Microsoft.Win32.OpenFileDialog { CheckFileExists = true, Multiselect = false,
+                    Filter = UiLanguage.T("Файл привязки PocketHub (*.json)|*.json", "PocketHub pairing file (*.json)|*.json") };
+                if (picker.ShowDialog(dialog) != true) return;
+                try
+                {
+                    string space = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.ReadSyncBinding(); });
+                    ReminderWakePairStore.Enable(space, ReminderWakePairStore.ReadSmall(picker.FileName, 4096));
+                    refresh();
+                }
+                catch (Exception) { status.Text = UiLanguage.T("Не удалось добавить пару. Проверьте файл PocketHub и подключение облака.",
+                    "Could not pair. Check the PocketHub file and the cloud connection."); }
+            };
+            refresh();
+            dialog.ShowDialog();
         }
 
         private void SyncRemindersNow()

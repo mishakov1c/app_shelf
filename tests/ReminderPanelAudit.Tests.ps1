@@ -1848,11 +1848,49 @@ public static class IndependentAudit
             "Failure/throttle changed cloud result or repeated a nonce");
     }
 
+    private static void ReminderWakePairing()
+    {
+        const string endpoint = "https://ntfy.sh/upSynthetic001?up=1";
+        const string space = "11ae8369-ce42-49fc-9bfa-3ea0365f36ba";
+        const string json = "{\"kind\":\"ph-sync-webpush-pair-v1\",\"endpoint\":\"" + endpoint +
+            "\",\"p256dh\":\"BI5TO2-gv3tGJbswZnwB-2B--fi4qA_vWzAGKHAxh7Kjc-sdveAzGDZtBp-DpvWQAFPHNjPLBBshxV4ahsH0ALQ\"," +
+            "\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"wakeKey\":\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"}";
+        var pair = ReminderWakePair.Parse(json);
+        Assert(pair.Endpoint == endpoint && pair.WakeKey.Length == 32, "Android export is not importable");
+        foreach (string bad in new[] { endpoint.Replace("https:", "http:"), endpoint.Replace("ntfy.sh", "ntfy.sh.example.invalid"),
+            endpoint.Replace("ntfy.sh", "anything@ntfy.sh"), endpoint.Replace("ntfy.sh", "ntfy.sh:443"),
+            endpoint + "&redirect=1", endpoint + "#fragment", endpoint.Replace("/up", "/%75p") })
+            Assert(!ReminderWakePair.Allows(bad), "Unexpected ntfy endpoint accepted: " + bad);
+        bool duplicateRejected = false;
+        try { ReminderWakePair.Parse(json.Insert(1, "\"kind\":\"ph-sync-webpush-pair-v1\",")); }
+        catch (FormatException) { duplicateRejected = true; }
+        Assert(duplicateRejected, "Duplicate pairing fields allowed");
+        string oldProfile = ConfigStore.DirectoryPath;
+        try
+        {
+            ConfigStore.UseDataDirectory(Path.Combine(Artifacts, "wake-pair-synthetic"));
+            string revision;
+            Assert(!ReminderWakePairStore.Configured && ReminderWakePairStore.Load(space, out revision) == null, "Wake on by default");
+            ReminderWakePairStore.Enable(space, json);
+            Assert(ReminderWakePairStore.Configured && ReminderWakePairStore.Load(Guid.NewGuid().ToString("D"), out revision) == null,
+                "Pairing escaped its cloud space");
+            var loaded = ReminderWakePairStore.Load(space, out revision);
+            Assert(loaded != null && loaded.Endpoint == endpoint && !String.IsNullOrEmpty(revision) &&
+                !File.ReadAllText(Path.Combine(ConfigStore.LocalDataDirectory, "reminder-wake.dat")).Contains(endpoint),
+                "DPAPI storage failed or exposed the endpoint");
+            ReminderWakePairStore.Disable();
+            Assert(!ReminderWakePairStore.Configured && ReminderWakePairStore.Load(space, out revision) == null,
+                "Disable left usable credentials");
+        }
+        finally { ConfigStore.UseDataDirectory(oldProfile); }
+    }
+
     public static void Run()
     {
         Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         FluentUi.Install(app);
         Case("Reminder wake: shared PocketHub HMAC, publication gate, scope, throttle and failure isolation", ReminderWakeEnvelopeAndGating);
+        Case("Reminder wake: Android export, strict endpoint, local DPAPI opt-in and disable", ReminderWakePairing);
         Assert(ConfigStore.DirectoryPath == Path.Combine(Artifacts, "AppShelf"), "Isolation failed");
         Case("three snooze/redelivery cycles preserve identity and monthly anchor", RepeatedDelivery);
         Case("restored history returns to active list", SelectionReactivation);
