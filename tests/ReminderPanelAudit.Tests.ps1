@@ -2253,6 +2253,11 @@ public static class IndependentAudit
             FloatingCapture(desk, "floating-desktop-dark");
             dp.Theme = "light"; redraw.Invoke(desk, null); Drain();
             FloatingCapture(desk, "floating-desktop-light");
+            // Let the debounced geometry save finish before the modal material preview
+            // so it cannot persist preview values to the preferences file.
+            Drain();
+            System.Threading.Thread.Sleep(300);
+            Drain();
             VerifyFloatingTint(desk, dp, true, 72, 54, "floating-desktop-acrylic-request");
             CheckContour(desk, "desktop-acrylic");
             desk.Close(); Drain();
