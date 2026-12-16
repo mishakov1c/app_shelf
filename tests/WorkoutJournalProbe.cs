@@ -1205,6 +1205,7 @@ public static partial class WorkoutJournalProbe
         stall.Start();
         if (combinedPhase != null) RunCombinedDiary(combinedPhase, baseline);
         else if (upgrade) UpgradeFromBeta15(); else { Exercise(); CatalogAliases(); }
+        if (combinedPhase != null) Trace("application shutdown after verified " + baseline + " " + combinedPhase);
         app.Shutdown();
         stall.Stop();
         Console.WriteLine((combinedPhase != null ? "PASS AppShelf pinned " + baseline + " diary " + combinedPhase + ": " :

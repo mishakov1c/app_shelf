@@ -80,8 +80,12 @@ public static partial class WorkoutJournalProbe
             written.Contains("\"reps\":11") && written.Contains("\"weightGrams\":2500") &&
             written.Contains("\"middleFixture\":\"remove-middle\"") && written.Contains("\"lastFixture\":\"keep-last\""),
             "real " + baseline + " save produced the nonempty profile and retained unknown set fields");
-        w.Close(); main.Close(); Drain();
+        Trace("copy actual legacy save before WPF teardown");
+        byte[] persisted = File.ReadAllBytes(FilePath);
         File.Copy(FilePath, legacySnapshot, false);
+        Check(File.ReadAllBytes(legacySnapshot).SequenceEqual(persisted), "byte-exact legacy upgrade input saved");
+        // Run() shuts down the real Windows application. Do not pump an idle
+        // frame after explicitly closing the main launcher and its hooks.
     }
 
     private static void ConfirmCombinedProgress(Window w, string total, string label)
@@ -138,11 +142,12 @@ public static partial class WorkoutJournalProbe
             !File.Exists(Path.Combine(path, "cloud-v1.json")),
             "saving preserves workout IDs, rest, surviving mixed grams and matching unknown fields; no cloud writes");
         ConfirmCombinedProgress(w, "22", "completed edit recomputes linked progress; there are still two separate sessions for that day");
-        w.Close(); Drain();
+        Trace("close only the journal; reopen it from the running actual launcher");
+        w.Close();
         w = Open(main);
         ConfirmCombinedProgress(w, "22", "reopening preserves the link, deletion and both same-day records with no resurrection");
         Check(File.ReadAllText(FilePath) == saved && previous.SequenceEqual(File.ReadAllBytes(backup)), "restart retains the same original recovery copy");
-        w.Close(); main.Close(); Drain();
+        // The common fixture runner shuts down both remaining windows.
     }
 
     private static void RunCombinedDiary(string phase, string baseline)
