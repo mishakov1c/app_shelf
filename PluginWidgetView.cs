@@ -3881,14 +3881,14 @@ namespace AppShelf
                 if (hoverEnabled)
                 {
                     MultiTrigger highlight = new MultiTrigger();
-                    highlight.Conditions.Add(new Condition(UIElement.IsMouseOverProperty, true));
-                    highlight.Conditions.Add(new Condition(UIElement.IsEnabledProperty, true));
+                    highlight.Conditions.Add(new System.Windows.Condition(UIElement.IsMouseOverProperty, true));
+                    highlight.Conditions.Add(new System.Windows.Condition(UIElement.IsEnabledProperty, true));
                     highlight.Setters.Add(new Setter(Border.BackgroundProperty, hoverBrush, "FloatingTaskState"));
                     template.Triggers.Add(highlight);
                 }
                 MultiTrigger pressedTrigger = new MultiTrigger();
-                pressedTrigger.Conditions.Add(new Condition(System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, true));
-                pressedTrigger.Conditions.Add(new Condition(UIElement.IsEnabledProperty, true));
+                pressedTrigger.Conditions.Add(new System.Windows.Condition(System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, true));
+                pressedTrigger.Conditions.Add(new System.Windows.Condition(UIElement.IsEnabledProperty, true));
                 pressedTrigger.Setters.Add(new Setter(Border.BackgroundProperty, pressedBrush, "FloatingTaskState"));
                 template.Triggers.Add(pressedTrigger);
                 Trigger disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
