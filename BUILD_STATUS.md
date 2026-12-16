@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49807733946) · release-beta: AppShelf 2.36.0-beta.7 · 2026-12-16 13:27 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49811239091) · release-beta: AppShelf 2.36.0-beta.8 · 2026-12-16 13:45 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49807733946) · release-beta: AppShelf 2.36.0-beta.7 · 2026-12-16 13:27 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49810946332) · test: run full regression with a minute-aligned cloud trace fixture · 2026-12-16 13:44 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49808349023) · test: run full regression for continuous main-wallpaper blur · 2026-12-16 13:30 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
