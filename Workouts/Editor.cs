@@ -127,7 +127,8 @@ namespace AppShelf.Workouts
         private void Hint(string message = null, bool error = false)
         {
             status.Text = message ?? CloudFooter();
-            status.Foreground = Color(error ? "#FFBBAC" : "#B3C9E2");
+            status.Foreground = pane == Pane.Progress && statsColors != null ?
+                (error ? statsColors.Error : statsColors.Muted) : Color(error ? "#FFBBAC" : "#B3C9E2");
         }
 
         private bool Ask(string question)

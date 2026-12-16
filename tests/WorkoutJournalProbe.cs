@@ -801,13 +801,22 @@ public static class WorkoutJournalProbe
             "explicit opt-out preserves both histories");
         Check(copies().Length == 1 && File.ReadAllBytes(copies()[0]).SequenceEqual(original),
             "resolution, offline edit, retry and disconnect retain the first copy");
-        ExerciseStatistics(w); Click(w,"StatsPeriodAll");
-        ComboBox synced = (ComboBox)w.FindName("ProgressExercise");
-        synced.SelectedItem = synced.Items.Cast<string>().Single(x => x == "Remote-A");
-        Drain(); w.UpdateLayout();
-        Check(GraphPoints((Panel)w.FindName("ProgressBars")).Any(b =>
-            AutomationProperties.GetName(b).Contains(": 89")),
-            "saved synchronized and explicitly resolved records drive the same statistics chart");
+        FieldInfo localClock = editor.GetType().GetField("statsClock",Private);
+        object realClock = localClock.GetValue(editor);
+        try
+        {
+            // This pre-existing synthetic provider deliberately uses February 2031.
+            // Advance only this view's local test clock, not the system or the journal.
+            localClock.SetValue(editor, new Func<DateTime>(() => new DateTime(2031, 2, 1)));
+            ExerciseStatistics(w); Click(w,"StatsPeriodAll");
+            ComboBox synced = (ComboBox)w.FindName("ProgressExercise");
+            synced.SelectedItem = synced.Items.Cast<string>().Single(x => x == "Remote-A");
+            Drain(); w.UpdateLayout();
+            Check(GraphPoints((Panel)w.FindName("ProgressBars")).Any(b =>
+                AutomationProperties.GetName(b).Contains(": 89")),
+                "saved synchronized and explicitly resolved records drive the same statistics chart");
+        }
+        finally { localClock.SetValue(editor, realClock); }
 
         string archive = Path.Combine(Folder,"after-sync.zip");
         BackupStore.ExportAll(archive,Read(),new ReminderDocument());

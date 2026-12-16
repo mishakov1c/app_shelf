@@ -46,14 +46,14 @@ namespace AppShelf.Workouts
 
         private sealed class Palette
         {
-            internal readonly Brush Surface, Raised, Text, Muted, Accent, OnAccent, Edge, Mark;
+            internal readonly Brush Surface, Raised, Text, Muted, Accent, OnAccent, Edge, Mark, Error;
             internal Palette(bool light)
             {
                 if (SystemParameters.HighContrast)
                 {
                     Surface = SystemColors.WindowBrush; Raised = SystemColors.WindowBrush;
                     Text = SystemColors.WindowTextBrush; Muted = Text; Accent = SystemColors.HighlightBrush;
-                    OnAccent = SystemColors.HighlightTextBrush; Edge = Text; Mark = Text;
+                    OnAccent = SystemColors.HighlightTextBrush; Edge = Text; Mark = Text; Error = Text;
                     return;
                 }
                 Surface = Make(light ? "#EBF0F7" : "#171F2C");
@@ -64,6 +64,7 @@ namespace AppShelf.Workouts
                 OnAccent = Make(light ? "#FFFFFF" : "#162942");
                 Edge = Make(light ? "#71849D" : "#526984");
                 Mark = Make(light ? "#D6E6FC" : "#344C6F");
+                Error = Make(light ? "#80281C" : "#FFBBAC");
             }
             private static Brush Make(string value)
             {
