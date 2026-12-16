@@ -8,6 +8,14 @@ if ($PSVersionTable.PSEdition -eq 'Core' -or [Threading.Thread]::CurrentThread.A
     throw 'Use Windows PowerShell 5.1 in STA.'
 }
 function Assert($condition, [string]$message) { if (-not $condition) { throw $message } }
+function Get-Sha256([string]$path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($path)
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
 $temp = Join-Path $env:RUNNER_TEMP ('AppShelf-Background-Upgrade-' + [Guid]::NewGuid().ToString('N'))
 $profile = Join-Path $temp 'profile'
 $previous = Join-Path $temp 'previous'
@@ -135,9 +143,9 @@ try {
     catch [Net.WebException] { Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri $url -OutFile $oldExe }
     $asset = Get-Item -LiteralPath $oldExe
     Assert ($asset.Length -eq 2012672 -and $asset.VersionInfo.ProductVersion -eq '2.36.0-beta.4' -and
-        (Get-FileHash -LiteralPath $oldExe -Algorithm SHA256).Hash -ieq $pinnedSha) 'Published .4 executable failed its pinned digest.'
+        (Get-Sha256 $oldExe) -ieq $pinnedSha) 'Published .4 executable failed its pinned digest.'
     Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'AppShelf.exe') -Destination $newExe
-    Assert ((Get-FileHash -LiteralPath $newExe -Algorithm SHA256).Hash -ine $pinnedSha) 'Upgrade requires a new build.'
+    Assert ((Get-Sha256 $newExe) -ine $pinnedSha) 'Upgrade requires a new build.'
     $seed = Build-Probe $oldExe
     $verify = Build-Probe $newExe
     & $seed 'seed' $profile
@@ -145,11 +153,11 @@ try {
     Start-Isolated $oldExe
     $image = Get-ChildItem -LiteralPath (Join-Path $profile 'Backgrounds') -Filter '*.png' | Select-Object -First 1
     Assert ($null -ne $image) 'Previous beta did not write the custom background.'
-    $before = (Get-FileHash -LiteralPath $image.FullName -Algorithm SHA256).Hash
+    $before = (Get-Sha256 $image.FullName)
     Start-Isolated $newExe
     & $verify 'verify' $profile
     Assert ($LASTEXITCODE -eq 0) 'Candidate could not reuse the previous appearance settings.'
-    Assert ((Get-FileHash -LiteralPath $image.FullName -Algorithm SHA256).Hash -ceq $before) 'Upgrade modified the old background file.'
+    Assert ((Get-Sha256 $image.FullName) -ceq $before) 'Upgrade modified the old background file.'
     Write-Output 'PASS: published .4 to candidate EXE retained the static wallpaper bytes, selected theme-independent preset and appearance settings without opt-in.'
 } finally {
     Remove-Item -LiteralPath $temp -Recurse -Force

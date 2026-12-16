@@ -28,7 +28,7 @@ try {
                 'if (picker.ShowDialog(_dialog) == true) AddFiles(picker.FileNames, true);' = 'AddFiles(BackgroundTests.ImageSelection, true);'
                 'if (picker.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;' = ''
                 'BackgroundRotationSettings.LocalPath(picker.SelectedPath, false);' = 'BackgroundRotationSettings.LocalPath(BackgroundTests.FolderSelection, false);'
-                'return Select(Candidates(settings, token), previous, new Random(seed), token);' = 'BackgroundTests.BeforeRotationDecode(token); return Select(Candidates(settings, token), previous, new Random(seed), token);'
+                'return Select(Candidates(settings, token), previous, new Random(seed), token, maxWidth, maxHeight);' = 'BackgroundTests.BeforeRotationDecode(token); return Select(Candidates(settings, token), previous, new Random(seed), token, maxWidth, maxHeight);'
             }
             foreach ($key in $anchors.Keys) {
                 if ($text.Split(@($key), [StringSplitOptions]::None).Length -ne 2) { throw "Fixture boundary missing: $key" }
@@ -518,6 +518,22 @@ public static class BackgroundTests
                     ((MenuItem)Get(reopened, "_nextBackgroundMenuItem")).Visibility == Visibility.Collapsed,
                     "Static mode did not restore the old fallback and preserve source preference");
             } finally { reopened.Close(); }
+        });
+
+        Case("typical WPF window downscales an oversized asset on demand without growing the bitmap when resized", delegate {
+            RotationSeed("en-US", Rotation("startup", oversized));
+            MainWindow w = Open();
+            try {
+                WaitForImage(w, "oversized.png", "scaled WPF wallpaper");
+                Size cap = (Size)Call(w, "BackgroundPixelBudget");
+                BitmapSource bitmap = CurrentImage(w).Brush.ImageSource as BitmapSource;
+                Assert(bitmap != null && bitmap.PixelWidth <= cap.Width && bitmap.PixelHeight <= cap.Height &&
+                    bitmap.PixelWidth < 3840 && bitmap.PixelHeight < 2160, "Launcher retained a full 4K bitmap");
+                Console.WriteLine("Rotation image pixel budget for launcher: " + bitmap.PixelWidth + " x " + bitmap.PixelHeight);
+                w.Width += 120; w.Height += 85; Drain();
+                Assert(Object.ReferenceEquals(bitmap, ((ImageBrush)Content(w).Background).ImageSource),
+                    "Resize decoded a second image for startup mode");
+            } finally { w.Close(); }
         });
 
         Case("portable settings omit local image paths and do not change the current rotation", delegate {

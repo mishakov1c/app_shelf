@@ -372,14 +372,17 @@ namespace AppShelf
         private static long _latestStateWrite, _nextStateWrite;
 
         internal static async Task<BackgroundRotationImage> NextAsync(BackgroundRotationSettings settings,
-            string previous, string stateFile, int seed, CancellationToken token)
+            string previous, string stateFile, int seed, CancellationToken token,
+            int maxWidth = MaxWidth, int maxHeight = MaxHeight)
         {
+            maxWidth = Math.Min(MaxWidth, Math.Max(1, maxWidth));
+            maxHeight = Math.Min(MaxHeight, Math.Max(1, maxHeight));
             await Gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
                 return await Task.Run(delegate {
                     if (previous == null && stateFile != null) previous = ReadLast(stateFile);
-                    return Select(Candidates(settings, token), previous, new Random(seed), token);
+                    return Select(Candidates(settings, token), previous, new Random(seed), token, maxWidth, maxHeight);
                 }, token).ConfigureAwait(false);
             }
             finally { Gate.Release(); }
@@ -436,7 +439,7 @@ namespace AppShelf
         // Fisher–Yates with injectable Random. Hold back the previously shown
         // path until all alternatives have been tried, including corrupt ones.
         private static BackgroundRotationImage Select(List<string> candidates, string previous,
-            Random random, CancellationToken cancellation)
+            Random random, CancellationToken cancellation, int maxWidth, int maxHeight)
         {
             string fallback = null;
             for (int index = candidates.Count - 1; index >= 0; index--)
@@ -447,13 +450,14 @@ namespace AppShelf
                 candidates[pick] = candidates[index];
                 string id = TokenFor(path);
                 if (id == previous) { fallback = path; continue; }
-                BackgroundRotationImage result = TryLoad(path, id, cancellation);
+                BackgroundRotationImage result = TryLoad(path, id, cancellation, maxWidth, maxHeight);
                 if (result != null) return result;
             }
-            return fallback == null ? null : TryLoad(fallback, previous, cancellation);
+            return fallback == null ? null : TryLoad(fallback, previous, cancellation, maxWidth, maxHeight);
         }
 
-        private static BackgroundRotationImage TryLoad(string path, string id, CancellationToken token)
+        private static BackgroundRotationImage TryLoad(string path, string id,
+            CancellationToken token, int maxWidth, int maxHeight)
         {
             try
             {
@@ -479,15 +483,15 @@ namespace AppShelf
                     image.BeginInit();
                     image.CacheOption = BitmapCacheOption.OnLoad;
                     image.StreamSource = stream;
-                    if (width > MaxWidth || height > MaxHeight)
+                    if (width > maxWidth || height > maxHeight)
                     {
-                        if ((long)MaxWidth * height <= (long)MaxHeight * width)
-                            image.DecodePixelWidth = MaxWidth;
-                        else image.DecodePixelHeight = MaxHeight;
+                        if ((long)maxWidth * height <= (long)maxHeight * width)
+                            image.DecodePixelWidth = maxWidth;
+                        else image.DecodePixelHeight = maxHeight;
                     }
                     image.EndInit();
                     if (image.PixelWidth < 1 || image.PixelHeight < 1 ||
-                        image.PixelWidth > MaxWidth || image.PixelHeight > MaxHeight) return null;
+                        image.PixelWidth > maxWidth || image.PixelHeight > maxHeight) return null;
                     image.CopyPixels(new Int32Rect(image.PixelWidth - 1, image.PixelHeight - 1, 1, 1), new byte[16], 16, 0);
                     image.Freeze();
                 }
@@ -715,6 +719,18 @@ namespace AppShelf
             }
         }
 
+        private Size BackgroundPixelBudget()
+        {
+            // Regular launcher windows should not retain a 4K bitmap. Allow
+            // moderate enlargement without redecoding on every resize/DPI event.
+            PresentationSource source = PresentationSource.FromVisual(_mainBackgroundHost);
+            Matrix device = source == null || source.CompositionTarget == null
+                ? Matrix.Identity : source.CompositionTarget.TransformToDevice;
+            return new Size(
+                Math.Min(BackgroundRotationImages.MaxWidth, Math.Max(1280, Math.Ceiling(_mainBackgroundHost.ActualWidth * device.M11))),
+                Math.Min(BackgroundRotationImages.MaxHeight, Math.Max(800, Math.Ceiling(_mainBackgroundHost.ActualHeight * device.M22))));
+        }
+
         private async void RequestBackground(bool manual)
         {
             BackgroundRotationSettings settings = _config.BackgroundRotation;
@@ -731,8 +747,10 @@ namespace AppShelf
             try
             {
                 if (_backgroundRandom == null) _backgroundRandom = new Random();
+                Size budget = BackgroundPixelBudget();
                 BackgroundRotationImage next = await BackgroundRotationImages.NextAsync(settings,
-                    _backgroundLastToken, stateFile, _backgroundRandom.Next(), request.Token);
+                    _backgroundLastToken, stateFile, _backgroundRandom.Next(), request.Token,
+                    (int)budget.Width, (int)budget.Height);
                 if (_backgroundRequest != request || request.IsCancellationRequested || _backgroundClosed) return;
                 _backgroundAwaitingImage = false;
                 _backgroundImage = next;
@@ -1014,8 +1032,10 @@ namespace AppShelf
                 _status.Text = UiLanguage.T("Загружаю изображение…", "Loading image…");
                 try
                 {
+                    Size budget = _owner.BackgroundPixelBudget();
                     BackgroundRotationImage next = await BackgroundRotationImages.NextAsync(draft,
-                        _previewToken ?? _owner._backgroundLastToken, null, Environment.TickCount, request.Token);
+                        _previewToken ?? _owner._backgroundLastToken, null, Environment.TickCount, request.Token,
+                        (int)budget.Width, (int)budget.Height);
                     if (_disposed || _request != request || request.IsCancellationRequested) return;
                     if (next == null)
                     {
