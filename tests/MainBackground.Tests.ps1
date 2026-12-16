@@ -332,6 +332,102 @@ public static class BackgroundTests
         config.CloseToTray = false;
         ConfigStore.Save(config);
     }
+    private static void GlassReport(MainWindow w, string label)
+    {
+        Picture(Content(w), "glass-" + label);
+        Console.WriteLine("MAIN-GLASS-PNG " + label + " " + Convert.ToBase64String(File.ReadAllBytes(Path.Combine(
+            Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "glass-" + label + ".png"))));
+    }
+    private static void GlassCases(string blue, string orange)
+    {
+        Case("AppShelf wallpapers: reuse the collection without writing or copying a rotation list", delegate {
+            string first = CustomBackgroundStore.Import(blue), second = CustomBackgroundStore.Import(orange);
+            try {
+                RotationSeed("ru", null);
+                MainWindow w = Open(); try {
+                    settings = delegate(Window d) {
+                        Tagged<ComboBox>(d, "MainBackgroundMode").SelectedIndex = 1;
+                        ComboBox source = Tagged<ComboBox>(d, "MainBackgroundSource");
+                        Assert((string)((ComboBoxItem)source.SelectedItem).Tag == "library", "Existing collection is not the default");
+                        Assert(Tagged<Button>(d, "AddMainBackgroundFiles").IsVisible == false, "Library asks for a duplicate selection");
+                        Click(d, "Сохранить");
+                    };
+                    Call(w, "ShowSettings");
+                    var saved = Load().BackgroundRotation;
+                    Assert(saved != null && saved.Source == "library" && saved.Files == null && saved.Mode == "startup", "Collection was copied into config");
+                    Until(delegate { return Content(w).Background is ImageBrush; }, "collection wallpaper");
+                    var before = Content(w).Background;
+                    Until(delegate { return ((MenuItem)Get(w, "_nextBackgroundMenuItem")).IsEnabled; }, "collection worker finishes");
+                    Next(w);
+                    Until(delegate { return !Object.ReferenceEquals(Content(w).Background, before); }, "second collection wallpaper");
+                    Assert(CustomBackgroundStore.ListPresets().Count == 2, "Rotation wrote a duplicate file");
+                } finally { w.Close(); }
+            } finally { CustomBackgroundStore.Delete(first); CustomBackgroundStore.Delete(second); }
+        });
+        Case("Acrylic performs actual spatial blur and keeps wallpaper sample bounded", delegate {
+            int w, h;
+            var fixture = new DrawingGroup();
+            fixture.Children.Add(new GeometryDrawing(Brushes.Black, null, new RectangleGeometry(new Rect(0,0,120,80))));
+            fixture.Children.Add(new GeometryDrawing(Brushes.White, null, new RectangleGeometry(new Rect(60,0,60,80))));
+            var bytes = MainWallpaperGlass.Sample(new DrawingBrush(fixture), 120, 80, out w, out h);
+            Assert(bytes[(40*w+59)*4] == 0 && bytes[(40*w+61)*4] == 255, "Fixture is not a sharp edge");
+            MainWallpaperGlass.Blur(bytes, w, h, 9, System.Threading.CancellationToken.None);
+            Assert(bytes[(40*w+59)*4] > 80 && bytes[(40*w+61)*4] < 180, "Blur did not mix neighbouring pixels");
+            Assert(bytes[(40*w+10)*4] == 0 && bytes[(40*w+109)*4] == 255, "Blur sampled outside wallpaper geometry");
+            var large = MainWallpaperGlass.Sample(new DrawingBrush(fixture), 3840, 2160, out w, out h);
+            Assert(w == MainWallpaperGlass.MaxRaster && h <= MainWallpaperGlass.MaxRaster && large.Length == w*h*4, "Raster budget changed");
+        });
+        Case("Main window Acrylic preview/save/reset, shared samples, live wallpaper switching and maximize", delegate {
+            RotationSeed("ru", Rotation("startup", blue, orange));
+            AppConfig config = Load();
+            config.SettingsLastSection = "panel";
+            config.BottomPanelOpacity = 67;
+            ConfigStore.Save(config);
+            MainWindow w = Open(); try {
+                Border header = (Border)Get(w, "_headerBorder"), footer = (Border)Get(w, "_footerBorder");
+                Until(delegate { return Content(w).Background is ImageBrush; }, "old rotating profile opens");
+                Assert(header.Background is SolidColorBrush, "Legacy profile silently enabled Acrylic");
+                settings = delegate(Window d) {
+                    Tagged<CheckBox>(d, "MainAcrylicEnabled").IsChecked = true;
+                    Tagged<Slider>(d, "MainAcrylicAlpha").Value = 76;
+                    Tagged<Slider>(d, "MainAcrylicRadius").Value = 40;
+                    Until(delegate { return header.Background is DrawingBrush; }, "live main Acrylic preview");
+                    Assert(Load().MainGlass == null, "Preview saved profile");
+                    Click(d, "Отмена");
+                };
+                Call(w, "ShowSettings");
+                Until(delegate { return header.Background is SolidColorBrush; }, "Cancel restores ordinary chrome");
+                settings = delegate(Window d) {
+                    Tagged<CheckBox>(d, "MainAcrylicEnabled").IsChecked = true;
+                    Tagged<Slider>(d, "MainAcrylicRadius").Value = 42;
+                    Click(d, "Сохранить");
+                };
+                Call(w, "ShowSettings");
+                Until(delegate { return header.Background is DrawingBrush && footer.Background is DrawingBrush; }, "saved main Acrylic");
+                var group = (Border)Controls<Expander>((DependencyObject)Get(w, "_tileHost"))[0].Parent;
+                var top = (DrawingBrush)header.Background;
+                Assert(group.Background is DrawingBrush && ((DrawingBrush)group.Background).Drawing == top.Drawing &&
+                    ((DrawingBrush)footer.Background).Drawing == top.Drawing, "Panels do not share the same wallpaper raster");
+                Assert(((DrawingBrush)footer.Background).Viewport.Y < top.Viewport.Y && header.Opacity == 1 &&
+                    group.Opacity == 1, "Wrong backdrop coordinates or foreground faded");
+                GlassReport(w, "normal");
+                var original = Get(w, "_mainGlassFrame");
+                Next(w);
+                Until(delegate { var current = Get(w, "_mainGlassFrame"); return current != null && !Object.ReferenceEquals(original, current); }, "Acrylic follows changed wallpaper");
+                w.WindowState = WindowState.Maximized; Drain();
+                Until(delegate { return header.Background is DrawingBrush && Math.Abs(((DrawingBrush)header.Background).Viewport.Width -
+                    Content(w).ActualWidth) < 1; }, "Acrylic remaps while maximized");
+                GlassReport(w, "maximized");
+                w.WindowState = WindowState.Normal; Drain();
+                Assert(Load().MainGlass == true && Load().MainGlassRadius == 42 && Load().BottomPanelOpacity == 67,
+                    "Main Acrylic unexpectedly changed old panel controls");
+                settings = delegate(Window d) { Press(d, "MainAcrylicReset"); Click(d, "Сохранить"); };
+                Call(w, "ShowSettings");
+                Until(delegate { return header.Background is SolidColorBrush; }, "reset restores ordinary chrome");
+                Assert(Load().MainGlass == null && Load().MainGlassRadius == null && Load().BottomPanelOpacity == 67, "Reset was not scoped");
+            } finally { w.Close(); }
+        });
+    }
     private static void BackgroundCases()
     {
         string root = Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "synthetic-backgrounds");
@@ -349,6 +445,7 @@ public static class BackgroundTests
         File.WriteAllText(corrupt, "not a PNG");
         FixturePicture(oversized, 4200, 2400, Colors.Purple, Colors.Navy);
         FixturePicture(jpg, 460, 320, Colors.Wheat, Colors.DarkCyan);
+        GlassCases(blue, orange);
 
         Case("rotation config keeps legacy static and discards unsafe paths without I/O", delegate {
             RotationSeed("ru-RU", null);
@@ -410,6 +507,7 @@ public static class BackgroundTests
                     ComboBox mode = Tagged<ComboBox>(d, "MainBackgroundMode");
                     Assert(((ComboBoxItem)mode.Items[0]).Content.ToString() == "Статический", "RU labels missing");
                     mode.SelectedIndex = 2;
+                    Tagged<ComboBox>(d, "MainBackgroundSource").SelectedIndex = 2;
                     ImageSelection = new string[] { blue, orange, blue };
                     Press(d, "AddMainBackgroundFiles");
                     ListBox list = Tagged<ListBox>(d, "MainBackgroundFiles");

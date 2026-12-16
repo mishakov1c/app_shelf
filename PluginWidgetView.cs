@@ -710,13 +710,25 @@ namespace AppShelf
             foreach (WidgetGroup group in groups) PaintGroup(group);
         }
 
+        private bool mainAcrylic;
+        internal IEnumerable<Border> WorkspaceCards()
+        { foreach (WidgetGroup group in groups) yield return group.Card; }
+
+        internal void SetMainAcrylic(bool enabled)
+        {
+            if (mainAcrylic == enabled) return;
+            mainAcrylic = enabled;
+            foreach (WidgetGroup group in groups) PaintGroup(group);
+        }
+
         private void PaintGroup(WidgetGroup group)
         {
             group.Card.Background = groupBackground;
             group.Card.BorderBrush = groupBorder;
             // Dynamic resources also reach re-rendered, moved and stale cards,
             // without replacing controls, losing focus or executing a plugin.
-            group.Card.Resources[PluginWidgetView.CardBrushKey] = cardBackground;
+            group.Card.Resources[PluginWidgetView.CardBrushKey] = mainAcrylic
+                ? MainWindow.PanelBackdrop(FluentUi.Surface, 19) : cardBackground;
             group.Card.Resources[PluginWidgetView.ActionBrushKey] = actionBackground;
             group.Card.Resources[PluginWidgetView.MusicPanel.PrimaryKey] =
                 MainWindow.PanelBackdrop(FluentUi.Accent, 100 * actionBackground.Opacity);
