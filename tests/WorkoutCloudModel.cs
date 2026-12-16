@@ -57,7 +57,7 @@ namespace AppShelf.Workouts
             Check(one.Find(Item).UpdatedAtUtc.EndsWith(".123456789Z") && one.Exercises.Single().Name == "Пример A",
                 "stable exact timestamp and historical exercise catalog");
             Draft local = Draft.Edit(one.Find(Item), CultureInfo.InvariantCulture);
-            local.Rows[0].Cells[0] = "13";
+            local.Rows[0].Sets[0].Reps = "13";
             string id;
             Journal changed = one.Save(local, DateTime.UtcNow, out id);
             var revised = Graph(a).Record(id, changed.Find(id)).Pending.Single();
@@ -159,7 +159,7 @@ namespace AppShelf.Workouts
             {
                 Draft draft = id == null ? new Draft(Day) : Draft.Edit(Store.Current.Find(id), CultureInfo.InvariantCulture);
                 draft.Rows[0].Name = name;
-                draft.Rows[0].Cells[0] = reps;
+                draft.Rows[0].Sets[0].Reps = reps;
                 draft.Rest = "1:30";
                 Journal next = Store.Current.Save(draft, DateTime.UtcNow, out id);
                 Vault.Edit(next,id,false);

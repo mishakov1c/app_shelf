@@ -69,9 +69,8 @@ namespace AppShelf.Workouts
                 if (row.Blank()) continue;
                 string name = row.Name.Trim();
                 if (!Rules.ValidName(name)) throw new Problem(Fault.Name, i);
-                int count = row.Cells.FindLastIndex(s => !String.IsNullOrWhiteSpace(s)) + 1;
+                int count = row.Sets.FindLastIndex(s => s.HasInput()) + 1;
                 if (count < 1 || count > Rules.MaxSets) throw new Problem(Fault.Sets, i, 0);
-                int? grams = Rules.Weight(row.Weight, i);
                 Exercise exercise = copy.Exercises.Find(x => String.Equals(x.Id, row.ExerciseId, StringComparison.OrdinalIgnoreCase) && name == row.OriginalName)
                     ?? copy.Exercises.Find(x => String.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
                 if (exercise == null)
@@ -82,17 +81,14 @@ namespace AppShelf.Workouts
                 Entry entry = new Entry { ExerciseId = exercise.Id, NameAtTime = name, ExtensionData = row.Extra };
                 for (int j = 0; j < count; j++)
                 {
-                    string value = row.Cells[j].Trim();
+                    DraftSet slot = row.Sets[j];
+                    string value = slot.Reps.Trim();
                     if (value.Length == 0) throw new Problem(Fault.Gap, i, j);
                     int reps;
                     if (!Int32.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out reps)
                         || reps < 1 || reps > Rules.MaxReps) throw new Problem(Fault.Reps, i, j);
-                    // A mixed-load entry from another v1 client stays lossless until weight is explicitly replaced.
-                    if (row.Mixed != null && !grams.HasValue && j >= row.Mixed.Length)
-                        throw new Problem(Fault.Mixed, i);
-                    entry.Sets.Add(new SetResult { Reps = reps,
-                        WeightGrams = row.Mixed != null && !grams.HasValue ? row.Mixed[j] : grams,
-                        ExtensionData = row.SetExtras != null && j < row.SetExtras.Length ? row.SetExtras[j] : null });
+                    entry.Sets.Add(new SetResult { Reps = reps, WeightGrams = Rules.Weight(slot.Weight, i, j),
+                        ExtensionData = slot.Extra });
                 }
                 saved.Entries.Add(entry);
             }
@@ -137,7 +133,7 @@ namespace AppShelf.Workouts
         [DataMember(Name="weightGrams", Order=2)] public int? WeightGrams;
     }
 
-    internal enum Fault { Empty, Name, Rows, Sets, Gap, Reps, Weight, Mixed, Day, Rest, Damaged, Version, Large, Changed, IO }
+    internal enum Fault { Empty, Name, Rows, Sets, Gap, Reps, Weight, Day, Rest, Damaged, Version, Large, Changed, IO }
 
     internal sealed class Problem : Exception
     {
@@ -178,7 +174,7 @@ namespace AppShelf.Workouts
                 + ":" + (seconds.Value % 60).ToString("00", CultureInfo.InvariantCulture);
         }
 
-        internal static int? Weight(string value, int row = -1)
+        internal static int? Weight(string value, int row = -1, int set = -1)
         {
             if (String.IsNullOrWhiteSpace(value)) return null;
             string normalized = value.Trim().Replace(',', '.');
@@ -186,7 +182,7 @@ namespace AppShelf.Workouts
             if (!Regex.IsMatch(normalized, @"\A[0-9]{1,4}(?:\.[0-9]{1,3})?\z") ||
                 !Decimal.TryParse(normalized, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out kg) ||
                 kg <= 0m || kg * 1000m > MaxGrams)
-                throw new Problem(Fault.Weight, row);
+                throw new Problem(Fault.Weight, row, set);
             return (int)(kg * 1000m);
         }
         internal static string Kg(int? grams, CultureInfo locale)
@@ -244,17 +240,43 @@ namespace AppShelf.Workouts
         }
     }
 
+    // Only the in-memory editable draft changes. Stored SetResult and wire v1
+    // already carry the optional weight on each set; no migration is necessary.
+    internal sealed class DraftSet
+    {
+        private string weight;
+        internal string Reps;
+        internal readonly ExtensionDataObject Extra;
+        internal bool Carried { get; private set; }
+        internal string Weight
+        {
+            get { return weight; }
+            set { weight = value ?? ""; Carried = false; }
+        }
+        internal DraftSet(string reps = "", string weight = "", ExtensionDataObject extra = null, bool carried = false)
+        { Reps = reps; this.weight = weight; Extra = extra; Carried = carried && !String.IsNullOrWhiteSpace(weight); }
+
+        internal bool HasInput()
+        {
+            return !String.IsNullOrWhiteSpace(Reps) || (!Carried && !String.IsNullOrWhiteSpace(Weight));
+        }
+    }
+
     internal sealed class DraftRow
     {
-        internal string Name = "", Weight = "";
+        internal string Name = "";
         internal string ExerciseId, OriginalName;
-        internal readonly List<string> Cells = new List<string>();
-        internal int?[] Mixed;
+        internal readonly List<DraftSet> Sets = new List<DraftSet>();
         internal ExtensionDataObject Extra;
-        internal ExtensionDataObject[] SetExtras;
         internal bool Blank()
         {
-            return String.IsNullOrWhiteSpace(Name) && String.IsNullOrWhiteSpace(Weight) && Cells.All(String.IsNullOrWhiteSpace);
+            return String.IsNullOrWhiteSpace(Name) && Sets.All(s => !s.HasInput());
+        }
+        internal void AppendSet()
+        {
+            if (Sets.Count >= Rules.MaxSets) throw new Problem(Fault.Sets);
+            string kg = Sets.Count == 0 ? "" : Sets[Sets.Count - 1].Weight;
+            Sets.Add(new DraftSet(weight: kg, carried: true));
         }
     }
 
@@ -264,7 +286,7 @@ namespace AppShelf.Workouts
         internal string EditingId;
         internal string Rest = "";
         internal readonly List<DraftRow> Rows = new List<DraftRow>();
-        internal int Columns = 3;
+        internal const int InitialSets = 3;
 
         internal Draft(DateTime day, int blankRows = 4)
         {
@@ -275,14 +297,8 @@ namespace AppShelf.Workouts
         {
             if (Rows.Count >= Rules.MaxRows) throw new Problem(Fault.Rows);
             DraftRow row = new DraftRow();
-            for (int i = 0; i < Columns; i++) row.Cells.Add("");
+            for (int i = 0; i < InitialSets; i++) row.Sets.Add(new DraftSet());
             Rows.Add(row);
-        }
-        internal void AddColumn()
-        {
-            if (Columns >= Rules.MaxSets) throw new Problem(Fault.Sets);
-            Columns++;
-            foreach (DraftRow row in Rows) row.Cells.Add("");
         }
         internal static Draft Edit(Workout w, CultureInfo culture)
         {
@@ -290,27 +306,23 @@ namespace AppShelf.Workouts
         }
         internal static Draft Repeat(Journal journal, DateTime today, CultureInfo culture)
         {
-            Workout prior = journal.History().FirstOrDefault();
+            Workout prior = journal.Workouts.OrderByDescending(x => x.LocalDate, StringComparer.Ordinal)
+                .ThenByDescending(x => Rules.RevisionKey(x.UpdatedAtUtc), StringComparer.Ordinal)
+                .ThenBy(x => x.Id.ToLowerInvariant(), StringComparer.Ordinal).FirstOrDefault();
             if (prior == null) throw new Problem(Fault.Empty);
             return From(prior, today, culture, true);
         }
         private static Draft From(Workout w, DateTime date, CultureInfo culture, bool repeat)
         {
-            Draft draft = new Draft(date, 0) { EditingId = repeat ? null : w.Id, Rest = Rules.FormatRest(w.RestSeconds),
-                Columns = Math.Max(3, w.Entries.Max(x => x.Sets.Count)) };
+            Draft draft = new Draft(date, 0) { EditingId = repeat ? null : w.Id, Rest = Rules.FormatRest(w.RestSeconds) };
             foreach (Entry e in w.Entries)
             {
-                DraftRow row = new DraftRow { Name = e.NameAtTime, OriginalName = e.NameAtTime, ExerciseId = e.ExerciseId };
-                if (!repeat)
-                {
-                    row.Extra = e.ExtensionData;
-                    row.SetExtras = e.Sets.Select(x => x.ExtensionData).ToArray();
-                }
-                if (e.Sets.All(x => x.WeightGrams == e.Sets[0].WeightGrams))
-                    row.Weight = Rules.Kg(e.Sets[0].WeightGrams, culture);
-                else row.Mixed = e.Sets.Select(x => x.WeightGrams).ToArray();
-                foreach (SetResult s in e.Sets) row.Cells.Add(s.Reps.ToString(CultureInfo.InvariantCulture));
-                while (row.Cells.Count < draft.Columns) row.Cells.Add("");
+                DraftRow row = new DraftRow { Name = e.NameAtTime, OriginalName = e.NameAtTime, ExerciseId = e.ExerciseId,
+                    Extra = repeat ? null : e.ExtensionData };
+                foreach (SetResult s in e.Sets)
+                    row.Sets.Add(new DraftSet(s.Reps.ToString(CultureInfo.InvariantCulture), Rules.Kg(s.WeightGrams, culture),
+                        repeat ? null : s.ExtensionData));
+                while (row.Sets.Count < InitialSets) row.Sets.Add(new DraftSet());
                 draft.Rows.Add(row);
             }
             return draft;

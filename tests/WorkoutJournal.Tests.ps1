@@ -36,7 +36,7 @@ try {
         '/r:System.Drawing.dll', "/r:$framework\WPF\WindowsBase.dll", "/r:$framework\WPF\PresentationFramework.dll",
         "/r:$framework\WPF\PresentationCore.dll")
     $probe = Join-Path $bin 'WorkoutUi.exe'
-    & $csc @base @wpf "/r:$bin\AppShelf.exe" "/out:$probe" "$PSScriptRoot\WorkoutJournalProbe.cs"
+    & $csc @base @wpf "/r:$bin\AppShelf.exe" "/out:$probe" "$PSScriptRoot\WorkoutJournalProbe.cs" "$PSScriptRoot\WorkoutPerSetUpgradeProbe.cs"
     if ($LASTEXITCODE -ne 0) { throw 'Workout UI probe compilation failed.' }
     & $probe
     if ($LASTEXITCODE -ne 0) { throw 'Workout application route failed.' }

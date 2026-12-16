@@ -9,20 +9,21 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AppShelf;
 
-public static class WorkoutJournalProbe
+public static partial class WorkoutJournalProbe
 {
     private static readonly Assembly Host = typeof(MainWindow).Assembly;
     private static readonly BindingFlags Static = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
     private static readonly BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     // Backups must be under the profile but never under the program directory.
-    private static readonly string Folder = Path.GetFullPath(Path.Combine(
+    private static string Folder = Path.GetFullPath(Path.Combine(
         Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "..", "profile-" + Guid.NewGuid().ToString("N")));
-    private static readonly string FilePath = Path.Combine(Folder, "WorkoutJournal", "journal.json");
+    private static string FilePath { get { return Path.Combine(Folder, "WorkoutJournal", "journal.json"); } }
     private static bool ru;
     private static int passed;
     private static volatile string phase = "profile setup";
@@ -194,6 +195,24 @@ public static class WorkoutJournalProbe
         return Visual<TextBox>((Grid)w.FindName("Table")).Single(x => AutomationProperties.GetAutomationId(x) == id);
     }
 
+    private static TextBox Kg(Window window, int row, int set)
+    {
+        string id = "weight_" + row + "_" + set;
+        return Visual<TextBox>((Grid)window.FindName("Table")).Single(x => AutomationProperties.GetAutomationId(x) == id);
+    }
+
+    private static void TabFrom(TextBox source, TextBox destination)
+    {
+        Window.GetWindow(source).Activate();
+        source.Focus();
+        Drain();
+        var tab = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(source), 0, Key.Tab) {
+            RoutedEvent = Keyboard.PreviewKeyDownEvent
+        };
+        source.RaiseEvent(tab);
+        Check(tab.Handled && destination.IsKeyboardFocused, "Tab orders repetitions, weight and next set");
+    }
+
     private static Button History(Window w, string tag, string sample)
     {
         w.UpdateLayout();
@@ -297,8 +316,9 @@ public static class WorkoutJournalProbe
         Check(bars.IsVisible && bars.Children.Count == 1 && Shows(bars, "162") &&
             Shows(bars, DateTime.Today.ToString("dd.MM")) && Visual<TextBlock>(bars).All(t => t.ActualHeight > 10 && t.ActualWidth > 5),
             "readable daily sum and date on a compact window");
-        Check(details.ActualHeight >= 30 && details.Items.Count == 1 && Shows(details, "47  ·  31  ·  41  ·  43") &&
-            Shows(details, "2,345 кг") && Shows(details, "162"), "compact details show individual sets, recorded kg and total");
+        Check(details.ActualHeight >= 30 && details.Items.Count == 1 && Shows(details, "47 × 2,345 кг") &&
+            Shows(details, "31 × 3,25 кг") && Shows(details, "41 × 4,125 кг") &&
+            Shows(details, "43 × 4,125 кг") && Shows(details, "162"), "compact details show individual sets, recorded kg and total");
         choice.SelectedItem = "Synthetic-B"; Drain(); w.UpdateLayout();
         Check(Shows(bars, "66") && Shows(details, "29  ·  37") && !Shows(details, "кг"), "changing selection refreshes totals; no inferred kg");
         choice.SelectedItem = "Synthetic-A";
@@ -311,10 +331,10 @@ public static class WorkoutJournalProbe
         // Use the journal's real new-workout route, not injected exercise history.
         Click(w, "HistoryTab"); Click(w, "NewButton");
         Cell(w, 0, 0).Text = "Example  X"; Cell(w, 0, 1).Text = "71";
-        Cell(w, 0, 4).Text = "1.25";
+        Kg(w, 0, 1).Text = "1.25";
         Click(w, "SaveButton"); Click(w, "NewButton");
         Cell(w, 0, 0).Text = "example x"; Cell(w, 0, 1).Text = "73";
-        Cell(w, 0, 4).Text = "2.75";
+        Kg(w, 0, 1).Text = "2.75";
         Click(w, "SaveButton"); Click(w, "ProgressTab");
         ListBox details = (ListBox)w.FindName("ProgressDetails");
         Panel bars = (Panel)w.FindName("ProgressBars");
@@ -731,7 +751,7 @@ public static class WorkoutJournalProbe
             File.ReadAllText(FilePath).Contains("Remote-A") && File.ReadAllText(FilePath).Contains("Synthetic-A") &&
             cloud.Uploads == 15 && cloud.Items.Count == 16, "opt-in merges both histories through the real journal window");
         Click(w,"WorkoutTab");
-        Check(Cell(w,0,5).Text == "", "sync preserves extra empty set columns");
+        Check(Cell(w,0,4).Text == "" && Kg(w,0,4).Text == "", "sync preserves an extra empty paired set");
         Click(w,"CloudTab");
         Click(w,"CloudNow"); wait();
         Check(cloud.Uploads == 15, "manual exchange is idempotent");
@@ -837,7 +857,7 @@ public static class WorkoutJournalProbe
             cloud.Uploads == 1 && File.ReadAllBytes(Directory.GetFiles(folder,"before-sync-*.json").Single()).SequenceEqual(source),
             "upgrade: both workouts and one immutable pre-import copy after repeat, disconnect and restart");
         Click(History(w,"edit","Test W")); Drain();
-        Check(Cell(w,0,1).Text == "9" && Cell(w,0,4).Text == "1.5" &&
+        Check(Cell(w,0,1).Text == "9" && Kg(w,0,1).Text == "1.5" &&
             ((TextBox)w.FindName("RestEditor")).Text == "1:15","upgrade: legacy set, weight and rest in the editor");
         object widgets = typeof(MainWindow).GetField("_pluginWidgets",Private).GetValue(main);
         MethodInfo contains = widgets.GetType().GetMethod("Contains",Private);
@@ -892,15 +912,23 @@ public static class WorkoutJournalProbe
             !((ComboBox)w.FindName("ProgressExercise")).IsVisible && !File.Exists(FilePath), "empty progress creates no journal");
         Click(w, "WorkoutTab");
         Cell(w, 0, 0).Text = "Synthetic-A";
-        Cell(w, 0, 1).Text = "23"; Cell(w, 0, 2).Text = "31"; Cell(w, 0, 4).Text = "2,345";
+        Cell(w, 0, 1).Text = "23"; Cell(w, 0, 2).Text = "31"; Kg(w, 0, 1).Text = "2,345";
+        Kg(w, 0, 2).Text = "3,25";
         Cell(w, 1, 0).Text = "Synthetic-B"; Cell(w, 1, 2).Text = "37";
         Click(w, "SaveButton");
         Check(!File.Exists(FilePath), "gap rejected through real save button");
         Cell(w, 1, 1).Text = "29";
-        Click(w, "AddSetButton");
+        Cell(w, 0, 3).Text = "41"; Kg(w, 0, 3).Text = "4,125";
+        TabFrom(Cell(w, 0, 1), Kg(w, 0, 1));
+        TabFrom(Kg(w, 0, 1), Cell(w, 0, 2));
+        Button rowAppend = Visual<Button>((Grid)w.FindName("Table")).Single(b => (b.Tag as string) == "workout-add-set-0");
+        Click(rowAppend);
+        Check(Kg(w, 0, 4).Text == "4,125" && Cell(w, 0, 4).Text == "" && Cell(w, 0, 4).IsKeyboardFocused,
+            "per-row append inherits the immediately preceding load and focuses repetitions");
         Click(w, "AddRowButton");
-        Check(Cell(w, 0, 5).Text == "2,345" && Cell(w, 4, 4).Text == "", "extra cell per set; kg preserved");
-        Cell(w, 0, 3).Text = "41"; Cell(w, 0, 4).Text = "43";
+        Check(Kg(w, 0, 1).Text == "2,345" && Kg(w, 0, 2).Text == "3,25" && Kg(w, 4, 3).Text == "",
+            "adding a set or an exercise does not flatten or copy unrelated sets");
+        Cell(w, 0, 4).Text = "43";
         Compact(w);
         ((TextBox)w.FindName("DayEditor")).Text = "not-a-date";
         Click(w, "SaveButton");
@@ -926,7 +954,8 @@ public static class WorkoutJournalProbe
         Check(((TextBlock)w.FindName("ProgressCount")).Text.EndsWith(": 0") && File.ReadAllText(FilePath) == original,
             "repeat stays unsaved and does not change progress");
         Click(w, "WorkoutTab");
-        Check(Cell(w, 0, 4).Text == "43" && Cell(w, 0, 5).Text == "2,345" &&
+        Check(Cell(w, 0, 4).Text == "43" && Kg(w, 0, 1).Text == "2,345" && Kg(w, 0, 2).Text == "3,25" &&
+            Kg(w, 0, 4).Text == "4,125" &&
             File.ReadAllText(FilePath) == original, "repeat includes reps and weight without saving");
         Cell(w, 0, 1).Text = "47";
         Answer(delegate { Click(w, "CancelButton"); }, false);
@@ -938,8 +967,12 @@ public static class WorkoutJournalProbe
         Click(History(w, "edit", "47")); Drain();
         Check(rest.Text == "1:30", "rest opens with exact history record");
         rest.Text = "2:05";
-        Cell(w, 0, 1).Text = "53"; Click(w, "SaveButton");
+        Cell(w, 0, 1).Text = "53"; Kg(w, 0, 2).Text = "12.125"; Click(w, "SaveButton");
         Check(History(w, "edit", "53").IsVisible, "edit exact entry in history");
+        Click(History(w, "edit", "53")); Drain();
+        Check(Kg(w, 0, 1).Text == "2,345" && Kg(w, 0, 2).Text == "12,125" && Kg(w, 0, 3).Text == "4,125",
+            "one saved edit changes only the chosen set weight");
+        Click(w, "HistoryTab");
         Check(Shows((ListBox)w.FindName("HistoryList"), "Отдых: 2:05") && Shows((ListBox)w.FindName("HistoryList"), "Отдых: 1:30"),
             "edited copy has independent rest");
         Click(w, "ProgressTab");
@@ -1001,7 +1034,7 @@ public static class WorkoutJournalProbe
         Check(File.ReadAllText(FilePath) == unsupported, "failed open cannot overwrite journal");
         File.WriteAllText(FilePath, before);
         w = Open(main); Click(w, "HistoryTab"); Click(History(w, "edit", "23")); Drain();
-        Check(Cell(w, 0, 5).Text == "2.345" && Cell(w, 0, 1).Text == "23", "restart and language change preserve results");
+        Check(Kg(w, 0, 1).Text == "2.345" && Kg(w, 0, 2).Text == "3.25" && Cell(w, 0, 1).Text == "23", "restart and language change preserve results");
         Check(((TextBox)w.FindName("RestEditor")).Text == "1:30" && ((TextBlock)w.FindName("RestLabel")).Text == "Rest between sets",
             "restart and language change preserve optional rest");
         SameDay(w);
@@ -1028,15 +1061,23 @@ public static class WorkoutJournalProbe
         {
             try
             {
-                if (args.Length != 0 && (args.Length != 1 || args[0] != "--beta15")) throw new ArgumentException();
-                Run(args.Length == 1);
+                if (args.Length == 2 && (args[0] == "--weights6-seed" || args[0] == "--weights6-verify"))
+                {
+                    Folder = Path.GetFullPath(args[1]);
+                    Run(false, args[0]);
+                }
+                else
+                {
+                    if (args.Length != 0 && (args.Length != 1 || args[0] != "--beta15")) throw new ArgumentException();
+                    Run(args.Length == 1);
+                }
                 return 0;
             }
             catch (Exception ex) { Fail(ex.ToString()); return 1; }
         }
     }
 
-    private static void Run(bool upgrade)
+    private static void Run(bool upgrade, string weights = null)
     {
         Directory.CreateDirectory(Folder);
         Host.GetType("AppShelf.AppProfile", true).GetMethod("Configure", Static).Invoke(null, new object[] { Folder });
@@ -1059,10 +1100,13 @@ public static class WorkoutJournalProbe
                     Logical<Button>(w).Where(b => b.IsVisible).Select(b => Convert.ToString(b.Content)).Take(12)))));
         };
         stall.Start();
-        if (upgrade) UpgradeFromBeta15(); else Exercise();
+        if (weights != null) PerSetUpgrade(weights == "--weights6-seed");
+        else if (upgrade) UpgradeFromBeta15();
+        else Exercise();
         app.Shutdown();
         stall.Stop();
-        Console.WriteLine((upgrade ? "PASS AppShelf beta.15 profile upgrade: " :
+        Console.WriteLine((weights != null ? "PASS AppShelf pinned beta.6 mixed-weight " + weights + ": " :
+            upgrade ? "PASS AppShelf beta.15 profile upgrade: " :
             "PASS AppShelf Workout Journal Windows route: ") + passed + " checks.");
     }
 }
