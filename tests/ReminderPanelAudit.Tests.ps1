@@ -2078,7 +2078,8 @@ public static class IndependentAudit
         Directory.CreateDirectory(folder);
         IntPtr hwnd = new WindowInteropHelper(window).Handle;
         ContourRect bounds;
-        Assert(hwnd != IntPtr.Zero && GetWindowRect(hwnd, out bounds), "Cannot capture visible native bounds");
+        Assert(hwnd != IntPtr.Zero, "Cannot capture a floating window without an HWND");
+        Assert(GetWindowRect(hwnd, out bounds), "Cannot capture visible native bounds");
         var screen = System.Windows.Forms.Screen.FromHandle(hwnd).Bounds;
         const int margin = 50;
         int left = Math.Max(screen.Left, bounds.Left - margin), top = Math.Max(screen.Top, bounds.Top - margin);
