@@ -3954,6 +3954,10 @@ namespace AppShelf
 
             private void EditFloatingMaterial()
             {
+                // Flush a pending geometry save before live preview changes prefs;
+                // otherwise its timer could persist preview values before Save.
+                saveLater.Stop();
+                Store(true);
                 bool original = prefs.Acrylic;
                 int? originalOpacity = prefs.GlassOpacity;
                 bool commit = false;
