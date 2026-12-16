@@ -35,7 +35,7 @@ $pinnedSha = '229c6a3b276f6ffdecf7a75734ec97a27a994cebafa72743b062ea04fcb0dc32'
 if ((Get-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'AppShelf.exe')).VersionInfo.ProductVersion -eq '2.36.0-beta.6') {
     $baseline = '2.36.0-beta.5'
     $pinnedLength = 7027200
-    $pinnedSha = '5012e49bbfab87de83c1898a128ff6fadbc9452d58786c3c06d10e4fd2833bb7'
+    $pinnedSha = '8be1f7a64fcac7c22f0a6cdf96150a9b5e2ccdc74104a1c226564eab5ec86b91'
 }
 $source = @'
 using System;
@@ -158,13 +158,8 @@ function Start-Isolated([string]$exe) {
 }
 try {
     $url = "https://github.com/mishakov1c/app_shelf/releases/download/$baseline/AppShelf.exe"
-    if ($baseline -eq '2.36.0-beta.5' -and $env:APPSHELF_BETA5_UPGRADE_EXE) {
-        Copy-Item -LiteralPath $env:APPSHELF_BETA5_UPGRADE_EXE -Destination $oldExe
-        Write-Output 'Testing pinned CI candidate beta.5, not the public beta.5 release.'
-    } else {
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri $url -OutFile $oldExe }
     catch [Net.WebException] { Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri $url -OutFile $oldExe }
-    }
     $asset = Get-Item -LiteralPath $oldExe
     Assert ($asset.Length -eq $pinnedLength -and $asset.VersionInfo.ProductVersion -eq $baseline -and
         (Get-Sha256 $oldExe) -ieq $pinnedSha) "Pinned $baseline executable failed its digest or product version."

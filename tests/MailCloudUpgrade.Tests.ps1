@@ -167,7 +167,7 @@ if ($version -eq '2.36.0-beta.5' -or ($version -eq '2.36.0-beta.4' -and $env:APP
 if ($version -eq '2.36.0-beta.6') {
     $baseline = '2.36.0-beta.5'
     $publishedLength = 7027200
-    $publishedSha = '5012e49bbfab87de83c1898a128ff6fadbc9452d58786c3c06d10e4fd2833bb7'
+    $publishedSha = '8be1f7a64fcac7c22f0a6cdf96150a9b5e2ccdc74104a1c226564eab5ec86b91'
 }
 Assert (-not (Test-Path -LiteralPath $profileRoot) -and -not (Test-Path -LiteralPath $localRoot)) 'Refusing to use a nonempty profile'
 Assert (-not (Get-Process -Name AppShelf -ErrorAction SilentlyContinue)) 'Refusing to share a live AppShelf session'
@@ -210,15 +210,10 @@ function Run-Application([string]$exe) {
 }
 try {
     $assetUri = "https://github.com/mishakov1c/app_shelf/releases/download/$baseline/AppShelf.exe"
-    if ($version -eq '2.36.0-beta.6' -and $env:APPSHELF_BETA5_UPGRADE_EXE) {
-        Copy-Item -LiteralPath $env:APPSHELF_BETA5_UPGRADE_EXE -Destination $baseExe
-        Write-Output 'Testing pinned CI candidate beta.5, not the public beta.5 release.'
-    } else {
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 22 -Uri $assetUri -OutFile $baseExe }
     catch [Net.WebException] {
         Start-Sleep -Seconds 2
         Invoke-WebRequest -UseBasicParsing -TimeoutSec 22 -Uri $assetUri -OutFile $baseExe
-    }
     }
     $asset = Get-Item -LiteralPath $baseExe
     Assert ($asset.Length -eq $publishedLength -and $asset.VersionInfo.ProductVersion -ceq $baseline -and

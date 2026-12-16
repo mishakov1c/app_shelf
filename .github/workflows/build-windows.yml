@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   build:
@@ -22,15 +21,6 @@ jobs:
       - name: Prepare exact embedded reminder wake
         if: github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'feature/appshell-beta6-candidate'
         uses: ./.github/actions/prepare-reminder-wake
-
-      - name: Obtain the pinned previous beta candidate executable
-        if: github.ref_name == 'feature/appshell-beta6-candidate'
-        uses: actions/download-artifact@v6
-        with:
-          artifact-ids: 16957636325
-          github-token: ${{ github.token }}
-          run-id: 49705183563
-          path: ${{ runner.temp }}/appshelf-beta5-candidate-baseline
 
       - name: Build AppShelf with .NET Framework
         shell: cmd
@@ -130,9 +120,6 @@ jobs:
         run: |
           if ($env:GITHUB_REF_NAME -in @('feature/floating-local-views', 'feature/appshell-beta6-candidate')) {
             $env:APPSHELF_FLOATING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-floating-views'
-          }
-          if ($env:GITHUB_REF_NAME -eq 'feature/appshell-beta6-candidate') {
-            $env:APPSHELF_BETA5_UPGRADE_EXE = Join-Path $env:RUNNER_TEMP 'appshelf-beta5-candidate-baseline/AppShelf.exe'
           }
           if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate')) {
             $env:APPSHELF_WIDGET_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-widget-images'
