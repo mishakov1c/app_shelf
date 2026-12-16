@@ -48,6 +48,15 @@ set_auth = "            pushMessageDeliveryRequest = SetAuthentication(pushMessa
 assert body.count(required) == body.count(set_auth) == 1
 client.write_text(body.replace(required, "").replace(set_auth, "            if (authentication != null)\n    " + set_auth),
                   encoding="utf-8")
+# Modern GcmBlockCipher.Init initializes/reset its record state; calling
+# Reset before the *first* Init instead dereferences an uninitialized J0
+# (observed in Windows CI). Each upstream record still calls Init with its
+# derived nonce, then ProcessBytes and DoFinal; framing/key derivation stay intact.
+cipher = ece.parent / "Internals/Aes128GcmCipher.cs"
+body = cipher.read_text(encoding="utf-8-sig")
+premature = "            aes128GcmCipher.Reset();\n"
+assert body.count(premature) == 1 and "aes128GcmCipher.Init(forEncryption, aes128GcmParameters);" in body
+cipher.write_text(body.replace(premature, ""), encoding="utf-8")
 fixture = probe.with_name("Probe.cs")
 body = fixture.read_text()
 body = body.replace('request.Headers.Authorization == null || request.Headers.Authorization.Scheme != "vapid"',
