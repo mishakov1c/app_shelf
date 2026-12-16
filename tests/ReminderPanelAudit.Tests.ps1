@@ -738,7 +738,7 @@ public static class IndependentAudit
             var cloud = new PlanningCloud();
             string path = Path.Combine(Artifacts, "synthetic-cloud-trace.sqlite");
             var doc = new ReminderDocument();
-            var secretFixture = Item("synthetic-trace-row", true, "once", Now.AddMinutes(90));
+            var secretFixture = Item("synthetic-trace-row", true, "once", Now.Date.AddDays(1).AddHours(9));
             secretFixture.Title = "private synthetic title";
             doc.Reminders.Add(secretFixture);
             SqliteReminderStore.Create(path, doc);
