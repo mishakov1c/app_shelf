@@ -176,6 +176,73 @@ namespace AppShelf.Workouts
             }
         }
 
+        private static void SetRemovalTransfer(string folder)
+        {
+            var cloud = new MemoryCloud();
+            var endpoint = cloud.Endpoint();
+            string pa = Path.Combine(folder,"set-edit-pc"), pb = Path.Combine(folder,"set-edit-peer");
+            var a = new Device(pa);
+            var b = new Device(pb);
+            Draft seed = new Draft(Day); seed.Rest = "1:30";
+            seed.Rows[0].Name = "Synthetic motion"; seed.Rows[0].Cells[0] = "5";
+            seed.Rows[0].Cells[1] = "7"; seed.Rows[0].Cells[2] = "9";
+            seed.Rows[1].Name = "Other motion"; seed.Rows[1].Cells[0] = "31";
+            string id;
+            var original = a.Store.Current.Save(seed,DateTime.UtcNow,out id);
+            string mixed = Json(original)
+                .Replace("\"reps\":7,\"weightGrams\":null","\"reps\":7,\"weightGrams\":1000,\"syntheticMarker\":\"removed-middle\"")
+                .Replace("\"reps\":9,\"weightGrams\":null","\"reps\":9,\"weightGrams\":2500,\"syntheticMarker\":\"preserved-last\"");
+            a.Vault.Edit(Storage.Parse(SyncWire.Utf8.GetBytes(mixed)),id,false);
+            a.Vault.Set(endpoint.Choice(true)); b.Vault.Set(endpoint.Choice(true));
+            a.Run(endpoint); b.Run(endpoint);
+
+            Draft removal = Draft.Edit(a.Store.Current.Find(id),CultureInfo.InvariantCulture);
+            removal.RemoveSet(removal.Rows[0],1);
+            Draft parallel = Draft.Edit(b.Store.Current.Find(id),CultureInfo.InvariantCulture);
+            parallel.Rows[0].Cells[0] = "13";
+            Check(a.Store.Current.Find(id).Entries[0].Sets.Count == 3 && cloud.Writes == 1,
+                "unsaved removal stays absent from storage and outbox");
+            string sameA, sameB;
+            Journal editedA = a.Store.Current.Save(removal,DateTime.UtcNow,out sameA);
+            Journal editedB = b.Store.Current.Save(parallel,DateTime.UtcNow,out sameB);
+            a.Vault.Edit(editedA,sameA,false);
+            b.Vault.Edit(editedB,sameB,false);
+            CloudNode removalEvent = a.Vault.Graph.Pending.Single();
+            Check(sameA == id && sameB == id && removalEvent.Event.Parents.Length == 1 &&
+                removalEvent.Event.Workout != null && !removalEvent.Raw.Contains("removed-middle") &&
+                removalEvent.Raw.Contains("preserved-last"), "set removal is a child upsert with surviving extension, not a workout tombstone");
+            a.Run(endpoint); b.Run(endpoint); a.Run(endpoint);
+            Check(a.Vault.Graph.Conflicts.Single() == id && b.Vault.Graph.Conflicts.Single() == id &&
+                a.Store.Current.Find(id).Entries[0].Sets.Select(s => s.Reps).SequenceEqual(new [] {5,9}) &&
+                b.Store.Current.Find(id).Entries[0].Sets.Select(s => s.Reps).SequenceEqual(new [] {13,7,9}),
+                "opposite concurrent edits are preserved, not brought back silently");
+
+            SyncGraph resolved = a.Vault.Graph.Resolve(id,removalEvent.Event.Id);
+            a.Vault.Commit(resolved.Project(a.Store.Current),resolved,false);
+            a.Run(endpoint); b.Run(endpoint);
+            Check(!b.Vault.Graph.Conflicts.Any() && b.Store.Current.Find(id).Entries[0].Sets
+                    .Select(s => s.WeightGrams).SequenceEqual(new int?[] {null,2500}),
+                "explicit conflict choice propagates the removed middle set and exact survivor weights");
+
+            Draft peerEdit = Draft.Edit(b.Store.Current.Find(id),CultureInfo.InvariantCulture);
+            peerEdit.RemoveSet(peerEdit.Rows[0],0);
+            Journal editedPeer = b.Store.Current.Save(peerEdit,DateTime.UtcNow,out sameB);
+            b.Vault.Edit(editedPeer,sameB,false);
+            b.Run(endpoint); a.Run(endpoint);
+            a = new Device(pa); b = new Device(pb);
+            a.Run(endpoint); b.Run(endpoint,false);
+            Workout saved = a.Store.Current.Find(id);
+            var last = saved.Entries[0].Sets.Single();
+            Check(cloud.Writes == 5 && sameB == id && last.Reps == 9 && last.WeightGrams == 2500 &&
+                saved.Entries[1].Sets.Single().Reps == 31 && saved.RestSeconds == 90 &&
+                Json(saved).Contains("preserved-last") && !Json(saved).Contains("removed-middle") &&
+                Json(saved) == Json(b.Store.Current.Find(id)), "reverse removal, restart and repeated exchange never resurrect sets");
+            // CI can replay the exact v1 objects in the Android test harness.
+            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+                Console.WriteLine("SYNTHETIC_SET_REMOVAL_V1 " + Convert.ToBase64String(SyncWire.Utf8.GetBytes(
+                    String.Join("\n",a.Vault.Graph.Nodes.Select(n => n.Raw)) + "\n")));
+        }
+
         private static void Transfer(string folder)
         {
             MemoryCloud cloud = new MemoryCloud();
@@ -499,6 +566,7 @@ namespace AppShelf.Workouts
                 Protocol(args.Single());
                 RoundTrip(Path.Combine(Path.GetDirectoryName(args.Single()), "workout-pc-android-v1.jsonl"), folder);
                 Transfer(folder);
+                SetRemovalTransfer(folder);
                 ReplacedAccount(folder);
                 ImportCopy(folder);
                 Recovery(folder);

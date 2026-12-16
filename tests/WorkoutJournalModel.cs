@@ -121,6 +121,76 @@ namespace AppShelf.Workouts
                 "explicit replacement of a mixed load");
         }
 
+        private static void SetRemoval()
+        {
+            Draft seed = Example();
+            seed.Rows[0].Cells[0] = "5"; seed.Rows[0].Cells[1] = "7"; seed.Rows[0].Cells[2] = "9";
+            seed.Rows[0].Weight = "";
+            Journal initial = Save(new Journal(), seed);
+            string raw = Encoding.UTF8.GetString(Wire.Encode(initial))
+                .Replace("\"reps\":5,\"weightGrams\":null", "\"reps\":5,\"weightGrams\":1250,\"syntheticSet\":\"first-set\"")
+                .Replace("\"reps\":7,\"weightGrams\":null", "\"reps\":7,\"weightGrams\":null,\"syntheticSet\":\"middle-set\"")
+                .Replace("\"reps\":9,\"weightGrams\":null", "\"reps\":9,\"weightGrams\":2500,\"syntheticSet\":\"last-set\"");
+            Journal original = Storage.Parse(Encoding.UTF8.GetBytes(raw));
+            Workout workout = original.Workouts.Single();
+            Check(workout.Entries[0].Sets.Select(s => s.WeightGrams).SequenceEqual(new int?[] { 1250,null,2500 }) &&
+                workout.Entries[0].Sets.All(s => s.ExtensionData != null), "mixed/extension removal fixture loaded");
+            string originalSaved = Encoding.UTF8.GetString(Wire.Encode(original));
+            string[] marks = { "first-set", "middle-set", "last-set" };
+            for (int i = 0; i < 3; i++)
+            {
+                Draft edit = Draft.Edit(workout, Ru);
+                DraftRow row = edit.Rows[0], other = edit.Rows[1];
+                string[] otherCells = other.Cells.ToArray();
+                int columns = edit.Columns;
+                Check(edit.RemoveSet(row, i) && edit.Columns == columns && row.Cells.Last() == "" &&
+                    other.Cells.SequenceEqual(otherCells) && Object.ReferenceEquals(edit.Rows[1], other), "remove one cell only " + i);
+                Check(!edit.RemoveSet(row, columns - 1) && !edit.RemoveSet(other, -1),
+                    "blank and invalid positions are no-ops " + i);
+                int[] surviving = Enumerable.Range(0,3).Where(k => k != i).ToArray();
+                string id;
+                Journal saved = original.Save(edit,Now.AddSeconds(1),out id);
+                Workout revised = saved.Find(id);
+                var expected = surviving.Select(k => workout.Entries[0].Sets[k]).ToArray();
+                Check(id == workout.Id && revised.Entries[0].ExerciseId == workout.Entries[0].ExerciseId &&
+                    revised.Entries[0].Sets.Select(s => s.Reps).SequenceEqual(expected.Select(t => t.Reps)) &&
+                    revised.Entries[0].Sets.Select(s => s.WeightGrams).SequenceEqual(expected.Select(t => t.WeightGrams)) &&
+                    revised.Entries[1].Sets.Single().Reps == workout.Entries[1].Sets.Single().Reps,
+                    "persist same workout/rows and correct mixed offsets " + i);
+                string encoded = Encoding.UTF8.GetString(Wire.Encode(saved));
+                Check(!encoded.Contains(marks[i]) && surviving.All(k => encoded.Contains(marks[k])) &&
+                    revised.Entries[0].Sets.Select((v,k) => Object.ReferenceEquals(v.ExtensionData,expected[k].ExtensionData)).All(x => x),
+                    "extensions follow surviving cells only " + i);
+                int total = expected.Sum(t => t.Reps);
+                Check(new WorkoutProgress(saved,Day).Series("Контроль A").Single().Reps == total &&
+                    new WorkoutProgress(original,Day).Series("Контроль A").Single().Reps == 21 &&
+                    Encoding.UTF8.GetString(Wire.Encode(original)) == originalSaved, "saved totals refresh, original/unsaved unchanged " + i);
+            }
+
+            Draft next = Draft.Edit(workout, Ru);
+            DraftRow mixed = next.Rows[0];
+            next.RemoveSet(mixed,1);
+            mixed.Cells[2] = "11";
+            Reject(Fault.Mixed, () => Save(original,next), "new set after removal cannot infer a mixed weight");
+            mixed.Weight = "3,125";
+            Check(Save(original,next).Workouts.Single().Entries[0].Sets.Select(s => s.Reps)
+                .SequenceEqual(new [] {5,9,11}), "can enter a new approach after removal with the existing row weight control");
+
+            Draft holes = new Draft(Day,1);
+            holes.AddColumn(); holes.Rows[0].Name = "Gaps";
+            holes.Rows[0].Cells[0] = "3"; holes.Rows[0].Cells[2] = "5"; holes.Rows[0].Cells[3] = "7";
+            holes.RemoveSet(holes.Rows[0],2);
+            Check(holes.Rows[0].Cells.SequenceEqual(new [] {"3","7","",""}), "draft blanks compact without moving other rows");
+
+            Draft last = Draft.Edit(workout,Ru);
+            Check(last.RemoveSet(last.Rows[1],0) && last.Rows.Count == 1 && last.Rows[0].Name == "Контроль A",
+                "sole set removes only its own exercise row");
+            for (int j = 0; j < 3; j++) last.RemoveSet(last.Rows[0],0);
+            Check(last.Rows.Count == 1 && last.Rows[0].Blank() && last.EditingId == workout.Id,
+                "last draft row becomes an editable blank, not a workout deletion");
+            Reject(Fault.Empty, () => Save(original,last), "cannot save an entirely empty workout");
+        }
+
         private static void RestTime()
         {
             Journal old = Storage.Parse(Wire.Encode(Save(new Journal(), Example())));
@@ -331,7 +401,7 @@ namespace AppShelf.Workouts
             Directory.CreateDirectory(folder);
             try
             {
-                Domain(); Input(); RestTime(); Progress(); PeerContract(); Files(folder);
+                Domain(); Input(); SetRemoval(); RestTime(); Progress(); PeerContract(); Files(folder);
                 Console.WriteLine("Workout model and persistence: " + passed + " checks passed.");
                 return 0;
             }

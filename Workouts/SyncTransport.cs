@@ -11,6 +11,7 @@ namespace AppShelf.Workouts
     internal sealed class WorkoutEndpoint
     {
         internal readonly string Provider, Space, Key;
+        internal readonly bool AliasArea;
         internal readonly Func<bool> Current;
         internal readonly Func<string> ReadSpace;
         internal readonly Action<bool> OpenFolder;
@@ -33,9 +34,9 @@ namespace AppShelf.Workouts
 
         internal WorkoutEndpoint(string provider, string space, string identity, Func<bool> current,
             Func<string> readSpace, Action<bool> openFolder, Func<IList<string>> list, Func<string,string> read,
-            Action<string,string> create)
+            Action<string,string> create, bool aliasArea = false)
         {
-            Provider = provider; Space = space;
+            Provider = provider; Space = space; AliasArea = aliasArea;
             Key = SyncWire.Hash(SyncWire.Utf8.GetBytes(provider + "\n" + space + "\n" + identity));
             Current = current; ReadSpace = readSpace; OpenFolder = openFolder; List = list; Read = read; Create = create;
             Choice(true).Validate();
@@ -54,6 +55,7 @@ namespace AppShelf.Workouts
 
         internal WorkoutTransfer(WorkoutEndpoint destination, Func<bool> optedIn)
         {
+            if (destination == null || destination.AliasArea) throw new ArgumentException("Workout cloud namespace.");
             target = destination;
             active = optedIn;
         }

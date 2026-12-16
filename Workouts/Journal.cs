@@ -72,13 +72,7 @@ namespace AppShelf.Workouts
                 int count = row.Cells.FindLastIndex(s => !String.IsNullOrWhiteSpace(s)) + 1;
                 if (count < 1 || count > Rules.MaxSets) throw new Problem(Fault.Sets, i, 0);
                 int? grams = Rules.Weight(row.Weight, i);
-                Exercise exercise = copy.Exercises.Find(x => String.Equals(x.Id, row.ExerciseId, StringComparison.OrdinalIgnoreCase) && name == row.OriginalName)
-                    ?? copy.Exercises.Find(x => String.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
-                if (exercise == null)
-                {
-                    exercise = new Exercise { Id = Rules.Id(), Name = name };
-                    copy.Exercises.Add(exercise);
-                }
+                Exercise exercise = ResolveIdentity(copy, row, name, i);
                 Entry entry = new Entry { ExerciseId = exercise.Id, NameAtTime = name, ExtensionData = row.Extra };
                 for (int j = 0; j < count; j++)
                 {
@@ -101,6 +95,33 @@ namespace AppShelf.Workouts
             copy.Workouts.Insert(0, saved);
             workoutId = saved.Id;
             return copy;
+        }
+
+        private static Exercise ResolveIdentity(Journal copy, DraftRow row, string name, int index)
+        {
+            if (String.Equals(row.ChoiceName, name, StringComparison.Ordinal))
+            {
+                if (row.ChoiceId == null) return AddExercise(copy, Rules.Id(), name);
+                Exercise selected = copy.Exercises.Find(x => String.Equals(x.Id, row.ChoiceId, StringComparison.OrdinalIgnoreCase));
+                if (selected != null) return selected;
+                if (StandardExercise.IsStandard(row.ChoiceId)) return AddExercise(copy, row.ChoiceId, name);
+                throw new Problem(Fault.Changed, index);
+            }
+            Exercise original = copy.Exercises.Find(x => name == row.OriginalName &&
+                String.Equals(x.Id, row.ExerciseId, StringComparison.OrdinalIgnoreCase));
+            if (original != null) return original; // Editing old sets does not reinterpret a historical row.
+            Exercise[] matches = copy.Exercises.Where(x => String.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if (matches.Length > 1 || StandardExercise.IsStandardLabel(name) ||
+                (matches.Length == 1 && StandardExercise.IsStandard(matches[0].Id.ToLowerInvariant())))
+                throw new Problem(Fault.ExerciseChoice, index, 0);
+            return matches.Length == 1 ? matches[0] : AddExercise(copy, Rules.Id(), name);
+        }
+
+        private static Exercise AddExercise(Journal copy, string id, string name)
+        {
+            var result = new Exercise { Id = id, Name = name };
+            copy.Exercises.Add(result);
+            return result;
         }
     }
 
@@ -137,7 +158,7 @@ namespace AppShelf.Workouts
         [DataMember(Name="weightGrams", Order=2)] public int? WeightGrams;
     }
 
-    internal enum Fault { Empty, Name, Rows, Sets, Gap, Reps, Weight, Mixed, Day, Rest, Damaged, Version, Large, Changed, IO }
+    internal enum Fault { Empty, Name, Rows, Sets, Gap, Reps, Weight, Mixed, Day, Rest, Damaged, Version, Large, Changed, IO, ExerciseChoice }
 
     internal sealed class Problem : Exception
     {
@@ -248,6 +269,21 @@ namespace AppShelf.Workouts
     {
         internal string Name = "", Weight = "";
         internal string ExerciseId, OriginalName;
+        internal string ChoiceId { get; private set; }
+        internal string ChoiceName { get; private set; }
+        internal void ChooseExercise(string id, string name)
+        {
+            if ((id != null && !Rules.ValidId(id)) || !Rules.ValidName(name)) throw new ArgumentException("Exercise choice.");
+            ChoiceId = id == null ? null : id.ToLowerInvariant();
+            ChoiceName = name;
+            Name = name;
+        }
+        internal void NameTyped(string value)
+        {
+            Name = value ?? "";
+            if (!String.Equals(ChoiceName, Name.Trim(), StringComparison.Ordinal))
+            { ChoiceId = null; ChoiceName = null; }
+        }
         internal readonly List<string> Cells = new List<string>();
         internal int?[] Mixed;
         internal ExtensionDataObject Extra;
@@ -284,6 +320,38 @@ namespace AppShelf.Workouts
             Columns++;
             foreach (DraftRow row in Rows) row.Cells.Add("");
         }
+        internal bool RemoveSet(DraftRow row, int position)
+        {
+            int index = Rows.IndexOf(row);
+            if (index < 0 || position < 0 || position >= row.Cells.Count ||
+                String.IsNullOrWhiteSpace(row.Cells[position])) return false;
+
+            var kept = Enumerable.Range(0, row.Cells.Count)
+                .Where(i => i != position && !String.IsNullOrWhiteSpace(row.Cells[i])).ToArray();
+            if (kept.Length == 0)
+            {
+                Rows.RemoveAt(index);
+                if (Rows.Count == 0) AddRow();
+                return true;
+            }
+
+            // Keep original offsets until all three values have moved together.
+            string[] values = kept.Select(i => row.Cells[i]).ToArray();
+            row.Mixed = RemainingOffsets(row.Mixed, kept);
+            row.SetExtras = RemainingOffsets(row.SetExtras, kept);
+            for (int i = 0; i < row.Cells.Count; i++)
+                row.Cells[i] = i < values.Length ? values[i] : "";
+            return true;
+        }
+
+        private static T[] RemainingOffsets<T>(T[] original, int[] kept)
+        {
+            if (original == null) return null;
+            // Newly added cells have no imported weight/extension data. Do
+            // not fabricate a null (bodyweight) for an unknown mixed weight.
+            return kept.TakeWhile(i => i < original.Length).Select(i => original[i]).ToArray();
+        }
+
         internal static Draft Edit(Workout w, CultureInfo culture)
         {
             return From(w, Rules.Day(w.LocalDate), culture, false);

@@ -45,16 +45,20 @@ namespace AppShelf.Workouts
         private void ShowProgress()
         {
             // Always rebuild from saved records, not the current (possibly unsaved) form.
-            progress = new WorkoutProgress(storage.Current, DateTime.Today);
+            var projection = ProjectExerciseIdentities();
+            bool russian = text.Culture.TwoLetterISOLanguageName == "ru";
+            progress = new WorkoutProgress(storage.Current, DateTime.Today, projection.Resolve,
+                delegate(string id, string name) { return projection.Label(id, name, russian); });
             Get<TextBlock>("ProgressCount").Text = UiLanguage.T("Тренировок за 30 дней: ", "Workouts in 30 days: ")
                 + progress.Count.ToString(CultureInfo.InvariantCulture);
             Get<TextBlock>("ProgressRange").Text = ShortDay(progress.Start) + " – " + ShortDay(progress.End);
-            string previous = progressExercise.SelectedItem as string;
-            int index = progress.Names.FindIndex(x => String.Equals(x, previous, StringComparison.OrdinalIgnoreCase));
+            var previous = progressExercise.SelectedItem as ProgressExerciseChoice;
+            int index = previous == null ? -1 : progress.ExerciseChoices.FindIndex(x =>
+                String.Equals(x.Key, previous.Key, StringComparison.OrdinalIgnoreCase));
             updatingProgress = true;
             try
             {
-                progressExercise.ItemsSource = progress.Names;
+                progressExercise.ItemsSource = progress.ExerciseChoices;
                 progressExercise.SelectedIndex = progress.Names.Count == 0 ? -1 : Math.Max(index, 0);
                 progressExercise.Visibility = progress.Names.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             }
@@ -64,9 +68,9 @@ namespace AppShelf.Workouts
 
         private void DrawProgress()
         {
-            string exercise = progressExercise.SelectedItem as string;
-            progressExercise.ToolTip = exercise;
-            List<ProgressDay> days = progress.Series(exercise);
+            var choice = progressExercise.SelectedItem as ProgressExerciseChoice;
+            progressExercise.ToolTip = choice == null ? null : choice.Title;
+            List<ProgressDay> days = progress.SeriesByIdentity(choice == null ? "" : choice.Key);
             UniformGrid bars = Get<UniformGrid>("ProgressBars");
             ListBox details = Get<ListBox>("ProgressDetails");
             TextBlock empty = Get<TextBlock>("ProgressEmpty");

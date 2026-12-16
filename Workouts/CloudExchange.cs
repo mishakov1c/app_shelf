@@ -185,11 +185,18 @@ namespace AppShelf.Workouts
         private void Done(CloudJob job)
         {
             if (running != job) return;
+            if (!BeginExerciseAliasExchange(job)) FinishCloud(job);
+        }
+
+        private void FinishCloud(CloudJob job, string aliasStatus = null)
+        {
+            if (running != job) return;
             running = null;
             bool conflicts = vault.Graph.Conflicts.Any();
-            CloudMessage(conflicts ? UiLanguage.T("Выберите версию каждой спорной тренировки. Обе сохранены до решения.",
+            string status = conflicts ? UiLanguage.T("Выберите версию каждой спорной тренировки. Обе сохранены до решения.",
                 "Choose a version for each conflict. Both are retained until you decide.")
-                : UiLanguage.T("Дневник синхронизирован.", "Journal synchronized."), conflicts);
+                : UiLanguage.T("Дневник синхронизирован.", "Journal synchronized.");
+            CloudMessage(status + (aliasStatus == null ? "" : "\n" + aliasStatus), conflicts || aliasStatus != null);
         }
     }
 }

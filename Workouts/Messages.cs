@@ -15,6 +15,8 @@ namespace AppShelf.Workouts
             {
                 case Fault.Empty: return UiLanguage.T("Добавьте упражнение и хотя бы один подход.", "Add an exercise and at least one set.");
                 case Fault.Name: return row + UiLanguage.T("введите название до 100 знаков.", "enter an exercise name, up to 100 characters.");
+                case Fault.ExerciseChoice: return row + UiLanguage.T("откройте список справа от названия и выберите точное упражнение или создайте своё.",
+                    "open the list beside the name and choose the exact exercise or create a custom one.");
                 case Fault.Rows: return UiLanguage.T("В одной тренировке может быть до 40 упражнений.", "Up to 40 exercises per workout.");
                 case Fault.Sets: return row + UiLanguage.T("укажите от 1 до 30 подходов.", "enter 1 to 30 sets.");
                 case Fault.Gap: return row + UiLanguage.T("заполните пропущенный подход или сдвиньте следующие влево.",

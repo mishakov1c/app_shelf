@@ -138,6 +138,31 @@ namespace AppShelf.Workouts
             catch (DirectoryNotFoundException) { return null; }
         }
 
+        private FileStream WriterLock()
+        {
+            RejectLinkedPaths();
+            Directory.CreateDirectory(directory);
+            // Serialize cooperating writers and reject stale edits after another instance/restore.
+            return new FileStream(Path.Combine(directory, "journal.write.lock"), FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None, 256, FileOptions.DeleteOnClose);
+        }
+
+        private byte[] CheckedCurrent()
+        {
+            byte[] disk = Read();
+            if (original == null ? disk != null : disk == null || !original.SequenceEqual(disk))
+                throw new Problem(Fault.Changed);
+            return disk;
+        }
+
+        // Alias decisions preserve the exact journal bytes under the same lock as
+        // training edits. The callback is strictly local and must not perform I/O
+        // to a provider or call another journal writer.
+        internal void WithCurrentJournal(Action<byte[]> localWrite)
+        {
+            using (WriterLock()) localWrite(CheckedCurrent());
+        }
+
         internal void Commit(Journal next)
         {
             CommitGuarded(next, null);
@@ -148,15 +173,9 @@ namespace AppShelf.Workouts
             Rules.Validate(next);
             byte[] data = Wire.Encode(next);
             if (data.Length > Limit) throw new Problem(Fault.Large);
-            RejectLinkedPaths();
-            Directory.CreateDirectory(directory);
-            // Serialize cooperating writers and reject stale edits after another instance/restore.
-            using (new FileStream(Path.Combine(directory, "journal.write.lock"), FileMode.OpenOrCreate,
-                FileAccess.ReadWrite, FileShare.None, 256, FileOptions.DeleteOnClose))
+            using (WriterLock())
             {
-                byte[] disk = Read();
-                if (original == null ? disk != null : disk == null || !original.SequenceEqual(disk))
-                    throw new Problem(Fault.Changed);
+                byte[] disk = CheckedCurrent();
                 // Under the same writer lock, after the stale-file check: the snapshot
                 // must contain the exact old bytes, not a reserialized journal.
                 if (preserve != null && disk != null && Current.Workouts.Count != 0) preserve(disk);

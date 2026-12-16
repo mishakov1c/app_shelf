@@ -197,8 +197,15 @@
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
             <Grid Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
                 <TextBlock Name="HistoryHeading" Style="{StaticResource Headline}"/>
-                <Button Name="NewButton" Style="{StaticResource Blue}" HorizontalAlignment="Right"/>
+                <WrapPanel Grid.Column="1" HorizontalAlignment="Right">
+                    <Button Name="ExerciseCatalogButton" Style="{StaticResource Blue}" Margin="0,0,6,0"/>
+                    <Button Name="NewButton" Style="{StaticResource Blue}"/>
+                </WrapPanel>
             </Grid>
             <TextBlock Name="EmptyHistory" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
                        Foreground="#B8CBE3" FontSize="16" TextWrapping="Wrap"/>

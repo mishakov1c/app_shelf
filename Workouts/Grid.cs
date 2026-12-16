@@ -7,11 +7,18 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace AppShelf.Workouts
 {
     internal sealed partial class Editor
     {
+        private ContextMenu approachMenu;
+        private MenuItem removeApproach;
+        private DraftRow approachMenuRow;
+        private int approachMenuIndex;
+        private readonly List<MenuItem> approachTextCommands = new List<MenuItem>();
+
         private void AddRow()
         {
             if (draft.Rows.Count >= Rules.MaxRows) return;
@@ -104,33 +111,32 @@ namespace AppShelf.Workouts
             TextBox[] fields = new TextBox[draft.Columns + 2];
             cells.Add(fields);
             Grid namePanel = new Grid { Margin = new Thickness(10, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
-            TextBox name = Cell(index, 0, UiLanguage.T("Упражнение", "Exercise"), row.Name, value => row.Name = value);
+            TextBox name = Cell(index, 0, UiLanguage.T("Упражнение", "Exercise"), row.Name, row.NameTyped);
             name.Margin = new Thickness(0);
             name.HorizontalContentAlignment = HorizontalAlignment.Left;
             name.TextAlignment = TextAlignment.Left;
             name.Background = Color("#1C2A3D");
             namePanel.Children.Add(name);
-            if (storage.Current.Exercises.Count > 0)
+            Button choose = Small("⌄", UiLanguage.T("Выбрать стандартное или своё упражнение", "Choose a standard or custom exercise"));
+            choose.HorizontalAlignment = HorizontalAlignment.Right;
+            choose.Width = 32;
+            choose.Margin = new Thickness(0, 0, 2, 0);
+            choose.Click += delegate { Choose(choose, name, row); };
+            name.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
             {
-                Button choose = Small("⌄", UiLanguage.T("Выбрать упражнение из истории", "Choose an earlier exercise"));
-                choose.HorizontalAlignment = HorizontalAlignment.Right;
-                choose.Width = 32;
-                choose.Margin = new Thickness(0, 0, 2, 0);
-                choose.Click += delegate { Choose(choose, name); };
-                name.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
-                {
-                    if (e.Key == Key.System && e.SystemKey == Key.Down)
-                    { e.Handled = true; Choose(choose, name); }
-                };
-                name.Padding = new Thickness(9, 4, 33, 4);
-                namePanel.Children.Add(choose);
-            }
+                if (e.Key == Key.System && e.SystemKey == Key.Down)
+                { e.Handled = true; Choose(choose, name, row); }
+            };
+            name.Padding = new Thickness(9, 4, 33, 4);
+
+            namePanel.Children.Add(choose);
             Place(namePanel, y, 0);
             for (int j = 0; j < draft.Columns; j++)
             {
                 int pos = j;
                 TextBox reps = Cell(index, j + 1, UiLanguage.T("Повторы, подход ", "Repetitions, set ") + (j + 1),
                     row.Cells[j], value => row.Cells[pos] = value);
+                EnableApproachActions(reps, row, j);
                 Place(reps, y, j + 1);
             }
             TextBox kg = Cell(index, draft.Columns + 1, UiLanguage.T("Вес в кг, необязательно", "Weight in kg, optional"),
@@ -178,6 +184,94 @@ namespace AppShelf.Workouts
             return input;
         }
 
+        private void EnableApproachActions(TextBox input, DraftRow row, int position)
+        {
+            if (approachMenu == null) CreateApproachMenu();
+            input.ContextMenu = approachMenu;
+            string hint = UiLanguage.T("Удалить подход: меню по правому клику или Ctrl+Shift+Delete.",
+                "Remove set: right-click or press Ctrl+Shift+Delete.");
+            input.ToolTip = (string)input.ToolTip + "\n" + hint;
+            AutomationProperties.SetHelpText(input, hint);
+            input.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key != Key.Delete || Keyboard.Modifiers != (ModifierKeys.Control | ModifierKeys.Shift)) return;
+                e.Handled = true;
+                if (!e.IsRepeat) RemoveApproach(row, position);
+            };
+        }
+
+        private void CreateApproachMenu()
+        {
+            // One reusable menu instead of a permanent control or popup tree
+            // per cell on a 40-by-30 journal grid.
+            approachMenu = new ContextMenu();
+            removeApproach = new MenuItem { Tag = "WorkoutRemoveSet", InputGestureText = "Ctrl+Shift+Delete" };
+            removeApproach.Click += delegate
+            {
+                DraftRow row = approachMenuRow;
+                int index = approachMenuIndex;
+                approachMenu.IsOpen = false;
+                if (row != null) RemoveApproach(row, index);
+            };
+            approachMenu.Items.Add(removeApproach);
+            approachMenu.Items.Add(new Separator());
+            AddApproachTextCommand(UiLanguage.T("Отменить ввод", "Undo"), ApplicationCommands.Undo);
+            AddApproachTextCommand(UiLanguage.T("Повторить ввод", "Redo"), ApplicationCommands.Redo);
+            approachMenu.Items.Add(new Separator());
+            AddApproachTextCommand(UiLanguage.T("Вырезать", "Cut"), ApplicationCommands.Cut);
+            AddApproachTextCommand(UiLanguage.T("Копировать", "Copy"), ApplicationCommands.Copy);
+            AddApproachTextCommand(UiLanguage.T("Вставить", "Paste"), ApplicationCommands.Paste);
+            approachMenu.Items.Add(new Separator());
+            AddApproachTextCommand(UiLanguage.T("Выделить всё", "Select all"), ApplicationCommands.SelectAll);
+            approachMenu.Opened += delegate
+            {
+                TextBox target = approachMenu.PlacementTarget as TextBox;
+                foreach (MenuItem item in approachTextCommands) item.CommandTarget = target;
+                approachMenuRow = null;
+                for (int i = 0; target != null && approachMenuRow == null && i < cells.Count; i++)
+                    for (int j = 0; j < draft.Columns; j++)
+                        if (Object.ReferenceEquals(cells[i][j + 1], target))
+                        {
+                            approachMenuRow = draft.Rows[i];
+                            approachMenuIndex = j;
+                            break;
+                        }
+                bool available = approachMenuRow != null && !String.IsNullOrWhiteSpace(approachMenuRow.Cells[approachMenuIndex]);
+                bool only = available && approachMenuRow.Cells.Count(v => !String.IsNullOrWhiteSpace(v)) == 1;
+                removeApproach.IsEnabled = available;
+                removeApproach.Header = only ? UiLanguage.T("Удалить подход и строку упражнения", "Remove set and exercise row")
+                    : UiLanguage.T("Удалить подход", "Remove set");
+            };
+            approachMenu.Closed += delegate
+            {
+                // WPF closes the popup before dispatching Click at Render priority.
+                Window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate
+                {
+                    if (approachMenu.IsOpen) return;
+                    approachMenuRow = null;
+                    foreach (MenuItem item in approachTextCommands) item.CommandTarget = null;
+                }));
+            };
+        }
+
+        private void AddApproachTextCommand(string title, RoutedUICommand command)
+        {
+            var item = new MenuItem { Header = title, Command = command };
+            approachTextCommands.Add(item);
+            approachMenu.Items.Add(item);
+        }
+
+        private void RemoveApproach(DraftRow row, int position)
+        {
+            int index = draft.Rows.IndexOf(row);
+            if (!draft.RemoveSet(row, position)) return;
+            Changed();
+            RenderRows();
+            int next = Math.Min(index, draft.Rows.Count - 1);
+            int used = row.Cells.Count(v => !String.IsNullOrWhiteSpace(v));
+            FocusCell(next, Object.ReferenceEquals(draft.Rows[next], row) ? Math.Min(position + 1, used) : 0);
+        }
+
         private Button Small(string glyph, string title)
         {
             Button b = new Button { Style = (Style)Window.FindResource("Plain"), ToolTip = title, Content = glyph,
@@ -193,13 +287,48 @@ namespace AppShelf.Workouts
             menu.Items.Add(option);
         }
 
-        private void Choose(Button anchor, TextBox name)
+        private void Choose(Button anchor, TextBox name, DraftRow row)
         {
             ContextMenu menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Bottom, MaxHeight = 340 };
-            foreach (Exercise item in storage.Current.Exercises.OrderBy(x => x.Name, StringComparer.Create(text.Culture, true)))
+            Action<string, string> select = delegate(string id, string label)
             {
-                string chosen = item.Name;
-                Option(menu, chosen, delegate { name.Text = chosen; name.Focus(); name.SelectAll(); });
+                name.Text = label;
+                row.ChooseExercise(id, label);
+                Changed(); // A different exact exercise may have the same visible label.
+                name.Focus(); name.SelectAll();
+            };
+            foreach (string id in StandardExercise.StandardIds)
+            {
+                string standard = id, label = StandardExercise.Label(standard, text.Culture.TwoLetterISOLanguageName == "ru");
+                Option(menu, label + UiLanguage.T(" · стандартное", " · standard"), delegate { select(standard, label); });
+            }
+            var projection = ProjectExerciseIdentities();
+            bool russian = text.Culture.TwoLetterISOLanguageName == "ru";
+            var custom = storage.Current.Exercises.Select(x => new Exercise { Id = projection.Resolve(x.Id), Name = x.Name })
+                .Where(x => !StandardExercise.IsStandard(x.Id.ToLowerInvariant()))
+                .GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new Exercise { Id = g.Key, Name = projection.Label(g.Key, g.First().Name, russian) })
+                .OrderBy(x => x.Name, StringComparer.Create(text.Culture, true)).ThenBy(x => x.Id, StringComparer.Ordinal).ToList();
+            if (custom.Count > 0) menu.Items.Add(new Separator());
+            var labelCounts = custom.GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+            foreach (Exercise item in custom)
+            {
+                string id = item.Id, label = item.Name;
+                string caption = label;
+                if (labelCounts[label] > 1 || StandardExercise.IsStandardLabel(label))
+                {
+                    var prior = storage.Current.History().FirstOrDefault(w => w.Entries.Any(x => String.Equals(x.ExerciseId, id, StringComparison.OrdinalIgnoreCase)));
+                    caption += UiLanguage.T(" · своё", " · custom") + (prior == null ? "" : " · " + ShortDay(Rules.Day(prior.LocalDate))) +
+                        " · " + id.Substring(id.Length - 6);
+                }
+                Option(menu, caption, delegate { select(id, label); });
+            }
+            string typed = name.Text.Trim();
+            if (Rules.ValidName(typed))
+            {
+                menu.Items.Add(new Separator());
+                Option(menu, UiLanguage.T("Создать своё: ", "Create custom: ") + typed, delegate { select(null, typed); });
             }
             menu.IsOpen = true;
         }

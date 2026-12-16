@@ -92,6 +92,7 @@ namespace AppShelf.Workouts
             On("ProgressTab", UiLanguage.T("Прогресс", "Progress"), delegate { Switch(Pane.Progress); });
             PrepareProgress();
             PrepareCloud(selected);
+            PrepareExerciseCatalog();
             On("AddRowButton", UiLanguage.T("+ Упражнение", "+ Exercise"), AddRow);
             On("AddSetButton", UiLanguage.T("+ Добавить подход", "+ Add set"), AddColumn);
             On("RepeatButton", UiLanguage.T("Повторить прошлую", "Repeat last workout"), Repeat);
@@ -285,7 +286,8 @@ namespace AppShelf.Workouts
                 Hint(text.ProblemText(p), true);
                 if (p.Fault == Fault.Rest) { rest.Focus(); rest.SelectAll(); }
                 else if (p.Row >= 0)
-                    FocusCell(p.Row, p.Fault == Fault.Weight || p.Fault == Fault.Mixed ? draft.Columns + 1 : p.Cell + 1);
+                    FocusCell(p.Row, p.Fault == Fault.ExerciseChoice ? 0 :
+                        (p.Fault == Fault.Weight || p.Fault == Fault.Mixed ? draft.Columns + 1 : p.Cell + 1));
                 return;
             }
             catch (Exception) { Hint(text.ProblemText(new Problem(Fault.IO)), true); return; }
