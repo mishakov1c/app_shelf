@@ -5,8 +5,8 @@ using System.Reflection;
 [assembly: AssemblyInformationalVersion("2.36.0-beta.11")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.11")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Исправлены углы мини-панели и виджета рабочего стола, в том числе с Acrylic. Настройки этих окон сохранены.\n" +
-    "Если Windows не поддерживает Acrylic в этих границах, используется обычный фон. Оформление главного окна не менялось.")]
+    "Скруглены углы мини-панели и виджета рабочего стола. При включённом Acrylic скругление выполняет Windows, если оно поддерживается.\n" +
+    "Прежняя тонировка Acrylic и отдельные настройки окон сохранены. Оформление главного окна не менялось.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Fixed the corners of the mini panel and desktop widget, including with Acrylic. Existing window preferences are kept.\n" +
-    "When Windows cannot apply Acrylic within these bounds, the windows use a solid background. Main-window appearance is unchanged.")]
+    "Rounded the mini panel and desktop widget. For Acrylic, Windows applies rounding where supported.\n" +
+    "Existing Acrylic tint and window preferences are preserved. Main-window appearance is unchanged.")]

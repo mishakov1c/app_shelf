@@ -1995,6 +1995,8 @@ public static class IndependentAudit
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int w, int h, uint flags);
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmFlush();
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
 
     private static void CheckContour(Window window, string name)
     {
@@ -2009,11 +2011,30 @@ public static class IndependentAudit
         Assert(width > 24 && height > 24, "Floating window is too small for contour " + name);
         int left = origin.X - windowRect.Left, top = origin.Y - windowRect.Top;
         int right = left + width, bottom = top + height;
+        string material = AutomationProperties.GetItemStatus(window);
+        if (material == "Acrylic (Windows)")
+        {
+            // Preserve the beta.10 legacy material for versions without a system backdrop.
+            Console.WriteLine("LEGACY-CONTOUR " + name + " uses the original legacy Acrylic");
+            ContourCapture(window, name);
+            return;
+        }
         IntPtr copy = CreateRectRgn(0, 0, 0, 0);
         try
         {
             int kind = GetWindowRgn(hwnd, copy);
-            Assert(kind == 2 || kind == 3, "Floating window has no rounded native region: " + name + " kind=" + kind);
+            if (material == "Acrylic (DWM)")
+            {
+                int backdrop, corner;
+                Assert(DwmGetWindowAttribute(hwnd, 38, out backdrop, sizeof(int)) == 0 && backdrop == 3 &&
+                    DwmGetWindowAttribute(hwnd, 33, out corner, sizeof(int)) == 0 && corner == 2 && kind == 0,
+                    "DWM Acrylic did not leave screen rounding to Windows: " + name + " region=" + kind);
+                // Hosted Windows runners do not prove hardware DWM rounding.
+                Console.WriteLine("DWM-CONTOUR " + name + " backdrop=3 preference=ROUND region=none");
+                ContourCapture(window, name);
+                return;
+            }
+            Assert(kind == 2 || kind == 3, "Floating solid window has no rounded native region: " + name + " kind=" + kind);
             ContourRect box;
             Assert(GetRgnBox(copy, out box) != 0 && Math.Abs(box.Left - left) <= 1 && Math.Abs(box.Top - top) <= 1 &&
                 Math.Abs(box.Right - right) <= 1 && Math.Abs(box.Bottom - bottom) <= 1,
@@ -2121,6 +2142,16 @@ public static class IndependentAudit
                         sentinels++;
                     }
                 Assert(sentinels >= 2, "Cannot verify a suitable synthetic capture margin");
+                var foreground = ((SolidColorBrush)Get(window, "fg")).Color;
+                int firstX = bounds.Left - left + 8, lastX = bounds.Right - left - 8;
+                int firstY = bounds.Top - top + 8, lastY = bounds.Bottom - top - 8;
+                int middle = (firstX + lastX) / 2;
+                double leftContrast = ContourTextContrast(bitmap, foreground, firstX, middle, firstY, lastY);
+                double rightContrast = ContourTextContrast(bitmap, foreground, middle, lastX, firstY, lastY);
+                Assert(Math.Min(leftContrast, rightContrast) >= 4.5,
+                    "Floating foreground loses contrast against its composed background: " + name + " " +
+                    leftContrast.ToString("F2", CultureInfo.InvariantCulture) + "/" +
+                    rightContrast.ToString("F2", CultureInfo.InvariantCulture));
                 bitmap.Save(Path.Combine(folder, "contour-" + name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
             }
             Console.WriteLine("CONTOUR-SHOT " + name);
@@ -2131,6 +2162,34 @@ public static class IndependentAudit
             window.Topmost = pinned;
             Drain();
         }
+    }
+
+    private static double ContourTextContrast(System.Drawing.Bitmap image, Color foreground, int firstX, int lastX, int firstY, int lastY)
+    {
+        var samples = new Dictionary<int, int>();
+        for (int y = Math.Max(0, firstY); y < Math.Min(image.Height, lastY); y += 2)
+            for (int x = Math.Max(0, firstX); x < Math.Min(image.Width, lastX); x += 2)
+            {
+                int pixel = image.GetPixel(x, y).ToArgb(), count;
+                samples.TryGetValue(pixel, out count);
+                samples[pixel] = count + 1;
+            }
+        Assert(samples.Count != 0, "Missing floating interior contrast sample");
+        var bg = System.Drawing.Color.FromArgb(samples.OrderByDescending(x => x.Value).First().Key);
+        double f = ContourLuminance(foreground.R, foreground.G, foreground.B);
+        double b = ContourLuminance(bg.R, bg.G, bg.B);
+        return (Math.Max(f, b) + 0.05) / (Math.Min(f, b) + 0.05);
+    }
+
+    private static double ContourLuminance(byte r, byte g, byte b)
+    {
+        return 0.2126 * ContourLinear(r) + 0.7152 * ContourLinear(g) + 0.0722 * ContourLinear(b);
+    }
+
+    private static double ContourLinear(byte value)
+    {
+        double n = value / 255.0;
+        return n <= 0.04045 ? n / 12.92 : Math.Pow((n + 0.055) / 1.055, 2.4);
     }
 
     private static T Floater<T>(DependencyObject root, string tag) where T : FrameworkElement
@@ -2191,9 +2250,9 @@ public static class IndependentAudit
             MainWindow.FloatingShelfView.ReadPreferences(!desktop).TintPercent == independentTint,
             "Native tint was not persisted independently");
         string status = AutomationProperties.GetItemStatus(window);
-        Assert(status != null && (status == "Acrylic (Windows)" ||
+        Assert(status != null && (status == "Acrylic (DWM)" || status == "Acrylic (Windows)" ||
             status.StartsWith(UiLanguage.T("Обычный фон: ", "Solid background: "), StringComparison.Ordinal)),
-            "Floating window did not report region-clipped Windows Acrylic or an explained solid fallback: " + status);
+            "Floating window did not report an Acrylic backend or an explained solid fallback: " + status);
         Console.WriteLine("FLOATING-MATERIAL " + (desktop ? "desktop" : "mini") + " " + status);
         FloatingCapture(window, evidence);
     }

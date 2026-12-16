@@ -6,12 +6,12 @@
 ## [2.36.0-beta.11] — 2026-12-16
 
 ### Русский
-- Исправлены углы мини-панели и виджета рабочего стола с обычным фоном и Acrylic. Скругление сохраняется при изменении размера и масштаба.
-- Отдельные настройки окон сохраняются. Если Windows не может применить Acrylic без выхода за контур, используется обычный фон. Главное окно и его обои не менялись.
+- Скруглён весь контур мини-панели и виджета рабочего стола с обычным фоном. В режиме Acrylic скругление выполняет Windows, когда это поддерживается.
+- Сохранены прежний Acrylic, его тонировка и отдельные настройки окон. Если Acrylic недоступен, используется обычный фон. Главное окно и его обои не менялись.
 
 ### English
-- Fixed the corners of the mini panel and desktop widget with both solid and Acrylic backgrounds. The rounded edges follow the window size and display scaling.
-- Independent window preferences are preserved. If Windows cannot apply Acrylic within the rounded contour, the windows use a solid background. The main window and its wallpaper are unchanged.
+- Rounded the full outline of the mini panel and desktop widget with solid backgrounds. For Acrylic, Windows applies rounding where supported.
+- Preserved the existing Acrylic, tint and independent window settings. Solid backgrounds remain available when Acrylic is unavailable. The main window and its wallpaper are unchanged.
 
 ## [2.36.0-beta.10] — 2026-12-16
 

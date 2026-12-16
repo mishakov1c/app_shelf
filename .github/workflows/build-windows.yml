@@ -29,10 +29,13 @@ jobs:
           if ($executable.Length -le 0) {
             throw "AppShelf.exe is empty."
           }
-          if ($env:GITHUB_REF_NAME -eq 'feature/compact-window-corners-adoption') {
+          if ($env:GITHUB_REF_NAME -in @('feature/compact-window-corners-adoption', 'feature/compact-window-corners-adoption-fix')) {
             $actual = $executable.VersionInfo.ProductVersion
             if ($actual -ne '2.36.0-beta.11') { throw "Wrong compact-windows candidate version: $actual" }
             Write-Host "ProductVersion: $actual"
+            $digest = (Get-FileHash -LiteralPath $executable.FullName -Algorithm SHA256).Hash
+            "APPSHELF_CHECKED_EXE_SHA256=$digest" >> $env:GITHUB_ENV
+            Write-Host "Candidate AppShelf.exe: $($executable.Length) bytes, SHA-256 $digest"
           }
 
       - name: Test adaptive footer capacity (Windows PowerShell 5.1 STA)
@@ -103,10 +106,10 @@ jobs:
           ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_NAME -in @('feature/floating-local-views', 'feature/appshell-beta6-candidate', 'feature/appshell-beta7-appearance-aggregate', 'feature/appshell-after-beta8-reminders', 'feature/compact-window-corners-adoption')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/floating-local-views', 'feature/appshell-beta6-candidate', 'feature/appshell-beta7-appearance-aggregate', 'feature/appshell-after-beta8-reminders', 'feature/compact-window-corners-adoption', 'feature/compact-window-corners-adoption-fix')) {
             $env:APPSHELF_FLOATING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-floating-views'
           }
-          if ($env:GITHUB_REF_NAME -eq 'feature/compact-window-corners-adoption') {
+          if ($env:GITHUB_REF_NAME -in @('feature/compact-window-corners-adoption', 'feature/compact-window-corners-adoption-fix')) {
             $env:APPSHELF_CONTOUR_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-contour-shots'
             $env:APPSHELF_FLOATING_UPGRADE = '1'
           }
@@ -284,7 +287,7 @@ jobs:
 
       - name: Upload actual floating AppShelf views
         if: >-
-          ${{ (github.ref_name == 'feature/floating-local-views' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate' || github.ref_name == 'feature/appshell-after-beta8-reminders' || github.ref_name == 'feature/compact-window-corners-adoption') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ (github.ref_name == 'feature/floating-local-views' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate' || github.ref_name == 'feature/appshell-after-beta8-reminders' || github.ref_name == 'feature/compact-window-corners-adoption' || github.ref_name == 'feature/compact-window-corners-adoption-fix') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Floating-Views-${{ github.sha }}
@@ -294,13 +297,21 @@ jobs:
 
       - name: Upload actual rounded window contours
         if: >-
-          ${{ github.ref_name == 'feature/compact-window-corners-adoption' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ (github.ref_name == 'feature/compact-window-corners-adoption' || github.ref_name == 'feature/compact-window-corners-adoption-fix') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Contours-${{ github.sha }}
           path: ${{ runner.temp }}/appshelf-contour-shots/contour-*.png
           if-no-files-found: error
           retention-days: 14
+
+      - name: Assert exact candidate bytes before artifact upload
+        if: env.APPSHELF_CHECKED_EXE_SHA256 != ''
+        shell: pwsh
+        run: |
+          if ((Get-FileHash -LiteralPath AppShelf.exe -Algorithm SHA256).Hash -ne $env:APPSHELF_CHECKED_EXE_SHA256) {
+            throw 'The candidate executable changed between build verification and artifact upload.'
+          }
 
       - name: Upload Windows application
         uses: actions/upload-artifact@v6

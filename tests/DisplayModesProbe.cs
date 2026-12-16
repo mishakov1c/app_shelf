@@ -546,17 +546,31 @@ public static class DisplayModesProbe
     private static extern bool PtInRegion(IntPtr region, int x, int y);
     [DllImport("user32.dll")]
     private static extern int GetWindowRgn(IntPtr hwnd, IntPtr region);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
 
-    private static void RequireRoundedWindow(Window window, string part)
+    private static void RequireFloatingContourPolicy(Window window, string part)
     {
         var region = CreateRectRgn(0, 0, 0, 0);
         try
         {
             int kind = GetWindowRgn(Handle(window), region);
+            Assert(window.IsVisible && region != IntPtr.Zero, part + " did not open after upgrading the actual profile");
+            string material = System.Windows.Automation.AutomationProperties.GetItemStatus(window);
+            if (material == "Acrylic (DWM)")
+            {
+                int backdrop, corner;
+                Assert(DwmGetWindowAttribute(Handle(window), 38, out backdrop, sizeof(int)) == 0 && backdrop == 3 &&
+                    DwmGetWindowAttribute(Handle(window), 33, out corner, sizeof(int)) == 0 && corner == 2 && kind == 0,
+                    part + " did not leave DWM Acrylic corner rounding to Windows after upgrade");
+                return;
+            }
+            // The inherited Win10 acrylic policy is not the Win11 DWM path.
+            if (material == "Acrylic (Windows)") return;
             var bounds = Bounds(window);
-            Assert(window.IsVisible && region != IntPtr.Zero && (kind == 2 || kind == 3) &&
-                !PtInRegion(region, 1, 1) && PtInRegion(region, bounds.Width / 2, bounds.Height / 2),
-                part + " did not have a rounded native region after upgrading the actual profile");
+            Assert((kind == 2 || kind == 3) && !PtInRegion(region, 1, 1) &&
+                PtInRegion(region, bounds.Width / 2, bounds.Height / 2),
+                part + " did not have a rounded solid native region after upgrade");
         }
         finally { if (region != IntPtr.Zero) DeleteObject(region); }
     }
@@ -610,7 +624,7 @@ public static class DisplayModesProbe
         Open();
         Choose("Desktop"); var desktop = Desktop();
         Choose("Mini"); var mini = Mini();
-        RequireRoundedWindow(mini, "Mini"); RequireRoundedWindow(desktop, "Desktop");
+        RequireFloatingContourPolicy(mini, "Mini"); RequireFloatingContourPolicy(desktop, "Desktop");
         Assert(mini.Topmost && !desktop.Topmost && !desktop.ShowInTaskbar && !main.IsVisible &&
             Math.Abs(desktop.ActualWidth - 311) < 4 && Math.Abs(desktop.ActualHeight - 398) < 4,
             "The upgrade changed the previous pin, dimensions or independent desktop behavior");
