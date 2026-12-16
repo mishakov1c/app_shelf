@@ -84,3 +84,22 @@
 ## Изображение в заголовке
 
 `Assets/Tabata.png` — [гантель Табаты из PocketHub v0.50.0-beta.9](https://github.com/mishakov1c/PocketHub/blob/v0.50.0-beta.9/app/src/main/res/drawable-nodpi/timer_tabata.webp), GPL-3.0-only. Для WPF изменён только формат (WebP → PNG), пиксели и прозрачность сохранены.
+
+## Exercise identity, proposed wire v1
+
+The diary envelope and its immutable objects in workout-v1 stay unchanged.
+A separate confirmed space may also contain workout-exercise-alias-v1/pha1-<eventId>.json siblings.
+These objects contain only UUIDs and a revision graph, not workout records, names, repetitions, credentials or authentication data.
+
+- Required fields: numeric schemaVersion (1), spaceId, eventId, legacyExerciseId, sorted unique parents, targetExerciseId.
+- IDs are lowercase UUIDs, filename ID matches the body, and all parents belong to the same legacy exercise and confirmed space.
+- The target is a canonical standard or an explicitly chosen known custom ID. Explicit null unlinks a prior mapping and requires at least one parent.
+- Standard IDs use UUIDv5 namespace 3a1d0482-763c-4d14-a839-1832321e3adb with the invariant UTF-8 keys push-up, pull-up and squat. The catalog's localized labels are not IDs.
+- Equivalent heads have the same meaning; competing decisions retain the raw IDs until explicit resolution. Potential custom cycles and unavailable targets also stay separate.
+- No alias is inferred only from names. Nothing rewrites the workout history. Before first alias change on a nonempty profile, preserve and verify the exact old diary bytes; failure cancels the alias write.
+- Bound the inventory to 4 KiB per object, 4096 objects, 16 MiB total, 64 parents or heads. Verify the complete inventory and confirmed binding; absence is not an unlink.
+- Inspecting a clean device does not create an empty sibling folder. Any active outbox remains scoped to the already confirmed account.
+
+The shared tests/fixtures/workout-exercise-alias-v1.jsonl replays standard choices, a competing unlink, explicit resolution and a custom cycle.
+The Windows editor keeps a history catalog and an exact-identity exercise chooser. Its progress projection aggregates only explicitly resolved identities; different exercises remain separate even with the same label. Previous session bytes are not rewritten.
+The local model, recovery and simulated transport are covered by the targeted checks. The Windows catalog regression and actual Android interchange must pass before beta.

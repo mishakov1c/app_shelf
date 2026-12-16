@@ -104,27 +104,25 @@ namespace AppShelf.Workouts
             TextBox[] fields = new TextBox[draft.Columns + 2];
             cells.Add(fields);
             Grid namePanel = new Grid { Margin = new Thickness(10, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
-            TextBox name = Cell(index, 0, UiLanguage.T("Упражнение", "Exercise"), row.Name, value => row.Name = value);
+            TextBox name = Cell(index, 0, UiLanguage.T("Упражнение", "Exercise"), row.Name, row.NameTyped);
             name.Margin = new Thickness(0);
             name.HorizontalContentAlignment = HorizontalAlignment.Left;
             name.TextAlignment = TextAlignment.Left;
             name.Background = Color("#1C2A3D");
             namePanel.Children.Add(name);
-            if (storage.Current.Exercises.Count > 0)
+            Button choose = Small("⌄", UiLanguage.T("Выбрать стандартное или своё упражнение", "Choose a standard or custom exercise"));
+            choose.HorizontalAlignment = HorizontalAlignment.Right;
+            choose.Width = 32;
+            choose.Margin = new Thickness(0, 0, 2, 0);
+            choose.Click += delegate { Choose(choose, name, row); };
+            name.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
             {
-                Button choose = Small("⌄", UiLanguage.T("Выбрать упражнение из истории", "Choose an earlier exercise"));
-                choose.HorizontalAlignment = HorizontalAlignment.Right;
-                choose.Width = 32;
-                choose.Margin = new Thickness(0, 0, 2, 0);
-                choose.Click += delegate { Choose(choose, name); };
-                name.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
-                {
-                    if (e.Key == Key.System && e.SystemKey == Key.Down)
-                    { e.Handled = true; Choose(choose, name); }
-                };
-                name.Padding = new Thickness(9, 4, 33, 4);
-                namePanel.Children.Add(choose);
-            }
+                if (e.Key == Key.System && e.SystemKey == Key.Down)
+                { e.Handled = true; Choose(choose, name, row); }
+            };
+            name.Padding = new Thickness(9, 4, 33, 4);
+
+            namePanel.Children.Add(choose);
             Place(namePanel, y, 0);
             for (int j = 0; j < draft.Columns; j++)
             {
@@ -193,13 +191,48 @@ namespace AppShelf.Workouts
             menu.Items.Add(option);
         }
 
-        private void Choose(Button anchor, TextBox name)
+        private void Choose(Button anchor, TextBox name, DraftRow row)
         {
             ContextMenu menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Bottom, MaxHeight = 340 };
-            foreach (Exercise item in storage.Current.Exercises.OrderBy(x => x.Name, StringComparer.Create(text.Culture, true)))
+            Action<string, string> select = delegate(string id, string label)
             {
-                string chosen = item.Name;
-                Option(menu, chosen, delegate { name.Text = chosen; name.Focus(); name.SelectAll(); });
+                name.Text = label;
+                row.ChooseExercise(id, label);
+                Changed(); // A different exact exercise may have the same visible label.
+                name.Focus(); name.SelectAll();
+            };
+            foreach (string id in StandardExercise.StandardIds)
+            {
+                string standard = id, label = StandardExercise.Label(standard, text.Culture.TwoLetterISOLanguageName == "ru");
+                Option(menu, label + UiLanguage.T(" · стандартное", " · standard"), delegate { select(standard, label); });
+            }
+            var projection = ProjectExerciseIdentities();
+            bool russian = text.Culture.TwoLetterISOLanguageName == "ru";
+            var custom = storage.Current.Exercises.Select(x => new Exercise { Id = projection.Resolve(x.Id), Name = x.Name })
+                .Where(x => !StandardExercise.IsStandard(x.Id.ToLowerInvariant()))
+                .GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new Exercise { Id = g.Key, Name = projection.Label(g.Key, g.First().Name, russian) })
+                .OrderBy(x => x.Name, StringComparer.Create(text.Culture, true)).ThenBy(x => x.Id, StringComparer.Ordinal).ToList();
+            if (custom.Count > 0) menu.Items.Add(new Separator());
+            var labelCounts = custom.GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+            foreach (Exercise item in custom)
+            {
+                string id = item.Id, label = item.Name;
+                string caption = label;
+                if (labelCounts[label] > 1 || StandardExercise.IsStandardLabel(label))
+                {
+                    var prior = storage.Current.History().FirstOrDefault(w => w.Entries.Any(x => String.Equals(x.ExerciseId, id, StringComparison.OrdinalIgnoreCase)));
+                    caption += UiLanguage.T(" · своё", " · custom") + (prior == null ? "" : " · " + ShortDay(Rules.Day(prior.LocalDate))) +
+                        " · " + id.Substring(id.Length - 6);
+                }
+                Option(menu, caption, delegate { select(id, label); });
+            }
+            string typed = name.Text.Trim();
+            if (Rules.ValidName(typed))
+            {
+                menu.Items.Add(new Separator());
+                Option(menu, UiLanguage.T("Создать своё: ", "Create custom: ") + typed, delegate { select(null, typed); });
             }
             menu.IsOpen = true;
         }

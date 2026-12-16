@@ -30,7 +30,10 @@ namespace AppShelf.Workouts
             });
         }
 
-        internal static WorkoutEndpoint Selected()
+        internal static WorkoutEndpoint Selected() { return SelectedArea(false); }
+        internal static WorkoutEndpoint SelectedAliases() { return SelectedArea(true); }
+
+        private static WorkoutEndpoint SelectedArea(bool aliases)
         {
             ReminderSyncSettings selected = ReminderSyncSettings.Load();
             if (selected == null || !selected.IsConfigured ||
@@ -57,11 +60,11 @@ namespace AppShelf.Workouts
                 },
                 delegate(bool first)
                 {
-                    child = WorkoutFolder.Open(selected, first);
+                    child = aliases ? WorkoutFolder.OpenAliases(selected, first) : WorkoutFolder.Open(selected, first);
                 },
                 delegate { return child.ListNames(); },
                 delegate(string name) { return child.Read(name); },
-                delegate(string name, string body) { child.CreateIfAbsent(name, body); });
+                delegate(string name, string body) { child.CreateIfAbsent(name, body); }, aliases);
         }
     }
 
@@ -75,30 +78,41 @@ namespace AppShelf.Workouts
             "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/></d:prop></d:propfind>";
         private readonly Uri dav;
         private readonly string disk, authorization;
+        private readonly bool aliases;
         private readonly Func<HttpWebRequest,byte[],int,int[],byte[]> send;
+        private int ObjectLimit { get { return aliases ? AliasWire.MaxBytes : SyncWire.MaxBytes; } }
 
         internal static IReminderSyncObjectStore Open(ReminderSyncSettings settings, bool first)
         {
-            return new WorkoutFolder(settings, first, Send);
+            return new WorkoutFolder(settings, first, Send, false);
+        }
+
+        internal static IReminderSyncObjectStore OpenAliases(ReminderSyncSettings settings, bool first)
+        {
+            return new WorkoutFolder(settings, first, Send, true);
         }
 
         // Separate request construction from I/O so the complete provider
         // routes can be exercised with a recording transport and no network.
         internal WorkoutFolder(ReminderSyncSettings settings, bool first, Func<HttpWebRequest,byte[],int,int[],byte[]> send)
+            : this(settings, first, send, false) { }
+
+        internal WorkoutFolder(ReminderSyncSettings settings, bool first, Func<HttpWebRequest,byte[],int,int[],byte[]> send, bool aliases)
         {
             // Use the ordinary provider's credential, TLS and folder validation,
             // even for a request made independently of a marker read.
             settings.CreateStore();
-            this.send = send;
+            this.send = send; this.aliases = aliases;
+            string collection = aliases ? AliasWire.DirectoryName : SyncWire.DirectoryName;
             if (settings.Provider == "webdav")
             {
-                dav = new Uri(new Uri(settings.FolderUrl.Trim()).AbsoluteUri.TrimEnd('/') + "/" + SyncWire.DirectoryName + "/");
+                dav = new Uri(new Uri(settings.FolderUrl.Trim()).AbsoluteUri.TrimEnd('/') + "/" + collection + "/");
                 authorization = "Basic " + Convert.ToBase64String(SyncWire.Utf8.GetBytes(settings.Username + ":" + settings.Password));
                 if (first) Request(dav, "MKCOL", new byte[0], 0, true, 201, 405);
             }
             else if (settings.Provider == "yandex")
             {
-                disk = settings.FolderUrl + "/" + SyncWire.DirectoryName;
+                disk = settings.FolderUrl + "/" + collection;
                 authorization = "OAuth " + settings.Password;
                 if (first) Request(new Uri(Api + "?path=" + Uri.EscapeDataString(disk)), "PUT",
                     new byte[0], 0, true, 201, 409);
@@ -124,7 +138,7 @@ namespace AppShelf.Workouts
             }
             if (body != null)
             {
-                if (body.Length > SyncWire.MaxBytes) throw new InvalidDataException();
+                if (body.Length > ObjectLimit) throw new InvalidDataException();
                 request.ContentLength = body.Length;
                 if (method == "PUT" && body.Length > 0)
                 {
@@ -150,7 +164,7 @@ namespace AppShelf.Workouts
             {
                 int status = (int)response.StatusCode;
                 if (Array.IndexOf(expected, status) < 0) throw new IOException("Unexpected cloud response.");
-                if (limit == 0 || status == 409) return null;
+                if (limit == 0 || status == 409 || status == 404) return null;
                 if (response.ContentLength > limit) throw new InvalidDataException();
                 using (var source = response.GetResponseStream())
                 using (var result = new MemoryStream())
@@ -168,15 +182,17 @@ namespace AppShelf.Workouts
             }
         }
 
+        private bool ValidName(string name) { return aliases ? AliasWire.IsName(name) : SyncWire.IsName(name); }
+
         private Uri ObjectUrl(string name)
         {
-            if (dav == null || !SyncWire.IsName(name)) throw new InvalidDataException();
+            if (dav == null || !ValidName(name)) throw new InvalidDataException();
             return new Uri(dav, name);
         }
 
         private string LinkRequest(string operation, string name, string extra)
         {
-            if (disk == null || !SyncWire.IsName(name)) throw new InvalidDataException();
+            if (disk == null || !ValidName(name)) throw new InvalidDataException();
             return Api + "/" + operation + "?path=" + Uri.EscapeDataString(disk + "/" + name) +
                 (extra == null ? "" : "&" + extra);
         }
@@ -200,13 +216,13 @@ namespace AppShelf.Workouts
         public string Read(string name)
         {
             Uri url = dav != null ? ObjectUrl(name) : ContentUrl(name, false);
-            return SyncWire.Utf8.GetString(Request(url, "GET", null, SyncWire.MaxBytes, dav != null, 200));
+            return SyncWire.Utf8.GetString(Request(url, "GET", null, ObjectLimit, dav != null, 200));
         }
 
         public void CreateIfAbsent(string name, string content)
         {
             byte[] body = SyncWire.Utf8.GetBytes(content);
-            if (body.Length == 0 || body.Length > SyncWire.MaxBytes) throw new InvalidDataException();
+            if (body.Length == 0 || body.Length > ObjectLimit) throw new InvalidDataException();
             if (dav != null) Request(ObjectUrl(name), "PUT", body, 0, true, 201, 412);
             else
             {
@@ -224,11 +240,11 @@ namespace AppShelf.Workouts
             return names.AsReadOnly();
         }
 
-        private static void Add(List<string> names, string name, bool file)
+        private void Add(List<string> names, string name, bool file)
         {
             if (String.IsNullOrWhiteSpace(name)) throw new InvalidDataException();
-            if (!name.StartsWith("ph", StringComparison.OrdinalIgnoreCase)) return;
-            if (!file || !SyncWire.IsName(name) || names.Count >= SyncWire.MaxEvents) throw new InvalidDataException();
+            if (!aliases && !name.StartsWith("ph", StringComparison.OrdinalIgnoreCase)) return;
+            if (!file || !ValidName(name) || names.Count >= (aliases ? AliasWire.MaxEvents : SyncWire.MaxEvents)) throw new InvalidDataException();
             names.Add(name);
         }
 
@@ -239,9 +255,12 @@ namespace AppShelf.Workouts
             {
                 string address = Api + "?path=" + Uri.EscapeDataString(disk) + "&limit=100&offset=" +
                     offset.ToString(CultureInfo.InvariantCulture) + "&sort=name";
-                var page = Wire.Decode<ReminderYandexList>(Request(new Uri(address), "GET", null, SyncWire.MaxBytes, true, 200));
+                byte[] data = Request(new Uri(address), "GET", null, SyncWire.MaxBytes, true,
+                    aliases && offset == 0 ? new[] { 200, 404 } : new[] { 200 });
+                if (data == null && aliases && offset == 0) throw new FileNotFoundException("Exercise alias collection is missing.");
+                var page = Wire.Decode<ReminderYandexList>(data);
                 if (page == null || page.Type != "dir" || page.Embedded == null || page.Embedded.Offset != offset ||
-                    page.Embedded.Total < 0 || page.Embedded.Total > 2 * SyncWire.MaxEvents ||
+                    page.Embedded.Total < 0 || page.Embedded.Total > (aliases ? AliasWire.MaxEvents : 2 * SyncWire.MaxEvents) ||
                     (total != -1 && total != page.Embedded.Total) || page.Embedded.Items == null ||
                     page.Embedded.Items.Length > 100) throw new InvalidDataException();
                 total = page.Embedded.Total;
@@ -257,7 +276,9 @@ namespace AppShelf.Workouts
 
         private void ListDav(List<string> names)
         {
-            byte[] data = Request(dav, "PROPFIND", SyncWire.Utf8.GetBytes(Xml), 8 * SyncWire.MaxBytes, true, 207);
+            byte[] data = Request(dav, "PROPFIND", SyncWire.Utf8.GetBytes(Xml), 8 * SyncWire.MaxBytes, true,
+                aliases ? new[] { 207, 404 } : new[] { 207 });
+            if (data == null && aliases) throw new FileNotFoundException("Exercise alias collection is missing.");
             var document = new XmlDocument { XmlResolver = null };
             var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
             using (var stream = new MemoryStream(data))

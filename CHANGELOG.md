@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### Русский
+- У отжиманий, подтягиваний и приседаний одинаковые стандартные идентификаторы на ПК и телефоне. Свои упражнения с одинаковым названием могут оставаться разными.
+- Справочник дневника позволяет явно связать два сохранённых представления одного упражнения. Тренировки, подходы, веса и даты не меняются; до изменения сохраняется локальная копия.
+- Прогресс учитывает подтверждённые связи, а спорные варианты сохраняет отдельно до решения.
+
+### English
+- Push-ups, pull-ups and squats use the same standard exercise identities on PC and phone. Custom exercises can stay independent even when their labels match.
+- Explicitly link duplicate entries through the workout catalog. Original workouts, sets, loads and dates stay intact, with a local recovery copy.
+- Progress follows confirmed links. Competing links remain separate until resolved.
+
 ## [2.36.0-beta.6] — 2026-12-16
 
 ### Русский

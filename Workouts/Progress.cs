@@ -30,11 +30,21 @@ namespace AppShelf.Workouts
         }
     }
 
+    internal sealed class ProgressExerciseChoice
+    {
+        internal readonly string Key;
+        internal string Title;
+        internal ProgressExerciseChoice(string key, string title) { Key = key; Title = title; }
+        public override string ToString() { return Title; }
+    }
+
     internal sealed class WorkoutProgress
     {
         private readonly List<Workout> recent = new List<Workout>();
+        private readonly Func<Entry, string> exerciseKey;
         internal readonly DateTime Start, End;
         internal readonly List<string> Names = new List<string>();
+        internal readonly List<ProgressExerciseChoice> ExerciseChoices = new List<ProgressExerciseChoice>();
         internal int Count { get { return recent.Count; } }
 
         internal static string NameKey(string name)
@@ -42,8 +52,10 @@ namespace AppShelf.Workouts
             return Regex.Replace((name ?? "").Trim(), @"\s+", " ");
         }
 
-        internal WorkoutProgress(Journal saved, DateTime localToday)
+        internal WorkoutProgress(Journal saved, DateTime localToday, Func<string,string> resolve = null,
+            Func<string,string,string> display = null)
         {
+            exerciseKey = delegate(Entry e) { return resolve == null ? NameKey(e.NameAtTime) : resolve(e.ExerciseId); };
             End = localToday.Date;
             Start = End.AddDays(-29);
             List<Workout> others = new List<Workout>();
@@ -59,23 +71,35 @@ namespace AppShelf.Workouts
             foreach (Workout workout in recent.Concat(others))
                 foreach (Entry entry in workout.Entries)
                 {
-                    string key = NameKey(entry.NameAtTime);
-                    if (key.Length > 0 && entry.Sets.Any(Recorded) && known.Add(key)) Names.Add(key);
+                    string key = exerciseKey(entry);
+                    if (key.Length > 0 && entry.Sets.Any(Recorded) && known.Add(key))
+                        ExerciseChoices.Add(new ProgressExerciseChoice(key, display == null ? NameKey(entry.NameAtTime) :
+                            display(key, NameKey(entry.NameAtTime))));
                 }
+            if (resolve != null)
+                foreach (var group in ExerciseChoices.GroupBy(c => c.Title, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+                    foreach (ProgressExerciseChoice choice in group)
+                        choice.Title += " · " + choice.Key.Substring(choice.Key.Length - 6);
+            Names.AddRange(ExerciseChoices.Select(c => c.Title));
         }
 
         private static bool Recorded(SetResult set) { return set != null && set.Reps > 0; }
 
         internal List<ProgressDay> Series(string name)
         {
-            string key = NameKey(name);
+            var choice = ExerciseChoices.Find(c => String.Equals(c.Title, NameKey(name), StringComparison.OrdinalIgnoreCase));
+            return SeriesByIdentity(choice == null ? "" : choice.Key);
+        }
+
+        internal List<ProgressDay> SeriesByIdentity(string key)
+        {
             SortedDictionary<DateTime, ProgressDay> days = new SortedDictionary<DateTime, ProgressDay>();
             foreach (Workout workout in recent)
             {
                 List<SetResult[]> rows = new List<SetResult[]>();
                 foreach (Entry entry in workout.Entries)
                 {
-                    if (!String.Equals(NameKey(entry.NameAtTime), key, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!String.Equals(exerciseKey(entry), key, StringComparison.OrdinalIgnoreCase)) continue;
                     SetResult[] sets = entry.Sets.Where(Recorded).ToArray();
                     if (sets.Length > 0) rows.Add(sets);
                 }

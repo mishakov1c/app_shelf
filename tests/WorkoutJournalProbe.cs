@@ -292,16 +292,16 @@ public static class WorkoutJournalProbe
         ComboBox choice = (ComboBox)w.FindName("ProgressExercise");
         Panel bars = (Panel)w.FindName("ProgressBars");
         ListBox details = (ListBox)w.FindName("ProgressDetails");
-        Check(choice.Items.Count == 2 && (string)choice.SelectedItem == "Synthetic-A" &&
+        Check(choice.Items.Count == 2 && Convert.ToString(choice.SelectedItem) == "Synthetic-A" &&
             ((TextBlock)w.FindName("ProgressCount")).Text == "Тренировок за 30 дней: 1", "saved workouts only in the rolling calendar range");
         Check(bars.IsVisible && bars.Children.Count == 1 && Shows(bars, "162") &&
             Shows(bars, DateTime.Today.ToString("dd.MM")) && Visual<TextBlock>(bars).All(t => t.ActualHeight > 10 && t.ActualWidth > 5),
             "readable daily sum and date on a compact window");
         Check(details.ActualHeight >= 30 && details.Items.Count == 1 && Shows(details, "47  ·  31  ·  41  ·  43") &&
             Shows(details, "2,345 кг") && Shows(details, "162"), "compact details show individual sets, recorded kg and total");
-        choice.SelectedItem = "Synthetic-B"; Drain(); w.UpdateLayout();
+        choice.SelectedItem = choice.Items.Cast<object>().Single(x => Convert.ToString(x) == "Synthetic-B"); Drain(); w.UpdateLayout();
         Check(Shows(bars, "66") && Shows(details, "29  ·  37") && !Shows(details, "кг"), "changing selection refreshes totals; no inferred kg");
-        choice.SelectedItem = "Synthetic-A";
+        choice.SelectedItem = choice.Items.Cast<object>().Single(x => Convert.ToString(x) == "Synthetic-A");
         w.Width = width; w.Height = height;
         Click(w, "HistoryTab");
     }
@@ -313,14 +313,14 @@ public static class WorkoutJournalProbe
         Cell(w, 0, 0).Text = "Example  X"; Cell(w, 0, 1).Text = "71";
         Cell(w, 0, 4).Text = "1.25";
         Click(w, "SaveButton"); Click(w, "NewButton");
-        Cell(w, 0, 0).Text = "example x"; Cell(w, 0, 1).Text = "73";
+        Cell(w, 0, 0).Text = "example  x"; Cell(w, 0, 1).Text = "73";
         Cell(w, 0, 4).Text = "2.75";
         Click(w, "SaveButton"); Click(w, "ProgressTab");
         ListBox details = (ListBox)w.FindName("ProgressDetails");
         Panel bars = (Panel)w.FindName("ProgressBars");
         Check(((TextBlock)w.FindName("ProgressCount")).Text == "Workouts in 30 days: 2" &&
             ((ComboBox)w.FindName("ProgressExercise")).Items.Count == 3 && bars.Children.Count == 1 && Shows(bars, "144"),
-            "English progress combines same-day reps across normalized historical names only");
+            "English progress combines same-day repetitions for the same exact catalog identity");
         Check(details.Items.Count == 2 && Shows(details, "1/2") && Shows(details, "2/2") && Shows(details, "71")
             && Shows(details, "73") && Shows(details, "1.25 kg") && Shows(details, "2.75 kg"),
             "same-day workouts each retain their recorded sets and different weights");
@@ -429,13 +429,14 @@ public static class WorkoutJournalProbe
         }
     }
 
-    private static void ProviderRequests(object settings, bool dav, string name)
+    private static void ProviderRequests(object settings, bool dav, string name, bool aliasArea = false)
     {
         // Only construct requests. All responses come from this recorder; no
         // live account, DNS resolution or HTTP connection is ever needed.
         int calls = 0;
-        bool incomplete = false, foreign = false;
-        string folder = "/Synthetic/workout-v1/";
+        bool incomplete = false, foreign = false, absent = false;
+        string subdirectory = aliasArea ? "workout-exercise-alias-v1" : "workout-v1";
+        string folder = "/Synthetic/" + subdirectory + "/";
         var utf8 = new System.Text.UTF8Encoding(false, true);
         Func<System.Net.HttpWebRequest,byte[],int,int[],byte[]> record = delegate(
             System.Net.HttpWebRequest request, byte[] body, int limit, int[] expected)
@@ -454,6 +455,7 @@ public static class WorkoutJournalProbe
                 if (verb == "MKCOL" && address.AbsolutePath == folder && expected.Contains(405)) return null;
                 if (verb == "PROPFIND" && request.Headers["Depth"] == "1")
                 {
+                    if (absent && expected.Contains(404)) return null;
                     string entry = "<d:response><d:href>{0}</d:href><d:propstat><d:status>HTTP/1.1 200 OK</d:status>" +
                         "<d:prop><d:resourcetype>{1}</d:resourcetype></d:prop></d:propstat></d:response>";
                     return utf8.GetBytes("<d:multistatus xmlns:d='DAV:'>" +
@@ -468,11 +470,12 @@ public static class WorkoutJournalProbe
             else if (api)
             {
                 string query = Uri.UnescapeDataString(address.Query);
-                if (!query.StartsWith("?path=disk:/Synthetic/workout-v1",StringComparison.Ordinal))
+                if (!query.StartsWith("?path=disk:/Synthetic/" + subdirectory,StringComparison.Ordinal))
                     throw new Exception("Unexpected Disk directory.");
                 if (verb == "PUT" && expected.Contains(409)) return null;
                 if (address.AbsolutePath.EndsWith("/resources",StringComparison.Ordinal))
                 {
+                    if (absent && expected.Contains(404)) return null;
                     return utf8.GetBytes("{\"type\":\"dir\",\"_embedded\":{\"total\":1,\"offset\":" +
                         (incomplete ? "3" : "0") + ",\"items\":[{\"type\":\"file\",\"name\":\"" + name + "\"}]}}");
                 }
@@ -484,16 +487,17 @@ public static class WorkoutJournalProbe
             }
             else if (address.Host != "test.yandex.net") throw new Exception("Unexpected content host.");
             if (verb == "PUT" && utf8.GetString(body) == "{}") return null;
-            if (verb == "GET" && limit == 1048576) return utf8.GetBytes("{}");
+            if (verb == "GET" && limit == (aliasArea ? 4096 : 1048576)) return utf8.GetBytes("{}");
             throw new Exception("Unexpected workout request.");
         };
         Type type = Host.GetType("AppShelf.Workouts.WorkoutFolder",true);
-        object child = Activator.CreateInstance(type,Private,null,new object[] {settings,true,record},null);
+        object[] opening = aliasArea ? new object[] {settings,true,record,true} : new object[] {settings,true,record};
+        object child = Activator.CreateInstance(type,Private,null,opening,null);
         MethodInfo list = type.GetMethod("ListNames"), read = type.GetMethod("Read");
         var names = (IList<string>)list.Invoke(child,null);
         type.GetMethod("CreateIfAbsent").Invoke(child,new object[] {name,"{}"});
         string text = (string)read.Invoke(child,new object[] {name});
-        string provider = dav ? "WebDAV" : "Yandex Disk";
+        string provider = (dav ? "WebDAV" : "Yandex Disk") + (aliasArea ? " alias sibling" : "");
         Check(names.SequenceEqual(new [] {name}) && text == "{}" && calls == (dav ? 4 : 6),
             provider + " synthetic create-only route, inventory, upload and safe read-back");
         bool badPage = false, badHost = false;
@@ -505,6 +509,13 @@ public static class WorkoutJournalProbe
         try { if (dav) list.Invoke(child,null); else read.Invoke(child,new object[] {name}); }
         catch (TargetInvocationException e) { badHost = e.InnerException is InvalidDataException; }
         Check(badPage && badHost,provider + " rejects partial inventory and foreign hosts before any transfer");
+        if (aliasArea)
+        {
+            foreign = false; absent = true; bool missing = false;
+            try { list.Invoke(child,null); }
+            catch (TargetInvocationException e) { missing = e.InnerException is FileNotFoundException; }
+            Check(missing, provider + " distinguishes missing sibling from a valid empty list");
+        }
     }
 
     private static void VerifyCredentialScope(object saved, bool dav)
@@ -580,6 +591,14 @@ public static class WorkoutJournalProbe
                 ObjectAddress(child,dav,marker) == null && ObjectAddress(child,dav,"../" + name) == null,
                 provider + " parent and workout folders have disjoint addressing policies");
             ProviderRequests(settings,dav,name);
+            const string aliasName = "pha1-00000000-0000-4000-8000-000000000010.json";
+            object aliases = Host.GetType("AppShelf.Workouts.WorkoutFolder",true).GetMethod("OpenAliases",Static)
+                .Invoke(null,new object[] {settings,false});
+            Check(ObjectAddress(aliases,dav,aliasName).Contains(folder + "/workout-exercise-alias-v1/" + aliasName) &&
+                ObjectAddress(aliases,dav,name) == null && ObjectAddress(aliases,dav,marker) == null &&
+                ObjectAddress(aliases,dav,"../" + aliasName) == null && ObjectAddress(child,dav,aliasName) == null &&
+                ObjectAddress(parent,dav,aliasName) == null, "Exercise aliases and previous cloud areas cannot address each other's objects");
+            ProviderRequests(settings,dav,aliasName,true);
             VerifyCredentialScope(settings,dav);
         }
     }
@@ -1011,6 +1030,60 @@ public static class WorkoutJournalProbe
         w.Close(); main.Close();
     }
 
+    private static void ConfirmCatalogLink(Window editor, bool unlink)
+    {
+        Click(editor, "HistoryTab");
+        Modal(delegate { Click(editor, "ExerciseCatalogButton"); }, delegate(Window dialog)
+        {
+            var source = Tagged<ComboBox>(dialog, "ExerciseAliasSource");
+            source.SelectedItem = source.Items.Cast<object>().Single(x => Convert.ToString(x).StartsWith("Synthetic  row · "));
+            if (!unlink)
+            {
+                var target = Tagged<ComboBox>(dialog, "ExerciseAliasTarget");
+                target.SelectedItem = target.Items.Cast<object>().Single(x => Convert.ToString(x).StartsWith("Synthetic row · "));
+            }
+            Button apply = Tagged<Button>(dialog, unlink ? "ExerciseAliasUnlink" : "ExerciseAliasLink");
+            Check(apply.IsEnabled, "actual exercise catalog accepts the exact chosen row");
+            Answer(delegate { Click(apply); }, true);
+            Click(Caption(dialog, "Close"));
+        }, "Exercise catalog");
+    }
+
+    private static void CatalogAliases()
+    {
+        string path = Path.Combine(Folder, "exercise-alias-ui");
+        typeof(ConfigStore).GetMethod("UseDataDirectory", Static).Invoke(null, new object[] { path });
+        string journal = Path.Combine(path, "WorkoutJournal", "journal.json");
+        string recovery = Path.Combine(path, "WorkoutJournal", "before-exercise-aliases-v1.json");
+        ru = false;
+        ConfigStore.Save(new AppConfig { InterfaceLanguage = "en-US", ShowWorkoutJournal = true,
+            ShowWeather = false, ShowNetwork = false, AutomaticBackupsEnabled = false,
+            MinimizeToTray = false, CloseToTray = false, RdpKeepAwake = false });
+        MainWindow main = Start();
+        Window w = Open(main);
+        Cell(w,0,0).Text = "Synthetic  row"; Cell(w,0,1).Text = "5"; Click(w,"SaveButton");
+        Click(w,"NewButton"); Cell(w,0,0).Text = "Synthetic row"; Cell(w,0,1).Text = "7"; Click(w,"SaveButton");
+        Click(w,"ProgressTab");
+        Check(((ComboBox)w.FindName("ProgressExercise")).Items.Count == 2,
+            "two different IDs with the same normalized name remain separate in the actual chart");
+        byte[] original = File.ReadAllBytes(journal);
+        ConfirmCatalogLink(w, false);
+        Click(w,"ProgressTab");
+        Check(((ComboBox)w.FindName("ProgressExercise")).Items.Count == 1 &&
+            Shows((Panel)w.FindName("ProgressBars"),"12") && ((ListBox)w.FindName("ProgressDetails")).Items.Count == 2,
+            "a confirmed alias combines progress but leaves both actual workouts");
+        Check(File.ReadAllBytes(journal).SequenceEqual(original) && File.ReadAllBytes(recovery).SequenceEqual(original),
+            "catalog operation is durable metadata, with a verified exact journal backup");
+        w.Close(); Drain(); w = Open(main); Click(w,"ProgressTab");
+        Check(((ComboBox)w.FindName("ProgressExercise")).Items.Count == 1 &&
+            Shows((Panel)w.FindName("ProgressBars"),"12"), "reopening the journal does not resurrect the old duplicate");
+        ConfirmCatalogLink(w, true);
+        Click(w,"ProgressTab");
+        Check(((ComboBox)w.FindName("ProgressExercise")).Items.Count == 2 &&
+            File.ReadAllBytes(journal).SequenceEqual(original), "explicit unlink restores separate identities without touching either training");
+        w.Close(); main.Close(); Drain();
+    }
+
     // Never leave an orphaned UI or modal confirmation after a failed assertion. The
     // external CI timeout kills PowerShell, not necessarily its child processes.
     private static void Fail(string details)
@@ -1059,7 +1132,7 @@ public static class WorkoutJournalProbe
                     Logical<Button>(w).Where(b => b.IsVisible).Select(b => Convert.ToString(b.Content)).Take(12)))));
         };
         stall.Start();
-        if (upgrade) UpgradeFromBeta15(); else Exercise();
+        if (upgrade) UpgradeFromBeta15(); else { Exercise(); CatalogAliases(); }
         app.Shutdown();
         stall.Stop();
         Console.WriteLine((upgrade ? "PASS AppShelf beta.15 profile upgrade: " :

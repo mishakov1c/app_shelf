@@ -226,8 +226,8 @@ namespace AppShelf.Workouts
                 }
                 string title = ProviderTitle(target.Provider);
                 if (AppDialog.Show(owner, UiLanguage.T("Включить обмен дневником через ", "Enable journal sync via ") + title + "?\n\n" +
-                    UiLanguage.T("Истории объединятся. Все записи и изменения будут храниться в workout-v1/ без дополнительного шифрования. Перед первым изменением непустого дневника из облака останется копия на ПК. Обмен при открытии и сохранении. Удаление тренировки передаётся на другие устройства.",
-                        "Histories will merge. All workouts and changes are stored in workout-v1/ without additional encryption. A local copy is kept before the first cloud change to a nonempty journal. Sync runs on open and save. Deleting a workout also syncs to other devices."),
+                    UiLanguage.T("Истории объединятся. Записи и изменения хранятся в workout-v1/, связи упражнений — отдельно, без дополнительного шифрования. Перед первым изменением непустого дневника из облака останется копия на ПК. Обмен при открытии и сохранении. Удаление тренировки передаётся на другие устройства.",
+                        "Histories will merge. Workouts and changes are stored in workout-v1/; exercise links are separate, without additional encryption. A local copy is kept before the first cloud change to a nonempty journal. Sync runs on open and save. Deleting a workout also syncs to other devices."),
                     text.Title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 if (!target.Current()) throw new OperationCanceledException();
                 vault.Set(target.Choice(true));
