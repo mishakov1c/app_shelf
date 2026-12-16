@@ -3368,6 +3368,7 @@ namespace AppShelf
             private readonly List<Button> mediaButtons = new List<Button>();
             private readonly Border frame = new Border();
             private readonly System.Windows.Threading.DispatcherTimer saveLater;
+            private HwndSource contourSource;
             private TextBlock clock, date, weather, city, count, timer, music;
             private Button timerToggle;
             private StackPanel tasks;
@@ -3493,8 +3494,14 @@ namespace AppShelf
                 Content = frame;
                 saveLater = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
                 saveLater.Tick += delegate { saveLater.Stop(); Store(true); };
-                SourceInitialized += delegate { ApplyMaterial(); };
-                Loaded += delegate { Place(); initialized = true; };
+                SourceInitialized += delegate
+                {
+                    contourSource = PresentationSource.FromVisual(this) as HwndSource;
+                    if (contourSource != null) contourSource.AddHook(ContourMessage);
+                    ApplyMaterial();
+                    ApplyContour();
+                };
+                Loaded += delegate { Place(); initialized = true; ApplyContour(); };
                 SizeChanged += delegate
                 {
                     if (!initialized || applying) return;
@@ -3506,6 +3513,7 @@ namespace AppShelf
                 Microsoft.Win32.SystemEvents.UserPreferenceChanged += UserPreferenceChanged;
                 Closed += delegate
                 {
+                    if (contourSource != null) { contourSource.RemoveHook(ContourMessage); contourSource = null; }
                     SystemParameters.StaticPropertyChanged -= SystemChanged;
                     Microsoft.Win32.SystemEvents.UserPreferenceChanged -= UserPreferenceChanged;
                 };
@@ -3659,6 +3667,72 @@ namespace AppShelf
             private static readonly Lazy<ControlTemplate> FloatingCheckTemplate =
                 new Lazy<ControlTemplate>(delegate { return CreatePlanCheckTemplate(14); });
             private string materialState;
+
+            private IntPtr ContourMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+            {
+                if (msg == 0x0005) ApplyContour(); // WM_SIZE
+                else if (msg == 0x02E0) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(ApplyContour)); // WM_DPICHANGED
+                return IntPtr.Zero;
+            }
+
+            private void ApplyContour()
+            {
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                double scaleX = 1, scaleY = 1;
+                var source = PresentationSource.FromVisual(this);
+                if (source != null && source.CompositionTarget != null)
+                {
+                    Matrix transform = source.CompositionTarget.TransformToDevice;
+                    scaleX = transform.M11; scaleY = transform.M22;
+                }
+                // Clip the native window to the same rounded contour as its content.
+                // This keeps the DWM/WCA Acrylic backdrop and the solid fallback inside it.
+                RoundedContour.Apply(hwnd, frame.CornerRadius.TopLeft, scaleX, scaleY);
+            }
+
+            private static class RoundedContour
+            {
+                [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+                private struct NativeRect { public int Left, Top, Right, Bottom; }
+                [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+                private struct NativePoint { public int X, Y; }
+                [System.Runtime.InteropServices.DllImport("user32.dll")]
+                private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+                [System.Runtime.InteropServices.DllImport("user32.dll")]
+                private static extern bool GetClientRect(IntPtr hwnd, out NativeRect rect);
+                [System.Runtime.InteropServices.DllImport("user32.dll")]
+                private static extern bool ClientToScreen(IntPtr hwnd, ref NativePoint point);
+                [System.Runtime.InteropServices.DllImport("user32.dll")]
+                private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
+                [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+                private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom,
+                    int widthEllipse, int heightEllipse);
+                [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+                private static extern bool DeleteObject(IntPtr obj);
+
+                internal static bool Apply(IntPtr hwnd, double radius, double scaleX, double scaleY)
+                {
+                    if (hwnd == IntPtr.Zero || radius <= 0) return false;
+                    NativeRect window, client;
+                    var origin = new NativePoint();
+                    if (!GetWindowRect(hwnd, out window) || !GetClientRect(hwnd, out client) ||
+                        !ClientToScreen(hwnd, ref origin)) return false;
+                    int width = client.Right - client.Left, height = client.Bottom - client.Top;
+                    if (width <= 0 || height <= 0) return false;
+                    int left = origin.X - window.Left, top = origin.Y - window.Top;
+                    int diameterX = Math.Max(1, (int)Math.Round(radius * scaleX * 2.0));
+                    int diameterY = Math.Max(1, (int)Math.Round(radius * scaleY * 2.0));
+                    IntPtr region = CreateRoundRectRgn(left, top, left + width, top + height, diameterX, diameterY);
+                    if (region == IntPtr.Zero) return false;
+                    if (SetWindowRgn(hwnd, region, true) == 0)
+                    {
+                        DeleteObject(region);
+                        return false;
+                    }
+                    return true;
+                }
+            }
 
             private void ApplyMaterial()
             {

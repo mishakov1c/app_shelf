@@ -1970,6 +1970,102 @@ public static class IndependentAudit
         public void Dispose() { playback = null; }
     }
 
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct ContourRect { public int Left, Top, Right, Bottom; }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct ContourPoint { public int X, Y; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out ContourRect rect);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetClientRect(IntPtr hwnd, out ContourRect rect);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ClientToScreen(IntPtr hwnd, ref ContourPoint point);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int GetWindowRgn(IntPtr hwnd, IntPtr region);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern int GetRgnBox(IntPtr region, out ContourRect rect);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern bool PtInRegion(IntPtr region, int x, int y);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr obj);
+
+    private static void CheckContour(Window window, string name)
+    {
+        ContourCapture(window, name);
+        IntPtr hwnd = new WindowInteropHelper(window).Handle;
+        Assert(hwnd != IntPtr.Zero && window.IsVisible, "No visible HWND for window contour " + name);
+        ContourRect windowRect, client;
+        var origin = new ContourPoint();
+        Assert(GetWindowRect(hwnd, out windowRect) && GetClientRect(hwnd, out client) &&
+            ClientToScreen(hwnd, ref origin), "Missing native bounds for window contour " + name);
+        int width = client.Right - client.Left, height = client.Bottom - client.Top;
+        Assert(width > 24 && height > 24, "Floating window is too small for contour " + name);
+        int left = origin.X - windowRect.Left, top = origin.Y - windowRect.Top;
+        int right = left + width, bottom = top + height;
+        IntPtr copy = CreateRectRgn(0, 0, 0, 0);
+        try
+        {
+            int kind = GetWindowRgn(hwnd, copy);
+            Assert(kind == 2 || kind == 3, "Floating window has no rounded native region: " + name + " kind=" + kind);
+            ContourRect box;
+            Assert(GetRgnBox(copy, out box) != 0 && Math.Abs(box.Left - left) <= 1 && Math.Abs(box.Top - top) <= 1 &&
+                Math.Abs(box.Right - right) <= 1 && Math.Abs(box.Bottom - bottom) <= 1,
+                "Native window region does not match the client contour: " + name);
+            int midX = left + width / 2, midY = top + height / 2;
+            Assert(!PtInRegion(copy, left + 1, top + 1) && !PtInRegion(copy, right - 2, top + 1) &&
+                !PtInRegion(copy, left + 1, bottom - 2) && !PtInRegion(copy, right - 2, bottom - 2),
+                "A rectangular corner still protrudes outside the rounded contour: " + name);
+            Assert(PtInRegion(copy, midX, top + 1) && PtInRegion(copy, midX, bottom - 2) &&
+                PtInRegion(copy, left + 1, midY) && PtInRegion(copy, right - 2, midY),
+                "Native window contour clipped a straight edge: " + name);
+            var source = PresentationSource.FromVisual(window);
+            double scale = source != null && source.CompositionTarget != null ?
+                source.CompositionTarget.TransformToDevice.M11 : 1;
+            int radius = (int)Math.Round(12 * scale);
+            Assert(PtInRegion(copy, left + radius, top + 1) && PtInRegion(copy, right - radius, top + 1) &&
+                PtInRegion(copy, left + radius, bottom - 2) && PtInRegion(copy, right - radius, bottom - 2),
+                "Native window contour did not preserve the 12 DIP corner radius: " + name);
+            Assert(PtInRegion(copy, midX, midY), "Native window region clipped the window interior: " + name);
+        }
+        finally { DeleteObject(copy); }
+        Console.WriteLine("CONTOUR " + name + " " + width + "x" + height);
+    }
+
+    private static void ContourCapture(Window window, string name)
+    {
+        string folder = Environment.GetEnvironmentVariable("APPSHELF_CONTOUR_SHOTS");
+        if (String.IsNullOrEmpty(folder)) return;
+        try
+        {
+            Directory.CreateDirectory(folder);
+            Drain();
+            System.Threading.Thread.Sleep(120);
+            IntPtr hwnd = new WindowInteropHelper(window).Handle;
+            ContourRect bounds;
+            if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out bounds)) return;
+            var screen = System.Windows.Forms.Screen.FromHandle(hwnd).Bounds;
+            const int margin = 24;
+            int left = Math.Max(screen.Left, bounds.Left - margin), top = Math.Max(screen.Top, bounds.Top - margin);
+            int right = Math.Min(screen.Right, bounds.Right + margin), bottom = Math.Min(screen.Bottom, bounds.Bottom + margin);
+            int width = right - left, height = bottom - top;
+            if (width <= 0 || height <= 0) return;
+            using (var bitmap = new System.Drawing.Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+                    graphics.CopyFromScreen(left, top, 0, 0, new System.Drawing.Size(width, height),
+                        System.Drawing.CopyPixelOperation.SourceCopy);
+                bitmap.Save(Path.Combine(folder, "contour-" + name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+            Console.WriteLine("CONTOUR-SHOT " + name);
+        }
+        catch (Exception error)
+        {
+            Console.WriteLine("CONTOUR-SHOT-SKIPPED " + name + ": " + error.Message);
+        }
+    }
+
     private static T Floater<T>(DependencyObject root, string tag) where T : FrameworkElement
     {
         var child = Controls<T>(root).Find(x => Object.Equals(x.Tag, tag));
@@ -2087,6 +2183,8 @@ public static class IndependentAudit
             var row = Floater<WrapPanel>(mini, "MiniIndicators");
             var quick = Floater<WrapPanel>(mini, "FloatingLaunchers");
             Assert(row.IsVisible && quick.IsVisible, "Default two mini rows missing");
+            CheckContour(mini, "mini-solid-two");
+            CheckContour(desk, "desktop-solid-two");
             Assert(Controls<TextBlock>(row).Exists(x => x.Text.Contains("8") && (string)x.ToolTip == "Тестовый город · " + x.Text),
                 "The shell did not show the existing cached weather without another fetch");
             double two = mini.ActualHeight;
@@ -2096,12 +2194,14 @@ public static class IndependentAudit
             var redraw = typeof(MainWindow.FloatingShelfView).GetMethod("Changed", Private);
             p.Hidden.Add("launch"); redraw.Invoke(mini, null); Drain();
             Assert(mini.ActualHeight < two, "Empty launch row still consumes space");
+            CheckContour(mini, "mini-solid-one");
             double one = mini.ActualHeight;
             FloatingCapture(mini, "floating-mini-one");
             p.Hidden.AddRange(new[] { "clock", "weather", "today", "timer", "music" });
             redraw.Invoke(mini, null); Drain();
             Assert(!Floater<WrapPanel>(mini, "MiniIndicators").IsVisible && mini.ActualHeight <= one,
                 "Empty indicator row still visible");
+            CheckContour(mini, "mini-solid-zero");
             FloatingCapture(mini, "floating-mini-zero");
             Click(Floater<Button>(mini, "FloatingPin"));
             Assert(mini.Topmost && !desk.Topmost, "Pin is not independent or opt-in");
@@ -2116,11 +2216,13 @@ public static class IndependentAudit
             var miniOptions = (MainWindow.FloatingShelfView.Preferences)pf.GetValue(mini);
             miniOptions.Hidden.Clear(); redraw.Invoke(mini, null); Drain();
             VerifyFloatingTint(mini, miniOptions, false, 54, 35, "floating-mini-acrylic-request");
+            CheckContour(mini, "mini-acrylic");
 
             var scroll = Floater<ScrollViewer>(desk, "FloatingTodayScroll");
             double initial = scroll.ViewportHeight;
             desk.Height += 180; Drain();
             Assert(scroll.ViewportHeight > initial + 100, "Spare height did not go to Today's list");
+            CheckContour(desk, "desktop-solid-resized");
             var check = Controls<CheckBox>(scroll)[0];
             check.ApplyTemplate();
             var ring = (Border)check.Template.FindName("Ring", check);
@@ -2146,10 +2248,12 @@ public static class IndependentAudit
             Assert(session.Sends == 1 && session.Opens == 1 && session.Watches == 2, "Music started another controller or did not share commands");
 
             desk.Height = 350; desk.Width = 280; Drain();
+            CheckContour(desk, "desktop-solid");
             FloatingCapture(desk, "floating-desktop-dark");
             dp.Theme = "light"; redraw.Invoke(desk, null); Drain();
             FloatingCapture(desk, "floating-desktop-light");
             VerifyFloatingTint(desk, dp, true, 72, 54, "floating-desktop-acrylic-request");
+            CheckContour(desk, "desktop-acrylic");
             desk.Close(); Drain();
             Assert(MainWindow.FloatingShelfView.ReadPreferences(true).TintPercent == 72, "Independent desktop tint did not persist");
             Assert(MainWindow.FloatingShelfView.ReadPreferences(true).Theme == "light" &&

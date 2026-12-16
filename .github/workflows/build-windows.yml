@@ -98,8 +98,11 @@ jobs:
           ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_NAME -in @('feature/floating-local-views', 'feature/appshell-beta6-candidate', 'feature/appshell-beta7-appearance-aggregate', 'feature/appshell-after-beta8-reminders')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/floating-local-views', 'feature/appshell-beta6-candidate', 'feature/appshell-beta7-appearance-aggregate', 'feature/appshell-after-beta8-reminders', 'fix/compact-window-corners')) {
             $env:APPSHELF_FLOATING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-floating-views'
+          }
+          if ($env:GITHUB_REF_NAME -eq 'fix/compact-window-corners') {
+            $env:APPSHELF_CONTOUR_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-contour-shots'
           }
           if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate')) {
             $env:APPSHELF_WIDGET_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-widget-images'
@@ -245,12 +248,22 @@ jobs:
 
       - name: Upload actual floating AppShelf views
         if: >-
-          ${{ (github.ref_name == 'feature/floating-local-views' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate' || github.ref_name == 'feature/appshell-after-beta8-reminders') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ (github.ref_name == 'feature/floating-local-views' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate' || github.ref_name == 'feature/appshell-after-beta8-reminders' || github.ref_name == 'fix/compact-window-corners') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Floating-Views-${{ github.sha }}
           path: ${{ runner.temp }}/appshelf-floating-views/floating-*.png
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload actual rounded window contours
+        if: >-
+          ${{ github.ref_name == 'fix/compact-window-corners' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Contours-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-contour-shots/contour-*.png
+          if-no-files-found: warn
           retention-days: 14
 
       - name: Upload Windows application
