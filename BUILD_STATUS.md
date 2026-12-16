@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49856636830) · release-beta: AppShelf 2.36.0-beta.11 · 2026-12-16 17:15 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49837545877) · release-beta: AppShelf 2.36.0-beta.10 · 2026-12-16 15:48 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [⚪ Отменён](https://github.com/mishakov1c/app_shelf/actions/runs/49856636830) · release-beta: AppShelf 2.36.0-beta.11 · 2026-12-16 17:15 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49853792051) · test: run full regression for shared floating resize contour · 2026-12-16 17:02 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
