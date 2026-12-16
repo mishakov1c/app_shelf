@@ -1569,8 +1569,10 @@ namespace AppShelf
         {
             string name = envelope.ObjectName();
             store.CreateIfAbsent(name, envelope.Encode());
+            ReminderCloudTrace.Record(ReminderCloudTrace.Stage.Upload);
             if (!store.Read(name).Equals(envelope.Encode(), StringComparison.Ordinal))
                 throw new InvalidDataException("Conflicting immutable cloud object.");
+            ReminderCloudTrace.Record(ReminderCloudTrace.Stage.Verify);
         }
     }
 
@@ -1781,7 +1783,21 @@ namespace AppShelf
 
         internal ReminderSyncPassResult Synchronize()
         {
-            lock (SyncGate) { return SynchronizeLocked(); }
+            lock (SyncGate)
+            {
+                ReminderCloudTrace.Record(ReminderCloudTrace.Stage.Begin);
+                try
+                {
+                    var result = SynchronizeLocked();
+                    ReminderCloudTrace.Record(ReminderCloudTrace.Stage.End, result.Uploaded);
+                    return result;
+                }
+                catch (Exception)
+                {
+                    ReminderCloudTrace.Record(ReminderCloudTrace.Stage.Failed);
+                    throw;
+                }
+            }
         }
 
         private ReminderSyncPassResult SynchronizeLocked()
@@ -1810,6 +1826,7 @@ namespace AppShelf
                 transport.PutImmutable(envelope);
                 Local<object>(delegate(SqliteReminderStore active) { active.AcknowledgePending(envelope); return null; });
                 uploaded++;
+                ReminderCloudTrace.Record(ReminderCloudTrace.Stage.Ack, uploaded);
             }
             var pass = new ReminderSyncPassResult
             {
@@ -2400,8 +2417,11 @@ namespace AppShelf
             using(var write=db.Prepare("INSERT OR REPLACE INTO sync_records(collection,record_id,device_id,counter,schema_version,payload) VALUES(?1,?2,?3,?4,?5,?6)"))
                 BindAndRun(write,value);
             if(enqueue)
-            using(var write=db.Prepare("INSERT INTO sync_outbox(collection,record_id,device_id,counter,schema_version,payload) VALUES(?1,?2,?3,?4,?5,?6)"))
-                BindAndRun(write,value);
+            {
+                using(var write=db.Prepare("INSERT INTO sync_outbox(collection,record_id,device_id,counter,schema_version,payload) VALUES(?1,?2,?3,?4,?5,?6)"))
+                    BindAndRun(write,value);
+                ReminderCloudTrace.Record(ReminderCloudTrace.Stage.Queue);
+            }
         }
 
         private static void BindAndRun(ReminderSqlStatement write,ReminderSyncEnvelope value)

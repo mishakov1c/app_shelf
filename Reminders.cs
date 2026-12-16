@@ -16,6 +16,42 @@ using System.Windows.Threading;
 
 namespace AppShelf
 {
+    // Explicit session-only trace. The schema has no arbitrary string input,
+    // IDs, record values, endpoint, exception text or credentials.
+    internal static class ReminderCloudTrace
+    {
+        internal enum Stage { Save, Saved, Queue, Debounce, Begin, Upload, Verify, Ack, End, Failed }
+        private static readonly object Gate = new object();
+        private static readonly Queue<string> Buffer = new Queue<string>();
+        private static volatile bool enabled;
+        internal static bool Enabled { get { return enabled; } }
+        internal static void Change(bool value)
+        {
+            lock (Gate) { Buffer.Clear(); enabled = value; }
+        }
+        internal static void Record(Stage stage, int count = -1)
+        {
+            if (!enabled) return;
+            try
+            {
+                lock (Gate)
+                {
+                    if (!enabled) return;
+                    if (Buffer.Count == 256) Buffer.Dequeue();
+                    Buffer.Enqueue(DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture)
+                        + " " + stage.ToString().ToUpperInvariant()
+                        + (count < 0 ? "" : " " + Math.Min(count, 1000000).ToString(CultureInfo.InvariantCulture)));
+                }
+            }
+            catch (Exception) { }
+        }
+        internal static string Export()
+        {
+            lock (Gate) return "AppShelf reminder cloud diagnostics v1 (UTC)" + Environment.NewLine
+                + String.Join(Environment.NewLine, Buffer.ToArray());
+        }
+    }
+
     // Per-profile operational status. Never serialize a URL, exception, credential or reminder.
     [DataContract]
     internal sealed class ReminderSyncHealth
@@ -1546,6 +1582,7 @@ namespace AppShelf
             _reminderSyncDebounce.Stop();
             _reminderSyncDebounce.Interval = TimeSpan.FromSeconds(5);
             _reminderSyncDebounce.Start();
+            ReminderCloudTrace.Record(ReminderCloudTrace.Stage.Debounce);
         }
         private void ReminderSyncNetworkChanged(object sender, System.Net.NetworkInformation.NetworkAvailabilityEventArgs e)
         {
@@ -1676,7 +1713,9 @@ namespace AppShelf
             try
             {
                 // Callers apply pending changes to live objects only after this succeeds.
+                ReminderCloudTrace.Record(ReminderCloudTrace.Stage.Save);
                 ReminderStore.Save(pending);
+                ReminderCloudTrace.Record(ReminderCloudTrace.Stage.Saved);
                 QueueReminderSync();
                 return true;
             }
@@ -5421,6 +5460,9 @@ namespace AppShelf
                 UiLanguage.T("Синхронизировать напоминания", "Sync reminders now"));
             actions.Children.Add(now);
             actions.Children.Add(resolve);
+            var diagnostics = SyncButton("ReminderCloudDiagnostics", UiLanguage.T("Диагностика обмена…", "Cloud diagnostics…"));
+            diagnostics.Click += delegate { ShowReminderCloudDiagnostics(owner); };
+            actions.Children.Add(diagnostics);
             reminder.Children.Add(actions);
             var errors = SyncCaption("");
             reminder.Children.Add(new Expander { Header = UiLanguage.T("Последние ошибки", "Recent errors"),
@@ -5513,6 +5555,38 @@ namespace AppShelf
                 refresh();
             };
             return panel;
+        }
+
+        private void ShowReminderCloudDiagnostics(Window owner)
+        {
+            var dialog = NewCloudWindow(owner, UiLanguage.T("Диагностика обмена", "Cloud diagnostics"), 350, CloudDarkTheme());
+            var body = new StackPanel { Margin = new Thickness(16) };
+            dialog.Content = body;
+            body.Children.Add(SyncCaption(UiLanguage.T(
+                "Записывает время и этапы обмена до закрытия AppShelf. Названия напоминаний, адреса и пароли не записываются.",
+                "Records times and sync stages until AppShelf exits. Reminder titles, addresses and passwords are not recorded.")));
+            var toggle = new CheckBox { Content = UiLanguage.T("Собирать диагностику", "Collect diagnostics"),
+                IsChecked = ReminderCloudTrace.Enabled, Foreground = WhiteBrush };
+            body.Children.Add(toggle);
+            toggle.Checked += delegate { ReminderCloudTrace.Change(true); };
+            toggle.Unchecked += delegate { ReminderCloudTrace.Change(false); };
+            var state = SyncCaption("");
+            body.Children.Add(state);
+            var save = SyncButton("ReminderCloudDiagnosticsExport", UiLanguage.T("Сохранить журнал…", "Export trace…"));
+            save.Click += delegate
+            {
+                var picker = new Microsoft.Win32.SaveFileDialog { FileName = "AppShelf-reminder-cloud-diagnostics.txt",
+                    Filter = UiLanguage.T("Текстовый файл (*.txt)|*.txt", "Text file (*.txt)|*.txt") };
+                if (picker.ShowDialog(dialog) != true) return;
+                try { File.WriteAllText(picker.FileName, ReminderCloudTrace.Export(), Encoding.UTF8); }
+                catch (Exception) { state.Text = UiLanguage.T("Не удалось сохранить журнал.", "Could not export trace."); }
+            };
+            body.Children.Add(save);
+            var close = SyncButton("ReminderCloudDiagnosticsClose", UiLanguage.T("Закрыть", "Close"));
+            close.IsCancel = true;
+            close.Click += delegate { dialog.Close(); };
+            body.Children.Add(close);
+            dialog.ShowDialog();
         }
 
         private void SyncRemindersNow()

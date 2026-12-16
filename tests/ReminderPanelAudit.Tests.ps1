@@ -723,6 +723,72 @@ public static class IndependentAudit
         }
     }
 
+    private static void CloudTraceSafe()
+    {
+        ReminderCloudTrace.Change(false);
+        ReminderCloudTrace.Record(ReminderCloudTrace.Stage.Save);
+        Assert(!ReminderCloudTrace.Export().Contains(" SAVE"), "Trace enabled by default");
+        try
+        {
+            ReminderCloudTrace.Change(true);
+            for (int i = 0; i < 260; i++) ReminderCloudTrace.Record(ReminderCloudTrace.Stage.Debounce);
+            Assert(ReminderCloudTrace.Export().Split(new[] { Environment.NewLine }, StringSplitOptions.None).Length == 257,
+                "Trace overflow was not bounded");
+            ReminderCloudTrace.Change(true);
+            var cloud = new PlanningCloud();
+            string folder = Path.Combine(Artifacts, "synthetic-cloud-trace");
+            Directory.CreateDirectory(folder);
+            IReminderStore previous = ReminderStore.SelectBackend(SqliteProfileReminderStore.ForStartup(folder));
+            MainWindow w = null;
+            try
+            {
+                ConfigStore.Save(new AppConfig { InterfaceLanguage = UiLanguage.English, ShowWeather = false });
+                w = Open(seed: false);
+                Assert((bool)Get(w, "_remindersCanSave"), "Synthetic SQLite profile did not activate");
+                var client = ReminderStore.WithSyncWriter(store => new ReminderSyncClient(store, cloud));
+                client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder, "before-sync.sqlite")));
+                ReminderCloudTrace.Change(true);
+                var secretFixture = Item("synthetic-trace-row", true, "daily", Now.Date.AddDays(1).AddHours(9));
+                secretFixture.Title = "private synthetic title";
+                var doc = Live(w).Stage();
+                doc.Reminders.Add(secretFixture);
+                Assert((bool)Call(w, "SaveReminders", doc), "Native reminder save failed");
+                Assert(client.Synchronize().Uploaded == 1, "Fixture did not publish exactly once");
+                string result = ReminderCloudTrace.Export();
+                string[] milestones = { " SAVE", " QUEUE", " SAVED", " BEGIN", " UPLOAD", " VERIFY", " ACK", " END 1" };
+                int index = -1;
+                foreach (string step in milestones)
+                {
+                    int next = result.IndexOf(step, index + 1, StringComparison.Ordinal);
+                    Assert(next > index, "Missing or misplaced actual cloud stage " + step);
+                    index = next;
+                }
+                Assert(!result.Contains(secretFixture.Title) && !result.Contains(secretFixture.Id) &&
+                    !result.Contains("https://"), "Diagnostic export contains a reminder or URL");
+                string exportFolder = Environment.GetEnvironmentVariable("APPSHELF_CLOUD_TRACE_FIXTURE");
+                if (!String.IsNullOrEmpty(exportFolder))
+                {
+                    Directory.CreateDirectory(exportFolder);
+                    string[] names = cloud.ListNames().ToArray();
+                    Assert(names.Length == 2, "Synthetic inventory must contain marker and single change only");
+                    foreach (string name in names)
+                    {
+                        Assert(name == Path.GetFileName(name), "Unsafe synthetic object name");
+                        File.WriteAllText(Path.Combine(exportFolder, name), cloud.Read(name), new System.Text.UTF8Encoding(false));
+                    }
+                    File.WriteAllText(Path.Combine(exportFolder, "pc-trace.txt"), result, new System.Text.UTF8Encoding(false));
+                }
+            }
+            finally
+            {
+                if (w != null) w.Close();
+                ReminderStore.SelectBackend(previous);
+            }
+        }
+        finally { ReminderCloudTrace.Change(false); }
+        Assert(!ReminderCloudTrace.Export().Contains(" UPLOAD"), "Opt-out retained session details");
+    }
+
     private static void CheckPlanningWire(ReminderItem original, ReminderItem rule, ReminderItem moved,
         ReminderItem skipped, string language)
     {
@@ -2175,6 +2241,7 @@ public static class IndependentAudit
         Case("edit preserves occurrence parentId", EditOccurrence);
         Case("quick/custom intervals, validation, cancellation and save failure", Intervals);
         Case("history filters preserve all stored records", CleanupScopes);
+        Case("Cloud trace is opt-in, bounded, typed and preserves synthetic UPLOAD/VERIFY/ACK order", CloudTraceSafe);
         Case("Active reminders sort fired unfinished due dates before upcoming, without changing favorites or identity", ReminderAttentionOrder);
         Case("My Day: projection, rollover, empty versus 0%, quiet time, moved slots and weekday masks", MyDayProjection);
         Case("My Day: Today/Week, completion, undo, isolation and narrow layout (RU)", delegate { MyDay(UiLanguage.Russian); });

@@ -114,6 +114,9 @@ jobs:
           if ($env:GITHUB_REF_NAME -eq 'feature/appshell-after-beta8-reminders') {
             $env:APPSHELF_WAKE_RETIREMENT = 'yes'
           }
+          if ($env:GITHUB_REF_NAME -eq 'feature/reminder-cloud-trace-after-beta9') {
+            $env:APPSHELF_CLOUD_TRACE_FIXTURE = Join-Path $env:RUNNER_TEMP 'appshelf-cloud-trace-synthetic'
+          }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           $env:APPSHELF_REMINDER_CHIP_ARTIFACTS = Join-Path $env:RUNNER_TEMP 'reminder-indicator-ui'
@@ -250,6 +253,15 @@ jobs:
         with:
           name: AppShelf-Floating-Views-${{ github.sha }}
           path: ${{ runner.temp }}/appshelf-floating-views/floating-*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload native PC synthetic cloud replay fixture
+        if: github.ref_name == 'feature/reminder-cloud-trace-after-beta9'
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Cloud-Trace-Synthetic-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-cloud-trace-synthetic/
           if-no-files-found: error
           retention-days: 14
 
