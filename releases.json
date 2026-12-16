@@ -133,6 +133,32 @@
       ]
     },
     {
+      "tag_name": "2.36.0-beta.11",
+      "body": "### Русский\r\n- Убрали Acrylic из главного окна, мини-панели и виджета рабочего стола. Мини-панель и виджет снова используют обычный фон своей темы.\r\n- Сохранили исходные обои и их автоматическую смену, обычную непрозрачность панелей, режимы окон и настройки. Старые параметры Acrylic больше не применяются.\r\n- Кнопки, включая «Добавить», сохраняют читаемость при наведении и нажатии. Фокус с клавиатуры лучше виден, напоминания подсвечиваются всей строкой, а подсказки и меню плавающих окон следуют их теме.\r\n\r\n### English\r\n- Removed Acrylic from the main window, mini panel, and desktop widget. The two floating windows now use their normal theme backgrounds.\r\n- Kept unmodified wallpapers and rotation, standard panel opacity, window modes, and existing preferences. Previous Acrylic settings no longer apply.\r\n- Buttons, including Add, stay readable on hover and press. Keyboard focus is clearer, reminder hover covers the whole row, and floating tooltips and menus follow their own window theme.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2129408,
+          "digest": "sha256:12ccb2aa4b8ac2310f8839a168c027777249ddfbfed73242416c5152919cf860",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.11/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23677,
+          "digest": "sha256:6aaa81c9b5fb72b7d3c7aece897a69e0b1a8438e65d59f1283a28a0ab49ef1eb",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.11/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21082,
+          "digest": "sha256:a7b7ac56a37e6d64d156c4bac8ae878f5fc7918e421791fb0d0223b3b6c4f7c2",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.11/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.10",
       "body": "### Русский\r\n- В дневнике тренировок можно удалить любой подход через меню ячейки или Ctrl+Shift+Delete. Остальные подходы этой строки сдвигаются, а после удаления единственного подхода исчезает пустая строка в черновике. История меняется только после сохранения.\r\n- У отжиманий, подтягиваний и приседаний одинаковые стандартные идентификаторы на ПК и телефоне. Свои упражнения с одинаковым названием могут оставаться разными.\r\n- Справочник дневника позволяет явно связать два сохранённых представления одного упражнения. Тренировки, подходы, веса и даты не меняются; до изменения сохраняется локальная копия.\r\n- Прогресс учитывает подтверждённые связи, а спорные варианты сохраняет отдельно до решения.\r\n- Для ручной проверки новых связей между ПК и телефоном нужна совместимая бета PocketHub.\r\n\r\n### English\r\n- In Workout Journal, right-click a set or press Ctrl+Shift+Delete to remove it. Remaining sets shift in that row only; removing its last set removes the empty draft row. History changes only after saving.\r\n- Push-ups, pull-ups and squats use the same standard exercise identities on PC and phone. Custom exercises can stay independent even when their labels match.\r\n- Explicitly link duplicate entries through the workout catalog. Original workouts, sets, loads and dates stay intact, with a local recovery copy.\r\n- Progress follows confirmed links. Competing links remain separate until resolved.\r\n- Testing new exercise links between PC and phone requires a compatible PocketHub beta.",
       "draft": false,
