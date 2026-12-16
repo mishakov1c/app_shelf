@@ -69,7 +69,7 @@ try {
         }
     }
     if ($failures.Count -ne 0) { throw ($failures -join [Environment]::NewLine) }
-    $proofs = @(Get-ChildItem -LiteralPath $out -File -Filter '*.png')
+    $proofs = @(Get-ChildItem -LiteralPath $out -File -Filter '*.png' | Where-Object Name -NotLike '*-mask-*')
     if ($proofs.Count -ne 32 -or ($proofs | Where-Object Length -lt 300)) {
         throw 'Expected all 32 individually checked screenshots of the two binaries, two windows, four states and two capture methods.'
     }

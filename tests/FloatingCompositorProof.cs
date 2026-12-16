@@ -64,6 +64,14 @@ internal static class FloatingCompositorProof
     private static extern bool DeleteObject(IntPtr region);
     [DllImport("user32.dll")]
     private static extern int GetWindowRgn(IntPtr hwnd, IntPtr region);
+    [DllImport("user32.dll")]
+    private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int widthEllipse, int heightEllipse);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref uint value, int size);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref RectPx margins);
 
 
     private static void Require(bool ok, string message)
@@ -240,8 +248,96 @@ internal static class FloatingCompositorProof
             Console.WriteLine("BACKDROP-PROBE " + version + " " + part + " " + mode + " " +
                 Hex(before) + ">" + Hex(swapped) + ">" + Hex(restored) +
                 " active=" + (GetForegroundWindow() == hwnd) + " (sampling response, not a proof of blur)");
+            if (version == "candidate-11" && hrBackdrop == 0 && backdrop == 3 && mode != "dark-resized")
+                CompareNativeMasks(hwnd, mode, part, b, visible, area);
         }
         finally { cover.Close(); Drain(); }
+    }
+
+    // Same AppShelf HWND, same published DWM backend, same synthetic background.
+    // Do not count a region/attribute result as a visually clipped backdrop.
+    private static void CompareNativeMasks(IntPtr hwnd, string mode, string part, Drawing.Rectangle bounds,
+        Drawing.Rectangle visible, Drawing.Rectangle area)
+    {
+        const int radius = 12; // windows-latest proof at 96 DPI, not a product DPI policy
+        MeasureMask(hwnd, part, mode, "original-dwm", bounds, visible, area, radius);
+        IntPtr rounded = CreateRoundRectRgn(0, 0, bounds.Width + 1, bounds.Height + 1, radius * 2, radius * 2);
+        Require(rounded != IntPtr.Zero, "Could not allocate a synthetic rounded window region");
+        try
+        {
+            int installed = SetWindowRgn(hwnd, rounded, true);
+            Console.WriteLine("MASK-TRANSITION " + part + " " + mode + " SetWindowRgn=" + installed);
+            if (installed == 0) return;
+            rounded = IntPtr.Zero;
+            Paint();
+            MeasureMask(hwnd, part, mode, "dwm-with-rounded-rgn", bounds, visible, area, radius);
+
+            // Disable just the compositor's one-pixel window border, then test the
+            // extended backdrop without the sheet-of-glass margins independently.
+            uint noBorder = 0xFFFFFFFE;
+            int borderHr = DwmSetWindowAttribute(hwnd, 34, ref noBorder, sizeof(uint));
+            Console.WriteLine("MASK-TRANSITION " + part + " " + mode + " DWM_BORDER_COLOR_NONE=" + borderHr);
+            Paint();
+            MeasureMask(hwnd, part, mode, "dwm-rgn-no-border", bounds, visible, area, radius);
+
+            var clearMargins = new RectPx();
+            int marginsHr = DwmExtendFrameIntoClientArea(hwnd, ref clearMargins);
+            Console.WriteLine("MASK-TRANSITION " + part + " " + mode + " zero-margins=" + marginsHr);
+            Paint();
+            MeasureMask(hwnd, part, mode, "dwm-rgn-no-border-zero-margins", bounds, visible, area, radius);
+        }
+        finally { if (rounded != IntPtr.Zero) DeleteObject(rounded); }
+    }
+
+    private static void MeasureMask(IntPtr hwnd, string part, string mode, string stage, Drawing.Rectangle bounds,
+        Drawing.Rectangle visible, Drawing.Rectangle area, int radius)
+    {
+        int region, backdrop;
+        IntPtr copy = CreateRectRgn(0, 0, 0, 0);
+        Require(copy != IntPtr.Zero, "Cannot read the synthetic clip contour");
+        try { region = GetWindowRgn(hwnd, copy); }
+        finally { DeleteObject(copy); }
+        int hr = DwmGetWindowAttribute(hwnd, 38, out backdrop, sizeof(int));
+        using (var bmp = Grab(area, true))
+        {
+            CheckBackdrop(bmp, Left, Right);
+            int x0 = visible.Left - area.Left, x1 = visible.Right - area.Left - 1;
+            int y0 = visible.Top - area.Top, y1 = visible.Bottom - area.Top - 1;
+            var clipped = new List<string>();
+            int outsideRect = 0;
+            foreach (bool right in new[] { false, true })
+                foreach (bool bottom in new[] { false, true })
+                {
+                    int sx = right ? x1 : x0, sy = bottom ? y1 : y0;
+                    int dx = right ? -1 : 1, dy = bottom ? -1 : 1;
+                    int dirty = 0, total = 0;
+                    for (int i = -6; i < radius; i++)
+                        for (int j = -6; j < radius; j++)
+                        {
+                            if (i >= 0 && j >= 0 &&
+                                (radius - 0.5 - i) * (radius - 0.5 - i) +
+                                (radius - 0.5 - j) * (radius - 0.5 - j) <= radius * radius + radius)
+                                continue;
+                            int x = sx + i * dx, y = sy + j * dy;
+                            int expected = Rgb(x < bmp.Width / 2 ? Left : Right);
+                            bool changed = Rgb(bmp.GetPixel(x, y)) != expected;
+                            if (i < 0 || j < 0) { if (changed) outsideRect++; continue; }
+                            total++;
+                            if (changed) dirty++;
+                        }
+                    clipped.Add(dirty + "/" + total);
+                }
+            int h = bounds.Height - 20, w = bounds.Width / 2 - 12;
+            int lc = MostCommon(bmp, 52, 54, w, h);
+            int rc = MostCommon(bmp, 44 + bounds.Width / 2 + 4, 54, w, h);
+            Console.WriteLine("MASK " + part + " " + mode + " " + stage +
+                " backdrop=" + hr + "/" + backdrop + " nativeRegion=" + region +
+                " arcDirty(TL/BL/TR/BR)=" + String.Join(",", clipped) +
+                " outsideRectDirty=" + outsideRect + " interior=" + Hex(lc) + "/" + Hex(rc) +
+                " contrast=" + Math.Min(Contrast(lc, mode), Contrast(rc, mode)).ToString("F2",
+                    System.Globalization.CultureInfo.InvariantCulture));
+            bmp.Save(Path.Combine(output, version + "-" + part + "-" + mode + "-mask-" + stage + ".png"), ImageFormat.Png);
+        }
     }
 
     [DllImport("user32.dll")]
