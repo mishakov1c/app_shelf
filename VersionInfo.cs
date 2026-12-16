@@ -2,8 +2,8 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.36.0.0")]
 [assembly: AssemblyFileVersion("2.36.0.0")]
-[assembly: AssemblyInformationalVersion("2.36.0-beta.6")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.6")]
+[assembly: AssemblyInformationalVersion("2.36.0-beta.7")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.7")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
     "Компактный виджет: название и время в одной строке.\n" +
     "Необязательный зашифрованный сигнал PocketHub после записи напоминаний в облако. По умолчанию выключен; нужна совместимая бета PocketHub и отдельная привязка.")]

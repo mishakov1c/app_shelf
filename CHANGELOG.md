@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [2.36.0-beta.7] — 2026-12-16
+
+### Русский
+- «Покупки» — отключаемый модуль для личных списков. Добавляйте товары и количество, отмечайте купленное, пользуйтесь без сети.
+- Обмен с совместимой бетой PocketHub можно включить отдельно через своё облако. Общих списков пока нет.
+
+### English
+- Shopping is an optional module for personal lists with item quantities, checkmarks and offline use.
+- Sync with a compatible PocketHub beta is a separate opt-in through your own cloud. Shared lists are not included.
+
 ## [2.36.0-beta.6] — 2026-12-16
 
 ### Русский
