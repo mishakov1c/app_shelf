@@ -3777,7 +3777,7 @@ namespace AppShelf
                     tint = SystemColors.WindowColor;
                 }
                 byte alpha = (byte)Math.Round(prefs.TintPercent * 255.0 / 100);
-                string result = AcrylicMaterial.Apply(helper.Handle, prefs.Acrylic, tint, alpha);
+                string result = AcrylicMaterial.Apply(helper.Handle, prefs.Acrylic, light, tint, alpha);
                 var source = PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource;
                 bool acrylic = result == "accent";
                 if (source != null && source.CompositionTarget != null)
@@ -3850,13 +3850,18 @@ namespace AppShelf
                         int none = 1;
                         DwmSetWindowAttribute(hwnd, 38, ref none, sizeof(int));
                     }
+                    if (build >= 22000)
+                    {
+                        int borderDefault = unchecked((int)0xFFFFFFFF);
+                        DwmSetWindowAttribute(hwnd, 34, ref borderDefault, sizeof(int));
+                    }
                     if (build >= 17763)
                         try { AccentApply(hwnd, new Accent()); } catch (EntryPointNotFoundException) { }
                     var clear = new Margins();
                     DwmExtendFrameIntoClientArea(hwnd, ref clear);
                 }
 
-                internal static string Apply(IntPtr hwnd, bool wanted, Color tint, byte alpha)
+                internal static string Apply(IntPtr hwnd, bool wanted, bool light, Color tint, byte alpha)
                 {
                     int build = 0;
                     try
@@ -3876,14 +3881,23 @@ namespace AppShelf
                         {
                             Clear(hwnd, build); return "setting";
                         }
-                        // Do not gate on DwmIsCompositionEnabled: on Windows 8+
-                        // it can return FALSE to apps without the compatibility manifest.
-                        var extend = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
-                        if (DwmExtendFrameIntoClientArea(hwnd, ref extend) != 0)
+                        // WCA supplies its own backdrop. Do not also extend a full
+                        // non-client sheet of glass outside the rounded client.
+                        var clientOnly = new Margins();
+                        if (DwmExtendFrameIntoClientArea(hwnd, ref clientOnly) != 0)
                         { Clear(hwnd, build); return "native"; }
-                        // WCA Acrylic follows the window region on Windows 10/11.
-                        // Do not fall back to a Desktop Acrylic surface that can extend
-                        // outside the 12-DIP region; retain the explained solid fallback.
+                        if (build >= 19041)
+                        {
+                            int dark = light ? 0 : 1;
+                            DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+                        }
+                        if (build >= 22000)
+                        {
+                            // The rounded WPF frame draws the border; DWM must not draw a second one.
+                            int borderNone = unchecked((int)0xFFFFFFFE);
+                            DwmSetWindowAttribute(hwnd, 34, ref borderNone, sizeof(int));
+                        }
+                        // Retain the explained solid fallback if the native Accent effect cannot be requested.
                         if (build >= 22621)
                             try
                             {
