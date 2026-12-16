@@ -435,6 +435,11 @@ public static class BackgroundTests
                 Border header = (Border)Get(w, "_headerBorder"), footer = (Border)Get(w, "_footerBorder");
                 Until(delegate { return Content(w).Background is ImageBrush; }, "old rotating profile opens");
                 Assert(!(header.Background is DrawingBrush), "Legacy profile silently enabled Acrylic");
+                var workspace = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Assert(workspace.AddCore(CoreWidgetSource.Countdown), "Native countdown widget was not placed");
+                Assert(workspace.CanvasCards().Count == 1, "No native widget card");
+                Border widget = workspace.CanvasCards()[0].Value;
+                w.UpdateLayout();
                 GlassResources("normal-off");
                 GlassReport(w, "before");
                 settings = delegate(Window d) {
@@ -454,10 +459,14 @@ public static class BackgroundTests
                 };
                 Call(w, "ShowSettings");
                 Until(delegate { return header.Background is DrawingBrush && footer.Background is DrawingBrush; }, "saved main Acrylic");
-                var group = (Border)Controls<Expander>((DependencyObject)Get(w, "_tileHost"))[0].Parent;
+                var group = Controls<Border>((DependencyObject)Get(w, "_tileHost")).Find(b =>
+                    (b.Tag as string) == "AppShelfMainGroupCard");
+                widget = workspace.CanvasCards()[0].Value;
+                Assert(group != null, "Native launcher group is missing");
                 var top = (DrawingBrush)header.Background;
-                Assert(group.Background is DrawingBrush && ((DrawingBrush)group.Background).Drawing == top.Drawing &&
-                    ((DrawingBrush)footer.Background).Drawing == top.Drawing, "Panels do not share the same wallpaper raster");
+                Assert(group.Background is DrawingBrush && widget.Background is DrawingBrush &&
+                    ((DrawingBrush)group.Background).Drawing == top.Drawing && ((DrawingBrush)widget.Background).Drawing == top.Drawing &&
+                    ((DrawingBrush)footer.Background).Drawing == top.Drawing, "Panels and native widget do not share the same wallpaper raster");
                 Assert(((DrawingBrush)footer.Background).Viewport.Y < top.Viewport.Y && header.Opacity == 1 &&
                     group.Opacity == 1, "Wrong backdrop coordinates or foreground faded");
                 GlassResources("normal-on");
@@ -473,6 +482,11 @@ public static class BackgroundTests
                 w.WindowState = WindowState.Normal; Drain();
                 Assert(Load().MainGlass == true && Load().MainGlassRadius == 42 && Load().BottomPanelOpacity == 67,
                     "Main Acrylic unexpectedly changed old panel controls");
+                var grouping = typeof(MainWindow).GetMethod("SetGrouping", Private);
+                grouping.Invoke(w, new object[] { false });
+                Until(delegate { return !((System.Collections.IDictionary)Get(w, "_mainGlassPanes")).Contains(widget); },
+                    "detached widget releases its raster");
+                grouping.Invoke(w, new object[] { true });
                 settings = delegate(Window d) { Press(d, "MainAcrylicReset"); Click(d, "Сохранить"); };
                 Call(w, "ShowSettings");
                 Until(delegate { return !(header.Background is DrawingBrush); }, "reset restores ordinary chrome");

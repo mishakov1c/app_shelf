@@ -2835,9 +2835,11 @@ namespace AppShelf
                 _pluginWidgets.SetMainAcrylic(true);
                 foreach (Border row in _pluginWidgets.WorkspaceCards()) panes.Add(row);
             }
+            // A retired/hidden group can remain in the workspace model for later use.
+            // It must not retain a different old image through the per-pane snapshot.
+            panes.RemoveWhere(card => !card.IsVisible || card.ActualWidth < 1 || !card.IsDescendantOf(_mainBackgroundHost));
             foreach (Border card in panes)
             {
-                if (!card.IsVisible || card.ActualWidth < 1 || !card.IsDescendantOf(_mainBackgroundHost)) continue;
                 Point pos = card.TranslatePoint(new Point(), _mainBackgroundHost);
                 Rect viewport = new Rect(-pos.X, -pos.Y, _mainBackgroundHost.ActualWidth, _mainBackgroundHost.ActualHeight);
                 MainGlassPane row;
