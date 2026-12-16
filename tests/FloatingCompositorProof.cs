@@ -1,15 +1,15 @@
 // Diagnostic only: compare real WPF compositor pixels for the two actual built products.
 using System;
-using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing.Imaging;
+using System.Text;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -20,12 +20,10 @@ using Forms = System.Windows.Forms;
 
 internal static class FloatingCompositorProof
 {
-    private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const BindingFlags Static = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
     private static readonly Assembly Product = typeof(MainWindow).Assembly;
     private static readonly Color Left = Color.FromRgb(73, 116, 139);
     private static readonly Color Right = Color.FromRgb(176, 135, 90);
-    private static MainWindow main;
     private static string output, version;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -47,8 +45,19 @@ internal static class FloatingCompositorProof
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
     private static extern int DwmGetFrameBounds(IntPtr hwnd, int attribute, out RectPx value, int size);
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmIsCompositionEnabled(out int enabled);
+    private delegate bool EnumWindow(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindow callback, IntPtr data);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hwnd, StringBuilder caption, int size);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("gdi32.dll")]
     private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
     [DllImport("gdi32.dll")]
@@ -59,10 +68,6 @@ internal static class FloatingCompositorProof
 
     private static void Require(bool ok, string message)
     { if (!ok) throw new InvalidOperationException(message); }
-    private static object Field(object o, string n)
-    { return o.GetType().GetField(n, Instance).GetValue(o); }
-    private static void Field(object o, string n, object value)
-    { o.GetType().GetField(n, Instance).SetValue(o, value); }
     private static object ProductCall(string type, string method, params object[] args)
     {
         return Product.GetType("AppShelf." + type, true).GetMethods(Static).Single(x => x.Name == method &&
@@ -73,17 +78,6 @@ internal static class FloatingCompositorProof
         DispatcherFrame frame = new DispatcherFrame();
         Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate { frame.Continue = false; }));
         Dispatcher.PushFrame(frame);
-    }
-    private static void Choose(string key)
-    {
-        foreach (DictionaryEntry command in (IDictionary)Field(main, "_viewCommands"))
-            if (command.Key.ToString() == key)
-            {
-                ((MenuItem)command.Value).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                Drain();
-                return;
-            }
-        throw new InvalidOperationException("Missing View command: " + key);
     }
     private static Drawing.Rectangle Bounds(IntPtr handle)
     {
@@ -135,16 +129,43 @@ internal static class FloatingCompositorProof
         }
         catch { bmp.Dispose(); throw; }
     }
-    private static void Sample(Window view, string part, string mode)
+    private static IntPtr FindOwnedWindow(int pid, string caption, bool requireVisible)
     {
-        var hwnd = new WindowInteropHelper(view).Handle;
+        IntPtr result = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr hwnd, IntPtr rest)
+        {
+            uint owner;
+            GetWindowThreadProcessId(hwnd, out owner);
+            if (owner != (uint)pid || requireVisible && !IsWindowVisible(hwnd)) return true;
+            var name = new StringBuilder(128);
+            GetWindowText(hwnd, name, name.Capacity);
+            if (!String.Equals(name.ToString(), caption, StringComparison.Ordinal)) return true;
+            result = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        return result;
+    }
+
+    private static void Paint()
+    {
+        Drain(); DwmFlush(); Thread.Sleep(135); Drain(); DwmFlush();
+    }
+
+    private static void Sample(IntPtr hwnd, string part, string mode)
+    {
         var work = Forms.Screen.FromHandle(hwnd).WorkingArea;
-        var before = Bounds(hwnd);
-        int x = work.Left + (work.Width - before.Width) / 2, y = work.Top + (work.Height - before.Height) / 2;
-        Require(SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, 0x15), "Cannot position synthetic fixture");
-        Drain();
         var b = Bounds(hwnd);
-        var area = b; area.Inflate(44, 44);
+        int x = work.Left + (work.Width - b.Width) / 2, y = work.Top + (work.Height - b.Height) / 2;
+        // The two windows are synthetic and both belong to this isolated measurement.
+        Require(SetWindowPos(hwnd, new IntPtr(-1), x, y, 0, 0, 0x4011), "Cannot position synthetic fixture");
+        if (part == "desktop" && mode == "dark-resized")
+        {
+            Require(SetWindowPos(hwnd, IntPtr.Zero, x, y, b.Width, b.Height + 30, 0x4014), "Cannot resize synthetic desktop widget");
+        }
+        Paint();
+        b = Bounds(hwnd);
+        var area = b;
+        area.Inflate(44, 44);
         Require(Forms.Screen.FromHandle(hwnd).Bounds.Contains(area) && b.Width >= 72 && b.Height >= 30,
             "Synthetic runner screen too small for safe comparative capture");
 
@@ -154,128 +175,176 @@ internal static class FloatingCompositorProof
         var left = new Border { Background = new SolidColorBrush(Left) };
         var right = new Border { Background = new SolidColorBrush(Right) };
         screen.Children.Add(left);
-        Grid.SetColumn(right, 1); screen.Children.Add(right);
+        Grid.SetColumn(right, 1);
+        screen.Children.Add(right);
         var cover = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
             ShowInTaskbar = false, ShowActivated = false, Topmost = true, Content = screen, Width = 10, Height = 10 };
-        bool pinned = view.Topmost;
         try
         {
             cover.Show();
-            view.Topmost = true;
             Require(SetWindowPos(new WindowInteropHelper(cover).Handle, hwnd, area.Left, area.Top,
                 area.Width, area.Height, 0x10), "Cannot cover the entire diagnostic capture area");
-            Drain(); DwmFlush(); Thread.Sleep(120); Drain(); DwmFlush();
-            int backdrop;
-            int attr = DwmGetWindowAttribute(hwnd, 38, out backdrop, sizeof(int));
-            int corner, composition;
-            int cornerResult = DwmGetWindowAttribute(hwnd, 33, out corner, sizeof(int));
-            int compositionResult = DwmIsCompositionEnabled(out composition);
-            var region = CreateRectRgn(0, 0, 0, 0);
-            int regionKind;
-            try { regionKind = GetWindowRgn(hwnd, region); }
-            finally { if (region != IntPtr.Zero) DeleteObject(region); }
-            var chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(view);
-            RectPx rawVisible;
-            int visibleResult = DwmGetFrameBounds(hwnd, 9, out rawVisible, Marshal.SizeOf(typeof(RectPx)));
-            var visible = Drawing.Rectangle.FromLTRB(rawVisible.Left, rawVisible.Top, rawVisible.Right, rawVisible.Bottom);
-            bool useVisible = visibleResult == 0 && visible.Width >= 24 && visible.Height >= 24 && area.Contains(visible);
-            if (!useVisible) visible = b;
+            SetForegroundWindow(hwnd);
+            Paint();
+
+            int backdrop, corner;
+            int hrBackdrop = DwmGetWindowAttribute(hwnd, 38, out backdrop, sizeof(int));
+            int hrCorner = DwmGetWindowAttribute(hwnd, 33, out corner, sizeof(int));
+            RectPx fr;
+            var visible = DwmGetFrameBounds(hwnd, 9, out fr, Marshal.SizeOf(typeof(RectPx))) == 0
+                ? Drawing.Rectangle.FromLTRB(fr.Left, fr.Top, fr.Right, fr.Bottom) : b;
+            Require(visible.Width > 16 && visible.Height > 16 && area.Contains(visible), "Unexpected composition bounds");
+            IntPtr shape = CreateRectRgn(0, 0, 0, 0);
+            Require(shape != IntPtr.Zero, "Cannot allocate diagnostic HRGN");
+            int region;
+            try { region = GetWindowRgn(hwnd, shape); }
+            finally { DeleteObject(shape); }
             Console.WriteLine("POLICY " + version + " " + part + " " + mode +
-                " dwmComposition=" + compositionResult + "/" + composition + " cornerPreference=" + cornerResult +
-                "/" + corner + " nativeRegion=" + regionKind + " chromeGlass=" +
-                (chrome == null ? "none" : chrome.GlassFrameThickness.ToString()) +
-                " active=" + view.IsActive + " windowBounds=" + b + " visibleBounds=" + visible +
-                " usesDwmVisibleBounds=" + useVisible);
+                " appExe=true backdrop=" + hrBackdrop + "/" + backdrop + " cornerPreference=" + hrCorner + "/" + corner +
+                " nativeRegion=" + region + " active=" + (GetForegroundWindow() == hwnd) +
+                " bounds=" + b.Width + "x" + b.Height + " frame=" + visible.Width + "x" + visible.Height);
+
             foreach (bool layered in new[] { false, true })
             {
                 using (var bmp = Grab(area, layered))
                 {
-                    const int margin = 44;
-                    Require(Rgb(bmp.GetPixel(2, 2)) == Rgb(Left) && Rgb(bmp.GetPixel(2, area.Height - 3)) == Rgb(Left) &&
-                        Rgb(bmp.GetPixel(area.Width - 3, 2)) == Rgb(Right) &&
-                        Rgb(bmp.GetPixel(area.Width - 3, area.Height - 3)) == Rgb(Right),
-                        "Diagnostic capture did not show its own synthetic cover; no image saved");
-                    int innerWidth = b.Width / 2 - 12, innerHeight = b.Height - 20;
-                    int lc = MostCommon(bmp, margin + 8, margin + 10, innerWidth, innerHeight);
-                    int rc = MostCommon(bmp, margin + b.Width / 2 + 4, margin + 10, innerWidth, innerHeight);
-                    int cornerY = visible.Top - area.Top + 1;
-                    int cornerL = Rgb(bmp.GetPixel(visible.Left - area.Left + 1, cornerY));
-                    int cornerR = Rgb(bmp.GetPixel(visible.Right - area.Left - 2, cornerY));
+                    CheckBackdrop(bmp, Left, Right);
+                    int h = b.Height - 20, w = b.Width / 2 - 12, middle = 44 + b.Width / 2 + 4;
+                    int lc = MostCommon(bmp, 52, 54, w, h), rc = MostCommon(bmp, middle, 54, w, h);
+                    int l = visible.Left - area.Left + 1, r = visible.Right - area.Left - 2;
+                    int t = visible.Top - area.Top + 1, bottom = visible.Bottom - area.Top - 2;
                     string method = layered ? "captureblt" : "sourcecopy";
                     Console.WriteLine("VISUAL " + version + " " + part + " " + mode + " " + method +
-                        " native=" + AutomationProperties.GetItemStatus(view) + " dwm=" + attr + "/" + backdrop +
-                        " interior=" + Hex(lc) + "/" + Hex(rc) + " corners=" + Hex(cornerL) + "/" + Hex(cornerR));
+                        " interior=" + Hex(lc) + "/" + Hex(rc) + " corners=" +
+                        String.Join("/", new[] { bmp.GetPixel(l,t), bmp.GetPixel(r,t), bmp.GetPixel(l,bottom), bmp.GetPixel(r,bottom) }
+                            .Select(c => Hex(Rgb(c)))) + " contrast=" +
+                        Math.Min(Contrast(lc, mode), Contrast(rc, mode)).ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
+                    if (version == "candidate-11")
+                        Require(Math.Min(Contrast(lc, mode), Contrast(rc, mode)) >= 4.5,
+                            "Candidate text contrast regressed against the actual composed surface: " + part + " " + mode);
                     bmp.Save(Path.Combine(output, version + "-" + part + "-" + mode + "-" + method + ".png"), ImageFormat.Png);
                 }
             }
+
+            int px = 44 + b.Width / 3, py = 44 + b.Height - 13;
+            int before, swapped, restored;
+            using (var bmp = Grab(area, true)) { CheckBackdrop(bmp, Left, Right); before = Rgb(bmp.GetPixel(px, py)); }
+            left.Background = new SolidColorBrush(Right);
+            right.Background = new SolidColorBrush(Left);
+            Paint();
+            using (var bmp = Grab(area, true)) { CheckBackdrop(bmp, Right, Left); swapped = Rgb(bmp.GetPixel(px, py)); }
+            left.Background = new SolidColorBrush(Left);
+            right.Background = new SolidColorBrush(Right);
+            Paint();
+            using (var bmp = Grab(area, true)) { CheckBackdrop(bmp, Left, Right); restored = Rgb(bmp.GetPixel(px, py)); }
+            Console.WriteLine("BACKDROP-PROBE " + version + " " + part + " " + mode + " " +
+                Hex(before) + ">" + Hex(swapped) + ">" + Hex(restored) +
+                " active=" + (GetForegroundWindow() == hwnd) + " (sampling response, not a proof of blur)");
         }
-        finally
-        {
-            cover.Close();
-            view.Topmost = pinned;
-            Drain();
-        }
+        finally { cover.Close(); Drain(); }
     }
-    private static void Cases(Window window, string part)
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    private static void CheckBackdrop(Drawing.Bitmap bmp, Color left, Color right)
     {
-        Require(window != null && window.IsVisible, "The actual View menu did not open " + part);
-        var prefs = Field(window, "prefs");
-        Field(prefs, "GlassOpacity", (int?)68);
-        var changed = window.GetType().GetMethod("Changed", Instance);
-        foreach (string mode in new[] { "dark-solid", "dark-acrylic", "light-acrylic", "dark-restored" })
-        {
-            Field(prefs, "Theme", mode.StartsWith("light", StringComparison.Ordinal) ? "light" : "dark");
-            Field(prefs, "Acrylic", mode != "dark-solid");
-            changed.Invoke(window, null);
-            Drain();
-            if (part == "desktop" && mode == "dark-restored")
-            {
-                window.Height += 30;
-                Drain();
-            }
-            Console.WriteLine("TRACE " + version + " " + part + " " + mode + " before capture");
-            Sample(window, part, mode);
-        }
+        int r = bmp.Width - 3, b = bmp.Height - 3;
+        Require(Rgb(bmp.GetPixel(2, 2)) == Rgb(left) && Rgb(bmp.GetPixel(2, b)) == Rgb(left) &&
+            Rgb(bmp.GetPixel(r, 2)) == Rgb(right) && Rgb(bmp.GetPixel(r, b)) == Rgb(right),
+            "Only capture the owned synthetic backdrop");
     }
+
+    private static double Luminance(int rgb)
+    {
+        return 0.2126 * Linear((rgb >> 16) & 255) + 0.7152 * Linear((rgb >> 8) & 255) + 0.0722 * Linear(rgb & 255);
+    }
+
+    private static double Linear(int n)
+    {
+        double val = n / 255.0;
+        return val <= 0.04045 ? val / 12.92 : Math.Pow((val + 0.055) / 1.055, 2.4);
+    }
+
+    private static double Contrast(int bg, string mode)
+    {
+        double fg = Luminance(mode.StartsWith("light", StringComparison.Ordinal) ? 0x162E4D : 0xEEF4FF);
+        double back = Luminance(bg);
+        return (Math.Max(fg, back) + 0.05) / (Math.Min(fg, back) + 0.05);
+    }
+
+    private static void Seed(string dir, string part, string mode)
+    {
+        Directory.CreateDirectory(dir);
+        ProductCall("AppProfile", "Configure", dir);
+        ProductCall("ConfigStore", "UseDataDirectory", dir);
+        var config = new AppConfig { InterfaceLanguage = "en-US", ShowWeather = false, ShowNetwork = false,
+            CloseToTray = false, AutomaticBackupsEnabled = false, SoundsEnabled = false,
+            ShowWorkoutJournal = false, AutoCheckUpdatesAtStartup = false };
+        config.Items.Add(new AppItem { Name = "Synthetic folder", Path = dir, Kind = "folder" });
+        ConfigStore.Save(config);
+        string local = ConfigStore.LocalDataDirectory;
+        Directory.CreateDirectory(local);
+        File.WriteAllText(Path.Combine(local, "display-modes.json"), "{\"version\":1,\"" + part + "\":true}");
+        var type = typeof(MainWindow).GetNestedType("FloatingShelfView", BindingFlags.NonPublic);
+        var preferenceType = type.GetNestedType("Preferences", BindingFlags.NonPublic);
+        bool desktop = part == "desktop";
+        var preferences = preferenceType.GetMethod("Default", Static).Invoke(null, new object[] { desktop });
+        preferenceType.GetField("Theme").SetValue(preferences, mode.StartsWith("light", StringComparison.Ordinal) ? "light" : "dark");
+        preferenceType.GetField("Acrylic").SetValue(preferences, mode != "dark-solid");
+        preferenceType.GetField("GlassOpacity").SetValue(preferences, (int?)(mode == "dark-resized" ? 35 : 68));
+        type.GetMethod("WritePreferences", Static).Invoke(null, new object[] { preferences, desktop });
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
-        Require(args.Length == 4 && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+        Require(args.Length == 6 && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted",
             "Compositor diagnostic must run on a dedicated GitHub-hosted synthetic runner");
-        version = args[0]; string part = args[1]; output = args[3];
-        Require(part == "desktop" || part == "mini", "Use exactly one floating window per independent probe");
-        Console.WriteLine("TRACE " + version + " " + part + " start");
-        Directory.CreateDirectory(args[2]); Directory.CreateDirectory(output);
-        ProductCall("AppProfile", "Configure", args[2]);
-        ProductCall("ConfigStore", "UseDataDirectory", args[2]);
-        var config = new AppConfig { InterfaceLanguage = "en-US", ShowWeather = false, ShowNetwork = false,
-            CloseToTray = false, AutomaticBackupsEnabled = false, SoundsEnabled = false };
-        ConfigStore.Save(config);
-        Console.WriteLine("TRACE " + version + " synthetic profile ready");
+        version = args[0]; string part = args[1]; output = args[3]; string mode = args[4]; string exe = args[5];
+        Require(part == "desktop" || part == "mini", "Use one floating window per independent probe");
+        Console.WriteLine("TRACE actual AppShelf.exe " + version + " " + part + " " + mode);
+        Seed(args[2], part, mode);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        ProductCall("FluentUi", "Install", app);
         try
         {
-            main = new MainWindow(false) { ShowActivated = false };
-            Console.WriteLine("TRACE " + version + " main constructed");
-            main.Show(); Drain();
-            Console.WriteLine("TRACE " + version + " main visible");
-            Choose(part == "desktop" ? "Desktop" : "Mini");
-            Console.WriteLine("TRACE " + version + " " + part + " opened with View");
-            Cases((Window)Field(main, part == "desktop" ? "_desktopShelf" : "_miniShelf"), part);
+            var start = new ProcessStartInfo(exe, "--data-dir \"" + args[2] + "\"") { UseShellExecute = false };
+            using (var process = Process.Start(start))
+            {
+                try
+                {
+                    IntPtr hwnd = IntPtr.Zero;
+                    DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+                    string caption = part == "desktop" ? "Desktop widget" : "Mini panel";
+                    while (!process.HasExited && hwnd == IntPtr.Zero && DateTime.UtcNow < deadline)
+                    {
+                        hwnd = FindOwnedWindow(process.Id, caption, true);
+                        if (hwnd == IntPtr.Zero) Thread.Sleep(70);
+                    }
+                    Require(hwnd != IntPtr.Zero, "Real AppShelf.exe did not show " + caption + " from the synthetic profile");
+                    Sample(hwnd, part, mode);
+                    Console.WriteLine("PASS capture " + version + " " + part + " " + mode);
+                }
+                finally
+                {
+                    if (!process.HasExited)
+                    {
+                        var main = FindOwnedWindow(process.Id, "AppShelf — quick launcher", false);
+                        if (main != IntPtr.Zero) PostMessage(main, 0x10, IntPtr.Zero, IntPtr.Zero);
+                        if (!process.WaitForExit(3500))
+                        {
+                            // Only the exact executable launched above, using disposable data.
+                            Console.WriteLine("TRACE terminating the isolated synthetic process after capture");
+                            process.Kill();
+                            Require(process.WaitForExit(2000), "Synthetic AppShelf.exe did not exit");
+                        }
+                    }
+                }
+            }
             return 0;
         }
-        catch (Exception error)
-        {
-            Console.Error.WriteLine(error);
-            return 1;
-        }
-        finally
-        {
-            Console.WriteLine("TRACE " + version + " closing synthetic AppShelf");
-            if (main != null) { Field(main, "_explicitExitRequested", true); main.Close(); }
-            app.Shutdown();
-        }
+        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        finally { app.Shutdown(); }
     }
 }

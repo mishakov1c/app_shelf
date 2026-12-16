@@ -41,25 +41,31 @@ try {
         & $csc @refs /nologo /target:exe /platform:anycpu /warnaserror+ /codepage:65001 "/out:$probe" "/r:$binary" "$PSScriptRoot\FloatingCompositorProof.cs"
         if ($LASTEXITCODE -ne 0) { throw "Could not compile the capture harness against $version." }
         foreach ($part in @('desktop','mini')) {
-            $profile = Join-Path $dir "synthetic-profile-$part"
-            Write-Host "START visual probe $version/$part"
-            $process = New-Object System.Diagnostics.Process
-            $process.StartInfo.FileName = $probe
-            $process.StartInfo.Arguments = $version + ' ' + $part + ' "' + $profile + '" "' + $out + '"'
-            $process.StartInfo.UseShellExecute = $false
-            $process.StartInfo.CreateNoWindow = $true
-            $process.StartInfo.RedirectStandardOutput = $true
-            $process.StartInfo.RedirectStandardError = $true
-            [void]$process.Start()
-            $stdout = $process.StandardOutput.ReadToEndAsync()
-            $stderr = $process.StandardError.ReadToEndAsync()
-            $finished = $process.WaitForExit(35000)
-            if (-not $finished) { $process.Kill(); $process.WaitForExit() }
-            Write-Host $stdout.Result
-            Write-Host $stderr.Result
-            if (-not $finished) { $failures.Add("Visual probe $version/$part timed out after 35 seconds.") }
-            elseif ($process.ExitCode -ne 0) { $failures.Add("Visual comparison failed on $version/$part (exit $($process.ExitCode)).") }
-            $process.Dispose()
+            foreach ($mode in @('dark-solid','dark-acrylic','light-acrylic','dark-resized')) {
+                $profile = Join-Path $dir "synthetic-profile-$part-$mode"
+                Write-Host "START real AppShelf.exe visual probe $version/$part/$mode"
+                $process = New-Object System.Diagnostics.Process
+                $process.StartInfo.FileName = $probe
+                $process.StartInfo.Arguments = $version + ' ' + $part + ' "' + $profile + '" "' + $out + '" ' + $mode + ' "' + $binary + '"'
+                $process.StartInfo.UseShellExecute = $false
+                $process.StartInfo.CreateNoWindow = $true
+                $process.StartInfo.RedirectStandardOutput = $true
+                $process.StartInfo.RedirectStandardError = $true
+                try {
+                    [void]$process.Start()
+                    $stdout = $process.StandardOutput.ReadToEndAsync()
+                    $stderr = $process.StandardError.ReadToEndAsync()
+                    if (!$process.WaitForExit(20000)) {
+                        & taskkill.exe /PID $process.Id /T /F | Out-Null
+                        if (!$process.WaitForExit(2000)) { throw "Synthetic process tree did not exit" }
+                        $failures.Add("Visual probe $version/$part/$mode timed out.")
+                    } elseif ($process.ExitCode -ne 0) {
+                        $failures.Add("Visual probe $version/$part/$mode failed (exit $($process.ExitCode)).")
+                    }
+                    Write-Host $stdout.Result
+                    Write-Host $stderr.Result
+                } finally { $process.Dispose() }
+            }
         }
     }
     if ($failures.Count -ne 0) { throw ($failures -join [Environment]::NewLine) }
