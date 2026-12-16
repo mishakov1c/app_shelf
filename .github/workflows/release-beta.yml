@@ -78,6 +78,8 @@ jobs:
           if ($env:APP_RELEASE_VERSION -eq '2.36.0-beta.9') {
             $env:APPSHELF_WAKE_RETIREMENT = 'yes'
           }
+          $mustVerifyDiaryUpgrade = $env:APP_RELEASE_VERSION -eq '2.36.0-beta.10'
+          $diaryUpgradeVerified = $false
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           foreach ($test in $tests) {
@@ -102,7 +104,20 @@ jobs:
             Write-Host $out.Result
             Write-Host $err.Result
             if ($process.ExitCode -ne 0) { throw "FAIL $($test.Name) (exit $($process.ExitCode))" }
+            if ($mustVerifyDiaryUpgrade -and $test.Name -eq 'WorkoutIdentityRemovalUpgrade.Tests.ps1') {
+              foreach ($baseline in @('2.36.0-beta.9', '2.36.0-beta.8')) {
+                foreach ($phase in @('seed','verify')) {
+                  if (-not $out.Result.Contains("PASS AppShelf pinned $baseline diary --diary-upgrade-${phase}:")) {
+                    throw "Missing successful diary upgrade phase $phase from $baseline."
+                  }
+                }
+              }
+              $diaryUpgradeVerified = $true
+            }
             Write-Host "PASS $($test.Name)"
+          }
+          if ($mustVerifyDiaryUpgrade -and -not $diaryUpgradeVerified) {
+            throw "The pinned beta.9 and beta.8 diary upgrade gate did not run."
           }
 
           if ($env:APPSHELF_DISPLAY_UPGRADE -eq '1') {
@@ -185,7 +200,7 @@ jobs:
           foreach ($asset in $assets) {
             if ((Get-Item -LiteralPath $asset -ErrorAction Stop).Length -le 0) { throw "Empty release asset: $asset" }
           }
-          if ($version -in @('2.36.0-beta.7', '2.36.0-beta.8', '2.36.0-beta.9')) {
+          if ($version -in @('2.36.0-beta.7', '2.36.0-beta.8', '2.36.0-beta.9', '2.36.0-beta.10')) {
             $existing = @(git ls-remote --refs origin "refs/tags/$version")
             if ($LASTEXITCODE -ne 0 -or $existing.Count -ne 0) {
               throw "Refusing to publish over an existing or unverifiable $version tag."

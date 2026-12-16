@@ -3,19 +3,21 @@
 Проект использует версионирование `MAJOR.MINOR.PATCH`. История версий приложения в этом CHANGELOG начинается с 2.6.1. Git-история нового чистого репозитория начинается с переноса исходников 2.19.0: прежние коммиты и обсуждения PR остались в приватном архивном репозитории и не реконструируются.
 
 
-## [Unreleased]
+## [2.36.0-beta.10] — 2026-12-16
 
 ### Русский
 - В дневнике тренировок можно удалить любой подход через меню ячейки или Ctrl+Shift+Delete. Остальные подходы этой строки сдвигаются, а после удаления единственного подхода исчезает пустая строка в черновике. История меняется только после сохранения.
 - У отжиманий, подтягиваний и приседаний одинаковые стандартные идентификаторы на ПК и телефоне. Свои упражнения с одинаковым названием могут оставаться разными.
 - Справочник дневника позволяет явно связать два сохранённых представления одного упражнения. Тренировки, подходы, веса и даты не меняются; до изменения сохраняется локальная копия.
 - Прогресс учитывает подтверждённые связи, а спорные варианты сохраняет отдельно до решения.
+- Для ручной проверки новых связей между ПК и телефоном нужна совместимая бета PocketHub.
 
 ### English
 - In Workout Journal, right-click a set or press Ctrl+Shift+Delete to remove it. Remaining sets shift in that row only; removing its last set removes the empty draft row. History changes only after saving.
 - Push-ups, pull-ups and squats use the same standard exercise identities on PC and phone. Custom exercises can stay independent even when their labels match.
 - Explicitly link duplicate entries through the workout catalog. Original workouts, sets, loads and dates stay intact, with a local recovery copy.
 - Progress follows confirmed links. Competing links remain separate until resolved.
+- Testing new exercise links between PC and phone requires a compatible PocketHub beta.
 
 ## [2.36.0-beta.9] — 2026-12-16
 
