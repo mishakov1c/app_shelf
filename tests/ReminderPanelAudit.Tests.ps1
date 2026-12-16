@@ -747,6 +747,10 @@ public static class IndependentAudit
                 Assert((bool)Get(w, "_remindersCanSave"), "Synthetic SQLite profile did not activate");
                 var client = ReminderStore.WithSyncWriter(store => new ReminderSyncClient(store, cloud));
                 client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder, "before-sync.sqlite")));
+                // The real binding handler reloads the window after committing
+                // its SQLite revision. The fake enrollment must do likewise.
+                Call(w, "ReloadRemindersAfterCloudSync");
+                Drain();
                 ReminderCloudTrace.Change(true);
                 var secretFixture = Item("synthetic-trace-row", true, "daily", Now.Date.AddDays(1).AddHours(9));
                 secretFixture.Title = "private synthetic title";
