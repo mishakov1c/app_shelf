@@ -98,6 +98,24 @@ jobs:
           & $exe -NoProfile -STA -ExecutionPolicy Bypass -File .network-compat/tests/NetworkRuntime.Tests.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE"
           if ($LASTEXITCODE -ne 0) { throw "Independent NetworkPlugin compatibility failed" }
 
+      - name: Compare pinned beta.10 and candidate floating Acrylic pixels
+        if: github.ref_name == 'feature/compact-window-corners-visual-proof'
+        shell: pwsh
+        run: |
+          $env:APPSHELF_COMPOSITOR_PROOF = Join-Path $env:RUNNER_TEMP 'appshelf-visual-proof'
+          $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\FloatingCompositorProof.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Comparative synthetic compositor capture failed.' }
+
+      - name: Upload pinned and candidate Acrylic compositor evidence
+        if: github.ref_name == 'feature/compact-window-corners-visual-proof'
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Acrylic-Visual-Proof-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-visual-proof/*.png
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Run full isolated Windows PowerShell 5.1 STA regression tests
         if: >-
           ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
