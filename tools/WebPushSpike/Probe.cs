@@ -30,7 +30,9 @@ public static class Probe
             if (System.Text.Encoding.ASCII.GetString(body).Contains("ph-sync-v1"))
                 throw new InvalidDataException("Plaintext escaped");
             if (ResponseStatus == HttpStatusCode.Created) File.WriteAllBytes(Output, body);
-            var response = new HttpResponseMessage(ResponseStatus);
+            var response = new HttpResponseMessage(ResponseStatus) {
+                RequestMessage = request, Content = new StringContent("")
+            };
             if (ResponseStatus != HttpStatusCode.Created) response.Headers.Location = new Uri("https://other.invalid/drop");
             return response;
         }
