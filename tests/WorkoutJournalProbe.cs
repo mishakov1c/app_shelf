@@ -334,7 +334,8 @@ public static class WorkoutJournalProbe
         {
             Click(w, "NewButton");
             ((TextBox)w.FindName("DayEditor")).Text = DateTime.Today.AddDays(-i).ToString("yyyy-MM-dd");
-            Cell(w, 0, 0).Text = "Example X";
+            // Same saved exercise as today, not a second custom ID with different spaces.
+            Cell(w, 0, 0).Text = "Example  X";
             Cell(w, 0, 1).Text = (i * 3).ToString();
             Click(w, "SaveButton");
         }
@@ -394,7 +395,7 @@ public static class WorkoutJournalProbe
                 new Action<string,string>(delegate(string name, string body) {
                     if (!name.StartsWith("phw1-") || name.Contains("/") || !name.EndsWith(".json")) throw new InvalidDataException();
                     if (!Items.ContainsKey(name)) { Items.Add(name,body); Uploads++; }
-                })
+                }), false // This recorder is only the pre-existing workout namespace.
             });
             var field = editor.GetType().GetField(editor is MainWindow ? "_workoutCloudProvider" : "selectedCloud",Private);
             field.SetValue(editor, System.Linq.Expressions.Expression.Lambda(field.FieldType,
