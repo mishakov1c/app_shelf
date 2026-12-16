@@ -42,6 +42,11 @@ if ($env:APPSHELF_VERIFY_MAIN_ACRYLIC_UPGRADE -eq '1') {
     $pinnedLength = 7080448
     $pinnedSha = '04e802457dc5c1496bdc514c8c4b0933a93b0e0e03c2cb8f9e7ad5ba53a9b1ca'
 }
+if ($env:APPSHELF_VERIFY_MAIN_ACRYLIC_UPGRADE -eq '2') {
+    $baseline = '2.36.0-beta.7'
+    $pinnedLength = 7110144
+    $pinnedSha = '0f9386686df2165862375ba38f90994850b7e378840856634762b9b0c8b74c2c'
+}
 $source = @'
 using System;
 using System.Diagnostics;
@@ -86,13 +91,20 @@ internal static class BackgroundUpgradeProbe
                 var store = product.GetType("AppShelf.CustomBackgroundStore", true);
                 string selected = (string)store.GetMethod("Import", stat).Invoke(null, new object[] { file });
                 File.WriteAllText(Path.Combine(profile, "fixture-preset.txt"), selected);
-                ConfigStore.Save(new AppConfig {
+                var config = new AppConfig {
                     InterfaceLanguage = "en-US", CloseToTray = false, ShowWeather = false, ShowNetwork = false,
                     AutoCheckCoreUpdates = false, AutoCheckPluginUpdates = false, AutoCheckUpdatesAtStartup = false,
                     AutomaticBackupsEnabled = false, RdpKeepAwake = false, GroupOpacity = 67, BottomPanelOpacity = 79,
                     MainBackgroundPreset = selected, SettingsLastSection = "appearance-background",
                     TileDisplayMode = "normal"
-                });
+                };
+                if (args[2] == "2.36.0-beta.7")
+                {
+                    typeof(AppConfig).GetField("MainGlass", inst).SetValue(config, true);
+                    typeof(AppConfig).GetField("MainGlassAlpha", inst).SetValue(config, 87);
+                    typeof(AppConfig).GetField("MainGlassRadius", inst).SetValue(config, 49);
+                }
+                ConfigStore.Save(config);
             }
             else if (args[0] == "verify")
             {
@@ -115,6 +127,11 @@ internal static class BackgroundUpgradeProbe
                             throw new Exception("The existing profile silently enabled or preset new Acrylic.");
                     }
                 }
+                if (args[2] == "2.36.0-beta.7" &&
+                    (!Equals(typeof(AppConfig).GetField("MainGlass", inst).GetValue(data), true) ||
+                     !Equals(typeof(AppConfig).GetField("MainGlassAlpha", inst).GetValue(data), 87) ||
+                     !Equals(typeof(AppConfig).GetField("MainGlassRadius", inst).GetValue(data), 49)))
+                    throw new Exception("The user-selected beta.7 wallpaper settings changed.");
                 Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 MainWindow w = new MainWindow();
                 try {
@@ -191,7 +208,7 @@ try {
     & $verify 'verify' $profile $baseline
     Assert ($LASTEXITCODE -eq 0) 'Candidate could not reuse the previous appearance settings.'
     Assert ((Get-Sha256 $image.FullName) -ceq $before) 'Upgrade modified the old background file.'
-    Write-Output "PASS: $baseline to candidate EXE retained the static wallpaper bytes, selected theme-independent preset and appearance settings without opt-in."
+    Write-Output "PASS: $baseline to candidate EXE retained the static wallpaper bytes, selected theme-independent preset and appearance settings and the previous opt-in state."
 } finally {
     foreach ($owned in @($profile, $local, $temp)) {
         if (Test-Path -LiteralPath $owned) { Remove-Item -LiteralPath $owned -Recurse -Force }

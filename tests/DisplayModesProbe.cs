@@ -347,23 +347,23 @@ public static class DisplayModesProbe
         while (timer.ElapsedMilliseconds < 6000)
         {
             Drain();
-            var top = header.Background as DrawingBrush;
-            var bottom = footer.Background as DrawingBrush;
-            var card = group.Background as DrawingBrush;
+            var brush = host.Background as ImageBrush;
             var frame = Get(main, "_mainGlassFrame") as BitmapSource;
-            if (top != null && bottom != null && card != null && frame != null && frame.IsFrozen &&
-                Object.ReferenceEquals(top.Drawing, bottom.Drawing) && Object.ReferenceEquals(top.Drawing, card.Drawing) &&
-                Math.Abs(top.Viewport.Width - host.ActualWidth) < 1 && Math.Abs(top.Viewport.Height - host.ActualHeight) < 1 &&
-                Math.Abs(bottom.Viewport.Y + footer.TranslatePoint(new Point(), host).Y) < 1 &&
-                Math.Abs(card.Viewport.X + group.TranslatePoint(new Point(), host).X) < 1 && bottom.Viewport.Y < top.Viewport.Y)
+            if (brush != null && frame != null && frame.IsFrozen && ReferenceEquals(brush.ImageSource, frame) &&
+                !ReferenceEquals(brush, Get(main, "_mainWallpaperSource")) &&
+                Math.Abs((int)Get(main, "_mainGlassTakeWidth") - host.ActualWidth) <= 12 &&
+                Math.Abs((int)Get(main, "_mainGlassTakeHeight") - host.ActualHeight) <= 12 &&
+                header.Background is SolidColorBrush && footer.Background is SolidColorBrush && group.Background is SolidColorBrush &&
+                ReferenceEquals(header.Background, footer.Background) && ReferenceEquals(header.Background, group.Background))
             {
-                Assert(header.Opacity == 1 && footer.Opacity == 1 && group.Opacity == 1,
-                    "The Acrylic transition faded foreground content");
+                Assert(header.Opacity == 1 && footer.Opacity == 1 && group.Opacity == 1 &&
+                    host.Effect == null && header.Effect == null && footer.Effect == null && group.Effect == null,
+                    "Wallpaper blur affected foreground controls");
                 return;
             }
-            Thread.Sleep(15); // Wait for the blur worker; Dispatcher remains responsive.
+            Thread.Sleep(15);
         }
-        throw new InvalidOperationException("Acrylic did not align the main header, footer and group to the same wallpaper after resize");
+        throw new InvalidOperationException("The full host did not repaint its wallpaper or the panes own more than solid tint.");
     }
 
     private static void FullscreenWithMainAcrylic()
@@ -553,7 +553,7 @@ public static class DisplayModesProbe
         RunCase("native Main/Mini/desktop commands, tray hide, ordinary minimize and shared data", PrimaryAndDesktop);
         RunCase("persisted primary/independent visibility, no startup flash, desktop geometry and tray entry", StartupRestore);
         RunCase("routed F11, Escape, actual Settings modal, both menus, exact geometry and maximized restore", FullscreenAndDialogs);
-        RunCase("native Acrylic stays aligned through F11, resize, Mini and independent Desktop", FullscreenWithMainAcrylic);
+        RunCase("wallpaper-only blur: F11, resize, Mini and independent Desktop", FullscreenWithMainAcrylic);
         RunCase("same-HWND per-monitor placement, display message, detached-monitor and negative origin fallback", DisplayChange);
         RunCase("unsupported local presentation version is not overwritten", FutureModeFile);
         if (!String.IsNullOrEmpty(published)) RunCase("real published beta.6 -> candidate executable on one nonempty synthetic profile", Upgrade);

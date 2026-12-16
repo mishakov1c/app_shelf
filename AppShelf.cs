@@ -11264,8 +11264,7 @@ namespace AppShelf
 
             // Also update the actual groups; no mock-only preview or settings writes.
             // Original appearance is restored on close, including Cancel/failed Save.
-            Brush previousMainBackground = _mainBackgroundHost == null
-                ? null : _mainBackgroundHost.Background;
+            Brush previousMainBackground = _mainWallpaperSource;
             Action refreshGroupPreview = delegate
             {
                 int opacity = FluentUi.NormalizeGroupOpacity((int)Math.Round(groupOpacitySlider.Value));

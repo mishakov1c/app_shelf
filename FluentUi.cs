@@ -2643,23 +2643,18 @@ namespace AppShelf
             }
         }
 
-        internal static DrawingGroup Drawing(BitmapSource frame, int tint)
+        internal static ImageBrush Wallpaper(BitmapSource frame)
         {
-            var size = new Rect(0, 0, 1, 1);
-            var color = Color.FromArgb((byte)(255 * tint / 100), 2, 8, 16);
-            var group = new DrawingGroup();
-            group.Children.Add(new ImageDrawing(frame, size));
-            group.Children.Add(new GeometryDrawing(new SolidColorBrush(color), null, new RectangleGeometry(size)));
-            group.Freeze();
-            return group;
+            var brush = new ImageBrush(frame) { Stretch = Stretch.Fill, TileMode = TileMode.None };
+            brush.Freeze();
+            return brush;
         }
 
-        internal static Brush Pane(Drawing drawing, Rect viewport)
+        internal static SolidColorBrush Tint(int percent)
         {
-            var b = new DrawingBrush(drawing) { ViewportUnits = BrushMappingMode.Absolute,
-                Viewport = viewport, Stretch = Stretch.Fill, TileMode = TileMode.None };
-            b.Freeze();
-            return b;
+            var brush = new SolidColorBrush(Color.FromArgb((byte)(255 * Alpha(percent) / 100), 2, 8, 16));
+            brush.Freeze();
+            return brush;
         }
     }
 
@@ -2668,17 +2663,17 @@ namespace AppShelf
         private sealed class MainGlassPane
         {
             internal Brush Base, Painted;
-            internal Rect Viewport;
-            internal Drawing Drawing;
         }
 
         private readonly Dictionary<Border, MainGlassPane> _mainGlassPanes = new Dictionary<Border, MainGlassPane>();
         private DispatcherTimer _mainGlassTimer;
         private CancellationTokenSource _mainGlassWorker;
-        private Brush _mainGlassWallpaper;
+        // Source is independent from the painted image: never resample our own blur.
+        private Brush _mainWallpaperSource;
         private BitmapSource _mainGlassFrame;
-        private DrawingGroup _mainGlassDrawing;
-        private int _mainGlassTakeWidth, _mainGlassTakeHeight, _mainGlassTakeRadius, _mainGlassTint;
+        private ImageBrush _mainBlurredWallpaper;
+        private SolidColorBrush _mainGlassTintBrush;
+        private int _mainGlassTakeWidth, _mainGlassTakeHeight, _mainGlassTakeRadius, _mainGlassSamplingRadius, _mainGlassTint;
         private bool _mainGlassClosed, _mainGlassPreview, _mainGlassPreviewEnabled;
         private int _mainGlassPreviewAlpha, _mainGlassPreviewRadius;
 
@@ -2688,6 +2683,7 @@ namespace AppShelf
 
         private void SetupMainGlass(DockPanel host)
         {
+            _mainWallpaperSource = host.Background;
             _mainGlassTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) {
                 Interval = TimeSpan.FromMilliseconds(110)
             };
@@ -2708,16 +2704,13 @@ namespace AppShelf
 
         private void SetMainWallpaper(Brush brush)
         {
-            if (_mainBackgroundHost == null) return;
-            if (!ReferenceEquals(_mainBackgroundHost.Background, brush))
-            {
-                _mainBackgroundHost.Background = brush;
-                if (_mainGlassWorker != null) _mainGlassWorker.Cancel();
-                _mainGlassWallpaper = null;
-                _mainGlassFrame = null;
-                _mainGlassDrawing = null;
-                if (MainGlassEnabled) QueueMainGlass();
-            }
+            if (_mainBackgroundHost == null || ReferenceEquals(_mainWallpaperSource, brush)) return;
+            _mainWallpaperSource = brush;
+            _mainBackgroundHost.Background = brush;
+            if (_mainGlassWorker != null) _mainGlassWorker.Cancel();
+            _mainGlassFrame = null;
+            _mainBlurredWallpaper = null;
+            if (MainGlassEnabled) QueueMainGlass();
         }
 
         private void PreviewMainGlass(bool enabled, int alpha, int radius)
@@ -2726,16 +2719,18 @@ namespace AppShelf
             _mainGlassPreviewEnabled = enabled;
             _mainGlassPreviewAlpha = alpha;
             _mainGlassPreviewRadius = radius;
+            if (_mainGlassWorker != null && (!enabled || _mainGlassSamplingRadius != radius))
+                _mainGlassWorker.Cancel();
             QueueMainGlass();
         }
 
         private FrameworkElement MainGlassSettings(CheckBox enabled, Slider alpha, Slider radius)
         {
             var pane = new StackPanel { Margin = new Thickness(0, 7, 0, 3) };
-            var label = Text(UiLanguage.T("Acrylic главного окна", "Main window Acrylic"), 13, WhiteBrush);
+            var label = Text(UiLanguage.T("Фон главного окна", "Main window wallpaper"), 13, WhiteBrush);
             label.FontWeight = FontWeights.SemiBold; pane.Children.Add(label);
             enabled.Tag = "MainAcrylicEnabled";
-            enabled.Content = UiLanguage.T("Матовое стекло на главном окне", "Frosted glass in the main window");
+            enabled.Content = UiLanguage.T("Размывать обои главного окна", "Blur main-window wallpaper");
             enabled.Foreground = WhiteBrush; enabled.Margin = new Thickness(0, 8, 0, 4);
             enabled.IsChecked = _config.MainGlass == true; pane.Children.Add(enabled);
             Action<Slider, string, string, int, int, int> add = delegate(Slider slider, string tag,
@@ -2749,7 +2744,7 @@ namespace AppShelf
                 Action show = delegate { text.Text = title + ": " + slider.Value.ToString("0"); };
                 slider.ValueChanged += delegate { show(); }; show();
             };
-            add(alpha, "MainAcrylicAlpha", UiLanguage.T("Плотность оттенка, %", "Tint opacity, %"), 74, 94, MainWallpaperGlass.Alpha(_config.MainGlassAlpha));
+            add(alpha, "MainAcrylicAlpha", UiLanguage.T("Плотность оттенка панелей, %", "Panel tint opacity, %"), 74, 94, MainWallpaperGlass.Alpha(_config.MainGlassAlpha));
             add(radius, "MainAcrylicRadius", UiLanguage.T("Размытие фона", "Wallpaper blur"), 8, 60, MainWallpaperGlass.Radius(_config.MainGlassRadius));
             var reset = ActionButton(UiLanguage.T("Сбросить настройки главного окна", "Reset main window settings"), false);
             reset.Tag = "MainAcrylicReset"; reset.HorizontalAlignment = HorizontalAlignment.Left;
@@ -2766,6 +2761,9 @@ namespace AppShelf
 
         private void RestoreMainGlass()
         {
+            if (_mainBackgroundHost != null) _mainBackgroundHost.Background = _mainWallpaperSource;
+            _mainGlassFrame = null; _mainBlurredWallpaper = null; _mainGlassTintBrush = null;
+            _mainGlassTakeWidth = _mainGlassTakeHeight = _mainGlassTakeRadius = 0;
             foreach (KeyValuePair<Border, MainGlassPane> row in _mainGlassPanes)
                 if (ReferenceEquals(row.Key.Background, row.Value.Painted)) row.Key.Background = row.Value.Base;
             _mainGlassPanes.Clear();
@@ -2779,7 +2777,7 @@ namespace AppShelf
             if (_mainGlassTimer != null) { _mainGlassTimer.Stop(); _mainGlassTimer.Tick -= MainGlassTick; }
             if (_mainGlassWorker != null) _mainGlassWorker.Cancel();
             RestoreMainGlass();
-            _mainGlassWallpaper = null; _mainGlassFrame = null; _mainGlassDrawing = null;
+            _mainWallpaperSource = null;
         }
 
         private async void MainGlassTick(object sender, EventArgs args)
@@ -2790,21 +2788,21 @@ namespace AppShelf
             {
                 if (_mainGlassWorker != null) _mainGlassWorker.Cancel();
                 RestoreMainGlass();
-                _mainGlassWallpaper = null; _mainGlassFrame = null; _mainGlassDrawing = null;
                 return;
             }
             double width = _mainBackgroundHost.ActualWidth, height = _mainBackgroundHost.ActualHeight;
-            if (!IsVisible || width < 1 || height < 1 || _mainBackgroundHost.Background == null) return;
+            if (!IsVisible || width < 1 || height < 1 || _mainWallpaperSource == null) return;
             int rw = (int)Math.Round(width / 24) * 24, rh = (int)Math.Round(height / 24) * 24;
             int radius = MainWallpaperGlass.Radius(_mainGlassPreview ? (int?)_mainGlassPreviewRadius : _config.MainGlassRadius);
-            bool changed = !ReferenceEquals(_mainGlassWallpaper, _mainBackgroundHost.Background) ||
-                _mainGlassTakeWidth != rw || _mainGlassTakeHeight != rh || _mainGlassTakeRadius != radius;
+            bool changed = _mainGlassTakeWidth != rw || _mainGlassTakeHeight != rh || _mainGlassTakeRadius != radius ||
+                _mainBlurredWallpaper == null;
             if (changed && _mainGlassWorker == null)
             {
-                var wallpaper = _mainBackgroundHost.Background;
+                var wallpaper = _mainWallpaperSource;
                 var request = new CancellationTokenSource();
                 _mainGlassWorker = request;
-                _mainGlassWallpaper = wallpaper; _mainGlassTakeWidth = rw; _mainGlassTakeHeight = rh; _mainGlassTakeRadius = radius;
+                _mainGlassSamplingRadius = radius;
+                bool retry = true;
                 try
                 {
                     int w, h;
@@ -2812,20 +2810,26 @@ namespace AppShelf
                     int r = Math.Max(1, (int)Math.Round(radius * w / width / 1.6));
                     await Task.Run(delegate { MainWallpaperGlass.Blur(pixels, w, h, r, request.Token); }, request.Token);
                     if (_mainGlassClosed || !MainGlassEnabled || request.IsCancellationRequested ||
-                        !ReferenceEquals(wallpaper, _mainBackgroundHost.Background)) return;
+                        !ReferenceEquals(wallpaper, _mainWallpaperSource)) return;
                     _mainGlassFrame = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, w * 4);
-                    _mainGlassFrame.Freeze(); _mainGlassDrawing = null;
+                    _mainGlassFrame.Freeze();
+                    _mainBlurredWallpaper = MainWallpaperGlass.Wallpaper(_mainGlassFrame);
+                    _mainGlassTakeWidth = rw; _mainGlassTakeHeight = rh; _mainGlassTakeRadius = radius;
+                    _mainBackgroundHost.Background = _mainBlurredWallpaper;
                 }
                 catch (OperationCanceledException) { }
-                catch (InvalidOperationException) { RestoreMainGlass(); }
-                catch (ArgumentException) { RestoreMainGlass(); }
-                finally { _mainGlassWorker = null; request.Dispose(); if (!_mainGlassClosed) QueueMainGlass(); }
+                catch (InvalidOperationException) { retry = false; RestoreMainGlass(); return; }
+                catch (ArgumentException) { retry = false; RestoreMainGlass(); return; }
+                finally
+                {
+                    _mainGlassWorker = null; request.Dispose();
+                    if (retry && !_mainGlassClosed && MainGlassEnabled) QueueMainGlass();
+                }
             }
-            if (_mainGlassFrame == null) { RestoreMainGlass(); return; }
             if (_mainGlassClosed || !MainGlassEnabled) return;
             int tint = MainWallpaperGlass.Alpha(_mainGlassPreview ? (int?)_mainGlassPreviewAlpha : _config.MainGlassAlpha);
-            if (_mainGlassDrawing == null || tint != _mainGlassTint)
-            { _mainGlassDrawing = MainWallpaperGlass.Drawing(_mainGlassFrame, tint); _mainGlassTint = tint; }
+            if (_mainGlassTintBrush == null || tint != _mainGlassTint)
+            { _mainGlassTintBrush = MainWallpaperGlass.Tint(tint); _mainGlassTint = tint; }
             var panes = new HashSet<Border>();
             if (_headerBorder != null) panes.Add(_headerBorder);
             if (_footerBorder != null) panes.Add(_footerBorder);
@@ -2835,21 +2839,18 @@ namespace AppShelf
                 _pluginWidgets.SetMainAcrylic(true);
                 foreach (Border row in _pluginWidgets.WorkspaceCards()) panes.Add(row);
             }
-            // A retired/hidden group can remain in the workspace model for later use.
-            // It must not retain a different old image through the per-pane snapshot.
+            // Panels only get a flat tint. The wallpaper flows below every panel
+            // and gap as the single host background; do not crop or blur a card/control.
             panes.RemoveWhere(card => !card.IsVisible || card.ActualWidth < 1 || !card.IsDescendantOf(_mainBackgroundHost));
             foreach (Border card in panes)
             {
-                Point pos = card.TranslatePoint(new Point(), _mainBackgroundHost);
-                Rect viewport = new Rect(-pos.X, -pos.Y, _mainBackgroundHost.ActualWidth, _mainBackgroundHost.ActualHeight);
                 MainGlassPane row;
                 if (!_mainGlassPanes.TryGetValue(card, out row)) _mainGlassPanes.Add(card, row = new MainGlassPane());
                 if (row.Painted == null || !ReferenceEquals(card.Background, row.Painted))
                 { row.Base = card.Background; row.Painted = null; }
-                if (row.Painted == null || !ReferenceEquals(row.Drawing, _mainGlassDrawing) || row.Viewport != viewport)
+                if (!ReferenceEquals(row.Painted, _mainGlassTintBrush))
                 {
-                    row.Drawing = _mainGlassDrawing; row.Viewport = viewport;
-                    row.Painted = MainWallpaperGlass.Pane(row.Drawing, viewport);
+                    row.Painted = _mainGlassTintBrush;
                     card.Background = row.Painted;
                 }
             }

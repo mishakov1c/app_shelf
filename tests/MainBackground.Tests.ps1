@@ -354,6 +354,27 @@ public static class BackgroundTests
                 process.PrivateMemorySize64, process.WorkingSet64);
         }
     }
+    private static bool IsBlurred(MainWindow w)
+    {
+        var brush = Content(w).Background as ImageBrush;
+        var frame = Get(w, "_mainGlassFrame") as BitmapSource;
+        return brush != null && frame != null && Object.ReferenceEquals(brush.ImageSource, frame);
+    }
+    private static int GlassEdge(FrameworkElement view, int y)
+    {
+        view.UpdateLayout();
+        var width = (int)Math.Ceiling(view.ActualWidth);
+        var height = (int)Math.Ceiling(view.ActualHeight);
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        var visual = new DrawingVisual();
+        using (DrawingContext dc = visual.RenderOpen())
+            dc.DrawRectangle(new VisualBrush(view), null, new Rect(0, 0, view.ActualWidth, view.ActualHeight));
+        bitmap.Render(visual);
+        var a = new byte[4]; var b = new byte[4];
+        bitmap.CopyPixels(new Int32Rect(width/2-18,y,1,1),a,4,0);
+        bitmap.CopyPixels(new Int32Rect(width/2+18,y,1,1),b,4,0);
+        return b[0] - a[0];
+    }
     private static double GlassLuminance(byte r, byte g, byte b)
     {
         Func<byte,double> linear = value => {
@@ -403,30 +424,61 @@ public static class BackgroundTests
             Assert(w == MainWallpaperGlass.MaxRaster && h <= MainWallpaperGlass.MaxRaster && large.Length == w*h*4, "Raster budget changed");
         });
         Case("Main Acrylic secondary text contrast over a white wallpaper at the weakest tint", delegate {
-            var white = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Pbgra32, null,
-                new byte[] { 255, 255, 255, 255 }, 4);
-            int w, h;
-            var pane = MainWallpaperGlass.Pane(MainWallpaperGlass.Drawing(white, MainWallpaperGlass.Alpha(0)),
-                new Rect(0, 0, 1, 1));
-            var pixel = MainWallpaperGlass.Sample(pane, 1, 1, out w, out h);
+            var tint = (Color)MainWallpaperGlass.Tint(MainWallpaperGlass.Alpha(0)).Color;
+            byte[] pixel = new byte[] {
+                (byte)((255*(255-tint.A)+tint.B*tint.A)/255),
+                (byte)((255*(255-tint.A)+tint.G*tint.A)/255),
+                (byte)((255*(255-tint.A)+tint.R*tint.A)/255)
+            };
             Color muted = ((SolidColorBrush)FluentUi.Secondary).Color;
             double contrast = (GlassLuminance(muted.R, muted.G, muted.B) + .05) /
                 (GlassLuminance(pixel[2], pixel[1], pixel[0]) + .05);
             Assert(contrast >= 4.5, "Insufficient secondary-text contrast: " + contrast);
             Console.WriteLine("MAIN-GLASS-CONTRAST ratio=" + contrast.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
         });
-        Case("Acrylic panes sample different positions of the same wallpaper drawing", delegate {
-            var source = BitmapSource.Create(2, 1, 96, 96, PixelFormats.Pbgra32, null,
-                new byte[] { 0, 0, 255, 255, 255, 0, 0, 255 }, 8);
-            var drawing = MainWallpaperGlass.Drawing(source, 74);
-            var left = MainWallpaperGlass.Pane(drawing, new Rect(0, 0, 2, 1));
-            var right = MainWallpaperGlass.Pane(drawing, new Rect(-1, 0, 2, 1));
-            int w, h;
-            var a = MainWallpaperGlass.Sample(left, 1, 1, out w, out h);
-            var b = MainWallpaperGlass.Sample(right, 1, 1, out w, out h);
-            Assert(a[2] > a[0] + 30 && b[0] > b[2] + 30, "Both panes sample the same location, or the wallpaper was replaced by a flat tint");
+        Case("native wallpaper edge blurs continuously across a panel boundary and an open gap", delegate {
+            RotationSeed("ru", null);
+            MainWindow w = Open(); try {
+                var host = Content(w);
+                Border header = (Border)Get(w, "_headerBorder"), footer = (Border)Get(w, "_footerBorder");
+                var art = new DrawingGroup();
+                art.Children.Add(new GeometryDrawing(Brushes.Black, null, new RectangleGeometry(new Rect(0,0,120,80))));
+                art.Children.Add(new GeometryDrawing(Brushes.White, null, new RectangleGeometry(new Rect(60,0,60,80))));
+                var brush = new DrawingBrush(art) { Stretch=Stretch.Fill }; brush.Freeze();
+                var set = typeof(MainWindow).GetMethod("SetMainWallpaper", Private);
+                var preview = typeof(MainWindow).GetMethod("PreviewMainGlass", Private);
+                set.Invoke(w, new object[] { brush });
+                w.UpdateLayout();
+                int band = (int)header.ActualHeight-3;
+                int gap = (int)footer.TranslatePoint(new Point(0,0),host).Y-15;
+                Assert(GlassEdge(host, gap) > 200, "Synthetic edge is not in a visible background gap");
+                GlassReport(w,"wallpaper-off");
+                preview.Invoke(w, new object[] { true, 78, 8 });
+                Until(delegate { return IsBlurred(w) && (int)Get(w,"_mainGlassTakeRadius")==8; }, "wallpaper at small radius");
+                var headerTint = header.Background;
+                var original = Get(w, "_mainGlassFrame");
+                int lowGap = GlassEdge(host,gap), lowPanel = GlassEdge(host,band);
+                GlassReport(w,"wallpaper-radius-8");
+                preview.Invoke(w, new object[] { true, 78, 60 });
+                Until(delegate { return IsBlurred(w) && (int)Get(w,"_mainGlassTakeRadius")==60; }, "wallpaper at large radius");
+                int highGap = GlassEdge(host,gap), highPanel = GlassEdge(host,band);
+                Assert(lowGap - highGap > 40 && lowPanel - highPanel > 4 && highGap > 10 && highPanel > 0,
+                    "Radius did not soften the same edge beneath the panel and visible gap: " + lowGap+"/"+highGap+"; "+lowPanel+"/"+highPanel);
+                Assert(header.Background is SolidColorBrush && Object.ReferenceEquals(headerTint,header.Background) &&
+                    host.Effect == null && header.Effect == null && footer.Effect == null && header.Opacity == 1 && footer.Opacity == 1 &&
+                    !Object.ReferenceEquals(original,Get(w,"_mainGlassFrame")), "A radius replaced the panel tint or blurred a panel/text");
+                GlassReport(w,"wallpaper-radius-60");
+                var wide = Get(w,"_mainGlassFrame");
+                preview.Invoke(w, new object[] { true, 92, 60 });
+                Until(delegate { return (int)Get(w,"_mainGlassTint")==92; }, "tint-only preview");
+                Assert(Object.ReferenceEquals(wide,Get(w,"_mainGlassFrame")) && !Object.ReferenceEquals(headerTint,header.Background),
+                    "Changing tint unnecessarily reprocessed wallpaper");
+                preview.Invoke(w, new object[] { false, 78, 30 });
+                Until(delegate { return Object.ReferenceEquals(host.Background,brush) && Get(w,"_mainBlurredWallpaper")==null; },
+                    "reset uses untouched source and releases processed brush");
+            } finally { w.Close(); }
         });
-        Case("Main window Acrylic preview/save/reset, shared samples, live wallpaper switching and maximize", delegate {
+        Case("Main wallpaper preview/save/reset, separate tint, live wallpaper switching and maximize", delegate {
             RotationSeed("ru", Rotation("startup", blue, orange));
             AppConfig config = Load();
             config.SettingsLastSection = "panel";
@@ -447,37 +499,35 @@ public static class BackgroundTests
                     Tagged<CheckBox>(d, "MainAcrylicEnabled").IsChecked = true;
                     Tagged<Slider>(d, "MainAcrylicAlpha").Value = 76;
                     Tagged<Slider>(d, "MainAcrylicRadius").Value = 40;
-                    Until(delegate { return header.Background is DrawingBrush; }, "live main Acrylic preview");
+                    Until(delegate { return IsBlurred(w); }, "live wallpaper-only preview");
                     Assert(Load().MainGlass == null, "Preview saved profile");
                     Click(d, "Отмена");
                 };
                 Call(w, "ShowSettings");
-                Until(delegate { return !(header.Background is DrawingBrush); }, "Cancel restores ordinary chrome");
+                Until(delegate { return !IsBlurred(w); }, "Cancel restores original source wallpaper");
                 settings = delegate(Window d) {
                     Tagged<CheckBox>(d, "MainAcrylicEnabled").IsChecked = true;
                     Tagged<Slider>(d, "MainAcrylicRadius").Value = 42;
                     Click(d, "Сохранить");
                 };
                 Call(w, "ShowSettings");
-                Until(delegate { return header.Background is DrawingBrush && footer.Background is DrawingBrush; }, "saved main Acrylic");
+                Until(delegate { return IsBlurred(w) && header.Background is SolidColorBrush && footer.Background is SolidColorBrush; }, "saved main wallpaper blur");
                 var group = Controls<Border>((DependencyObject)Get(w, "_tileHost")).Find(b =>
                     (b.Tag as string) == "AppShelfMainGroupCard");
                 widget = workspace.CanvasCards()[0].Value;
                 Assert(group != null, "Native launcher group is missing");
-                var top = (DrawingBrush)header.Background;
-                Assert(group.Background is DrawingBrush && widget.Background is DrawingBrush &&
-                    ((DrawingBrush)group.Background).Drawing == top.Drawing && ((DrawingBrush)widget.Background).Drawing == top.Drawing &&
-                    ((DrawingBrush)footer.Background).Drawing == top.Drawing, "Panels and native widget do not share the same wallpaper raster");
-                Assert(((DrawingBrush)footer.Background).Viewport.Y < top.Viewport.Y && header.Opacity == 1 &&
-                    group.Opacity == 1, "Wrong backdrop coordinates or foreground faded");
+                Assert(group.Background is SolidColorBrush && widget.Background is SolidColorBrush &&
+                    group.Background == header.Background && widget.Background == header.Background && footer.Background == header.Background &&
+                    header.Opacity == 1 && group.Opacity == 1 && header.Effect == null && group.Effect == null,
+                    "Panels and widget have more than the shared flat tint, or foreground faded");
                 GlassResources("normal-on");
                 GlassReport(w, "normal");
                 var original = Get(w, "_mainGlassFrame");
                 Next(w);
                 Until(delegate { var current = Get(w, "_mainGlassFrame"); return current != null && !Object.ReferenceEquals(original, current); }, "Acrylic follows changed wallpaper");
                 w.WindowState = WindowState.Maximized; Drain();
-                Until(delegate { return header.Background is DrawingBrush && Math.Abs(((DrawingBrush)header.Background).Viewport.Width -
-                    Content(w).ActualWidth) < 1; }, "Acrylic remaps while maximized");
+                Until(delegate { return IsBlurred(w) && Math.Abs((int)Get(w,"_mainGlassTakeWidth") -
+                    Content(w).ActualWidth) <= 12; }, "wallpaper resamples while maximized");
                 GlassResources("maximized-on");
                 GlassReport(w, "maximized");
                 w.WindowState = WindowState.Normal; Drain();
@@ -490,7 +540,7 @@ public static class BackgroundTests
                 grouping.Invoke(w, new object[] { true });
                 settings = delegate(Window d) { Press(d, "MainAcrylicReset"); Click(d, "Сохранить"); };
                 Call(w, "ShowSettings");
-                Until(delegate { return !(header.Background is DrawingBrush); }, "reset restores ordinary chrome");
+                Until(delegate { return !IsBlurred(w); }, "reset restores original wallpaper");
                 Assert(Load().MainGlass == null && Load().MainGlassRadius == null && Load().BottomPanelOpacity == 67, "Reset was not scoped");
                 MethodInfo preview = typeof(MainWindow).GetMethod("PreviewMainGlass", Private);
                 for (int cycle = 0; cycle < 5; ++cycle)
@@ -498,7 +548,7 @@ public static class BackgroundTests
                     preview.Invoke(w, new object[] { true, 78, 30 + cycle });
                     Until(delegate { return Get(w, "_mainGlassFrame") != null; }, "toggle builds one capped frame");
                     preview.Invoke(w, new object[] { false, 78, 30 });
-                    Until(delegate { return Get(w, "_mainGlassFrame") == null && !(header.Background is DrawingBrush); },
+                    Until(delegate { return Get(w, "_mainGlassFrame") == null && Get(w, "_mainBlurredWallpaper") == null && Object.ReferenceEquals(Content(w).Background,Get(w,"_mainWallpaperSource")); },
                         "toggle releases the source frame");
                 }
                 GlassResources("normal-after-five-cycles");
