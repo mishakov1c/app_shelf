@@ -118,6 +118,5 @@ public static partial class WorkoutJournalProbe
                 "mixed and unloaded sets remain exact after the v1 roundtrip");
             cloud.Entered.Close(); cloud.Proceed.Close();
         }
-        w.Close(); main.Close(); Drain();
     }
 }

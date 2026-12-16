@@ -1100,13 +1100,23 @@ public static partial class WorkoutJournalProbe
                     Logical<Button>(w).Where(b => b.IsVisible).Select(b => Convert.ToString(b.Content)).Take(12)))));
         };
         stall.Start();
-        if (weights != null) PerSetUpgrade(weights == "--weights6-seed");
-        else if (upgrade) UpgradeFromBeta15();
+        if (weights != null)
+        {
+            PerSetUpgrade(weights == "--weights6-seed");
+            // Assertions read flushed files from production Save/Sync. End this
+            // isolated probe without WPF shutdown callbacks, to prove the next
+            // process reads disk state rather than a close-time save.
+            stall.Stop();
+            Console.WriteLine("PASS AppShelf pinned beta.6 mixed-weight " + weights + ": " + passed + " checks.");
+            Console.Out.Flush();
+            Environment.Exit(0);
+            return;
+        }
+        if (upgrade) UpgradeFromBeta15();
         else Exercise();
         app.Shutdown();
         stall.Stop();
-        Console.WriteLine((weights != null ? "PASS AppShelf pinned beta.6 mixed-weight " + weights + ": " :
-            upgrade ? "PASS AppShelf beta.15 profile upgrade: " :
+        Console.WriteLine((upgrade ? "PASS AppShelf beta.15 profile upgrade: " :
             "PASS AppShelf Workout Journal Windows route: ") + passed + " checks.");
     }
 }
