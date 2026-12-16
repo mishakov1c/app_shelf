@@ -2142,7 +2142,7 @@ public static class IndependentAudit
                         sentinels++;
                     }
                 Assert(sentinels >= 2, "Cannot verify a suitable synthetic capture margin");
-                var foreground = ((SolidColorBrush)Get(window, "fg")).Color;
+                var foreground = ((SolidColorBrush)typeof(MainWindow.FloatingShelfView).GetField("fg", Private).GetValue(window)).Color;
                 int firstX = bounds.Left - left + 8, lastX = bounds.Right - left - 8;
                 int firstY = bounds.Top - top + 8, lastY = bounds.Bottom - top - 8;
                 int middle = (firstX + lastX) / 2;
