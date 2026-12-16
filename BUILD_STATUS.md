@@ -5,10 +5,10 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | ⚪ Нет данных API | ⚪ Нет данных API | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — stable | ⚪ Нет данных API | ⚪ Нет данных API | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — сборка main | ⚪ Нет данных API | ⚪ Нет данных API | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — сборка разработки | ⚪ Нет данных API | ⚪ Нет данных API | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49807733946) · release-beta: AppShelf 2.36.0-beta.7 · 2026-12-16 13:27 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49808349023) · test: run full regression for continuous main-wallpaper blur · 2026-12-16 13:30 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | Мой день — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47999651840) · release-preview: MyDayPlugin 0.2.4 · 2026-12-08 06:07 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Мой день — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47999651840) · release-preview: MyDayPlugin 0.2.4 · 2026-12-08 06:07 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Буфер обмена — публикация stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46901617418) · release: ClipboardPlugin 0.5.6 stable · 2026-12-02 14:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf_clipboard/actions) |
