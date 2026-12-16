@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.5",
+      "body": "### Русский\r\n- В компактном виджете напоминаний название и время помещаются в одну строку. Полное название доступно в подсказке.\r\n- AppShelf может отправить совместимой бете PocketHub зашифрованный сигнал через ntfy после успешной записи напоминаний в облако. Сигнал выключен по умолчанию, требует отдельной привязки и не содержит данных напоминаний. Обычный обмен продолжает работать без него.\r\n- Обновление поверх beta.4 и совместимость формата сигнала проверяются на синтетическом профиле. Доставку с выключенным экраном после настройки нужно проверить на своём телефоне.\r\n\r\n### English\r\n- Compact reminder widget rows keep the title and time on a single line. Hover to read the full title.\r\n- AppShelf can wake a compatible PocketHub beta through ntfy after successfully uploading reminder changes. Encrypted wake is off by default, requires explicit pairing and contains no reminder data. Normal cloud sync still works without it.\r\n- Updates from beta.4 and signal interoperability are checked with synthetic fixtures. After pairing, test screen-off delivery on your phone.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 7027200,
+          "digest": "sha256:8be1f7a64fcac7c22f0a6cdf96150a9b5e2ccdc74104a1c226564eab5ec86b91",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.5/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23677,
+          "digest": "sha256:a5b6b5921bc3b3b0cfc2928280e1b1d2692450b68de308c29142c9440bb01180",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.5/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21080,
+          "digest": "sha256:c813bfd70dad81b47e18e5e80e4f0b1e24f7aa76db415df4b71b59bbff296343",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.5/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.4",
       "body": "### Русский\r\n- Компактный список «Сегодня» и боковой календарь недели. Из выбранного дня можно добавить напоминание, перенести или пропустить одно срабатывание, не меняя серию.\r\n- Виджет напоминаний компактнее: закреплённая шапка с прогрессом и быстрое добавление. Индикатор нижней панели показывает краткую сводку и ближайшее напоминание.\r\n- Первое подключение и управление текущим облаком теперь в отдельных компактных окнах. «Проверить подключение» проверяет только чтение, отдельно от обмена.\r\n- Яндекс Диск поддерживает вход через браузер с зарегистрированным публичным Client ID. Прежние подключения и токены сохранены.\r\n\r\n### English\r\n- Today uses a compact list and Week has a side calendar. Add a reminder to the selected day, or move or skip a single occurrence without changing its series.\r\n- The Reminders widget has a pinned progress header and quick add. The footer indicator shows a short summary and the next reminder.\r\n- Cloud setup and management now have compact, separate dialogs. Check connection only tests read access; it does not run sync.\r\n- Yandex Disk supports browser sign-in with a registered public Client ID. Existing connections and legacy tokens remain compatible.",
       "draft": false,
