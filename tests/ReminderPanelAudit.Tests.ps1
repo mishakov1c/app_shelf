@@ -281,14 +281,14 @@ public static class IndependentAudit
         {
             DateTime real = DateTime.Now;
             var first = Item("fired-oldest", false, "once", real.AddMinutes(-15));
-            first.ExplicitlyActive = true;
+            first.ExplicitlyActive = true; first.TaskCompleted = false;
             var child = Item("fired-child", false, "once", real.AddMinutes(-10));
-            child.ExplicitlyActive = true; child.ParentId = "future"; child.OccurrenceRepeat = "daily";
+            child.ExplicitlyActive = true; child.TaskCompleted = false; child.ParentId = "future"; child.OccurrenceRepeat = "daily";
             var future = Item("future", true, "daily", real.AddMinutes(10));
             future.Favorite = true;
             var snoozed = Item("snoozed", true, "once", real.AddMinutes(20));
             var disabled = Item("disabled", false, "once", real.AddMinutes(-30));
-            disabled.ExplicitlyActive = false;
+            disabled.ExplicitlyActive = false; disabled.TaskCompleted = false;
             var done = Item("done-first", false, "once", real.AddMinutes(-60)); done.TaskCompleted = true;
             var skipped = Item("explicit-skip", false, "once", real.AddMinutes(-70));
             skipped.TaskSkipped = true; skipped.SkipReason = "manual";
