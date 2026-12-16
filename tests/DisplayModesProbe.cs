@@ -422,6 +422,7 @@ public static class DisplayModesProbe
         Assert(safe && (bool?)Get(reopened, "MainGlass") == true, "Changing modes changed the Acrylic preference");
     }
 
+    private static void DisplayChange()
     {
         NewProfile("display-change"); Open();
         var screen = Forms.Screen.FromHandle(Handle(main));
