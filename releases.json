@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.6",
+      "body": "### Русский\r\n- В «Вид» появились независимые мини-панель и виджет рабочего стола. Они используют те же напоминания, погоду, таймеры и музыку, что главное окно.\r\n- У каждого окна отдельный состав, порядок, тема и положение. Acrylic доступен там, где его позволяет Windows, иначе остаётся обычный фон.\r\n- В «Внешний вид → Фон главного окна» можно сохранить статический фон или случайно менять его при запуске и по интервалу. Источник: локальная папка или свой список JPG/PNG. Есть предпросмотр и команда «Следующий фон»; недоступные изображения пропускаются. Старые настройки сохраняются.\r\n\r\n### English\r\n- The View menu now offers a mini panel and a resizable desktop widget. Both share reminders, weather, timer and music state with the main window.\r\n- Each has its own layout, order, theme and position. Acrylic falls back to a solid background where Windows does not support it.\r\n- Appearance → Main window background now offers a static wallpaper, a random image on startup, or timed rotation. Choose a local folder or a list of JPG/PNG files, preview without saving, or use Next background. Unavailable images are skipped and existing settings stay intact.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 7080448,
+          "digest": "sha256:04e802457dc5c1496bdc514c8c4b0933a93b0e0e03c2cb8f9e7ad5ba53a9b1ca",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.6/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23677,
+          "digest": "sha256:a3f661c6c57a17b8c38c21e417bb8a2138f049f5f344023d878f4e56ee3a8a3d",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.6/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21078,
+          "digest": "sha256:aa2fba3c1d6975ee00ec28f20863887b251bd20866462bd84a2520586a2da9b0",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.6/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.5",
       "body": "### Русский\r\n- В компактном виджете напоминаний название и время помещаются в одну строку. Полное название доступно в подсказке.\r\n- AppShelf может отправить совместимой бете PocketHub зашифрованный сигнал через ntfy после успешной записи напоминаний в облако. Сигнал выключен по умолчанию, требует отдельной привязки и не содержит данных напоминаний. Обычный обмен продолжает работать без него.\r\n- Обновление поверх beta.4 и совместимость формата сигнала проверяются на синтетическом профиле. Доставку с выключенным экраном после настройки нужно проверить на своём телефоне.\r\n\r\n### English\r\n- Compact reminder widget rows keep the title and time on a single line. Hover to read the full title.\r\n- AppShelf can wake a compatible PocketHub beta through ntfy after successfully uploading reminder changes. Encrypted wake is off by default, requires explicit pairing and contains no reminder data. Normal cloud sync still works without it.\r\n- Updates from beta.4 and signal interoperability are checked with synthetic fixtures. After pairing, test screen-off delivery on your phone.",
       "draft": false,
