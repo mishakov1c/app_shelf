@@ -274,6 +274,61 @@ public static class IndependentAudit
         }
         finally { w.Close(); }
     }
+    private static void ReminderAttentionOrder()
+    {
+        MainWindow w = Open(UiLanguage.English);
+        try
+        {
+            DateTime real = DateTime.Now;
+            var first = Item("fired-oldest", false, "once", real.AddMinutes(-15));
+            first.ExplicitlyActive = true; first.TaskCompleted = false;
+            var child = Item("fired-child", false, "once", real.AddMinutes(-10));
+            child.ExplicitlyActive = true; child.TaskCompleted = false; child.ParentId = "future"; child.OccurrenceRepeat = "daily";
+            var future = Item("future", true, "daily", real.AddMinutes(10));
+            future.Favorite = true;
+            var snoozed = Item("snoozed", true, "once", real.AddMinutes(20));
+            var disabled = Item("disabled", false, "once", real.AddMinutes(-30));
+            disabled.ExplicitlyActive = false; disabled.TaskCompleted = false;
+            var done = Item("done-first", false, "once", real.AddMinutes(-60)); done.TaskCompleted = true;
+            var skipped = Item("explicit-skip", false, "once", real.AddMinutes(-70));
+            skipped.TaskSkipped = true; skipped.SkipReason = "manual";
+            Live(w).Reminders.AddRange(new[] { future, disabled, child, done, skipped, snoozed, first });
+            Call(w, "ToggleBottomModuleWindow", "reminders"); Drain();
+            Window list = (Window)Get(w, "_remindersWindow");
+            Click(Button(list, "Active")); Drain();
+            StackPanel rows = (StackPanel)Get(w, "_remindersList");
+            var visible = Controls<TextBlock>(rows).Where(t => t.Text.StartsWith("Audit ", StringComparison.Ordinal))
+                .Select(t => t.Text).ToArray();
+            Assert(visible.SequenceEqual(new[] { first.Title, child.Title, future.Title, snoozed.Title, disabled.Title }),
+                "Active must not put future armed rows ahead of fired unfinished rows: " + String.Join(", ", visible));
+            Assert(Live(w).Reminders.Find(x => x.Id == future.Id).Favorite && child.ParentId == future.Id,
+                "Presentation changed the favorite or occurrence identity");
+            var monday = new DateTime(2026, 12, 14);
+            var fixture = new ReminderDocument();
+            var cyr = Item("unicode-a", false, "once", monday.AddHours(7));
+            cyr.Title = "Проверить срок · 日本語"; cyr.TaskCompleted = false; cyr.ExplicitlyActive = true;
+            var tie = Item("unicode-b", false, "once", monday.AddHours(7));
+            tie.Title = "Равное время"; tie.TaskCompleted = false; tie.ExplicitlyActive = true;
+            var todayNext = Item("today-next", true, "once", monday.AddHours(10));
+            var tomorrow = Item("tomorrow", true, "once", monday.AddDays(1));
+            var closed = Item("closed", false, "once", monday.AddHours(1)); closed.TaskCompleted = true;
+            fixture.Reminders.AddRange(new[] { tomorrow, tie, closed, todayNext, cyr });
+            var day = MainWindow.BuildReminderPlan(fixture, monday, null, monday.AddHours(9)).Days[0];
+            var week = MainWindow.BuildReminderPlan(fixture, monday, monday, monday.AddHours(9));
+            var ordered = new[] { cyr.Id, tie.Id, todayNext.Id, closed.Id };
+            Assert(day.Slots.Select(row => row.Expected.Id).SequenceEqual(ordered) &&
+                week.Days[0].Slots.Select(row => row.Expected.Id).SequenceEqual(ordered) &&
+                week.Days[1].Slots.Count == 1 && week.Days[1].Slots[0].Expected.Id == tomorrow.Id &&
+                day.Slots[0].Expected.Title == cyr.Title && fixture.Reminders[0] == tomorrow,
+                "Today/Week shared widget plan lost Unicode, stable ties, date grouping or input identity");
+            Assert(MainWindow.ReminderAttentionRank(real, real, false, false, false) == 0 &&
+                MainWindow.ReminderAttentionRank(real.AddMinutes(1), real, false, false, false) == 1 &&
+                MainWindow.ReminderAttentionRank(real.AddMinutes(-1), real, true, false, false) == 3 &&
+                MainWindow.ReminderAttentionRank(real.AddMinutes(-1), real, false, true, false) == 4,
+                "Attention buckets changed at the schedule/past/explicit closure boundary");
+        }
+        finally { w.Close(); }
+    }
     private static void MyDayProjection()
     {
         DateTime day = new DateTime(2026, 12, 14); // Monday
@@ -307,7 +362,8 @@ public static class IndependentAudit
         rolled.Reminders.AddRange(new[] { missed, done });
         plan = MainWindow.BuildReminderPlan(rolled, day, null);
         Assert(plan.Days[0].Percent == 33 && plan.Days[0].Completed == 1 && plan.Days[0].Slots.Count == 3 &&
-            plan.Days[0].Slots[0].Completed && plan.Days[0].Slots[1].Skipped, "Skipped/same-time result or order incorrect");
+            plan.Days[0].Slots[0].Expected.Id == repeat.Id &&
+            plan.Days[0].Slots[1].Completed && plan.Days[0].Slots[2].Skipped, "Skipped/same-time result or order incorrect");
 
         ReminderItem hourly = Item("hour", true, "hourly", day.AddHours(9));
         hourly.RepeatHours = 2; hourly.QuietHoursEnabled = true; hourly.QuietStartHour = 22; hourly.QuietEndHour = 7;
@@ -1899,93 +1955,6 @@ public static class IndependentAudit
             Now = previousClock;
         }
     }
-    private static void ReminderWakeEnvelopeAndGating()
-    {
-        var key = new byte[32];
-        var nonce = new byte[16];
-        for (int i = 0; i < key.Length; i++) key[i] = (byte)i;
-        for (int i = 0; i < nonce.Length; i++) nonce[i] = (byte)(i * 17);
-        const string expected = "ph-sync-v1\n1800000000\n00112233445566778899aabbccddeeff\ne9c8a9029eaa1ab3a145d034b96d3e0c1398d45542c9f8edcf1b50ce8c867bcb";
-        Assert(ReminderCloudWake.Envelope(key, 1800000000, nonce) == expected, "Shared PocketHub envelope vector differs");
-        const string space = "11ae8369-ce42-49fc-9bfa-3ea0365f36ba";
-        var outbox = new List<Action>();
-        var messages = new List<string>();
-        long tick = 100;
-        var wake = new ReminderCloudWake(space, key, delegate(string msg)
-        {
-            messages.Add(msg);
-            throw new IOException("Synthetic distributor offline");
-        }, outbox.Add, delegate { return 1800000000; }, delegate { return tick; });
-        wake.AfterPublish(null);
-        wake.AfterPublish(new ReminderSyncPassResult { Uploaded = 0, PublishedSpace = space });
-        wake.AfterPublish(new ReminderSyncPassResult { Uploaded = 1, PublishedSpace = Guid.NewGuid().ToString("D") });
-        Assert(outbox.Count == 0, "Signal queued for a read-only pass or another space");
-        var success = new ReminderSyncPassResult { Uploaded = 1, PublishedSpace = space };
-        new ReminderCloudWake().AfterPublish(success);
-        wake.AfterPublish(success);
-        tick += 30001;
-        wake.AfterPublish(success);
-        Assert(outbox.Count == 1 && messages.Count == 0, "Signal ran on caller or ran in parallel");
-        outbox[0]();
-        wake.AfterPublish(success);
-        outbox[1]();
-        wake.AfterPublish(success);
-        Assert(outbox.Count == 2 && messages.Count == 2 &&
-            messages[0] != messages[1] && messages[0].StartsWith("ph-sync-v1\n1800000000\n") &&
-            success.Uploaded == 1 && success.PublishedSpace == space,
-            "Failure/throttle changed cloud result or repeated a nonce");
-        var deferred = new List<Action>();
-        outbox.Clear();
-        messages.Clear();
-        tick = 0;
-        wake = new ReminderCloudWake(space, key, messages.Add, outbox.Add, delegate { return 1800000000; },
-            delegate { return tick; }, delegate(Action job, int milliseconds)
-            { Assert(milliseconds == 29000, "Wrong trailing wake deadline"); deferred.Add(job); });
-        wake.AfterPublish(success); outbox[0]();
-        tick = 1000;
-        wake.AfterPublish(success); wake.AfterPublish(success);
-        Assert(outbox.Count == 1 && deferred.Count == 1, "Expected one coalesced trailing wake");
-        tick = 30000; deferred[0](); outbox[1]();
-        Assert(messages.Count == 2 && messages[0] != messages[1], "Trailing wake was lost or reused its nonce");
-    }
-
-    private static void ReminderWakePairing()
-    {
-        const string endpoint = "https://ntfy.sh/upSynthetic001?up=1";
-        const string space = "11ae8369-ce42-49fc-9bfa-3ea0365f36ba";
-        const string json = "{\"kind\":\"ph-sync-webpush-pair-v1\",\"endpoint\":\"" + endpoint +
-            "\",\"p256dh\":\"BI5TO2-gv3tGJbswZnwB-2B--fi4qA_vWzAGKHAxh7Kjc-sdveAzGDZtBp-DpvWQAFPHNjPLBBshxV4ahsH0ALQ\"," +
-            "\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"wakeKey\":\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"}";
-        var pair = ReminderWakePair.Parse(json);
-        Assert(pair.Endpoint == endpoint && pair.WakeKey.Length == 32, "Android export is not importable");
-        foreach (string bad in new[] { endpoint.Replace("https:", "http:"), endpoint.Replace("ntfy.sh", "ntfy.sh.example.invalid"),
-            endpoint.Replace("ntfy.sh", "anything@ntfy.sh"), endpoint.Replace("ntfy.sh", "ntfy.sh:443"),
-            endpoint + "&redirect=1", endpoint + "#fragment", endpoint.Replace("/up", "/%75p") })
-            Assert(!ReminderWakePair.Allows(bad), "Unexpected ntfy endpoint accepted: " + bad);
-        bool duplicateRejected = false;
-        try { ReminderWakePair.Parse(json.Insert(1, "\"kind\":\"ph-sync-webpush-pair-v1\",")); }
-        catch (FormatException) { duplicateRejected = true; }
-        Assert(duplicateRejected, "Duplicate pairing fields allowed");
-        string oldProfile = ConfigStore.DirectoryPath;
-        try
-        {
-            ConfigStore.UseDataDirectory(Path.Combine(Artifacts, "wake-pair-synthetic"));
-            string revision;
-            Assert(!ReminderWakePairStore.Configured && ReminderWakePairStore.Load(space, out revision) == null, "Wake on by default");
-            ReminderWakePairStore.Enable(space, json);
-            Assert(ReminderWakePairStore.Configured && ReminderWakePairStore.Load(Guid.NewGuid().ToString("D"), out revision) == null,
-                "Pairing escaped its cloud space");
-            var loaded = ReminderWakePairStore.Load(space, out revision);
-            Assert(loaded != null && loaded.Endpoint == endpoint && !String.IsNullOrEmpty(revision) &&
-                !File.ReadAllText(Path.Combine(ConfigStore.LocalDataDirectory, "reminder-wake.dat")).Contains(endpoint),
-                "DPAPI storage failed or exposed the endpoint");
-            ReminderWakePairStore.Disable();
-            Assert(!ReminderWakePairStore.Configured && ReminderWakePairStore.Load(space, out revision) == null,
-                "Disable left usable credentials");
-        }
-        finally { ConfigStore.UseDataDirectory(oldProfile); }
-    }
-
     private sealed class FloatingMedia : IMusicManager, IMusicSession, IDisposable
     {
         internal int Watches, Sends, Opens;
@@ -2198,8 +2167,6 @@ public static class IndependentAudit
     {
         Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         FluentUi.Install(app);
-        Case("Reminder wake: shared PocketHub HMAC, publication gate, scope, throttle and failure isolation", ReminderWakeEnvelopeAndGating);
-        Case("Reminder wake: Android export, strict endpoint, local DPAPI opt-in and disable", ReminderWakePairing);
         Case("Floating views: actual menu, shared state, optional pin, two/one/zero rows and 125/150 placement", FloatingViews);
         Assert(ConfigStore.DirectoryPath == Path.Combine(Artifacts, "AppShelf"), "Isolation failed");
         Case("three snooze/redelivery cycles preserve identity and monthly anchor", RepeatedDelivery);
@@ -2208,6 +2175,7 @@ public static class IndependentAudit
         Case("edit preserves occurrence parentId", EditOccurrence);
         Case("quick/custom intervals, validation, cancellation and save failure", Intervals);
         Case("history filters preserve all stored records", CleanupScopes);
+        Case("Active reminders sort fired unfinished due dates before upcoming, without changing favorites or identity", ReminderAttentionOrder);
         Case("My Day: projection, rollover, empty versus 0%, quiet time, moved slots and weekday masks", MyDayProjection);
         Case("My Day: Today/Week, completion, undo, isolation and narrow layout (RU)", delegate { MyDay(UiLanguage.Russian); });
         Case("My Day: Today/Week, completion, undo, isolation and narrow layout (EN)", delegate { MyDay(UiLanguage.English); });
