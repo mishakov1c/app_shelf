@@ -387,6 +387,8 @@ namespace AppShelf
             // Backup root is machine-specific and can contain a personal cloud path.
             // Keep it local rather than exporting it to a portable archive.
             portable.BackupDirectory = null;
+            // Rotation only references files on this machine, not portable assets.
+            portable.BackgroundRotation = null;
             portable.ArchiveComponents = (int)components;
             portable.PluginSettingsIncluded = Includes(components, BackupComponents.WidgetLayout);
             if (!portable.PluginSettingsIncluded)
@@ -947,6 +949,8 @@ namespace AppShelf
                 if (!currentSafe && restoreConfig && (!restoreSettings || !restoreBackgrounds ||
                     (!restoreWidgets && File.Exists(ConfigStore.PluginSettingsPath))))
                     throw new InvalidDataException(UiLanguage.T("Для выборочного восстановления нужны читаемые текущие настройки: ", "Selective restore requires readable current settings: ") + currentWarning);
+                // Never apply external image paths from an imported archive.
+                restored.BackgroundRotation = currentSafe ? current.BackgroundRotation : null;
                 // Keep the backup policy local and preserve every unselected component.
                 if (currentSafe)
                 {

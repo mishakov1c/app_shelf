@@ -147,8 +147,8 @@ internal static class MailCloudUpgradeProbe
 $versioned = Join-Path (Split-Path $PSScriptRoot -Parent) 'AppShelf.exe'
 Assert (Test-Path -LiteralPath $versioned -PathType Leaf) 'Current compiled AppShelf.exe is missing'
 $version = (Get-Item -LiteralPath $versioned).VersionInfo.ProductVersion
-if ($version -notin @('2.36.0-beta.2', '2.36.0-beta.3', '2.36.0-beta.4', '2.36.0-beta.5')) {
-    Write-Output 'SKIP: pinned Mail cloud transition applies to beta.2 through beta.5.'
+if ($version -notin @('2.36.0-beta.2', '2.36.0-beta.3', '2.36.0-beta.4', '2.36.0-beta.5', '2.36.0-beta.6')) {
+    Write-Output 'SKIP: pinned Mail cloud transition applies to beta.2 through beta.6.'
     return
 }
 $baseline = '2.36.0-beta.2'
@@ -163,6 +163,11 @@ if ($version -eq '2.36.0-beta.5' -or ($version -eq '2.36.0-beta.4' -and $env:APP
     $baseline = '2.36.0-beta.4'
     $publishedLength = 2012672
     $publishedSha = '229c6a3b276f6ffdecf7a75734ec97a27a994cebafa72743b062ea04fcb0dc32'
+}
+if ($version -eq '2.36.0-beta.6') {
+    $baseline = '2.36.0-beta.5'
+    $publishedLength = 7027200
+    $publishedSha = '5012e49bbfab87de83c1898a128ff6fadbc9452d58786c3c06d10e4fd2833bb7'
 }
 Assert (-not (Test-Path -LiteralPath $profileRoot) -and -not (Test-Path -LiteralPath $localRoot)) 'Refusing to use a nonempty profile'
 Assert (-not (Get-Process -Name AppShelf -ErrorAction SilentlyContinue)) 'Refusing to share a live AppShelf session'
@@ -205,14 +210,19 @@ function Run-Application([string]$exe) {
 }
 try {
     $assetUri = "https://github.com/mishakov1c/app_shelf/releases/download/$baseline/AppShelf.exe"
+    if ($version -eq '2.36.0-beta.6' -and $env:APPSHELF_BETA5_UPGRADE_EXE) {
+        Copy-Item -LiteralPath $env:APPSHELF_BETA5_UPGRADE_EXE -Destination $baseExe
+        Write-Output 'Testing pinned CI candidate beta.5, not the public beta.5 release.'
+    } else {
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 22 -Uri $assetUri -OutFile $baseExe }
     catch [Net.WebException] {
         Start-Sleep -Seconds 2
         Invoke-WebRequest -UseBasicParsing -TimeoutSec 22 -Uri $assetUri -OutFile $baseExe
     }
+    }
     $asset = Get-Item -LiteralPath $baseExe
-    Assert ($asset.Length -eq $publishedLength -and
-        (Get-Sha256 $baseExe) -ieq $publishedSha) "Published $baseline EXE integrity mismatch"
+    Assert ($asset.Length -eq $publishedLength -and $asset.VersionInfo.ProductVersion -ceq $baseline -and
+        (Get-Sha256 $baseExe) -ieq $publishedSha) "Pinned $baseline EXE integrity mismatch"
     [void][IO.Directory]::CreateDirectory($candidateDirectory)
     Copy-Item -LiteralPath $versioned -Destination $candidateExe
     $oldProbe = Join-Path $temp 'MailCloudUpgradeProbe.exe'

@@ -5,6 +5,19 @@
 
 ## [Unreleased]
 
+### Русский
+## [2.36.0-beta.6] — 2026-12-16
+
+### Русский
+- В «Вид» появились независимые мини-панель и виджет рабочего стола. Они используют те же напоминания, погоду, таймеры и музыку, что главное окно.
+- У каждого окна отдельный состав, порядок, тема и положение. Acrylic доступен там, где его позволяет Windows, иначе остаётся обычный фон.
+- В «Внешний вид → Фон главного окна» можно сохранить статический фон или случайно менять его при запуске и по интервалу. Источник: локальная папка или свой список JPG/PNG. Есть предпросмотр и команда «Следующий фон»; недоступные изображения пропускаются. Старые настройки сохраняются.
+
+### English
+- The View menu now offers a mini panel and a resizable desktop widget. Both share reminders, weather, timer and music state with the main window.
+- Each has its own layout, order, theme and position. Acrylic falls back to a solid background where Windows does not support it.
+- Appearance → Main window background now offers a static wallpaper, a random image on startup, or timed rotation. Choose a local folder or a list of JPG/PNG files, preview without saving, or use Next background. Unavailable images are skipped and existing settings stay intact.
+
 ## [2.36.0-beta.5] — 2026-12-16
 
 ### Русский
@@ -16,7 +29,6 @@
 - Compact reminder widget rows keep the title and time on a single line. Hover to read the full title.
 - AppShelf can wake a compatible PocketHub beta through ntfy after successfully uploading reminder changes. Encrypted wake is off by default, requires explicit pairing and contains no reminder data. Normal cloud sync still works without it.
 - Updates from beta.4 and signal interoperability are checked with synthetic fixtures. After pairing, test screen-off delivery on your phone.
-
 
 ## [2.36.0-beta.4] — 2026-12-15
 

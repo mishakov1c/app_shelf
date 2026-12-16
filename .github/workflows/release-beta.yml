@@ -62,7 +62,7 @@ jobs:
           Write-Host "Release metadata validated: $version"
 
       - name: Prepare exact embedded reminder wake
-        if: env.APP_RELEASE_VERSION == '2.36.0-beta.5'
+        if: env.APP_RELEASE_VERSION == '2.36.0-beta.5' || env.APP_RELEASE_VERSION == '2.36.0-beta.6'
         uses: ./.github/actions/prepare-reminder-wake
 
       - name: Build .NET Framework Windows EXE
@@ -70,7 +70,7 @@ jobs:
         run: Build-AppShelf.cmd --no-start --no-pause
 
       - name: Verify embedded reminder wake without real network
-        if: env.APP_RELEASE_VERSION == '2.36.0-beta.5'
+        if: env.APP_RELEASE_VERSION == '2.36.0-beta.5' || env.APP_RELEASE_VERSION == '2.36.0-beta.6'
         uses: ./.github/actions/verify-reminder-wake
 
       - name: Run isolated Windows PowerShell 5.1 STA regression tests

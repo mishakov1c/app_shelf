@@ -15,12 +15,25 @@ try {
             $anchor = 'Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppShelf"'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Data isolation anchor missing.' }
             $text = $text.Replace($anchor, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
+            $text = $text.Replace('Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppShelf"', 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "Local"')
             $anchor = 'bool? savedSettings = dialog.ShowDialog();'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Settings boundary missing.' }
             $text = $text.Replace($anchor, 'bool? savedSettings = BackgroundTests.Settings(dialog);')
             $errorDialog = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*(?:"[^"\r\n]*"|UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\)) \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $errorDialog).Count -ne 1) { throw 'Error dialog boundary missing.' }
             $text = [regex]::Replace($text, $errorDialog, 'BackgroundTests.SaveErrors++;')
+        }
+        if ($file -eq 'FluentUi.cs') {
+            $anchors = @{
+                'if (picker.ShowDialog(_dialog) == true) AddFiles(picker.FileNames, true);' = 'AddFiles(BackgroundTests.ImageSelection, true);'
+                'if (picker.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;' = ''
+                'BackgroundRotationSettings.LocalPath(picker.SelectedPath, false);' = 'BackgroundRotationSettings.LocalPath(BackgroundTests.FolderSelection, false);'
+                'return Select(Candidates(settings, token), previous, new Random(seed), token, maxWidth, maxHeight);' = 'BackgroundTests.BeforeRotationDecode(token); return Select(Candidates(settings, token), previous, new Random(seed), token, maxWidth, maxHeight);'
+            }
+            foreach ($key in $anchors.Keys) {
+                if ($text.Split(@($key), [StringSplitOptions]::None).Length -ne 2) { throw "Fixture boundary missing: $key" }
+                $text = $text.Replace($key, $anchors[$key])
+            }
         }
         $text = $text.Replace('WindowsStartup.Apply(enable, hidden);', '').Replace('WindowsStartup.WriteRaw(previousRunValue);', '')
         $sources += $text.Replace('SiteLinks.FetchFavicon(site)', 'false')
@@ -223,6 +236,350 @@ public static class BackgroundTests
             Assert(child.ExitCode == 0, "Preset did not survive process restart");
         }
     }
+
+    public static string[] ImageSelection;
+    public static string FolderSelection;
+    public static System.Threading.ManualResetEventSlim HoldRotation;
+    public static void BeforeRotationDecode(System.Threading.CancellationToken token)
+    {
+        var hold = HoldRotation;
+        if (hold != null) hold.Wait(token);
+    }
+    private static T Tagged<T>(DependencyObject parent, string tag) where T : FrameworkElement
+    {
+        T value = Controls<T>(parent).Find(i => Object.Equals(i.Tag, tag));
+        Assert(value != null, "Missing tagged control: " + tag);
+        return value;
+    }
+    private static void Press(DependencyObject parent, string tag)
+    {
+        Button button = Tagged<Button>(parent, tag);
+        Assert(button.IsEnabled, "Disabled button: " + tag);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+    private static void Until(Func<bool> predicate, string description)
+    {
+        Stopwatch elapsed = Stopwatch.StartNew();
+        do
+        {
+            Drain();
+            if (predicate()) return;
+            System.Threading.Thread.Sleep(15);
+        } while (elapsed.ElapsedMilliseconds < 5000);
+        throw new Exception("Timed out: " + description);
+    }
+    private static void CallPower(MainWindow window, int code)
+    {
+        typeof(MainWindow).GetMethod("BackgroundPowerEvent", Private).Invoke(window, new object[] { code });
+    }
+    private static string StateFile { get { return Path.Combine(ConfigStore.LocalDataDirectory, "background-rotation-last.txt"); } }
+    private static BackgroundRotationImage CurrentImage(MainWindow w) { return Get(w, "_backgroundImage") as BackgroundRotationImage; }
+    private static void WaitForImage(MainWindow w, string expected, string reason)
+    {
+        Until(delegate { return CurrentImage(w) != null && CurrentImage(w).Name == expected &&
+            Get(w, "_backgroundRequest") == null; }, reason);
+    }
+    private static void Next(MainWindow w)
+    {
+        MenuItem command = (MenuItem)Get(w, "_nextBackgroundMenuItem");
+        Assert(command.Visibility == Visibility.Visible && command.IsEnabled, "Next background unavailable");
+        command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    }
+    private static void FixturePicture(string path, int width, int height, Color start, Color stop)
+    {
+        RenderTargetBitmap bmp = new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+        DrawingVisual surface = new DrawingVisual();
+        using (DrawingContext stage = surface.RenderOpen())
+        {
+            stage.DrawRectangle(new LinearGradientBrush(start, stop, 32), null, new Rect(0,0,width,height));
+            stage.DrawEllipse(new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)), null,
+                new Point(width*0.7, height*0.31), width*0.22, height*0.36);
+        }
+        bmp.Render(surface);
+        BitmapEncoder encoder = path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
+            ? (BitmapEncoder)new JpegBitmapEncoder() : new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bmp));
+        using (FileStream stream = File.Create(path)) encoder.Save(stream);
+    }
+    private static void BackgroundProof(FrameworkElement visual, string name)
+    {
+        string folder = Environment.GetEnvironmentVariable("APPSHELF_BACKGROUND_SHOTS");
+        if (String.IsNullOrEmpty(folder)) return;
+        Directory.CreateDirectory(folder);
+        visual.UpdateLayout();
+        int width = (int)Math.Ceiling(visual.ActualWidth), height = (int)Math.Ceiling(visual.ActualHeight);
+        Assert(width > 0 && height > 0, "Could not render " + name);
+        RenderTargetBitmap bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        DrawingVisual canvas = new DrawingVisual();
+        using (DrawingContext dc = canvas.RenderOpen())
+            dc.DrawRectangle(new VisualBrush(visual), null, new Rect(0, 0, width, height));
+        bitmap.Render(canvas);
+        PngBitmapEncoder png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
+        using (FileStream stream = File.Create(Path.Combine(folder, name + ".png"))) png.Save(stream);
+    }
+    private static BackgroundRotationSettings Rotation(string mode, params string[] files)
+    {
+        return new BackgroundRotationSettings { Mode = mode, Minutes = 15, Files = new List<string>(files) };
+    }
+    private static void RotationSeed(string locale, BackgroundRotationSettings rotation)
+    {
+        Seed("graphite");
+        AppConfig config = Load();
+        config.InterfaceLanguage = locale;
+        config.SettingsLastSection = "appearance-background";
+        config.BackgroundRotation = rotation;
+        config.AutomaticBackupsEnabled = false;
+        config.CloseToTray = false;
+        ConfigStore.Save(config);
+    }
+    private static void BackgroundCases()
+    {
+        string root = Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "synthetic-backgrounds");
+        Directory.CreateDirectory(root);
+        string separate = Path.Combine(root, "folder"); Directory.CreateDirectory(separate);
+        string nested = Path.Combine(separate, "nested"); Directory.CreateDirectory(nested);
+        string blue = Path.Combine(separate, "blue.png"), orange = Path.Combine(separate, "orange.png"),
+            missing = Path.Combine(separate, "missing.png"), corrupt = Path.Combine(separate, "broken.png"),
+            mismatched = Path.Combine(separate, "not-a-jpeg.jpg"), oversized = Path.Combine(root, "oversized.png"),
+            jpg = Path.Combine(root, "jpeg.jpg");
+        FixturePicture(blue, 560, 340, Colors.MidnightBlue, Colors.Teal);
+        FixturePicture(orange, 540, 350, Colors.DarkRed, Colors.DarkGoldenrod);
+        File.Copy(orange, Path.Combine(nested, "ignored.png"));
+        File.Copy(orange, mismatched);
+        File.WriteAllText(corrupt, "not a PNG");
+        FixturePicture(oversized, 4200, 2400, Colors.Purple, Colors.Navy);
+        FixturePicture(jpg, 460, 320, Colors.Wheat, Colors.DarkCyan);
+
+        Case("rotation config keeps legacy static and discards unsafe paths without I/O", delegate {
+            RotationSeed("ru-RU", null);
+            Assert(Load().BackgroundRotation == null && !File.ReadAllText(ConfigStore.FilePath).Contains("backgroundRotation"),
+                "Legacy static unexpectedly opted in");
+            BackgroundRotationSettings value = Rotation("interval", blue, blue.ToLowerInvariant(),
+                @"\\example.invalid\share\test.png", @"C:test.png", @"C:\images\test.png:alternate", @"C:\images\text.txt");
+            value.Minutes = Int32.MaxValue;
+            BackgroundRotationSettings normalized = BackgroundRotationSettings.Normalize(value);
+            Assert(normalized.Files != null && normalized.Files.Count == 1 && normalized.Files[0] == blue &&
+                normalized.Minutes == BackgroundRotationSettings.DefaultMinutes, "Config did not normalize unsafe or duplicated references");
+            value = Rotation("unknown", blue);
+            Assert(!BackgroundRotationSettings.Active(BackgroundRotationSettings.Normalize(value)), "Unknown mode was opted in");
+            Assert(!BackgroundRotationSettings.Active(BackgroundRotationSettings.Normalize(Rotation("startup", @"C:bad.png"))),
+                "Unconfigured rotation should remain static");
+        });
+
+        Case("bounded decoder iterates valid local JPG/PNG without recursion, repeated pictures or retained file locks", delegate {
+            BackgroundRotationSettings folder = new BackgroundRotationSettings { Mode = "startup", Source = "folder", Folder = separate };
+            var none = System.Threading.CancellationToken.None;
+            BackgroundRotationImage a = BackgroundRotationImages.NextAsync(folder, null, null, 10, none).GetAwaiter().GetResult();
+            BackgroundRotationImage b = BackgroundRotationImages.NextAsync(folder, a.Token, null, 10, none).GetAwaiter().GetResult();
+            Assert(a.Token != b.Token && a.Brush.IsFrozen && b.Brush.IsFrozen &&
+                ((BitmapSource)a.Brush.ImageSource).IsFrozen &&
+                (a.Name == "blue.png" || a.Name == "orange.png") && (b.Name == "blue.png" || b.Name == "orange.png"),
+                "Skipped extensions, corruption, recursion or repeat guard failed");
+            BackgroundRotationImage only = BackgroundRotationImages.NextAsync(Rotation("startup", blue, missing, corrupt),
+                BackgroundRotationImages.TokenFor(blue), null, 10, none).GetAwaiter().GetResult();
+            Assert(only != null && only.Name == "blue.png", "The only usable image cannot be picked again");
+            Assert(BackgroundRotationImages.NextAsync(Rotation("startup", missing, corrupt, mismatched),
+                null, null, 10, none).GetAwaiter().GetResult() == null, "Invalid source became a wallpaper");
+            BackgroundRotationImage jpeg = BackgroundRotationImages.NextAsync(Rotation("startup", jpg),
+                null, null, 10, none).GetAwaiter().GetResult();
+            Assert(jpeg != null && jpeg.Name == "jpeg.jpg", "Valid JPG did not decode");
+            var large = BackgroundRotationImages.NextAsync(Rotation("startup", oversized), null, null, 10, none)
+                .GetAwaiter().GetResult();
+            BitmapSource pixels = large == null ? null : large.Brush.ImageSource as BitmapSource;
+            Assert(pixels != null && pixels.PixelWidth <= 3840 && pixels.PixelHeight <= 2160 &&
+                pixels.PixelWidth >= 3700 && pixels.PixelHeight == 2160, "Large fixture not decoded within pixel cap");
+            using (FileStream unlocked = File.Open(oversized, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Assert(unlocked.Length > 0, "Decoded wallpaper retains a file lock");
+            try
+            {
+                BackgroundRotationImages.NextAsync(folder, null, null, 0, new System.Threading.CancellationToken(true))
+                    .GetAwaiter().GetResult();
+                throw new Exception("Cancelled load ran");
+            }
+            catch (OperationCanceledException) {}
+        });
+
+        Case("RU appearance preview and Cancel never persist references, state or deletes and restore the actual brush", delegate {
+            RotationSeed("ru-RU", null);
+            MainWindow w = Open();
+            try {
+                Brush old = Content(w).Background;
+                string original = File.ReadAllText(ConfigStore.FilePath);
+                Assert(!File.Exists(StateFile), "Stale rotation state in isolated profile");
+                settings = delegate(Window d) {
+                    ComboBox mode = Tagged<ComboBox>(d, "MainBackgroundMode");
+                    Assert(((ComboBoxItem)mode.Items[0]).Content.ToString() == "Статический", "RU labels missing");
+                    mode.SelectedIndex = 2;
+                    ImageSelection = new string[] { blue, orange, blue };
+                    Press(d, "AddMainBackgroundFiles");
+                    ListBox list = Tagged<ListBox>(d, "MainBackgroundFiles");
+                    Assert(list.Items.Count == 2, "Manual picker did not deduplicate");
+                    list.SelectedIndex = 1;
+                    Press(d, "RemoveMainBackgroundFiles");
+                    Assert(list.Items.Count == 1 && File.Exists(orange), "Removal affected the source image");
+                    Press(d, "PreviewMainBackground");
+                    Border preview = Tagged<Border>(d, "MainBackgroundRotationPreview");
+                    Until(delegate { return preview.Background is ImageBrush; }, "WPF live preview");
+                    Assert(Object.ReferenceEquals(preview.Background, Content(w).Background), "No preview on the actual main window");
+                    Assert(File.ReadAllText(ConfigStore.FilePath) == original && !File.Exists(StateFile), "Preview wrote to profile");
+                    BackgroundProof(w, "background-main-preview");
+                    preview.BringIntoView(); d.UpdateLayout(); Drain();
+                    BackgroundProof(d, "background-settings-ru");
+                    Click(d, "Отмена");
+                };
+                Call(w, "ShowSettings");
+                Assert(Object.ReferenceEquals(old, Content(w).Background) && File.ReadAllText(ConfigStore.FilePath) == original &&
+                    Load().BackgroundRotation == null && !File.Exists(StateFile) && File.Exists(blue) && File.Exists(orange),
+                    "Cancel did not restore the former state");
+            } finally { w.Close(); }
+        });
+
+        Case("EN real save incl interval validation, startup and restarts alternate, fallback and manual action stay local", delegate {
+            RotationSeed("en-US", null);
+            MainWindow w = Open(); string before = null;
+            try {
+                settings = delegate(Window d) {
+                    ComboBox mode = Tagged<ComboBox>(d, "MainBackgroundMode");
+                    Assert(((ComboBoxItem)mode.Items[1]).Content.ToString() == "Random on startup", "EN labels missing");
+                    mode.SelectedIndex = 2;
+                    Tagged<ComboBox>(d, "MainBackgroundSource").SelectedIndex = 1;
+                    FolderSelection = separate;
+                    Press(d, "ChooseMainBackgroundFolder");
+                    TextBox minutes = Tagged<TextBox>(d, "MainBackgroundMinutes");
+                    minutes.Text = "0"; Click(d, "Save");
+                    Assert(d.IsVisible && Load().BackgroundRotation == null, "Invalid interval applied");
+                    minutes.Text = "3";
+                    Press(d, "PreviewMainBackground");
+                    Border preview = Tagged<Border>(d, "MainBackgroundRotationPreview");
+                    Until(delegate { return preview.Background is ImageBrush; }, "EN folder preview");
+                    preview.BringIntoView(); d.UpdateLayout(); Drain();
+                    BackgroundProof(d, "background-settings-en");
+                    Click(d, "Save");
+                };
+                Call(w, "ShowSettings");
+                Until(delegate { return CurrentImage(w) != null && Get(w, "_backgroundRequest") == null; }, "first active image");
+                BackgroundRotationSettings cfg = Load().BackgroundRotation;
+                Assert(cfg.Mode == "interval" && cfg.Source == "folder" && cfg.Folder == separate && cfg.Minutes == 3 &&
+                    Load().MainBackgroundPreset == "graphite" && File.Exists(StateFile), "Saved values or fallback changed");
+                DispatcherTimer timer = (DispatcherTimer)Get(w, "_backgroundTimer");
+                Assert(timer != null && timer.IsEnabled && timer.Interval > TimeSpan.FromMinutes(2.9), "Configured interval not armed");
+                before = CurrentImage(w).Name;
+                Brush savedImage = Content(w).Background;
+                string lastToken = File.ReadAllText(StateFile);
+                settings = delegate(Window d) {
+                    Press(d, "PreviewMainBackground");
+                    Border preview = Tagged<Border>(d, "MainBackgroundRotationPreview");
+                    Until(delegate { return preview.Background is ImageBrush; }, "preview another image before cancelling");
+                    Assert(!Object.ReferenceEquals(savedImage, Content(w).Background), "Alternate preview was not rendered");
+                    Click(d, "Cancel");
+                };
+                Call(w, "ShowSettings");
+                Assert(Object.ReferenceEquals(savedImage, Content(w).Background) &&
+                    lastToken == File.ReadAllText(StateFile) && timer.IsEnabled,
+                    "Cancel changed the active background, persisted preview or stopped interval");
+                Next(w);
+                WaitForImage(w, before == "blue.png" ? "orange.png" : "blue.png", "manual next");
+                Assert(CurrentImage(w).Name != before, "Manual Next repeated the current image");
+                // A window resize must never replace the active wallpaper brush.
+                Brush image = Content(w).Background;
+                w.Width = w.MinWidth; w.Height = w.MinHeight; Drain();
+                Assert(Object.ReferenceEquals(image, Content(w).Background), "Resize lost the active image");
+                // An overdue suspend/resume rotates once, not once per missed interval.
+                before = CurrentImage(w).Name;
+                CallPower(w, 4);
+                Assert(!timer.IsEnabled, "Interval timer ran during suspend");
+                Set(w, "_backgroundDue", (DateTime?)DateTime.UtcNow.AddHours(-5));
+                CallPower(w, 18); CallPower(w, 7);
+                WaitForImage(w, before == "blue.png" ? "orange.png" : "blue.png", "resume overdue interval");
+                before = CurrentImage(w).Name;
+                Assert(timer.IsEnabled && timer.Interval > TimeSpan.FromMinutes(2.9), "Resume attempted catch-up");
+                // Trigger the same single tick route with no wall-clock minutes to wait.
+                Set(w, "_backgroundDue", (DateTime?)DateTime.UtcNow.AddMilliseconds(-1));
+                typeof(MainWindow).GetMethod("BackgroundTimerTick", Private).Invoke(w, new object[] { null, EventArgs.Empty });
+                WaitForImage(w, before == "blue.png" ? "orange.png" : "blue.png", "normal interval tick");
+                before = CurrentImage(w).Name;
+            } finally { w.Close(); }
+            Assert(before != null, "No previous background for restart test");
+            var reopenedConfig = Load();
+            reopenedConfig.BackgroundRotation.Mode = "startup";
+            ConfigStore.Save(reopenedConfig);
+            MainWindow reopened = Open();
+            try {
+                WaitForImage(reopened, before == "blue.png" ? "orange.png" : "blue.png", "startup avoids previous run");
+                Assert(Get(reopened, "_backgroundTimer") == null, "Startup-only mode started a repeating timer");
+                settings = delegate(Window d) {
+                    Tagged<ComboBox>(d, "MainBackgroundMode").SelectedIndex = 0;
+                    Click(d, "Save");
+                };
+                Call(reopened, "ShowSettings");
+                Assert(CurrentImage(reopened) == null && !(Content(reopened).Background is ImageBrush) &&
+                    !BackgroundRotationSettings.Active(Load().BackgroundRotation) &&
+                    Load().BackgroundRotation.Folder == separate &&
+                    ((MenuItem)Get(reopened, "_nextBackgroundMenuItem")).Visibility == Visibility.Collapsed,
+                    "Static mode did not restore the old fallback and preserve source preference");
+            } finally { reopened.Close(); }
+        });
+
+        Case("typical WPF window downscales an oversized asset on demand without growing the bitmap when resized", delegate {
+            RotationSeed("en-US", Rotation("startup", oversized));
+            MainWindow w = Open();
+            try {
+                WaitForImage(w, "oversized.png", "scaled WPF wallpaper");
+                Size cap = (Size)Call(w, "BackgroundPixelBudget");
+                BitmapSource bitmap = CurrentImage(w).Brush.ImageSource as BitmapSource;
+                Assert(bitmap != null && bitmap.PixelWidth <= cap.Width && bitmap.PixelHeight <= cap.Height &&
+                    bitmap.PixelWidth < 3840 && bitmap.PixelHeight < 2160, "Launcher retained a full 4K bitmap");
+                Console.WriteLine("Rotation image pixel budget for launcher: " + bitmap.PixelWidth + " x " + bitmap.PixelHeight);
+                w.Width += 120; w.Height += 85; Drain();
+                Assert(Object.ReferenceEquals(bitmap, ((ImageBrush)Content(w).Background).ImageSource),
+                    "Resize decoded a second image for startup mode");
+            } finally { w.Close(); }
+        });
+
+        Case("portable settings omit local image paths and do not change the current rotation", delegate {
+            RotationSeed("ru-RU", Rotation("startup", jpg, blue));
+            string file = Path.Combine(root, "settings-only.zip");
+            BackupStore.ExportSelected(file, Load(), null, null, BackupComponents.Settings);
+            using (FileStream input = File.OpenRead(file))
+            using (System.IO.Compression.ZipArchive archive =
+                new System.IO.Compression.ZipArchive(input, System.IO.Compression.ZipArchiveMode.Read))
+            using (StreamReader settingsFile = new StreamReader(archive.GetEntry("apps.json").Open()))
+                Assert(!settingsFile.ReadToEnd().Contains("backgroundRotation"), "Portable ZIP contains local source settings");
+            Assert(Load().BackgroundRotation.Files.Count == 2 && File.Exists(jpg) && File.Exists(blue),
+                "Export touched the live profile or its source files");
+        });
+
+        Case("WPF stays responsive while load is held, cancelled settings/closing reject the stale work", delegate {
+            RotationSeed("ru-RU", Rotation("interval", missing, corrupt));
+            HoldRotation = new System.Threading.ManualResetEventSlim(false);
+            MainWindow w = null;
+            try {
+                w = Open();
+                Assert(Content(w).Background != null && CurrentImage(w) == null && Get(w, "_backgroundRequest") != null,
+                    "Main window awaited or skipped the slow background");
+                Brush prior = Content(w).Background;
+                settings = delegate(Window d) {
+                    Press(d, "PreviewMainBackground");
+                    Click(d, "Отмена");
+                };
+                Call(w, "ShowSettings");
+                Assert(Object.ReferenceEquals(prior, Content(w).Background), "Cancel lost current static fallback");
+                HoldRotation.Set();
+                Until(delegate { return Get(w, "_backgroundRequest") == null; }, "failed wallpaper resolves to fallback");
+                Assert(!(Content(w).Background is ImageBrush) && CurrentImage(w) == null, "Invalid images displaced the static fallback");
+                HoldRotation.Reset();
+                Next(w);
+                w.Close();
+                Assert(Get(w, "_backgroundRequest") == null && Get(w, "_backgroundTimer") == null,
+                    "Closed window retained work or its timer");
+            } finally {
+                HoldRotation.Set();
+                HoldRotation = null;
+                if (w != null && w.IsVisible) w.Close();
+            }
+        });
+    }
+
     [STAThread] public static int Main(string[] args) {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"),
             "Data isolation failed");
@@ -487,6 +844,7 @@ public static class BackgroundTests
             }
             Console.WriteLine("100 vector arc backgrounds: " + clock.ElapsedMilliseconds + "ms");
         });
+        BackgroundCases();
         app.Shutdown();
         Console.WriteLine("Background cases passed=" + passed + "; failed=" + failed + "; unhandled=" + unhandled);
         return failed == 0 && unhandled == 0 ? 0 : 1;

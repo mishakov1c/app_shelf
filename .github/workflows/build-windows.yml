@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -19,8 +20,17 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Prepare exact embedded reminder wake
-        if: github.ref_name == 'feature/appshelf-beta5-aggregate'
+        if: github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'feature/appshell-beta6-candidate'
         uses: ./.github/actions/prepare-reminder-wake
+
+      - name: Obtain the pinned previous beta candidate executable
+        if: github.ref_name == 'feature/appshell-beta6-candidate'
+        uses: actions/download-artifact@v6
+        with:
+          artifact-ids: 16957636325
+          github-token: ${{ github.token }}
+          run-id: 49705183563
+          path: ${{ runner.temp }}/appshelf-beta5-candidate-baseline
 
       - name: Build AppShelf with .NET Framework
         shell: cmd
@@ -35,11 +45,11 @@ jobs:
           }
 
       - name: Verify embedded reminder wake without real network
-        if: github.ref_name == 'feature/appshelf-beta5-aggregate'
+        if: github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'feature/appshell-beta6-candidate'
         uses: ./.github/actions/verify-reminder-wake
 
       - name: Upload wake candidate lock graph and dependency hashes
-        if: github.ref_name == 'feature/appshelf-beta5-aggregate'
+        if: github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'feature/appshell-beta6-candidate'
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-wake-dependency-evidence-${{ github.sha }}
@@ -118,6 +128,12 @@ jobs:
           ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: pwsh
         run: |
+          if ($env:GITHUB_REF_NAME -in @('feature/floating-local-views', 'feature/appshell-beta6-candidate')) {
+            $env:APPSHELF_FLOATING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-floating-views'
+          }
+          if ($env:GITHUB_REF_NAME -eq 'feature/appshell-beta6-candidate') {
+            $env:APPSHELF_BETA5_UPGRADE_EXE = Join-Path $env:RUNNER_TEMP 'appshelf-beta5-candidate-baseline/AppShelf.exe'
+          }
           if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate')) {
             $env:APPSHELF_WIDGET_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-widget-images'
           }
@@ -125,6 +141,7 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/appshelf-beta5-aggregate')) {
             $env:APPSHELF_CLOUD_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-cloud-developer-fixture'
           }
+          $env:APPSHELF_BACKGROUND_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-background-rotation'
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           $env:APPSHELF_REMINDER_CHIP_ARTIFACTS = Join-Path $env:RUNNER_TEMP 'reminder-indicator-ui'
@@ -167,6 +184,14 @@ jobs:
             }
             Write-Host "PASS $($test.Name)"
           }
+          if ($env:APPSHELF_FLOATING_CI_IMAGES) {
+            foreach ($figure in 'mini-zero','mini-one','mini-two','desktop-dark','desktop-light','desktop-acrylic-request') {
+              $file = Join-Path $env:APPSHELF_FLOATING_CI_IMAGES "floating-$figure.png"
+              if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -lt 300) {
+                throw "Missing synthetic floating view: $figure"
+              }
+            }
+          }
           if ($env:APPSHELF_WIDGET_CI_IMAGES) {
             foreach ($window in 'planning-today-ru-RU', 'planning-week-sidebar-ru-RU') {
               if (!(Test-Path -LiteralPath (Join-Path $env:APPSHELF_WIDGET_CI_IMAGES "$window.png") -PathType Leaf)) { throw "Missing synthetic window screenshot: $window" }
@@ -179,6 +204,10 @@ jobs:
             }
           }
 
+          foreach ($name in @('main-preview', 'settings-ru', 'settings-en')) {
+            $png = Join-Path $env:APPSHELF_BACKGROUND_SHOTS "background-$name.png"
+            if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing synthetic background rotation screenshot: $name" }
+          }
           foreach ($name in @('empty', 'ru', 'en')) {
             $png = Join-Path $env:APPSHELF_REMINDER_CHIP_ARTIFACTS "reminder-indicator-$name.png"
             if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing synthetic reminder indicator screenshot: $name" }
@@ -193,6 +222,16 @@ jobs:
           path: |
             ${{ runner.temp }}/appshelf-reminder-widget-images/reminder-widget-*.png
             ${{ runner.temp }}/appshelf-reminder-widget-images/planning-*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload synthetic WPF background rotation screenshots
+        if: >-
+          ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Background-Rotation-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-background-rotation/background-*.png
           if-no-files-found: error
           retention-days: 14
 
@@ -214,6 +253,16 @@ jobs:
           path: ${{ runner.temp }}/appshelf-cloud-developer-fixture/*.png
           if-no-files-found: error
           retention-days: 7
+
+      - name: Upload actual floating AppShelf views
+        if: >-
+          ${{ (github.ref_name == 'feature/floating-local-views' || github.ref_name == 'feature/appshell-beta6-candidate') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Floating-Views-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-floating-views/floating-*.png
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload Windows application
         uses: actions/upload-artifact@v6
