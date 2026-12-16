@@ -23,7 +23,7 @@ function Get-PinnedSha([string]$path) {
 function Invoke-Probe([string]$work, [string]$phase) {
     $product = Join-Path $work 'AppShelf.exe'
     $probe = Join-Path $work 'ShoppingUpgradeProbe.exe'
-    & (Join-Path $fw 'csc.exe') /nologo /target:exe /warnaserror+ /codepage:65001 "/out:$probe" "/r:$product" "/r:${fw}WPF\WindowsBase.dll" "/r:${fw}WPF\PresentationCore.dll" "/r:${fw}WPF\PresentationFramework.dll" "$PSScriptRoot\ShoppingUpgradeProbe.cs"
+    & (Join-Path $fw 'csc.exe') /nologo /target:exe /warnaserror+ /codepage:65001 "/out:$probe" "/r:$product" /r:System.Xaml.dll "/r:${fw}WPF\WindowsBase.dll" "/r:${fw}WPF\PresentationCore.dll" "/r:${fw}WPF\PresentationFramework.dll" "$PSScriptRoot\ShoppingUpgradeProbe.cs"
     if ($LASTEXITCODE -ne 0) { throw 'Shopping upgrade probe failed to compile.' }
     & $probe $phase $profile
     if ($LASTEXITCODE -ne 0) { throw "Shopping upgrade probe failed: $phase" }
