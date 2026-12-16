@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.7",
+      "body": "### Русский\r\n- Главное окно и мини-панель переключаются через «Вид» и трей. Виджет рабочего стола открывается и закрывается независимо. Режим и расположение каждого окна сохраняются на этом ПК.\r\n- F11 или «Вид → Полноэкранный режим» разворачивает главное окно на текущий монитор без принудительного закрепления. Повторное нажатие восстанавливает рамку, положение, размеры и прежнюю максимизацию.\r\n- Для панелей, групп и виджетов главного окна можно включить Acrylic и настроить плотность и размытие. Случайный фон умеет брать уже добавленные изображения из коллекции AppShelf.\r\n- У мини-панели и виджета рабочего стола разные настройки оттенка. Размытие задаёт Windows; если эффект недоступен, используется обычный фон.\r\n\r\n### English\r\n- Switch between the main window and mini panel from View or the tray. The desktop widget opens and closes independently. The selected view and window positions are remembered on this PC.\r\n- F11 or View → Fullscreen fills the current monitor without forcing the window on top. Toggle again to restore the frame, placement, size, and maximized state.\r\n- Enable Acrylic and adjust tint and blur for the main window panels, groups and widgets. Random wallpaper can use the existing AppShelf collection without reimporting files.\r\n- Mini panel and desktop widget have independent tint controls. Windows controls their blur; unsupported sessions use a solid background.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 7110144,
+          "digest": "sha256:0f9386686df2165862375ba38f90994850b7e378840856634762b9b0c8b74c2c",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.7/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23677,
+          "digest": "sha256:7846d3a8f48fc015d54ffc23ed034baac8b3260db854173b109fbd7920aedd3c",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.7/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21082,
+          "digest": "sha256:ad2456d300aa622f9fe6e6c66dab596243afb53f736d8396d5a1869a0b057f91",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.7/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.6",
       "body": "### Русский\r\n- В «Вид» появились независимые мини-панель и виджет рабочего стола. Они используют те же напоминания, погоду, таймеры и музыку, что главное окно.\r\n- У каждого окна отдельный состав, порядок, тема и положение. Acrylic доступен там, где его позволяет Windows, иначе остаётся обычный фон.\r\n- В «Внешний вид → Фон главного окна» можно сохранить статический фон или случайно менять его при запуске и по интервалу. Источник: локальная папка или свой список JPG/PNG. Есть предпросмотр и команда «Следующий фон»; недоступные изображения пропускаются. Старые настройки сохраняются.\r\n\r\n### English\r\n- The View menu now offers a mini panel and a resizable desktop widget. Both share reminders, weather, timer and music state with the main window.\r\n- Each has its own layout, order, theme and position. Acrylic falls back to a solid background where Windows does not support it.\r\n- Appearance → Main window background now offers a static wallpaper, a random image on startup, or timed rotation. Choose a local folder or a list of JPG/PNG files, preview without saving, or use Next background. Unavailable images are skipped and existing settings stay intact.",
       "draft": false,
