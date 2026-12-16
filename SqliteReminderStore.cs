@@ -1689,6 +1689,7 @@ namespace AppShelf
     internal sealed class ReminderSyncPassResult
     {
         internal int Applied, Uploaded;
+        internal string PublishedSpace;
         internal bool MorePending;
         internal int SkippedOccurrences;
         internal int ConflictCount { get { return Conflicts.Count; } }
@@ -1814,6 +1815,7 @@ namespace AppShelf
             {
                 Applied = applied.Applied,
                 Uploaded = uploaded,
+                PublishedSpace = uploaded > 0 ? spaceId : null,
                 MorePending = morePending,
                 SkippedOccurrences = applied.SkippedOccurrences
             };

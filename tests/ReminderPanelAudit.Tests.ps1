@@ -1811,10 +1811,48 @@ public static class IndependentAudit
             Now = previousClock;
         }
     }
+    private static void ReminderWakeEnvelopeAndGating()
+    {
+        var key = new byte[32];
+        var nonce = new byte[16];
+        for (int i = 0; i < key.Length; i++) key[i] = (byte)i;
+        for (int i = 0; i < nonce.Length; i++) nonce[i] = (byte)(i * 17);
+        const string expected = "ph-sync-v1\n1800000000\n00112233445566778899aabbccddeeff\ne9c8a9029eaa1ab3a145d034b96d3e0c1398d45542c9f8edcf1b50ce8c867bcb";
+        Assert(ReminderCloudWake.Envelope(key, 1800000000, nonce) == expected, "Shared PocketHub envelope vector differs");
+        const string space = "11ae8369-ce42-49fc-9bfa-3ea0365f36ba";
+        var outbox = new List<Action>();
+        var messages = new List<string>();
+        long tick = 100;
+        var wake = new ReminderCloudWake(space, key, delegate(string msg)
+        {
+            messages.Add(msg);
+            throw new IOException("Synthetic distributor offline");
+        }, outbox.Add, delegate { return 1800000000; }, delegate { return tick; });
+        wake.AfterPublish(null);
+        wake.AfterPublish(new ReminderSyncPassResult { Uploaded = 0, PublishedSpace = space });
+        wake.AfterPublish(new ReminderSyncPassResult { Uploaded = 1, PublishedSpace = Guid.NewGuid().ToString("D") });
+        Assert(outbox.Count == 0, "Signal queued for a read-only pass or another space");
+        var success = new ReminderSyncPassResult { Uploaded = 1, PublishedSpace = space };
+        new ReminderCloudWake().AfterPublish(success);
+        wake.AfterPublish(success);
+        tick += 30001;
+        wake.AfterPublish(success);
+        Assert(outbox.Count == 1 && messages.Count == 0, "Signal ran on caller or ran in parallel");
+        outbox[0]();
+        wake.AfterPublish(success);
+        outbox[1]();
+        wake.AfterPublish(success);
+        Assert(outbox.Count == 2 && messages.Count == 2 &&
+            messages[0] != messages[1] && messages[0].StartsWith("ph-sync-v1\n1800000000\n") &&
+            success.Uploaded == 1 && success.PublishedSpace == space,
+            "Failure/throttle changed cloud result or repeated a nonce");
+    }
+
     public static void Run()
     {
         Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         FluentUi.Install(app);
+        Case("Reminder wake: shared PocketHub HMAC, publication gate, scope, throttle and failure isolation", ReminderWakeEnvelopeAndGating);
         Assert(ConfigStore.DirectoryPath == Path.Combine(Artifacts, "AppShelf"), "Isolation failed");
         Case("three snooze/redelivery cycles preserve identity and monthly anchor", RepeatedDelivery);
         Case("restored history returns to active list", SelectionReactivation);

@@ -16,6 +16,85 @@ using System.Windows.Threading;
 
 namespace AppShelf
 {
+    // Experimental, inert without an explicitly paired encrypted transport.
+    // The transport seam accepts only a wake envelope, never cloud credentials
+    // or a reminder record. No plaintext ntfy fallback is provided.
+    internal sealed class ReminderCloudWake
+    {
+        private readonly string space;
+        private readonly byte[] key;
+        private readonly Action<string> sendEncrypted;
+        private readonly Action<Action> enqueue;
+        private readonly Func<long> epochSeconds;
+        private readonly Func<long> monotonicMs;
+        private readonly object gate = new object();
+        private long last;
+        private bool attempted, running;
+
+        internal ReminderCloudWake() {}
+
+        internal ReminderCloudWake(string boundSpace, byte[] pairKey, Action<string> transport,
+            Action<Action> scheduler, Func<long> utc, Func<long> ticks)
+        {
+            Guid id;
+            if (!Guid.TryParseExact(boundSpace, "D", out id) || id == Guid.Empty ||
+                pairKey == null || pairKey.Length != 32 || transport == null || scheduler == null || utc == null || ticks == null)
+                throw new ArgumentException("Invalid reminder wake pairing.");
+            space = boundSpace;
+            key = (byte[])pairKey.Clone();
+            sendEncrypted = transport;
+            enqueue = scheduler;
+            epochSeconds = utc;
+            monotonicMs = ticks;
+        }
+
+        private static string Hex(byte[] data)
+        {
+            return BitConverter.ToString(data).Replace("-", "").ToLowerInvariant();
+        }
+
+        internal static string Envelope(byte[] key, long timestamp, byte[] nonce)
+        {
+            if (key == null || key.Length != 32 || nonce == null || nonce.Length != 16 || timestamp <= 0)
+                throw new ArgumentException("Invalid wake envelope input.");
+            string signed = "ph-sync-v1\n" + timestamp.ToString(CultureInfo.InvariantCulture) + "\n" + Hex(nonce);
+            using (var mac = new System.Security.Cryptography.HMACSHA256(key))
+                return signed + "\n" + Hex(mac.ComputeHash(Encoding.ASCII.GetBytes(signed)));
+        }
+
+        internal void AfterPublish(ReminderSyncPassResult pass)
+        {
+            if (sendEncrypted == null || pass == null || pass.Uploaded <= 0 ||
+                !String.Equals(pass.PublishedSpace, space, StringComparison.Ordinal)) return;
+            try
+            {
+                lock (gate)
+                {
+                    long now = monotonicMs();
+                    if (running || (attempted && now - last < 30000)) return;
+                    running = attempted = true;
+                    last = now;
+                }
+                try
+                {
+                    enqueue(delegate
+                    {
+                        try
+                        {
+                            byte[] nonce = new byte[16];
+                            using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create()) rng.GetBytes(nonce);
+                            sendEncrypted(Envelope(key, epochSeconds(), nonce));
+                        }
+                        catch (Exception) { /* Optional delivery never changes the cloud result. */ }
+                        finally { lock (gate) running = false; }
+                    });
+                }
+                catch (Exception) { lock (gate) running = false; }
+            }
+            catch (Exception) { /* No endpoint, ciphertext, or credential is logged. */ }
+        }
+    }
+
     // Per-profile operational status. Never serialize a URL, exception, credential or reminder.
     [DataContract]
     internal sealed class ReminderSyncHealth
@@ -5110,6 +5189,8 @@ namespace AppShelf
 
         // Network I/O must not hold the profile lock that local UI writes need.
         // Individual database operations still validate the active profile.
+        private readonly ReminderCloudWake _reminderCloudWake = new ReminderCloudWake();
+
         private ReminderSyncPassResult RunConnectedReminderSync(ReminderSyncSettings settings)
         {
             var writer = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store; });
@@ -5123,6 +5204,7 @@ namespace AppShelf
             {
                 var result = client.Synchronize();
                 ReminderSyncHealth.Record(result, null);
+                _reminderCloudWake.AfterPublish(result);
                 return result;
             }
             catch (Exception error) { ReminderSyncHealth.Record(null, error); throw; }
