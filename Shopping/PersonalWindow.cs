@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+﻿// SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.Linq;
 using System.Threading.Tasks;
@@ -20,6 +20,7 @@ namespace AppShelf.Shopping
         private readonly TextBlock heading = new TextBlock(), status = new TextBlock();
         private readonly Button undo = new Button();
         private readonly Button sync;
+        private readonly ControlTemplate buttonTemplate;
         private readonly Func<ShoppingSession> capture;
         private bool busy;
         private volatile bool closed;
@@ -40,12 +41,13 @@ namespace AppShelf.Shopping
             muted = light ? Brush("#475872") : Brush("#A6B7D1");
             line = light ? Brush("#CCD8E9") : Brush("#34435A");
             selected = light ? Brush("#DEEAFF") : Brush("#29486A");
+            buttonTemplate = MakeButtonTemplate(light ? Brush("#335EAA") : Brush("#9BBDFC"));
             Title = T("Списки покупок", "Shopping lists");
             Width = 710; Height = 580; MinWidth = 510; MinHeight = 410;
             FontFamily = new FontFamily("Segoe UI"); FontSize = 14;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = background; Foreground = ink;
-            var root = new Grid { Margin = new Thickness(14) };
+            var root = new Grid();
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(152) });
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var left = new DockPanel { Margin = new Thickness(0, 0, 12, 0) };
@@ -79,11 +81,13 @@ namespace AppShelf.Shopping
             input.Children.Add(entry); Put(right, input, Dock.Top);
             var bottom = new DockPanel();
             undo.Content = T("Отменить", "Undo"); undo.Visibility = Visibility.Collapsed;
+            undo.Template = buttonTemplate; undo.Foreground = ink; undo.Background = background; undo.BorderBrush = line;
             undo.Click += delegate { Undo(); };
             Put(bottom, undo, Dock.Right);
             status.TextWrapping = TextWrapping.Wrap; status.Foreground = muted;
             bottom.Children.Add(status); Put(right, bottom, Dock.Bottom);
-            right.Children.Add(Scroll(rows)); Content = root;
+            right.Children.Add(Scroll(rows));
+            Content = new Border { Padding = new Thickness(14), Background = background, Child = root };
             try { board = store.Snapshot(); Paint(); }
             catch (Exception) { PaintSync(); status.Text = T("Не удалось открыть списки. Данные не изменены.", "Could not open lists. Data was not changed."); }
         }
@@ -92,10 +96,40 @@ namespace AppShelf.Shopping
         private string T(string ru, string english) { return en ? english : ru; }
         private static void Put(DockPanel p, UIElement e, Dock side) { DockPanel.SetDock(e, side); p.Children.Add(e); }
         private static ScrollViewer Scroll(Panel panel) { return new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; }
+        private static ControlTemplate MakeButtonTemplate(Brush focus)
+        {
+            var template = new ControlTemplate(typeof(Button));
+            var box = new FrameworkElementFactory(typeof(Border), "Surface");
+            box.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+            box.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
+            box.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
+            box.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+            var content = new FrameworkElementFactory(typeof(ContentPresenter));
+            content.SetValue(ContentPresenter.RecognizesAccessKeyProperty, true);
+            content.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(ContentControl.ContentProperty));
+            content.SetValue(FrameworkElement.HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
+            content.SetValue(FrameworkElement.VerticalAlignmentProperty, new TemplateBindingExtension(Control.VerticalContentAlignmentProperty));
+            box.AppendChild(content);
+            template.VisualTree = box;
+            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BorderBrushProperty, focus, "Surface"));
+            template.Triggers.Add(hover);
+            var keyboard = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
+            keyboard.Setters.Add(new Setter(Border.BorderBrushProperty, focus, "Surface"));
+            template.Triggers.Add(keyboard);
+            var press = new Trigger { Property = Button.IsPressedProperty, Value = true };
+            press.Setters.Add(new Setter(UIElement.OpacityProperty, 0.76, "Surface"));
+            template.Triggers.Add(press);
+            var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+            disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.48, "Surface"));
+            template.Triggers.Add(disabled);
+            return template;
+        }
+
         private Button Button(string title, Action action)
         {
             var b = new Button { Content = title, Margin = new Thickness(0, 2, 4, 2), Padding = new Thickness(7, 4, 7, 4),
-                Foreground = ink, Background = background, BorderBrush = line, MinHeight = 28 };
+                Foreground = ink, Background = background, BorderBrush = line, MinHeight = 28, Template = buttonTemplate };
             b.Click += delegate { action(); }; return b;
         }
         private void PaintSync()
@@ -277,7 +311,7 @@ namespace AppShelf.Shopping
                             Paint();
                         }
                         catch (Exception) {
-                            status.Text = T("Обмен не завершён. Изменения остались в очереди.", "Sync did not finish. Changes remain pending.");
+                            status.Text = T("Обмен не завершён. Локальные данные сохранены.", "Sync did not finish. Local data was kept.");
                             PaintSync();
                         }
                     }));

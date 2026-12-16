@@ -27,18 +27,12 @@ internal static class PersonalShoppingProbe
     {
         window.UpdateLayout();
         var content = (FrameworkElement)window.Content;
-        double width = Math.Ceiling(content.ActualWidth + content.Margin.Left + content.Margin.Right);
-        double height = Math.Ceiling(content.ActualHeight + content.Margin.Top + content.Margin.Bottom);
-        var frame = new DrawingVisual();
-        using (var dc = frame.RenderOpen())
-        {
-            dc.DrawRectangle(window.Background, null, new Rect(0, 0, width, height));
-            dc.DrawRectangle(new VisualBrush(content) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute,
-                Viewbox = new Rect(0, 0, content.ActualWidth, content.ActualHeight) }, null,
-                new Rect(content.Margin.Left, content.Margin.Top, content.ActualWidth, content.ActualHeight));
-        }
-        var target = new RenderTargetBitmap((int)width, (int)height, 96, 96, PixelFormats.Pbgra32);
-        target.Render(frame);
+        var target = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight),
+            96, 96, PixelFormats.Pbgra32);
+        target.Render(content);
+        var corner = new byte[4];
+        target.CopyPixels(new Int32Rect(1, 1, 1, 1), corner, 4, 0);
+        Check(corner[3] == 255);
         var png = new PngBitmapEncoder();
         png.Frames.Add(BitmapFrame.Create(target));
         using (var bytes = new MemoryStream()) {
@@ -91,8 +85,11 @@ internal static class PersonalShoppingProbe
         Check(!store.Snapshot().Lists[1].Items[0].Purchased);
         Capture(w, "light");
         w.Close();
-        var dark = new PersonalWindow(args[0], false, false);
+        var dark = new PersonalWindow(args[0], false, false) { Width = 530, Height = 450 };
         dark.Show(); dark.UpdateLayout();
+        var darkAdd = Find<Button>(dark, x => (x.Content as string) == "Добавить");
+        Check(darkAdd != null && darkAdd.TranslatePoint(new Point(darkAdd.ActualWidth, 0), (UIElement)dark.Content).X
+            <= ((FrameworkElement)dark.Content).ActualWidth);
         Capture(dark, "dark");
         dark.Close();
         string file = Path.Combine(args[0], "ShoppingLists", "personal-v1.json");

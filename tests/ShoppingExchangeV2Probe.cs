@@ -104,6 +104,9 @@ internal static class ShoppingExchangeV2Probe
     private static void FromAndroid(string source, string profile, JavaScriptSerializer json)
     {
         var bytes = File.ReadAllBytes(source);
+        using (var hash = SHA256.Create())
+            Check(BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant() ==
+                "507be1638ce22039808a61303049f1d7220de9029e1ad564d47edec83d65e690", "Android production fixture pin changed.");
         if (bytes.Length < 1 || bytes.Length > EventWire.MaxInventory) throw new InvalidDataException("Malformed Android fixture.");
         var lines = EventWire.Utf8.GetString(bytes).Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
         Check(lines.Length == 4, "Android CI produced an unexpected fixture shape.");
@@ -140,6 +143,7 @@ internal static class ShoppingExchangeV2Probe
         var json = new JavaScriptSerializer();
         var fixture = Obj(json.DeserializeObject(EventWire.Utf8.GetString(fixtureBytes)));
         string space = Id(fixture["spaceId"]);
+        DurableOutbox(args[1], space, json);
         var events = new Dictionary<string,ShoppingEvent>();
         foreach (var raw in Seq(fixture["events"]).Select(Obj))
         {
@@ -190,7 +194,6 @@ internal static class ShoppingExchangeV2Probe
         Check(!ShoppingGraph.Project(space, JournalLocal.Read(conflictBoard.Link)).Conflicts.Any(c => c.Field == "place"),
             "Explicit placement choice was not persisted.");
         Fails(() => JournalLocal.Resolve(conflictBoard, orderConflict, orderConflict.EventIds[1]), "Stale choice was applied.");
-        DurableOutbox(args[1], space, json);
         if (args.Length == 4) FromAndroid(args[2], args[3], json);
         Console.WriteLine("PASS 4 shared shopping-v2 cases and reversed delivery; conditional write, replay and immutable inventory guards.");
     }

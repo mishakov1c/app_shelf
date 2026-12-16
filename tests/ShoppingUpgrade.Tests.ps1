@@ -12,6 +12,14 @@ if ((Test-Path -LiteralPath $profile) -or (Test-Path -LiteralPath $local) -or (G
 }
 $tmp = Join-Path $env:RUNNER_TEMP ('AppShelf-Shopping-Upgrade-' + [Guid]::NewGuid().ToString('N'))
 $fw = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
+function Get-PinnedSha([string]$path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($path)
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
 function Invoke-Probe([string]$work, [string]$phase) {
     $product = Join-Path $work 'AppShelf.exe'
     $probe = Join-Path $work 'ShoppingUpgradeProbe.exe'
@@ -49,7 +57,7 @@ try {
     Invoke-WebRequest -UseBasicParsing -TimeoutSec 25 -Uri 'https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.4/AppShelf.exe' -OutFile $old
     if ((Get-Item -LiteralPath $old).Length -ne 2012672 -or
         (Get-Item -LiteralPath $old).VersionInfo.ProductVersion -ne '2.36.0-beta.4' -or
-        (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ine '229c6a3b276f6ffdecf7a75734ec97a27a994cebafa72743b062ea04fcb0dc32') {
+        (Get-PinnedSha $old) -ine '229c6a3b276f6ffdecf7a75734ec97a27a994cebafa72743b062ea04fcb0dc32') {
         throw 'Published 2.36.0-beta.4 EXE did not match the release pin.'
     }
     Copy-Item -LiteralPath (Join-Path $root 'AppShelf.exe') -Destination $after
