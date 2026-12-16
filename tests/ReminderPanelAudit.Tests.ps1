@@ -1044,10 +1044,12 @@ public static class IndependentAudit
             AddMenu.IsOpen = false; Drain();
 
             var items = Live(w).Reminders;
-            string longTitle = UiLanguage.T("Книга, минимум 10 минут", "Read a book for at least 10 minutes");
-            string duplicates = UiLanguage.T("Собрать вещи на завтра", "Get things ready for tomorrow");
+            string longTitle = UiLanguage.T("Синтетика: подготовить лист контрольной сверки",
+                "Synthetic task: prepare a verification worksheet");
+            string duplicates = UiLanguage.T("Пример: одинаковые названия", "Example: identical titles");
             var first = Item("long-first", true, "once", Now.AddMinutes(-1)); first.Title = longTitle;
-            var different = Item("other", true, "once", Now.AddMinutes(2)); different.Title = UiLanguage.T("Проветрить комнату", "Air out the room");
+            var different = Item("other", true, "once", Now.AddMinutes(2));
+            different.Title = UiLanguage.T("Проверить\nпример", "Check\nthe example");
             var once = Item("duplicate-once", true, "once", Now.AddMinutes(3)); once.Title = duplicates;
             var series = Item("duplicate-series", true, "daily", Now.AddMinutes(3)); series.Title = duplicates;
             var tea = Item("later", true, "once", Now.AddMinutes(4)); tea.Title = UiLanguage.T("Поставить чайник", "Put the kettle on");
@@ -1064,6 +1066,9 @@ public static class IndependentAudit
             var board = (FreeCanvasBoard)Get(w, "_canvasBoard");
             Assert(board != null && !board.IsTemporaryLayout, "Main free canvas was not mounted");
             string shots = Environment.GetEnvironmentVariable("APPSHELF_WIDGET_CI_IMAGES");
+            var originalCard = ReminderCard(ws);
+            var originalRow = WidgetControl<Grid>(originalCard, "row");
+            var outer = ws.CanvasCards()[0].Value;
             MainWindow.ReminderWidgetCard card = null;
             ScrollViewer viewport = null;
             Grid firstRow = null;
@@ -1075,6 +1080,8 @@ public static class IndependentAudit
                 Assert(candidate != null && board.CommitPlacement(key, candidate), "Real canvas resize rejected " + size.Item1);
                 Drain();
                 card = ReminderCard(ws); card.UpdateLayout();
+                Assert(Object.ReferenceEquals(originalCard, card) && card.BorderThickness == new Thickness(0) &&
+                    outer.BorderThickness == new Thickness(1), "Resize replaced the widget or left a second outline");
                 var header = WidgetControl<DockPanel>(card, "header");
                 var open = WidgetControl<Button>(card, "open");
                 var progress = WidgetControl<TextBlock>(card, "progress");
@@ -1096,45 +1103,113 @@ public static class IndependentAudit
                     Math.Abs(track.Top - top.Bottom) <= 2 &&
                     Math.Abs(bar.ColumnDefinitions[0].ActualWidth / bar.ActualWidth - 0.4) < 0.025,
                     "Header commands overlap or 3-DIP progress/rate is wrong at " + size.Item1);
-                firstRow = WidgetControl<Grid>(card, "row");
+                var taskRows = Controls<Grid>(card).FindAll(x => AutomationProperties.GetAutomationId(x) == "reminder-widget-row");
+                firstRow = taskRows[0];
+                Assert(Object.ReferenceEquals(firstRow, originalRow) && taskRows.Count == 6 &&
+                    taskRows.TrueForAll(r => Math.Abs(r.ActualHeight - 24) < 0.5), "Rows reflowed or do not have one height");
                 var firstTitle = WidgetControl<TextBlock>(firstRow, "title");
                 var time = WidgetControl<TextBlock>(firstRow, "time");
+                var mark = WidgetControl<CheckBox>(firstRow, "check");
                 var message = WidgetControl<Button>(firstRow, "open-row");
+                var hint = firstTitle.ToolTip as ToolTip;
+                var hintText = hint == null ? null : hint.Content as TextBlock;
                 Rect titleRect = WidgetBounds(firstTitle, firstRow), timeRect = WidgetBounds(time, firstRow);
-                Assert(firstTitle.Text == longTitle && firstTitle.TextWrapping == TextWrapping.Wrap &&
-                    time.Text == "23:51" && Math.Abs(timeRect.Top - titleRect.Top) < 3 && titleRect.Right <= timeRect.Left + 1 &&
+                Assert(Object.ReferenceEquals(originalRow, firstRow) && firstTitle.Text == longTitle && firstTitle.FontSize == 13 &&
+                    firstTitle.TextWrapping == TextWrapping.NoWrap && firstTitle.TextTrimming == TextTrimming.CharacterEllipsis &&
+                    firstTitle.ActualHeight <= 20 && hintText != null && hintText.Text == "23:51 · " + longTitle &&
+                    hintText.TextWrapping == TextWrapping.Wrap && AutomationProperties.GetName(firstTitle) == longTitle,
+                    "The original title, fixed single line or full hover text was lost at " + size.Item1);
+                var secondTitle = WidgetControl<TextBlock>(taskRows[1], "title");
+                var secondTime = WidgetControl<TextBlock>(taskRows[1], "time");
+                Assert(secondTitle.Text == different.Title.Replace('\n', ' ') &&
+                    ((TextBlock)((ToolTip)secondTitle.ToolTip).Content).Text.EndsWith(different.Title) &&
+                    ((SolidColorBrush)secondTime.Foreground).Color.G < ((SolidColorBrush)secondTitle.Foreground).Color.G,
+                    "Line breaks changed the stored/accessible title, or future time is not visually secondary");
+                Assert(time.Text == "23:51" && time.TextAlignment == TextAlignment.Right &&
+                    Math.Abs(timeRect.Top - titleRect.Top) < 3 && titleRect.Right <= timeRect.Left + 1 &&
+                    Math.Abs(timeRect.Right - firstRow.ActualWidth) <= 2 &&
                     time.Foreground == FluentUi.Amber && AutomationProperties.GetItemStatus(firstRow) == UiLanguage.T("Просрочено", "Overdue") &&
                     message.Opacity == 0 && !message.IsHitTestVisible && message.Focusable,
-                    "Wrapped row/time/late a11y/quiet action wrong at " + size.Item1);
+                    "Trailing clock, overdue style or the hidden action was clipped at " + size.Item1);
+                mark.ApplyTemplate(); mark.UpdateLayout();
+                var ring = mark.Template.FindName("Ring", mark) as Border;
+                Assert(ring != null && ring.ActualWidth >= 16 && ring.ActualWidth <= 18 &&
+                    ring.ActualHeight == ring.ActualWidth && mark.ActualWidth >= 24 && mark.ActualHeight >= 24 &&
+                    mark.Focusable && mark.IsTabStop,
+                    "Small completion circle reduced the real click/focus target");
+                var corner = mark.TranslatePoint(new Point(2, 2), card);
+                var hit = card.InputHitTest(corner) as DependencyObject;
+                Assert(hit != null && (Object.ReferenceEquals(hit, mark) || mark.IsAncestorOf(hit)),
+                    "The checkbox does not accept clicks outside the painted ring");
+
+                double fullWidth = new FormattedText(longTitle, CultureInfo.GetCultureInfo(language), firstTitle.FlowDirection,
+                    new Typeface(firstTitle.FontFamily, firstTitle.FontStyle, firstTitle.FontWeight, firstTitle.FontStretch),
+                    firstTitle.FontSize, firstTitle.Foreground, VisualTreeHelper.GetDpi(firstTitle).PixelsPerDip)
+                    .WidthIncludingTrailingWhitespace;
                 if (size.Item1 == "compact")
                 {
-                    Assert(card.ActualHeight >= 100 && card.ActualHeight <= 126 && firstTitle.ActualHeight > 27 &&
+                    Assert(card.ActualHeight >= 100 && card.ActualHeight <= 126 && titleRect.Width + 2 < fullWidth &&
                         viewport.ScrollableHeight > 0 && viewport.ViewportHeight > 45,
-                        "Solo widget cannot shrink or keep an accessible list: " + card.RenderSize + ", title=" +
-                        firstTitle.ActualHeight + ", viewport=" + viewport.ViewportHeight);
+                        "Compact slot cannot trim its title or keep an accessible list: " + card.RenderSize +
+                        ", title=" + titleRect.Width + ", full=" + fullWidth + ", viewport=" + viewport.ViewportHeight);
                     viewport.ScrollToBottom(); Drain();
                     Assert(viewport.VerticalOffset > 0 && WidgetBounds(header, card) == top && WidgetBounds(bar, card) == track,
                         "Scrolling moved the pinned header/bar");
-                    var rows = Controls<Grid>(card).FindAll(x => AutomationProperties.GetAutomationId(x) == "reminder-widget-row");
-                    Assert(rows.Count == 6 && WidgetControl<TextBlock>(rows[5], "title").Text == last.Title &&
-                        WidgetBounds(rows[5], card).Bottom <= WidgetBounds(viewport, card).Bottom + 1,
+                    Assert(WidgetControl<TextBlock>(taskRows[5], "title").Text == last.Title &&
+                        WidgetBounds(taskRows[5], card).Bottom <= WidgetBounds(viewport, card).Bottom + 1,
                         "Last sorted task wasn't reachable through the list");
                     viewport.ScrollToTop(); Drain();
                 }
+                if (size.Item1 == "wide")
+                    Assert(titleRect.Width >= fullWidth, "Wider space did not reveal the whole title on the same row");
                 if (language == UiLanguage.Russian && !String.IsNullOrEmpty(shots))
                 {
                     Directory.CreateDirectory(shots);
-                    Picture(card, w.Background, shots, "reminder-widget-" + size.Item1);
+                    Picture(outer, w.Background, shots, "reminder-widget-" + size.Item1);
+                    if (size.Item1 == "compact")
+                    {
+                        hint.PlacementTarget = firstTitle;
+                        hint.IsOpen = true;
+                        try
+                        {
+                            Drain(); hint.UpdateLayout();
+                            Assert(hint.IsOpen && hint.ActualWidth > 100 && hint.ActualHeight > 18,
+                                "The real hover tooltip could not lay out");
+                            Picture(hint, FluentUi.SurfaceRaised, shots, "reminder-widget-full-title");
+                        }
+                        finally { hint.IsOpen = false; Drain(); }
+                    }
+                    if (size.Item1 == "wide")
+                    {
+                        var surface = (DockPanel)Get(w, "_mainBackgroundHost");
+                        Brush originalBackground = surface.Background;
+                        Brush light = FluentUi.Brush("#F4F7FB");
+                        surface.Background = light;
+                        try
+                        {
+                            Drain(); card.UpdateLayout();
+                            Assert(WidgetBounds(firstTitle, firstRow) == titleRect &&
+                                WidgetBounds(time, firstRow) == timeRect && card.Opacity == 1,
+                                "Light backdrop changed the labels or faded the entire widget");
+                            Picture(outer, light, shots, "reminder-widget-wide-light");
+                        }
+                        finally { surface.Background = originalBackground; Drain(); }
+                    }
                 }
                 Console.WriteLine("WPF reminder widget " + language + " " + size.Item1 + " " + card.RenderSize +
                     " list=" + viewport.ViewportHeight + " scroll=" + viewport.ScrollableHeight);
             }
             var rowAction = WidgetControl<Button>(firstRow, "open-row");
             Size original = firstRow.RenderSize;
+            var activeTitle = WidgetControl<TextBlock>(firstRow, "title");
+            var activeClock = WidgetControl<TextBlock>(firstRow, "time");
+            Rect stableTitle = WidgetBounds(activeTitle, firstRow), stableClock = WidgetBounds(activeClock, firstRow);
             Assert(!WidgetHits(rowAction, card), "An invisible row action intercepts input");
             WidgetMouse(firstRow, UIElement.MouseEnterEvent);
             Assert(rowAction.Opacity == 1 && rowAction.IsHitTestVisible && WidgetHits(rowAction, card) &&
-                original == firstRow.RenderSize, "WPF pointer enter did not reveal the row action at its real hit target");
+                original == firstRow.RenderSize && stableTitle == WidgetBounds(activeTitle, firstRow) &&
+                stableClock == WidgetBounds(activeClock, firstRow),
+                "WPF pointer enter did not reveal the row action at its real hit target without reflow");
             var wideHeader = WidgetControl<DockPanel>(card, "header");
             WidgetMouse(firstRow, UIElement.MouseLeaveEvent);
             Assert(rowAction.Opacity == 0 && !rowAction.IsHitTestVisible && !WidgetHits(rowAction, card),
@@ -1831,8 +1906,8 @@ public static class IndependentAudit
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (EN)", delegate { WeekPlanning(UiLanguage.English); });
         Case("Reminders widget: actual Add, all sizes, scroll, completion, editor, overdue, reload (RU)", delegate { WidgetDay(UiLanguage.Russian); });
         Case("Reminders widget: actual Add, all sizes, scroll, completion, editor, overdue, reload (EN)", delegate { WidgetDay(UiLanguage.English); });
-        Case("Reminders widget: compact canvas layout, hover/keyboard and exact occurrence (RU)", delegate { CompactWidgetLayout(UiLanguage.Russian); });
-        Case("Reminders widget: compact canvas layout, hover/keyboard and exact occurrence (EN)", delegate { CompactWidgetLayout(UiLanguage.English); });
+        Case("Reminders widget: one-line rows, narrow to wide, hover/keyboard and exact occurrence (RU)", delegate { CompactWidgetLayout(UiLanguage.Russian); });
+        Case("Reminders widget: one-line rows, narrow to wide, hover/keyboard and exact occurrence (EN)", delegate { CompactWidgetLayout(UiLanguage.English); });
         Case("recurrence icons: eight rules, quiet time, one-offs and narrow rows (RU)", delegate { RepeatIndicators(UiLanguage.Russian); });
         Case("recurrence icons: eight rules, quiet time, one-offs and narrow rows (EN)", delegate { RepeatIndicators(UiLanguage.English); });
         Case("adaptive panel settings order, visibility and save failure", PanelSettings);

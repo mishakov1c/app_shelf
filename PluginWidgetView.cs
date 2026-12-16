@@ -2038,6 +2038,10 @@ namespace AppShelf
         {
             private readonly MainWindow owner;
             private readonly Func<Action, bool> run;
+            private const double TaskHeight = 24;
+            private static readonly Lazy<ControlTemplate> CheckTemplate =
+                new Lazy<ControlTemplate>(delegate { return CreatePlanCheckTemplate(17); });
+            private static readonly Brush QuietTime = FluentUi.Brush("#98ADC5");
             private readonly DockPanel header = new DockPanel();
             private readonly Button add, overdue;
             private readonly TextBlock tally = Text("", 12, FluentUi.Green);
@@ -2068,9 +2072,8 @@ namespace AppShelf
                 UseLayoutRounding = true;
                 SetResourceReference(BackgroundProperty, PluginWidgetView.CardBrushKey);
                 CornerRadius = new CornerRadius(12);
-                Padding = new Thickness(5, 3, 5, 4);
-                BorderBrush = StrokeBrush;
-                BorderThickness = new Thickness(1);
+                // Use the workspace group's outline, not a second inset frame.
+                Padding = new Thickness(4, 2, 4, 3);
                 DockPanel body = new DockPanel();
                 Child = body;
                 AutomationProperties.SetAutomationId(header, "reminder-widget-header");
@@ -2139,13 +2142,24 @@ namespace AppShelf
                 rows.Children.Insert(0, notice);
             }
 
+            private static string RowTitle(string title)
+            {
+                // Old or synchronized titles can contain explicit line breaks.
+                // Keep the original for the tooltip, names and reminder data.
+                return (title ?? "").Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ')
+                    .Replace('\u000b', ' ').Replace('\u000c', ' ').Replace('\u0085', ' ')
+                    .Replace('\u2028', ' ').Replace('\u2029', ' ');
+            }
+
             private FrameworkElement TaskRow(PlanSlot slot, DateTime now)
             {
-                Grid row = new Grid { MinHeight = 25, Background = Brushes.Transparent };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(25) });
+                Grid row = new Grid { Height = TaskHeight, Background = Brushes.Transparent };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(TaskHeight) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                // Leave room for the focus/hover action without moving the title
+                // or the trailing clock when the action becomes visible.
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(21) });
                 AutomationProperties.SetAutomationId(row, "reminder-widget-row");
                 string time = slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture);
                 bool late = slot.Due <= now;
@@ -2153,8 +2167,8 @@ namespace AppShelf
                 string lateStatus = late ? UiLanguage.T("Просрочено", "Overdue") : "";
                 AutomationProperties.SetName(row, description);
                 AutomationProperties.SetItemStatus(row, lateStatus);
-                CheckBox mark = new CheckBox { Template = PlanCheckTemplate.Value, IsEnabled = owner._remindersCanSave,
-                    Width = 24, Height = 25, VerticalAlignment = VerticalAlignment.Top,
+                CheckBox mark = new CheckBox { Template = CheckTemplate.Value, IsEnabled = owner._remindersCanSave,
+                    Width = TaskHeight, Height = TaskHeight, VerticalAlignment = VerticalAlignment.Center,
                     Cursor = Cursors.Hand, ToolTip = UiLanguage.T("Выполнить: ", "Complete: ") + description };
                 AutomationProperties.SetName(mark, (string)mark.ToolTip);
                 AutomationProperties.SetItemStatus(mark, lateStatus);
@@ -2173,28 +2187,38 @@ namespace AppShelf
                 };
                 row.Children.Add(mark);
 
-                TextBlock title = Text(slot.Expected.Title, 13, late ? FluentUi.Amber : WhiteBrush);
-                title.TextWrapping = TextWrapping.Wrap;
-                title.VerticalAlignment = VerticalAlignment.Top;
-                title.Margin = new Thickness(2, 3, 2, 2);
-                title.ToolTip = description;
+                TextBlock title = Text(RowTitle(slot.Expected.Title), 13, late ? FluentUi.Amber : WhiteBrush);
+                title.TextWrapping = TextWrapping.NoWrap;
+                title.TextTrimming = TextTrimming.CharacterEllipsis;
+                title.Margin = new Thickness(2, 0, 1, 0);
+                // Accessible text remains complete even when the title is
+                // visually ellipsized. Wrap the hover text, not the row.
+                Brush hintText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : WhiteBrush;
+                TextBlock hint = Text(description, 13, hintText);
+                hint.MaxWidth = 290;
+                hint.TextWrapping = TextWrapping.Wrap;
+                title.ToolTip = new ToolTip {
+                    Content = hint, Padding = new Thickness(7, 5, 7, 5),
+                    Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : FluentUi.SurfaceRaised,
+                    BorderBrush = StrokeBrush, Foreground = hintText
+                };
                 AutomationProperties.SetAutomationId(title, "reminder-widget-title");
+                AutomationProperties.SetName(title, slot.Expected.Title);
                 Grid.SetColumn(title, 1);
                 row.Children.Add(title);
-                TextBlock clock = Text(time, 11, late ? FluentUi.Amber : MutedBrush);
-                clock.VerticalAlignment = VerticalAlignment.Top;
+                TextBlock clock = Text(time, 11, late ? FluentUi.Amber : QuietTime);
                 clock.TextAlignment = TextAlignment.Right;
-                clock.Margin = new Thickness(0, 4, 1, 0);
-                Grid.SetColumn(clock, 2);
+                clock.Margin = new Thickness(0, 0, 1, 0);
+                Grid.SetColumn(clock, 3);
                 AutomationProperties.SetAutomationId(clock, "reminder-widget-time");
                 row.Children.Add(clock);
 
-                Button show = Command("open-row", UiLanguage.T("Открыть в напоминаниях: ", "Open in Reminders: ") + description, 23);
+                Button show = Command("open-row", UiLanguage.T("Открыть в напоминаниях: ", "Open in Reminders: ") + description, 22);
                 show.Content = Text("↗", 13, AccentBrush);
-                show.VerticalAlignment = VerticalAlignment.Top;
+                show.VerticalAlignment = VerticalAlignment.Center;
                 show.Opacity = 0;
                 show.IsHitTestVisible = false;
-                Grid.SetColumn(show, 3);
+                Grid.SetColumn(show, 2);
                 row.Children.Add(show);
                 bool pointerInside = false, keyboardInside = false;
                 Action affordance = delegate
