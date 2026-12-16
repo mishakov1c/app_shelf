@@ -64,6 +64,9 @@ public static class DisplayModesProbe
             WindowHeight = 505 };
         config.Items.Add(new AppItem { Name = "Synthetic local folder", Path = path, Kind = "folder" });
         ConfigStore.Save(config);
+        var jsonStore = Activator.CreateInstance(Product.GetType("AppShelf.JsonReminderStore",true),Instance,
+            null,new object[] { Path.Combine(path,"reminders.json") },null);
+        ProductCall("ReminderStore","SelectBackend",jsonStore);
         var reminders = new ReminderDocument();
         reminders.Reminders.Add(new ReminderItem { Id = EntryId, Title = "Synthetic later reminder", Active = true,
             Repeat = "once", DueLocal = ReminderStore.ToValue(DateTime.Today.AddDays(2).AddHours(10)) });
@@ -221,21 +224,41 @@ public static class DisplayModesProbe
 
     private static bool DeskStill(Window widget) { return widget != null && Desktop() == widget && widget.IsVisible; }
 
+    private static Drawing.Rectangle MoveInsideWorkArea(Window window, int x, int y)
+    {
+        Drawing.Rectangle work = Forms.Screen.FromHandle(Handle(window)).WorkingArea;
+        Drawing.Rectangle current = Bounds(window);
+        var positioned = new Drawing.Rectangle(work.Left + x,work.Top + y,current.Width,current.Height);
+        Assert(work.Contains(positioned) && (bool)ProductCall("ShelfDisplayNative","Place",Handle(window),positioned),
+            "Synthetic window does not fit the monitor work area");
+        Drain();
+        Assert(Bounds(window) == positioned, "Could not establish the saved-position fixture");
+        return positioned;
+    }
+
     private static void StartupRestore()
     {
         NewProfile("startup", "en-US"); Open();
         Assert((string)View("Mini").Header == "Mini panel" && Tray("Main").Text == "Main window", "English menu regressed");
         Choose("Desktop");
         Desktop().Width = 365; Desktop().Height = 414; Drain();
-        Drawing.Rectangle previousWidget = Bounds(Desktop());
+        Assert(Math.Abs(Desktop().ActualWidth - 365) < 4 && Math.Abs(Desktop().ActualHeight - 414) < 4,
+            "User resize did not establish the requested desktop widget size");
+        // A resize at the default right edge can leave part of the old window outside
+        // the work area. Save deliberately placed, fully visible geometry instead.
+        Drawing.Rectangle previousWidget = MoveInsideWorkArea(Desktop(),64,84);
         Choose("Mini");
-        Drawing.Rectangle previousMini = Bounds(Mini());
+        Drawing.Rectangle previousMini = MoveInsideWorkArea(Mini(),44,36);
         DisposeMain();
         Open(expectQuiet: true);
-        Assert(Mini().IsVisible && Desktop().IsVisible && Math.Abs(Desktop().ActualWidth - 365) < 4 &&
-            Math.Abs(Desktop().ActualHeight - 414) < 4 && Math.Abs(Bounds(Desktop()).X - previousWidget.X) < 5 &&
-            Math.Abs(Bounds(Desktop()).Y - previousWidget.Y) < 5 && Math.Abs(Bounds(Mini()).X - previousMini.X) < 5 &&
-            Math.Abs(Bounds(Mini()).Y - previousMini.Y) < 5, "Restart lost visible Mini, independent widget, or their geometry");
+        Assert(Mini() != null && Mini().IsVisible && Desktop() != null && Desktop().IsVisible,
+            "Restart lost visible Mini or independent widget");
+        Drawing.Rectangle widget = Bounds(Desktop()), compact = Bounds(Mini());
+        Assert(Math.Abs(Desktop().ActualWidth - 365) < 4 && Math.Abs(Desktop().ActualHeight - 414) < 4 &&
+            Math.Abs(widget.X - previousWidget.X) < 5 && Math.Abs(widget.Y - previousWidget.Y) < 5 &&
+            Math.Abs(compact.X - previousMini.X) < 5 && Math.Abs(compact.Y - previousMini.Y) < 5,
+            "Restart lost geometry. Desktop " + previousWidget + " -> " + widget +
+            " (DIPs " + Desktop().ActualWidth + " x " + Desktop().ActualHeight + "); Mini " + previousMini + " -> " + compact);
         var launchers = Find<WrapPanel>(Mini(), "FloatingLaunchers");
         var reminder = launchers.Children.OfType<Button>().Single(x =>
             System.Windows.Automation.AutomationProperties.GetName(x) == "Reminders");
@@ -388,22 +411,37 @@ public static class DisplayModesProbe
         }
     }
 
+    private static void CheckUpgradeProfile(string profile, string step)
+    {
+        string warning; bool canSave;
+        AppConfig config = ConfigStore.Load(out warning, out canSave);
+        Assert(canSave && config.Items.Count == 1 && config.Items[0].Name == "Synthetic local folder" &&
+            config.ShowWorkoutJournal && config.WindowPlacementSaved && Math.Abs(config.WindowWidth - 720) < 4,
+            step + " changed the seeded launcher item, settings or normal geometry: " + warning);
+        Assert(File.Exists(Path.Combine(profile,"reminders.sqlite")), step + " did not activate the profile's SQLite storage");
+        object backend = ProductCall("SqliteProfileReminderStore", "ForStartup", profile);
+        ProductCall("ReminderStore", "SelectBackend", backend);
+        object[] args = { null, false };
+        var reminders = (ReminderDocument)ProductCall("ReminderStore","ReadPersisted",args);
+        Assert((bool)args[1] && reminders.Reminders.Count == 1 && reminders.Reminders[0].Id == EntryId,
+            step + " did not retain the seeded reminder: " + args[0] + " / count " + reminders.Reminders.Count);
+        Assert(File.ReadAllText(JournalFile()) == JournalFixture &&
+            !File.Exists(Path.Combine(ConfigStore.LocalDataDirectory, "display-modes.json")),
+            step + " changed journal bytes or opted into another view");
+    }
+
     private static void Upgrade()
     {
         NewProfile("published-upgrade");
         string profile = ConfigStore.DirectoryPath;
-        ActualLaunch(published, profile);
-        ActualLaunch(Product.Location, profile);
         string warning; bool canSave;
-        AppConfig config = ConfigStore.Load(out warning, out canSave);
-        object backend = ProductCall("SqliteProfileReminderStore", "ForStartup", profile);
-        ProductCall("ReminderStore", "SelectBackend", backend);
-        string reminderWarning; bool remindersCanSave;
-        ReminderDocument reminders = ReminderStore.Load(out reminderWarning, out remindersCanSave);
-        Assert(canSave && remindersCanSave && config.Items.Single().Name == "Synthetic local folder" &&
-            config.ShowWorkoutJournal && config.WindowPlacementSaved && Math.Abs(config.WindowWidth - 720) < 4 &&
-            reminders.Reminders.Single().Id == EntryId && File.ReadAllText(JournalFile()) == JournalFixture &&
-            !File.Exists(Path.Combine(ConfigStore.LocalDataDirectory, "display-modes.json")), "Published beta.6 to candidate changed existing data or opted into another view");
+        ReminderDocument json = ReminderStore.Load(out warning,out canSave);
+        Assert(canSave && json.Reminders.Count == 1 && json.Reminders[0].Id == EntryId &&
+            File.Exists(Path.Combine(profile,"reminders.json")), "Profile-local JSON seed missing before any real executable");
+        ActualLaunch(published,profile);
+        CheckUpgradeProfile(profile,"Published beta.6");
+        ActualLaunch(Product.Location,profile);
+        CheckUpgradeProfile(profile,"Candidate");
     }
 
     private static void RunCase(string title, Action action)
