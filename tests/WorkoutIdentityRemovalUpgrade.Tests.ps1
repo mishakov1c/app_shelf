@@ -24,7 +24,7 @@ function Invoke-ProductProbe([string]$folder, [string]$phase, [string]$profile, 
     $refs = @('/r:System.dll', '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Runtime.Serialization.dll',
         '/r:System.Xaml.dll', '/r:System.IO.Compression.dll', '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll',
         "/r:$framework\WPF\WindowsBase.dll", "/r:$framework\WPF\PresentationFramework.dll", "/r:$framework\WPF\PresentationCore.dll")
-    & $csc @refs /nologo /target:exe /platform:anycpu /warnaserror+ /codepage:65001 "/out:$probe" "/r:$binary" "$PSScriptRoot\WorkoutJournalProbe.cs" "$PSScriptRoot\WorkoutIdentityRemovalUpgradeProbe.cs"
+    & $csc @refs /nologo /target:exe /platform:anycpu /warnaserror+ /codepage:65001 "/out:$probe" "/r:$binary" "$PSScriptRoot\WorkoutJournalProbe.cs" "$PSScriptRoot\WorkoutIdentityRemovalUpgradeProbe.cs" "$PSScriptRoot\WorkoutPerSetUpgradeProbe.cs"
     if ($LASTEXITCODE -ne 0) { throw "Could not compile the $phase probe against actual AppShelf ($baseline)." }
     & $probe $phase $profile $baseline
     if ($LASTEXITCODE -ne 0) { throw "Actual AppShelf diary upgrade from $baseline failed: $phase." }

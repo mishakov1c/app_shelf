@@ -57,7 +57,7 @@ namespace AppShelf.Workouts
             Check(one.Find(Item).UpdatedAtUtc.EndsWith(".123456789Z") && one.Exercises.Single().Name == "Пример A",
                 "stable exact timestamp and historical exercise catalog");
             Draft local = Draft.Edit(one.Find(Item), CultureInfo.InvariantCulture);
-            local.Rows[0].Cells[0] = "13";
+            local.Rows[0].Sets[0].Reps = "13";
             string id;
             Journal changed = one.Save(local, DateTime.UtcNow, out id);
             var revised = Graph(a).Record(id, changed.Find(id)).Pending.Single();
@@ -159,7 +159,7 @@ namespace AppShelf.Workouts
             {
                 Draft draft = id == null ? new Draft(Day) : Draft.Edit(Store.Current.Find(id), CultureInfo.InvariantCulture);
                 draft.Rows[0].Name = name;
-                draft.Rows[0].Cells[0] = reps;
+                draft.Rows[0].Sets[0].Reps = reps;
                 draft.Rest = "1:30";
                 Journal next = Store.Current.Save(draft, DateTime.UtcNow, out id);
                 Vault.Edit(next,id,false);
@@ -184,9 +184,9 @@ namespace AppShelf.Workouts
             var a = new Device(pa);
             var b = new Device(pb);
             Draft seed = new Draft(Day); seed.Rest = "1:30";
-            seed.Rows[0].Name = "Synthetic motion"; seed.Rows[0].Cells[0] = "5";
-            seed.Rows[0].Cells[1] = "7"; seed.Rows[0].Cells[2] = "9";
-            seed.Rows[1].Name = "Other motion"; seed.Rows[1].Cells[0] = "31";
+            seed.Rows[0].Name = "Synthetic motion"; seed.Rows[0].Sets[0].Reps = "5";
+            seed.Rows[0].Sets[1].Reps = "7"; seed.Rows[0].Sets[2].Reps = "9";
+            seed.Rows[1].Name = "Other motion"; seed.Rows[1].Sets[0].Reps = "31";
             string id;
             var original = a.Store.Current.Save(seed,DateTime.UtcNow,out id);
             string mixed = Json(original)
@@ -199,7 +199,7 @@ namespace AppShelf.Workouts
             Draft removal = Draft.Edit(a.Store.Current.Find(id),CultureInfo.InvariantCulture);
             removal.RemoveSet(removal.Rows[0],1);
             Draft parallel = Draft.Edit(b.Store.Current.Find(id),CultureInfo.InvariantCulture);
-            parallel.Rows[0].Cells[0] = "13";
+            parallel.Rows[0].Sets[0].Reps = "13";
             Check(a.Store.Current.Find(id).Entries[0].Sets.Count == 3 && cloud.Writes == 1,
                 "unsaved removal stays absent from storage and outbox");
             string sameA, sameB;
