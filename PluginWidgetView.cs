@@ -10,6 +10,11 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Shell;
+using System.Windows.Threading;
+using Drawing = System.Drawing;
+using Forms = System.Windows.Forms;
 
 namespace AppShelf
 {
@@ -2934,21 +2939,234 @@ namespace AppShelf
     public sealed partial class MainWindow
     {
         private FloatingShelfView _miniShelf, _desktopShelf;
-        private System.Windows.Threading.DispatcherTimer _floatingClock;
+        private DispatcherTimer _floatingClock;
+        private ShelfDisplayPreferences _displayPreferences;
+        private bool _startDisplayInTray, _displayStartupRestored, _displaySwitching, _displayClosing;
+
+        private enum ShelfViewCommand { Main, Mini, Desktop, Fullscreen }
+        private readonly Dictionary<ShelfViewCommand, MenuItem> _viewCommands = new Dictionary<ShelfViewCommand, MenuItem>();
+        private readonly Dictionary<ShelfViewCommand, Forms.ToolStripMenuItem> _trayViewCommands =
+            new Dictionary<ShelfViewCommand, Forms.ToolStripMenuItem>();
+
+        private static string ViewLabel(ShelfViewCommand command)
+        {
+            switch (command)
+            {
+                case ShelfViewCommand.Main: return UiLanguage.T("Главное окно", "Main window");
+                case ShelfViewCommand.Mini: return UiLanguage.T("Мини-панель", "Mini panel");
+                case ShelfViewCommand.Desktop: return UiLanguage.T("Виджет рабочего стола", "Desktop widget");
+                default: return UiLanguage.T("Полноэкранный режим", "Fullscreen");
+            }
+        }
+
+        private bool HasDisplayTray { get { return _trayIcon != null && _trayIcon.Visible && _trayIcon.Icon != null; } }
+        private bool CanChangeDisplay
+        {
+            get { return !_displayClosing && !_displaySwitching && !_explicitExitRequested && !_sessionEnding && !ComponentDispatcher.IsThreadModal; }
+        }
 
         private void AddFloatingViewCommands(ItemsControl menu)
         {
             var views = new MenuItem { Header = UiLanguage.T("Вид", "View"), Tag = "FloatingViews" };
-            views.Items.Add(MenuAction(UiLanguage.T("Мини-панель", "Mini panel"), delegate { OpenFloatingShelf(false); }));
-            views.Items.Add(MenuAction(UiLanguage.T("Виджет рабочего стола", "Desktop widget"), delegate { OpenFloatingShelf(true); }));
+            foreach (ShelfViewCommand command in Enum.GetValues(typeof(ShelfViewCommand)))
+            {
+                ShelfViewCommand captured = command;
+                if (command == ShelfViewCommand.Fullscreen) views.Items.Add(new Separator());
+                var item = MenuAction(ViewLabel(command), delegate { ExecuteViewCommand(captured); });
+                item.Tag = "ShelfView" + command;
+                item.IsCheckable = true;
+                if (command == ShelfViewCommand.Fullscreen) item.InputGestureText = "F11";
+                _viewCommands.Add(command, item);
+                views.Items.Add(item);
+            }
+            views.SubmenuOpened += delegate { RefreshViewCommands(); };
             menu.Items.Add(views);
         }
 
-        private void OpenFloatingShelf(bool desktop)
+        private void AddTrayDisplayCommands(Forms.ContextMenuStrip menu)
+        {
+            var views = new Forms.ToolStripMenuItem(UiLanguage.T("Вид", "View")) { Name = "AppShelfTrayView" };
+            foreach (ShelfViewCommand command in Enum.GetValues(typeof(ShelfViewCommand)))
+            {
+                ShelfViewCommand captured = command;
+                if (command == ShelfViewCommand.Fullscreen) views.DropDownItems.Add(new Forms.ToolStripSeparator());
+                var item = new Forms.ToolStripMenuItem(ViewLabel(command)) { Name = "AppShelfTrayView" + command };
+                item.Click += delegate { ExecuteViewCommand(captured); };
+                _trayViewCommands.Add(command, item);
+                views.DropDownItems.Add(item);
+            }
+            menu.Opening += delegate { RefreshViewCommands(); };
+            menu.Items.Add(views);
+        }
+
+        private bool DisplayChecked(ShelfViewCommand command)
+        {
+            switch (command)
+            {
+                case ShelfViewCommand.Main: return IsVisible;
+                case ShelfViewCommand.Mini: return _miniShelf != null && _miniShelf.IsVisible;
+                case ShelfViewCommand.Desktop: return _desktopShelf != null && _desktopShelf.IsVisible;
+                default: return _fullscreenRestore != null;
+            }
+        }
+
+        private void RefreshViewCommands()
+        {
+            bool miniAvailable = HasDisplayTray;
+            foreach (var entry in _viewCommands)
+            {
+                entry.Value.IsChecked = DisplayChecked(entry.Key);
+                if (entry.Key == ShelfViewCommand.Mini) entry.Value.IsEnabled = miniAvailable;
+            }
+            foreach (var entry in _trayViewCommands)
+            {
+                entry.Value.Checked = DisplayChecked(entry.Key);
+                if (entry.Key == ShelfViewCommand.Mini) entry.Value.Enabled = miniAvailable;
+            }
+        }
+
+        private void ExecuteViewCommand(ShelfViewCommand command)
+        {
+            if (CanChangeDisplay)
+            {
+                switch (command)
+                {
+                    case ShelfViewCommand.Main: ShowPanel(); break;
+                    case ShelfViewCommand.Mini: ShowMiniShelf(); break;
+                    case ShelfViewCommand.Desktop:
+                        if (_desktopShelf == null) TryShowDesktopShelf(true);
+                        else _desktopShelf.Close();
+                        break;
+                    case ShelfViewCommand.Fullscreen: ToggleShelfFullscreen(); break;
+                }
+            }
+            RefreshViewCommands(); // Also reset the WPF check if a modal dialog prevented a switch.
+        }
+
+        private void RememberDisplay(bool mini, bool hidden, bool desktop)
+        {
+            if (_displayPreferences.Mini == mini && _displayPreferences.Hidden == hidden && _displayPreferences.Desktop == desktop) return;
+            _displayPreferences.Mini = mini;
+            _displayPreferences.Hidden = hidden;
+            _displayPreferences.Desktop = desktop;
+            _displayPreferences.Save();
+        }
+
+        private void RestoreDisplayAtStartup()
+        {
+            if (_displayStartupRestored) return;
+            _displayStartupRestored = true;
+            if (_startupHidePending)
+            {
+                _startupHidePending = false;
+                if (HasDisplayTray) Hide();
+                else ShowMainDisplayWindow(); // No tray icon: always leave a way back.
+            }
+            if (_displayPreferences.Desktop) TryShowDesktopShelf(false);
+            if (!_startDisplayInTray && !_displayPreferences.Hidden && _displayPreferences.Mini && HasDisplayTray)
+                ShowMiniShelf();
+            RefreshViewCommands();
+        }
+
+        private void ShowSelectedDisplay()
+        {
+            if (!CanChangeDisplay) return;
+            if (_displayPreferences.Mini && HasDisplayTray) ShowMiniShelf();
+            else ShowPanel();
+        }
+
+        private void ShowMainDisplayWindow()
+        {
+            ShowInTaskbar = true;
+            ShowActivated = true;
+            if (WindowState == WindowState.Minimized)
+                WindowState = _fullscreenRestore == null && _lastNonMinimizedWasMaximized ? WindowState.Maximized : WindowState.Normal;
+            if (!IsVisible) Show();
+            ApplyMainTopmost();
+            Activate();
+            _search.Focus();
+        }
+
+        private void SelectMainDisplay()
+        {
+            if (!CanChangeDisplay) return;
+            _displaySwitching = true;
+            try
+            {
+                if (_miniShelf != null) _miniShelf.Close();
+                ShowMainDisplayWindow();
+                RememberDisplay(false, false, _displayPreferences.Desktop);
+            }
+            finally { _displaySwitching = false; RefreshViewCommands(); }
+        }
+
+        private void ShowMiniShelf()
+        {
+            if (!CanChangeDisplay || !HasDisplayTray) return;
+            _displaySwitching = true;
+            try
+            {
+                // Fullscreen never carries over to the minimal view.
+                ExitShelfFullscreen();
+                if (IsVisible) HideMainDisplay();
+                OpenFloatingShelf(false, true);
+                RememberDisplay(true, false, _displayPreferences.Desktop);
+            }
+            catch (Exception error)
+            {
+                ConfigStore.Log(error);
+                if (_miniShelf != null) _miniShelf.Close();
+                ShowMainDisplayWindow();
+                RememberDisplay(false, false, _displayPreferences.Desktop);
+            }
+            finally { _displaySwitching = false; RefreshViewCommands(); }
+        }
+
+        private void HideMiniShelfToTray()
+        {
+            if (!CanChangeDisplay || _miniShelf == null) return;
+            if (!HasDisplayTray) { ShowPanel(); return; }
+            // Closing a floating window flushes only its own local geometry.
+            _miniShelf.Close();
+        }
+
+        private void HideMainDisplay()
+        {
+            ExitShelfFullscreen();
+            if (_windowPlacementSaveTimer != null) _windowPlacementSaveTimer.Stop();
+            SaveWindowPlacement();
+            Hide();
+            RefreshViewCommands();
+        }
+
+        private void ToggleSelectedDisplay()
+        {
+            if (!CanChangeDisplay) return;
+            if (IsVisible && IsActive && WindowState != WindowState.Minimized && HasDisplayTray)
+                HideMainDisplay();
+            else if (_miniShelf != null && _miniShelf.IsVisible && _miniShelf.IsActive) HideMiniShelfToTray();
+            else ShowSelectedDisplay();
+        }
+
+        private void TryShowDesktopShelf(bool activate)
+        {
+            try
+            {
+                OpenFloatingShelf(true, activate);
+                if (activate) RememberDisplay(_displayPreferences.Mini, _displayPreferences.Hidden, true);
+            }
+            catch (Exception error)
+            {
+                ConfigStore.Log(error);
+                if (_desktopShelf != null) _desktopShelf.Close();
+            }
+        }
+
+        private void OpenFloatingShelf(bool desktop, bool activate)
         {
             var existing = desktop ? _desktopShelf : _miniShelf;
-            if (existing != null) { existing.Activate(); return; }
-            var view = new FloatingShelfView(this, desktop);
+            if (existing != null) { if (activate) existing.Activate(); return; }
+            var view = new FloatingShelfView(this, desktop) { ShowActivated = activate };
             if (desktop) _desktopShelf = view;
             else _miniShelf = view;
             view.Closed += delegate
@@ -2956,11 +3174,19 @@ namespace AppShelf
                 if (desktop) _desktopShelf = null; else _miniShelf = null;
                 if (_desktopShelf == null && _miniShelf == null && _floatingClock != null)
                 { _floatingClock.Stop(); _floatingClock = null; }
+                if (_displayClosing || _displaySwitching) return;
+                if (desktop) RememberDisplay(_displayPreferences.Mini, _displayPreferences.Hidden, false);
+                else if (_displayPreferences.Mini)
+                {
+                    if (HasDisplayTray) RememberDisplay(true, true, _displayPreferences.Desktop);
+                    else ShowPanel();
+                }
+                RefreshViewCommands();
             };
             view.Show();
             if (_floatingClock == null)
             {
-                _floatingClock = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+                _floatingClock = new DispatcherTimer();
                 // No additional weather, music, reminder or timer polling.
                 _floatingClock.Tick += delegate { UpdateFloatingShelves("clock"); var timer = _floatingClock;
                     if (timer != null) timer.Interval = TimeSpan.FromSeconds(60 - DateTime.Now.Second); };
@@ -2977,8 +3203,144 @@ namespace AppShelf
 
         private void CloseFloatingShelves()
         {
+            _displayClosing = true;
+            // Exit closes the HWNDs without treating that as disabling their startup state.
             if (_miniShelf != null) _miniShelf.Close();
             if (_desktopShelf != null) _desktopShelf.Close();
+        }
+
+        private sealed class FullscreenRestore
+        {
+            internal Rect Normal;
+            internal bool Maximized;
+            internal WindowStyle Style;
+            internal ResizeMode Resize;
+            internal WindowChrome Chrome;
+            internal double MinWidth, MinHeight, MaxWidth, MaxHeight;
+            internal IntPtr TargetMonitor, NormalMonitor;
+            internal Drawing.Rectangle NormalPixels;
+        }
+
+        private FullscreenRestore _fullscreenRestore;
+        private bool _fullscreenTransition, _fullscreenRefreshQueued;
+
+        private void ApplyMainTopmost() { Topmost = _fullscreenRestore == null && _config.AlwaysOnTop; }
+
+        private void ToggleShelfFullscreen()
+        {
+            if (!CanChangeDisplay) return;
+            if (!IsVisible || WindowState == WindowState.Minimized) ShowPanel();
+            if (_fullscreenRestore != null) ExitShelfFullscreen();
+            else EnterShelfFullscreen();
+            RefreshViewCommands();
+        }
+
+        private void EnterShelfFullscreen()
+        {
+            if (_fullscreenRestore != null || !IsVisible || WindowState == WindowState.Minimized) return;
+            IntPtr handle = new WindowInteropHelper(this).Handle;
+            if (handle == IntPtr.Zero) return;
+            var state = new FullscreenRestore
+            {
+                // Read the desired monitor before restoring a maximized window.
+                TargetMonitor = ShelfDisplayNative.MonitorFor(handle),
+                Normal = WindowState == WindowState.Maximized ? RestoreBounds : new Rect(Left, Top, ActualWidth, ActualHeight),
+                Maximized = WindowState == WindowState.Maximized,
+                Style = WindowStyle, Resize = ResizeMode, Chrome = WindowChrome.GetWindowChrome(this),
+                MinWidth = MinWidth, MinHeight = MinHeight, MaxWidth = MaxWidth, MaxHeight = MaxHeight
+            };
+            if (!ConfigStore.IsValidGeometry(state.Normal.Left, state.Normal.Top, state.Normal.Width, state.Normal.Height)) return;
+            if (_windowPlacementSaveTimer != null) _windowPlacementSaveTimer.Stop();
+            _fullscreenRestore = state;
+            _fullscreenTransition = true;
+            try
+            {
+                if (state.Maximized) WindowState = WindowState.Normal;
+                state.NormalPixels = ShelfDisplayNative.WindowBounds(handle);
+                state.NormalMonitor = ShelfDisplayNative.MonitorFor(handle);
+                ApplyMainTopmost();
+                WindowChrome.SetWindowChrome(this, null);
+                WindowStyle = WindowStyle.None;
+                ResizeMode = ResizeMode.NoResize;
+                MinWidth = MinHeight = 0;
+                MaxWidth = MaxHeight = Double.PositiveInfinity;
+                if (!PlaceShelfFullscreen())
+                    throw new InvalidOperationException("Could not position AppShelf on the selected display.");
+                ShelfDisplayNative.MarkFullscreen(handle, true);
+            }
+            catch (Exception error) { ConfigStore.Log(error); ExitShelfFullscreen(); }
+            finally { _fullscreenTransition = false; }
+            QueueFullscreenMonitorRefresh(); // Apply once after layout or a DPI transition.
+        }
+
+        private bool PlaceShelfFullscreen()
+        {
+            FullscreenRestore state = _fullscreenRestore;
+            if (state == null || !IsVisible || WindowState == WindowState.Minimized) return false;
+            IntPtr handle = new WindowInteropHelper(this).Handle;
+            Drawing.Rectangle screen, work;
+            if (!ShelfDisplayNative.GetBounds(state.TargetMonitor, out screen, out work))
+            {
+                // A monitor can disappear while the window is fullscreen. Prefer
+                // the nearest surviving monitor, not the entire virtual desktop.
+                state.TargetMonitor = ShelfDisplayNative.MonitorFor(handle);
+                if (!ShelfDisplayNative.GetBounds(state.TargetMonitor, out screen, out work)) return false;
+            }
+            return ShelfDisplayNative.WindowBounds(handle) == screen || ShelfDisplayNative.Place(handle, screen);
+        }
+
+        private void QueueFullscreenMonitorRefresh()
+        {
+            if (_fullscreenRestore == null || _fullscreenTransition || _fullscreenRefreshQueued || Dispatcher.HasShutdownStarted) return;
+            _fullscreenRefreshQueued = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(delegate
+            {
+                _fullscreenRefreshQueued = false;
+                if (_displayClosing || _fullscreenRestore == null || !IsVisible || WindowState == WindowState.Minimized) return;
+                if (!PlaceShelfFullscreen()) ExitShelfFullscreen();
+                QueueCanvasMonitorRefresh();
+            }));
+        }
+
+        private void ExitShelfFullscreen()
+        {
+            FullscreenRestore state = _fullscreenRestore;
+            if (state == null) return;
+            _fullscreenTransition = true;
+            IntPtr handle = new WindowInteropHelper(this).Handle;
+            try
+            {
+                ShelfDisplayNative.MarkFullscreen(handle, false);
+                WindowState = WindowState.Normal;
+                WindowStyle = state.Style;
+                ResizeMode = state.Resize;
+                WindowChrome.SetWindowChrome(this, state.Chrome);
+                MaxWidth = state.MaxWidth; MaxHeight = state.MaxHeight;
+                MinWidth = state.MinWidth; MinHeight = state.MinHeight;
+
+                Drawing.Rectangle screen, work;
+                bool same = ShelfDisplayNative.GetBounds(state.NormalMonitor, out screen, out work);
+                if (!same) ShelfDisplayNative.GetBounds(ShelfDisplayNative.MonitorFor(handle), out screen, out work);
+                bool placed = !state.NormalPixels.IsEmpty && !work.IsEmpty &&
+                    ShelfDisplayNative.Place(handle, ShelfDisplayNative.RestoreBounds(state.NormalPixels, work, same));
+                if (!placed)
+                {
+                    // Preserve logical size/position as a last resort, even if
+                    // a session is ending while the monitor API is unavailable.
+                    Left = state.Normal.Left; Top = state.Normal.Top;
+                    Width = state.Normal.Width; Height = state.Normal.Height;
+                }
+                if (state.Maximized) WindowState = WindowState.Maximized;
+            }
+            finally
+            {
+                _fullscreenRestore = null;
+                _fullscreenTransition = false;
+                _lastNonMinimizedWasMaximized = state.Maximized;
+                ApplyMainTopmost();
+                QueueCanvasMonitorRefresh();
+                RefreshViewCommands();
+            }
         }
 
         internal sealed class FloatingShelfView : Window
@@ -3431,13 +3793,6 @@ namespace AppShelf
                 }
             }
 
-            private void MainWindowView()
-            {
-                if (!home.IsVisible) home.Show();
-                if (home.WindowState == WindowState.Minimized) home.WindowState = WindowState.Normal;
-                home.Activate();
-            }
-
             private void Configure(Button anchor)
             {
                 var menu = new ContextMenu();
@@ -3463,7 +3818,10 @@ namespace AppShelf
                     delegate { prefs.HideInactiveTimer = !prefs.HideInactiveTimer; Changed(); });
                 ToggleMenu(menu, UiLanguage.T("Скрывать неактивную музыку", "Hide inactive music"), prefs.HideInactiveMusic,
                     delegate { prefs.HideInactiveMusic = !prefs.HideInactiveMusic; Changed(); });
-                menu.Items.Add(home.MenuAction(UiLanguage.T("Закрыть", "Close"), Close));
+                if (desktop) menu.Items.Add(home.MenuAction(UiLanguage.T("Главное окно", "Main window"), home.ShowPanel));
+                menu.Items.Add(desktop
+                    ? home.MenuAction(UiLanguage.T("Закрыть виджет", "Close widget"), Close)
+                    : home.MenuAction(UiLanguage.T("Скрыть в трей", "Hide to tray"), home.HideMiniShelfToTray));
                 menu.PlacementTarget = anchor;
                 menu.IsOpen = true;
             }
@@ -3508,7 +3866,8 @@ namespace AppShelf
                 };
                 DockPanel.SetDock(grip, Dock.Left); bar.Children.Add(grip);
                 Button settings = null;
-                var main = Control("▣", UiLanguage.T("Главное окно", "Main window"), MainWindowView);
+                var main = Control("▣", UiLanguage.T("Вернуться в главное окно", "Return to main window"), home.ShowPanel);
+                main.Tag = "FloatingMain";
                 var right = new StackPanel { Orientation = Orientation.Horizontal };
                 if (!desktop)
                 {
@@ -3519,7 +3878,13 @@ namespace AppShelf
                     right.Children.Add(pin);
                 }
                 settings = Control("…", UiLanguage.T("Настроить состав", "Configure composition"), delegate { Configure(settings); });
-                right.Children.Add(settings); right.Children.Add(main);
+                right.Children.Add(settings);
+                if (!desktop) right.Children.Add(main);
+                var close = desktop
+                    ? Control("×", UiLanguage.T("Закрыть виджет", "Close widget"), Close)
+                    : Control("−", UiLanguage.T("Скрыть в трей", "Hide to tray"), home.HideMiniShelfToTray);
+                close.Tag = desktop ? "FloatingClose" : "FloatingHideToTray";
+                right.Children.Add(close);
                 DockPanel.SetDock(right, Dock.Right); bar.Children.Add(right);
                 var header = Text("", 11, muted);
                 header.TextTrimming = TextTrimming.CharacterEllipsis;

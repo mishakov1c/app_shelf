@@ -128,6 +128,8 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/appshelf-beta5-aggregate')) {
             $env:APPSHELF_CLOUD_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-cloud-developer-fixture'
           }
+          $env:APPSHELF_DISPLAY_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-display-modes'
+          $env:APPSHELF_DISPLAY_UPGRADE = '1'
           $env:APPSHELF_BACKGROUND_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-background-rotation'
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
@@ -199,6 +201,23 @@ jobs:
             $png = Join-Path $env:APPSHELF_REMINDER_CHIP_ARTIFACTS "reminder-indicator-$name.png"
             if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing synthetic reminder indicator screenshot: $name" }
           }
+
+          foreach ($name in @('main', 'mini', 'desktop', 'fullscreen')) {
+            $png = Join-Path $env:APPSHELF_DISPLAY_SHOTS "display-$name.png"
+            if (!(Test-Path -LiteralPath $png -PathType Leaf) -or (Get-Item -LiteralPath $png).Length -lt 300) {
+              throw "Missing synthetic WPF display screenshot: $name"
+            }
+          }
+
+      - name: Upload synthetic main, mini, desktop and fullscreen screenshots
+        if: >-
+          ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Display-Modes-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-display-modes/display-*.png
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload synthetic WPF reminder widget screenshots
         if: >-

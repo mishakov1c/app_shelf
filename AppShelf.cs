@@ -3874,10 +3874,12 @@ namespace AppShelf
 
             string warning;
             _config = ConfigStore.Load(out warning, out _canSave);
+            _displayPreferences = ShelfDisplayPreferences.Read();
+            _startDisplayInTray = startInTray;
             _tabataEngine.Reset(_config.TabataSettings ?? TabataIntervals.Standard);
             UiLanguage.BeginSession(_config.InterfaceLanguage, CultureInfo.CurrentUICulture.Name);
             Title = UiLanguage.T("AppShelf — быстрый запуск", "AppShelf — quick launcher");
-            Topmost = _config.AlwaysOnTop;
+            ApplyMainTopmost();
             RestoreWindowPlacement();
             _pomodoroRemaining = TimeSpan.FromMinutes(_config.PomodoroWorkMinutes);
             _countdownEngine = new CountdownTimerEngine(
@@ -3924,21 +3926,7 @@ namespace AppShelf
                     RenderTiles();
                 _windowPlacementTrackingReady = true;
                 RefreshCanvasMonitor();
-                if (_startupHidePending)
-                {
-                    _startupHidePending = false;
-                    if (_trayIcon != null && _trayIcon.Visible && _trayIcon.Icon != null)
-                        Hide();
-                    else
-                    {
-                        // Never strand a background process if Windows refused the tray icon.
-                        ShowInTaskbar = true;
-                        ShowActivated = true;
-                        WindowState = _lastNonMinimizedWasMaximized
-                            ? WindowState.Maximized : WindowState.Normal;
-                        Activate();
-                    }
-                }
+                RestoreDisplayAtStartup();
                 StartBackgroundRotation();
                 if (_weatherTimer == null) StartMonitors();
                 if (_config.MusicEnabled) ApplyMusicModule();
@@ -3953,9 +3941,10 @@ namespace AppShelf
             Closed += OnClosed;
             if (Application.Current != null)
                 Application.Current.SessionEnding += OnApplicationSessionEnding;
-            if (startInTray)
+            if (startInTray || (HasDisplayTray && (_displayPreferences.Mini || _displayPreferences.Hidden)))
             {
-                // No visible taskbar button or active window on Windows logon.
+                // Avoid briefly showing the main HWND or taskbar button when
+                // restoring a compact/tray session, including Windows logon.
                 // Wait for Loaded before hiding so background monitors still initialize.
                 _startupHidePending = true;
                 ShowActivated = false;
@@ -4340,7 +4329,7 @@ namespace AppShelf
                 if (!_canSave) { ShowSaveDisabled(); _pinMenuItem.IsChecked = _config.AlwaysOnTop; return; }
                 AppConfig pending = _config.Copy();
                 pending.AlwaysOnTop = _pinMenuItem.IsChecked;
-                if (SaveConfigChanges(pending)) Topmost = _config.AlwaysOnTop;
+                if (SaveConfigChanges(pending)) ApplyMainTopmost();
                 _pinMenuItem.IsChecked = _config.AlwaysOnTop;
             };
             quick.Items.Add(_pinMenuItem);
@@ -4549,6 +4538,12 @@ namespace AppShelf
 
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat) ToggleShelfFullscreen();
+                return;
+            }
             if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.O)
             {
                 AddFromDialog(); e.Handled = true;
@@ -4700,8 +4695,9 @@ namespace AppShelf
                 _trayIcon.Text = UiLanguage.T("AppShelf — быстрый запуск", "AppShelf — quick launcher");
                 Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
                 Forms.ToolStripMenuItem show = new Forms.ToolStripMenuItem(UiLanguage.T("Открыть AppShelf", "Open AppShelf")) { Name = "AppShelfTrayOpen" };
-                show.Click += delegate { ShowPanel(); };
+                show.Click += delegate { ShowSelectedDisplay(); };
                 menu.Items.Add(show);
+                AddTrayDisplayCommands(menu);
                 Forms.ToolStripMenuItem remindersMenu = new Forms.ToolStripMenuItem(UiLanguage.T("Напоминания", "Reminders"));
                 remindersMenu.Click += delegate { Dispatcher.BeginInvoke(new Action(ShowRemindersWindow)); };
                 menu.Items.Add(remindersMenu);
@@ -4723,7 +4719,7 @@ namespace AppShelf
                 };
                 menu.Items.Add(exit);
                 _trayIcon.ContextMenuStrip = menu;
-                _trayIcon.DoubleClick += delegate { ShowPanel(); };
+                _trayIcon.DoubleClick += delegate { ShowSelectedDisplay(); };
                 _trayIcon.BalloonTipClicked += OnNotificationBalloonClicked;
                 _trayIcon.Visible = true;
             }
@@ -4799,20 +4795,7 @@ namespace AppShelf
             }
         }
 
-        private void ShowPanel()
-        {
-            ShowInTaskbar = true;
-            ShowActivated = true;
-            if (!IsVisible) Show();
-            if (WindowState == WindowState.Minimized)
-            {
-                bool maximize = _lastNonMinimizedWasMaximized;
-                WindowState = maximize ? WindowState.Maximized : WindowState.Normal;
-            }
-            Activate();
-            Topmost = _config.AlwaysOnTop;
-            _search.Focus();
-        }
+        private void ShowPanel() { SelectMainDisplay(); }
 
         private void RestoreWindowPlacement()
         {
@@ -4916,6 +4899,11 @@ namespace AppShelf
         private void OnWindowGeometryChanged(object sender, EventArgs e)
         {
             QueueCanvasMonitorRefresh();
+            if (_fullscreenRestore != null || _fullscreenTransition)
+            {
+                QueueFullscreenMonitorRefresh();
+                return;
+            }
             if (!_windowPlacementTrackingReady || !_canSave || _windowPlacementSaveTimer == null)
                 return;
             _windowPlacementSaveTimer.Stop();
@@ -4927,13 +4915,14 @@ namespace AppShelf
             if (!_windowPlacementTrackingReady || !_canSave) return;
             try
             {
+                // Never save borderless monitor dimensions as normal window geometry.
                 // RestoreBounds retains last normal bounds even while minimized to tray.
-                Rect bounds = WindowState == WindowState.Normal
-                    ? new Rect(Left, Top, ActualWidth, ActualHeight)
-                    : RestoreBounds;
+                Rect bounds = _fullscreenRestore != null ? _fullscreenRestore.Normal :
+                    WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
                 if (!ConfigStore.IsValidGeometry(bounds.Left, bounds.Top,
                     bounds.Width, bounds.Height)) return;
-                bool maximized = WindowState == WindowState.Maximized ||
+                bool maximized = _fullscreenRestore != null ? _fullscreenRestore.Maximized :
+                    WindowState == WindowState.Maximized ||
                     (WindowState == WindowState.Minimized && _lastNonMinimizedWasMaximized);
                 AppConfig pending = _config.Copy();
                 pending.WindowLeft = bounds.Left;
@@ -4965,7 +4954,9 @@ namespace AppShelf
                 // Alt+F4 and the title-bar X both keep the application running.
                 // If the tray icon is unavailable, Close is allowed to exit.
                 e.Cancel = true;
+                ExitShelfFullscreen();
                 Hide();
+                RefreshViewCommands();
             }
             if (!e.Cancel && !_sessionEnding && _config != null && _config.ShowWorkoutJournal)
             {
@@ -4973,10 +4964,17 @@ namespace AppShelf
                 CheckWorkoutDraft(this, ref cancel);
                 e.Cancel = cancel;
             }
+            if (!e.Cancel && _fullscreenRestore != null)
+                ShelfDisplayNative.MarkFullscreen(new WindowInteropHelper(this).Handle, false);
         }
 
         private void OnWindowStateChanged(object sender, EventArgs e)
         {
+            if (_fullscreenRestore != null || _fullscreenTransition)
+            {
+                QueueFullscreenMonitorRefresh();
+                return;
+            }
             if (WindowState != WindowState.Minimized)
                 _lastNonMinimizedWasMaximized = WindowState == WindowState.Maximized;
             // Always use the ordinary Windows taskbar when the user minimizes.
@@ -5006,16 +5004,16 @@ namespace AppShelf
         private IntPtr GlobalHotKeyMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
             if (msg == 0x0218) BackgroundPowerEvent(wParam.ToInt32()); // WM_POWERBROADCAST
-            if (msg == 0x007E || msg == 0x02E0) QueueCanvasMonitorRefresh(); // WM_DISPLAYCHANGE / WM_DPICHANGED
+            if (msg == 0x007E || msg == 0x02E0) // WM_DISPLAYCHANGE / WM_DPICHANGED
+            {
+                QueueCanvasMonitorRefresh();
+                QueueFullscreenMonitorRefresh();
+                // Leave DPI messages unhandled so WPF still scales its content.
+            }
+            else if (msg == 0x001A) QueueFullscreenMonitorRefresh(); // WM_SETTINGCHANGE
             if (msg == WmHotkey && wParam.ToInt32() == HotKeyId)
             {
-                if (IsVisible && WindowState != WindowState.Minimized && IsActive)
-                {
-                    if (_windowPlacementSaveTimer != null) _windowPlacementSaveTimer.Stop();
-                    SaveWindowPlacement();
-                    Hide();
-                }
-                else ShowPanel();
+                ToggleSelectedDisplay();
                 handled = true;
             }
             return IntPtr.Zero;
@@ -11743,7 +11741,7 @@ namespace AppShelf
                     ? Visibility.Visible : Visibility.Collapsed;
                 if (!_config.ShowWorkoutJournal) CloseDisabledWorkoutJournal();
                 _pinMenuItem.IsChecked = _config.AlwaysOnTop;
-                Topmost = _config.AlwaysOnTop;
+                ApplyMainTopmost();
                 UpdateTileModeMenu();
                 ApplyRestingBackground();
                 ApplyPanelOpacity(_config.BottomPanelOpacity);
