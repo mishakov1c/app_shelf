@@ -45,6 +45,17 @@ internal static class FloatingCompositorProof
     private static extern int DwmFlush();
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+    private static extern int DwmGetFrameBounds(IntPtr hwnd, int attribute, out RectPx value, int size);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmIsCompositionEnabled(out int enabled);
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr region);
+    [DllImport("user32.dll")]
+    private static extern int GetWindowRgn(IntPtr hwnd, IntPtr region);
+
 
     private static void Require(bool ok, string message)
     { if (!ok) throw new InvalidOperationException(message); }
@@ -156,6 +167,25 @@ internal static class FloatingCompositorProof
             Drain(); DwmFlush(); Thread.Sleep(120); Drain(); DwmFlush();
             int backdrop;
             int attr = DwmGetWindowAttribute(hwnd, 38, out backdrop, sizeof(int));
+            int corner, composition;
+            int cornerResult = DwmGetWindowAttribute(hwnd, 33, out corner, sizeof(int));
+            int compositionResult = DwmIsCompositionEnabled(out composition);
+            var region = CreateRectRgn(0, 0, 0, 0);
+            int regionKind;
+            try { regionKind = GetWindowRgn(hwnd, region); }
+            finally { if (region != IntPtr.Zero) DeleteObject(region); }
+            var chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(view);
+            RectPx rawVisible;
+            int visibleResult = DwmGetFrameBounds(hwnd, 9, out rawVisible, Marshal.SizeOf(typeof(RectPx)));
+            var visible = Drawing.Rectangle.FromLTRB(rawVisible.Left, rawVisible.Top, rawVisible.Right, rawVisible.Bottom);
+            bool useVisible = visibleResult == 0 && visible.Width >= 24 && visible.Height >= 24 && area.Contains(visible);
+            if (!useVisible) visible = b;
+            Console.WriteLine("POLICY " + version + " " + part + " " + mode +
+                " dwmComposition=" + compositionResult + "/" + composition + " cornerPreference=" + cornerResult +
+                "/" + corner + " nativeRegion=" + regionKind + " chromeGlass=" +
+                (chrome == null ? "none" : chrome.GlassFrameThickness.ToString()) +
+                " active=" + view.IsActive + " windowBounds=" + b + " visibleBounds=" + visible +
+                " usesDwmVisibleBounds=" + useVisible);
             foreach (bool layered in new[] { false, true })
             {
                 using (var bmp = Grab(area, layered))
@@ -168,8 +198,9 @@ internal static class FloatingCompositorProof
                     int innerWidth = b.Width / 2 - 12, innerHeight = b.Height - 20;
                     int lc = MostCommon(bmp, margin + 8, margin + 10, innerWidth, innerHeight);
                     int rc = MostCommon(bmp, margin + b.Width / 2 + 4, margin + 10, innerWidth, innerHeight);
-                    int cornerL = Rgb(bmp.GetPixel(margin + 1, margin + 1));
-                    int cornerR = Rgb(bmp.GetPixel(margin + b.Width - 2, margin + 1));
+                    int cornerY = visible.Top - area.Top + 1;
+                    int cornerL = Rgb(bmp.GetPixel(visible.Left - area.Left + 1, cornerY));
+                    int cornerR = Rgb(bmp.GetPixel(visible.Right - area.Left - 2, cornerY));
                     string method = layered ? "captureblt" : "sourcecopy";
                     Console.WriteLine("VISUAL " + version + " " + part + " " + mode + " " + method +
                         " native=" + AutomationProperties.GetItemStatus(view) + " dwm=" + attr + "/" + backdrop +
@@ -197,6 +228,11 @@ internal static class FloatingCompositorProof
             Field(prefs, "Acrylic", mode != "dark-solid");
             changed.Invoke(window, null);
             Drain();
+            if (part == "desktop" && mode == "dark-restored")
+            {
+                window.Height += 30;
+                Drain();
+            }
             Console.WriteLine("TRACE " + version + " " + part + " " + mode + " before capture");
             Sample(window, part, mode);
         }

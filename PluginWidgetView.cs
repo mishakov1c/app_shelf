@@ -3370,6 +3370,7 @@ namespace AppShelf
             private readonly System.Windows.Threading.DispatcherTimer saveLater;
             private HwndSource contourSource;
             private readonly RoundedContour contour = new RoundedContour();
+            private readonly System.Windows.Shell.WindowChrome solidChrome, acrylicChrome;
             private TextBlock clock, date, weather, city, count, timer, music;
             private Button timerToggle;
             private StackPanel tasks;
@@ -3487,9 +3488,12 @@ namespace AppShelf
                     Width = prefs.Width; Height = prefs.Height;
                     // WindowChrome also owns a native resize region. Keep its rounding
                     // consistent with the client frame when it replaces the region.
-                    System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome
+                    solidChrome = new System.Windows.Shell.WindowChrome
                     { CaptionHeight = 0, ResizeBorderThickness = new Thickness(5), GlassFrameThickness = new Thickness(0),
-                        CornerRadius = frame.CornerRadius });
+                        CornerRadius = frame.CornerRadius };
+                    acrylicChrome = new System.Windows.Shell.WindowChrome
+                    { CaptionHeight = 0, ResizeBorderThickness = new Thickness(5), GlassFrameThickness = new Thickness(0) };
+                    System.Windows.Shell.WindowChrome.SetWindowChrome(this, solidChrome);
                 }
                 else MaxWidth = 460;
                 Topmost = !desktop && prefs.Pin;
@@ -3670,6 +3674,7 @@ namespace AppShelf
             private static readonly Lazy<ControlTemplate> FloatingCheckTemplate =
                 new Lazy<ControlTemplate>(delegate { return CreatePlanCheckTemplate(14); });
             private string materialState;
+            private bool useSolidContour = true, systemCornersRequested;
 
             private IntPtr ContourMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
             {
@@ -3683,7 +3688,7 @@ namespace AppShelf
 
             private void ApplyContour(bool refresh)
             {
-                if (contourSource == null) return;
+                if (!useSolidContour || contourSource == null) return;
                 IntPtr hwnd = contourSource.Handle;
                 if (hwnd == IntPtr.Zero) return;
                 double scaleX = 1, scaleY = 1;
@@ -3693,8 +3698,8 @@ namespace AppShelf
                     Matrix transform = source.CompositionTarget.TransformToDevice;
                     scaleX = transform.M11; scaleY = transform.M22;
                 }
-                // Clip the native window to the same rounded contour as its content.
-                // The WCA Acrylic surface and solid fallback follow this region.
+                // Only solid windows use an app-supplied region. A region can prevent
+                // Windows from rounding a system-backdrop window itself.
                 contour.Apply(hwnd, frame.CornerRadius.TopLeft, scaleX, scaleY, refresh);
             }
 
@@ -3722,6 +3727,17 @@ namespace AppShelf
                     int widthEllipse, int heightEllipse);
                 [System.Runtime.InteropServices.DllImport("gdi32.dll")]
                 private static extern bool DeleteObject(IntPtr obj);
+
+                internal void ClearOwned(IntPtr hwnd)
+                {
+                    if (applying || windowWithRegion != hwnd || hwnd == IntPtr.Zero) return;
+                    applying = true;
+                    try
+                    {
+                        if (SetWindowRgn(hwnd, IntPtr.Zero, true) != 0) windowWithRegion = IntPtr.Zero;
+                    }
+                    finally { applying = false; }
+                }
 
                 internal void Apply(IntPtr hwnd, double radius, double scaleX, double scaleY, bool refresh)
                 {
@@ -3779,20 +3795,70 @@ namespace AppShelf
                 byte alpha = (byte)Math.Round(prefs.TintPercent * 255.0 / 100);
                 string result = AcrylicMaterial.Apply(helper.Handle, prefs.Acrylic, light, tint, alpha);
                 var source = PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource;
-                bool acrylic = result == "accent";
+                bool acrylic = result == "dwm" || result == "legacy";
                 if (source != null && source.CompositionTarget != null)
                     source.CompositionTarget.BackgroundColor = acrylic ? Colors.Transparent : tint;
                 if (acrylic)
                 {
                     Background = Brushes.Transparent;
-                    // The native Acrylic already carries the selected tint.
-                    frame.Background = Brushes.Transparent;
+                    // Keep the published beta.10 tint contract: one tint layer.
+                    frame.Background = result == "dwm" ?
+                        new SolidColorBrush(Color.FromArgb(alpha, tint.R, tint.G, tint.B)) : Brushes.Transparent;
                 }
-                materialState = acrylic ? "Acrylic (Windows)" :
+                UpdateContourMode(helper.Handle, acrylic, result == "dwm");
+                materialState = acrylic ? (result == "dwm" ? "Acrylic (DWM)" : "Acrylic (Windows)") :
                     UiLanguage.T("Обычный фон: ", "Solid background: ") + MaterialReason(result);
                 AutomationProperties.SetItemStatus(this, materialState);
                 // Material changes can recreate the native surface without resizing.
                 ApplyContour(true);
+            }
+
+            private void UpdateContourMode(IntPtr hwnd, bool acrylic, bool systemBackdrop)
+            {
+                useSolidContour = !acrylic;
+                if (acrylic) contour.ClearOwned(hwnd);
+
+                // When WPF cannot use glass, WindowChrome still owns a region.
+                // Keep the original Acrylic Chrome's system radius binding and resize policy.
+                bool systemRound = systemBackdrop && (!desktop || SystemCorner.IsWpfGlassAvailable());
+                if (desktop)
+                {
+                    var chrome = acrylic ? acrylicChrome : solidChrome;
+                    var glass = systemRound ? System.Windows.Shell.WindowChrome.GlassFrameCompleteThickness : new Thickness(0);
+                    if (!chrome.GlassFrameThickness.Equals(glass)) chrome.GlassFrameThickness = glass;
+                    if (!Object.ReferenceEquals(System.Windows.Shell.WindowChrome.GetWindowChrome(this), chrome))
+                        System.Windows.Shell.WindowChrome.SetWindowChrome(this, chrome);
+                }
+                if (systemRound != systemCornersRequested && SystemCorner.SetPreference(hwnd, systemRound))
+                    systemCornersRequested = systemRound;
+            }
+
+            private static class SystemCorner
+            {
+                [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+                private static extern int DwmIsCompositionEnabled(out int enabled);
+                [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+                private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+                internal static bool IsWpfGlassAvailable()
+                {
+                    try
+                    {
+                        int enabled;
+                        return DwmIsCompositionEnabled(out enabled) == 0 && enabled != 0;
+                    }
+                    catch (EntryPointNotFoundException) { return false; }
+                }
+
+                internal static bool SetPreference(IntPtr hwnd, bool round)
+                {
+                    try
+                    {
+                        int preference = round ? 2 : 0; // DWMWCP_ROUND / DWMWCP_DEFAULT
+                        return DwmSetWindowAttribute(hwnd, 33, ref preference, sizeof(int)) == 0;
+                    }
+                    catch (EntryPointNotFoundException) { return false; }
+                }
             }
 
             private static string MaterialReason(string result)
@@ -3850,11 +3916,6 @@ namespace AppShelf
                         int none = 1;
                         DwmSetWindowAttribute(hwnd, 38, ref none, sizeof(int));
                     }
-                    if (build >= 22000)
-                    {
-                        int borderDefault = unchecked((int)0xFFFFFFFF);
-                        DwmSetWindowAttribute(hwnd, 34, ref borderDefault, sizeof(int));
-                    }
                     if (build >= 17763)
                         try { AccentApply(hwnd, new Accent()); } catch (EntryPointNotFoundException) { }
                     var clear = new Margins();
@@ -3881,33 +3942,22 @@ namespace AppShelf
                         {
                             Clear(hwnd, build); return "setting";
                         }
-                        // WCA supplies its own backdrop. Do not also extend a full
-                        // non-client sheet of glass outside the rounded client.
-                        var clientOnly = new Margins();
-                        if (DwmExtendFrameIntoClientArea(hwnd, ref clientOnly) != 0)
+                        // Do not gate on DwmIsCompositionEnabled: on Windows 8+
+                        // it can return FALSE to apps without the compatibility manifest.
+                        var extend = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+                        if (DwmExtendFrameIntoClientArea(hwnd, ref extend) != 0)
                         { Clear(hwnd, build); return "native"; }
-                        if (build >= 19041)
-                        {
-                            int dark = light ? 0 : 1;
-                            DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
-                        }
-                        if (build >= 22000)
-                        {
-                            // The rounded WPF frame draws the border; DWM must not draw a second one.
-                            int borderNone = unchecked((int)0xFFFFFFFE);
-                            DwmSetWindowAttribute(hwnd, 34, ref borderNone, sizeof(int));
-                        }
-                        // Retain the explained solid fallback if the native Accent effect cannot be requested.
                         if (build >= 22621)
-                            try
-                            {
-                                int none = 1;
-                                DwmSetWindowAttribute(hwnd, 38, ref none, sizeof(int));
-                            }
-                            catch (EntryPointNotFoundException) { }
+                        {
+                            try { AccentApply(hwnd, new Accent()); } catch (EntryPointNotFoundException) { }
+                            int theme = light ? 0 : 1;
+                            DwmSetWindowAttribute(hwnd, 20, ref theme, sizeof(int));
+                            int backdrop = 3; // DWMSBT_TRANSIENTWINDOW (Desktop Acrylic)
+                            if (DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int)) == 0) return "dwm";
+                        }
                         var accent = new Accent { State = 4, Flags = 2,
                             Color = unchecked((int)(((uint)alpha << 24) | ((uint)tint.B << 16) | ((uint)tint.G << 8) | tint.R)) };
-                        if (AccentApply(hwnd, accent)) return "accent";
+                        if (AccentApply(hwnd, accent)) return "legacy";
                     }
                     catch (Exception) { }
                     try { Clear(hwnd, build); } catch (Exception) { }
