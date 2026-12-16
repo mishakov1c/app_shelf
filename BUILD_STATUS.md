@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [⚪ Отменён](https://github.com/mishakov1c/app_shelf/actions/runs/49856636830) · release-beta: AppShelf 2.36.0-beta.11 · 2026-12-16 17:15 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49883389682) · release-beta: AppShelf 2.36.0-beta.11 · 2026-12-16 19:21 UTC | [⚪ Отменён](https://github.com/mishakov1c/app_shelf/actions/runs/49856636830) · release-beta: AppShelf 2.36.0-beta.11 · 2026-12-16 17:15 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49858398156) · test: compare native compact Acrylic surfaces · 2026-12-16 17:23 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49880733604) · test: run full regression with pinned beta.10 migration on the releas… · 2026-12-16 19:09 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
