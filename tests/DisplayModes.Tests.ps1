@@ -24,6 +24,24 @@ if ($env:APPSHELF_DISPLAY_UPGRADE -eq '1') {
         }
     } finally { $stream.Dispose(); $sha.Dispose() }
 }
+$currentPrior = ''
+if ($env:APPSHELF_FLOATING_UPGRADE -eq '1' -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+    $oldDir = Join-Path $dir 'public-beta10'
+    [void][IO.Directory]::CreateDirectory($oldDir)
+    $currentPrior = Join-Path $oldDir 'AppShelf.exe'
+    & curl.exe --fail --location --silent --show-error --max-time 45 --output $currentPrior 'https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.10/AppShelf.exe'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download the pinned beta.10 executable.' }
+    $asset = Get-Item -LiteralPath $currentPrior
+    $stream = [IO.File]::OpenRead($currentPrior)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
+        if ($asset.Length -ne 2140672 -or $asset.VersionInfo.ProductVersion -ne '2.36.0-beta.10' -or
+            $digest -ine 'e457ee8285a8754e31493bf50f5c30d7d2b5e01de1d5b2bbe4de43ae0608def9') {
+            throw 'Published beta.10 executable does not match the pinned release asset.'
+        }
+    } finally { $stream.Dispose(); $sha.Dispose() }
+}
 [void][Reflection.Assembly]::LoadFrom($exe)
 $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
 try {
@@ -42,6 +60,6 @@ try {
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }
     $method = $result.CompiledAssembly.GetType('DisplayModesProbe').GetMethod('Run')
     # Reflection needs CLR strings, not the pipeline's extended PSObject wrappers.
-    [object[]]$paths = @($dir.PSObject.BaseObject, $old.PSObject.BaseObject)
+    [object[]]$paths = @($dir.PSObject.BaseObject, $old.PSObject.BaseObject, $currentPrior.PSObject.BaseObject)
     if ($method.Invoke($null, $paths) -ne 0) { throw "Failed display-mode checks: $dir" }
 } finally { $provider.Dispose() }

@@ -2,13 +2,11 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.36.0.0")]
 [assembly: AssemblyFileVersion("2.36.0.0")]
-[assembly: AssemblyInformationalVersion("2.36.0-beta.10")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.10")]
+[assembly: AssemblyInformationalVersion("2.36.0-beta.11")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.11")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "В дневнике можно связать старые дубли упражнений. Одноимённые пользовательские упражнения не объединяются сами.\n" +
-    "Любой подход можно убрать через контекстное меню ячейки или Ctrl+Shift+Delete. Остальные результаты остаются на месте.\n" +
-    "Для проверки новых связей между ПК и телефоном нужна совместимая бета PocketHub.")]
+    "Исправлены углы мини-панели и виджета рабочего стола, в том числе с Acrylic. Настройки этих окон сохранены.\n" +
+    "Если Windows не поддерживает Acrylic в этих границах, используется обычный фон. Оформление главного окна не менялось.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Link older duplicate exercises in Workout Journal. Custom exercises with matching names are never merged automatically.\n" +
-    "Remove any set using its context menu or Ctrl+Shift+Delete. Other recorded results are kept.\n" +
-    "Testing new exercise links between PC and phone requires a compatible PocketHub beta.")]
+    "Fixed the corners of the mini panel and desktop widget, including with Acrylic. Existing window preferences are kept.\n" +
+    "When Windows cannot apply Acrylic within these bounds, the windows use a solid background. Main-window appearance is unchanged.")]

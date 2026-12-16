@@ -3368,6 +3368,8 @@ namespace AppShelf
             private readonly List<Button> mediaButtons = new List<Button>();
             private readonly Border frame = new Border();
             private readonly System.Windows.Threading.DispatcherTimer saveLater;
+            private HwndSource contourSource;
+            private readonly RoundedContour contour = new RoundedContour();
             private TextBlock clock, date, weather, city, count, timer, music;
             private Button timerToggle;
             private StackPanel tasks;
@@ -3493,8 +3495,13 @@ namespace AppShelf
                 Content = frame;
                 saveLater = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
                 saveLater.Tick += delegate { saveLater.Stop(); Store(true); };
-                SourceInitialized += delegate { ApplyMaterial(); };
-                Loaded += delegate { Place(); initialized = true; };
+                SourceInitialized += delegate
+                {
+                    contourSource = PresentationSource.FromVisual(this) as HwndSource;
+                    if (contourSource != null) contourSource.AddHook(ContourMessage);
+                    ApplyMaterial();
+                };
+                Loaded += delegate { Place(); initialized = true; ApplyContour(); };
                 SizeChanged += delegate
                 {
                     if (!initialized || applying) return;
@@ -3506,6 +3513,7 @@ namespace AppShelf
                 Microsoft.Win32.SystemEvents.UserPreferenceChanged += UserPreferenceChanged;
                 Closed += delegate
                 {
+                    if (contourSource != null) { contourSource.RemoveHook(ContourMessage); contourSource = null; }
                     SystemParameters.StaticPropertyChanged -= SystemChanged;
                     Microsoft.Win32.SystemEvents.UserPreferenceChanged -= UserPreferenceChanged;
                 };
@@ -3660,6 +3668,96 @@ namespace AppShelf
                 new Lazy<ControlTemplate>(delegate { return CreatePlanCheckTemplate(14); });
             private string materialState;
 
+            private IntPtr ContourMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+            {
+                if (msg == 0x0005 || msg == 0x0047) ApplyContour(); // WM_SIZE / WM_WINDOWPOSCHANGED
+                else if (msg == 0x0320) ApplyContour(true); // WM_DWMCOMPOSITIONCHANGED
+                else if (msg == 0x02E0) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(ApplyContour)); // WM_DPICHANGED
+                return IntPtr.Zero;
+            }
+
+            private void ApplyContour() { ApplyContour(false); }
+
+            private void ApplyContour(bool refresh)
+            {
+                if (contourSource == null) return;
+                IntPtr hwnd = contourSource.Handle;
+                if (hwnd == IntPtr.Zero) return;
+                double scaleX = 1, scaleY = 1;
+                var source = PresentationSource.FromVisual(this);
+                if (source != null && source.CompositionTarget != null)
+                {
+                    Matrix transform = source.CompositionTarget.TransformToDevice;
+                    scaleX = transform.M11; scaleY = transform.M22;
+                }
+                // Clip the native window to the same rounded contour as its content.
+                // The WCA Acrylic surface and solid fallback follow this region.
+                contour.Apply(hwnd, frame.CornerRadius.TopLeft, scaleX, scaleY, refresh);
+            }
+
+            private sealed class RoundedContour
+            {
+                private bool applying;
+                private IntPtr windowWithRegion;
+                private System.Drawing.Rectangle lastBounds;
+                private int lastDiameterX, lastDiameterY;
+
+                [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+                private struct NativeRect { public int Left, Top, Right, Bottom; }
+                [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+                private struct NativePoint { public int X, Y; }
+                [System.Runtime.InteropServices.DllImport("user32.dll")]
+                private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+                [System.Runtime.InteropServices.DllImport("user32.dll")]
+                private static extern bool GetClientRect(IntPtr hwnd, out NativeRect rect);
+                [System.Runtime.InteropServices.DllImport("user32.dll")]
+                private static extern bool ClientToScreen(IntPtr hwnd, ref NativePoint point);
+                [System.Runtime.InteropServices.DllImport("user32.dll")]
+                private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
+                [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+                private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom,
+                    int widthEllipse, int heightEllipse);
+                [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+                private static extern bool DeleteObject(IntPtr obj);
+
+                internal void Apply(IntPtr hwnd, double radius, double scaleX, double scaleY, bool refresh)
+                {
+                    if (applying || hwnd == IntPtr.Zero || radius <= 0) return;
+                    NativeRect window, client;
+                    var origin = new NativePoint();
+                    if (!GetWindowRect(hwnd, out window) || !GetClientRect(hwnd, out client) ||
+                        !ClientToScreen(hwnd, ref origin)) return;
+                    int width = client.Right - client.Left, height = client.Bottom - client.Top;
+                    if (width <= 0 || height <= 0) return;
+                    int left = origin.X - window.Left, top = origin.Y - window.Top;
+                    int diameterX = Math.Max(1, (int)Math.Round(radius * scaleX * 2.0));
+                    int diameterY = Math.Max(1, (int)Math.Round(radius * scaleY * 2.0));
+                    var bounds = new System.Drawing.Rectangle(left, top, width, height);
+                    if (!refresh && windowWithRegion == hwnd && lastBounds == bounds &&
+                        lastDiameterX == diameterX && lastDiameterY == diameterY) return;
+                    windowWithRegion = IntPtr.Zero;
+                    // Rounded HRGNs need one extra pixel at the bottom/right, as in WPF WindowChrome.
+                    IntPtr region = CreateRoundRectRgn(left, top, left + width + 1, top + height + 1, diameterX, diameterY);
+                    if (region == IntPtr.Zero) return;
+                    // SetWindowRgn synchronously sends WM_WINDOWPOSCHANGED back to this HWND.
+                    applying = true;
+                    try
+                    {
+                        if (SetWindowRgn(hwnd, region, true) == 0) return;
+                        region = IntPtr.Zero; // The OS now owns the HRGN.
+                        windowWithRegion = hwnd;
+                        lastBounds = bounds;
+                        lastDiameterX = diameterX;
+                        lastDiameterY = diameterY;
+                    }
+                    finally
+                    {
+                        applying = false;
+                        if (region != IntPtr.Zero) DeleteObject(region);
+                    }
+                }
+            }
+
             private void ApplyMaterial()
             {
                 frame.Background = solid;
@@ -3676,22 +3774,22 @@ namespace AppShelf
                     tint = SystemColors.WindowColor;
                 }
                 byte alpha = (byte)Math.Round(prefs.TintPercent * 255.0 / 100);
-                string result = AcrylicMaterial.Apply(helper.Handle, prefs.Acrylic, light, tint, alpha);
+                string result = AcrylicMaterial.Apply(helper.Handle, prefs.Acrylic, tint, alpha);
                 var source = PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource;
-                bool acrylic = result == "dwm" || result == "legacy";
+                bool acrylic = result == "accent";
                 if (source != null && source.CompositionTarget != null)
                     source.CompositionTarget.BackgroundColor = acrylic ? Colors.Transparent : tint;
                 if (acrylic)
                 {
                     Background = Brushes.Transparent;
-                    // One app-controlled tint layer: Win11 overlays a WPF tint; the
-                    // older Accent backend carries the same tint in its own acrylic.
-                    frame.Background = result == "dwm" ?
-                        new SolidColorBrush(Color.FromArgb(alpha, tint.R, tint.G, tint.B)) : Brushes.Transparent;
+                    // The native Acrylic already carries the selected tint.
+                    frame.Background = Brushes.Transparent;
                 }
-                materialState = acrylic ? (result == "dwm" ? "Acrylic (DWM)" : "Acrylic (Windows)") :
+                materialState = acrylic ? "Acrylic (Windows)" :
                     UiLanguage.T("Обычный фон: ", "Solid background: ") + MaterialReason(result);
                 AutomationProperties.SetItemStatus(this, materialState);
+                // Material changes can recreate the native surface without resizing.
+                ApplyContour(true);
             }
 
             private static string MaterialReason(string result)
@@ -3755,7 +3853,7 @@ namespace AppShelf
                     DwmExtendFrameIntoClientArea(hwnd, ref clear);
                 }
 
-                internal static string Apply(IntPtr hwnd, bool wanted, bool light, Color tint, byte alpha)
+                internal static string Apply(IntPtr hwnd, bool wanted, Color tint, byte alpha)
                 {
                     int build = 0;
                     try
@@ -3780,17 +3878,19 @@ namespace AppShelf
                         var extend = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
                         if (DwmExtendFrameIntoClientArea(hwnd, ref extend) != 0)
                         { Clear(hwnd, build); return "native"; }
+                        // WCA Acrylic follows the window region on Windows 10/11.
+                        // Do not fall back to a Desktop Acrylic surface that can extend
+                        // outside the 12-DIP region; retain the explained solid fallback.
                         if (build >= 22621)
-                        {
-                            try { AccentApply(hwnd, new Accent()); } catch (EntryPointNotFoundException) { }
-                            int theme = light ? 0 : 1;
-                            DwmSetWindowAttribute(hwnd, 20, ref theme, sizeof(int));
-                            int backdrop = 3; // DWMSBT_TRANSIENTWINDOW (Desktop Acrylic)
-                            if (DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int)) == 0) return "dwm";
-                        }
+                            try
+                            {
+                                int none = 1;
+                                DwmSetWindowAttribute(hwnd, 38, ref none, sizeof(int));
+                            }
+                            catch (EntryPointNotFoundException) { }
                         var accent = new Accent { State = 4, Flags = 2,
                             Color = unchecked((int)(((uint)alpha << 24) | ((uint)tint.B << 16) | ((uint)tint.G << 8) | tint.R)) };
-                        if (AccentApply(hwnd, accent)) return "legacy";
+                        if (AccentApply(hwnd, accent)) return "accent";
                     }
                     catch (Exception) { }
                     try { Clear(hwnd, build); } catch (Exception) { }

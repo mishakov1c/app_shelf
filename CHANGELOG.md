@@ -3,6 +3,16 @@
 Проект использует версионирование `MAJOR.MINOR.PATCH`. История версий приложения в этом CHANGELOG начинается с 2.6.1. Git-история нового чистого репозитория начинается с переноса исходников 2.19.0: прежние коммиты и обсуждения PR остались в приватном архивном репозитории и не реконструируются.
 
 
+## [2.36.0-beta.11] — 2026-12-16
+
+### Русский
+- Исправлены углы мини-панели и виджета рабочего стола с обычным фоном и Acrylic. Скругление сохраняется при изменении размера и масштаба.
+- Отдельные настройки окон сохраняются. Если Windows не может применить Acrylic без выхода за контур, используется обычный фон. Главное окно и его обои не менялись.
+
+### English
+- Fixed the corners of the mini panel and desktop widget with both solid and Acrylic backgrounds. The rounded edges follow the window size and display scaling.
+- Independent window preferences are preserved. If Windows cannot apply Acrylic within the rounded contour, the windows use a solid background. The main window and its wallpaper are unchanged.
+
 ## [2.36.0-beta.10] — 2026-12-16
 
 ### Русский

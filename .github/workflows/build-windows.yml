@@ -29,6 +29,11 @@ jobs:
           if ($executable.Length -le 0) {
             throw "AppShelf.exe is empty."
           }
+          if ($env:GITHUB_REF_NAME -eq 'feature/compact-window-corners-adoption') {
+            $actual = $executable.VersionInfo.ProductVersion
+            if ($actual -ne '2.36.0-beta.11') { throw "Wrong compact-windows candidate version: $actual" }
+            Write-Host "ProductVersion: $actual"
+          }
 
       - name: Test adaptive footer capacity (Windows PowerShell 5.1 STA)
         shell: pwsh
@@ -98,8 +103,12 @@ jobs:
           ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_NAME -in @('feature/floating-local-views', 'feature/appshell-beta6-candidate', 'feature/appshell-beta7-appearance-aggregate', 'feature/appshell-after-beta8-reminders')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/floating-local-views', 'feature/appshell-beta6-candidate', 'feature/appshell-beta7-appearance-aggregate', 'feature/appshell-after-beta8-reminders', 'feature/compact-window-corners-adoption')) {
             $env:APPSHELF_FLOATING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-floating-views'
+          }
+          if ($env:GITHUB_REF_NAME -eq 'feature/compact-window-corners-adoption') {
+            $env:APPSHELF_CONTOUR_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-contour-shots'
+            $env:APPSHELF_FLOATING_UPGRADE = '1'
           }
           if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate')) {
             $env:APPSHELF_WIDGET_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-widget-images'
@@ -127,6 +136,7 @@ jobs:
               }
             } }, Name)
           }
+          $floatingUpgradeVerified = $false
           foreach ($test in $tests) {
             Write-Host "START $($test.Name)"
             $process = New-Object System.Diagnostics.Process
@@ -149,12 +159,30 @@ jobs:
             Write-Host $out.Result
             Write-Host $err.Result
             if ($process.ExitCode -ne 0) { throw "FAIL $($test.Name) (exit $($process.ExitCode))" }
+            if ($env:APPSHELF_FLOATING_UPGRADE -and $test.Name -eq 'DisplayModes.Tests.ps1') {
+              if (!$out.Result.Contains('PASS real pinned beta.10 -> candidate compact windows and profile')) {
+                throw 'Missing the exact published beta.10 upgrade result.'
+              }
+              $floatingUpgradeVerified = $true
+            }
             if ($env:APPSHELF_CLOUD_SHOTS -and $test.Name -eq 'Package6Ui.Tests.ps1') {
               $images = @(Get-ChildItem -LiteralPath $env:APPSHELF_CLOUD_SHOTS -Filter '*.png')
               if ($images.Count -ne 14) { throw "Expected 14 synthetic cloud dialog images" }
               'APPSHELF_CLOUD_SHOTS_VERIFIED=yes' >> $env:GITHUB_ENV
             }
             Write-Host "PASS $($test.Name)"
+          }
+          if ($env:APPSHELF_FLOATING_UPGRADE -and -not $floatingUpgradeVerified) {
+            throw 'The actual beta.10 compact-windows upgrade did not run.'
+          }
+          if ($env:APPSHELF_CONTOUR_SHOTS) {
+            foreach ($figure in @('mini-solid-two', 'mini-after-move', 'mini-solid-one', 'mini-solid-zero', 'mini-acrylic', 'mini-acrylic-light',
+                'mini-solid-light', 'desktop-solid-two', 'desktop-solid-resized', 'desktop-solid', 'desktop-acrylic', 'desktop-acrylic-dark')) {
+              $png = Join-Path $env:APPSHELF_CONTOUR_SHOTS "contour-$figure.png"
+              if (!(Test-Path -LiteralPath $png -PathType Leaf) -or (Get-Item -LiteralPath $png).Length -lt 300) {
+                throw "Missing synthetic native contour screenshot: $figure"
+              }
+            }
           }
           if ($env:APPSHELF_FLOATING_CI_IMAGES) {
             foreach ($figure in 'mini-zero','mini-one','mini-two','mini-acrylic-request','desktop-dark','desktop-light','desktop-acrylic-request') {
@@ -245,11 +273,21 @@ jobs:
 
       - name: Upload actual floating AppShelf views
         if: >-
-          ${{ (github.ref_name == 'feature/floating-local-views' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate' || github.ref_name == 'feature/appshell-after-beta8-reminders') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ (github.ref_name == 'feature/floating-local-views' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate' || github.ref_name == 'feature/appshell-after-beta8-reminders' || github.ref_name == 'feature/compact-window-corners-adoption') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Floating-Views-${{ github.sha }}
           path: ${{ runner.temp }}/appshelf-floating-views/floating-*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload actual rounded window contours
+        if: >-
+          ${{ github.ref_name == 'feature/compact-window-corners-adoption' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Contours-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-contour-shots/contour-*.png
           if-no-files-found: error
           retention-days: 14
 

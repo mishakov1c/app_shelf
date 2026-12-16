@@ -492,7 +492,7 @@ public static class DisplayModesProbe
         }
     }
 
-    private static void CheckUpgradeProfile(string profile, string step)
+    private static void CheckUpgradeProfile(string profile, string step, string expectedJournal = JournalFixture)
     {
         string warning; bool canSave;
         AppConfig config = ConfigStore.Load(out warning, out canSave);
@@ -506,7 +506,7 @@ public static class DisplayModesProbe
         var reminders = (ReminderDocument)ProductCall("ReminderStore","ReadPersisted",args);
         Assert((bool)args[1] && reminders.Reminders.Count == 1 && reminders.Reminders[0].Id == EntryId,
             step + " did not retain the seeded reminder: " + args[0] + " / count " + reminders.Reminders.Count);
-        Assert(File.ReadAllText(JournalFile()) == JournalFixture &&
+        Assert(File.ReadAllText(JournalFile()) == expectedJournal &&
             !File.Exists(Path.Combine(ConfigStore.LocalDataDirectory, "display-modes.json")),
             step + " changed journal bytes or opted into another view");
     }
@@ -538,6 +538,93 @@ public static class DisplayModesProbe
             File.ReadAllText(JournalFile()) == JournalFixture, "AppShelf changed the previously opened data while switching upgrade modes");
     }
 
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr region);
+    [DllImport("gdi32.dll")]
+    private static extern bool PtInRegion(IntPtr region, int x, int y);
+    [DllImport("user32.dll")]
+    private static extern int GetWindowRgn(IntPtr hwnd, IntPtr region);
+
+    private static void RequireRoundedWindow(Window window, string part)
+    {
+        var region = CreateRectRgn(0, 0, 0, 0);
+        try
+        {
+            int kind = GetWindowRgn(Handle(window), region);
+            var bounds = Bounds(window);
+            Assert(window.IsVisible && region != IntPtr.Zero && (kind == 2 || kind == 3) &&
+                !PtInRegion(region, 1, 1) && PtInRegion(region, bounds.Width / 2, bounds.Height / 2),
+                part + " did not have a rounded native region after upgrading the actual profile");
+        }
+        finally { if (region != IntPtr.Zero) DeleteObject(region); }
+    }
+
+    private static void SeedFloatingPreferences(bool desktop)
+    {
+        var assembly = Product.GetType("AppShelf.MainWindow+FloatingShelfView", true);
+        var type = assembly.GetNestedType("Preferences", BindingFlags.NonPublic);
+        var prefs = type.GetMethod("Default", Static).Invoke(null, new object[] { desktop });
+        Set(prefs, "Theme", desktop ? "light" : "dark");
+        Set(prefs, "Acrylic", true);
+        Set(prefs, "Pin", !desktop);
+        Set(prefs, "GlassOpacity", (int?)(desktop ? 69 : 41));
+        Set(prefs, "X", desktop ? 0.42 : 0.31);
+        Set(prefs, "Y", desktop ? 0.54 : 0.22);
+        Set(prefs, "Width", desktop ? 311.0 : 280.0);
+        Set(prefs, "Height", desktop ? 398.0 : 350.0);
+        ((IList)Get(prefs, "Hidden")).Add(desktop ? "music" : "weather");
+        assembly.GetMethod("WritePreferences", Static).Invoke(null, new object[] { prefs, desktop });
+    }
+
+    private static void LatestFloatingUpgrade(string oldBinary)
+    {
+        NewProfile("beta10-compact-upgrade");
+        string profile = ConfigStore.DirectoryPath;
+        const string exercise = "2028951a-b3f1-5a68-b17c-a7762225e800";
+        const string journal = @"{""schemaVersion"":1,""exercises"":[{""id"":""" + exercise + @""",""name"":""Push-ups""}],
+            ""workouts"":[{""id"":""00000000-0000-4000-8000-000000000081"",""localDate"":""2026-02-01"",
+            ""updatedAtUtc"":""2026-02-01T10:00:00.000Z"",""entries"":[{""exerciseId"":""" + exercise + @""",
+            ""nameAtTime"":""Push-ups"",""sets"":[{""reps"":6,""weightGrams"":null}]}],""restSeconds"":60}]}";
+        File.WriteAllText(JournalFile(), journal, new UTF8Encoding(false));
+        string warning; bool canSave;
+        AppConfig config = ConfigStore.Load(out warning, out canSave);
+        Assert(canSave && warning == null, "Cannot read the disposable upgrade profile: " + warning);
+        Set(config, "MainGlass", (bool?)true);
+        ConfigStore.Save(config);
+        SeedFloatingPreferences(false);
+        SeedFloatingPreferences(true);
+        string[] names = { "floating-mini.json", "floating-desktop.json" };
+        string[] paths = names.Select(x => Path.Combine(ConfigStore.LocalDataDirectory, x)).ToArray();
+        string[][] before = new string[2][];
+        for (int i = 0; i < paths.Length; i++) before[i] = File.ReadAllLines(paths[i]);
+        ActualLaunch(oldBinary, profile);
+        CheckUpgradeProfile(profile, "Published beta.10", journal);
+        ActualLaunch(Product.Location, profile);
+        CheckUpgradeProfile(profile, "Candidate over beta.10", journal);
+        for (int i = 0; i < paths.Length; i++)
+            Assert(before[i].SequenceEqual(File.ReadAllLines(paths[i])), "Update unexpectedly changed preferences for " + names[i]);
+        config = ConfigStore.Load(out warning, out canSave);
+        Assert(canSave && (bool?)Get(config, "MainGlass") == true, "Real-process update changed the main Acrylic setting");
+        Open();
+        Choose("Desktop"); var desktop = Desktop();
+        Choose("Mini"); var mini = Mini();
+        RequireRoundedWindow(mini, "Mini"); RequireRoundedWindow(desktop, "Desktop");
+        Assert(mini.Topmost && !desktop.Topmost && !desktop.ShowInTaskbar && !main.IsVisible &&
+            Math.Abs(desktop.ActualWidth - 311) < 4 && Math.Abs(desktop.ActualHeight - 398) < 4,
+            "The upgrade changed the previous pin, dimensions or independent desktop behavior");
+        object mp = Get(mini, "prefs"), dp = Get(desktop, "prefs");
+        Assert((string)Get(mp, "Theme") == "dark" && (string)Get(dp, "Theme") == "light" &&
+            (bool)Get(mp, "Acrylic") && (bool)Get(dp, "Acrylic") &&
+            (int?)Get(mp, "GlassOpacity") == 41 && (int?)Get(dp, "GlassOpacity") == 69 &&
+            ((IList)Get(mp, "Hidden")).Contains("weather") && ((IList)Get(dp, "Hidden")).Contains("music"),
+            "The upgrade changed distinct layout/theme/Acrylic preferences");
+        ClickFloating(mini, "FloatingMain");
+        Assert(main.IsVisible && DeskStill(desktop) && File.ReadAllText(JournalFile()) == journal,
+            "Returning from Mini after upgrade changed the window state or the journal");
+    }
+
     private static void RunCase(string title, Action action)
     {
         try { action(); passed++; Console.WriteLine("PASS " + title); }
@@ -545,7 +632,7 @@ public static class DisplayModesProbe
         finally { DisposeMain(); }
     }
 
-    public static int Run(string directory, string exactPublishedExe)
+    public static int Run(string directory, string exactPublishedExe, string exactBeta10Exe)
     {
         data = directory; published = exactPublishedExe;
         var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -558,6 +645,8 @@ public static class DisplayModesProbe
         RunCase("unsupported local presentation version is not overwritten", FutureModeFile);
         if (!String.IsNullOrEmpty(published)) RunCase("real published beta.6 -> candidate executable on one nonempty synthetic profile", Upgrade);
         else Console.WriteLine("INFO published upgrade requires APPSHELF_DISPLAY_UPGRADE=1");
+        if (!String.IsNullOrEmpty(exactBeta10Exe))
+            RunCase("real pinned beta.10 -> candidate compact windows and profile", delegate { LatestFloatingUpgrade(exactBeta10Exe); });
         app.Shutdown();
         Console.WriteLine("Display modes: " + passed + " passed, " + failures + " failed");
         return failures;

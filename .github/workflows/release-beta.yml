@@ -78,8 +78,13 @@ jobs:
           if ($env:APP_RELEASE_VERSION -eq '2.36.0-beta.9') {
             $env:APPSHELF_WAKE_RETIREMENT = 'yes'
           }
+          if ($env:APP_RELEASE_VERSION -eq '2.36.0-beta.11') {
+            $env:APPSHELF_FLOATING_UPGRADE = '1'
+            $env:APPSHELF_CONTOUR_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-release-contours'
+          }
           $mustVerifyDiaryUpgrade = $env:APP_RELEASE_VERSION -eq '2.36.0-beta.10'
           $diaryUpgradeVerified = $false
+          $floatingUpgradeVerified = $false
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           foreach ($test in $tests) {
@@ -114,12 +119,30 @@ jobs:
               }
               $diaryUpgradeVerified = $true
             }
+            if ($env:APPSHELF_FLOATING_UPGRADE -and $test.Name -eq 'DisplayModes.Tests.ps1') {
+              if (!$out.Result.Contains('PASS real pinned beta.10 -> candidate compact windows and profile')) {
+                throw 'Missing the exact published beta.10 upgrade result.'
+              }
+              $floatingUpgradeVerified = $true
+            }
             Write-Host "PASS $($test.Name)"
+          }
+          if ($env:APPSHELF_FLOATING_UPGRADE -and -not $floatingUpgradeVerified) {
+            throw 'The actual beta.10 compact-windows upgrade did not run.'
           }
           if ($mustVerifyDiaryUpgrade -and -not $diaryUpgradeVerified) {
             throw "The pinned beta.9 and beta.8 diary upgrade gate did not run."
           }
 
+          if ($env:APPSHELF_CONTOUR_SHOTS) {
+            foreach ($figure in @('mini-solid-two', 'mini-after-move', 'mini-solid-one', 'mini-solid-zero', 'mini-acrylic', 'mini-acrylic-light',
+                'mini-solid-light', 'desktop-solid-two', 'desktop-solid-resized', 'desktop-solid', 'desktop-acrylic', 'desktop-acrylic-dark')) {
+              $png = Join-Path $env:APPSHELF_CONTOUR_SHOTS "contour-$figure.png"
+              if (!(Test-Path -LiteralPath $png -PathType Leaf) -or (Get-Item -LiteralPath $png).Length -lt 300) {
+                throw "Missing synthetic native contour screenshot: $figure"
+              }
+            }
+          }
           if ($env:APPSHELF_DISPLAY_UPGRADE -eq '1') {
             function Confirm-SyntheticScreens([string]$folder, [string[]]$names) {
               foreach ($name in $names) {
@@ -150,6 +173,15 @@ jobs:
             ${{ runner.temp }}/appshelf-release-display/display-*.png
             ${{ runner.temp }}/appshelf-release-background/background-*.png
             ${{ runner.temp }}/appshelf-release-floating/floating-*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload exact release-build synthetic compact window screenshots
+        if: env.APP_RELEASE_VERSION == '2.36.0-beta.11'
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Contours-${{ env.APP_RELEASE_VERSION }}-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-release-contours/contour-*.png
           if-no-files-found: error
           retention-days: 14
 
@@ -200,7 +232,7 @@ jobs:
           foreach ($asset in $assets) {
             if ((Get-Item -LiteralPath $asset -ErrorAction Stop).Length -le 0) { throw "Empty release asset: $asset" }
           }
-          if ($version -in @('2.36.0-beta.7', '2.36.0-beta.8', '2.36.0-beta.9', '2.36.0-beta.10')) {
+          if ($version -in @('2.36.0-beta.7', '2.36.0-beta.8', '2.36.0-beta.9', '2.36.0-beta.10', '2.36.0-beta.11')) {
             $existing = @(git ls-remote --refs origin "refs/tags/$version")
             if ($LASTEXITCODE -ne 0 -or $existing.Count -ne 0) {
               throw "Refusing to publish over an existing or unverifiable $version tag."
