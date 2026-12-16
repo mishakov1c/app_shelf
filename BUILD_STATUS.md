@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49773573334) · release-beta: AppShelf 2.36.0-beta.6 · 2026-12-16 10:19 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49785555311) · release-beta: AppShelf 2.36.0-beta.6 · 2026-12-16 11:25 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49773573334) · release-beta: AppShelf 2.36.0-beta.6 · 2026-12-16 10:19 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49785327160) · test: run full regression for floating AppShelf native acrylic and re… · 2026-12-16 11:24 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49776747099) · test: run full regression for AppShelf beta.7 shopping candidate · 2026-12-16 10:36 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
