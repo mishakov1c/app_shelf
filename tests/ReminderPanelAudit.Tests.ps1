@@ -1996,8 +1996,10 @@ public static class IndependentAudit
         {
             bool previewed = false;
             Exception issue = null;
+            bool callbackRan = false;
             window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(delegate
             {
+                callbackRan = true;
                 var dialog = window.OwnedWindows.Cast<Window>().FirstOrDefault(x => x.IsVisible);
                 if (dialog == null) return;
                 try
@@ -2020,9 +2022,17 @@ public static class IndependentAudit
                 finally { if (dialog.IsVisible) dialog.Close(); }
             }));
             edit.Invoke(window, null);
+            string diagnostic = "callback=" + callbackRan + " previewed=" + previewed + " issue=" + issue +
+                " save=" + saveTint + " desired=" + desired + " previousTint=" + previousTint +
+                " previousEnabled=" + previousEnabled + " independent=" + independentTint +
+                " nowTint=" + prefs.TintPercent + " nowAcrylic=" + prefs.Acrylic +
+                " diskOwn=" + MainWindow.FloatingShelfView.ReadPreferences(desktop).TintPercent + "/" +
+                MainWindow.FloatingShelfView.ReadPreferences(desktop).Acrylic +
+                " diskOther=" + MainWindow.FloatingShelfView.ReadPreferences(!desktop).TintPercent + "/" +
+                MainWindow.FloatingShelfView.ReadPreferences(!desktop).Acrylic;
             Assert(issue == null && previewed && prefs.TintPercent == (saveTint ? desired : previousTint) &&
                 prefs.Acrylic == (saveTint || previousEnabled),
-                "Floating tint preview/cancel/save changed the wrong window: " + issue);
+                "Floating tint preview/cancel/save changed the wrong window: " + diagnostic);
         }
         Assert(MainWindow.FloatingShelfView.ReadPreferences(desktop).TintPercent == desired &&
             MainWindow.FloatingShelfView.ReadPreferences(!desktop).TintPercent == independentTint,
