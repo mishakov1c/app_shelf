@@ -10,7 +10,9 @@ for file in (web, ece, probe):
     root = tree.getroot()
     if file != probe:
         assert root.findtext(".//PackageLicenseExpression") == "MIT"
-        root.find(".//TargetFrameworks").text = "net48"
+        # Preserve the upstream NET461 conditional compilation: the probe
+        # consumes these libraries under .NET Framework 4.8.
+        root.find(".//TargetFrameworks").text = "net461"
         root.find(".//SignAssembly").text = "false"
         root.find(".//GeneratePackageOnBuild").text = "false"
     for group in root.findall("ItemGroup"):
@@ -23,14 +25,11 @@ for file in (web, ece, probe):
                 group.remove(item)
             elif include == "System.Buffers":
                 item.set("Version", "[4.4.0]")
-    # WebPush's original legacy condition does not name net48; declare its
-    # crypto and ECE dependencies explicitly instead of broadening conditions.
     import os
     group = ET.SubElement(root, "ItemGroup")
     if file != probe:
         ET.SubElement(group, "Reference", Include="System.Net.Http")
     if file == web:
-        ET.SubElement(group, "PackageReference", Include="BouncyCastle.Cryptography", Version="[2.7.0]")
         ET.SubElement(group, "ProjectReference", Include=os.path.relpath(ece, web.parent))
     if file == probe:
         ET.SubElement(group, "ProjectReference", Include=os.path.relpath(web, probe.parent))
