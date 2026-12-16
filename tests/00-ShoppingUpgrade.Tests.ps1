@@ -25,8 +25,14 @@ function Invoke-Probe([string]$work, [string]$phase) {
     $probe = Join-Path $work 'ShoppingUpgradeProbe.exe'
     & (Join-Path $fw 'csc.exe') /nologo /target:exe /warnaserror+ /codepage:65001 "/out:$probe" "/r:$product" /r:System.Xaml.dll "/r:${fw}WPF\WindowsBase.dll" "/r:${fw}WPF\PresentationCore.dll" "/r:${fw}WPF\PresentationFramework.dll" "$PSScriptRoot\ShoppingUpgradeProbe.cs"
     if ($LASTEXITCODE -ne 0) { throw 'Shopping upgrade probe failed to compile.' }
-    & $probe $phase $profile
-    if ($LASTEXITCODE -ne 0) { throw "Shopping upgrade probe failed: $phase" }
+    $worker = Start-Process -FilePath $probe -ArgumentList @($phase, ('"' + $profile + '"')) -NoNewWindow -PassThru
+    try {
+        if (-not $worker.WaitForExit(45000)) { throw "Shopping upgrade probe timed out: $phase" }
+        if ($worker.ExitCode -ne 0) { throw "Shopping upgrade probe failed: $phase/$($worker.ExitCode)" }
+    } finally {
+        if (-not $worker.HasExited) { $worker.Kill(); $worker.WaitForExit() }
+        $worker.Dispose()
+    }
 }
 function Confirm-PublishedStartup([string]$exe) {
     $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe -Parent) -PassThru

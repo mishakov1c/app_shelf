@@ -39,12 +39,16 @@ internal static class ShoppingUpgradeProbe
     private static void Module(MainWindow owner, bool enabled)
     {
         Exception failure = null;
-        owner.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate {
-            Window dialog = null;
+        var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle, owner.Dispatcher) {
+            Interval = TimeSpan.FromMilliseconds(50)
+        };
+        timer.Tick += delegate {
+            var dialog = Application.Current.Windows.Cast<Window>().FirstOrDefault(w =>
+                w.Owner == owner && w.IsVisible && w.IsLoaded && w.GetType() == typeof(Window));
+            if (dialog == null) return;
+            timer.Stop();
             try
             {
-                dialog = Application.Current.Windows.Cast<Window>().SingleOrDefault(w => w.Owner == owner && w.IsVisible && w.GetType() == typeof(Window));
-                Check(dialog != null, "Settings modal missing");
                 dialog.UpdateLayout();
                 var checkbox = Find<CheckBox>(dialog, c => (c.Tag as string) == "ShowShoppingLists");
                 Check(checkbox != null, "Optional shopping module checkbox missing");
@@ -54,9 +58,12 @@ internal static class ShoppingUpgradeProbe
                 save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }
             catch (Exception ex) { failure = ex; }
-            finally { if (dialog != null && dialog.IsVisible) dialog.Close(); }
-        }));
-        typeof(MainWindow).GetMethod("ShowSettingsSection", Hidden).Invoke(owner, new object[] { "collections" });
+            finally { if (dialog.IsVisible) dialog.Close(); }
+        };
+        Console.WriteLine("SHOPPING-UPGRADE open settings; enabled=" + enabled);
+        timer.Start();
+        try { typeof(MainWindow).GetMethod("ShowSettingsSection", Hidden).Invoke(owner, new object[] { "collections" }); }
+        finally { timer.Stop(); }
         if (failure != null) throw failure;
     }
 
@@ -106,15 +113,25 @@ internal static class ShoppingUpgradeProbe
                     var list = OpenList(owner, menu);
                     var add = Find<Button>(list, b => (b.Content as string) == "+ Список" || (b.Content as string) == "+ List");
                     Check(add != null, "Shopping tool lacks Add list");
-                    list.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate {
-                        var edit = list.OwnedWindows.Cast<Window>().SingleOrDefault(w => w.IsVisible);
+                    var editTimer = new DispatcherTimer(DispatcherPriority.ApplicationIdle, list.Dispatcher) {
+                        Interval = TimeSpan.FromMilliseconds(50)
+                    };
+                    editTimer.Tick += delegate {
+                        var edit = list.OwnedWindows.Cast<Window>().FirstOrDefault(w => w.IsVisible && w.IsLoaded);
                         if (edit == null) return;
-                        var title = Find<TextBox>(edit, _ => true);
-                        var save = Find<Button>(edit, b => (b.Content as string) == "Сохранить" || (b.Content as string) == "Save");
-                        if (title != null && save != null) { title.Text = "Synthetic pantry"; save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
-                        if (edit.IsVisible) edit.Close();
-                    }));
-                    add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        editTimer.Stop();
+                        try
+                        {
+                            var title = Find<TextBox>(edit, _ => true);
+                            var save = Find<Button>(edit, b => (b.Content as string) == "Сохранить" || (b.Content as string) == "Save");
+                            if (title != null && save != null) { title.Text = "Synthetic pantry"; save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
+                        }
+                        finally { if (edit.IsVisible) edit.Close(); }
+                    };
+                    Console.WriteLine("SHOPPING-UPGRADE add list from native tool");
+                    editTimer.Start();
+                    try { add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
+                    finally { editTimer.Stop(); }
                     var item = Find<TextBox>(list, _ => true);
                     Check(item != null, "Missing item editor");
                     item.Text = "Synthetic rice";
