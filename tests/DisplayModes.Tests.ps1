@@ -41,5 +41,7 @@ try {
     $result = $provider.CompileAssemblyFromFile($options, [string[]]@($source))
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }
     $method = $result.CompiledAssembly.GetType('DisplayModesProbe').GetMethod('Run')
-    if ($method.Invoke($null, [object[]]@($dir,$old)) -ne 0) { throw "Failed display-mode checks: $dir" }
+    # Reflection needs CLR strings, not the pipeline's extended PSObject wrappers.
+    [object[]]$paths = @($dir.PSObject.BaseObject, $old.PSObject.BaseObject)
+    if ($method.Invoke($null, $paths) -ne 0) { throw "Failed display-mode checks: $dir" }
 } finally { $provider.Dispose() }
