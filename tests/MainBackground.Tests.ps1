@@ -473,7 +473,6 @@ public static class BackgroundTests
         File.WriteAllText(corrupt, "not a PNG");
         FixturePicture(oversized, 4200, 2400, Colors.Purple, Colors.Navy);
         FixturePicture(jpg, 460, 320, Colors.Wheat, Colors.DarkCyan);
-        GlassCases(blue, orange);
 
         Case("rotation config keeps legacy static and discards unsafe paths without I/O", delegate {
             RotationSeed("ru-RU", null);
@@ -704,6 +703,7 @@ public static class BackgroundTests
                 if (w != null && w.IsVisible) w.Close();
             }
         });
+        GlassCases(blue, orange);
     }
 
     [STAThread] public static int Main(string[] args) {
