@@ -2047,7 +2047,7 @@ public static class IndependentAudit
             ContourRect bounds;
             if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out bounds)) return;
             var screen = System.Windows.Forms.Screen.FromHandle(hwnd).Bounds;
-            const int margin = 24;
+            const int margin = 64;
             int left = Math.Max(screen.Left, bounds.Left - margin), top = Math.Max(screen.Top, bounds.Top - margin);
             int right = Math.Min(screen.Right, bounds.Right + margin), bottom = Math.Min(screen.Bottom, bounds.Bottom + margin);
             int width = right - left, height = bottom - top;
@@ -2125,9 +2125,9 @@ public static class IndependentAudit
             MainWindow.FloatingShelfView.ReadPreferences(!desktop).TintPercent == independentTint,
             "Native tint was not persisted independently");
         string status = AutomationProperties.GetItemStatus(window);
-        Assert(status != null && (status.StartsWith("Acrylic", StringComparison.Ordinal) ||
+        Assert(status != null && (status == "Acrylic (Windows)" ||
             status.StartsWith(UiLanguage.T("Обычный фон: ", "Solid background: "), StringComparison.Ordinal)),
-            "Floating window did not report its native backdrop or an explained solid fallback");
+            "Floating window did not report region-clipped Windows Acrylic or an explained solid fallback: " + status);
         Console.WriteLine("FLOATING-MATERIAL " + (desktop ? "desktop" : "mini") + " " + status);
         FloatingCapture(window, evidence);
     }

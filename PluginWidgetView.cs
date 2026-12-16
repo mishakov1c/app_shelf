@@ -3687,7 +3687,7 @@ namespace AppShelf
                     scaleX = transform.M11; scaleY = transform.M22;
                 }
                 // Clip the native window to the same rounded contour as its content.
-                // This keeps the DWM/WCA Acrylic backdrop and the solid fallback inside it.
+                // The WCA Acrylic surface and solid fallback follow this region.
                 RoundedContour.Apply(hwnd, frame.CornerRadius.TopLeft, scaleX, scaleY);
             }
 
@@ -3767,6 +3767,9 @@ namespace AppShelf
                 materialState = acrylic ? (result == "dwm" ? "Acrylic (DWM)" : "Acrylic (Windows)") :
                     UiLanguage.T("Обычный фон: ", "Solid background: ") + MaterialReason(result);
                 AutomationProperties.SetItemStatus(this, materialState);
+                // Material calls can recreate the DWM surface; keep the native
+                // rounded contour applied to WCA and solid fallback as well.
+                ApplyContour();
             }
 
             private static string MaterialReason(string result)
@@ -3855,6 +3858,19 @@ namespace AppShelf
                         var extend = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
                         if (DwmExtendFrameIntoClientArea(hwnd, ref extend) != 0)
                         { Clear(hwnd, build); return "native"; }
+                        // WCA Acrylic follows the window region on Windows 10/11.
+                        // DWM Desktop Acrylic ignores SetWindowRgn and only offers
+                        // its own 8 DIP corners, so it cannot match the 12 DIP content.
+                        if (build >= 22621)
+                            try
+                            {
+                                int none = 1;
+                                DwmSetWindowAttribute(hwnd, 38, ref none, sizeof(int));
+                            }
+                            catch (EntryPointNotFoundException) { }
+                        var accent = new Accent { State = 4, Flags = 2,
+                            Color = unchecked((int)(((uint)alpha << 24) | ((uint)tint.B << 16) | ((uint)tint.G << 8) | tint.R)) };
+                        if (AccentApply(hwnd, accent)) return "legacy";
                         if (build >= 22621)
                         {
                             try { AccentApply(hwnd, new Accent()); } catch (EntryPointNotFoundException) { }
@@ -3863,9 +3879,6 @@ namespace AppShelf
                             int backdrop = 3; // DWMSBT_TRANSIENTWINDOW (Desktop Acrylic)
                             if (DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int)) == 0) return "dwm";
                         }
-                        var accent = new Accent { State = 4, Flags = 2,
-                            Color = unchecked((int)(((uint)alpha << 24) | ((uint)tint.B << 16) | ((uint)tint.G << 8) | tint.R)) };
-                        if (AccentApply(hwnd, accent)) return "legacy";
                     }
                     catch (Exception) { }
                     try { Clear(hwnd, build); } catch (Exception) { }
