@@ -1326,23 +1326,9 @@ namespace AppShelf
         {
             Button button = new Button { Content = text, MinHeight = 0, MinWidth = 0, Padding = new Thickness(0),
                 FontSize = 10, Focusable = false, Background = FluentUi.SurfaceRaised, Foreground = FluentUi.Foreground,
-                BorderBrush = FluentUi.BorderColor, ToolTip = label };
+                BorderBrush = FluentUi.BorderColor, ToolTip = label, Template = FluentUi.ButtonTemplate(false, 3) };
             System.Windows.Automation.AutomationProperties.SetName(button, label);
-            ControlTemplate template = new ControlTemplate(typeof(Button));
-            FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border)); border.Name = "Chrome";
-            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
-            border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-            border.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
-            border.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
-            FrameworkElementFactory content = new FrameworkElementFactory(typeof(ContentPresenter));
-            content.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-            content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-            border.AppendChild(content); template.VisualTree = border;
-            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hover.Setters.Add(new Setter(Border.BackgroundProperty, FluentUi.SurfaceHover, "Chrome")); template.Triggers.Add(hover);
-            Trigger disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
-            disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.35)); template.Triggers.Add(disabled);
-            button.Template = template; button.Click += delegate { action(); };
+            button.Click += delegate { action(); };
             return button;
         }
     }
@@ -3341,29 +3327,55 @@ namespace AppShelf
                 Padding = new Thickness(10, 5, 10, 5), MinHeight = 34,
                 Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 4, 0) };
             ControlTemplate template = new ControlTemplate(typeof(Button));
+            FrameworkElementFactory root = new FrameworkElementFactory(typeof(Grid));
+            root.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
             FrameworkElementFactory frame = new FrameworkElementFactory(typeof(Border));
             frame.Name = "TabChrome";
+            frame.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            frame.SetValue(UIElement.IsHitTestVisibleProperty, false);
             frame.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") {
                 RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
             frame.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush") {
                 RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
             frame.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding("BorderThickness") {
                 RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
-            frame.SetBinding(Border.PaddingProperty, new System.Windows.Data.Binding("Padding") {
+            root.AppendChild(frame);
+            FrameworkElementFactory state = new FrameworkElementFactory(typeof(Border));
+            state.Name = "TabState";
+            state.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            state.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            state.SetValue(UIElement.IsHitTestVisibleProperty, false);
+            root.AppendChild(state);
+            FrameworkElementFactory host = new FrameworkElementFactory(typeof(Border));
+            host.Name = "TabContentHost";
+            host.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            host.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
+            host.SetBinding(Border.PaddingProperty, new System.Windows.Data.Binding("Padding") {
+                RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            host.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding("BorderThickness") {
                 RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
             FrameworkElementFactory content = new FrameworkElementFactory(typeof(ContentPresenter));
             content.SetValue(ContentPresenter.HorizontalAlignmentProperty,
                 stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Center);
             content.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
-            frame.AppendChild(content);
-            template.VisualTree = frame;
-            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hover.Setters.Add(new Setter(Border.BackgroundProperty, TileBrush, "TabChrome"));
+            host.AppendChild(content);
+            root.AppendChild(host);
+            template.VisualTree = root;
+            MultiTrigger hover = new MultiTrigger();
+            hover.Conditions.Add(new Condition(UIElement.IsMouseOverProperty, true));
+            hover.Conditions.Add(new Condition(UIElement.IsEnabledProperty, true));
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, FluentUi.HoverLayer, "TabState"));
             template.Triggers.Add(hover);
-            Trigger focused = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
-            focused.Setters.Add(new Setter(Border.BackgroundProperty, TileBrush, "TabChrome"));
-            template.Triggers.Add(focused);
+            MultiTrigger pressed = new MultiTrigger();
+            pressed.Conditions.Add(new Condition(System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, true));
+            pressed.Conditions.Add(new Condition(UIElement.IsEnabledProperty, true));
+            pressed.Setters.Add(new Setter(Border.BackgroundProperty, FluentUi.PressedLayer, "TabState"));
+            template.Triggers.Add(pressed);
+            Trigger disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+            disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45));
+            template.Triggers.Add(disabled);
             tab.Template = template;
+            tab.FocusVisualStyle = FluentUi.FocusVisualStyleFor(AccentBrush, 6);
             return tab;
         }
 
@@ -3603,9 +3615,14 @@ namespace AppShelf
         private static readonly Lazy<ControlTemplate> PlanCheckTemplate =
             new Lazy<ControlTemplate>(delegate { return CreatePlanCheckTemplate(22); });
 
-        private static ControlTemplate CreatePlanCheckTemplate(double diameter)
+        private static ControlTemplate CreatePlanCheckTemplate(double diameter, Brush accent = null,
+            Brush muted = null, Brush hover = null, Brush pressed = null)
         {
             // The callers size the hit area separately from the visible ring.
+            Brush accentBrush = accent ?? AccentBrush;
+            Brush mutedBrush = muted ?? MutedBrush;
+            Brush hoverBrush = hover ?? FluentUi.HoverLayer;
+            Brush pressedBrush = pressed ?? FluentUi.PressedLayer;
             ControlTemplate t = new ControlTemplate(typeof(CheckBox));
             FrameworkElementFactory hit = new FrameworkElementFactory(typeof(Border));
             hit.SetValue(Border.BackgroundProperty, Brushes.Transparent);
@@ -3615,11 +3632,12 @@ namespace AppShelf
             ring.SetValue(FrameworkElement.HeightProperty, diameter);
             ring.SetValue(Border.CornerRadiusProperty, new CornerRadius(diameter / 2));
             ring.SetValue(Border.BorderThicknessProperty, new Thickness(1.5));
-            ring.SetValue(Border.BorderBrushProperty, MutedBrush);
+            ring.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            ring.SetValue(Border.BorderBrushProperty, mutedBrush);
             FrameworkElementFactory tick = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));
             tick.Name = "Tick";
             tick.SetValue(System.Windows.Shapes.Path.DataProperty, Geometry.Parse("M0,4 L4,8 12,0"));
-            tick.SetValue(System.Windows.Shapes.Shape.StrokeProperty, BackgroundBrush);
+            tick.SetValue(System.Windows.Shapes.Shape.StrokeProperty, FluentUi.Background);
             tick.SetValue(System.Windows.Shapes.Shape.StrokeThicknessProperty, 2.0);
             tick.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
             tick.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
@@ -3632,13 +3650,23 @@ namespace AppShelf
             done.Setters.Add(new Setter(Border.BorderBrushProperty, FluentUi.Green, "Ring"));
             done.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "Tick"));
             t.Triggers.Add(done);
-            foreach (DependencyProperty state in new[] { UIElement.IsMouseOverProperty, UIElement.IsKeyboardFocusedProperty })
-            {
-                Trigger highlight = new Trigger { Property = state, Value = true };
-                highlight.Setters.Add(new Setter(Border.BorderBrushProperty, AccentBrush, "Ring"));
-                highlight.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(2.5), "Ring"));
-                t.Triggers.Add(highlight);
-            }
+            MultiTrigger hoverUnchecked = new MultiTrigger();
+            hoverUnchecked.Conditions.Add(new Condition(CheckBox.IsCheckedProperty, false));
+            hoverUnchecked.Conditions.Add(new Condition(UIElement.IsMouseOverProperty, true));
+            hoverUnchecked.Conditions.Add(new Condition(UIElement.IsEnabledProperty, true));
+            hoverUnchecked.Setters.Add(new Setter(Border.BackgroundProperty, hoverBrush, "Ring"));
+            hoverUnchecked.Setters.Add(new Setter(Border.BorderBrushProperty, accentBrush, "Ring"));
+            t.Triggers.Add(hoverUnchecked);
+            MultiTrigger pressedUnchecked = new MultiTrigger();
+            pressedUnchecked.Conditions.Add(new Condition(CheckBox.IsCheckedProperty, false));
+            pressedUnchecked.Conditions.Add(new Condition(Button.IsPressedProperty, true));
+            pressedUnchecked.Conditions.Add(new Condition(UIElement.IsEnabledProperty, true));
+            pressedUnchecked.Setters.Add(new Setter(Border.BackgroundProperty, pressedBrush, "Ring"));
+            pressedUnchecked.Setters.Add(new Setter(Border.BorderBrushProperty, accentBrush, "Ring"));
+            t.Triggers.Add(pressedUnchecked);
+            Trigger disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+            disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45));
+            t.Triggers.Add(disabled);
             return t;
         }
 
@@ -3815,7 +3843,10 @@ namespace AppShelf
                     UiLanguage.T("Выполнить: ", "Complete: ")) + description;
                 CheckBox mark = new CheckBox { Template = PlanCheckTemplate.Value, IsChecked = slot.Completed,
                     IsEnabled = _remindersCanSave, ToolTip = label, Width = 34, Height = 34,
-                    Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
+                    Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center,
+                    FocusVisualStyle = FluentUi.FocusVisualStyleFor(AccentBrush, 8) };
+                ToolTipService.SetShowOnDisabled(mark, true);
+                ToolTipService.SetShowsToolTipOnKeyboardFocus(mark, true);
                 System.Windows.Automation.AutomationProperties.SetName(mark, label);
                 System.Windows.Automation.AutomationProperties.SetAutomationId(mark, "plan-check");
                 // TogglePattern and a focused Space also take the safe occurrence path.

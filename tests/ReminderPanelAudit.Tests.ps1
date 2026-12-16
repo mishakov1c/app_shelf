@@ -2132,11 +2132,218 @@ public static class IndependentAudit
         }
     }
 
+    private static bool TemplateUsesKeyboardFocus(ControlTemplate template)
+    {
+        if (template == null) return false;
+        foreach (TriggerBase triggerBase in template.Triggers)
+        {
+            var trigger = triggerBase as Trigger;
+            if (trigger != null && (trigger.Property == UIElement.IsKeyboardFocusedProperty ||
+                trigger.Property == UIElement.IsKeyboardFocusWithinProperty)) return true;
+            var multi = triggerBase as MultiTrigger;
+            if (multi != null)
+                foreach (System.Windows.Condition condition in multi.Conditions)
+                    if (condition.Property == UIElement.IsKeyboardFocusedProperty ||
+                        condition.Property == UIElement.IsKeyboardFocusWithinProperty) return true;
+        }
+        return false;
+    }
+
+    private static bool TemplateHasOverlay(ControlTemplate template, string stateName,
+        DependencyProperty property, object value)
+    {
+        if (template == null) return false;
+        foreach (TriggerBase triggerBase in template.Triggers)
+        {
+            bool matched = false, enabled = false;
+            SetterBaseCollection setters = null;
+            var trigger = triggerBase as Trigger;
+            if (trigger != null && trigger.Property == property && Equals(trigger.Value, value))
+            {
+                matched = true; enabled = true; setters = trigger.Setters;
+            }
+            var multi = triggerBase as MultiTrigger;
+            if (multi != null)
+            {
+                bool hasState = false, hasEnabled = false;
+                foreach (System.Windows.Condition condition in multi.Conditions)
+                {
+                    if (condition.Property == property && Equals(condition.Value, value)) hasState = true;
+                    if (condition.Property == UIElement.IsEnabledProperty && Equals(condition.Value, true)) hasEnabled = true;
+                }
+                if (hasState) { matched = true; enabled = hasEnabled; setters = multi.Setters; }
+            }
+            if (!matched || !enabled || setters == null) continue;
+            foreach (SetterBase setterBase in setters)
+            {
+                var setter = setterBase as Setter;
+                if (setter != null && setter.Property == Border.BackgroundProperty &&
+                    Object.Equals(setter.TargetName, stateName) && setter.Value is Brush)
+                {
+                    var solid = setter.Value as SolidColorBrush;
+                    if (solid == null || solid.Color.A < 255) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool TemplateHasMouseOverOverlay(ControlTemplate template, string stateName)
+    {
+        return TemplateHasOverlay(template, stateName, UIElement.IsMouseOverProperty, true);
+    }
+
+    private static bool TemplateHasPressedOverlay(ControlTemplate template, string stateName)
+    {
+        return TemplateHasOverlay(template, stateName, ButtonBase.IsPressedProperty, true);
+    }
+
+
+    private static double InteractionLuminance(Color c)
+    {
+        Func<byte,double> linear = n => { double v = n / 255.0; return v <= 0.04045 ? v / 12.92 :
+            Math.Pow((v + 0.055) / 1.055, 2.4); };
+        return .2126 * linear(c.R) + .7152 * linear(c.G) + .0722 * linear(c.B);
+    }
+
+    private static Color InteractionBlend(Color background, Color overlay)
+    {
+        double a = overlay.A / 255.0;
+        return Color.FromRgb((byte)Math.Round(a * overlay.R + (1 - a) * background.R),
+            (byte)Math.Round(a * overlay.G + (1 - a) * background.G),
+            (byte)Math.Round(a * overlay.B + (1 - a) * background.B));
+    }
+
+    private static double InteractionContrast(Color foreground, Color background)
+    {
+        double f = InteractionLuminance(foreground), b = InteractionLuminance(background);
+        return (Math.Max(f,b)+.05) / (Math.Min(f,b)+.05);
+    }
+
+    private static void CheckInteractionLayers(Control control, string name, string message)
+    {
+        GetTemplateIfNeeded(control);
+        Assert(control.FocusVisualStyle != null && control.Focusable &&
+            TemplateHasMouseOverOverlay(control.Template, name) &&
+            TemplateHasPressedOverlay(control.Template, name) &&
+            !TemplateUsesKeyboardFocus(control.Template), message);
+    }
+
+    private static void GetTemplateIfNeeded(Control control)
+    {
+        Assert(control != null, "Interaction control is missing");
+        control.ApplyTemplate();
+    }
+
+    private static void InteractionStates()
+    {
+        string old = ConfigStore.DirectoryPath;
+        DateTime previous = Now;
+        Now = DateTime.Today.AddHours(10).AddMinutes(30);
+        MainWindow w = null;
+        try
+        {
+            ConfigStore.UseDataDirectory(Path.Combine(Artifacts, "ordinary-interaction-states"));
+            var miniPrefs = MainWindow.FloatingShelfView.Preferences.Default();
+            miniPrefs.Theme = "dark";
+            MainWindow.FloatingShelfView.WritePreferences(miniPrefs, false);
+            var desktopPrefs = MainWindow.FloatingShelfView.Preferences.Default();
+            desktopPrefs.Theme = "dark";
+            MainWindow.FloatingShelfView.WritePreferences(desktopPrefs, true);
+            w = Open(keepTray: true);
+            var document = Live(w);
+            for (int i = 0; i < 3; i++)
+            {
+                var item = Item("ordinary-interaction-" + i, true, "once", Now.AddMinutes(7 + 23 * i));
+                item.Title = "Тестовое напоминание " + i;
+                document.Reminders.Add(item);
+            }
+            ReminderStore.Save(document);
+            Button add = Controls<Button>(w).Find(x => x.Name == "AddItemButton");
+            CheckInteractionLayers(add, "StateLayer", "The main Add button does not preserve its shape and palette on hover/press/focus");
+            var chrome = add.Template.FindName("Chrome", add) as Border;
+            var states = add.Template.FindName("StateLayer", add) as Border;
+            Assert(chrome != null && states != null && states.CornerRadius.TopLeft > 0 &&
+                !states.IsHitTestVisible && Object.ReferenceEquals(chrome.Background, add.Background) &&
+                add.ToolTip != null, "Add must keep the bound background and tooltip through the interaction overlay");
+            var fg = ((SolidColorBrush)add.Foreground).Color;
+            var background = ((SolidColorBrush)add.Background).Color;
+            var hover = ((SolidColorBrush)FluentUi.HoverLayer).Color;
+            var press = ((SolidColorBrush)FluentUi.PressedLayer).Color;
+            double over = InteractionContrast(fg, InteractionBlend(background, hover));
+            double down = InteractionContrast(fg, InteractionBlend(background, press));
+            Assert(over >= 4.5 && down >= 4.5 && InteractionBlend(background, hover) != InteractionBlend(background, press),
+                "Add foreground loses contrast or two distinct states use the same color");
+            Console.WriteLine("ADD INTERACTION contrast hover={0:0.00} pressed={1:0.00}", over, down);
+            var floatingTip = new ToolTip { Content = "Synthetic tip", PlacementTarget = add };
+            floatingTip.IsOpen = true;
+            Drain();
+            add.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseLeaveEvent });
+            Drain();
+            Assert(!floatingTip.IsOpen, "An ordinary tooltip stayed open after leaving the control");
+
+            var factory = typeof(MainWindow).GetMethod("ReminderNavigationTab", BindingFlags.Static | BindingFlags.NonPublic);
+            var tab = factory.Invoke(null, new object[] { "Тестовая вкладка", false }) as Button;
+            CheckInteractionLayers(tab, "TabState", "Reminder navigation lost its selection-safe states");
+            var menuStyle = Application.Current.TryFindResource(typeof(ContextMenu)) as Style;
+            Assert(menuStyle != null, "Context menu theme is missing");
+
+            Call(w, "TryShowDesktopShelf", false); Drain();
+            var desktop = (Window)Get(w, "_desktopShelf");
+            Assert(desktop != null && desktop.IsVisible, "Desktop widget did not open");
+            var scroll = Floater<ScrollViewer>(desktop, "FloatingTodayScroll");
+            var checks = Controls<CheckBox>(scroll);
+            Assert(checks.Count == 3, "Synthetic desktop reminder rows missing");
+            var row = Controls<Border>(scroll).Find(b => Object.Equals(b.Tag, "FloatingTaskRow"));
+            Assert(row != null && row.IsAncestorOf(checks[0]) && row.Background != null &&
+                row.Style != null && row.Style.Triggers.Count != 0,
+                "Hover is not a whole reminder row");
+            CheckInteractionLayers(checks[0], "Ring", "Desktop ring lost hover, press or keyboard focus");
+            Assert(ToolTipService.GetShowOnDisabled(checks[0]) &&
+                ToolTipService.GetShowsToolTipOnKeyboardFocus(checks[0]), "Reminder action lost its accessible tooltip");
+            var redraw = typeof(MainWindow.FloatingShelfView).GetMethod("Changed", Private);
+            var prefsField = typeof(MainWindow.FloatingShelfView).GetField("prefs", Private);
+            var desk = (MainWindow.FloatingShelfView.Preferences)prefsField.GetValue(desktop);
+            desk.Theme = "light"; redraw.Invoke(desktop, null); Drain();
+            checks = Controls<CheckBox>(Floater<ScrollViewer>(desktop, "FloatingTodayScroll"));
+            var tip = checks[0].ToolTip as ToolTip;
+            Assert(tip != null && ((SolidColorBrush)tip.Background).Color.R > 128 &&
+                InteractionContrast(((SolidColorBrush)tip.Foreground).Color, ((SolidColorBrush)tip.Background).Color) >= 4.5,
+                "Light desktop reminder tooltip uses the wrong palette");
+            checks[0].ApplyTemplate(); Drain();
+            var ring = checks[0].Template.FindName("Ring", checks[0]) as Border;
+            Assert(ring != null && InteractionContrast(((SolidColorBrush)ring.BorderBrush).Color,
+                ((SolidColorBrush)desktop.Background).Color) >= 3,
+                "The idle ring is not visible against the ordinary light widget");
+            desktop.Close(); Drain();
+
+            Call(w, "ShowMiniShelf"); Drain();
+            var mini = (Window)Get(w, "_miniShelf");
+            Assert(mini != null && mini.IsVisible, "Mini panel did not open");
+            CheckInteractionLayers(Floater<Button>(mini, "FloatingMain"), "FloatingTaskState",
+                "Mini lost transparent hover/press feedback or visible keyboard focus");
+            var min = (MainWindow.FloatingShelfView.Preferences)prefsField.GetValue(mini);
+            min.Theme = "light"; redraw.Invoke(mini, null); Drain();
+            var button = Floater<Button>(mini, "FloatingMain");
+            var miniTip = button.ToolTip as ToolTip;
+            Assert(miniTip != null && ((SolidColorBrush)miniTip.Background).Color.R > 128 &&
+                InteractionContrast(((SolidColorBrush)miniTip.Foreground).Color, ((SolidColorBrush)miniTip.Background).Color) >= 4.5,
+                "Light mini tooltip uses the wrong palette");
+        }
+        finally
+        {
+            if (w != null) w.Close();
+            Drain();
+            ConfigStore.UseDataDirectory(old); Now = previous;
+        }
+    }
+
     public static void Run()
     {
         Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         FluentUi.Install(app);
         Case("Floating views: actual menu, shared state, optional pin, two/one/zero rows and 125/150 placement", FloatingViews);
+        Case("Interaction: Add contrast and tooltip close, reminder row, keyboard focus and light floating themes", InteractionStates);
         Assert(ConfigStore.DirectoryPath == Path.Combine(Artifacts, "AppShelf"), "Isolation failed");
         Case("three snooze/redelivery cycles preserve identity and monthly anchor", RepeatedDelivery);
         Case("restored history returns to active list", SelectionReactivation);

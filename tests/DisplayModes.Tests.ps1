@@ -33,10 +33,15 @@ if ($env:APPSHELF_ACRYLIC_RETIREMENT_UPGRADE -eq '1' -and
     & curl.exe --fail --location --silent --show-error --max-time 45 --output $previousAcrylic 'https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.10/AppShelf.exe'
     if ($LASTEXITCODE -ne 0) { throw 'Could not download the pinned beta.10 executable.' }
     $oldAsset = Get-Item -LiteralPath $previousAcrylic
-    if ($oldAsset.Length -ne 2140672 -or $oldAsset.VersionInfo.ProductVersion -ne '2.36.0-beta.10' -or
-        (Get-FileHash -LiteralPath $previousAcrylic -Algorithm SHA256).Hash -ine 'e457ee8285a8754e31493bf50f5c30d7d2b5e01de1d5b2bbe4de43ae0608def9') {
-        throw 'Published beta.10 does not match the pinned executable.'
-    }
+    $stream = [IO.File]::OpenRead($previousAcrylic)
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '')
+        if ($oldAsset.Length -ne 2140672 -or $oldAsset.VersionInfo.ProductVersion -ne '2.36.0-beta.10' -or
+            $digest -ine 'e457ee8285a8754e31493bf50f5c30d7d2b5e01de1d5b2bbe4de43ae0608def9') {
+            throw 'Published beta.10 does not match the pinned executable.'
+        }
+    } finally { $stream.Dispose(); $algorithm.Dispose() }
 }
 [void][Reflection.Assembly]::LoadFrom($exe)
 $provider = New-Object Microsoft.CSharp.CSharpCodeProvider

@@ -2817,8 +2817,10 @@ public static class Package6Tests
                     Border nested = (Border)quick.Template.FindName("SubmenuSurface", quick);
                     Dark(nested.Background, "Quick settings submenu");
                     Border highlighted = (Border)quick.Template.FindName("ItemSurface", quick);
-                    Assert(((SolidColorBrush)highlighted.Background).Color == ((SolidColorBrush)FluentUi.SurfaceHover).Color,
-                        "Open/highlighted entry lacks hover color");
+                    SolidColorBrush highlightedBrush = highlighted.Background as SolidColorBrush;
+                    Assert(highlightedBrush != null && highlightedBrush.Color.A < 255 &&
+                        highlightedBrush.Color == ((SolidColorBrush)FluentUi.HoverLayer).Color,
+                        "Open/highlighted entry lacks translucent hover overlay");
                     Picture((FrameworkElement)popup.Child, "menu-quick-" + s.ToString(CultureInfo.InvariantCulture));
                     MenuItem tile = Menu(quick, "Режим плиток");
                     tile.Focus(); KeyPress(tile, Key.Right);

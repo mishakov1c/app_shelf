@@ -29,6 +29,13 @@ jobs:
           if ($executable.Length -le 0) {
             throw "AppShelf.exe is empty."
           }
+          if ($env:GITHUB_REF_NAME -eq 'feature/remove-appshelf-acrylic') {
+            $version = $executable.VersionInfo.ProductVersion
+            if ($version -ne '2.36.0-beta.11') { throw "Unexpected appearance candidate version: $version" }
+            $digest = (Get-FileHash -LiteralPath $executable.FullName -Algorithm SHA256).Hash
+            "APPSHELF_APPEARANCE_EXE_SHA256=$digest" >> $env:GITHUB_ENV
+            Write-Host "AppShelf candidate: $version, $($executable.Length) bytes, SHA-256 $digest"
+          }
 
       - name: Test adaptive footer capacity (Windows PowerShell 5.1 STA)
         shell: pwsh
@@ -271,6 +278,14 @@ jobs:
           path: ${{ runner.temp }}/appshelf-floating-views/floating-*.png
           if-no-files-found: error
           retention-days: 14
+
+      - name: Verify candidate artifact matches the tested EXE
+        if: env.APPSHELF_APPEARANCE_EXE_SHA256 != ''
+        shell: pwsh
+        run: |
+          if ((Get-FileHash -LiteralPath AppShelf.exe -Algorithm SHA256).Hash -ne $env:APPSHELF_APPEARANCE_EXE_SHA256) {
+            throw 'AppShelf.exe changed between compilation and artifact upload.'
+          }
 
       - name: Upload Windows application
         uses: actions/upload-artifact@v6
