@@ -1005,6 +1005,7 @@ namespace AppShelf
         internal AppConfig Copy()
         {
             AppConfig copy = (AppConfig)MemberwiseClone();
+            copy.BackgroundRotation = BackgroundRotationSettings.Normalize(BackgroundRotation);
             copy.Groups = new List<string>(Groups);
             copy.GroupAlignmentOverrides = GroupAlignmentOverrides == null ? null :
                 new Dictionary<string, string>(GroupAlignmentOverrides, StringComparer.OrdinalIgnoreCase);
@@ -1159,6 +1160,9 @@ namespace AppShelf
         // Main window content background only; independent of the dark control theme.
         [DataMember(Name = "mainBackgroundPreset", EmitDefaultValue = false)]
         public string MainBackgroundPreset = "blue-arcs";
+
+        [DataMember(Name = "backgroundRotation", EmitDefaultValue = false)]
+        internal BackgroundRotationSettings BackgroundRotation;
 
         // Nullable to keep 2.12.0/earlier JSON compatible; default matches existing cards.
         [DataMember(Name = "groupOpacity", EmitDefaultValue = false)]
@@ -1685,6 +1689,7 @@ namespace AppShelf
                 if (data.Version < 5) data.Version = 5;
                 data.InterfaceLanguage = UiLanguage.Normalize(data.InterfaceLanguage);
                 data.MainBackgroundPreset = FluentUi.NormalizeMainBackground(data.MainBackgroundPreset);
+                data.BackgroundRotation = BackgroundRotationSettings.Normalize(data.BackgroundRotation);
                 data.GroupOpacity = FluentUi.NormalizeGroupOpacity(data.GroupOpacity);
                 data.BottomPanelOpacity = MainWindow.NormalizeBottomPanelOpacity(data.BottomPanelOpacity);
                 data.BottomIndicatorOrder = MainWindow.NormalizeBottomIndicatorOrder(data.BottomIndicatorOrder);
@@ -3934,6 +3939,7 @@ namespace AppShelf
                         Activate();
                     }
                 }
+                StartBackgroundRotation();
                 if (_weatherTimer == null) StartMonitors();
                 if (_config.MusicEnabled) ApplyMusicModule();
                 StartAutomaticBackupMonitor();
@@ -4057,7 +4063,8 @@ namespace AppShelf
             _mainBackgroundHost = backgroundArea;
             backgroundArea.SizeChanged += delegate(object sender, SizeChangedEventArgs e)
             {
-                if (FluentUi.NormalizeMainBackground(_config.MainBackgroundPreset) == "blue-arcs")
+                if (_backgroundImage == null && !_backgroundSettings &&
+                    FluentUi.NormalizeMainBackground(_config.MainBackgroundPreset) == "blue-arcs")
                     ApplyMainBackground(_config.MainBackgroundPreset);
             };
             Content = backgroundArea;
@@ -4282,6 +4289,7 @@ namespace AppShelf
             };
             gallery.Click += delegate { ShowBackgroundGallery(); };
             tools.Items.Add(gallery);
+            BuildBackgroundRotationMenu(tools);
             tools.Items.Add(new Separator());
 
             MenuItem quick = new MenuItem { Header = UiLanguage.T("Быстрые настройки", "Quick settings"), Icon = FluentUi.MenuGlyph("sliders") };
@@ -4995,6 +5003,7 @@ namespace AppShelf
 
         private IntPtr GlobalHotKeyMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
+            if (msg == 0x0218) BackgroundPowerEvent(wParam.ToInt32()); // WM_POWERBROADCAST
             if (msg == 0x007E || msg == 0x02E0) QueueCanvasMonitorRefresh(); // WM_DISPLAYCHANGE / WM_DPICHANGED
             if (msg == WmHotkey && wParam.ToInt32() == HotKeyId)
             {
@@ -5013,6 +5022,7 @@ namespace AppShelf
         private void OnClosed(object sender, EventArgs e)
         {
             _notificationNavigationClosed = true;
+            StopBackgroundRotation();
             StopMusic();
             if (_nativeNotificationSession != null) { _nativeNotificationSession.Dispose(); _nativeNotificationSession = null; }
             NotificationAudio.CancelPendingCustomSound();
@@ -10432,7 +10442,9 @@ namespace AppShelf
             heading.FontWeight = FontWeights.Bold;
             header.Children.Add(heading);
             TextBlock explanation = Text(
-                UiLanguage.T("Нажми на изображение, чтобы сразу применить его. Правый клик — удалить пользовательский фон. Добавление — в настройках.", "Click an image to apply it immediately. Right-click a custom background to delete it. Add backgrounds in Settings."),
+                BackgroundRotationSettings.Active(_config.BackgroundRotation) ?
+                    UiLanguage.T("Выбор изображения переключит оформление в статический режим. Правый клик — удалить пользовательский фон.", "Choosing an image switches to static mode. Right-click to delete a custom background.") :
+                    UiLanguage.T("Нажми на изображение, чтобы сразу применить его. Правый клик — удалить пользовательский фон. Добавление — в настройках.", "Click an image to apply it immediately. Right-click a custom background to delete it. Add backgrounds in Settings."),
                 12, MutedBrush);
             explanation.TextWrapping = TextWrapping.Wrap;
             explanation.Margin = new Thickness(0, 5, 0, 0);
@@ -10468,11 +10480,15 @@ namespace AppShelf
             };
             Func<string, bool> select = delegate(string selectedPreset)
             {
-                if (String.Equals(_config.MainBackgroundPreset, selectedPreset, StringComparison.Ordinal)) return true;
+                BackgroundRotationSettings before = _config.BackgroundRotation;
+                if (!BackgroundRotationSettings.Active(before) &&
+                    String.Equals(_config.MainBackgroundPreset, selectedPreset, StringComparison.Ordinal)) return true;
                 AppConfig pending = _config.Copy();
                 pending.MainBackgroundPreset = selectedPreset;
+                if (pending.BackgroundRotation != null) pending.BackgroundRotation.Mode = null;
                 if (!SaveConfigChanges(pending)) return false;
-                ApplyMainBackground(selectedPreset);
+                CancelBackgroundRequest();
+                RestoreBackgroundAfterSettings(before, true);
                 ApplyGroupAppearancePreview(selectedPreset, FluentUi.NormalizeGroupOpacity(_config.GroupOpacity));
                 RenderTiles();
                 refreshSelection();
@@ -10529,7 +10545,15 @@ namespace AppShelf
                     {
                         if (!choices.ContainsKey(selectedPreset) ||
                             !ConfirmGalleryBackgroundDeletion(dialog, selectedPreset)) return;
-                        if (!DeleteGalleryBackground(selectedPreset, select)) return;
+                        if (!DeleteGalleryBackground(selectedPreset, delegate(string fallback)
+                        {
+                            if (!BackgroundRotationSettings.Active(_config.BackgroundRotation)) return select(fallback);
+                            AppConfig pending = _config.Copy();
+                            pending.MainBackgroundPreset = fallback;
+                            if (!SaveConfigChanges(pending)) return false;
+                            ApplyRestingBackground();
+                            return true;
+                        })) return;
                         choices.Remove(selectedPreset);
                         tiles.Children.Remove(choice);
                         refreshSelection();
@@ -11104,6 +11128,13 @@ namespace AppShelf
             backgroundSetting.SelectionChanged += delegate { refreshBackgroundActions(); };
             refreshBackgroundActions();
 
+            StackPanel staticBackgroundFields = new StackPanel();
+            staticBackgroundFields.Children.Add(backgroundSettingLabel);
+            staticBackgroundFields.Children.Add(backgroundSetting);
+            staticBackgroundFields.Children.Add(backgroundActions);
+            BackgroundRotationEditor rotationEditor = new BackgroundRotationEditor(this, dialog,
+                staticBackgroundFields, _config.BackgroundRotation);
+
             TextBlock panelOpacityLabel = Text(UiLanguage.T("Непрозрачность панелей, поиска, кнопок и виджетов:", "Panel, search, button and widget opacity:"), 12, MutedBrush);
             panelOpacityLabel.Margin = new Thickness(0, 0, 0, 2);
             Grid panelOpacityRow = new Grid { Height = 27, Margin = new Thickness(0, 0, 0, 11) };
@@ -11237,9 +11268,10 @@ namespace AppShelf
                 previewGroup.Background = FluentUi.MainGroupBackground(preset, opacity);
                 previewGroup.BorderBrush = FluentUi.MainGroupBorder(preset);
                 if (!dialog.IsVisible) return;
-                ApplyMainBackground(preset);
+                if (!rotationEditor.Automatic) ApplyMainBackground(preset);
                 ApplyGroupAppearancePreview(preset, opacity);
             };
+            rotationEditor.ModeChanged = refreshGroupPreview;
             groupOpacitySlider.ValueChanged += delegate { refreshGroupPreview(); };
             backgroundSetting.SelectionChanged += delegate { refreshGroupPreview(); };
             refreshGroupPreview();
@@ -11423,7 +11455,7 @@ namespace AppShelf
                     groupOpacityLabel, opacityRow, previewCaption, previewBackdrop },
                 appearanceBodies, appearanceArrows, appearanceHeaders, toggleAppearance);
             AddSettingsSection(appearanceRows, "appearance-background", UiLanguage.T("Фон главного окна", "Main window background"),
-                new List<UIElement> { backgroundSettingLabel, backgroundSetting, backgroundActions },
+                new List<UIElement> { rotationEditor.View },
                 appearanceBodies, appearanceArrows, appearanceHeaders, toggleAppearance);
 
             // The previous section title is redundant under the nested heading.
@@ -11532,8 +11564,16 @@ namespace AppShelf
             Button ok = ActionButton(UiLanguage.T("Сохранить", "Save"), true);
             ok.IsDefault = true;
             ok.IsEnabled = _canSave;
+            BackgroundRotationSettings pendingRotation = _config.BackgroundRotation;
             ok.Click += delegate
             {
+                if (!rotationEditor.TryGet(out pendingRotation, false))
+                {
+                    if (sections["appearance"].Visibility != Visibility.Visible) toggleSection("appearance");
+                    if (appearanceBodies["appearance-background"].Visibility != Visibility.Visible) toggleAppearance("appearance-background");
+                    rotationEditor.FocusInvalid();
+                    return;
+                }
                 if (_config.ShowWorkoutJournal && workoutSetting.IsChecked != true)
                 {
                     bool keepEditing = false;
@@ -11553,7 +11593,13 @@ namespace AppShelf
                     if (sections["sync"].Visibility == Visibility.Visible)
                         settingsScroll.ScrollToVerticalOffset(Math.Max(0, headers["sync"].TranslatePoint(new Point(), layout).Y - 5));
                 };
+            BackgroundRotationSettings previousRotation = _config.BackgroundRotation;
+            PauseBackgroundForSettings();
+            bool backgroundSettingsCommitted = false;
+            try
+            {
             bool? savedSettings = dialog.ShowDialog();
+            rotationEditor.Close();
             // The existing navigation preference holds the last Appearance
             // subsection too, without introducing another apps.json field.
             // "panel" remains the canonical value for the historical panel view.
@@ -11631,6 +11677,7 @@ namespace AppShelf
                 pending.TileDisplayMode = (string)((ComboBoxItem)tileSetting.SelectedItem).Tag;
                 pending.TileScalePercent = FluentUi.NormalizeTileScale((int)Math.Round(tileScaleSlider.Value));
                 pending.MainBackgroundPreset = (string)((ComboBoxItem)backgroundSetting.SelectedItem).Tag;
+                pending.BackgroundRotation = pendingRotation;
                 pending.GroupOpacity = FluentUi.NormalizeGroupOpacity((int)Math.Round(groupOpacitySlider.Value));
                 pending.BottomPanelOpacity = NormalizeBottomPanelOpacity(
                     (int)Math.Round(panelOpacitySlider.Value));
@@ -11679,7 +11726,7 @@ namespace AppShelf
                     }
                     return;
                 }
-                backgroundsSaved = true;
+                backgroundsSaved = backgroundSettingsCommitted = true;
                 if (_weatherTimer != null) _weatherTimer.Interval = WeatherRefreshInterval();
                 _groupMenuItem.IsChecked = _config.GroupingEnabled;
                 _newGroupMenuItem.IsEnabled = _config.GroupingEnabled;
@@ -11693,7 +11740,7 @@ namespace AppShelf
                 _pinMenuItem.IsChecked = _config.AlwaysOnTop;
                 Topmost = _config.AlwaysOnTop;
                 UpdateTileModeMenu();
-                ApplyMainBackground(_config.MainBackgroundPreset);
+                ApplyRestingBackground();
                 ApplyPanelOpacity(_config.BottomPanelOpacity);
                 RenderTiles();
                 UpdateMonitorVisibility();
@@ -11707,7 +11754,8 @@ namespace AppShelf
                 if (changedCity || changedProvider || _config.ShowWeather != _weatherSettingsVisible || _config.ShowWeather)
                     RefreshWeather();
             }
-            else if (pendingZipRestore == null && _canSave && _config.SettingsLastSection != selectedSettingsSection)
+            else if (pendingZipRestore == null && _canSave && !rotationEditor.HasDraftChanges &&
+                _config.SettingsLastSection != selectedSettingsSection)
             {
                 // A navigation preference is independent of edits cancelled in the dialog.
                 AppConfig navigation = _config.Copy();
@@ -11724,6 +11772,14 @@ namespace AppShelf
                     try { CustomBackgroundStore.Delete(preset); }
                     catch (Exception ex) { ConfigStore.Log(ex); }
                 }
+            }
+            }
+            finally
+            {
+                rotationEditor.Close();
+                if (!backgroundSettingsCommitted && _mainBackgroundHost != null)
+                    _mainBackgroundHost.Background = previousMainBackground;
+                RestoreBackgroundAfterSettings(previousRotation, backgroundSettingsCommitted);
             }
             // Run only after the settings dialog and all preview cleanup have completed.
             if (pendingZipRestore != null) CompleteZipRestore(pendingZipRestore, this);

@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### Русский
+- В «Внешний вид → Фон главного окна» можно сохранить статический фон или случайно менять его при запуске и по интервалу. Источник: локальная папка или свой список JPG/PNG. Есть предпросмотр и команда «Следующий фон»; недоступные изображения пропускаются. Старые настройки сохраняются.
+
+### English
+- Appearance → Main window background now offers a static wallpaper, a random image on startup, or timed rotation. Choose a local folder or a list of JPG/PNG files, preview without saving, or use Next background. Unavailable images are skipped and existing settings stay intact.
+
 ## [2.36.0-beta.4] — 2026-12-15
 
 ### Русский

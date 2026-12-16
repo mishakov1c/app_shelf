@@ -105,6 +105,7 @@ jobs:
           if ($env:GITHUB_REF_NAME -eq 'feature/appshelf-beta4-aggregate') {
             $env:APPSHELF_CLOUD_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-cloud-developer-fixture'
           }
+          $env:APPSHELF_BACKGROUND_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-background-rotation'
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           $env:APPSHELF_REMINDER_CHIP_ARTIFACTS = Join-Path $env:RUNNER_TEMP 'reminder-indicator-ui'
@@ -159,6 +160,10 @@ jobs:
             }
           }
 
+          foreach ($name in @('main-preview', 'settings-ru', 'settings-en')) {
+            $png = Join-Path $env:APPSHELF_BACKGROUND_SHOTS "background-$name.png"
+            if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing synthetic background rotation screenshot: $name" }
+          }
           foreach ($name in @('empty', 'ru', 'en')) {
             $png = Join-Path $env:APPSHELF_REMINDER_CHIP_ARTIFACTS "reminder-indicator-$name.png"
             if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing synthetic reminder indicator screenshot: $name" }
@@ -173,6 +178,16 @@ jobs:
           path: |
             ${{ runner.temp }}/appshelf-reminder-widget-images/reminder-widget-*.png
             ${{ runner.temp }}/appshelf-reminder-widget-images/planning-*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload synthetic WPF background rotation screenshots
+        if: >-
+          ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Background-Rotation-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-background-rotation/background-*.png
           if-no-files-found: error
           retention-days: 14
 

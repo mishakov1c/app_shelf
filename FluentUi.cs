@@ -7,6 +7,11 @@ using System.Reflection;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -257,6 +262,808 @@ namespace AppShelf
             if (path == null) return;
             if (File.Exists(path)) File.Delete(path);
             FluentUi.ForgetCustomBackground(preset);
+        }
+    }
+
+
+    // Local rotation references are never exported as portable assets. Missing
+    // optional fields keep the legacy static background exactly as it was.
+    [DataContract]
+    internal sealed class BackgroundRotationSettings
+    {
+        internal const int DefaultMinutes = 15;
+        internal const int MaxMinutes = 1440;
+        internal const int MaxFiles = 128;
+        [DataMember(Name = "mode", EmitDefaultValue = false)] public string Mode;
+        [DataMember(Name = "source", EmitDefaultValue = false)] public string Source;
+        [DataMember(Name = "folder", EmitDefaultValue = false)] public string Folder;
+        [DataMember(Name = "files", EmitDefaultValue = false)] public List<string> Files;
+        [DataMember(Name = "minutes", EmitDefaultValue = false)] public int Minutes;
+
+        internal static bool Active(BackgroundRotationSettings value)
+        {
+            return value != null && (value.Mode == "startup" || value.Mode == "interval");
+        }
+
+        internal static BackgroundRotationSettings Normalize(BackgroundRotationSettings value)
+        {
+            if (value == null) return null;
+            BackgroundRotationSettings result = new BackgroundRotationSettings {
+                Mode = Active(value) ? value.Mode : null,
+                Source = value.Source == "folder" ? "folder" : null,
+                Folder = LocalPath(value.Folder, false),
+                Minutes = value.Minutes < 1 || value.Minutes > MaxMinutes ? DefaultMinutes : value.Minutes
+            };
+            if (value.Files != null)
+            {
+                HashSet<string> known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string candidate in value.Files)
+                {
+                    if (known.Count == MaxFiles) break;
+                    string path = LocalPath(candidate, true);
+                    if (path == null || !known.Add(path)) continue;
+                    if (result.Files == null) result.Files = new List<string>();
+                    result.Files.Add(path);
+                }
+            }
+            if (Active(result) && (result.Source == "folder" ? result.Folder == null : result.Files == null))
+                result.Mode = null;
+            return result;
+        }
+
+        // Pure syntax: no file lookup or remote drive request on the UI thread.
+        internal static string LocalPath(string path, bool image)
+        {
+            if (String.IsNullOrWhiteSpace(path) || path.Length < 3 || path.Length > 1024 ||
+                !((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) ||
+                path[1] != ':' || (path[2] != '\\' && path[2] != '/') ||
+                path.IndexOf(':', 2) >= 0 || path.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+                return null;
+            try
+            {
+                string full = Path.GetFullPath(path);
+                if (image) return ImageExtension(full) ? full : null;
+                return full.Length <= 3 ? full : full.TrimEnd('\\', '/');
+            }
+            catch (ArgumentException) { return null; }
+            catch (IOException) { return null; }
+            catch (NotSupportedException) { return null; }
+        }
+
+        internal static bool ImageExtension(string path)
+        {
+            string ext = Path.GetExtension(path);
+            return String.Equals(ext, ".jpg", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(ext, ".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(ext, ".png", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool SameSource(BackgroundRotationSettings a, BackgroundRotationSettings b)
+        {
+            if (a == null || b == null) return a == b;
+            if (a.Source != b.Source) return false;
+            if (a.Source == "folder") return StringComparer.OrdinalIgnoreCase.Equals(a.Folder, b.Folder);
+            int count = a.Files == null ? 0 : a.Files.Count;
+            if (count != (b.Files == null ? 0 : b.Files.Count)) return false;
+            if (count == 0) return true;
+            return new HashSet<string>(a.Files, StringComparer.OrdinalIgnoreCase).SetEquals(b.Files);
+        }
+    }
+
+    internal sealed class BackgroundRotationImage
+    {
+        internal readonly ImageBrush Brush;
+        internal readonly string Token;
+        internal readonly string Name;
+        internal BackgroundRotationImage(ImageBrush brush, string token, string name)
+        { Brush = brush; Token = token; Name = name; }
+    }
+
+    internal static class BackgroundRotationImages
+    {
+        private const int MaxDirectoryEntries = 16384;
+        private const int MaxCandidates = 4096;
+        internal const int MaxWidth = 3840;
+        internal const int MaxHeight = 2160;
+        // Both live and preview use one bounded worker; the decoder/file APIs
+        // cannot be forcibly interrupted while inside a native call.
+        private static readonly SemaphoreSlim Gate = new SemaphoreSlim(1, 1);
+        private static readonly object StateLock = new object();
+        private static long _latestStateWrite, _nextStateWrite;
+
+        internal static async Task<BackgroundRotationImage> NextAsync(BackgroundRotationSettings settings,
+            string previous, string stateFile, int seed, CancellationToken token)
+        {
+            await Gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                return await Task.Run(delegate {
+                    if (previous == null && stateFile != null) previous = ReadLast(stateFile);
+                    return Select(Candidates(settings, token), previous, new Random(seed), token);
+                }, token).ConfigureAwait(false);
+            }
+            finally { Gate.Release(); }
+        }
+
+        private static bool IsOrdinaryLocalPath(string path, bool directory)
+        {
+            // A mapped share, junction, link, or cloud placeholder must not
+            // initiate network access or enumerate another subtree.
+            DriveType type = new DriveInfo(Path.GetPathRoot(path)).DriveType;
+            if (type != DriveType.Fixed && type != DriveType.Removable &&
+                type != DriveType.Ram) return false;
+            DirectoryInfo parent = directory ? new DirectoryInfo(path) : new FileInfo(path).Directory;
+            while (parent != null)
+            {
+                FileAttributes attributes = parent.Attributes;
+                if ((attributes & FileAttributes.ReparsePoint) != 0 ||
+                    (attributes & FileAttributes.Directory) == 0) return false;
+                parent = parent.Parent;
+            }
+            return directory || (File.GetAttributes(path) &
+                (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Offline)) == 0;
+        }
+
+        private static List<string> Candidates(BackgroundRotationSettings settings, CancellationToken token)
+        {
+            List<string> candidates = new List<string>();
+            if (settings == null) return candidates;
+            if (settings.Source != "folder")
+            {
+                if (settings.Files != null) candidates.AddRange(settings.Files);
+                return candidates;
+            }
+            if (settings.Folder == null) return candidates;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if (!IsOrdinaryLocalPath(settings.Folder, true)) return candidates;
+                int visited = 0;
+                foreach (string entry in Directory.EnumerateFileSystemEntries(settings.Folder, "*", SearchOption.TopDirectoryOnly))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (++visited > MaxDirectoryEntries || candidates.Count >= MaxCandidates) break;
+                    string path = BackgroundRotationSettings.LocalPath(entry, true);
+                    if (path != null) candidates.Add(path);
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (System.Security.SecurityException) { }
+            return candidates;
+        }
+
+        // Fisher–Yates with injectable Random. Hold back the previously shown
+        // path until all alternatives have been tried, including corrupt ones.
+        private static BackgroundRotationImage Select(List<string> candidates, string previous,
+            Random random, CancellationToken cancellation)
+        {
+            string fallback = null;
+            for (int index = candidates.Count - 1; index >= 0; index--)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                int pick = random.Next(index + 1);
+                string path = candidates[pick];
+                candidates[pick] = candidates[index];
+                string id = TokenFor(path);
+                if (id == previous) { fallback = path; continue; }
+                BackgroundRotationImage result = TryLoad(path, id, cancellation);
+                if (result != null) return result;
+            }
+            return fallback == null ? null : TryLoad(fallback, previous, cancellation);
+        }
+
+        private static BackgroundRotationImage TryLoad(string path, string id, CancellationToken token)
+        {
+            try
+            {
+                if (!IsOrdinaryLocalPath(path, false)) return null;
+                token.ThrowIfCancellationRequested();
+                BitmapImage image = new BitmapImage();
+                using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                    FileShare.Read | FileShare.Delete))
+                {
+                    if (stream.Length < 1 || stream.Length > CustomBackgroundStore.MaxFileBytes) return null;
+                    BitmapDecoder decoder = BitmapDecoder.Create(stream,
+                        BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                    string ext = Path.GetExtension(path);
+                    if (decoder.Frames.Count != 1 ||
+                        (String.Equals(ext, ".png", StringComparison.OrdinalIgnoreCase)
+                            ? !(decoder is PngBitmapDecoder) : !(decoder is JpegBitmapDecoder))) return null;
+                    BitmapFrame frame = decoder.Frames[0];
+                    int width = frame.PixelWidth, height = frame.PixelHeight;
+                    if (width <= 0 || height <= 0 || width > 8192 || height > 8192 ||
+                        (long)width * height > 36000000) return null;
+                    token.ThrowIfCancellationRequested();
+                    stream.Position = 0;
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.StreamSource = stream;
+                    if (width > MaxWidth || height > MaxHeight)
+                    {
+                        if ((long)MaxWidth * height <= (long)MaxHeight * width)
+                            image.DecodePixelWidth = MaxWidth;
+                        else image.DecodePixelHeight = MaxHeight;
+                    }
+                    image.EndInit();
+                    if (image.PixelWidth < 1 || image.PixelHeight < 1 ||
+                        image.PixelWidth > MaxWidth || image.PixelHeight > MaxHeight) return null;
+                    image.CopyPixels(new Int32Rect(image.PixelWidth - 1, image.PixelHeight - 1, 1, 1), new byte[16], 16, 0);
+                    image.Freeze();
+                }
+                token.ThrowIfCancellationRequested();
+                ImageBrush brush = new ImageBrush(image) { Stretch = Stretch.UniformToFill,
+                    AlignmentX = AlignmentX.Center, AlignmentY = AlignmentY.Center };
+                brush.Freeze();
+                return new BackgroundRotationImage(brush, id, Path.GetFileName(path));
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (System.Security.SecurityException) { return null; }
+            catch (NotSupportedException) { return null; }
+            catch (FileFormatException) { return null; }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
+            catch (COMException) { return null; }
+        }
+
+        internal static string TokenFor(string path)
+        {
+            using (SHA256 hash = SHA256.Create())
+                return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(path.ToUpperInvariant()))).Replace("-", "");
+        }
+
+        private static string ReadLast(string stateFile)
+        {
+            try
+            {
+                using (FileStream stream = File.OpenRead(stateFile))
+                {
+                    if (stream.Length != 64) return null;
+                    using (StreamReader reader = new StreamReader(stream, Encoding.ASCII))
+                        return reader.ReadToEnd();
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (System.Security.SecurityException) { return null; }
+        }
+
+        internal static Task RememberAsync(string stateFile, string token)
+        {
+            long sequence = Interlocked.Increment(ref _nextStateWrite);
+            return Task.Run(delegate {
+                lock (StateLock)
+                {
+                    if (sequence <= _latestStateWrite) return;
+                    _latestStateWrite = sequence;
+                    string pending = null;
+                    try
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(stateFile));
+                        pending = stateFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        File.WriteAllText(pending, token, Encoding.ASCII);
+                        if (File.Exists(stateFile)) File.Replace(pending, stateFile, null);
+                        else File.Move(pending, stateFile);
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                    catch (System.Security.SecurityException) { }
+                    finally
+                    {
+                        try { if (pending != null && File.Exists(pending)) File.Delete(pending); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                        catch (System.Security.SecurityException) { }
+                    }
+                }
+            });
+        }
+    }
+
+
+    public sealed partial class MainWindow
+    {
+        private MenuItem _nextBackgroundMenuItem;
+        private DispatcherTimer _backgroundTimer;
+        private CancellationTokenSource _backgroundRequest;
+        private BackgroundRotationImage _backgroundImage;
+        private string _backgroundLastToken;
+        private Random _backgroundRandom;
+        private DateTime? _backgroundDue;
+        private TimeSpan? _backgroundSettingsRemaining;
+        private bool _backgroundReady, _backgroundClosed, _backgroundSettings, _backgroundSuspended;
+        private bool _backgroundInterrupted, _backgroundAwaitingImage;
+        private const string BackgroundStateName = "background-rotation-last.txt";
+
+        private void BuildBackgroundRotationMenu(ItemsControl menu)
+        {
+            _nextBackgroundMenuItem = MenuAction(UiLanguage.T("Следующий фон", "Next background"),
+                delegate { RequestBackground(true); });
+            _nextBackgroundMenuItem.Tag = "NextMainBackground";
+            menu.Items.Add(_nextBackgroundMenuItem);
+            UpdateBackgroundMenu();
+        }
+
+        private void UpdateBackgroundMenu()
+        {
+            if (_nextBackgroundMenuItem == null) return;
+            bool active = BackgroundRotationSettings.Active(_config.BackgroundRotation);
+            _nextBackgroundMenuItem.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            _nextBackgroundMenuItem.IsEnabled = active && _backgroundRequest == null && !_backgroundSettings &&
+                !_backgroundSuspended && !_backgroundClosed;
+        }
+
+        private void StartBackgroundRotation()
+        {
+            if (_backgroundReady || _backgroundClosed) return;
+            _backgroundReady = true;
+            if (BackgroundRotationSettings.Active(_config.BackgroundRotation))
+                RequestBackground(false);
+        }
+
+        private void ApplyRestingBackground()
+        {
+            if (_mainBackgroundHost == null) return;
+            if (_backgroundImage != null && BackgroundRotationSettings.Active(_config.BackgroundRotation))
+                _mainBackgroundHost.Background = _backgroundImage.Brush;
+            else ApplyMainBackground(_config.MainBackgroundPreset);
+        }
+
+        private void CancelBackgroundRequest()
+        {
+            CancellationTokenSource request = _backgroundRequest;
+            _backgroundRequest = null;
+            _backgroundAwaitingImage = false;
+            if (request != null) request.Cancel();
+            if (_backgroundTimer != null) _backgroundTimer.Stop();
+        }
+
+        private void StopBackgroundRotation()
+        {
+            _backgroundClosed = true;
+            CancelBackgroundRequest();
+            if (_backgroundTimer != null) _backgroundTimer.Tick -= BackgroundTimerTick;
+            _backgroundTimer = null;
+            _backgroundImage = null;
+            UpdateBackgroundMenu();
+        }
+
+        private void PauseBackgroundForSettings()
+        {
+            _backgroundSettings = true;
+            _backgroundSettingsRemaining = _backgroundDue.HasValue
+                ? _backgroundDue.Value - DateTime.UtcNow : (TimeSpan?)null;
+            _backgroundInterrupted |= _backgroundAwaitingImage;
+            CancelBackgroundRequest();
+            UpdateBackgroundMenu();
+        }
+
+        private void RestoreBackgroundAfterSettings(BackgroundRotationSettings previous, bool saved)
+        {
+            _backgroundSettings = false;
+            BackgroundRotationSettings current = _config.BackgroundRotation;
+            bool active = BackgroundRotationSettings.Active(current);
+            bool changed = saved && active && (!BackgroundRotationSettings.Active(previous) ||
+                !BackgroundRotationSettings.SameSource(current, previous));
+            if (!active || changed)
+            {
+                _backgroundImage = null;
+                _backgroundDue = null;
+                _backgroundInterrupted = active;
+            }
+            else if (saved && current.Mode == "interval" &&
+                (previous.Mode != current.Mode || previous.Minutes != current.Minutes))
+                _backgroundDue = DateTime.UtcNow.AddMinutes(current.Minutes);
+            else if (_backgroundSettingsRemaining.HasValue)
+                _backgroundDue = DateTime.UtcNow + (_backgroundSettingsRemaining.Value < TimeSpan.Zero
+                    ? TimeSpan.Zero : _backgroundSettingsRemaining.Value);
+            _backgroundSettingsRemaining = null;
+            if (current == null || current.Mode != "interval") _backgroundDue = null;
+            if (saved) ApplyRestingBackground();
+            if (_backgroundReady && !_backgroundSuspended && _backgroundInterrupted && active)
+                RequestBackground(false);
+            else ArmBackgroundTimer();
+            UpdateBackgroundMenu();
+        }
+
+        private void BackgroundTimerTick(object sender, EventArgs e)
+        {
+            if (_backgroundTimer != null) _backgroundTimer.Stop();
+            if (_backgroundDue.HasValue && DateTime.UtcNow >= _backgroundDue.Value)
+                RequestBackground(false);
+            else ArmBackgroundTimer();
+        }
+
+        private void ArmBackgroundTimer()
+        {
+            if (_backgroundTimer != null) _backgroundTimer.Stop();
+            if (!_backgroundReady || _backgroundClosed || _backgroundSettings || _backgroundSuspended ||
+                !_backgroundDue.HasValue || _backgroundRequest != null ||
+                !BackgroundRotationSettings.Active(_config.BackgroundRotation) ||
+                _config.BackgroundRotation.Mode != "interval") return;
+            if (_backgroundTimer == null)
+            {
+                _backgroundTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
+                _backgroundTimer.Tick += BackgroundTimerTick;
+            }
+            TimeSpan remaining = _backgroundDue.Value - DateTime.UtcNow;
+            _backgroundTimer.Interval = remaining < TimeSpan.FromMilliseconds(50)
+                ? TimeSpan.FromMilliseconds(50) : remaining;
+            _backgroundTimer.Start();
+        }
+
+        private void BackgroundPowerEvent(int action)
+        {
+            if (action == 4) // PBT_APMSUSPEND
+            {
+                _backgroundSuspended = true;
+                _backgroundInterrupted |= _backgroundAwaitingImage;
+                CancelBackgroundRequest();
+                UpdateBackgroundMenu();
+            }
+            else if (action == 18 || (action == 7 && _backgroundSuspended))
+            {
+                // PBT_APMRESUMEAUTOMATIC runs even without an attached desktop;
+                // an additional interactive resume must not repeat the change.
+                _backgroundSuspended = false;
+                if (!_backgroundSettings && (_backgroundInterrupted ||
+                    (_backgroundDue.HasValue && _backgroundDue.Value <= DateTime.UtcNow)))
+                    RequestBackground(false);
+                else ArmBackgroundTimer();
+                UpdateBackgroundMenu();
+            }
+        }
+
+        private async void RequestBackground(bool manual)
+        {
+            BackgroundRotationSettings settings = _config.BackgroundRotation;
+            if (!_backgroundReady || _backgroundClosed || _backgroundSettings || _backgroundSuspended ||
+                _backgroundRequest != null || !BackgroundRotationSettings.Active(settings)) return;
+            _backgroundInterrupted = false;
+            if (_backgroundTimer != null) _backgroundTimer.Stop();
+            _backgroundDue = null;
+            CancellationTokenSource request = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            _backgroundRequest = request;
+            _backgroundAwaitingImage = true;
+            UpdateBackgroundMenu();
+            string stateFile = Path.Combine(ConfigStore.LocalDataDirectory, BackgroundStateName);
+            try
+            {
+                if (_backgroundRandom == null) _backgroundRandom = new Random();
+                BackgroundRotationImage next = await BackgroundRotationImages.NextAsync(settings,
+                    _backgroundLastToken, stateFile, _backgroundRandom.Next(), request.Token);
+                if (_backgroundRequest != request || request.IsCancellationRequested || _backgroundClosed) return;
+                _backgroundAwaitingImage = false;
+                _backgroundImage = next;
+                ApplyRestingBackground();
+                if (next != null)
+                {
+                    _backgroundLastToken = next.Token;
+                    if (_canSave) await BackgroundRotationImages.RememberAsync(stateFile, next.Token);
+                }
+                else if (manual)
+                    ShowStatusMessage(UiLanguage.T("Нет доступных изображений. Показан статический фон.",
+                        "No usable images. Showing the static background."), true);
+            }
+            catch (OperationCanceledException)
+            {
+                if (_backgroundRequest == request && manual)
+                    ShowStatusMessage(UiLanguage.T("Не удалось загрузить фон вовремя.", "Background loading timed out."), true);
+            }
+            finally
+            {
+                if (_backgroundRequest == request)
+                {
+                    _backgroundRequest = null;
+                    _backgroundAwaitingImage = false;
+                    if (settings.Mode == "interval")
+                        _backgroundDue = DateTime.UtcNow.AddMinutes(settings.Minutes);
+                    ArmBackgroundTimer();
+                    UpdateBackgroundMenu();
+                }
+                request.Dispose();
+            }
+        }
+
+        private sealed class BackgroundRotationEditor
+        {
+            internal readonly StackPanel View = new StackPanel();
+            private readonly MainWindow _owner;
+            private readonly Window _dialog;
+            private readonly ComboBox _mode, _source;
+            private readonly TextBox _minutes;
+            private readonly TextBlock _folderLabel, _hint, _status;
+            private readonly ListBox _files;
+            private readonly Border _preview;
+            private readonly Button _chooseFolder, _remove, _previewButton;
+            private CancellationTokenSource _request;
+            private string _folder, _previewToken;
+            private bool _disposed;
+            private FrameworkElement _invalidControl;
+            internal bool HasDraftChanges { get; private set; }
+            internal Action ModeChanged;
+            internal bool Automatic { get { return Choice(_mode) != null; } }
+
+            internal BackgroundRotationEditor(MainWindow owner, Window dialog, Panel staticFields,
+                BackgroundRotationSettings settings)
+            {
+                _owner = owner; _dialog = dialog;
+                settings = settings ?? new BackgroundRotationSettings { Minutes = BackgroundRotationSettings.DefaultMinutes };
+                _mode = Select("MainBackgroundMode",
+                    Pair(null, UiLanguage.T("Статический", "Static")),
+                    Pair("startup", UiLanguage.T("Случайный при запуске", "Random on startup")),
+                    Pair("interval", UiLanguage.T("Менять по интервалу", "Rotate at an interval")));
+                _mode.SelectedIndex = settings.Mode == "startup" ? 1 : settings.Mode == "interval" ? 2 : 0;
+                View.Children.Add(Label(UiLanguage.T("Режим фона", "Background mode"), _mode));
+                View.Children.Add(_mode);
+                View.Children.Add(staticFields);
+                StackPanel rotating = new StackPanel();
+                View.Children.Add(rotating);
+                _source = Select("MainBackgroundSource",
+                    Pair(null, UiLanguage.T("Список изображений", "Image list")),
+                    Pair("folder", UiLanguage.T("Локальная папка", "Local folder")));
+                _source.SelectedIndex = settings.Source == "folder" ? 1 : 0;
+                rotating.Children.Add(Label(UiLanguage.T("Источник изображений", "Image source"), _source));
+                rotating.Children.Add(_source);
+                StackPanel interval = new StackPanel { Margin = new Thickness(0, 0, 0, 9) };
+                _minutes = new TextBox { Tag = "MainBackgroundMinutes", Text = settings.Minutes.ToString(),
+                    MaxLength = 4, MinHeight = 30, Width = 98, HorizontalAlignment = HorizontalAlignment.Left,
+                    Margin = new Thickness(0, 3, 0, 0) };
+                interval.Children.Add(Label(UiLanguage.T("Интервал, минуты (1–1440)", "Interval in minutes (1–1440)"), _minutes));
+                interval.Children.Add(_minutes);
+                rotating.Children.Add(interval);
+                StackPanel folderFields = new StackPanel();
+                _folder = settings.Folder;
+                _chooseFolder = ButtonFor("ChooseMainBackgroundFolder", UiLanguage.T("Выбрать папку…", "Choose folder…"));
+                _chooseFolder.Click += delegate { ChooseFolder(); };
+                folderFields.Children.Add(_chooseFolder);
+                _folderLabel = Text("", 12, MutedBrush);
+                _folderLabel.TextWrapping = TextWrapping.Wrap;
+                _folderLabel.Margin = new Thickness(0, 2, 0, 6);
+                folderFields.Children.Add(_folderLabel);
+                rotating.Children.Add(folderFields);
+                StackPanel fileFields = new StackPanel();
+                _files = new ListBox { Tag = "MainBackgroundFiles", Height = 84, SelectionMode = SelectionMode.Extended,
+                    Margin = new Thickness(0, 2, 0, 6) };
+                System.Windows.Automation.AutomationProperties.SetName(_files, UiLanguage.T("Изображения для смены фона", "Images for background rotation"));
+                FluentUi.StyleBottomPanelInputs(_source, _files);
+                if (settings.Files != null) AddFiles(settings.Files, false);
+                fileFields.Children.Add(_files);
+                WrapPanel actions = new WrapPanel();
+                Button add = ButtonFor("AddMainBackgroundFiles", UiLanguage.T("Добавить изображения…", "Add images…"));
+                add.Click += delegate { PickFiles(); };
+                actions.Children.Add(add);
+                _remove = ButtonFor("RemoveMainBackgroundFiles", UiLanguage.T("Убрать из списка", "Remove from list"));
+                _remove.Click += delegate {
+                    List<object> picked = new List<object>();
+                    foreach (object entry in _files.SelectedItems) picked.Add(entry);
+                    foreach (object entry in picked) _files.Items.Remove(entry);
+                    ResetPreview();
+                };
+                _remove.IsEnabled = false;
+                _files.SelectionChanged += delegate { _remove.IsEnabled = _files.SelectedItems.Count > 0; };
+                actions.Children.Add(_remove);
+                fileFields.Children.Add(actions);
+                rotating.Children.Add(fileFields);
+                _hint = Text("", 12, MutedBrush);
+                _hint.TextWrapping = TextWrapping.Wrap;
+                _hint.Margin = new Thickness(0, 3, 0, 6);
+                rotating.Children.Add(_hint);
+                _previewButton = ButtonFor("PreviewMainBackground", UiLanguage.T("Предпросмотр", "Preview"));
+                _previewButton.Click += delegate { Preview(); };
+                rotating.Children.Add(_previewButton);
+                _status = Text("", 12, MutedBrush);
+                _status.TextWrapping = TextWrapping.Wrap;
+                rotating.Children.Add(_status);
+                _preview = new Border { Tag = "MainBackgroundRotationPreview", Height = 115,
+                    Margin = new Thickness(0, 6, 0, 0), CornerRadius = new CornerRadius(6),
+                    BorderThickness = new Thickness(1), BorderBrush = StrokeBrush, Visibility = Visibility.Collapsed };
+                rotating.Children.Add(_preview);
+                Action refresh = delegate {
+                    staticFields.Visibility = Automatic ? Visibility.Collapsed : Visibility.Visible;
+                    rotating.Visibility = Automatic ? Visibility.Visible : Visibility.Collapsed;
+                    interval.Visibility = Choice(_mode) == "interval" ? Visibility.Visible : Visibility.Collapsed;
+                    bool folder = Choice(_source) == "folder";
+                    folderFields.Visibility = folder ? Visibility.Visible : Visibility.Collapsed;
+                    fileFields.Visibility = folder ? Visibility.Collapsed : Visibility.Visible;
+                    _folderLabel.Text = _folder ?? UiLanguage.T("Папка не выбрана", "No folder selected");
+                    _hint.Text = folder ? UiLanguage.T("JPG и PNG из этой папки, без вложенных папок.",
+                        "JPG and PNG from this folder only; subfolders are not included.") :
+                        UiLanguage.T("JPG и PNG. Убираются только из списка: исходные файлы не меняются.",
+                            "JPG and PNG. Removing an entry does not change the original file.");
+                };
+                _mode.SelectionChanged += delegate { ResetPreview(); refresh(); if (ModeChanged != null) ModeChanged(); };
+                _source.SelectionChanged += delegate { ResetPreview(); refresh(); };
+                _minutes.TextChanged += delegate { HasDraftChanges = true; if (_request == null) _status.Text = ""; };
+                dialog.Closed += delegate { Close(); };
+                refresh();
+            }
+
+            private static KeyValuePair<string, string> Pair(string key, string title)
+            { return new KeyValuePair<string, string>(key, title); }
+            private static ComboBox Select(string tag, params KeyValuePair<string, string>[] choices)
+            {
+                ComboBox combo = new ComboBox { Tag = tag, MinHeight = 33, Margin = new Thickness(0, 4, 0, 9) };
+                foreach (var item in choices)
+                    combo.Items.Add(new ComboBoxItem { Tag = item.Key, Content = item.Value });
+                FluentUi.StyleComboBox(combo);
+                return combo;
+            }
+            private static string Choice(ComboBox combo)
+            { ComboBoxItem item = combo.SelectedItem as ComboBoxItem; return item == null ? null : item.Tag as string; }
+            private static TextBlock Label(string label, Control target)
+            {
+                System.Windows.Automation.AutomationProperties.SetName(target, label);
+                return Text(label, 12, MutedBrush);
+            }
+            private static Button ButtonFor(string tag, string title)
+            {
+                Button button = ActionButton(title, false);
+                button.Tag = tag;
+                button.HorizontalAlignment = HorizontalAlignment.Left;
+                button.Margin = new Thickness(0, 0, 8, 6);
+                return button;
+            }
+
+            private void ChooseFolder()
+            {
+                using (System.Windows.Forms.FolderBrowserDialog picker = new System.Windows.Forms.FolderBrowserDialog())
+                {
+                    picker.Description = UiLanguage.T("Выбери локальную папку с фонами AppShelf.", "Choose a local folder with AppShelf backgrounds.");
+                    picker.ShowNewFolderButton = false;
+                    // Don't contact the previously saved path before the user chooses it.
+                    if (picker.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+                    string folder = BackgroundRotationSettings.LocalPath(picker.SelectedPath, false);
+                    if (folder == null)
+                    {
+                        _status.Text = UiLanguage.T("Выбери папку на локальном диске.", "Choose a folder on a local drive.");
+                        return;
+                    }
+                    SetFolder(folder);
+                }
+            }
+
+            private void SetFolder(string folder)
+            {
+                _folder = folder; _folderLabel.Text = folder;
+                ResetPreview();
+            }
+
+            private void PickFiles()
+            {
+                Microsoft.Win32.OpenFileDialog picker = new Microsoft.Win32.OpenFileDialog {
+                    Title = UiLanguage.T("Добавить изображения в список AppShelf", "Add images to the AppShelf list"),
+                    Filter = UiLanguage.T("Изображения (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png",
+                        "Images (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png"),
+                    Multiselect = true, CheckFileExists = true, RestoreDirectory = true
+                };
+                if (picker.ShowDialog(_dialog) == true) AddFiles(picker.FileNames, true);
+            }
+
+            private void AddFiles(IEnumerable<string> selected, bool editing)
+            {
+                HashSet<string> existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (ListBoxItem item in _files.Items) existing.Add((string)item.Tag);
+                bool capped = false;
+                foreach (string entry in selected)
+                {
+                    string path = BackgroundRotationSettings.LocalPath(entry, true);
+                    if (path == null || existing.Contains(path)) continue;
+                    if (existing.Count >= BackgroundRotationSettings.MaxFiles) { capped = true; break; }
+                    existing.Add(path);
+                    _files.Items.Add(new ListBoxItem { Tag = path, ToolTip = path,
+                        Content = new TextBlock { Text = Path.GetFileName(path), TextTrimming = TextTrimming.CharacterEllipsis } });
+                }
+                if (!editing) return;
+                ResetPreview();
+                if (capped)
+                    _status.Text = UiLanguage.T("В списке может быть до 128 изображений.", "The list can hold up to 128 images.");
+            }
+
+            internal bool TryGet(out BackgroundRotationSettings result, bool preview)
+            {
+                int minutes;
+                bool number = Int32.TryParse(_minutes.Text, out minutes) &&
+                    minutes >= 1 && minutes <= BackgroundRotationSettings.MaxMinutes;
+                string source = Choice(_source);
+                string mode = Choice(_mode);
+                result = null;
+                if (mode == "interval" && !number && !preview)
+                {
+                    _status.Text = UiLanguage.T("Введи целое число от 1 до 1440.", "Enter a whole number from 1 to 1440.");
+                    _invalidControl = _minutes;
+                    FocusInvalid();
+                    return false;
+                }
+                if (mode != null && (source == "folder" ? String.IsNullOrEmpty(_folder) : _files.Items.Count == 0))
+                {
+                    _status.Text = source == "folder"
+                        ? UiLanguage.T("Сначала выбери локальную папку.", "Choose a local folder first.")
+                        : UiLanguage.T("Сначала добавь хотя бы одно изображение.", "Add at least one image first.");
+                    FrameworkElement target = source == "folder" ? (FrameworkElement)_chooseFolder : _files;
+                    _invalidControl = target;
+                    FocusInvalid();
+                    return false;
+                }
+                List<string> files = new List<string>();
+                foreach (ListBoxItem item in _files.Items) files.Add((string)item.Tag);
+                minutes = number ? minutes : BackgroundRotationSettings.DefaultMinutes;
+                if (mode != null || source != null || _folder != null || files.Count > 0 ||
+                    minutes != BackgroundRotationSettings.DefaultMinutes)
+                    result = new BackgroundRotationSettings { Mode = mode, Source = source, Folder = _folder,
+                        Files = files.Count == 0 ? null : files, Minutes = minutes };
+                return true;
+            }
+
+            internal void FocusInvalid()
+            {
+                if (_invalidControl == null) return;
+                _invalidControl.BringIntoView(); _invalidControl.Focus();
+            }
+
+            private async void Preview()
+            {
+                if (!Automatic || _disposed) return;
+                HasDraftChanges = true;
+                BackgroundRotationSettings draft;
+                if (!TryGet(out draft, true)) return;
+                CancellationTokenSource request = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                _request = request;
+                _previewButton.IsEnabled = false;
+                _status.Text = UiLanguage.T("Загружаю изображение…", "Loading image…");
+                try
+                {
+                    BackgroundRotationImage next = await BackgroundRotationImages.NextAsync(draft,
+                        _previewToken ?? _owner._backgroundLastToken, null, Environment.TickCount, request.Token);
+                    if (_disposed || _request != request || request.IsCancellationRequested) return;
+                    if (next == null)
+                    {
+                        _status.Text = UiLanguage.T("Нет доступных изображений. Статический фон не изменён.",
+                            "No usable images. The static background is unchanged.");
+                        return;
+                    }
+                    _previewToken = next.Token;
+                    _preview.Background = next.Brush;
+                    _preview.Visibility = Visibility.Visible;
+                    _status.Text = next.Name;
+                    _owner._mainBackgroundHost.Background = next.Brush;
+                }
+                catch (OperationCanceledException)
+                {
+                    if (!_disposed && _request == request)
+                        _status.Text = UiLanguage.T("Не удалось загрузить фон вовремя.", "Background loading timed out.");
+                }
+                finally
+                {
+                    if (_request == request) { _request = null; _previewButton.IsEnabled = true; }
+                    request.Dispose();
+                }
+            }
+
+            private void ResetPreview()
+            {
+                HasDraftChanges = true;
+                CancellationTokenSource request = _request;
+                _request = null;
+                if (request != null) request.Cancel();
+                _previewToken = null;
+                _preview.Background = null;
+                _preview.Visibility = Visibility.Collapsed;
+                _status.Text = "";
+                _previewButton.IsEnabled = true;
+                if (_dialog.IsVisible) _owner.ApplyRestingBackground();
+            }
+
+            internal void Close()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                CancellationTokenSource request = _request;
+                _request = null;
+                if (request != null) request.Cancel();
+                _preview.Background = null;
+            }
         }
     }
 

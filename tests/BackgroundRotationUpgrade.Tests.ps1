@@ -1,0 +1,156 @@
+﻿# Published .4 to this branch's actual EXE, in its own disposable profile.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+    Write-Output 'SKIP: published executable upgrade requires a GitHub-hosted Windows runner.'
+    return
+}
+if ($PSVersionTable.PSEdition -eq 'Core' -or [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
+    throw 'Use Windows PowerShell 5.1 in STA.'
+}
+function Assert($condition, [string]$message) { if (-not $condition) { throw $message } }
+$temp = Join-Path $env:RUNNER_TEMP ('AppShelf-Background-Upgrade-' + [Guid]::NewGuid().ToString('N'))
+$profile = Join-Path $temp 'profile'
+$previous = Join-Path $temp 'previous'
+$candidate = Join-Path $temp 'candidate'
+$oldExe = Join-Path $previous 'AppShelf.exe'
+$newExe = Join-Path $candidate 'AppShelf.exe'
+$cs = Join-Path $temp 'BackgroundUpgradeProbe.cs'
+[void][IO.Directory]::CreateDirectory($previous)
+[void][IO.Directory]::CreateDirectory($candidate)
+$pinnedSha = '229c6a3b276f6ffdecf7a75734ec97a27a994cebafa72743b062ea04fcb0dc32'
+$source = @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using AppShelf;
+
+internal static class BackgroundUpgradeProbe
+{
+    [STAThread]
+    internal static int Main(string[] args)
+    {
+        try
+        {
+            if (args.Length != 2) throw new ArgumentException("mode and profile");
+            string profile = args[1];
+            Assembly product = typeof(ConfigStore).Assembly;
+            string version = FileVersionInfo.GetVersionInfo(product.Location).ProductVersion;
+            BindingFlags stat = BindingFlags.Static | BindingFlags.NonPublic;
+            BindingFlags inst = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(ConfigStore).GetMethod("UseDataDirectory", stat).Invoke(null, new object[] { profile });
+            if (ConfigStore.DirectoryPath != profile) throw new Exception("Not an isolated profile.");
+            if (args[0] == "seed")
+            {
+                if (version != "2.36.0-beta.4" || File.Exists(ConfigStore.FilePath))
+                    throw new Exception("Unexpected baseline or nonempty profile.");
+                Directory.CreateDirectory(profile);
+                string file = Path.Combine(profile, "previous beta synthetic.png");
+                RenderTargetBitmap bmp = new RenderTargetBitmap(680, 420, 96, 96, PixelFormats.Pbgra32);
+                DrawingVisual art = new DrawingVisual();
+                using (DrawingContext canvas = art.RenderOpen())
+                    canvas.DrawRectangle(new LinearGradientBrush(Colors.Indigo, Colors.DarkCyan, 30),
+                        null, new Rect(0, 0, 680, 420));
+                bmp.Render(art);
+                PngBitmapEncoder png = new PngBitmapEncoder();
+                png.Frames.Add(BitmapFrame.Create(bmp));
+                using (FileStream stream = File.Create(file)) png.Save(stream);
+                var store = product.GetType("AppShelf.CustomBackgroundStore", true);
+                string selected = (string)store.GetMethod("Import", stat).Invoke(null, new object[] { file });
+                File.WriteAllText(Path.Combine(profile, "fixture-preset.txt"), selected);
+                ConfigStore.Save(new AppConfig {
+                    InterfaceLanguage = "en-US", CloseToTray = false, ShowWeather = false, ShowNetwork = false,
+                    AutoCheckCoreUpdates = false, AutoCheckPluginUpdates = false, AutoCheckUpdatesAtStartup = false,
+                    AutomaticBackupsEnabled = false, RdpKeepAwake = false, GroupOpacity = 67, BottomPanelOpacity = 79,
+                    MainBackgroundPreset = selected, SettingsLastSection = "appearance-background",
+                    TileDisplayMode = "normal"
+                });
+            }
+            else if (args[0] == "verify")
+            {
+                string warning; bool safe;
+                AppConfig data = ConfigStore.Load(out warning, out safe);
+                string preset = File.ReadAllText(Path.Combine(profile, "fixture-preset.txt"));
+                if (!safe || warning != null || data.MainBackgroundPreset != preset || data.GroupOpacity != 67 ||
+                    data.BottomPanelOpacity != 79 || data.InterfaceLanguage != "en-US" || data.TileDisplayMode != "normal")
+                    throw new Exception("Previous beta appearance or compatibility changed.");
+                FieldInfo rotation = typeof(AppConfig).GetField("BackgroundRotation", inst);
+                if (rotation == null || rotation.GetValue(data) != null || File.Exists(
+                    Path.Combine(ConfigStore.LocalDataDirectory, "background-rotation-last.txt")))
+                    throw new Exception("Upgrade opted into rotation.");
+                Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                MainWindow w = new MainWindow();
+                try {
+                    DockPanel host = (DockPanel)typeof(MainWindow).GetField("_mainBackgroundHost", inst).GetValue(w);
+                    ImageBrush brush = host.Background as ImageBrush;
+                    BitmapSource displayed = brush == null ? null : brush.ImageSource as BitmapSource;
+                    if (displayed == null || !displayed.IsFrozen || displayed.PixelWidth != 680 || displayed.PixelHeight != 420)
+                        throw new Exception("Candidate did not display the legacy custom wallpaper.");
+                } finally { w.Close(); app.Shutdown(); }
+            }
+            else throw new ArgumentException("unknown probe mode");
+            Console.WriteLine("PASS " + args[0] + " under actual product assembly " + version);
+            return 0;
+        }
+        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+    }
+}
+'@
+[IO.File]::WriteAllText($cs, $source)
+$framework = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
+$csc = Join-Path $framework 'csc.exe'
+function Build-Probe([string]$exe) {
+    $output = Join-Path (Split-Path $exe -Parent) 'Probe.exe'
+    & $csc /nologo /target:exe /warnaserror+ "/out:$output" "/r:$exe" /r:System.dll /r:System.Core.dll /r:System.Xaml.dll "/r:$framework\WPF\WindowsBase.dll" "/r:$framework\WPF\PresentationCore.dll" "/r:$framework\WPF\PresentationFramework.dll" $cs
+    Assert ($LASTEXITCODE -eq 0) 'Could not compile the executable-bound probe.'
+    $output
+}
+function Start-Isolated([string]$exe) {
+    $arguments = '--data-dir "' + $profile + '"'
+    $proc = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory (Split-Path $exe -Parent) -PassThru
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(22)
+        do {
+            Start-Sleep -Milliseconds 150
+            $proc.Refresh()
+            Assert (-not $proc.HasExited) 'AppShelf exited before showing the main window.'
+        } until (($proc.MainWindowHandle -ne [IntPtr]::Zero -and $proc.MainWindowTitle -eq 'AppShelf — quick launcher') -or
+            [DateTime]::UtcNow -ge $deadline)
+        Assert ($proc.MainWindowHandle -ne [IntPtr]::Zero -and $proc.MainWindowTitle -eq 'AppShelf — quick launcher') 'AppShelf main window did not open.'
+        Assert ($proc.CloseMainWindow()) 'Could not close the real app normally.'
+        Assert ($proc.WaitForExit(15000)) 'Real app did not exit normally.'
+        Assert ($proc.ExitCode -eq 0) 'Real app failed.'
+    } finally {
+        if (-not $proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
+        $proc.Dispose()
+    }
+}
+try {
+    $url = 'https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.4/AppShelf.exe'
+    try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri $url -OutFile $oldExe }
+    catch [Net.WebException] { Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri $url -OutFile $oldExe }
+    $asset = Get-Item -LiteralPath $oldExe
+    Assert ($asset.Length -eq 2012672 -and $asset.VersionInfo.ProductVersion -eq '2.36.0-beta.4' -and
+        (Get-FileHash -LiteralPath $oldExe -Algorithm SHA256).Hash -ieq $pinnedSha) 'Published .4 executable failed its pinned digest.'
+    Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'AppShelf.exe') -Destination $newExe
+    Assert ((Get-FileHash -LiteralPath $newExe -Algorithm SHA256).Hash -ine $pinnedSha) 'Upgrade requires a new build.'
+    $seed = Build-Probe $oldExe
+    $verify = Build-Probe $newExe
+    & $seed 'seed' $profile
+    Assert ($LASTEXITCODE -eq 0) 'Previous beta could not seed its own profile.'
+    Start-Isolated $oldExe
+    $image = Get-ChildItem -LiteralPath (Join-Path $profile 'Backgrounds') -Filter '*.png' | Select-Object -First 1
+    Assert ($null -ne $image) 'Previous beta did not write the custom background.'
+    $before = (Get-FileHash -LiteralPath $image.FullName -Algorithm SHA256).Hash
+    Start-Isolated $newExe
+    & $verify 'verify' $profile
+    Assert ($LASTEXITCODE -eq 0) 'Candidate could not reuse the previous appearance settings.'
+    Assert ((Get-FileHash -LiteralPath $image.FullName -Algorithm SHA256).Hash -ceq $before) 'Upgrade modified the old background file.'
+    Write-Output 'PASS: published .4 to candidate EXE retained the static wallpaper bytes, selected theme-independent preset and appearance settings without opt-in.'
+} finally {
+    Remove-Item -LiteralPath $temp -Recurse -Force
+}
