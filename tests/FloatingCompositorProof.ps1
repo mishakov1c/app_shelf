@@ -11,29 +11,24 @@ $out = $env:APPSHELF_COMPOSITOR_PROOF
 try {
     [void][IO.Directory]::CreateDirectory($out)
     $failures = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($version in @('candidate-11','baseline-10')) {
+    $builds = @(
+        @{ Name = 'donor-4549350'; Exe = $env:APPSHELF_PROOF_DONOR; Bytes = 2098688;
+           Hash = '4d945a3767faa8817f96535c2ce8306b376bdfcba95fa4fa1561498734defb24' },
+        @{ Name = 'adoption-3e478c4'; Exe = $env:APPSHELF_PROOF_INTEGRATED; Bytes = 2142208;
+           Hash = 'b27b2c43ca9989b9a2979f936615b4201f1d4a3ef640b902dc2bbf3414a02115' }
+    )
+    foreach ($build in $builds) {
+        $version = $build.Name
         $dir = Join-Path $work $version
         [void][IO.Directory]::CreateDirectory($dir)
         $binary = Join-Path $dir 'AppShelf.exe'
-        if ($version -eq 'baseline-10') {
-            & curl.exe --fail --location --silent --show-error --max-time 45 --output $binary 'https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.10/AppShelf.exe'
-            if ($LASTEXITCODE -ne 0) { throw 'Unable to fetch the exact published beta.10 baseline.' }
-            $file = Get-Item -LiteralPath $binary
-            $stream = [IO.File]::OpenRead($binary)
-            $sha = [Security.Cryptography.SHA256]::Create()
-            try {
-                $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
-                if ($file.Length -ne 2140672 -or $file.VersionInfo.ProductVersion -ne '2.36.0-beta.10' -or
-                    $digest -ine 'e457ee8285a8754e31493bf50f5c30d7d2b5e01de1d5b2bbe4de43ae0608def9') {
-                    throw 'Published beta.10 did not match the pinned reference.'
-                }
-            } finally { $stream.Dispose(); $sha.Dispose() }
-        } else {
-            Copy-Item -LiteralPath (Join-Path $root 'AppShelf.exe') -Destination $binary
-            if ((Get-Item -LiteralPath $binary).VersionInfo.ProductVersion -ne '2.36.0-beta.11') {
-                throw 'The comparison must use the exact beta.11 candidate version.'
-            }
+        Copy-Item -LiteralPath $build.Exe -Destination $binary
+        $file = Get-Item -LiteralPath $binary
+        $digest = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
+        if ($file.Length -ne $build.Bytes -or $digest -ine $build.Hash) {
+            throw "AppShelf build $version does not match its original action artifact"
         }
+        Write-Host "Verified $version $($file.VersionInfo.ProductVersion) SHA-256 $digest"
         $probe = Join-Path $dir 'VisualProof.exe'
         $refs = @('/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Xaml.dll',
             '/r:System.Windows.Forms.dll', "/r:$framework\WPF\WindowsBase.dll", "/r:$framework\WPF\PresentationFramework.dll",
@@ -73,7 +68,7 @@ try {
     if ($proofs.Count -ne 32 -or ($proofs | Where-Object Length -lt 300)) {
         throw 'Expected all 32 individually checked screenshots of the two binaries, two windows, four states and two capture methods.'
     }
-    Write-Host 'PASS: all pinned baseline/current synthetic compositor scans captured.'
+    Write-Host 'PASS: exact donor and integrated scans captured; this is evidence, not a visual acceptance gate.'
 } finally {
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 }

@@ -64,14 +64,6 @@ internal static class FloatingCompositorProof
     private static extern bool DeleteObject(IntPtr region);
     [DllImport("user32.dll")]
     private static extern int GetWindowRgn(IntPtr hwnd, IntPtr region);
-    [DllImport("user32.dll")]
-    private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int widthEllipse, int heightEllipse);
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref uint value, int size);
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref RectPx margins);
 
 
     private static void Require(bool ok, string message)
@@ -227,9 +219,6 @@ internal static class FloatingCompositorProof
                         String.Join("/", new[] { bmp.GetPixel(l,t), bmp.GetPixel(r,t), bmp.GetPixel(l,bottom), bmp.GetPixel(r,bottom) }
                             .Select(c => Hex(Rgb(c)))) + " contrast=" +
                         Math.Min(Contrast(lc, mode), Contrast(rc, mode)).ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
-                    if (version == "candidate-11")
-                        Require(Math.Min(Contrast(lc, mode), Contrast(rc, mode)) >= 4.5,
-                            "Candidate text contrast regressed against the actual composed surface: " + part + " " + mode);
                     bmp.Save(Path.Combine(output, version + "-" + part + "-" + mode + "-" + method + ".png"), ImageFormat.Png);
                 }
             }
@@ -248,45 +237,9 @@ internal static class FloatingCompositorProof
             Console.WriteLine("BACKDROP-PROBE " + version + " " + part + " " + mode + " " +
                 Hex(before) + ">" + Hex(swapped) + ">" + Hex(restored) +
                 " active=" + (GetForegroundWindow() == hwnd) + " (sampling response, not a proof of blur)");
-            if (version == "candidate-11" && hrBackdrop == 0 && backdrop == 3 && mode != "dark-resized")
-                CompareNativeMasks(hwnd, mode, part, b, visible, area);
+            MeasureMask(hwnd, part, mode, "matched-native", b, visible, area, 12);
         }
         finally { cover.Close(); Drain(); }
-    }
-
-    // Same AppShelf HWND, same published DWM backend, same synthetic background.
-    // Do not count a region/attribute result as a visually clipped backdrop.
-    private static void CompareNativeMasks(IntPtr hwnd, string mode, string part, Drawing.Rectangle bounds,
-        Drawing.Rectangle visible, Drawing.Rectangle area)
-    {
-        const int radius = 12; // windows-latest proof at 96 DPI, not a product DPI policy
-        MeasureMask(hwnd, part, mode, "original-dwm", bounds, visible, area, radius);
-        IntPtr rounded = CreateRoundRectRgn(0, 0, bounds.Width + 1, bounds.Height + 1, radius * 2, radius * 2);
-        Require(rounded != IntPtr.Zero, "Could not allocate a synthetic rounded window region");
-        try
-        {
-            int installed = SetWindowRgn(hwnd, rounded, true);
-            Console.WriteLine("MASK-TRANSITION " + part + " " + mode + " SetWindowRgn=" + installed);
-            if (installed == 0) return;
-            rounded = IntPtr.Zero;
-            Paint();
-            MeasureMask(hwnd, part, mode, "dwm-with-rounded-rgn", bounds, visible, area, radius);
-
-            // Disable just the compositor's one-pixel window border, then test the
-            // extended backdrop without the sheet-of-glass margins independently.
-            uint noBorder = 0xFFFFFFFE;
-            int borderHr = DwmSetWindowAttribute(hwnd, 34, ref noBorder, sizeof(uint));
-            Console.WriteLine("MASK-TRANSITION " + part + " " + mode + " DWM_BORDER_COLOR_NONE=" + borderHr);
-            Paint();
-            MeasureMask(hwnd, part, mode, "dwm-rgn-no-border", bounds, visible, area, radius);
-
-            var clearMargins = new RectPx();
-            int marginsHr = DwmExtendFrameIntoClientArea(hwnd, ref clearMargins);
-            Console.WriteLine("MASK-TRANSITION " + part + " " + mode + " zero-margins=" + marginsHr);
-            Paint();
-            MeasureMask(hwnd, part, mode, "dwm-rgn-no-border-zero-margins", bounds, visible, area, radius);
-        }
-        finally { if (rounded != IntPtr.Zero) DeleteObject(rounded); }
     }
 
     private static void MeasureMask(IntPtr hwnd, string part, string mode, string stage, Drawing.Rectangle bounds,

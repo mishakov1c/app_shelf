@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -98,17 +99,39 @@ jobs:
           & $exe -NoProfile -STA -ExecutionPolicy Bypass -File .network-compat/tests/NetworkRuntime.Tests.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE"
           if ($LASTEXITCODE -ne 0) { throw "Independent NetworkPlugin compatibility failed" }
 
-      - name: Compare pinned beta.10 and candidate floating Acrylic pixels
+      - name: Download the original DeepSeek executable without rebuilding it
+        if: github.ref_name == 'feature/compact-window-corners-visual-proof'
+        uses: actions/download-artifact@v5
+        with:
+          artifact-ids: '17021310104'
+          run-id: '49837963226'
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/appshelf-exact-donor
+
+      - name: Download the initial AppShelf integration executable without rebuilding it
+        if: github.ref_name == 'feature/compact-window-corners-visual-proof'
+        uses: actions/download-artifact@v5
+        with:
+          artifact-ids: '17026084167'
+          run-id: '49853792051'
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/appshelf-exact-original-integration
+
+      - name: Compare the exact original and integrated floating window pixels
         if: github.ref_name == 'feature/compact-window-corners-visual-proof'
         timeout-minutes: 7
         shell: pwsh
         run: |
           $env:APPSHELF_COMPOSITOR_PROOF = Join-Path $env:RUNNER_TEMP 'appshelf-visual-proof'
+          $env:APPSHELF_PROOF_DONOR = Join-Path $env:RUNNER_TEMP 'appshelf-exact-donor/AppShelf.exe'
+          $env:APPSHELF_PROOF_INTEGRATED = Join-Path $env:RUNNER_TEMP 'appshelf-exact-original-integration/AppShelf.exe'
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
           & $exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\FloatingCompositorProof.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Comparative synthetic compositor capture failed.' }
 
-      - name: Upload pinned and candidate Acrylic compositor evidence
+      - name: Upload matched donor and integration compositor evidence
         if: >-
           ${{ !cancelled() && github.ref_name == 'feature/compact-window-corners-visual-proof' }}
         uses: actions/upload-artifact@v6
