@@ -65,10 +65,14 @@ internal static class FloatingCompositorProof
     }
     private static void Choose(string key)
     {
-        var menu = (IDictionary)Field(main, "_viewCommands");
-        var command = menu.Cast<DictionaryEntry>().Single(x => x.Key.ToString() == key);
-        ((MenuItem)command.Value).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        Drain();
+        foreach (DictionaryEntry command in (IDictionary)Field(main, "_viewCommands"))
+            if (command.Key.ToString() == key)
+            {
+                ((MenuItem)command.Value).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Drain();
+                return;
+            }
+        throw new InvalidOperationException("Missing View command: " + key);
     }
     private static Drawing.Rectangle Bounds(IntPtr handle)
     {
@@ -227,6 +231,11 @@ internal static class FloatingCompositorProof
             Console.WriteLine("TRACE " + version + " mini opened with View");
             Cases((Window)Field(main, "_miniShelf"), "mini");
             return 0;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error);
+            return 1;
         }
         finally
         {
