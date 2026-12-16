@@ -335,8 +335,10 @@ public static class BackgroundTests
     private static void GlassReport(MainWindow w, string label)
     {
         Picture(Content(w), "glass-" + label);
-        Console.WriteLine("MAIN-GLASS-PNG " + label + " " + Convert.ToBase64String(File.ReadAllBytes(Path.Combine(
-            Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "glass-" + label + ".png"))));
+        string bytes = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(
+            Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "glass-" + label + ".png")));
+        for (int i = 0; i < bytes.Length; i += 12000)
+            Console.WriteLine("MAIN-GLASS-PNG-CHUNK " + label + " " + i + " " + bytes.Substring(i, Math.Min(12000, bytes.Length - i)));
     }
     private static void GlassResources(string stage)
     {
@@ -350,6 +352,14 @@ public static class BackgroundTests
                 stage, clock.ElapsedMilliseconds, (process.TotalProcessorTime - cpu).TotalMilliseconds,
                 process.PrivateMemorySize64, process.WorkingSet64);
         }
+    }
+    private static double GlassLuminance(byte r, byte g, byte b)
+    {
+        Func<byte,double> linear = value => {
+            double s = value / 255.0;
+            return s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        };
+        return .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b);
     }
     private static void GlassCases(string blue, string orange)
     {
@@ -390,6 +400,30 @@ public static class BackgroundTests
             Assert(bytes[(40*w+10)*4] == 0 && bytes[(40*w+109)*4] == 255, "Blur sampled outside wallpaper geometry");
             var large = MainWallpaperGlass.Sample(new DrawingBrush(fixture), 3840, 2160, out w, out h);
             Assert(w == MainWallpaperGlass.MaxRaster && h <= MainWallpaperGlass.MaxRaster && large.Length == w*h*4, "Raster budget changed");
+        });
+        Case("Main Acrylic secondary text contrast over a white wallpaper at the weakest tint", delegate {
+            var white = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Pbgra32, null,
+                new byte[] { 255, 255, 255, 255 }, 4);
+            int w, h;
+            var pane = MainWallpaperGlass.Pane(MainWallpaperGlass.Drawing(white, MainWallpaperGlass.Alpha(0)),
+                new Rect(0, 0, 1, 1));
+            var pixel = MainWallpaperGlass.Sample(pane, 1, 1, out w, out h);
+            Color muted = ((SolidColorBrush)FluentUi.Secondary).Color;
+            double contrast = (GlassLuminance(muted.R, muted.G, muted.B) + .05) /
+                (GlassLuminance(pixel[2], pixel[1], pixel[0]) + .05);
+            Assert(contrast >= 4.5, "Insufficient secondary-text contrast: " + contrast);
+            Console.WriteLine("MAIN-GLASS-CONTRAST ratio=" + contrast.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+        });
+        Case("Acrylic panes sample different positions of the same wallpaper drawing", delegate {
+            var source = BitmapSource.Create(2, 1, 96, 96, PixelFormats.Pbgra32, null,
+                new byte[] { 0, 0, 255, 255, 255, 0, 0, 255 }, 8);
+            var drawing = MainWallpaperGlass.Drawing(source, 74);
+            var left = MainWallpaperGlass.Pane(drawing, new Rect(0, 0, 2, 1));
+            var right = MainWallpaperGlass.Pane(drawing, new Rect(-1, 0, 2, 1));
+            int w, h;
+            var a = MainWallpaperGlass.Sample(left, 1, 1, out w, out h);
+            var b = MainWallpaperGlass.Sample(right, 1, 1, out w, out h);
+            Assert(a[2] > a[0] + 30 && b[0] > b[2] + 30, "Both panes sample the same location, or the wallpaper was replaced by a flat tint");
         });
         Case("Main window Acrylic preview/save/reset, shared samples, live wallpaper switching and maximize", delegate {
             RotationSeed("ru", Rotation("startup", blue, orange));

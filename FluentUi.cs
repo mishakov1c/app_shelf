@@ -2646,7 +2646,7 @@ namespace AppShelf
         internal static DrawingGroup Drawing(BitmapSource frame, int tint)
         {
             var size = new Rect(0, 0, 1, 1);
-            var color = Color.FromArgb((byte)(255 * tint / 100), 11, 18, 30);
+            var color = Color.FromArgb((byte)(255 * tint / 100), 2, 8, 16);
             var group = new DrawingGroup();
             group.Children.Add(new ImageDrawing(frame, size));
             group.Children.Add(new GeometryDrawing(new SolidColorBrush(color), null, new RectangleGeometry(size)));
