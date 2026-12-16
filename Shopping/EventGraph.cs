@@ -41,7 +41,7 @@ namespace AppShelf.Shopping
 
     internal static class ShoppingGraph
     {
-        internal const int MaxEvents = 4096;
+        internal const int MaxEvents = 4096, MaxVisibleLists = 100, MaxItemsPerList = 2048;
         private static readonly StringComparer Ordinal = StringComparer.Ordinal;
 
         private static bool IsId(string s)
@@ -251,9 +251,11 @@ namespace AppShelf.Shopping
                 if (e.Placement == null || hidden.Contains(e.Entity)) continue;
                 PlaceIn(e.Item == null ? listOrder : childOrder[e.List], e.Entity, e.Placement);
             }
+            Require(listOrder.Count <= MaxVisibleLists);
             foreach (var id in listOrder)
             {
                 var list = lists[id];
+                Require(childOrder[id].Count <= MaxItemsPerList);
                 foreach (var item in childOrder[id]) list.Items.Add(items[item]);
                 result.Board.Lists.Add(list);
             }

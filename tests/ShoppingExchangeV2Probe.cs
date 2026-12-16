@@ -101,6 +101,36 @@ internal static class ShoppingExchangeV2Probe
         Console.WriteLine("PASS durable local mutation/outbox, restart, stale commit guard and second safe exchange.");
     }
 
+    private static void FromAndroid(string source, string profile, JavaScriptSerializer json)
+    {
+        var bytes = File.ReadAllBytes(source);
+        if (bytes.Length < 1 || bytes.Length > EventWire.MaxInventory) throw new InvalidDataException("Malformed Android fixture.");
+        var lines = EventWire.Utf8.GetString(bytes).Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+        Check(lines.Length == 4, "Android CI produced an unexpected fixture shape.");
+        var first = Obj(json.DeserializeObject(lines[0]));
+        string space = Id(first["spaceId"]);
+        var endpoint = new Fake { Space = space };
+        foreach (string line in lines)
+        {
+            var value = EventWire.Utf8.GetBytes(line);
+            var doc = Obj(json.DeserializeObject(line));
+            string key = EventWire.Prefix + Id(doc["eventId"]) + ".json";
+            EventWire.Read(key, value, space);
+            endpoint.Values.Add(key, value);
+        }
+        var store = new PersonalLists(profile);
+        var captured = store.ChangeSync(b => JournalLocal.Bind(b, space, new String('d', 64)), true);
+        var response = JournalLocal.Transfer(endpoint, captured.Link);
+        store.ChangeSync(b => JournalLocal.Accept(b, captured.Revision, response));
+        var board = new PersonalLists(profile).Snapshot();
+        var list = board.Lists.Single(x => x.Title == "Android smoke");
+        var tea = list.Items.Single(x => x.Title == "Synthetic tea");
+        Check(tea.Quantity == "2,75 кг" && list.Items.Count == 2 && list.Items[0].Title == "Synthetic rice" &&
+            board.Link.Events.All(x => x.Confirmed) && endpoint.EventWrites == 0,
+            "Android outbox did not enter the native Windows history in exact order.");
+        Console.WriteLine("PASS Android production outbox → fake cloud → Windows shopping journal, exact order and quantity after reopen.");
+    }
+
     private static void Main(string[] args)
     {
         byte[] fixtureBytes = File.ReadAllBytes(args[0]);
@@ -144,6 +174,14 @@ internal static class ShoppingExchangeV2Probe
         var valid = pending.First();
         string duplicate = EventWire.Utf8.GetString(valid.Value).Insert(1, "\"schemaVersion\":2,");
         Fails(delegate { EventWire.Read(valid.Key, EventWire.Utf8.GetBytes(duplicate), space); }, "Duplicate JSON key accepted.");
+        var large = Enumerable.Range(0, ShoppingGraph.MaxVisibleLists + 1).Select(_ => {
+            var e = new ShoppingEvent { Space = space, Id = PersonalLists.Identity(), List = PersonalLists.Identity(),
+                Title = "Synthetic", Parents = new string[0], Placement = new Place(null, null) };
+            return new KeyValuePair<string,byte[]>(EventWire.Prefix + e.Id + ".json", EventWire.Write(e, space));
+        }).ToDictionary(x => x.Key, x => x.Value);
+        var overflow = new Fake { Space = space };
+        Fails(() => CreateOnlyExchange.Run(overflow, space, true, missing, large), "Excess visible lists were uploaded.");
+        Check(overflow.EventWrites == 0, "The provider received shopping data before the projection failed.");
         var conflictBoard = new LocalBoard { Link = new ShoppingLink { Space = space, Proof = new String('b', 64), Enabled = true } };
         foreach (var entry in pending)
             conflictBoard.Link.Events.Add(new PendingShopping { Name = entry.Key, Json = EventWire.Utf8.GetString(entry.Value), Confirmed = true });
@@ -153,6 +191,7 @@ internal static class ShoppingExchangeV2Probe
             "Explicit placement choice was not persisted.");
         Fails(() => JournalLocal.Resolve(conflictBoard, orderConflict, orderConflict.EventIds[1]), "Stale choice was applied.");
         DurableOutbox(args[1], space, json);
+        if (args.Length == 4) FromAndroid(args[2], args[3], json);
         Console.WriteLine("PASS 4 shared shopping-v2 cases and reversed delivery; conditional write, replay and immutable inventory guards.");
     }
 }

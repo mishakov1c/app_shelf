@@ -71,14 +71,14 @@ namespace AppShelf.Shopping
 
         private static void Validate(LocalBoard board)
         {
-            if (board == null || board.Version != 1 || board.Lists == null || board.Lists.Count > 100)
+            if (board == null || board.Version != 1 || board.Lists == null || board.Lists.Count > ShoppingGraph.MaxVisibleLists)
                 throw new InvalidDataException("Invalid shopping profile.");
             var seen = new HashSet<string>(StringComparer.Ordinal);
             bool selection = String.IsNullOrEmpty(board.SelectedId);
             int count = 0;
             foreach (var list in board.Lists)
             {
-                if (list == null || list.Items == null || Clean(list.Title, 100, false) != list.Title)
+                if (list == null || list.Items == null || list.Items.Count > ShoppingGraph.MaxItemsPerList || Clean(list.Title, 100, false) != list.Title)
                     throw new InvalidDataException("Invalid shopping list.");
                 CheckId(seen, list.Id);
                 selection |= board.SelectedId == list.Id;
