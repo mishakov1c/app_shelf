@@ -3266,7 +3266,15 @@ namespace AppShelf
                 if (source != null && source.CompositionTarget != null)
                     source.CompositionTarget.BackgroundColor = acrylic ? Colors.Transparent :
                         (solid as SolidColorBrush ?? new SolidColorBrush(Colors.Black)).Color;
-                if (acrylic) { Background = Brushes.Transparent; frame.Background = Brushes.Transparent; }
+                if (acrylic)
+                {
+                    Background = Brushes.Transparent;
+                    // The window compositor supplies the blur, but text contrast
+                    // must not depend on the wallpaper behind it or on Window
+                    // Capture (which does not include the compositor surface).
+                    var tint = ((SolidColorBrush)solid).Color;
+                    frame.Background = new SolidColorBrush(Color.FromArgb(211, tint.R, tint.G, tint.B));
+                }
                 AutomationProperties.SetItemStatus(this, acrylic ? "Acrylic" : UiLanguage.T("Обычный фон", "Solid background"));
             }
 
@@ -3358,6 +3366,27 @@ namespace AppShelf
                 AutomationProperties.SetName(button, label);
                 button.Click += delegate { run(); };
                 return button;
+            }
+
+            private ControlTemplate FlatReminderLink()
+            {
+                var surface = new FrameworkElementFactory(typeof(Border));
+                surface.Name = "FloatingTaskLink";
+                surface.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+                surface.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+                var content = new FrameworkElementFactory(typeof(ContentPresenter));
+                content.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
+                content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+                content.SetValue(FrameworkElement.MarginProperty, new Thickness(4, 0, 4, 0));
+                surface.AppendChild(content);
+                var template = new ControlTemplate(typeof(Button)) { VisualTree = surface };
+                foreach (var property in new[] { UIElement.IsMouseOverProperty, UIElement.IsKeyboardFocusedProperty })
+                {
+                    var highlight = new Trigger { Property = property, Value = true };
+                    highlight.Setters.Add(new Setter(Border.BackgroundProperty, tile, "FloatingTaskLink"));
+                    template.Triggers.Add(highlight);
+                }
+                return template;
             }
 
             private static string Caption(string key)
@@ -3759,6 +3788,7 @@ namespace AppShelf
                     var time = Text(slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture), 11, muted);
                     DockPanel.SetDock(time, Dock.Right); row.Children.Add(time);
                     var title = Control("", label, delegate { home.OpenReminderWidgetOccurrence(slot); });
+                    title.Template = FlatReminderLink();
                     title.BorderThickness = new Thickness(0); title.Background = Brushes.Transparent;
                     title.HorizontalContentAlignment = HorizontalAlignment.Left; title.MinHeight = 23;
                     title.Content = new TextBlock { Text = label, Foreground = fg, TextTrimming = TextTrimming.CharacterEllipsis,

@@ -1870,8 +1870,22 @@ public static class IndependentAudit
             MainWindow.FloatingShelfView.WritePreferences(b, true);
             w = Open();
             var doc = Live(w);
-            doc.Reminders.Add(Item("floating-one", true, "once", Now.AddHours(2)));
-            doc.Reminders.Add(Item("floating-two", true, "once", Now.AddHours(3)));
+            string[] titles = { "Проверить тестовый отчёт", "Ответить на письмо", "Заказать фильтр", "Проверить список" };
+            string[] ids = { "floating-one", "floating-two", "floating-three", "floating-four" };
+            for (int i = 0; i < ids.Length; i++)
+            {
+                var item = Item(ids[i], true, "once", Now.AddHours(2 + i));
+                item.Title = titles[i];
+                doc.Reminders.Add(item);
+            }
+            var weather = (AppConfig)Get(w, "_config");
+            weather.ShowWeather = true;
+            weather.WeatherCity = "Тестовый город";
+            var snapshot = new WeatherSnapshot { City = weather.WeatherCity, Temperature = -8 };
+            typeof(MainWindow).GetField("_lastWeather", Private).SetValue(w, snapshot);
+            typeof(MainWindow).GetField("_lastWeatherCity", Private).SetValue(w, weather.WeatherCity);
+            var provider = typeof(MainWindow).GetMethod("WeatherProviderKey", BindingFlags.Static | BindingFlags.NonPublic);
+            typeof(MainWindow).GetField("_lastWeatherProvider", Private).SetValue(w, provider.Invoke(null, new object[] { weather.WeatherProvider }));
             var views = MenuItemByName(FloatingMenu, UiLanguage.T("Вид", "View"));
             MenuItemByName(views, UiLanguage.T("Мини-панель", "Mini panel")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             MenuItemByName(views, UiLanguage.T("Виджет рабочего стола", "Desktop widget")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -1883,6 +1897,8 @@ public static class IndependentAudit
             var row = Floater<WrapPanel>(mini, "MiniIndicators");
             var quick = Floater<WrapPanel>(mini, "FloatingLaunchers");
             Assert(row.IsVisible && quick.IsVisible, "Default two mini rows missing");
+            Assert(Controls<TextBlock>(row).Exists(x => x.Text.Contains("8") && (string)x.ToolTip == "Тестовый город · " + x.Text),
+                "The shell did not show the existing cached weather without another fetch");
             double two = mini.ActualHeight;
             FloatingCapture(mini, "floating-mini-two");
             var pf = typeof(MainWindow.FloatingShelfView).GetField("prefs", Private);
@@ -1915,7 +1931,7 @@ public static class IndependentAudit
             var check = Controls<CheckBox>(scroll)[0];
             Mark(check);
             Assert(Live(w).Reminders.Find(x => x.Id == "floating-one").TaskCompleted == true &&
-                Controls<CheckBox>(scroll).Count == 1, "Desktop checkbox did not use shared reminder state");
+                Controls<CheckBox>(scroll).Count == 3, "Desktop checkbox did not use shared reminder state");
             var dp = (MainWindow.FloatingShelfView.Preferences)pf.GetValue(desk);
             Assert(!Floater<Border>(desk, "FloatingBlock:timer").IsVisible &&
                 !Floater<Border>(desk, "FloatingBlock:music").IsVisible, "Inactive blocks were not hidden");
