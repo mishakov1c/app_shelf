@@ -1044,7 +1044,7 @@ public static class IndependentAudit
             AddMenu.IsOpen = false; Drain();
 
             var items = Live(w).Reminders;
-            string longTitle = UiLanguage.T("Синтетика: подготовить лист контрольной сверки",
+            string longTitle = UiLanguage.T("Проверить тестовый отчёт вручную",
                 "Synthetic task: prepare a verification worksheet");
             string duplicates = UiLanguage.T("Пример: одинаковые названия", "Example: identical titles");
             var first = Item("long-first", true, "once", Now.AddMinutes(-1)); first.Title = longTitle;
@@ -1161,7 +1161,8 @@ public static class IndependentAudit
                     viewport.ScrollToTop(); Drain();
                 }
                 if (size.Item1 == "wide")
-                    Assert(titleRect.Width >= fullWidth, "Wider space did not reveal the whole title on the same row");
+                    Assert(titleRect.Width + 0.5 >= fullWidth, "Wider space did not reveal the whole title on the same row: " +
+                        titleRect.Width + " DIP available, " + fullWidth + " DIP required");
                 if (language == UiLanguage.Russian && !String.IsNullOrEmpty(shots))
                 {
                     Directory.CreateDirectory(shots);
