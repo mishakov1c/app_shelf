@@ -43,7 +43,7 @@ internal static class ShoppingUpgradeProbe
             Window dialog = null;
             try
             {
-                dialog = Application.Current.Windows.Cast<Window>().SingleOrDefault(w => w.Owner == owner && w.IsVisible);
+                dialog = Application.Current.Windows.Cast<Window>().SingleOrDefault(w => w.Owner == owner && w.IsVisible && w.GetType() == typeof(Window));
                 Check(dialog != null, "Settings modal missing");
                 dialog.UpdateLayout();
                 var checkbox = Find<CheckBox>(dialog, c => (c.Tag as string) == "ShowShoppingLists");
