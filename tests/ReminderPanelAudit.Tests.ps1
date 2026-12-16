@@ -723,6 +723,41 @@ public static class IndependentAudit
         }
     }
 
+    private static void CloudTraceSafe()
+    {
+        ReminderCloudTrace.Change(false);
+        ReminderCloudTrace.Record(ReminderCloudTrace.Stage.Save);
+        Assert(!ReminderCloudTrace.Export().Contains(" SAVE"), "Trace enabled by default");
+        try
+        {
+            ReminderCloudTrace.Change(true);
+            for (int i = 0; i < 260; i++) ReminderCloudTrace.Record(ReminderCloudTrace.Stage.Debounce);
+            Assert(ReminderCloudTrace.Export().Split(new[] { Environment.NewLine }, StringSplitOptions.None).Length == 257,
+                "Trace overflow was not bounded");
+            ReminderCloudTrace.Change(true);
+            var cloud = new PlanningCloud();
+            string path = Path.Combine(Artifacts, "synthetic-cloud-trace.sqlite");
+            var doc = new ReminderDocument();
+            var secretFixture = Item("synthetic-trace-row", true, "once", Now.AddMinutes(90));
+            secretFixture.Title = "private synthetic title";
+            doc.Reminders.Add(secretFixture);
+            SqliteReminderStore.Create(path, doc);
+            var store = new SqliteReminderStore(path);
+            var client = new ReminderSyncClient(store, cloud);
+            client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(Artifacts, "synthetic-cloud-trace-before.sqlite")));
+            Assert(client.Synchronize().Uploaded == 1, "Fixture did not publish exactly once");
+            string result = ReminderCloudTrace.Export();
+            int upload = result.IndexOf(" UPLOAD", StringComparison.Ordinal);
+            int verify = result.IndexOf(" VERIFY", StringComparison.Ordinal);
+            int ack = result.IndexOf(" ACK", StringComparison.Ordinal);
+            Assert(upload >= 0 && verify > upload && ack > verify && result.Contains(" END 1")
+                && !result.Contains(secretFixture.Title) && !result.Contains(secretFixture.Id),
+                "Trace leaked details or lost immutable-write verification stages");
+        }
+        finally { ReminderCloudTrace.Change(false); }
+        Assert(!ReminderCloudTrace.Export().Contains(" UPLOAD"), "Opt-out retained session details");
+    }
+
     private static void CheckPlanningWire(ReminderItem original, ReminderItem rule, ReminderItem moved,
         ReminderItem skipped, string language)
     {
@@ -2175,6 +2210,7 @@ public static class IndependentAudit
         Case("edit preserves occurrence parentId", EditOccurrence);
         Case("quick/custom intervals, validation, cancellation and save failure", Intervals);
         Case("history filters preserve all stored records", CleanupScopes);
+        Case("Cloud trace is opt-in, bounded, typed and preserves synthetic UPLOAD/VERIFY/ACK order", CloudTraceSafe);
         Case("Active reminders sort fired unfinished due dates before upcoming, without changing favorites or identity", ReminderAttentionOrder);
         Case("My Day: projection, rollover, empty versus 0%, quiet time, moved slots and weekday masks", MyDayProjection);
         Case("My Day: Today/Week, completion, undo, isolation and narrow layout (RU)", delegate { MyDay(UiLanguage.Russian); });
