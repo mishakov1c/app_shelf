@@ -100,6 +100,7 @@ jobs:
 
       - name: Compare pinned beta.10 and candidate floating Acrylic pixels
         if: github.ref_name == 'feature/compact-window-corners-visual-proof'
+        timeout-minutes: 4
         shell: pwsh
         run: |
           $env:APPSHELF_COMPOSITOR_PROOF = Join-Path $env:RUNNER_TEMP 'appshelf-visual-proof'
@@ -108,7 +109,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Comparative synthetic compositor capture failed.' }
 
       - name: Upload pinned and candidate Acrylic compositor evidence
-        if: github.ref_name == 'feature/compact-window-corners-visual-proof'
+        if: >-
+          ${{ !cancelled() && github.ref_name == 'feature/compact-window-corners-visual-proof' }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Acrylic-Visual-Proof-${{ github.sha }}

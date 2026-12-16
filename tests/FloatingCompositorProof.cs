@@ -193,6 +193,7 @@ internal static class FloatingCompositorProof
             Field(prefs, "Acrylic", mode != "dark-solid");
             changed.Invoke(window, null);
             Drain();
+            Console.WriteLine("TRACE " + version + " " + part + " " + mode + " before capture");
             Sample(window, part, mode);
         }
     }
@@ -203,24 +204,33 @@ internal static class FloatingCompositorProof
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted",
             "Compositor diagnostic must run on a dedicated GitHub-hosted synthetic runner");
         version = args[0]; output = args[2];
+        Console.WriteLine("TRACE " + version + " start");
         Directory.CreateDirectory(args[1]); Directory.CreateDirectory(output);
         ProductCall("AppProfile", "Configure", args[1]);
         ProductCall("ConfigStore", "UseDataDirectory", args[1]);
         var config = new AppConfig { InterfaceLanguage = "en-US", ShowWeather = false, ShowNetwork = false,
             CloseToTray = false, AutomaticBackupsEnabled = false, SoundsEnabled = false };
         ConfigStore.Save(config);
+        Console.WriteLine("TRACE " + version + " synthetic profile ready");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         ProductCall("FluentUi", "Install", app);
         try
         {
             main = new MainWindow(false) { ShowActivated = false };
+            Console.WriteLine("TRACE " + version + " main constructed");
             main.Show(); Drain();
-            Choose("Desktop"); Cases((Window)Field(main, "_desktopShelf"), "desktop");
-            Choose("Mini"); Cases((Window)Field(main, "_miniShelf"), "mini");
+            Console.WriteLine("TRACE " + version + " main visible");
+            Choose("Desktop");
+            Console.WriteLine("TRACE " + version + " desktop opened with View");
+            Cases((Window)Field(main, "_desktopShelf"), "desktop");
+            Choose("Mini");
+            Console.WriteLine("TRACE " + version + " mini opened with View");
+            Cases((Window)Field(main, "_miniShelf"), "mini");
             return 0;
         }
         finally
         {
+            Console.WriteLine("TRACE " + version + " closing synthetic AppShelf");
             if (main != null) { Field(main, "_explicitExitRequested", true); main.Close(); }
             app.Shutdown();
         }
