@@ -3480,17 +3480,20 @@ namespace AppShelf
                 ResizeMode = desktop ? ResizeMode.CanResizeWithGrip : ResizeMode.NoResize;
                 WindowStartupLocation = WindowStartupLocation.Manual;
                 SizeToContent = desktop ? SizeToContent.Manual : SizeToContent.WidthAndHeight;
+                frame.CornerRadius = new CornerRadius(12);
                 if (desktop)
                 {
                     MinWidth = DesktopMinWidth; MinHeight = DesktopMinHeight;
                     Width = prefs.Width; Height = prefs.Height;
+                    // WindowChrome also owns a native resize region. Keep its rounding
+                    // consistent with the client frame when it replaces the region.
                     System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome
-                    { CaptionHeight = 0, ResizeBorderThickness = new Thickness(5), GlassFrameThickness = new Thickness(0) });
+                    { CaptionHeight = 0, ResizeBorderThickness = new Thickness(5), GlassFrameThickness = new Thickness(0),
+                        CornerRadius = frame.CornerRadius });
                 }
                 else MaxWidth = 460;
                 Topmost = !desktop && prefs.Pin;
                 frame.Padding = new Thickness(8, 5, 8, 6);
-                frame.CornerRadius = new CornerRadius(12);
                 frame.BorderThickness = new Thickness(1);
                 Content = frame;
                 saveLater = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };

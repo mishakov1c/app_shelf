@@ -136,7 +136,8 @@ jobs:
 
           if ($env:APPSHELF_CONTOUR_SHOTS) {
             foreach ($figure in @('mini-solid-two', 'mini-after-move', 'mini-solid-one', 'mini-solid-zero', 'mini-acrylic', 'mini-acrylic-light',
-                'mini-solid-light', 'desktop-solid-two', 'desktop-solid-resized', 'desktop-solid', 'desktop-acrylic', 'desktop-acrylic-dark')) {
+                'mini-solid-light', 'desktop-solid-two', 'desktop-solid-resized', 'desktop-solid', 'desktop-acrylic',
+                'desktop-acrylic-dark', 'desktop-acrylic-resized')) {
               $png = Join-Path $env:APPSHELF_CONTOUR_SHOTS "contour-$figure.png"
               if (!(Test-Path -LiteralPath $png -PathType Leaf) -or (Get-Item -LiteralPath $png).Length -lt 300) {
                 throw "Missing synthetic native contour screenshot: $figure"

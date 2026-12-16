@@ -2253,6 +2253,9 @@ public static class IndependentAudit
             CheckContour(mini, "mini-solid-two");
             CheckMovesDoNotResetRegion(mini);
             CheckContour(desk, "desktop-solid-two");
+            var chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(desk);
+            Assert(chrome != null && chrome.CornerRadius.Equals(((Border)desk.Content).CornerRadius),
+                "The desktop resize chrome does not use the actual frame contour");
             Assert(Controls<TextBlock>(row).Exists(x => x.Text.Contains("8") && (string)x.ToolTip == "Тестовый город · " + x.Text),
                 "The shell did not show the existing cached weather without another fetch");
             double two = mini.ActualHeight;
@@ -2334,6 +2337,11 @@ public static class IndependentAudit
             Drain();
             VerifyFloatingTint(desk, dp, true, 72, 54, "floating-desktop-acrylic-request");
             CheckContour(desk, "desktop-acrylic");
+            string material = AutomationProperties.GetItemStatus(desk);
+            desk.Height += 92; Drain();
+            Assert(AutomationProperties.GetItemStatus(desk) == material, "Resizing changed the desktop material");
+            CheckContour(desk, "desktop-acrylic-resized");
+            desk.Height = 350; Drain();
             dp.Theme = "dark"; redraw.Invoke(desk, null); Drain();
             CheckContour(desk, "desktop-acrylic-dark");
             dp.Theme = "light"; redraw.Invoke(desk, null); Drain();
