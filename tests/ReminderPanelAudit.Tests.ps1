@@ -1386,6 +1386,13 @@ public static class IndependentAudit
             if (MainWindow.GetBottomOrderKey(child) != null) cards.Add(child);
         return cards;
     }
+    private static ListBox FooterIndicatorSettings(Window dialog)
+    {
+        var matches = Controls<ListBox>(dialog).FindAll(box =>
+            Object.Equals(box.Tag, "BottomPanelIndicatorSettings"));
+        Assert(matches.Count == 1, "Expected one footer indicator settings list");
+        return matches[0];
+    }
     private static void PanelSettings()
     {
         MainWindow w = Open();
@@ -1397,7 +1404,7 @@ public static class IndependentAudit
                     candidate.Items[2] is ComboBoxItem &&
                     Convert.ToString(((ComboBoxItem)candidate.Items[2]).Tag) == "detailed"),
                     "Obsolete bottom panel mode selector returned");
-                ListBox favorites = Controls<ListBox>(d)[0];
+                ListBox favorites = FooterIndicatorSettings(d);
                 int timerRows = 0;
                 foreach (ListBoxItem row in favorites.Items)
                 {
@@ -1437,7 +1444,7 @@ public static class IndependentAudit
                 "General menu missing or old expand button present");
             string before = File.ReadAllText(ConfigStore.FilePath); int errors = Errors;
             modal = delegate(Window d) {
-                foreach (ListBoxItem row in Controls<ListBox>(d)[0].Items)
+                foreach (ListBoxItem row in FooterIndicatorSettings(d).Items)
                     if (Convert.ToString(((CheckBox)row.Content).Tag) == "reminders") ((CheckBox)row.Content).IsChecked = false;
                 Click(Button(d, "Сохранить"));
             };

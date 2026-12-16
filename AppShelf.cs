@@ -10674,6 +10674,7 @@ namespace AppShelf
             layout.Children.Add(favoritesLabel);
             ListBox favoriteList = new ListBox
             {
+                Tag = "BottomPanelIndicatorSettings",
                 Height = 120, Background = TileBrush, Foreground = WhiteBrush,
                 BorderBrush = StrokeBrush, BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 6, 0, 5)
