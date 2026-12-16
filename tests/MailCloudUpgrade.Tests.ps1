@@ -125,10 +125,29 @@ internal static class MailCloudUpgradeProbe
                     DueLocal = ReminderStore.ToValue(day.AddDays(2).AddHours(8))
                 });
                 ReminderStore.Save(doc);
+                if (Environment.GetEnvironmentVariable("APPSHELF_WAKE_PAIRED_FIXTURE") == "yes")
+                {
+                    const string pairing = "{\"kind\":\"ph-sync-webpush-pair-v1\",\"endpoint\":\"https://ntfy.sh/upSynthetic001?up=1\"," +
+                        "\"p256dh\":\"BI5TO2-gv3tGJbswZnwB-2B--fi4qA_vWzAGKHAxh7Kjc-sdveAzGDZtBp-DpvWQAFPHNjPLBBshxV4ahsH0ALQ\"," +
+                        "\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"wakeKey\":\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"}";
+                    Call(TypeOf("ReminderWakePairStore"), "Enable", null, Static,
+                        "11ae8369-ce42-49fc-9bfa-3ea0365f36ba", pairing);
+                }
             }
             else if (args[0] == "verify-candidate")
             {
                 ReadPreferences();
+                if (Environment.GetEnvironmentVariable("APPSHELF_WAKE_RETIREMENT") == "yes")
+                {
+                    Check(App.GetType("AppShelf.ReminderWakeTransport") == null &&
+                        App.GetType("AppShelf.ReminderWakeSession") == null &&
+                        App.GetType("AppShelf.MainWindow").GetMethod("ShowReminderWakePair", Instance) == null &&
+                        !App.GetManifestResourceNames().Any(x => x.StartsWith("AppShelf.ReminderWake.", StringComparison.Ordinal)),
+                        "Retired wake sender, enrollment or transport remains in the executable");
+                    Check(App.GetType("AppShelf.MainWindow").GetMethod("RunConnectedReminderSync", Instance) != null &&
+                        App.GetType("AppShelf.MainWindow").GetMethod("SyncRemindersNow", Instance) != null,
+                        "Normal sync hooks were removed");
+                }
                 ReminderItem past = doc.Reminders.SingleOrDefault(x => x.Id == PastId);
                 ReminderItem next = doc.Reminders.SingleOrDefault(x => x.Id == "177fe70c-5395-4546-8f33-a726a6575943");
                 Check(doc.Reminders.Count == 2 && past != null && past.TaskCompleted == true &&
@@ -147,7 +166,7 @@ internal static class MailCloudUpgradeProbe
 $versioned = Join-Path (Split-Path $PSScriptRoot -Parent) 'AppShelf.exe'
 Assert (Test-Path -LiteralPath $versioned -PathType Leaf) 'Current compiled AppShelf.exe is missing'
 $version = (Get-Item -LiteralPath $versioned).VersionInfo.ProductVersion
-if ($version -notin @('2.36.0-beta.2', '2.36.0-beta.3', '2.36.0-beta.4', '2.36.0-beta.5', '2.36.0-beta.6')) {
+if ($env:APPSHELF_WAKE_RETIREMENT -ne 'yes' -and $version -notin @('2.36.0-beta.2', '2.36.0-beta.3', '2.36.0-beta.4', '2.36.0-beta.5', '2.36.0-beta.6')) {
     Write-Output 'SKIP: pinned Mail cloud transition applies to beta.2 through beta.6.'
     return
 }
@@ -164,7 +183,11 @@ if ($version -eq '2.36.0-beta.5' -or ($version -eq '2.36.0-beta.4' -and $env:APP
     $publishedLength = 2012672
     $publishedSha = '229c6a3b276f6ffdecf7a75734ec97a27a994cebafa72743b062ea04fcb0dc32'
 }
-if ($version -eq '2.36.0-beta.6') {
+if ($env:APPSHELF_WAKE_RETIREMENT -eq 'yes') {
+    $baseline = '2.36.0-beta.8'
+    $publishedLength = 7109632
+    $publishedSha = 'b6cf82577a35fe7561131def91b7e73048330bddd16667a115be8f241337deb0'
+} elseif ($version -eq '2.36.0-beta.6') {
     $baseline = '2.36.0-beta.5'
     $publishedLength = 7027200
     $publishedSha = '8be1f7a64fcac7c22f0a6cdf96150a9b5e2ccdc74104a1c226564eab5ec86b91'
@@ -218,21 +241,36 @@ try {
     $asset = Get-Item -LiteralPath $baseExe
     Assert ($asset.Length -eq $publishedLength -and $asset.VersionInfo.ProductVersion -ceq $baseline -and
         (Get-Sha256 $baseExe) -ieq $publishedSha) "Pinned $baseline EXE integrity mismatch"
+    Assert ((Get-Sha256 $versioned) -ine $publishedSha) 'Candidate must differ from the previous EXE'
     [void][IO.Directory]::CreateDirectory($candidateDirectory)
     Copy-Item -LiteralPath $versioned -Destination $candidateExe
     $oldProbe = Join-Path $temp 'MailCloudUpgradeProbe.exe'
     $newProbe = Join-Path $candidateDirectory 'MailCloudUpgradeProbe.exe'
     Build-Probe $baseExe $oldProbe
     Build-Probe $candidateExe $newProbe
-    Run-Worker 'seed-baseline' $oldProbe
-    Assert (Test-Path -LiteralPath (Join-Path $profileRoot 'reminders.sqlite')) 'Old product did not persist a SQLite profile'
-    $mailFile = Join-Path $profileRoot 'reminders-sync.json'
-    $stored = [IO.File]::ReadAllText($mailFile)
-    Run-Application $baseExe
-    Run-Application $candidateExe
-    Run-Worker 'verify-candidate' $newProbe
-    Assert (([IO.File]::ReadAllText($mailFile)) -ceq $stored) "Update rewrote the $baseline cloud configuration"
-    Write-Output "PASS: pinned $baseline to $version preserves actual SQLite history, preferences and the exact Mail cloud configuration."
+    $scenarios = if ($env:APPSHELF_WAKE_RETIREMENT -eq 'yes') { @('no','yes') } else { @('no') }
+    foreach ($paired in $scenarios) {
+        $env:APPSHELF_WAKE_PAIRED_FIXTURE = $paired
+        Run-Worker 'seed-baseline' $oldProbe
+        Assert (Test-Path -LiteralPath (Join-Path $profileRoot 'reminders.sqlite')) 'Old product did not persist a SQLite profile'
+        $mailFile = Join-Path $profileRoot 'reminders-sync.json'
+        $pairFile = Join-Path $localRoot 'reminder-wake.dat'
+        $stored = [IO.File]::ReadAllText($mailFile)
+        $pairBefore = if ($paired -eq 'yes') { Get-Sha256 $pairFile }
+        Run-Application $baseExe
+        Run-Application $candidateExe
+        Run-Worker 'verify-candidate' $newProbe
+        Assert (([IO.File]::ReadAllText($mailFile)) -ceq $stored) "Update rewrote the $baseline cloud configuration"
+        if ($paired -eq 'yes') {
+            Assert ((Get-Sha256 $pairFile) -ceq $pairBefore) 'Retirement rewrote or deleted previous opaque pairing'
+        } else {
+            Assert (-not (Test-Path -LiteralPath $pairFile)) 'Upgrade created a new pairing'
+        }
+        Write-Output "PASS: pinned $baseline to $version preserves SQLite history, preferences and Mail (legacy pairing=$paired)."
+        foreach ($owned in @($profileRoot, $localRoot)) {
+            if (Test-Path -LiteralPath $owned) { Remove-Item -LiteralPath $owned -Recurse -Force }
+        }
+    }
 } finally {
     foreach ($owned in @($profileRoot, $localRoot, $temp)) {
         if (Test-Path -LiteralPath $owned) { Remove-Item -LiteralPath $owned -Recurse -Force }

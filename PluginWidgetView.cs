@@ -2275,7 +2275,7 @@ namespace AppShelf
                     Message((string)tally.ToolTip, MutedBrush);
                     return;
                 }
-                ReminderPlan plan = BuildReminderPlan(owner._reminderDocument, now.Date, null);
+                ReminderPlan plan = BuildReminderPlan(owner._reminderDocument, now.Date, null, now);
                 PlanDay day = plan.Days[0];
                 tally.Text = day.Completed.ToString(CultureInfo.InvariantCulture) + "/" +
                     day.Slots.Count.ToString(CultureInfo.InvariantCulture);
@@ -4271,7 +4271,7 @@ namespace AppShelf
             {
                 if (count == null || home._reminderDocument == null) return;
                 DateTime now = DateTime.Now;
-                var day = BuildReminderPlan(home._reminderDocument, now.Date, null).Days[0];
+                var day = BuildReminderPlan(home._reminderDocument, now.Date, null, now).Days[0];
                 count.Text = desktop ? day.Completed + "/" + day.Slots.Count :
                     UiLanguage.T("Дел: ", "Tasks: ") + day.Slots.FindAll(x => !x.Completed && !x.Skipped).Count;
                 count.ToolTip = PlanTally(day);

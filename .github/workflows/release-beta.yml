@@ -61,17 +61,9 @@ jobs:
           [System.IO.File]::AppendAllText($env:GITHUB_ENV, "APP_RELEASE_VERSION=$version`n", $utf8)
           Write-Host "Release metadata validated: $version"
 
-      - name: Prepare exact embedded reminder wake
-        if: env.APP_RELEASE_VERSION == '2.36.0-beta.5' || env.APP_RELEASE_VERSION == '2.36.0-beta.6' || env.APP_RELEASE_VERSION == '2.36.0-beta.7' || env.APP_RELEASE_VERSION == '2.36.0-beta.8'
-        uses: ./.github/actions/prepare-reminder-wake
-
       - name: Build .NET Framework Windows EXE
         shell: cmd
         run: Build-AppShelf.cmd --no-start --no-pause
-
-      - name: Verify embedded reminder wake without real network
-        if: env.APP_RELEASE_VERSION == '2.36.0-beta.5' || env.APP_RELEASE_VERSION == '2.36.0-beta.6' || env.APP_RELEASE_VERSION == '2.36.0-beta.7' || env.APP_RELEASE_VERSION == '2.36.0-beta.8'
-        uses: ./.github/actions/verify-reminder-wake
 
       - name: Run isolated Windows PowerShell 5.1 STA regression tests
         shell: pwsh
@@ -82,6 +74,9 @@ jobs:
             $env:APPSHELF_DISPLAY_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-release-display'
             $env:APPSHELF_BACKGROUND_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-release-background'
             $env:APPSHELF_FLOATING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-release-floating'
+          }
+          if ($env:APP_RELEASE_VERSION -eq '2.36.0-beta.9') {
+            $env:APPSHELF_WAKE_RETIREMENT = 'yes'
           }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
