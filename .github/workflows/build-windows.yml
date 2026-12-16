@@ -18,31 +18,9 @@ jobs:
       - name: Check out sources
         uses: actions/checkout@v5
 
-      - name: Check out pinned MIT Web Push source (wake candidate only)
-        if: github.ref_name == 'feature/reminder-cloud-wake-pairing'
-        uses: actions/checkout@v5
-        with:
-          repository: tpeczek/Lib.Net.Http.WebPush
-          ref: 5f601ff75f9de62ab2fa83206ff0ac9b9ab10d4c
-          path: tools/.wake-webpush
-          persist-credentials: false
-
-      - name: Check out pinned MIT content encoding source (wake candidate only)
-        if: github.ref_name == 'feature/reminder-cloud-wake-pairing'
-        uses: actions/checkout@v5
-        with:
-          repository: tpeczek/Lib.Net.Http.EncryptedContentEncoding
-          ref: 6b98f8257e43badcd306cb989dc6913460017cfd
-          path: tools/.wake-ece
-          persist-credentials: false
-
-      - name: Prepare audited embedded Web Push resources (wake candidate only)
-        if: github.ref_name == 'feature/reminder-cloud-wake-pairing'
-        shell: pwsh
-        run: |
-          $out = Join-Path $env:RUNNER_TEMP 'appshelf-wake-package'
-          & tools\WebPushRuntime\pack.ps1 -WebPush tools/.wake-webpush -EncryptedContent tools/.wake-ece -Output $out
-          "APPSHELF_WEBPUSH_RESPONSE=$(Join-Path $out 'wake.csc.rsp')" >> $env:GITHUB_ENV
+      - name: Prepare exact embedded reminder wake
+        if: github.ref_name == 'feature/appshelf-beta5-aggregate'
+        uses: ./.github/actions/prepare-reminder-wake
 
       - name: Build AppShelf with .NET Framework
         shell: cmd
@@ -56,38 +34,12 @@ jobs:
             throw "AppShelf.exe is empty."
           }
 
-      - name: Verify wake adapter manifest without starting AppShelf or contacting ntfy
-        if: github.ref_name == 'feature/reminder-cloud-wake-pairing'
-        shell: powershell
-        run: |
-          $app = [Reflection.Assembly]::LoadFile((Resolve-Path 'AppShelf.exe').Path)
-          $runtime = $app.GetType('AppShelf.ReminderWakeTransport', $true)
-          $flags = [Reflection.BindingFlags]'Static, NonPublic'
-          if ($null -eq $runtime.GetMethod('Find', $flags).Invoke($null, @())) { throw 'Wake adapter did not activate from embedded resources' }
-          $owned = @($app.GetManifestResourceNames() | Where-Object { $_ -like 'AppShelf.ReminderWake.*' })
-          if ($owned.Count -ne 6) { throw 'Unexpected in-EXE dependency manifest' }
-          if (Test-Path '*.dll') { throw 'Unexpected dependency sidecar beside AppShelf.exe' }
-
-      - name: Verify encrypted AppShelf entry with an independent RFC8291 sink
-        if: github.ref_name == 'feature/reminder-cloud-wake-pairing'
-        shell: pwsh
-        run: |
-          python -m pip install 'http-ece==1.2.1' 'cryptography==51.0.1'
-          if ($LASTEXITCODE) { throw 'Could not prepare independent receiver fixture' }
-          $keys = @(python tools/WebPushRuntime/fixture.py keys)
-          if ($LASTEXITCODE -or $keys.Count -ne 4) { throw 'Could not prepare receiver fixture' }
-          $framework = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319"
-          $probe = Join-Path $env:RUNNER_TEMP 'VerifyWakeEmbedded.exe'
-          $result = Join-Path $env:RUNNER_TEMP 'wake-fixture-encrypted.bin'
-          & "$framework\csc.exe" /nologo /target:exe "/out:$probe" "/r:$framework\System.Net.Http.dll" tools\WebPushRuntime\VerifyEmbedded.cs
-          if ($LASTEXITCODE) { throw 'Could not build in-EXE integration probe' }
-          & $probe (Resolve-Path 'AppShelf.exe').Path $keys[0] $keys[1] $result
-          if ($LASTEXITCODE) { throw 'AppShelf embedded adapter did not interoperate safely' }
-          python tools/WebPushRuntime/fixture.py decrypt $result
-          if ($LASTEXITCODE) { throw 'Independent decrypt did not match the shared PocketHub envelope' }
+      - name: Verify embedded reminder wake without real network
+        if: github.ref_name == 'feature/appshelf-beta5-aggregate'
+        uses: ./.github/actions/verify-reminder-wake
 
       - name: Upload wake candidate lock graph and dependency hashes
-        if: github.ref_name == 'feature/reminder-cloud-wake-pairing'
+        if: github.ref_name == 'feature/appshelf-beta5-aggregate'
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-wake-dependency-evidence-${{ github.sha }}
@@ -166,11 +118,11 @@ jobs:
           ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF -eq 'refs/heads/feature/appshelf-beta4-aggregate') {
+          if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate')) {
             $env:APPSHELF_WIDGET_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-widget-images'
           }
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          if ($env:GITHUB_REF_NAME -eq 'feature/appshelf-beta4-aggregate') {
+          if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/appshelf-beta5-aggregate')) {
             $env:APPSHELF_CLOUD_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-cloud-developer-fixture'
           }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
@@ -219,7 +171,7 @@ jobs:
             foreach ($window in 'planning-today-ru-RU', 'planning-week-sidebar-ru-RU') {
               if (!(Test-Path -LiteralPath (Join-Path $env:APPSHELF_WIDGET_CI_IMAGES "$window.png") -PathType Leaf)) { throw "Missing synthetic window screenshot: $window" }
             }
-            foreach ($size in 'compact', 'normal', 'wide') {
+            foreach ($size in 'compact', 'normal', 'wide', 'wide-light', 'full-title') {
               $file = Join-Path $env:APPSHELF_WIDGET_CI_IMAGES "reminder-widget-$size.png"
               if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -lt 300) {
                 throw "Missing rendered WPF reminder widget: $size"
@@ -234,7 +186,7 @@ jobs:
 
       - name: Upload synthetic WPF reminder widget screenshots
         if: >-
-          ${{ !cancelled() && github.ref == 'refs/heads/feature/appshelf-beta4-aggregate' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'feature/appshelf-beta4-aggregate' || github.ref_name == 'feature/reminder-widget-single-line' || github.ref_name == 'feature/appshelf-beta5-aggregate') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-reminder-widget-WPF-${{ github.sha }}
@@ -255,7 +207,7 @@ jobs:
           retention-days: 14
 
       - name: Upload synthetic WPF cloud dialog images
-        if: always() && github.ref_name == 'feature/appshelf-beta4-aggregate' && env.APPSHELF_CLOUD_SHOTS_VERIFIED == 'yes'
+        if: always() && (github.ref_name == 'feature/appshelf-beta4-aggregate' || github.ref_name == 'feature/appshelf-beta5-aggregate') && env.APPSHELF_CLOUD_SHOTS_VERIFIED == 'yes'
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-cloud-dialogs-${{ github.sha }}

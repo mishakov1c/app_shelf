@@ -1,0 +1,32 @@
+name: Verify embedded reminder wake without real network
+description: AppShelf opt-in encrypted reminder wake build gate
+runs:
+  using: composite
+  steps:
+    - name: Verify wake adapter manifest without starting AppShelf or contacting ntfy
+      shell: powershell
+      run: |
+        $app = [Reflection.Assembly]::LoadFile((Resolve-Path 'AppShelf.exe').Path)
+        $runtime = $app.GetType('AppShelf.ReminderWakeTransport', $true)
+        $flags = [Reflection.BindingFlags]'Static, NonPublic'
+        if ($null -eq $runtime.GetMethod('Find', $flags).Invoke($null, @())) { throw 'Wake adapter did not activate from embedded resources' }
+        $owned = @($app.GetManifestResourceNames() | Where-Object { $_ -like 'AppShelf.ReminderWake.*' })
+        if ($owned.Count -ne 6) { throw 'Unexpected in-EXE dependency manifest' }
+        if (Test-Path '*.dll') { throw 'Unexpected dependency sidecar beside AppShelf.exe' }
+
+    - name: Verify encrypted AppShelf entry with an independent RFC8291 sink
+      shell: pwsh
+      run: |
+        python -m pip install 'http-ece==1.2.1' 'cryptography==51.0.1'
+        if ($LASTEXITCODE) { throw 'Could not prepare independent receiver fixture' }
+        $keys = @(python tools/WebPushRuntime/fixture.py keys)
+        if ($LASTEXITCODE -or $keys.Count -ne 4) { throw 'Could not prepare receiver fixture' }
+        $framework = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319"
+        $probe = Join-Path $env:RUNNER_TEMP 'VerifyWakeEmbedded.exe'
+        $result = Join-Path $env:RUNNER_TEMP 'wake-fixture-encrypted.bin'
+        & "$framework\csc.exe" /nologo /target:exe "/out:$probe" "/r:$framework\System.Net.Http.dll" tools\WebPushRuntime\VerifyEmbedded.cs
+        if ($LASTEXITCODE) { throw 'Could not build in-EXE integration probe' }
+        & $probe (Resolve-Path 'AppShelf.exe').Path $keys[0] $keys[1] $result
+        if ($LASTEXITCODE) { throw 'AppShelf embedded adapter did not interoperate safely' }
+        python tools/WebPushRuntime/fixture.py decrypt $result
+        if ($LASTEXITCODE) { throw 'Independent decrypt did not match the shared PocketHub envelope' }

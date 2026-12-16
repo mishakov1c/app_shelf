@@ -61,9 +61,17 @@ jobs:
           [System.IO.File]::AppendAllText($env:GITHUB_ENV, "APP_RELEASE_VERSION=$version`n", $utf8)
           Write-Host "Release metadata validated: $version"
 
+      - name: Prepare exact embedded reminder wake
+        if: env.APP_RELEASE_VERSION == '2.36.0-beta.5'
+        uses: ./.github/actions/prepare-reminder-wake
+
       - name: Build .NET Framework Windows EXE
         shell: cmd
         run: Build-AppShelf.cmd --no-start --no-pause
+
+      - name: Verify embedded reminder wake without real network
+        if: env.APP_RELEASE_VERSION == '2.36.0-beta.5'
+        uses: ./.github/actions/verify-reminder-wake
 
       - name: Run isolated Windows PowerShell 5.1 STA regression tests
         shell: pwsh

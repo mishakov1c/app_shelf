@@ -1,0 +1,27 @@
+name: Prepare exact embedded reminder wake
+description: AppShelf opt-in encrypted reminder wake build gate
+runs:
+  using: composite
+  steps:
+    - name: Check out pinned MIT Web Push source (wake candidate only)
+      uses: actions/checkout@v5
+      with:
+        repository: tpeczek/Lib.Net.Http.WebPush
+        ref: 5f601ff75f9de62ab2fa83206ff0ac9b9ab10d4c
+        path: tools/.wake-webpush
+        persist-credentials: false
+
+    - name: Check out pinned MIT content encoding source (wake candidate only)
+      uses: actions/checkout@v5
+      with:
+        repository: tpeczek/Lib.Net.Http.EncryptedContentEncoding
+        ref: 6b98f8257e43badcd306cb989dc6913460017cfd
+        path: tools/.wake-ece
+        persist-credentials: false
+
+    - name: Prepare audited embedded Web Push resources (wake candidate only)
+      shell: pwsh
+      run: |
+        $out = Join-Path $env:RUNNER_TEMP 'appshelf-wake-package'
+        & tools\WebPushRuntime\pack.ps1 -WebPush tools/.wake-webpush -EncryptedContent tools/.wake-ece -Output $out
+        "APPSHELF_WEBPUSH_RESPONSE=$(Join-Path $out 'wake.csc.rsp')" >> $env:GITHUB_ENV

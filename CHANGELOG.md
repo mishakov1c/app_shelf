@@ -5,6 +5,19 @@
 
 ## [Unreleased]
 
+## [2.36.0-beta.5] — 2026-12-16
+
+### Русский
+- В компактном виджете напоминаний название и время помещаются в одну строку. Полное название доступно в подсказке.
+- AppShelf может отправить совместимой бете PocketHub зашифрованный сигнал через ntfy после успешной записи напоминаний в облако. Сигнал выключен по умолчанию, требует отдельной привязки и не содержит данных напоминаний. Обычный обмен продолжает работать без него.
+- Обновление поверх beta.4 и совместимость формата сигнала проверяются на синтетическом профиле. Доставку с выключенным экраном после настройки нужно проверить на своём телефоне.
+
+### English
+- Compact reminder widget rows keep the title and time on a single line. Hover to read the full title.
+- AppShelf can wake a compatible PocketHub beta through ntfy after successfully uploading reminder changes. Encrypted wake is off by default, requires explicit pairing and contains no reminder data. Normal cloud sync still works without it.
+- Updates from beta.4 and signal interoperability are checked with synthetic fixtures. After pairing, test screen-off delivery on your phone.
+
+
 ## [2.36.0-beta.4] — 2026-12-15
 
 ### Русский

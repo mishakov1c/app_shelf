@@ -3919,17 +3919,20 @@ namespace AppShelf
             return icon;
         }
 
-        private static readonly Lazy<ControlTemplate> PlanCheckTemplate = new Lazy<ControlTemplate>(delegate
+        private static readonly Lazy<ControlTemplate> PlanCheckTemplate =
+            new Lazy<ControlTemplate>(delegate { return CreatePlanCheckTemplate(22); });
+
+        private static ControlTemplate CreatePlanCheckTemplate(double diameter)
         {
-            // A real, keyboard-toggleable CheckBox with a 34-DIP hit area.
+            // The callers size the hit area separately from the visible ring.
             ControlTemplate t = new ControlTemplate(typeof(CheckBox));
             FrameworkElementFactory hit = new FrameworkElementFactory(typeof(Border));
             hit.SetValue(Border.BackgroundProperty, Brushes.Transparent);
             FrameworkElementFactory ring = new FrameworkElementFactory(typeof(Border));
             ring.Name = "Ring";
-            ring.SetValue(FrameworkElement.WidthProperty, 22.0);
-            ring.SetValue(FrameworkElement.HeightProperty, 22.0);
-            ring.SetValue(Border.CornerRadiusProperty, new CornerRadius(11));
+            ring.SetValue(FrameworkElement.WidthProperty, diameter);
+            ring.SetValue(FrameworkElement.HeightProperty, diameter);
+            ring.SetValue(Border.CornerRadiusProperty, new CornerRadius(diameter / 2));
             ring.SetValue(Border.BorderThicknessProperty, new Thickness(1.5));
             ring.SetValue(Border.BorderBrushProperty, MutedBrush);
             FrameworkElementFactory tick = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));
@@ -3956,7 +3959,7 @@ namespace AppShelf
                 t.Triggers.Add(highlight);
             }
             return t;
-        });
+        }
 
         private void ApplyPlanAction(PlanSlot slot, string action)
         {

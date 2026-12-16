@@ -9,7 +9,9 @@ $runtime = Join-Path $PSScriptRoot 'WebPushRuntime.csproj'
 $upstreamProject = @(python (Join-Path $PSScriptRoot 'prepare.py') $WebPush $EncryptedContent)
 if ($LASTEXITCODE -ne 0 -or $upstreamProject.Count -ne 1) { throw 'Pinned source preparation failed' }
 $msbuild = "-p:WebPushProject=$($upstreamProject[0])"
-dotnet build $runtime -c Release $msbuild
+dotnet restore $runtime --locked-mode --source https://api.nuget.org/v3/index.json $msbuild
+if ($LASTEXITCODE -ne 0) { throw 'Web Push locked restore/audit failed' }
+dotnet build $runtime -c Release --no-restore $msbuild
 if ($LASTEXITCODE -ne 0) { throw 'Web Push adapter build/audit failed' }
 # Read the concrete restored graph and retain the lock as CI evidence.
 $assets = Get-Content (Join-Path $PSScriptRoot 'obj/project.assets.json') -Raw | ConvertFrom-Json
