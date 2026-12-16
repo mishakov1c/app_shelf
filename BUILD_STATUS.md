@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49811239091) · release-beta: AppShelf 2.36.0-beta.8 · 2026-12-16 13:45 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49820637406) · release-beta: AppShelf 2.36.0-beta.9 · 2026-12-16 14:31 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49811239091) · release-beta: AppShelf 2.36.0-beta.8 · 2026-12-16 13:45 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49815417520) · test: run full regression for reminder changes over public AppShelf b… · 2026-12-16 14:06 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
