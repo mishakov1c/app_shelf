@@ -1057,6 +1057,41 @@ public static class WorkoutJournalProbe
     }
 
 
+    private static double StatisticsLuma(Brush brush)
+    {
+        Color color = ((SolidColorBrush)brush).Color;
+        Func<byte,double> channel = value => {
+            double x = value / 255.0;
+            return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * channel(color.R) + 0.7152 * channel(color.G) + 0.0722 * channel(color.B);
+    }
+
+    private static bool ReadableStatisticsChoice(Brush text, Brush surface)
+    {
+        double a = StatisticsLuma(text), b = StatisticsLuma(surface);
+        return (Math.Max(a,b) + .05) / (Math.Min(a,b) + .05) >= 4.5;
+    }
+
+    private static void StatisticsChoiceContrast(Window w)
+    {
+        ComboBox choice = (ComboBox)w.FindName("ProgressExercise");
+        choice.ApplyTemplate(); choice.UpdateLayout();
+        Border closed = Visual<Border>(choice).First(b => b.Name == "Chrome");
+        Check(ReadableStatisticsChoice(choice.Foreground, closed.Background),
+            "statistics selector uses readable text on actual closed WPF chrome");
+        choice.IsDropDownOpen = true;
+        Drain(); w.UpdateLayout();
+        var popup = (System.Windows.Controls.Primitives.Popup)choice.Template.FindName("PART_Popup",choice);
+        var menu = (Border)popup.Child;
+        menu.UpdateLayout();
+        var option = Visual<ComboBoxItem>(menu).First();
+        Check(ReadableStatisticsChoice(option.Foreground, menu.Background),
+            "statistics selector uses readable text on actual WPF dropdown");
+        choice.IsDropDownOpen = false;
+        Drain(); w.UpdateLayout();
+    }
+
     private static void StatScreenshot(Window window, string name)
     {
         string artifacts = Environment.GetEnvironmentVariable("APPSHELF_WORKOUT_STATS_SHOTS");
@@ -1151,7 +1186,9 @@ public static class WorkoutJournalProbe
             Check(Shows((Panel)w.FindName("StatsDayDetails"),"Тренировка 1") &&
                 Shows((Panel)w.FindName("StatsDayDetails"),"Тренировка 2"),
                 "calendar shows both exact saved workouts for the selected date");
+            w.Height = 840; Drain(); w.UpdateLayout();
             StatScreenshot(w,"workout-statistics-ru-dark");
+            w.Height = 700; Drain(); w.UpdateLayout();
             Button fourth = marked.Single(b => ((DateTime)b.Tag).Day == 4);
             Click(fourth); Drain(); w.UpdateLayout();
             Check(Shows((Panel)w.FindName("StatsDayDetails"),"Движение A") &&
@@ -1168,6 +1205,12 @@ public static class WorkoutJournalProbe
             Drain(); w.UpdateLayout();
             Panel graph = (Panel)w.FindName("ProgressBars");
             List<Button> points = GraphPoints(graph);
+            StatisticsChoiceContrast(w);
+            double oldRight = Canvas.GetLeft(points[2]);
+            w.Width = 900; Drain(); w.UpdateLayout();
+            Check(Object.ReferenceEquals(points[2], GraphPoints(graph)[2]) && Canvas.GetLeft(points[2]) >= oldRight + 80 &&
+                Canvas.GetLeft(points[2]) - Canvas.GetLeft(points[0]) > 400,
+                "short series stretches to the viewport on resize without rebuilding its keyboard points");
             Check(points.Count == 3 && Shows(graph,"3") && Shows(graph,"5") && Shows(graph,"4") &&
                 ((TextBlock)w.FindName("StatisticsPeriodTotals")).Text.Contains("7 подх. · 12 повт."),
                 "week chart follows verified synthetic values by workout rather than calendar day");
@@ -1204,11 +1247,17 @@ public static class WorkoutJournalProbe
         try
         {
             ConfigureStatisticsClock(owner,true);
-            w.Width = 760; w.Height = 730;
+            w.Width = 840; w.Height = 860;
             ExerciseStatistics(w);
             Check((string)((ComboBox)w.FindName("ProgressExercise")).SelectedItem == "Движение B" &&
                 ((TextBlock)w.FindName("StatisticsPeriodTotals")).Text.Contains("1 set · 9 reps") &&
                 ((SolidColorBrush)w.Background).Color.R > 220, "exercise and period persist across reopened process language and light palette");
+            StatisticsChoiceContrast(w);
+            var selected = (ComboBox)w.FindName("ProgressExercise");
+            selected.SelectedItem = selected.Items.Cast<string>().Single(n => n == "Движение A");
+            Click(w,"StatsPeriodMonth");
+            ((ScrollViewer)w.FindName("StatisticsScroll")).ScrollToTop();
+            Drain(); w.UpdateLayout();
             StatScreenshot(w,"workout-statistics-en-light");
             Check(File.ReadAllBytes(FilePath).SequenceEqual(before), "legacy journal bytes preserved while opening and reopening native statistics");
         } finally { w.Close(); owner.Close(); Drain(); }

@@ -1455,9 +1455,9 @@ namespace AppShelf
             return resources;
         }
 
-        private static ResourceDictionary SelectionResources()
+        private static ResourceDictionary SelectionResources(bool light = false)
         {
-            ResourceDictionary resources = (ResourceDictionary)XamlReader.Parse(@"
+            string xaml = @"
 <ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
  xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
  xmlns:p='clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework'>
@@ -1530,13 +1530,20 @@ namespace AppShelf
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
-</ResourceDictionary>");
-            return resources;
+</ResourceDictionary>";
+            if (light)
+                xaml = xaml.Replace("#192334", "#FFFFFF").Replace("#F4F7FD", "#17243C")
+                    .Replace("#34445B", "#71849D").Replace("#88B8FF", "#205AB4")
+                    .Replace("#30415C", "#D6E6FC").Replace("#AABAD0", "#425775")
+                    .Replace("#222E43", "#EBF0F7");
+            return (ResourceDictionary)XamlReader.Parse(xaml);
         }
 
-        public static void StyleComboBox(ComboBox field)
+        public static void StyleComboBox(ComboBox field) { StyleComboBox(field, false); }
+
+        internal static void StyleComboBox(ComboBox field, bool light)
         {
-            ResourceDictionary resources = SelectionResources();
+            ResourceDictionary resources = SelectionResources(light);
             field.Resources.MergedDictionaries.Add(resources);
             field.Style = (Style)resources[typeof(ComboBox)];
         }

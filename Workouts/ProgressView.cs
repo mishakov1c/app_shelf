@@ -407,7 +407,12 @@ namespace AppShelf.Workouts
                 Margin = new Thickness(0,0,0,8), MinHeight = 35, IsTextSearchEnabled = true,
                 ItemsSource = statistics.Names, SelectedItem = name, Background = statsColors.Raised, Foreground = statsColors.Text,
                 Visibility = name == null ? Visibility.Collapsed : Visibility.Visible });
-            if (!StatsLight() && !SystemParameters.HighContrast) FluentUi.StyleComboBox(progressExercise);
+            if (SystemParameters.HighContrast)
+            {
+                progressExercise.Style = new Style(typeof(ComboBox));
+                progressExercise.ItemContainerStyle = new Style(typeof(ComboBoxItem));
+            }
+            else FluentUi.StyleComboBox(progressExercise, StatsLight());
             AutomationProperties.SetName(progressExercise, UiLanguage.T("Выберите упражнение", "Choose exercise"));
             progressExercise.SelectionChanged += delegate {
                 if (statsRebuilding || progressExercise.SelectedItem == null) return;
@@ -533,15 +538,20 @@ namespace AppShelf.Workouts
 
         private void RenderChart(List<StatsPoint> points)
         {
-            const double left = 44, width = 71, baseline = 113, height = 86;
-            double total = left + Math.Max(1, points.Count) * width + 8;
-            progressBars.Width = total;
+            const double minimumPointWidth = 71, baseline = 113, height = 86;
+            double left = statsMetric == StatsMetric.Weight ? 68 : 44;
+            double minimum = left + points.Count * minimumPointWidth + 14;
+            Canvas surface = progressBars;
+            ScrollViewer viewport = chartScroll;
+            List<Line> guides = new List<Line>();
+            List<Action<double, double>> layoutPoints = new List<Action<double, double>>();
             long max = Math.Max(1, points.Max(p => p.Value(statsMetric).Value));
             for (int guide = 0; guide <= 2; guide++)
             {
                 double y = baseline - guide * height / 2;
-                progressBars.Children.Add(new Line { X1 = left, X2 = total - 14, Y1 = y, Y2 = y,
-                    Stroke = statsColors.Edge, StrokeThickness = 1, Opacity = 0.55, IsHitTestVisible = false });
+                Line gridline = new Line { X1 = left, Y1 = y, Y2 = y,
+                    Stroke = statsColors.Edge, StrokeThickness = 1, Opacity = 0.55, IsHitTestVisible = false };
+                guides.Add(gridline); surface.Children.Add(gridline);
                 var label = StatsLabel(PointValue(max * guide / 2, statsMetric), 11, true);
                 Canvas.SetLeft(label, 1); Canvas.SetTop(label, y - 8); progressBars.Children.Add(label);
             }
@@ -551,8 +561,7 @@ namespace AppShelf.Workouts
             for (int index = 0; index < points.Count; index++)
             {
                 StatsPoint point = points[index];
-                double x = left + width * (index + .5), y = baseline - height * point.Value(statsMetric).Value / max;
-                line.Points.Add(new Point(x, y));
+                double y = baseline - height * point.Value(statsMetric).Value / max;
                 string value = PointValue(point.Value(statsMetric).Value, statsMetric);
                 Button target = StatButton("●", point.Workout.Id == selectedPointId, delegate { SelectStatsPoint(point, true); });
                 target.MinWidth = target.MinHeight = 26; target.Width = target.Height = 27;
@@ -562,14 +571,37 @@ namespace AppShelf.Workouts
                     + " · " + UiLanguage.T("Тренировка ", "Workout ") + (index + statsPage * ChartPageSize + 1).ToString(text.Culture);
                 target.ToolTip = description;
                 AutomationProperties.SetName(target, description);
-                Canvas.SetLeft(target, x - 13.5); Canvas.SetTop(target, y - 13.5);
-                progressBars.Children.Add(target); statsPoints.Add(target);
-                var number = StatsLabel(value, 11, false, true); number.Width = width; number.TextAlignment = TextAlignment.Center;
-                Canvas.SetLeft(number, x - width / 2); Canvas.SetTop(number, Math.Max(1, y - 27)); progressBars.Children.Add(number);
+                Canvas.SetTop(target, y - 13.5);
+                surface.Children.Add(target); statsPoints.Add(target);
+                var number = StatsLabel(value, 11, false, true); number.TextAlignment = TextAlignment.Center;
+                Canvas.SetTop(number, Math.Max(1, y - 27)); surface.Children.Add(number);
                 var date = StatsLabel(point.Date.ToString(UiLanguage.T("dd.MM", "MM/dd"), text.Culture), 11, true);
-                date.Width = width; date.TextAlignment = TextAlignment.Center;
-                Canvas.SetLeft(date, x - width / 2); Canvas.SetTop(date, 126); progressBars.Children.Add(date);
+                date.TextAlignment = TextAlignment.Center;
+                Canvas.SetTop(date, 126); surface.Children.Add(date);
+                layoutPoints.Add(delegate(double x, double columnWidth) {
+                    Canvas.SetLeft(target, x - 13.5);
+                    double labelWidth = Math.Min(columnWidth, 96);
+                    date.Width = number.Width = labelWidth;
+                    Canvas.SetLeft(number, x - labelWidth / 2);
+                    Canvas.SetLeft(date, x - labelWidth / 2);
+                    line.Points.Add(new Point(x, y));
+                });
             }
+            Action arrange = delegate {
+                if (progressBars != surface) return;
+                double available = viewport.ViewportWidth > 0 ? viewport.ViewportWidth : viewport.ActualWidth;
+                if (Double.IsInfinity(available) || Double.IsNaN(available)) available = 0;
+                double total = Math.Max(minimum, available - 2);
+                if (!Double.IsNaN(surface.Width) && Math.Abs(total - surface.Width) < 0.5) return;
+                surface.Width = total;
+                double width = (total - left - 14) / points.Count;
+                foreach (Line guide in guides) guide.X2 = total - 6;
+                line.Points.Clear();
+                for (int i = 0; i < layoutPoints.Count; i++) layoutPoints[i](left + width * (i + .5), width);
+            };
+            viewport.SizeChanged += delegate { arrange(); };
+            viewport.Loaded += delegate { arrange(); };
+            arrange();
             progressBars.PreviewKeyDown += delegate(object sender, KeyEventArgs args)
             {
                 if (args.Key != Key.Left && args.Key != Key.Right) return;
