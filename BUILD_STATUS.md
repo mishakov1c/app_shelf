@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49823528511) · release-beta: AppShelf 2.36.0-beta.9 · 2026-12-16 14:45 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49820637406) · release-beta: AppShelf 2.36.0-beta.9 · 2026-12-16 14:31 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49823528511) · release-beta: AppShelf 2.36.0-beta.9 · 2026-12-16 14:45 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49824775720) · test: run full regression for native contour coverage and DPI · 2026-12-16 14:50 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49822783738) · test: run full regression for rounded compact window contours · 2026-12-16 14:41 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
