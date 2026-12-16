@@ -3,6 +3,16 @@
 Проект использует версионирование `MAJOR.MINOR.PATCH`. История версий приложения в этом CHANGELOG начинается с 2.6.1. Git-история нового чистого репозитория начинается с переноса исходников 2.19.0: прежние коммиты и обсуждения PR остались в приватном архивном репозитории и не реконструируются.
 
 
+## [2.36.0-beta.9] — 2026-12-16
+
+### Русский
+- Сработавшие, но не выполненные напоминания идут перед будущими. История и расписания остаются прежними.
+- Экспериментальный быстрый сигнал через ntfy удалён. Обычный облачный обмен продолжает работать.
+
+### English
+- Fired but unfinished reminders precede upcoming reminders. History and schedules are unchanged.
+- Removed the experimental ntfy wake. Normal cloud sync remains available.
+
 ## [2.36.0-beta.8] — 2026-12-16
 
 ### Русский
@@ -16,12 +26,6 @@
 - The selected wallpaper and saved appearance settings are kept on upgrade. The mini panel and desktop widget are unchanged.
 
 ## [2.36.0-beta.7] — 2026-12-16
-
-- Сработавшие, но не выполненные напоминания идут перед будущими. История и расписания остаются прежними.
-- Экспериментальный быстрый сигнал через ntfy удалён. Обычный облачный обмен продолжает работать.
-
-- Fired but unfinished reminders precede upcoming reminders. History and schedules are unchanged.
-- Removed the experimental ntfy wake. Normal cloud sync remains available.
 
 ### Русский
 - Главное окно и мини-панель переключаются через «Вид» и трей. Виджет рабочего стола открывается и закрывается независимо. Режим и расположение каждого окна сохраняются на этом ПК.

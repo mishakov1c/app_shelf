@@ -185,7 +185,7 @@ jobs:
           foreach ($asset in $assets) {
             if ((Get-Item -LiteralPath $asset -ErrorAction Stop).Length -le 0) { throw "Empty release asset: $asset" }
           }
-          if ($version -in @('2.36.0-beta.7', '2.36.0-beta.8')) {
+          if ($version -in @('2.36.0-beta.7', '2.36.0-beta.8', '2.36.0-beta.9')) {
             $existing = @(git ls-remote --refs origin "refs/tags/$version")
             if ($LASTEXITCODE -ne 0 -or $existing.Count -ne 0) {
               throw "Refusing to publish over an existing or unverifiable $version tag."
