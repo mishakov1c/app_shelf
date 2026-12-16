@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Library</OutputType>
+    <AssemblyName>AppShelf.WebPushRuntime</AssemblyName>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <WarningsAsErrors>NU1900;NU1901;NU1902;NU1903;NU1904;NU1905</WarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="VerifyEmbedded.cs" />
+    <Reference Include="System.Net.Http" />
+    <ProjectReference Include="$(WebPushProject)" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="[2.7.0]" />
+    <PackageReference Include="System.Buffers" Version="[4.4.0]" />
+  </ItemGroup>
+</Project>

@@ -1846,6 +1846,19 @@ public static class IndependentAudit
             messages[0] != messages[1] && messages[0].StartsWith("ph-sync-v1\n1800000000\n") &&
             success.Uploaded == 1 && success.PublishedSpace == space,
             "Failure/throttle changed cloud result or repeated a nonce");
+        var deferred = new List<Action>();
+        outbox.Clear();
+        messages.Clear();
+        tick = 0;
+        wake = new ReminderCloudWake(space, key, messages.Add, outbox.Add, delegate { return 1800000000; },
+            delegate { return tick; }, delegate(Action job, int milliseconds)
+            { Assert(milliseconds == 29000, "Wrong trailing wake deadline"); deferred.Add(job); });
+        wake.AfterPublish(success); outbox[0]();
+        tick = 1000;
+        wake.AfterPublish(success); wake.AfterPublish(success);
+        Assert(outbox.Count == 1 && deferred.Count == 1, "Expected one coalesced trailing wake");
+        tick = 30000; deferred[0](); outbox[1]();
+        Assert(messages.Count == 2 && messages[0] != messages[1], "Trailing wake was lost or reused its nonce");
     }
 
     private static void ReminderWakePairing()

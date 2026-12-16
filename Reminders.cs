@@ -156,16 +156,17 @@ namespace AppShelf
         private readonly byte[] key;
         private readonly Action<string> sendEncrypted;
         private readonly Action<Action> enqueue;
+        private readonly Action<Action, int> delay;
         private readonly Func<long> epochSeconds;
         private readonly Func<long> monotonicMs;
         private readonly object gate = new object();
         private long last;
-        private bool attempted, running;
+        private bool attempted, running, trailing, waiting;
 
         internal ReminderCloudWake() {}
 
         internal ReminderCloudWake(string boundSpace, byte[] pairKey, Action<string> transport,
-            Action<Action> scheduler, Func<long> utc, Func<long> ticks)
+            Action<Action> scheduler, Func<long> utc, Func<long> ticks, Action<Action, int> delayed = null)
         {
             Guid id;
             if (!Guid.TryParseExact(boundSpace, "D", out id) || id == Guid.Empty ||
@@ -175,6 +176,7 @@ namespace AppShelf
             key = (byte[])pairKey.Clone();
             sendEncrypted = transport;
             enqueue = scheduler;
+            delay = delayed;
             epochSeconds = utc;
             monotonicMs = ticks;
         }
@@ -202,8 +204,13 @@ namespace AppShelf
                 lock (gate)
                 {
                     long now = monotonicMs();
-                    if (running || (attempted && now - last < 30000)) return;
+                    if (running || (attempted && now - last < 30000))
+                    {
+                        if (delay != null) { trailing = true; if (!running) PlanTrailing(); }
+                        return;
+                    }
                     running = attempted = true;
+                    trailing = false;
                     last = now;
                 }
                 try
@@ -217,12 +224,41 @@ namespace AppShelf
                             sendEncrypted(Envelope(key, epochSeconds(), nonce));
                         }
                         catch (Exception) { /* Optional delivery never changes the cloud result. */ }
-                        finally { lock (gate) running = false; }
+                        finally
+                        {
+                            lock (gate)
+                            {
+                                running = false;
+                                if (trailing) PlanTrailing();
+                            }
+                        }
                     });
                 }
                 catch (Exception) { lock (gate) running = false; }
             }
             catch (Exception) { /* No endpoint, ciphertext, or credential is logged. */ }
+        }
+
+        // Coalesce launches while the receiver throttles. A trailing wake exists
+        // only because a distinct successful upload arrived during the delay.
+        private void PlanTrailing()
+        {
+            if (waiting || !trailing || delay == null) return;
+            int remaining = (int)Math.Min(30000, Math.Max(1, 30000 - (monotonicMs() - last)));
+            waiting = true;
+            try
+            {
+                delay(delegate
+                {
+                    lock (gate)
+                    {
+                        waiting = false;
+                        if (!trailing) return;
+                        AfterPublish(new ReminderSyncPassResult { Uploaded = 1, PublishedSpace = space });
+                    }
+                }, remaining);
+            }
+            catch (Exception) { waiting = false; }
         }
     }
 
@@ -259,12 +295,78 @@ namespace AppShelf
                             if (verified == null || current != revision) return;
                             transmit(verified, body);
                         }, delegate(Action job) { ThreadPool.QueueUserWorkItem(delegate { job(); }); },
-                        delegate { return DateTimeOffset.UtcNow.ToUnixTimeSeconds(); }, delegate { return clock.ElapsedMilliseconds; });
+                        delegate { return DateTimeOffset.UtcNow.ToUnixTimeSeconds(); }, delegate { return clock.ElapsedMilliseconds; },
+                        delegate(Action job, int ms)
+                        {
+                            System.Threading.Tasks.Task.Delay(ms).ContinueWith(delegate { job(); },
+                                System.Threading.Tasks.TaskScheduler.Default);
+                        });
                     }
                     sender.AfterPublish(pass);
                 }
             }
             catch (Exception) { /* Optional wake does not affect the successful reminder sync. */ }
+        }
+    }
+
+    internal static class ReminderWakeTransport
+    {
+        private static readonly object Gate = new object();
+        private const string Runtime = "AppShelf.WebPushRuntime";
+        private static readonly HashSet<string> Dependencies = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Lib.Net.Http.WebPush", "Lib.Net.Http.EncryptedContentEncoding",
+            "BouncyCastle.Cryptography", "System.Buffers"
+        };
+        private static readonly Dictionary<string, System.Reflection.Assembly> Loaded =
+            new Dictionary<string, System.Reflection.Assembly>(StringComparer.Ordinal);
+        private static string Resource(string name) { return "AppShelf.ReminderWake." + name + ".dll"; }
+        private static System.Reflection.Assembly Host { get { return typeof(ReminderWakeTransport).Assembly; } }
+
+        internal static Action<ReminderWakePair, string> Find()
+        {
+            if (Host.GetManifestResourceInfo(Resource(Runtime)) == null) return null;
+            foreach (string name in Dependencies)
+                if (Host.GetManifestResourceInfo(Resource(name)) == null) return null;
+            return Send;
+        }
+
+        private static System.Reflection.Assembly Open(string name)
+        {
+            System.Reflection.Assembly assembly;
+            if (Loaded.TryGetValue(name, out assembly)) return assembly;
+            using (var stream = Host.GetManifestResourceStream(Resource(name)))
+            using (var bytes = new MemoryStream())
+            {
+                if (stream == null) throw new FileNotFoundException("Embedded wake transport incomplete.");
+                stream.CopyTo(bytes);
+                assembly = System.Reflection.Assembly.Load(bytes.ToArray());
+                if (assembly.GetName().Name != name) throw new InvalidDataException("Wrong transport assembly identity.");
+                Loaded.Add(name, assembly);
+                return assembly;
+            }
+        }
+
+        private static void Send(ReminderWakePair pair, string envelope)
+        {
+            lock (Gate)
+            {
+                ResolveEventHandler scope = delegate(object sender, ResolveEventArgs requested)
+                {
+                    if (requested.RequestingAssembly == null || !Loaded.ContainsValue(requested.RequestingAssembly)) return null;
+                    var name = new System.Reflection.AssemblyName(requested.Name);
+                    if (!Dependencies.Contains(name.Name)) return null;
+                    var found = Open(name.Name);
+                    return String.Equals(name.FullName, found.FullName, StringComparison.Ordinal) ? found : null;
+                };
+                AppDomain.CurrentDomain.AssemblyResolve += scope;
+                try
+                {
+                    Open(Runtime).GetType("AppShelf.WebPushRuntime.Transport", true).GetMethod("Send")
+                        .Invoke(null, new object[] { pair.Endpoint, pair.PublicKey, pair.Auth, envelope });
+                }
+                finally { AppDomain.CurrentDomain.AssemblyResolve -= scope; }
+            }
         }
     }
 
@@ -5307,7 +5409,11 @@ namespace AppShelf
                     else
                         text = UiLanguage.T("Запись изменилась. Показан актуальный конфликт.",
                             "The record changed. The current conflict is shown.");
-                    if (result.Pass != null) ReminderSyncHealth.Record(result.Pass, null);
+                    if (result.Pass != null)
+                    {
+                        ReminderSyncHealth.Record(result.Pass, null);
+                        _reminderCloudWake.AfterPublish(result.Pass);
+                    }
                     Dispatcher.BeginInvoke(new Action(delegate
                     {
                         SetReminderSyncStatus(text, result.Status == "resolved");
@@ -5363,7 +5469,7 @@ namespace AppShelf
         // Network I/O must not hold the profile lock that local UI writes need.
         // Individual database operations still validate the active profile.
         // Non-packaged builds expose no switch and send nothing.
-        private readonly ReminderWakeSession _reminderCloudWake = new ReminderWakeSession(null);
+        private readonly ReminderWakeSession _reminderCloudWake = new ReminderWakeSession(ReminderWakeTransport.Find());
 
         private ReminderSyncPassResult RunConnectedReminderSync(ReminderSyncSettings settings)
         {

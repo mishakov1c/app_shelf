@@ -147,8 +147,8 @@ internal static class MailCloudUpgradeProbe
 $versioned = Join-Path (Split-Path $PSScriptRoot -Parent) 'AppShelf.exe'
 Assert (Test-Path -LiteralPath $versioned -PathType Leaf) 'Current compiled AppShelf.exe is missing'
 $version = (Get-Item -LiteralPath $versioned).VersionInfo.ProductVersion
-if ($version -notin @('2.36.0-beta.2', '2.36.0-beta.3', '2.36.0-beta.4')) {
-    Write-Output 'SKIP: pinned Mail cloud transition applies to beta.2 through beta.4.'
+if ($version -notin @('2.36.0-beta.2', '2.36.0-beta.3', '2.36.0-beta.4', '2.36.0-beta.5')) {
+    Write-Output 'SKIP: pinned Mail cloud transition applies to beta.2 through beta.5.'
     return
 }
 $baseline = '2.36.0-beta.2'
@@ -158,6 +158,11 @@ if ($version -eq '2.36.0-beta.4') {
     $baseline = '2.36.0-beta.3'
     $publishedLength = 1957376
     $publishedSha = '91f0ebff68e56d5ad814c982262872f2ee1109dd6fad31e1cdde45d669e404a2'
+}
+if ($version -eq '2.36.0-beta.5' -or ($version -eq '2.36.0-beta.4' -and $env:APPSHELF_WEBPUSH_RESPONSE)) {
+    $baseline = '2.36.0-beta.4'
+    $publishedLength = 2012672
+    $publishedSha = '229c6a3b276f6ffdecf7a75734ec97a27a994cebafa72743b062ea04fcb0dc32'
 }
 Assert (-not (Test-Path -LiteralPath $profileRoot) -and -not (Test-Path -LiteralPath $localRoot)) 'Refusing to use a nonempty profile'
 Assert (-not (Get-Process -Name AppShelf -ErrorAction SilentlyContinue)) 'Refusing to share a live AppShelf session'
