@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+- Экспериментальный быстрый сигнал через ntfy удалён. Обычная синхронизация остаётся.
+- Removed the experimental ntfy wake. Normal cloud sync remains available.
+
 ## [2.36.0-beta.6] — 2026-12-16
 
 ### Русский

@@ -18,10 +18,6 @@ jobs:
       - name: Check out sources
         uses: actions/checkout@v5
 
-      - name: Prepare exact embedded reminder wake
-        if: github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'feature/appshell-beta6-candidate'
-        uses: ./.github/actions/prepare-reminder-wake
-
       - name: Build AppShelf with .NET Framework
         shell: cmd
         run: Build-AppShelf.cmd --no-start --no-pause
@@ -33,22 +29,6 @@ jobs:
           if ($executable.Length -le 0) {
             throw "AppShelf.exe is empty."
           }
-
-      - name: Verify embedded reminder wake without real network
-        if: github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'feature/appshell-beta6-candidate'
-        uses: ./.github/actions/verify-reminder-wake
-
-      - name: Upload wake candidate lock graph and dependency hashes
-        if: github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'feature/appshell-beta6-candidate'
-        uses: actions/upload-artifact@v6
-        with:
-          name: AppShelf-wake-dependency-evidence-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/appshelf-wake-package/packages.lock.json
-            ${{ runner.temp }}/appshelf-wake-package/resolved-packages.txt
-            ${{ runner.temp }}/appshelf-wake-package/embedded-sha256.txt
-            ${{ runner.temp }}/appshelf-wake-package/webpush-licenses.txt
-          if-no-files-found: error
 
       - name: Test adaptive footer capacity (Windows PowerShell 5.1 STA)
         shell: pwsh
@@ -129,6 +109,9 @@ jobs:
             $env:APPSHELF_CLOUD_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-cloud-developer-fixture'
           }
           $env:APPSHELF_BACKGROUND_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-background-rotation'
+          if ($env:GITHUB_REF_NAME -eq 'feature/retire-reminder-wake') {
+            $env:APPSHELF_WAKE_RETIREMENT = 'yes'
+          }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           $env:APPSHELF_REMINDER_CHIP_ARTIFACTS = Join-Path $env:RUNNER_TEMP 'reminder-indicator-ui'
