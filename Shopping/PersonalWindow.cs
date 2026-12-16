@@ -117,7 +117,7 @@ namespace AppShelf.Shopping
             var keyboard = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
             keyboard.Setters.Add(new Setter(Border.BorderBrushProperty, focus, "Surface"));
             template.Triggers.Add(keyboard);
-            var press = new Trigger { Property = Button.IsPressedProperty, Value = true };
+            var press = new Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
             press.Setters.Add(new Setter(UIElement.OpacityProperty, 0.76, "Surface"));
             template.Triggers.Add(press);
             var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
