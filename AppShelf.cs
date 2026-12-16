@@ -1298,6 +1298,8 @@ namespace AppShelf
         // Opt in, including old JSON profiles with no such field. Workout records stay outside apps.json.
         [DataMember(Name = "showWorkoutJournal", EmitDefaultValue = false)]
         public bool ShowWorkoutJournal;
+        [DataMember(Name = "showShoppingLists", EmitDefaultValue = false)]
+        public bool ShowShoppingLists;
 
         [DataMember(Name = "countdownSoundEnabled", EmitDefaultValue = false)]
         public bool? CountdownSoundEnabled = true;
@@ -3689,6 +3691,9 @@ namespace AppShelf
         private MenuItem _newGroupMenuItem;
         private MenuItem _collectionsMenuItem;
         private MenuItem _workoutMenuItem;
+        private MenuItem _shoppingMenuItem;
+        partial void ShowShoppingLists();
+        partial void CloseShoppingLists();
 
         // Keep the optional workspace separate from the launcher and reminder lifecycle.
         // Narrow legacy test assemblies compile the launcher without optional workspace sources.
@@ -4266,6 +4271,12 @@ namespace AppShelf
             };
             _workoutMenuItem.Click += delegate { ShowWorkoutJournal(); };
             tools.Items.Add(_workoutMenuItem);
+            _shoppingMenuItem = new MenuItem {
+                Header = UiLanguage.T("Списки покупок", "Shopping lists"), Icon = FluentUi.MenuGlyph("folder"),
+                Visibility = _config.ShowShoppingLists ? Visibility.Visible : Visibility.Collapsed
+            };
+            _shoppingMenuItem.Click += delegate { ShowShoppingLists(); };
+            tools.Items.Add(_shoppingMenuItem);
             MenuItem pluginManager = new MenuItem { Header = UiLanguage.T("Менеджер плагинов", "Plugin manager"), Icon = FluentUi.MenuGlyph("puzzle") };
             pluginManager.Click += delegate { ShowPluginManager(this); };
             tools.Items.Add(pluginManager);
@@ -11266,6 +11277,16 @@ namespace AppShelf
                 "Disabling keeps your entries. Cloud sync is optional under Synchronization. Standard AppShelf backups exclude the journal."),
                 12, MutedBrush);
             workoutHint.TextWrapping = TextWrapping.Wrap;
+            CheckBox shoppingSetting = new CheckBox {
+                Tag = "ShowShoppingLists",
+                Content = UiLanguage.T("Включить модуль «Списки покупок»", "Enable Shopping Lists module"),
+                IsChecked = _config.ShowShoppingLists, Foreground = WhiteBrush,
+                Margin = new Thickness(0, 10, 0, 5)
+            };
+            TextBlock shoppingHint = Text(UiLanguage.T(
+                "Выключение модуля не удаляет сохранённые списки.",
+                "Disabling the module keeps your saved lists."), 12, MutedBrush);
+            shoppingHint.TextWrapping = TextWrapping.Wrap;
             string pendingZipRestore = null;
             Button backupSettings = ActionButton(UiLanguage.T("Экспорт / импорт данных…", "Export / import data…"), false);
             backupSettings.HorizontalAlignment = HorizontalAlignment.Left;
@@ -11499,7 +11520,7 @@ namespace AppShelf
                 windowsItems, sections, arrows, headers, toggleSection);
             // Keep the historical section key so saved navigation continues to work.
             AddSettingsSection(accordionRows, "collections", UiLanguage.T("Встроенные модули", "Built-in modules"),
-                new List<UIElement> { collectionsSetting, workoutSetting, workoutHint }, sections, arrows, headers, toggleSection);
+                new List<UIElement> { collectionsSetting, workoutSetting, workoutHint, shoppingSetting, shoppingHint }, sections, arrows, headers, toggleSection);
             Button pluginSettings = ActionButton(UiLanguage.T("Управление плагинами…", "Manage plugins…"), true);
             pluginSettings.Click += delegate { ShowPluginManager(dialog); };
             TextBlock pluginHint = Text(UiLanguage.T("Установка, обновление, удаление и резервирование данных плагинов.", "Install, update, remove and back up plugin data."), 12, MutedBrush);
@@ -11613,6 +11634,7 @@ namespace AppShelf
                 pending.ShowCountdownTimer = countdown.IsChecked == true;
                 pending.ShowCollections = collectionsSetting.IsChecked == true;
                 pending.ShowWorkoutJournal = workoutSetting.IsChecked == true;
+                pending.ShowShoppingLists = shoppingSetting.IsChecked == true;
                 pending.RdpKeepAwake = rdp.IsChecked == true;
                 pending.SettingsLastSection = selectedSettingsSection;
                 pending.InterfaceLanguage = UiLanguage.Normalize((string)((ComboBoxItem)languageSetting.SelectedItem).Tag);
@@ -11690,6 +11712,8 @@ namespace AppShelf
                 _workoutMenuItem.Visibility = _config.ShowWorkoutJournal
                     ? Visibility.Visible : Visibility.Collapsed;
                 if (!_config.ShowWorkoutJournal) CloseDisabledWorkoutJournal();
+                _shoppingMenuItem.Visibility = _config.ShowShoppingLists ? Visibility.Visible : Visibility.Collapsed;
+                if (!_config.ShowShoppingLists) CloseShoppingLists();
                 _pinMenuItem.IsChecked = _config.AlwaysOnTop;
                 Topmost = _config.AlwaysOnTop;
                 UpdateTileModeMenu();
