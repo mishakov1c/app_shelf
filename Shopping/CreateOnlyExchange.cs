@@ -58,6 +58,8 @@ namespace AppShelf.Shopping
                 return data;
             };
             Func<string, byte[], bool> create = delegate(string name, byte[] data) {
+                guard();
+                if (folder.ReadConfirmedParentSpace() != space) throw new IOException("Shopping space changed.");
                 guard(); bool made = folder.CreateIfAbsent(name, data); guard(); return made;
             };
             byte[] checkedProbe = EventWire.Utf8.GetBytes(EventWire.ProbeBody);

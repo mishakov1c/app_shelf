@@ -27,6 +27,8 @@ namespace AppShelf.Shopping
     {
         [DataMember] internal int Version = 1;
         [DataMember] internal string SelectedId;
+        [DataMember(EmitDefaultValue = false)] internal string Revision;
+        [DataMember(EmitDefaultValue = false)] internal ShoppingLink Link;
         [DataMember] internal List<LocalList> Lists = new List<LocalList>();
     }
 
@@ -34,7 +36,7 @@ namespace AppShelf.Shopping
     {
         private static readonly object Gate = new object();
         private static readonly DataContractJsonSerializer Codec = new DataContractJsonSerializer(typeof(LocalBoard));
-        private const int MaxBytes = 4 * 1024 * 1024;
+        private const int MaxBytes = 32 * 1024 * 1024;
         private readonly string directory, file;
 
         internal PersonalLists(string privateProfile)
@@ -89,6 +91,8 @@ namespace AppShelf.Shopping
                 }
             }
             if (!selection) throw new InvalidDataException("Unknown selected shopping list.");
+            if (board.Revision != null) CheckId(new HashSet<string>(StringComparer.Ordinal), board.Revision);
+            if (board.Link != null) JournalLocal.Read(board.Link);
         }
 
         private LocalBoard Read()
@@ -108,7 +112,13 @@ namespace AppShelf.Shopping
 
         internal LocalBoard Snapshot() { lock (Gate) return Read(); }
 
-        internal LocalBoard Change(Action<LocalBoard> update)
+        internal LocalBoard Change(Action<LocalBoard> update, string moved = null)
+        { return ChangeCore(update, moved, true, false); }
+
+        internal LocalBoard ChangeSync(Action<LocalBoard> update, bool beforeFirstBinding = false)
+        { return ChangeCore(update, null, false, beforeFirstBinding); }
+
+        private LocalBoard ChangeCore(Action<LocalBoard> update, string moved, bool record, bool backup)
         {
             lock (Gate)
             {
@@ -117,7 +127,15 @@ namespace AppShelf.Shopping
                 using (new FileStream(Path.Combine(directory, "writer.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
                 {
                     var next = Read();
+                    var before = record && next.Link != null ? JournalLocal.Duplicate(next) : null;
+                    if (backup && next.Link == null && next.Lists.Count != 0)
+                    {
+                        string safety = Path.Combine(directory, "before-first-sync.json");
+                        if (!File.Exists(safety)) File.Copy(file, safety, false);
+                    }
                     update(next);
+                    if (before != null) JournalLocal.Record(before, next, moved);
+                    next.Revision = Identity();
                     Validate(next);
                     string temp = Path.Combine(directory, Identity() + ".tmp");
                     try

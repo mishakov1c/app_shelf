@@ -94,15 +94,15 @@ namespace AppShelf.Shopping
             b.Click += delegate { action(); }; return b;
         }
         private LocalList Current { get { return board == null ? null : board.Lists.FirstOrDefault(x => x.Id == board.SelectedId) ?? board.Lists.FirstOrDefault(); } }
-        private bool Change(Action<LocalBoard> apply)
+        private bool Change(Action<LocalBoard> apply, string moved = null)
         {
-            try { board = store.Change(apply); status.Text = ""; Paint(); return true; }
+            try { board = store.Change(apply, moved); status.Text = ""; Paint(); return true; }
             catch (Exception) { status.Text = T("Изменение не сохранено. Проверьте ввод или повторите.", "Change not saved. Check the input or retry."); return false; }
         }
-        private void ChangeCurrent(Action<LocalList> change)
+        private void ChangeCurrent(Action<LocalList> change, string moved = null)
         {
             var current = Current; if (current == null) return;
-            Change(b => change(b.Lists.Single(x => x.Id == current.Id)));
+            Change(b => change(b.Lists.Single(x => x.Id == current.Id)), moved);
         }
         private void Add()
         {
@@ -190,7 +190,7 @@ namespace AppShelf.Shopping
                         Change(b => b.Lists.Single(x => x.Id == list.Id).Title = PersonalLists.Clean(value, 100, false));
                 }, delegate { ConfirmDeleteList(list); });
                 Drag(button, "list", list.Id, (source, after) => Change(b => PersonalLists.Move(b.Lists,
-                    b.Lists.FirstOrDefault(x => x.Id == source), b.Lists.FirstOrDefault(x => x.Id == list.Id), after)));
+                    b.Lists.FirstOrDefault(x => x.Id == source), b.Lists.FirstOrDefault(x => x.Id == list.Id), after), source));
                 lists.Children.Add(button);
             }
             heading.Text = current == null ? T("Создайте список", "Create a list") : current.Title;
@@ -244,7 +244,7 @@ namespace AppShelf.Shopping
                 var from = l.Items.FirstOrDefault(x => x.Id == source);
                 var to = l.Items.FirstOrDefault(x => x.Id == item.Id);
                 if (from != null && to != null && from.Purchased == to.Purchased) PersonalLists.Move(l.Items, from, to, after);
-            }));
+            }, source));
             rows.Children.Add(new Border { BorderBrush = line, BorderThickness = new Thickness(0, 0, 0, 1), Child = row });
         }
     }

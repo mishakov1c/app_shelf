@@ -64,6 +64,43 @@ internal static class ShoppingExchangeV2Probe
         Check(failed, context);
     }
 
+    private static void DurableOutbox(string folder, string space, JavaScriptSerializer json)
+    {
+        var first = new PersonalLists(folder);
+        string list = PersonalLists.Identity(), oats = PersonalLists.Identity(), apples = PersonalLists.Identity();
+        first.Change(b => { b.Lists.Add(new LocalList { Id = list, Title = "Синтетический список" }); b.SelectedId = list; });
+        string proof = new String('a', 64);
+        first.ChangeSync(b => JournalLocal.Bind(b, space, proof), true);
+        first.Change(b => b.Lists[0].Items.Add(new LocalItem { Id = oats, Title = "Овёс", Quantity = "" }));
+        first.Change(b => b.Lists[0].Items.Add(new LocalItem { Id = apples, Title = "Яблоки", Quantity = "" }));
+        first.Change(b => {
+            var items = b.Lists[0].Items;
+            items[1].Quantity = "2,5 кг";
+            var move = items[1]; items.RemoveAt(1); items.Insert(0, move);
+        }, apples);
+        var reopened = new PersonalLists(folder);
+        var captured = reopened.Snapshot();
+        Check(captured.Link.Events.Count == 4 && captured.Link.Events.All(x => !x.Confirmed), "Outbox was not durable.");
+        var target = new Fake { Space = space };
+        var response = JournalLocal.Transfer(target, captured.Link);
+        Check(response.Projection.Board.Lists[0].Items.Select(x => x.Id).SequenceEqual(new[] { apples, oats }), "Move was not synced.");
+        Check(response.Projection.Board.Lists[0].Items[0].Quantity == "2,5 кг", "Quantity was not synced.");
+        first.Change(b => b.Lists[0].Items.Single(i => i.Id == oats).Title = "Овсянка");
+        Fails(() => reopened.ChangeSync(b => JournalLocal.Accept(b, captured.Revision, response)), "Stale response replaced a local edit.");
+        captured = reopened.Snapshot();
+        response = JournalLocal.Transfer(target, captured.Link);
+        reopened.ChangeSync(b => JournalLocal.Accept(b, captured.Revision, response));
+        var final = reopened.Snapshot();
+        Check(final.SelectedId == list && final.Link.Events.All(x => x.Confirmed) && target.EventWrites == 5,
+            "Replay duplicated events or lost local state.");
+        Check(final.Lists[0].Items[1].Title == "Овсянка", "Local concurrent edit was lost.");
+        var transfer = json.Serialize(new {
+            spaceId = space, listId = list, order = new[] { apples, oats }, events = final.Link.Events.Select(e => e.Json).ToArray()
+        });
+        Console.WriteLine("SHOPPING-OUTBOX " + Convert.ToBase64String(EventWire.Utf8.GetBytes(transfer)));
+        Console.WriteLine("PASS durable local mutation/outbox, restart, stale commit guard and second safe exchange.");
+    }
+
     private static void Main(string[] args)
     {
         byte[] fixtureBytes = File.ReadAllBytes(args[0]);
@@ -107,6 +144,7 @@ internal static class ShoppingExchangeV2Probe
         var valid = pending.First();
         string duplicate = EventWire.Utf8.GetString(valid.Value).Insert(1, "\"schemaVersion\":2,");
         Fails(delegate { EventWire.Read(valid.Key, EventWire.Utf8.GetBytes(duplicate), space); }, "Duplicate JSON key accepted.");
+        DurableOutbox(args[1], space, json);
         Console.WriteLine("PASS 4 shared shopping-v2 cases and reversed delivery; conditional write, replay and immutable inventory guards.");
     }
 }
