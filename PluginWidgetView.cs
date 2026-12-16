@@ -2186,7 +2186,10 @@ namespace AppShelf
                 AutomationProperties.SetItemStatus(row, lateStatus);
                 CheckBox mark = new CheckBox { Template = CheckTemplate.Value, IsEnabled = owner._remindersCanSave,
                     Width = TaskHeight, Height = TaskHeight, VerticalAlignment = VerticalAlignment.Center,
-                    Cursor = Cursors.Hand, ToolTip = UiLanguage.T("Выполнить: ", "Complete: ") + description };
+                    Cursor = Cursors.Hand, ToolTip = UiLanguage.T("Выполнить: ", "Complete: ") + description,
+                    FocusVisualStyle = FluentUi.FocusVisualStyleFor(FluentUi.Accent, 8) };
+                ToolTipService.SetShowOnDisabled(mark, true);
+                ToolTipService.SetShowsToolTipOnKeyboardFocus(mark, true);
                 AutomationProperties.SetName(mark, (string)mark.ToolTip);
                 AutomationProperties.SetItemStatus(mark, lateStatus);
                 AutomationProperties.SetAutomationId(mark, "reminder-widget-check");
@@ -2255,7 +2258,8 @@ namespace AppShelf
                 row.AddHandler(Keyboard.GotKeyboardFocusEvent, focus, true);
                 row.AddHandler(Keyboard.LostKeyboardFocusEvent, focus, true);
                 show.Click += delegate { run(delegate { owner.OpenReminderWidgetOccurrence(slot); }); };
-                return row;
+                return new Border { Child = row, CornerRadius = new CornerRadius(6),
+                    Style = FluentUi.HoverSurfaceStyle(FluentUi.HoverLayer) };
             }
 
             internal void Refresh()
@@ -3374,7 +3378,8 @@ namespace AppShelf
             private Grid taskProgress;
             private Grid desktopGrid;
             private WrapPanel indicators, quick;
-            private Brush fg, muted, tile, solid, line, accent;
+            private Brush fg, muted, tile, solid, line, accent, hover, pressed;
+            private ControlTemplate floatingCheckTemplate;
             private bool applying, initialized, light;
             private DateTime shownDay;
             private string timerId;
@@ -3646,18 +3651,51 @@ namespace AppShelf
                 {
                     fg = SystemColors.WindowTextBrush; muted = fg; solid = SystemColors.WindowBrush;
                     tile = SystemColors.ControlBrush; line = fg; accent = SystemColors.HighlightBrush;
-                    return;
+                    hover = SystemColors.ControlBrush; pressed = SystemColors.HighlightBrush;
                 }
-                fg = FluentUi.Brush(light ? "#162E4D" : "#EEF4FF");
-                muted = FluentUi.Brush(light ? "#485F7D" : "#B2C3D9");
-                solid = FluentUi.Brush(light ? "#F2F6FC" : "#152337");
-                tile = FluentUi.Brush(light ? "#E1EAF7" : "#22344D");
-                line = FluentUi.Brush(light ? "#C2D0E2" : "#49637F");
-                accent = FluentUi.Brush(light ? "#126751" : "#65E0C4");
+                else
+                {
+                    fg = FluentUi.Brush(light ? "#162E4D" : "#EEF4FF");
+                    muted = FluentUi.Brush(light ? "#485F7D" : "#B2C3D9");
+                    solid = FluentUi.Brush(light ? "#F2F6FC" : "#152337");
+                    tile = FluentUi.Brush(light ? "#E1EAF7" : "#22344D");
+                    line = FluentUi.Brush(light ? "#C2D0E2" : "#49637F");
+                    accent = FluentUi.Brush(light ? "#126751" : "#65E0C4");
+                    // Soft translucent layers keep the panel material and shape visible.
+                    hover = FluentUi.Brush(light ? "#14000000" : "#18FFFFFF");
+                    pressed = FluentUi.Brush("#26000000");
+                }
+                floatingCheckTemplate = CreatePlanCheckTemplate(14, accent, line, hover, pressed);
             }
 
-            private static readonly Lazy<ControlTemplate> FloatingCheckTemplate =
-                new Lazy<ControlTemplate>(delegate { return CreatePlanCheckTemplate(14); });
+            private ToolTip CreateFloatingToolTip(string text)
+            {
+                return new ToolTip
+                {
+                    Content = text, Background = solid, Foreground = fg, BorderBrush = line
+                };
+            }
+
+            private void SetTip(FrameworkElement element, string text)
+            {
+                if (element == null) return;
+                ToolTipService.SetShowsToolTipOnKeyboardFocus(element, true);
+                ToolTipService.SetShowOnDisabled(element, true);
+                if (!light && !SystemParameters.HighContrast)
+                {
+                    // The global dark ToolTip style follows the implicit theme.
+                    element.ToolTip = text;
+                    return;
+                }
+                ToolTip tip = element.ToolTip as ToolTip;
+                if (tip == null)
+                {
+                    tip = CreateFloatingToolTip(text);
+                    element.ToolTip = tip;
+                }
+                else tip.Content = text;
+            }
+
             private string materialState;
 
             private void ApplyMaterial()
@@ -3798,38 +3836,64 @@ namespace AppShelf
                 }
             }
 
+            private Style FocusStyle(double radius)
+            {
+                return FluentUi.FocusVisualStyleFor(accent, radius, solid);
+            }
+
             private Button Control(string glyph, string label, Action run, bool compact = true)
             {
-                var button = new Button { Content = glyph, ToolTip = label, Foreground = fg, Background = Brushes.Transparent, Template = FlatReminderLink(),
+                var button = new Button { Content = glyph, Foreground = fg, Background = Brushes.Transparent, Template = FlatReminderLink(),
                     BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0), MinHeight = compact ? 26 : 29,
                     Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(0, 0, 4, 0),
-                    VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
+                    VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand,
+                    FocusVisualStyle = FocusStyle(4) };
+                SetTip(button, label);
                 AutomationProperties.SetName(button, label);
                 button.Click += delegate { run(); };
                 return button;
             }
 
-            private ControlTemplate FlatReminderLink()
+            private ControlTemplate FlatReminderLink(bool hoverEnabled = true)
             {
+                Brush hoverBrush = hover, pressedBrush = pressed;
+                var root = new FrameworkElementFactory(typeof(Grid));
+                root.Name = "FloatingTaskRoot";
+                root.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
                 var surface = new FrameworkElementFactory(typeof(Border));
                 surface.Name = "FloatingTaskLink";
                 surface.SetValue(Border.BackgroundProperty, Brushes.Transparent);
                 surface.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+                surface.SetValue(UIElement.IsHitTestVisibleProperty, false);
+                root.AppendChild(surface);
+                var state = new FrameworkElementFactory(typeof(Border));
+                state.Name = "FloatingTaskState";
+                state.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+                state.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+                state.SetValue(UIElement.IsHitTestVisibleProperty, false);
+                root.AppendChild(state);
                 var content = new FrameworkElementFactory(typeof(ContentPresenter));
                 content.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
                 content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
                 content.SetValue(FrameworkElement.MarginProperty, new Thickness(4, 0, 4, 0));
-                surface.AppendChild(content);
-                var template = new ControlTemplate(typeof(Button)) { VisualTree = surface };
-                foreach (var property in new[] { UIElement.IsMouseOverProperty, UIElement.IsKeyboardFocusedProperty })
+                root.AppendChild(content);
+                var template = new ControlTemplate(typeof(Button)) { VisualTree = root };
+                if (hoverEnabled)
                 {
-                    var highlight = new Trigger { Property = property, Value = true };
-                    highlight.Setters.Add(new Setter(Border.BackgroundProperty, tile, "FloatingTaskLink"));
+                    MultiTrigger highlight = new MultiTrigger();
+                    highlight.Conditions.Add(new Condition(UIElement.IsMouseOverProperty, true));
+                    highlight.Conditions.Add(new Condition(UIElement.IsEnabledProperty, true));
+                    highlight.Setters.Add(new Setter(Border.BackgroundProperty, hoverBrush, "FloatingTaskState"));
                     template.Triggers.Add(highlight);
                 }
-                var pressed = new Trigger { Property = Button.IsPressedProperty, Value = true };
-                pressed.Setters.Add(new Setter(Border.BackgroundProperty, line, "FloatingTaskLink"));
-                template.Triggers.Add(pressed);
+                MultiTrigger pressedTrigger = new MultiTrigger();
+                pressedTrigger.Conditions.Add(new Condition(System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, true));
+                pressedTrigger.Conditions.Add(new Condition(UIElement.IsEnabledProperty, true));
+                pressedTrigger.Setters.Add(new Setter(Border.BackgroundProperty, pressedBrush, "FloatingTaskState"));
+                template.Triggers.Add(pressedTrigger);
+                Trigger disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+                disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45, "FloatingTaskRoot"));
+                template.Triggers.Add(disabled);
                 return template;
             }
 
@@ -3873,7 +3937,7 @@ namespace AppShelf
                 menu.Items.Add(theme);
                 ToggleMenu(menu, "Acrylic", prefs.Acrylic, delegate { prefs.Acrylic = !prefs.Acrylic; Changed(); });
                 var material = home.MenuAction(UiLanguage.T("Материал окна…", "Window material…"), EditFloatingMaterial);
-                material.ToolTip = materialState;
+                SetTip(material, materialState);
                 menu.Items.Add(material);
                 ToggleMenu(menu, UiLanguage.T("Скрывать неактивный таймер", "Hide inactive timer"), prefs.HideInactiveTimer,
                     delegate { prefs.HideInactiveTimer = !prefs.HideInactiveTimer; Changed(); });
@@ -3884,6 +3948,7 @@ namespace AppShelf
                     ? home.MenuAction(UiLanguage.T("Закрыть виджет", "Close widget"), Close)
                     : home.MenuAction(UiLanguage.T("Скрыть в трей", "Hide to tray"), home.HideMiniShelfToTray));
                 menu.PlacementTarget = anchor;
+                FluentUi.ApplyMenuTheme(menu, solid, fg, line, muted, accent, hover);
                 menu.IsOpen = true;
             }
 
@@ -3900,10 +3965,13 @@ namespace AppShelf
                     Background = solid, Foreground = fg
                 };
                 var body = new StackPanel { Margin = new Thickness(16) };
-                var enabled = new CheckBox { Content = "Acrylic", IsChecked = original, Foreground = fg };
+                var enabled = new CheckBox { Content = "Acrylic", IsChecked = original, Foreground = fg,
+                    Style = FluentUi.ThemedCheckBoxStyle(tile, line, fg, muted, accent, hover, pressed) };
                 var label = Text("", 13, fg);
                 var tint = new Slider { Tag = "FloatingMaterialTint", Minimum = 15, Maximum = 80, Value = prefs.TintPercent,
                     TickFrequency = 1, IsSnapToTickEnabled = true, Margin = new Thickness(0, 3, 0, 8) };
+                FluentUi.StyleGroupOpacitySlider(tint, accent, line, solid, accent, fg, tile);
+                dialog.FontFamily = new FontFamily("Segoe UI");
                 AutomationProperties.SetName(tint, UiLanguage.T("Непрозрачность оттенка", "Tint opacity"));
                 var state = Text("", 12, muted);
                 state.TextWrapping = TextWrapping.Wrap;
@@ -3976,8 +4044,8 @@ namespace AppShelf
                 var bar = new DockPanel { LastChildFill = true };
                 var grip = Text("⋮⋮", 16, muted);
                 grip.Width = 18; grip.Cursor = Cursors.SizeAll;
-                grip.ToolTip = UiLanguage.T("Переместить окно", "Move window");
-                AutomationProperties.SetName(grip, (string)grip.ToolTip);
+                SetTip(grip, UiLanguage.T("Переместить окно", "Move window"));
+                AutomationProperties.SetName(grip, UiLanguage.T("Переместить окно", "Move window"));
                 grip.MouseLeftButtonDown += delegate
                 {
                     try { DragMove(); } catch (InvalidOperationException) { }
@@ -4213,8 +4281,8 @@ namespace AppShelf
                         var data = home._config.ShowWeather && home.WeatherMatchesSettings((home._config.WeatherCity ?? "").Trim()) ? home._lastWeather : null;
                         weather.Text = data == null ? (desktop ? Caption("weather") + " · —" : "☁ —") : "☁ " +
                             WeatherSnapshot.TemperatureText(data.Temperature);
-                        weather.ToolTip = data == null ? Caption("weather") : data.City + " · " + weather.Text;
-                        if (city != null) { city.Text = data == null ? "" : data.City; city.ToolTip = city.Text; }
+                        SetTip(weather, data == null ? Caption("weather") : data.City + " · " + weather.Text);
+                        if (city != null) { city.Text = data == null ? "" : data.City; SetTip(city, city.Text); }
                     }
                 }
                 if (feature == null || feature == "today") RefreshToday();
@@ -4241,12 +4309,13 @@ namespace AppShelf
                     timerId == CoreWidgetSource.Pomodoro ? CountdownClock(home.PomodoroRemainingNow()).Substring(3) :
                     CountdownClock(home._countdownEngine.RemainingAt(DateTime.UtcNow));
                 timer.Text = desktop ? TimerWidgetTitle(timerId) + "  " + left : "◷ " + left;
-                timer.ToolTip = TimerWidgetTitle(timerId) + " " + left;
+                SetTip(timer, TimerWidgetTitle(timerId) + " " + left);
                 if (timerToggle != null)
                 {
                     timerToggle.Content = active && !paused ? "Ⅱ" : "▶";
-                    timerToggle.ToolTip = active && !paused ? UiLanguage.T("Пауза", "Pause") : UiLanguage.T("Запустить или продолжить", "Start or resume");
-                    AutomationProperties.SetName(timerToggle, (string)timerToggle.ToolTip);
+                    string toggleLabel = active && !paused ? UiLanguage.T("Пауза", "Pause") : UiLanguage.T("Запустить или продолжить", "Start or resume");
+                    SetTip(timerToggle, toggleLabel);
+                    AutomationProperties.SetName(timerToggle, toggleLabel);
                     timerToggle.IsEnabled = home.TimerWidgetEnabled(timerId);
                 }
             }
@@ -4256,12 +4325,12 @@ namespace AppShelf
                 if (music == null) return;
                 ToggleFrame("music", home.MusicActive || !prefs.HideInactiveMusic);
                 music.Text = desktop ? home.MusicLabel() : "♫ " + home.MusicLabel();
-                music.ToolTip = home.MusicLabel();
+                SetTip(music, home.MusicLabel());
                 for (int i = 0; i < mediaButtons.Count; i++)
                 {
                     var action = home.MusicAction(MusicCommands[i]);
                     mediaButtons[i].Content = i == 0 ? "‹" : i == 2 ? "›" : home.MusicActive && home._music.Playback.Playing ? "Ⅱ" : "▶";
-                    mediaButtons[i].ToolTip = action.Label;
+                    SetTip(mediaButtons[i], action.Label);
                     AutomationProperties.SetName(mediaButtons[i], action.Label);
                     mediaButtons[i].IsEnabled = action.CommandId != null;
                 }
@@ -4274,7 +4343,7 @@ namespace AppShelf
                 var day = BuildReminderPlan(home._reminderDocument, now.Date, null, now).Days[0];
                 count.Text = desktop ? day.Completed + "/" + day.Slots.Count :
                     UiLanguage.T("Дел: ", "Tasks: ") + day.Slots.FindAll(x => !x.Completed && !x.Skipped).Count;
-                count.ToolTip = PlanTally(day);
+                SetTip(count, PlanTally(day));
                 if (!desktop || tasks == null) return;
                 taskProgress.ColumnDefinitions[0].Width = new GridLength(day.Completed, GridUnitType.Star);
                 taskProgress.ColumnDefinitions[1].Width = new GridLength(Math.Max(day.Slots.Count - day.Completed, day.Slots.Count == 0 ? 1 : 0), GridUnitType.Star);
@@ -4287,10 +4356,14 @@ namespace AppShelf
                 foreach (PlanSlot slot in open)
                 {
                     var row = new DockPanel { MinHeight = 25 };
+                    var rowSurface = new Border { Child = row, CornerRadius = new CornerRadius(6),
+                        Style = FluentUi.HoverSurfaceStyle(hover), Tag = "FloatingTaskRow" };
                     string label = slot.Expected.Title;
-                    var mark = new CheckBox { Template = FloatingCheckTemplate.Value, Width = 28, Height = 25,
-                        IsEnabled = home._remindersCanSave, ToolTip = UiLanguage.T("Выполнить: ", "Complete: ") + label };
-                    AutomationProperties.SetName(mark, (string)mark.ToolTip);
+                    var mark = new CheckBox { Template = floatingCheckTemplate, Width = 28, Height = 25,
+                        IsEnabled = home._remindersCanSave,
+                        FocusVisualStyle = FocusStyle(8) };
+                    SetTip(mark, UiLanguage.T("Выполнить: ", "Complete: ") + label);
+                    AutomationProperties.SetName(mark, UiLanguage.T("Выполнить: ", "Complete: ") + label);
                     mark.Checked += delegate
                     {
                         if (!home.ApplyReminderTaskActionsCore(new[] { slot.Expected }, "complete", DateTime.MinValue, true, slot))
@@ -4301,12 +4374,12 @@ namespace AppShelf
                     var time = Text(slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture), 11, muted);
                     DockPanel.SetDock(time, Dock.Right); row.Children.Add(time);
                     var title = Control("", label, delegate { home.OpenReminderWidgetOccurrence(slot); });
-                    title.Template = FlatReminderLink();
+                    title.Template = FlatReminderLink(false);
                     title.BorderThickness = new Thickness(0); title.Background = Brushes.Transparent;
                     title.HorizontalContentAlignment = HorizontalAlignment.Left; title.MinHeight = 23;
                     title.Content = new TextBlock { Text = label, Foreground = fg, TextTrimming = TextTrimming.CharacterEllipsis,
                         FontSize = 12, TextWrapping = TextWrapping.NoWrap };
-                    row.Children.Add(title); tasks.Children.Add(row);
+                    row.Children.Add(title); tasks.Children.Add(rowSurface);
                 }
             }
         }

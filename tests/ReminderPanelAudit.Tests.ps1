@@ -2163,11 +2163,494 @@ public static class IndependentAudit
         }
     }
 
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct InteractionRect { public int Left, Top, Right, Bottom; }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct InteractionPoint { public int X, Y; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out InteractionRect rect);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int x, int y);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out InteractionPoint point);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    private static void PumpFor(int ms)
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        while (timer.ElapsedMilliseconds < ms)
+        {
+            Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Background, new Action(delegate { }));
+            System.Threading.Thread.Sleep(15);
+        }
+    }
+
+    private static void InteractionCursor(FrameworkElement element)
+    {
+        Point point = element.PointToScreen(new Point(element.ActualWidth / 2, element.ActualHeight / 2));
+        SetCursorPos((int)Math.Round(point.X), (int)Math.Round(point.Y));
+    }
+
+    private static void InteractionCapture(Window window, string folder, string name,
+        int leftExtra = 24, int rightExtra = 24, int topExtra = 24, int bottomExtra = 24)
+    {
+        if (String.IsNullOrEmpty(folder)) return;
+        Directory.CreateDirectory(folder);
+        IntPtr hwnd = new WindowInteropHelper(window).Handle;
+        InteractionRect bounds;
+        if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out bounds)) return;
+        var screen = System.Windows.Forms.Screen.FromHandle(hwnd).Bounds;
+        int left = Math.Max(screen.Left, bounds.Left - leftExtra);
+        int top = Math.Max(screen.Top, bounds.Top - topExtra);
+        int right = Math.Min(screen.Right, bounds.Right + rightExtra);
+        int bottom = Math.Min(screen.Bottom, bounds.Bottom + bottomExtra);
+        int width = right - left, height = bottom - top;
+        if (width <= 0 || height <= 0) return;
+        using (var bitmap = new System.Drawing.Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+        {
+            using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+                graphics.CopyFromScreen(left, top, 0, 0, new System.Drawing.Size(width, height),
+                    System.Drawing.CopyPixelOperation.SourceCopy);
+            bitmap.Save(Path.Combine(folder, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+    }
+
+    private static void InteractionCaptureElement(FrameworkElement element, string folder, string name,
+        int leftExtra = 30, int rightExtra = 30, int topExtra = 30, int bottomExtra = 30)
+    {
+        if (String.IsNullOrEmpty(folder) || element == null) return;
+        Directory.CreateDirectory(folder);
+        Point topLeft = element.PointToScreen(new Point(0, 0));
+        Point bottomRight = element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight));
+        int left = (int)Math.Floor(topLeft.X) - leftExtra;
+        int top = (int)Math.Floor(topLeft.Y) - topExtra;
+        int right = (int)Math.Ceiling(bottomRight.X) + rightExtra;
+        int bottom = (int)Math.Ceiling(bottomRight.Y) + bottomExtra;
+        var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(left + 1, top + 1)).Bounds;
+        left = Math.Max(screen.Left, left); top = Math.Max(screen.Top, top);
+        right = Math.Min(screen.Right, right); bottom = Math.Min(screen.Bottom, bottom);
+        int width = right - left, height = bottom - top;
+        if (width <= 0 || height <= 0) return;
+        using (var bitmap = new System.Drawing.Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+        {
+            using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+                graphics.CopyFromScreen(left, top, 0, 0, new System.Drawing.Size(width, height),
+                    System.Drawing.CopyPixelOperation.SourceCopy);
+            bitmap.Save(Path.Combine(folder, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+    }
+
+    private static void InteractionFocus(FrameworkElement element, string folder, string name,
+        int leftExtra = 30, int rightExtra = 30, int topExtra = 30, int bottomExtra = 30)
+    {
+        if (String.IsNullOrEmpty(folder) || element == null) return;
+        FieldInfo cuesField = typeof(KeyboardNavigation).GetField(
+            "ShowKeyboardCuesProperty", BindingFlags.Static | BindingFlags.NonPublic);
+        FieldInfo alwaysField = typeof(KeyboardNavigation).GetField(
+            "_alwaysShowFocusVisual", BindingFlags.Static | BindingFlags.NonPublic);
+        try
+        {
+            if (cuesField != null)
+            {
+                DependencyProperty cues = (DependencyProperty)cuesField.GetValue(null);
+                Window window = Window.GetWindow(element);
+                if (window != null) window.SetValue(cues, true);
+                element.SetValue(cues, true);
+            }
+            if (alwaysField != null) alwaysField.SetValue(null, true);
+            Keyboard.ClearFocus(); PumpFor(80);
+            element.Focus(); Keyboard.Focus(element); PumpFor(240);
+            InteractionCaptureElement(element, folder, name, leftExtra, rightExtra, topExtra, bottomExtra);
+        }
+        finally
+        {
+            if (alwaysField != null) alwaysField.SetValue(null, false);
+            Keyboard.ClearFocus();
+        }
+    }
+
+    private static void InteractionBringFront(Window window, double left, double top, double width, double height)
+    {
+        window.WindowState = WindowState.Normal;
+        window.Left = left; window.Top = top;
+        if (width > 0) window.Width = width;
+        if (height > 0) window.Height = height;
+        window.Topmost = true;
+        window.Show();
+        window.Activate();
+        PumpFor(180);
+    }
+
+    private static bool TemplateUsesKeyboardFocus(ControlTemplate template)
+    {
+        if (template == null) return false;
+        foreach (TriggerBase triggerBase in template.Triggers)
+        {
+            var trigger = triggerBase as Trigger;
+            if (trigger != null && (trigger.Property == UIElement.IsKeyboardFocusedProperty ||
+                trigger.Property == UIElement.IsKeyboardFocusWithinProperty)) return true;
+            var multi = triggerBase as MultiTrigger;
+            if (multi != null)
+                foreach (Condition condition in multi.Conditions)
+                    if (condition.Property == UIElement.IsKeyboardFocusedProperty ||
+                        condition.Property == UIElement.IsKeyboardFocusWithinProperty) return true;
+        }
+        return false;
+    }
+
+    private static bool TemplateHasOverlay(ControlTemplate template, string stateName,
+        DependencyProperty property, object value)
+    {
+        if (template == null) return false;
+        foreach (TriggerBase triggerBase in template.Triggers)
+        {
+            bool matched = false, enabled = false;
+            SetterBaseCollection setters = null;
+            var trigger = triggerBase as Trigger;
+            if (trigger != null && trigger.Property == property && Equals(trigger.Value, value))
+            {
+                matched = true; enabled = true; setters = trigger.Setters;
+            }
+            var multi = triggerBase as MultiTrigger;
+            if (multi != null)
+            {
+                bool hasState = false, hasEnabled = false;
+                foreach (Condition condition in multi.Conditions)
+                {
+                    if (condition.Property == property && Equals(condition.Value, value)) hasState = true;
+                    if (condition.Property == UIElement.IsEnabledProperty && Equals(condition.Value, true)) hasEnabled = true;
+                }
+                if (hasState) { matched = true; enabled = hasEnabled; setters = multi.Setters; }
+            }
+            if (!matched || !enabled || setters == null) continue;
+            foreach (SetterBase setterBase in setters)
+            {
+                var setter = setterBase as Setter;
+                if (setter != null && setter.Property == Border.BackgroundProperty &&
+                    Object.Equals(setter.TargetName, stateName) && setter.Value is Brush)
+                {
+                    var solid = setter.Value as SolidColorBrush;
+                    if (solid == null || solid.Color.A < 255) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool TemplateHasMouseOverOverlay(ControlTemplate template, string stateName)
+    {
+        return TemplateHasOverlay(template, stateName, UIElement.IsMouseOverProperty, true);
+    }
+
+    private static bool TemplateHasPressedOverlay(ControlTemplate template, string stateName)
+    {
+        return TemplateHasOverlay(template, stateName, ButtonBase.IsPressedProperty, true);
+    }
+
+    private static void InteractionStates()
+    {
+        string shots = Environment.GetEnvironmentVariable("APPSHELF_INTERACTION_SHOTS");
+        bool capture = !String.IsNullOrEmpty(shots);
+        bool captureOnly = Environment.GetEnvironmentVariable("APPSHELF_INTERACTION_CAPTURE_ONLY") == "1";
+        string oldDirectory = ConfigStore.DirectoryPath;
+        DateTime previous = Now;
+        InteractionPoint originalCursor;
+        bool originalCursorKnown = GetCursorPos(out originalCursor);
+        MainWindow w = null;
+        Window backdrop = null;
+        try
+        {
+            if (capture)
+            {
+                backdrop = new Window
+                {
+                    WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+                    ShowInTaskbar = false, Topmost = true, WindowState = WindowState.Maximized,
+                    IsHitTestVisible = false, Background = new LinearGradientBrush(
+                        (Color)ColorConverter.ConvertFromString("#16324F"),
+                        (Color)ColorConverter.ConvertFromString("#D89A5B"), 35)
+                };
+                var art = new Canvas();
+                for (int i = 0; i < 6; i++)
+                {
+                    art.Children.Add(new System.Windows.Shapes.Ellipse
+                    {
+                        Width = 180 + i * 35, Height = 120 + i * 20,
+                        Fill = new SolidColorBrush(Color.FromArgb((byte)(40 + i * 12),
+                            (byte)(70 + i * 25), (byte)(120 + i * 15), (byte)(180 - i * 18))),
+                        Opacity = 0.7
+                    });
+                    Canvas.SetLeft(art.Children[art.Children.Count - 1], 40 + i * 130);
+                    Canvas.SetTop(art.Children[art.Children.Count - 1], 30 + (i % 3) * 170);
+                }
+                backdrop.Content = art;
+                backdrop.Show();
+                PumpFor(150);
+            }
+            Now = DateTime.Today.AddHours(10).AddMinutes(30);
+            ConfigStore.UseDataDirectory(Path.Combine(Artifacts, "interaction-states"));
+            var miniPrefs = MainWindow.FloatingShelfView.Preferences.Default(false);
+            miniPrefs.Theme = "dark"; miniPrefs.Acrylic = false;
+            MainWindow.FloatingShelfView.WritePreferences(miniPrefs, false);
+            var deskPrefs = MainWindow.FloatingShelfView.Preferences.Default(true);
+            deskPrefs.Theme = "dark"; deskPrefs.Acrylic = false;
+            deskPrefs.X = 0.04; deskPrefs.Y = 0.05; deskPrefs.Width = 310; deskPrefs.Height = 380;
+            MainWindow.FloatingShelfView.WritePreferences(deskPrefs, true);
+            w = Open(keepTray: true);
+            if (capture) InteractionBringFront(w, 110, 95, 760, 510);
+            var document = Live(w);
+            for (int i = 0; i < 3; i++)
+            {
+                var item = Item("interaction-" + i, true, "once", Now.AddMinutes(7 + i * 23));
+                item.Title = (i == 0 ? "Проверить подсветку строки" : i == 1 ? "Ответить на письмо" : "Заказать фильтр");
+                document.Reminders.Add(item);
+            }
+            ReminderStore.Save(document);
+            w.Activate(); PumpFor(120);
+            Button add = Controls<Button>(w).FirstOrDefault(x => x.Name == "AddItemButton");
+            Assert(add != null, "Main Add button missing");
+            if (capture)
+            {
+                if (backdrop != null) backdrop.Visibility = Visibility.Hidden;
+                PumpFor(120);
+                ToolTipService.SetInitialShowDelay(add, 100);
+                ToolTipService.SetShowDuration(add, 5000);
+                w.Activate(); PumpFor(100);
+                InteractionCursor(add); PumpFor(180);
+                InteractionCaptureElement(add, shots, "main-hover", 55, 55, 45, 45);
+                mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); PumpFor(90);
+                InteractionCaptureElement(add, shots, "main-pressed", 55, 55, 45, 45);
+                SetCursorPos(8, 8); PumpFor(90);
+                mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); PumpFor(160);
+                InteractionCaptureElement(add, shots, "main-after-mouse-leave", 55, 55, 45, 45);
+                InteractionCursor(add); PumpFor(1600);
+                InteractionCaptureElement(add, shots, "main-tooltip", 80, 600, 45, 180);
+                SetCursorPos(8, 8); PumpFor(300);
+                InteractionCaptureElement(add, shots, "main-tooltip-gone", 80, 600, 45, 180);
+                w.Activate(); PumpFor(80);
+                InteractionFocus(add, shots, "main-keyboard-focus", 55, 55, 45, 45);
+            }
+            if (!captureOnly)
+            {
+                Style tooltipStyle = Application.Current.TryFindResource(typeof(ToolTip)) as Style;
+                Assert(tooltipStyle != null && tooltipStyle.Setters.Count > 0,
+                    "Global ToolTip style missing for the dark interface");
+                Assert(add.FocusVisualStyle != null, "Main buttons lost their visible keyboard focus ring");
+                add.ApplyTemplate(); Drain();
+                Border state = add.Template.FindName("StateLayer", add) as Border;
+                Assert(state != null && state.CornerRadius.TopLeft > 0 &&
+                    TemplateHasMouseOverOverlay(add.Template, "StateLayer") &&
+                    TemplateHasPressedOverlay(add.Template, "StateLayer") &&
+                    !TemplateUsesKeyboardFocus(add.Template),
+                    "Main button hover/pressed is not a soft rounded overlay");
+                Assert(add.ToolTip != null, "Main button lost its tooltip");
+                MethodInfo navFactory = typeof(MainWindow).GetMethod("ReminderNavigationTab",
+                    BindingFlags.Static | BindingFlags.NonPublic);
+                Button navTab = navFactory == null ? null :
+                    navFactory.Invoke(null, new object[] { "Navigation probe", false }) as Button;
+                Assert(navTab != null && navTab.FocusVisualStyle != null &&
+                    TemplateHasMouseOverOverlay(navTab.Template, "TabState") &&
+                    TemplateHasPressedOverlay(navTab.Template, "TabState") &&
+                    !TemplateUsesKeyboardFocus(navTab.Template),
+                    "Reminder navigation tabs use non-overlay or keyboard-sticky states");
+            }
+            w.Hide();
+            if (backdrop != null) backdrop.Visibility = Visibility.Visible;
+            PumpFor(80);
+            Call(w, "TryShowDesktopShelf", false); PumpFor(180);
+            Window desktop = (Window)Get(w, "_desktopShelf");
+            Assert(desktop != null && desktop.IsVisible, "Desktop widget did not open");
+            if (capture) InteractionBringFront(desktop, 170, 120, 310, 380);
+            var scroll = Floater<ScrollViewer>(desktop, "FloatingTodayScroll");
+            var checks = Controls<CheckBox>(scroll);
+            Assert(checks.Count >= 3, "Desktop reminder rows missing");
+            if (capture)
+            {
+                InteractionCursor(checks[0]); PumpFor(200);
+                InteractionCapture(desktop, shots, "desktop-row-hover", 28, 28, 28, 28);
+                InteractionCursor(checks[0]); PumpFor(1600);
+                InteractionCapture(desktop, shots, "desktop-tooltip", 24, 110, 24, 160);
+                SetCursorPos(8, 8); PumpFor(300);
+                InteractionCapture(desktop, shots, "desktop-tooltip-gone", 24, 110, 24, 160);
+            }
+            if (!captureOnly)
+            {
+                Border row = Controls<Border>(scroll).FirstOrDefault(x => Object.Equals(x.Tag, "FloatingTaskRow"));
+                Assert(row != null && row.IsAncestorOf(checks[0]) && row.Style != null && row.Style.Triggers.Count > 0,
+                    "Desktop reminder hover does not cover the whole row");
+                ToolTip desktopTip = checks[0].ToolTip as ToolTip;
+                Assert((checks[0].ToolTip is string || (desktopTip != null && desktopTip.Background != Brushes.White)) &&
+                    ToolTipService.GetShowOnDisabled(checks[0]) == true &&
+                    !TemplateUsesKeyboardFocus(checks[0].Template) &&
+                    TemplateHasMouseOverOverlay(checks[0].Template, "Ring") &&
+                    TemplateHasPressedOverlay(checks[0].Template, "Ring"),
+                    "Desktop reminder tooltip or interaction states do not follow the palette");
+                Style menuStyle = Application.Current.TryFindResource(typeof(ContextMenu)) as Style;
+                Assert(menuStyle != null, "ContextMenu theme lost");
+            }
+            if (capture)
+            {
+                var desktopPrefsField = typeof(MainWindow.FloatingShelfView).GetField("prefs", Private);
+                var desktopPrefs = (MainWindow.FloatingShelfView.Preferences)desktopPrefsField.GetValue(desktop);
+                MethodInfo desktopRefresh = typeof(MainWindow.FloatingShelfView).GetMethod("Changed", Private);
+                InteractionFocus(checks[0], shots, "desktop-keyboard-focus", 28, 28, 28, 28);
+                desktopPrefs.Theme = "dark";
+                desktopPrefs.Acrylic = true;
+                desktopRefresh.Invoke(desktop, null); Drain();
+                var darkAcrylicChecks = Controls<CheckBox>(Floater<ScrollViewer>(desktop, "FloatingTodayScroll"));
+                InteractionCursor(darkAcrylicChecks[0]); PumpFor(200);
+                InteractionCapture(desktop, shots, "desktop-dark-acrylic-row-hover", 28, 28, 28, 28);
+                InteractionCursor(darkAcrylicChecks[0]); PumpFor(1600);
+                InteractionCapture(desktop, shots, "desktop-dark-acrylic-tooltip", 24, 110, 24, 160);
+                SetCursorPos(8, 8); PumpFor(250);
+                desktopPrefs.Theme = "light";
+                desktopPrefs.Acrylic = false;
+                desktopRefresh.Invoke(desktop, null); Drain();
+                var lightScroll = Floater<ScrollViewer>(desktop, "FloatingTodayScroll");
+                var lightChecks = Controls<CheckBox>(lightScroll);
+                InteractionCursor(lightChecks[0]); PumpFor(200);
+                InteractionCapture(desktop, shots, "desktop-light-solid-row-hover", 28, 28, 28, 28);
+                InteractionCursor(lightChecks[0]); PumpFor(1600);
+                InteractionCapture(desktop, shots, "desktop-light-solid-tooltip", 24, 110, 24, 160);
+                SetCursorPos(8, 8); PumpFor(300);
+                InteractionCapture(desktop, shots, "desktop-light-solid-tooltip-gone", 24, 110, 24, 160);
+                desktopPrefs.Acrylic = true;
+                desktopRefresh.Invoke(desktop, null); Drain();
+                var acrylicScroll = Floater<ScrollViewer>(desktop, "FloatingTodayScroll");
+                var acrylicChecks = Controls<CheckBox>(acrylicScroll);
+                InteractionCursor(acrylicChecks[0]); PumpFor(200);
+                InteractionCapture(desktop, shots, "desktop-light-acrylic-row-hover", 28, 28, 28, 28);
+                InteractionCursor(acrylicChecks[0]); PumpFor(1600);
+                InteractionCapture(desktop, shots, "desktop-light-acrylic-tooltip", 24, 110, 24, 160);
+                SetCursorPos(8, 8); PumpFor(200);
+            }
+            if (!captureOnly)
+            {
+                var desktopPrefsField = typeof(MainWindow.FloatingShelfView).GetField("prefs", Private);
+                var desktopPrefs = (MainWindow.FloatingShelfView.Preferences)desktopPrefsField.GetValue(desktop);
+                desktopPrefs.Theme = "light";
+                typeof(MainWindow.FloatingShelfView).GetMethod("Changed", Private).Invoke(desktop, null); Drain();
+                var lightScroll = Floater<ScrollViewer>(desktop, "FloatingTodayScroll");
+                var lightChecks = Controls<CheckBox>(lightScroll);
+                ToolTip lightDesktopTip = lightChecks[0].ToolTip as ToolTip;
+                Assert(lightDesktopTip != null && lightDesktopTip.Background is SolidColorBrush &&
+                    ((SolidColorBrush)lightDesktopTip.Background).Color.R > 128,
+                    "Light desktop widget kept a dark tooltip");
+                desktopPrefs.Acrylic = true;
+                typeof(MainWindow.FloatingShelfView).GetMethod("Changed", Private).Invoke(desktop, null); Drain();
+                Assert(desktop.IsVisible && Controls<CheckBox>(Floater<ScrollViewer>(desktop, "FloatingTodayScroll")).Count == 3,
+                    "Desktop widget interaction states were lost with Acrylic enabled");
+            }
+            desktop.Topmost = false;
+            desktop.Close(); PumpFor(120);
+            Call(w, "ShowMiniShelf"); PumpFor(180);
+            Window mini = (Window)Get(w, "_miniShelf");
+            Assert(mini != null && mini.IsVisible, "Mini panel did not open");
+            if (capture) InteractionBringFront(mini, 190, 160, 0, 0);
+            Button miniMain = Floater<Button>(mini, "FloatingMain");
+            if (capture)
+            {
+                InteractionCursor(miniMain); PumpFor(200);
+                InteractionCapture(mini, shots, "mini-hover", 28, 28, 28, 28);
+                InteractionCursor(miniMain); PumpFor(1600);
+                InteractionCapture(mini, shots, "mini-tooltip", 24, 210, 24, 130);
+                SetCursorPos(8, 8); PumpFor(300);
+                InteractionCapture(mini, shots, "mini-tooltip-gone", 24, 210, 24, 130);
+                InteractionFocus(miniMain, shots, "mini-keyboard-focus", 28, 28, 28, 28);
+            }
+            if (!captureOnly)
+            {
+                miniMain.ApplyTemplate(); Drain();
+                Border miniState = miniMain.Template.FindName("FloatingTaskState", miniMain) as Border;
+                Assert(miniState != null && miniState.CornerRadius.TopLeft > 0 &&
+                    TemplateHasMouseOverOverlay(miniMain.Template, "FloatingTaskState") &&
+                    TemplateHasPressedOverlay(miniMain.Template, "FloatingTaskState") &&
+                    miniMain.FocusVisualStyle != null,
+                    "Mini buttons do not share rounded overlay states and keyboard focus");
+                var prefsField = typeof(MainWindow.FloatingShelfView).GetField("prefs", Private);
+                var prefs = (MainWindow.FloatingShelfView.Preferences)prefsField.GetValue(mini);
+                prefs.Theme = "light";
+                typeof(MainWindow.FloatingShelfView).GetMethod("Changed", Private).Invoke(mini, null); Drain();
+                Button lightMain = Floater<Button>(mini, "FloatingMain");
+                ToolTip lightTip = lightMain.ToolTip as ToolTip;
+                Assert(lightTip != null && lightTip.Background is SolidColorBrush &&
+                    ((SolidColorBrush)lightTip.Background).Color.R > 128 &&
+                    !TemplateUsesKeyboardFocus(lightMain.Template) && lightMain.FocusVisualStyle != null,
+                    "Light mini theme kept a dark tooltip or lost focus styling");
+                prefs.Acrylic = true;
+                typeof(MainWindow.FloatingShelfView).GetMethod("Changed", Private).Invoke(mini, null); Drain();
+                Button acrylicMain = Floater<Button>(mini, "FloatingMain");
+                ToolTip acrylicTip = acrylicMain.ToolTip as ToolTip;
+                Assert(mini.IsVisible && acrylicTip != null && acrylicTip.Background is SolidColorBrush &&
+                    ((SolidColorBrush)acrylicTip.Background).Color.R > 128,
+                    "Mini light Acrylic lost hover/tooltip theme");
+                prefs.Acrylic = false;
+                typeof(MainWindow.FloatingShelfView).GetMethod("Changed", Private).Invoke(mini, null); Drain();
+            }
+            if (capture)
+            {
+                var prefsField = typeof(MainWindow.FloatingShelfView).GetField("prefs", Private);
+                var prefs = (MainWindow.FloatingShelfView.Preferences)prefsField.GetValue(mini);
+                MethodInfo miniRefresh = typeof(MainWindow.FloatingShelfView).GetMethod("Changed", Private);
+                prefs.Theme = "dark";
+                prefs.Acrylic = true;
+                miniRefresh.Invoke(mini, null); Drain();
+                Button darkAcrylicMain = Floater<Button>(mini, "FloatingMain");
+                InteractionCursor(darkAcrylicMain); PumpFor(200);
+                InteractionCapture(mini, shots, "mini-dark-acrylic-hover", 24, 210, 24, 130);
+                InteractionCursor(darkAcrylicMain); PumpFor(1600);
+                InteractionCapture(mini, shots, "mini-dark-acrylic-tooltip", 24, 210, 24, 130);
+                SetCursorPos(8, 8); PumpFor(250);
+                prefs.Theme = "light";
+                prefs.Acrylic = false;
+                miniRefresh.Invoke(mini, null); Drain();
+                Button lightMain = Floater<Button>(mini, "FloatingMain");
+                InteractionCursor(lightMain); PumpFor(200);
+                InteractionCapture(mini, shots, "mini-light-solid-hover", 24, 210, 24, 130);
+                InteractionCursor(lightMain); PumpFor(1600);
+                InteractionCapture(mini, shots, "mini-light-solid-tooltip", 24, 210, 24, 130);
+                SetCursorPos(8, 8); PumpFor(300);
+                InteractionCapture(mini, shots, "mini-light-solid-tooltip-gone", 24, 210, 24, 130);
+                MethodInfo editMaterial = typeof(MainWindow.FloatingShelfView).GetMethod("EditFloatingMaterial", Private);
+                mini.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
+                {
+                    Window materialDialog = mini.OwnedWindows.Cast<Window>().FirstOrDefault(x => x.IsVisible);
+                    if (materialDialog == null) return;
+                    try { InteractionCapture(materialDialog, shots, "mini-light-material-dialog", 12, 12, 12, 12); }
+                    finally { if (materialDialog.IsVisible) materialDialog.Close(); }
+                }));
+                editMaterial.Invoke(mini, null);
+                SetCursorPos(8, 8); PumpFor(120);
+                prefs.Acrylic = true;
+                miniRefresh.Invoke(mini, null); Drain();
+                Button acrylicMain = Floater<Button>(mini, "FloatingMain");
+                InteractionCursor(acrylicMain); PumpFor(200);
+                InteractionCapture(mini, shots, "mini-light-acrylic-hover", 24, 210, 24, 130);
+                InteractionCursor(acrylicMain); PumpFor(1600);
+                InteractionCapture(mini, shots, "mini-light-acrylic-tooltip", 24, 210, 24, 130);
+                SetCursorPos(8, 8); PumpFor(200);
+            }
+        }
+        finally
+        {
+            if (originalCursorKnown) SetCursorPos(originalCursor.X, originalCursor.Y);
+            if (w != null) w.Close();
+            if (backdrop != null) backdrop.Close();
+            Drain();
+            ConfigStore.UseDataDirectory(oldDirectory);
+            Now = previous;
+        }
+    }
+
     public static void Run()
     {
         Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         FluentUi.Install(app);
         Case("Floating views: actual menu, shared state, optional pin, two/one/zero rows and 125/150 placement", FloatingViews);
+        Case("Interaction states: shared soft hover/focus/pressed, whole reminder row and themed tooltips", InteractionStates);
         Assert(ConfigStore.DirectoryPath == Path.Combine(Artifacts, "AppShelf"), "Isolation failed");
         Case("three snooze/redelivery cycles preserve identity and monthly anchor", RepeatedDelivery);
         Case("restored history returns to active list", SelectionReactivation);

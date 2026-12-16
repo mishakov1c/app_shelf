@@ -1493,12 +1493,85 @@ namespace AppShelf
         public static readonly Brush Accent = Brush("#88B8FF");
         public static readonly Brush Green = Brush("#59D9B4");
         public static readonly Brush Amber = Brush("#FFC77B");
+        // Soft translucent state overlays never replace a control's own background.
+        public static readonly Brush HoverLayer = Brush("#18FFFFFF");
+        public static readonly Brush PressedLayer = Brush("#26000000");
 
         public static Brush Brush(string hex)
         {
             SolidColorBrush brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
             brush.Freeze();
             return brush;
+        }
+
+        private static readonly Dictionary<string, Style> FocusVisualStyles = new Dictionary<string, Style>();
+
+        public static Style FocusVisualStyleFor(Brush brush, double cornerRadius, Brush contrast = null)
+        {
+            if (contrast == null) contrast = Background;
+            SolidColorBrush solid = brush as SolidColorBrush;
+            SolidColorBrush solidContrast = contrast as SolidColorBrush;
+            string key = (solid == null ? brush.ToString() : solid.Color.ToString()) + ":" +
+                (solidContrast == null ? contrast.ToString() : solidContrast.Color.ToString()) + ":" +
+                cornerRadius.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            lock (FocusVisualStyles)
+            {
+                Style cached;
+                if (FocusVisualStyles.TryGetValue(key, out cached)) return cached;
+                FrameworkElementFactory root = new FrameworkElementFactory(typeof(Grid));
+                FrameworkElementFactory outer = new FrameworkElementFactory(typeof(Border));
+                outer.SetValue(Border.CornerRadiusProperty, new CornerRadius(cornerRadius));
+                outer.SetValue(Border.BorderBrushProperty, brush);
+                outer.SetValue(Border.BorderThicknessProperty, new Thickness(2));
+                outer.SetValue(FrameworkElement.MarginProperty, new Thickness(1));
+                outer.SetValue(UIElement.IsHitTestVisibleProperty, false);
+                root.AppendChild(outer);
+                FrameworkElementFactory inner = new FrameworkElementFactory(typeof(Border));
+                inner.SetValue(Border.CornerRadiusProperty, new CornerRadius(Math.Max(0, cornerRadius - 1)));
+                inner.SetValue(Border.BorderBrushProperty, contrast);
+                inner.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+                inner.SetValue(FrameworkElement.MarginProperty, new Thickness(3));
+                inner.SetValue(UIElement.IsHitTestVisibleProperty, false);
+                root.AppendChild(inner);
+                ControlTemplate template = new ControlTemplate(typeof(Control)) { VisualTree = root };
+                Style style = new Style(typeof(Control));
+                style.Setters.Add(new Setter(Control.TemplateProperty, template));
+                style.Seal();
+                FocusVisualStyles.Add(key, style);
+                return style;
+            }
+        }
+
+        private static readonly Dictionary<string, Style> HoverSurfaceStyles = new Dictionary<string, Style>();
+
+        public static Style HoverSurfaceStyle(Brush hover)
+        {
+            SolidColorBrush solid = hover as SolidColorBrush;
+            string key = solid == null ? hover.ToString() : solid.Color.ToString();
+            lock (HoverSurfaceStyles)
+            {
+                Style cached;
+                if (HoverSurfaceStyles.TryGetValue(key, out cached)) return cached;
+                Style style = new Style(typeof(Border));
+                Trigger over = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+                over.Setters.Add(new Setter(Border.BackgroundProperty, hover));
+                style.Triggers.Add(over);
+                style.Seal();
+                HoverSurfaceStyles.Add(key, style);
+                return style;
+            }
+        }
+
+        public static void ApplyMenuTheme(ContextMenu menu, Brush background, Brush foreground,
+            Brush border, Brush muted, Brush accent, Brush highlight)
+        {
+            if (menu == null) return;
+            menu.Resources["UiMenuBackground"] = background;
+            menu.Resources["UiMenuForeground"] = foreground;
+            menu.Resources["UiMenuBorder"] = border;
+            menu.Resources["UiMenuMuted"] = muted;
+            menu.Resources["UiMenuAccent"] = accent;
+            menu.Resources["UiMenuHighlight"] = highlight;
         }
 
         // Background presets affect only the main app-list area, not the shared control palette.
@@ -1799,9 +1872,77 @@ namespace AppShelf
             app.Resources[typeof(TextBox)] = TextBoxStyle();
             app.Resources[typeof(CheckBox)] = CheckBoxStyle();
             app.Resources[typeof(Expander)] = ExpanderStyle();
+            app.Resources[typeof(ToolTip)] = ToolTipStyle();
+            app.Resources["UiMenuBackground"] = Surface;
+            app.Resources["UiMenuForeground"] = Foreground;
+            app.Resources["UiMenuBorder"] = BorderColor;
+            app.Resources["UiMenuMuted"] = Secondary;
+            app.Resources["UiMenuAccent"] = Accent;
+            app.Resources["UiMenuHighlight"] = HoverLayer;
             app.Resources.MergedDictionaries.Add(ContextMenuResources());
             app.Resources.MergedDictionaries.Add(SelectionResources());
             app.Resources[typeof(ScrollBar)] = (Style)SettingsScrollResources()[typeof(ScrollBar)];
+            if (!_toolTipClassHooked)
+            {
+                _toolTipClassHooked = true;
+                EventManager.RegisterClassHandler(typeof(ToolTip), ToolTip.OpenedEvent,
+                    new RoutedEventHandler(OnToolTipOpened));
+            }
+        }
+
+        private static bool _toolTipClassHooked;
+
+        private static Style ToolTipStyle()
+        {
+            Style style = (Style)XamlReader.Parse(@"
+<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+ xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ToolTip'>
+ <Setter Property='OverridesDefaultStyle' Value='True'/>
+ <Setter Property='Background' Value='#222E43'/>
+ <Setter Property='Foreground' Value='#F4F7FD'/>
+ <Setter Property='BorderBrush' Value='#34445B'/>
+ <Setter Property='BorderThickness' Value='1'/>
+ <Setter Property='Padding' Value='8,4'/>
+ <Setter Property='FontFamily' Value='Segoe UI'/>
+ <Setter Property='FontSize' Value='12'/>
+ <Setter Property='HasDropShadow' Value='False'/>
+ <Setter Property='Template'><Setter.Value>
+  <ControlTemplate TargetType='ToolTip'>
+   <Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
+    BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='6'
+    Padding='{TemplateBinding Padding}' SnapsToDevicePixels='True'>
+    <ContentPresenter Content='{TemplateBinding Content}' ContentTemplate='{TemplateBinding ContentTemplate}'/>
+   </Border>
+  </ControlTemplate>
+ </Setter.Value></Setter>
+</Style>");
+            return style;
+        }
+
+        private static void OnToolTipOpened(object sender, RoutedEventArgs e)
+        {
+            ToolTip tip = sender as ToolTip;
+            FrameworkElement target = tip == null ? null : tip.PlacementTarget as FrameworkElement;
+            if (tip == null || target == null || Object.Equals(tip.Tag, "StatusToolTip")) return;
+            MouseEventHandler leave = null;
+            KeyboardFocusChangedEventHandler lost = null;
+            RoutedEventHandler unloaded = null;
+            RoutedEventHandler closed = null;
+            Action cleanup = delegate
+            {
+                target.MouseLeave -= leave;
+                target.LostKeyboardFocus -= lost;
+                target.Unloaded -= unloaded;
+                tip.Closed -= closed;
+            };
+            leave = delegate { tip.IsOpen = false; };
+            lost = delegate { tip.IsOpen = false; };
+            unloaded = delegate { tip.IsOpen = false; cleanup(); };
+            closed = delegate { cleanup(); };
+            target.MouseLeave += leave;
+            target.LostKeyboardFocus += lost;
+            target.Unloaded += unloaded;
+            tip.Closed += closed;
         }
 
         private static ResourceDictionary ContextMenuResources()
@@ -1813,9 +1954,9 @@ namespace AppShelf
  xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
  <Style TargetType='ContextMenu'>
   <Setter Property='OverridesDefaultStyle' Value='True'/>
-  <Setter Property='Background' Value='#192334'/>
-  <Setter Property='Foreground' Value='#F4F7FD'/>
-  <Setter Property='BorderBrush' Value='#34445B'/>
+  <Setter Property='Background' Value='{DynamicResource UiMenuBackground}'/>
+  <Setter Property='Foreground' Value='{DynamicResource UiMenuForeground}'/>
+  <Setter Property='BorderBrush' Value='{DynamicResource UiMenuBorder}'/>
   <Setter Property='BorderThickness' Value='1'/>
   <Setter Property='FontFamily' Value='Segoe UI'/>
   <Setter Property='FontSize' Value='12.5'/>
@@ -1835,7 +1976,7 @@ namespace AppShelf
  </Style>
  <Style TargetType='MenuItem'>
   <Setter Property='OverridesDefaultStyle' Value='True'/>
-  <Setter Property='Foreground' Value='#F4F7FD'/>
+  <Setter Property='Foreground' Value='{DynamicResource UiMenuForeground}'/>
   <Setter Property='Background' Value='Transparent'/>
   <Setter Property='FontFamily' Value='Segoe UI'/>
   <Setter Property='FontSize' Value='12.5'/>
@@ -1854,22 +1995,22 @@ namespace AppShelf
       </Grid.ColumnDefinitions>
       <ContentPresenter x:Name='Icon' ContentSource='Icon'
        Width='17' Height='17' HorizontalAlignment='Left' VerticalAlignment='Center'/>
-      <Path x:Name='Check' Data='M 2,8 L 6,12 L 14,3' Stroke='#88B8FF' StrokeThickness='1.8'
+      <Path x:Name='Check' Data='M 2,8 L 6,12 L 14,3' Stroke='{DynamicResource UiMenuAccent}' StrokeThickness='1.8'
        StrokeStartLineCap='Round' StrokeEndLineCap='Round'
        Width='16' Height='16' VerticalAlignment='Center' HorizontalAlignment='Left' Visibility='Collapsed'/>
       <ContentPresenter Grid.Column='1' ContentSource='Header' RecognizesAccessKey='True'
        Margin='3,0,12,0' VerticalAlignment='Center'/>
-      <TextBlock x:Name='Gesture' Grid.Column='2' Text='{TemplateBinding InputGestureText}' Foreground='#AABAD0'
+      <TextBlock x:Name='Gesture' Grid.Column='2' Text='{TemplateBinding InputGestureText}' Foreground='{DynamicResource UiMenuMuted}'
        Margin='8,0,4,0' VerticalAlignment='Center'/>
       <Path x:Name='Arrow' Grid.Column='3' Data='M 1,1 L 5,5 L 1,9'
-       Stroke='#AABAD0' StrokeThickness='1.5' HorizontalAlignment='Right'
+       Stroke='{DynamicResource UiMenuMuted}' StrokeThickness='1.5' HorizontalAlignment='Right'
        VerticalAlignment='Center' Visibility='Collapsed'/>
      </Grid>
     </Border>
     <Popup x:Name='PART_Popup' IsOpen='{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}'
      Placement='Right' HorizontalOffset='-1' VerticalOffset='-5'
      AllowsTransparency='True' Focusable='False' PopupAnimation='Fade'>
-     <Border x:Name='SubmenuSurface' Background='#192334' BorderBrush='#34445B'
+     <Border x:Name='SubmenuSurface' Background='{DynamicResource UiMenuBackground}' BorderBrush='{DynamicResource UiMenuBorder}'
       BorderThickness='1' CornerRadius='9' Padding='5'
       MaxHeight='{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}'>
       <ScrollViewer CanContentScroll='True' VerticalScrollBarVisibility='Auto'
@@ -1889,13 +2030,13 @@ namespace AppShelf
      <Setter TargetName='Icon' Property='Visibility' Value='Collapsed'/>
     </Trigger>
     <Trigger Property='IsHighlighted' Value='True'>
-     <Setter TargetName='ItemSurface' Property='Background' Value='#30415C'/>
+     <Setter TargetName='ItemSurface' Property='Background' Value='{DynamicResource UiMenuHighlight}'/>
     </Trigger>
     <Trigger Property='IsSubmenuOpen' Value='True'>
-     <Setter TargetName='ItemSurface' Property='Background' Value='#30415C'/>
+     <Setter TargetName='ItemSurface' Property='Background' Value='{DynamicResource UiMenuHighlight}'/>
     </Trigger>
     <Trigger Property='IsEnabled' Value='False'>
-     <Setter Property='Foreground' Value='#AABAD0'/>
+     <Setter Property='Foreground' Value='{DynamicResource UiMenuMuted}'/>
      <Setter TargetName='ItemSurface' Property='Opacity' Value='0.55'/>
     </Trigger>
    </ControlTemplate.Triggers>
@@ -1903,7 +2044,7 @@ namespace AppShelf
  </Style>
  <Style x:Key='{x:Static MenuItem.SeparatorStyleKey}' TargetType='Separator'>
   <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Separator'>
-   <Border Height='1' Background='#34445B' Margin='9,5'/>
+   <Border Height='1' Background='{DynamicResource UiMenuBorder}' Margin='9,5'/>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style TargetType='Separator' BasedOn='{StaticResource {x:Static MenuItem.SeparatorStyleKey}}'/>
@@ -1940,35 +2081,56 @@ namespace AppShelf
             catch (Exception ex) { ConfigStore.Log(ex); }
         }
 
-        private static ControlTemplate ButtonTemplate(bool stretchContent = false)
+        internal static ControlTemplate ButtonTemplate(bool stretchContent = false, double cornerRadius = 9)
         {
             ControlTemplate template = new ControlTemplate(typeof(Button));
-            FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border));
-            border.Name = "Chrome";
-            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(9));
-            border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-            border.SetBinding(Border.BackgroundProperty,
+            FrameworkElementFactory root = new FrameworkElementFactory(typeof(Grid));
+            root.Name = "Root";
+            root.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
+            FrameworkElementFactory chrome = new FrameworkElementFactory(typeof(Border));
+            chrome.Name = "Chrome";
+            chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(cornerRadius));
+            chrome.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            chrome.SetValue(UIElement.IsHitTestVisibleProperty, false);
+            chrome.SetBinding(Border.BackgroundProperty,
                 new Binding("Background") { RelativeSource = RelativeSource.TemplatedParent });
-            border.SetBinding(Border.BorderBrushProperty,
+            chrome.SetBinding(Border.BorderBrushProperty,
                 new Binding("BorderBrush") { RelativeSource = RelativeSource.TemplatedParent });
-            border.SetBinding(Border.PaddingProperty,
+            root.AppendChild(chrome);
+            FrameworkElementFactory state = new FrameworkElementFactory(typeof(Border));
+            state.Name = "StateLayer";
+            state.SetValue(Border.CornerRadiusProperty, new CornerRadius(cornerRadius));
+            state.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            state.SetValue(UIElement.IsHitTestVisibleProperty, false);
+            root.AppendChild(state);
+            FrameworkElementFactory content = new FrameworkElementFactory(typeof(Border));
+            content.Name = "ContentHost";
+            content.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            content.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
+            content.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            content.SetBinding(Border.PaddingProperty,
                 new Binding("Padding") { RelativeSource = RelativeSource.TemplatedParent });
-            FrameworkElementFactory content = new FrameworkElementFactory(typeof(ContentPresenter));
-            content.SetValue(ContentPresenter.HorizontalAlignmentProperty,
+            FrameworkElementFactory presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+            presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty,
                 stretchContent ? HorizontalAlignment.Stretch : HorizontalAlignment.Center);
-            content.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
-            content.SetValue(ContentPresenter.RecognizesAccessKeyProperty, true);
-            border.AppendChild(content);
-            template.VisualTree = border;
+            presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            presenter.SetValue(ContentPresenter.RecognizesAccessKeyProperty, true);
+            content.AppendChild(presenter);
+            root.AppendChild(content);
+            template.VisualTree = root;
 
-            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hover.Setters.Add(new Setter(Border.BackgroundProperty, SurfaceHover, "Chrome"));
+            MultiTrigger hover = new MultiTrigger();
+            hover.Conditions.Add(new Condition(UIElement.IsMouseOverProperty, true));
+            hover.Conditions.Add(new Condition(UIElement.IsEnabledProperty, true));
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, HoverLayer, "StateLayer"));
             template.Triggers.Add(hover);
-            Trigger pressed = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
-            pressed.Setters.Add(new Setter(Border.OpacityProperty, 0.77, "Chrome"));
+            MultiTrigger pressed = new MultiTrigger();
+            pressed.Conditions.Add(new Condition(ButtonBase.IsPressedProperty, true));
+            pressed.Conditions.Add(new Condition(UIElement.IsEnabledProperty, true));
+            pressed.Setters.Add(new Setter(Border.BackgroundProperty, PressedLayer, "StateLayer"));
             template.Triggers.Add(pressed);
             Trigger disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
-            disabled.Setters.Add(new Setter(Border.OpacityProperty, 0.45, "Chrome"));
+            disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45, "Root"));
             template.Triggers.Add(disabled);
             return template;
         }
@@ -1985,13 +2147,15 @@ namespace AppShelf
             style.Setters.Add(new Setter(Control.FontWeightProperty, FontWeights.SemiBold));
             style.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 34.0));
             style.Setters.Add(new Setter(FrameworkElement.CursorProperty, Cursors.Hand));
+            style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, FocusVisualStyleFor(Accent, 8)));
+            style.Setters.Add(new Setter(ToolTipService.ShowsToolTipOnKeyboardFocusProperty, true));
             style.Setters.Add(new Setter(Control.TemplateProperty, ButtonTemplate()));
             return style;
         }
 
         internal static Style GroupCollapseButtonStyle()
         {
-            return (Style)XamlReader.Parse(@"
+            Style style = (Style)XamlReader.Parse(@"
 <Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
  xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>
  <Setter Property='Width' Value='20'/><Setter Property='Height' Value='20'/>
@@ -2004,21 +2168,19 @@ namespace AppShelf
   </Grid>
   <ControlTemplate.Triggers>
    <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Circle' Property='Fill' Value='#B7D3FF'/></Trigger>
-   <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Circle' Property='Stroke' Value='#6094D4'/></Trigger>
    <Trigger Property='IsPressed' Value='True'><Setter TargetName='Circle' Property='Fill' Value='#88B8FF'/></Trigger>
    <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.45'/></Trigger>
   </ControlTemplate.Triggers>
  </ControlTemplate></Setter.Value></Setter>
 </Style>");
+            style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, FocusVisualStyleFor(Accent, 9)));
+            return style;
         }
 
         public static Style BottomCategoryButtonStyle()
         {
             Style style = new Style(typeof(Button), ButtonStyle());
             style.Setters.Add(new Setter(Control.TemplateProperty, ButtonTemplate(true)));
-            Trigger focused = new Trigger { Property = UIElement.IsKeyboardFocusWithinProperty, Value = true };
-            focused.Setters.Add(new Setter(Control.BorderBrushProperty, Accent));
-            style.Triggers.Add(focused);
             return style;
         }
 
@@ -2111,6 +2273,19 @@ namespace AppShelf
 
         private static Style CheckBoxStyle(bool readableDisabled = false)
         {
+            return BuildCheckBoxStyle(readableDisabled, Surface, BorderColor, Foreground, Secondary, Accent,
+                HoverLayer, PressedLayer);
+        }
+
+        internal static Style ThemedCheckBoxStyle(Brush surface, Brush border, Brush foreground,
+            Brush secondary, Brush accent, Brush hover, Brush pressed)
+        {
+            return BuildCheckBoxStyle(false, surface, border, foreground, secondary, accent, hover, pressed);
+        }
+
+        private static Style BuildCheckBoxStyle(bool readableDisabled, Brush surface, Brush border,
+            Brush foreground, Brush secondary, Brush accent, Brush hover, Brush pressed)
+        {
             ControlTemplate template = new ControlTemplate(typeof(CheckBox));
             FrameworkElementFactory line = new FrameworkElementFactory(typeof(StackPanel));
             line.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
@@ -2120,18 +2295,28 @@ namespace AppShelf
             frame.SetValue(FrameworkElement.WidthProperty, 18.0);
             frame.SetValue(FrameworkElement.HeightProperty, 18.0);
             frame.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
-            frame.SetValue(Border.BackgroundProperty, Surface);
-            frame.SetValue(Border.BorderBrushProperty, BorderColor);
+            frame.SetValue(Border.BackgroundProperty, surface);
+            frame.SetValue(Border.BorderBrushProperty, border);
             frame.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            FrameworkElementFactory layers = new FrameworkElementFactory(typeof(Grid));
+            FrameworkElementFactory state = new FrameworkElementFactory(typeof(Border));
+            state.Name = "CheckState";
+            state.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+            state.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            state.SetValue(UIElement.IsHitTestVisibleProperty, false);
+            layers.AppendChild(state);
             FrameworkElementFactory tick = new FrameworkElementFactory(typeof(TextBlock));
             tick.Name = "CheckTick";
             tick.SetValue(TextBlock.TextProperty, "✓");
             tick.SetValue(TextBlock.FontSizeProperty, 13.0);
             tick.SetValue(TextBlock.FontWeightProperty, FontWeights.Bold);
-            tick.SetValue(TextBlock.ForegroundProperty, Accent);
+            tick.SetValue(TextBlock.ForegroundProperty, accent);
             tick.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Center);
+            tick.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            tick.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
             tick.SetValue(FrameworkElement.VisibilityProperty, Visibility.Collapsed);
-            frame.AppendChild(tick);
+            layers.AppendChild(tick);
+            frame.AppendChild(layers);
             line.AppendChild(frame);
             FrameworkElementFactory label = new FrameworkElementFactory(typeof(ContentPresenter));
             label.SetValue(FrameworkElement.MarginProperty, new Thickness(9, 0, 0, 0));
@@ -2143,18 +2328,32 @@ namespace AppShelf
             template.VisualTree = line;
             Trigger checkedTrigger = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true };
             checkedTrigger.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "CheckTick"));
-            checkedTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, Accent, "CheckFrame"));
+            checkedTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, accent, "CheckFrame"));
             template.Triggers.Add(checkedTrigger);
+            MultiTrigger hoverTrigger = new MultiTrigger();
+            hoverTrigger.Conditions.Add(new Condition(UIElement.IsMouseOverProperty, true));
+            hoverTrigger.Conditions.Add(new Condition(UIElement.IsEnabledProperty, true));
+            hoverTrigger.Conditions.Add(new Condition(ToggleButton.IsCheckedProperty, false));
+            hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, hover, "CheckState"));
+            template.Triggers.Add(hoverTrigger);
+            MultiTrigger pressedTrigger = new MultiTrigger();
+            pressedTrigger.Conditions.Add(new Condition(ButtonBase.IsPressedProperty, true));
+            pressedTrigger.Conditions.Add(new Condition(UIElement.IsEnabledProperty, true));
+            pressedTrigger.Conditions.Add(new Condition(ToggleButton.IsCheckedProperty, false));
+            pressedTrigger.Setters.Add(new Setter(Border.BackgroundProperty, pressed, "CheckState"));
+            template.Triggers.Add(pressedTrigger);
             Trigger disabledTrigger = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
             disabledTrigger.Setters.Add(readableDisabled
-                ? new Setter(Control.ForegroundProperty, Secondary)
+                ? new Setter(Control.ForegroundProperty, secondary)
                 : new Setter(UIElement.OpacityProperty, 0.5));
             template.Triggers.Add(disabledTrigger);
             Style style = new Style(typeof(CheckBox));
-            style.Setters.Add(new Setter(Control.ForegroundProperty, Foreground));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, foreground));
             style.Setters.Add(new Setter(Control.FontSizeProperty, 12.0));
             style.Setters.Add(new Setter(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center));
             style.Setters.Add(new Setter(FrameworkElement.CursorProperty, Cursors.Hand));
+            style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, FocusVisualStyleFor(accent, 5, foreground)));
+            style.Setters.Add(new Setter(ToolTipService.ShowsToolTipOnKeyboardFocusProperty, true));
             style.Setters.Add(new Setter(Control.TemplateProperty, template));
             return style;
         }
@@ -2164,7 +2363,14 @@ namespace AppShelf
         // the native WPF Track reflects the value; keyboard/mouse/drag work normally.
         public static void StyleGroupOpacitySlider(Slider slider)
         {
-            ResourceDictionary resources = (ResourceDictionary)XamlReader.Parse(@"
+            StyleGroupOpacitySlider(slider, Brush("#67B8FF"), Brush("#34465F"), Brush("#FAFCFF"),
+                Brush("#6BB7FF"), Brush("#B5D9FF"), Brush("#D8EBFF"));
+        }
+
+        internal static void StyleGroupOpacitySlider(Slider slider, Brush fill, Brush track, Brush thumbFill,
+            Brush thumbStroke, Brush thumbHover, Brush thumbDrag)
+        {
+            string xaml = @"
 <ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
  xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
  xmlns:p='clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework'>
@@ -2180,20 +2386,20 @@ namespace AppShelf
       <p:Track.DecreaseRepeatButton>
        <RepeatButton Command='Slider.DecreaseLarge' Focusable='False'>
         <RepeatButton.Template><ControlTemplate TargetType='RepeatButton'>
-         <Border Background='#67B8FF' Height='4' CornerRadius='2' VerticalAlignment='Center'/>
+         <Border Background='__FILL__' Height='4' CornerRadius='2' VerticalAlignment='Center'/>
         </ControlTemplate></RepeatButton.Template>
        </RepeatButton>
       </p:Track.DecreaseRepeatButton>
       <p:Track.Thumb>
        <Thumb Width='16' Height='16'>
         <Thumb.Template><ControlTemplate TargetType='Thumb'>
-         <Ellipse x:Name='Dot' Fill='#FAFCFF' Stroke='#6BB7FF' StrokeThickness='2'/>
+         <Ellipse x:Name='Dot' Fill='__THUMB_FILL__' Stroke='__THUMB_STROKE__' StrokeThickness='2'/>
          <ControlTemplate.Triggers>
           <Trigger Property='IsMouseOver' Value='True'>
-           <Setter TargetName='Dot' Property='Stroke' Value='#B5D9FF'/>
+           <Setter TargetName='Dot' Property='Stroke' Value='__THUMB_HOVER__'/>
           </Trigger>
           <Trigger Property='IsDragging' Value='True'>
-           <Setter TargetName='Dot' Property='Fill' Value='#D8EBFF'/>
+           <Setter TargetName='Dot' Property='Fill' Value='__THUMB_DRAG__'/>
           </Trigger>
          </ControlTemplate.Triggers>
         </ControlTemplate></Thumb.Template>
@@ -2202,7 +2408,7 @@ namespace AppShelf
       <p:Track.IncreaseRepeatButton>
        <RepeatButton Command='Slider.IncreaseLarge' Focusable='False'>
         <RepeatButton.Template><ControlTemplate TargetType='RepeatButton'>
-         <Border Background='#34465F' Height='4' CornerRadius='2' VerticalAlignment='Center'/>
+         <Border Background='__TRACK__' Height='4' CornerRadius='2' VerticalAlignment='Center'/>
         </ControlTemplate></RepeatButton.Template>
        </RepeatButton>
       </p:Track.IncreaseRepeatButton>
@@ -2216,8 +2422,27 @@ namespace AppShelf
    </ControlTemplate>
   </Setter.Value></Setter>
  </Style>
-</ResourceDictionary>");
-            slider.Style = (Style)resources["OpacitySlider"];
+</ResourceDictionary>";
+            xaml = xaml.Replace("__FILL__", BrushHex(fill))
+                .Replace("__TRACK__", BrushHex(track))
+                .Replace("__THUMB_FILL__", BrushHex(thumbFill))
+                .Replace("__THUMB_STROKE__", BrushHex(thumbStroke))
+                .Replace("__THUMB_HOVER__", BrushHex(thumbHover))
+                .Replace("__THUMB_DRAG__", BrushHex(thumbDrag));
+            ResourceDictionary resources = (ResourceDictionary)XamlReader.Parse(xaml);
+            Style sliderStyle = (Style)resources["OpacitySlider"];
+            sliderStyle.Setters.Add(new Setter(Control.FocusVisualStyleProperty,
+                FocusVisualStyleFor(thumbStroke, 6, thumbHover)));
+            slider.Style = sliderStyle;
+        }
+
+        private static string BrushHex(Brush brush)
+        {
+            SolidColorBrush solid = brush as SolidColorBrush;
+            if (solid == null) return "#00000000";
+            Color color = solid.Color;
+            return String.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "#{0:X2}{1:X2}{2:X2}{3:X2}", color.A, color.R, color.G, color.B);
         }
 
         public static void StyleSettingsScroll(ScrollViewer viewer)

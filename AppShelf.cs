@@ -4481,7 +4481,8 @@ namespace AppShelf
             _statusPopup = new ToolTip {
                 Content = statusBackdrop, PlacementTarget = footer,
                 Placement = System.Windows.Controls.Primitives.PlacementMode.Top,
-                Padding = new Thickness(0), StaysOpen = true
+                Padding = new Thickness(0), StaysOpen = true, Tag = "StatusToolTip",
+                Background = Brushes.Transparent, BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0)
             };
             _statusMessageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             _statusMessageTimer.Tick += delegate
@@ -9655,6 +9656,9 @@ namespace AppShelf
             style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
             style.Setters.Add(new Setter(Control.BorderBrushProperty, Brushes.Transparent));
             style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(12, 8, 12, 7)));
+            style.Setters.Add(new Setter(Control.FocusVisualStyleProperty,
+                FluentUi.FocusVisualStyleFor(AccentBrush, 6)));
+            style.Setters.Add(new Setter(ToolTipService.ShowsToolTipOnKeyboardFocusProperty, true));
             ControlTemplate template = new ControlTemplate(typeof(TabItem));
             FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border));
             border.SetValue(Border.BorderThicknessProperty, new Thickness(0, 0, 0, 2));
@@ -10034,34 +10038,10 @@ namespace AppShelf
         }
 
         // Compact stepper chrome mirroring the shared button palette: a 6 DIP radius
-        // fits the small plate, hover raises the surface, press dims, disable fades.
+        // fits the small plate; hover/press use translucent overlays, disable fades.
         private static ControlTemplate StepButtonTemplate()
         {
-            ControlTemplate template = new ControlTemplate(typeof(Button));
-            FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border));
-            border.Name = "Chrome";
-            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
-            border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-            border.SetBinding(Border.BackgroundProperty,
-                new System.Windows.Data.Binding("Background") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
-            border.SetBinding(Border.BorderBrushProperty,
-                new System.Windows.Data.Binding("BorderBrush") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
-            FrameworkElementFactory content = new FrameworkElementFactory(typeof(ContentPresenter));
-            content.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-            content.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
-            border.AppendChild(content);
-            template.VisualTree = border;
-            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hover.Setters.Add(new Setter(Border.BackgroundProperty, FluentUi.SurfaceHover, "Chrome"));
-            template.Triggers.Add(hover);
-            // IsPressedProperty is inherited from ButtonBase and is reachable via Button.
-            Trigger pressed = new Trigger { Property = Button.IsPressedProperty, Value = true };
-            pressed.Setters.Add(new Setter(Border.OpacityProperty, 0.77, "Chrome"));
-            template.Triggers.Add(pressed);
-            Trigger disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
-            disabled.Setters.Add(new Setter(Border.OpacityProperty, 0.45, "Chrome"));
-            template.Triggers.Add(disabled);
-            return template;
+            return FluentUi.ButtonTemplate(false, 6);
         }
 
         // Keyboard control stays in the text input; the accent border marks which
