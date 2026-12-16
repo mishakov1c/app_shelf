@@ -1207,9 +1207,14 @@ public static class WorkoutJournalProbe
             List<Button> points = GraphPoints(graph);
             StatisticsChoiceContrast(w);
             double oldRight = Canvas.GetLeft(points[2]);
+            var viewport = (ScrollViewer)w.FindName("ChartScroll");
+            double oldWidth = viewport.ActualWidth;
             w.Width = 900; Drain(); w.UpdateLayout();
-            Check(Object.ReferenceEquals(points[2], GraphPoints(graph)[2]) && Canvas.GetLeft(points[2]) >= oldRight + 80 &&
-                Canvas.GetLeft(points[2]) - Canvas.GetLeft(points[0]) > 400,
+            double newRight = Canvas.GetLeft(points[2]);
+            Trace("short chart viewport " + oldWidth + " -> " + viewport.ActualWidth +
+                "; last point " + oldRight + " -> " + newRight);
+            Check(Object.ReferenceEquals(points[2], GraphPoints(graph)[2]) && newRight >= oldRight + 80 &&
+                newRight - Canvas.GetLeft(points[0]) > 400,
                 "short series stretches to the viewport on resize without rebuilding its keyboard points");
             Check(points.Count == 3 && Shows(graph,"3") && Shows(graph,"5") && Shows(graph,"4") &&
                 ((TextBlock)w.FindName("StatisticsPeriodTotals")).Text.Contains("7 подх. · 12 повт."),

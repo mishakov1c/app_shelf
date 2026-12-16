@@ -587,9 +587,8 @@ namespace AppShelf.Workouts
                     line.Points.Add(new Point(x, y));
                 });
             }
-            Action arrange = delegate {
+            Action<double> arrange = delegate(double available) {
                 if (progressBars != surface) return;
-                double available = viewport.ViewportWidth > 0 ? viewport.ViewportWidth : viewport.ActualWidth;
                 if (Double.IsInfinity(available) || Double.IsNaN(available)) available = 0;
                 double total = Math.Max(minimum, available - 2);
                 if (!Double.IsNaN(surface.Width) && Math.Abs(total - surface.Width) < 0.5) return;
@@ -599,9 +598,12 @@ namespace AppShelf.Workouts
                 line.Points.Clear();
                 for (int i = 0; i < layoutPoints.Count; i++) layoutPoints[i](left + width * (i + .5), width);
             };
-            viewport.SizeChanged += delegate { arrange(); };
-            viewport.Loaded += delegate { arrange(); };
-            arrange();
+            // SizeChanged runs before ScrollViewer.ViewportWidth is recalculated.
+            // The new outer width is authoritative here: the graph has no vertical
+            // scrollbar and reserves two DIPs inside that width.
+            viewport.SizeChanged += delegate(object sender, SizeChangedEventArgs e) { arrange(e.NewSize.Width); };
+            viewport.Loaded += delegate { arrange(viewport.ActualWidth); };
+            arrange(viewport.ActualWidth);
             progressBars.PreviewKeyDown += delegate(object sender, KeyEventArgs args)
             {
                 if (args.Key != Key.Left && args.Key != Key.Right) return;
