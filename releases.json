@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.9",
+      "body": "### Русский\r\n- Сработавшие, но не выполненные напоминания идут перед будущими. История и расписания остаются прежними.\r\n- Экспериментальный быстрый сигнал через ntfy удалён. Обычный облачный обмен продолжает работать.\r\n\r\n### English\r\n- Fired but unfinished reminders precede upcoming reminders. History and schedules are unchanged.\r\n- Removed the experimental ntfy wake. Normal cloud sync remains available.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2096640,
+          "digest": "sha256:94b0235a710709f4c21e1017433e0ba22b35c7629ba86e4483cb8c01b7401654",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.9/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23679,
+          "digest": "sha256:64dac0879519fecf89753eaede04a7f087acd071f276b35b9b578007b7643a29",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.9/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21082,
+          "digest": "sha256:3006346c209c515c44cede2ec0a181eb01b060e9c4244dc4ccd5076b28b6a8d9",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.9/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.8",
       "body": "### Русский\r\n- В главном окне теперь размываются только обои, и под панелями, и в свободном пространстве между ними.\r\n- Панели, кнопки, надписи и значки остаются чёткими. Плотность оттенка панелей и силу размытия обоев можно изменить отдельно в настройках главного окна.\r\n- Выбранные обои и настройки сохраняются при обновлении. Мини-панель и виджет рабочего стола не менялись.\r\n\r\n### English\r\n- In the main window, only the wallpaper is blurred, continuously beneath panels and through the gaps between them.\r\n- Panels, buttons, text and icons stay sharp. Adjust panel tint and wallpaper blur independently in the main-window settings.\r\n- The selected wallpaper and saved appearance settings are kept on upgrade. The mini panel and desktop widget are unchanged.",
       "draft": false,
