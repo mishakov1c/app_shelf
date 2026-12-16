@@ -21,10 +21,9 @@ namespace AppShelf.Workouts
                     "fill in the missing set or move later sets to the left.");
                 case Fault.Reps: return row + UiLanguage.T("число повторений должно быть целым, от 1 до 9999.",
                     "enter a whole number of repetitions from 1 to 9999.");
-                case Fault.Weight: return row + UiLanguage.T("вес в кг от 0,001 до 9999,999, не более 3 знаков после запятой. Можно не указывать.",
+                case Fault.Weight: return row + (error.Cell < 0 ? "" :
+                    UiLanguage.T("подход ", "set ") + (error.Cell + 1) + ": ") + UiLanguage.T("вес в кг от 0,001 до 9999,999, не более 3 знаков после запятой. Можно не указывать.",
                     "weight in kg: 0.001 to 9999.999, up to 3 decimal places, or leave empty.");
-                case Fault.Mixed: return row + UiLanguage.T("вес по подходам различается. Для нового подхода задайте общий вес или добавьте строку.",
-                    "sets have different weights. Enter a common weight or add another row.");
                 case Fault.Rest: return UiLanguage.T("Укажите отдых в мин:сек от 0:00 до 99:59, например 1:30, или оставьте поле пустым.",
                     "Enter rest as min:sec from 0:00 to 99:59, e.g. 1:30, or leave it blank.");
                 case Fault.Day: return UiLanguage.T("Укажите дату тренировки.", "Enter a valid workout date.");

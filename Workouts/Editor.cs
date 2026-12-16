@@ -213,6 +213,7 @@ namespace AppShelf.Workouts
         {
             if (unsaved || value.EditingId != null) PauseForDraft();
             draft = value;
+            lastSetRow = 0;
             dirty = unsaved;
             rendering = true;
             day.Text = LongDay(draft.Day);
@@ -285,7 +286,7 @@ namespace AppShelf.Workouts
                 Hint(text.ProblemText(p), true);
                 if (p.Fault == Fault.Rest) { rest.Focus(); rest.SelectAll(); }
                 else if (p.Row >= 0)
-                    FocusCell(p.Row, p.Fault == Fault.Weight || p.Fault == Fault.Mixed ? draft.Columns + 1 : p.Cell + 1);
+                    FocusCell(p.Row, p.Cell < 0 ? 0 : p.Cell * 2 + (p.Fault == Fault.Weight ? 2 : 1));
                 return;
             }
             catch (Exception) { Hint(text.ProblemText(new Problem(Fault.IO)), true); return; }
