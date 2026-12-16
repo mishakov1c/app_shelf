@@ -45,6 +45,7 @@ try {
     }
     $sources += @'
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -273,6 +274,43 @@ public static class IndependentAudit
         }
         finally { w.Close(); }
     }
+    private static void ReminderAttentionOrder()
+    {
+        MainWindow w = Open(UiLanguage.English);
+        try
+        {
+            DateTime real = DateTime.Now;
+            var first = Item("fired-oldest", false, "once", real.AddMinutes(-15));
+            first.ExplicitlyActive = true;
+            var child = Item("fired-child", false, "once", real.AddMinutes(-10));
+            child.ExplicitlyActive = true; child.ParentId = "future"; child.OccurrenceRepeat = "daily";
+            var future = Item("future", true, "daily", real.AddMinutes(10));
+            future.Favorite = true;
+            var snoozed = Item("snoozed", true, "once", real.AddMinutes(20));
+            var disabled = Item("disabled", false, "once", real.AddMinutes(-30));
+            disabled.ExplicitlyActive = false;
+            var done = Item("done-first", false, "once", real.AddMinutes(-60)); done.TaskCompleted = true;
+            var skipped = Item("explicit-skip", false, "once", real.AddMinutes(-70));
+            skipped.TaskSkipped = true; skipped.SkipReason = "manual";
+            Live(w).Reminders.AddRange(new[] { future, disabled, child, done, skipped, snoozed, first });
+            Call(w, "ToggleBottomModuleWindow", "reminders"); Drain();
+            Window list = (Window)Get(w, "_remindersWindow");
+            Click(Button(list, "Active")); Drain();
+            StackPanel rows = (StackPanel)Get(w, "_remindersList");
+            var visible = Controls<TextBlock>(rows).Where(t => t.Text.StartsWith("Audit ", StringComparison.Ordinal))
+                .Select(t => t.Text).ToArray();
+            Assert(visible.SequenceEqual(new[] { first.Title, child.Title, future.Title, snoozed.Title, disabled.Title }),
+                "Active must not put future armed rows ahead of fired unfinished rows: " + String.Join(", ", visible));
+            Assert(Live(w).Reminders.Find(x => x.Id == future.Id).Favorite && child.ParentId == future.Id,
+                "Presentation changed the favorite or occurrence identity");
+            Assert(MainWindow.ReminderAttentionRank(real, real, false, false, false) == 0 &&
+                MainWindow.ReminderAttentionRank(real.AddMinutes(1), real, false, false, false) == 1 &&
+                MainWindow.ReminderAttentionRank(real.AddMinutes(-1), real, true, false, false) == 3 &&
+                MainWindow.ReminderAttentionRank(real.AddMinutes(-1), real, false, true, false) == 4,
+                "Attention buckets changed at the schedule/past/explicit closure boundary");
+        }
+        finally { w.Close(); }
+    }
     private static void MyDayProjection()
     {
         DateTime day = new DateTime(2026, 12, 14); // Monday
@@ -306,7 +344,8 @@ public static class IndependentAudit
         rolled.Reminders.AddRange(new[] { missed, done });
         plan = MainWindow.BuildReminderPlan(rolled, day, null);
         Assert(plan.Days[0].Percent == 33 && plan.Days[0].Completed == 1 && plan.Days[0].Slots.Count == 3 &&
-            plan.Days[0].Slots[0].Completed && plan.Days[0].Slots[1].Skipped, "Skipped/same-time result or order incorrect");
+            plan.Days[0].Slots[0].Expected.Id == repeat.Id &&
+            plan.Days[0].Slots[1].Completed && plan.Days[0].Slots[2].Skipped, "Skipped/same-time result or order incorrect");
 
         ReminderItem hourly = Item("hour", true, "hourly", day.AddHours(9));
         hourly.RepeatHours = 2; hourly.QuietHoursEnabled = true; hourly.QuietStartHour = 22; hourly.QuietEndHour = 7;
@@ -2151,6 +2190,7 @@ public static class IndependentAudit
         Case("edit preserves occurrence parentId", EditOccurrence);
         Case("quick/custom intervals, validation, cancellation and save failure", Intervals);
         Case("history filters preserve all stored records", CleanupScopes);
+        Case("Active reminders sort fired unfinished due dates before upcoming, without changing favorites or identity", ReminderAttentionOrder);
         Case("My Day: projection, rollover, empty versus 0%, quiet time, moved slots and weekday masks", MyDayProjection);
         Case("My Day: Today/Week, completion, undo, isolation and narrow layout (RU)", delegate { MyDay(UiLanguage.Russian); });
         Case("My Day: Today/Week, completion, undo, isolation and narrow layout (EN)", delegate { MyDay(UiLanguage.English); });

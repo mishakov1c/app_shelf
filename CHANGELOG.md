@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+- В напоминаниях сработавшие, но не выполненные дела идут перед будущими. Завершённые не смешиваются с активными.
+- Fired but unfinished reminders now precede upcoming ones. Completed items stay separate from active ones.
+
 ## [2.36.0-beta.6] — 2026-12-16
 
 ### Русский

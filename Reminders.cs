@@ -2785,13 +2785,46 @@ namespace AppShelf
             return day.Date.AddDays(-ReminderStore.WeekdayIndex(day.DayOfWeek));
         }
 
-        private static int ComparePlanSlots(PlanSlot x, PlanSlot y)
+        // Presentation only: Active means a notification is armed, not that the
+        // task is unfinished. In particular, delivered one-offs and detached
+        // occurrences keep their own due time after their notification fires.
+        internal static int ReminderAttentionRank(DateTime due, DateTime now,
+            bool completed, bool skipped, bool disabled)
         {
-            int byTime = x.Due.CompareTo(y.Due);
-            return byTime != 0 ? byTime : String.CompareOrdinal(x.Expected.Id, y.Expected.Id);
+            if (skipped) return 4;
+            if (completed) return 3;
+            if (disabled || due == DateTime.MinValue) return 2;
+            return due <= now ? 0 : 1;
         }
 
-        internal static ReminderPlan BuildReminderPlan(ReminderDocument document, DateTime today, DateTime? week)
+        private static int CompareReminderAttention(DateTime left, string leftId, int leftRank,
+            DateTime right, string rightId, int rightRank)
+        {
+            int order = leftRank.CompareTo(rightRank);
+            if (order == 0) order = left.CompareTo(right);
+            return order != 0 ? order : String.CompareOrdinal(leftId, rightId);
+        }
+
+        private static int ComparePlanSlots(PlanSlot x, PlanSlot y, DateTime now)
+        {
+            return CompareReminderAttention(x.Due, ReminderWidgetEntryId(x),
+                ReminderAttentionRank(x.Due, now, x.Completed, x.Skipped, x.Expected.ExplicitlyActive == false),
+                y.Due, ReminderWidgetEntryId(y),
+                ReminderAttentionRank(y.Due, now, y.Completed, y.Skipped, y.Expected.ExplicitlyActive == false));
+        }
+
+        private static int CompareActiveReminders(ReminderItem x, ReminderItem y, DateTime now)
+        {
+            DateTime a, b;
+            ReminderStore.TryParse(x.DueLocal, out a);
+            ReminderStore.TryParse(y.DueLocal, out b);
+            return CompareReminderAttention(a, x.Id, ReminderAttentionRank(a, now,
+                ReminderStore.IsTaskCompleted(x), x.TaskSkipped, x.ExplicitlyActive == false),
+                b, y.Id, ReminderAttentionRank(b, now,
+                ReminderStore.IsTaskCompleted(y), y.TaskSkipped, y.ExplicitlyActive == false));
+        }
+
+        internal static ReminderPlan BuildReminderPlan(ReminderDocument document, DateTime today, DateTime? week, DateTime? attentionNow = null)
         {
             today = today.Date;
             DateTime first = week.HasValue ? PlanMonday(week.Value) : today;
@@ -2835,8 +2868,10 @@ namespace AppShelf
                     }
                 }
             }
-            foreach (PlanDay day in plan.Days) day.Slots.Sort(ComparePlanSlots);
-            plan.Overdue.Sort(ComparePlanSlots);
+            DateTime now = attentionNow ?? today;
+            Comparison<PlanSlot> compare = (x, y) => ComparePlanSlots(x, y, now);
+            foreach (PlanDay day in plan.Days) day.Slots.Sort(compare);
+            plan.Overdue.Sort(compare);
             return plan;
         }
 
@@ -4420,7 +4455,7 @@ namespace AppShelf
             }
             bool week = _reminderView == ReminderView.Week;
             ReminderPlan plan = BuildReminderPlan(_reminderDocument, today,
-                week ? (_planWeek ?? PlanMonday(today)) : (DateTime?)null);
+                week ? (_planWeek ?? PlanMonday(today)) : (DateTime?)null, DateTime.Now);
             if (week) { RenderReminderWeek(plan); return; }
             PlanDay day = plan.Days[0];
             AddPlanDayHeader(day, false);
@@ -4566,6 +4601,7 @@ namespace AppShelf
                     (_reminderHistoryFilter == 1 && !item.TaskSkipped) ||
                     (_reminderHistoryFilter == 2 && item.TaskSkipped);
             });
+            DateTime attentionNow = DateTime.Now;
             reminders.Sort(delegate(ReminderItem x, ReminderItem y)
             {
                 if (_showReminderHistory)
@@ -4573,8 +4609,7 @@ namespace AppShelf
                     int order = String.CompareOrdinal(y.DueLocal, x.DueLocal);
                     return order != 0 ? order : String.CompareOrdinal(x.Id, y.Id);
                 }
-                if (x.Active != y.Active) return x.Active ? -1 : 1;
-                return String.CompareOrdinal(x.DueLocal, y.DueLocal);
+                return CompareActiveReminders(x, y, attentionNow);
             });
             if (reminders.Count == 0)
             {
