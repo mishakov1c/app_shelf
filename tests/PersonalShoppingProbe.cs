@@ -26,9 +26,19 @@ internal static class PersonalShoppingProbe
     private static void Capture(PersonalWindow window, string name)
     {
         window.UpdateLayout();
-        var target = new RenderTargetBitmap((int)((FrameworkElement)window.Content).ActualWidth,
-            (int)((FrameworkElement)window.Content).ActualHeight, 96, 96, PixelFormats.Pbgra32);
-        target.Render((FrameworkElement)window.Content);
+        var content = (FrameworkElement)window.Content;
+        double width = Math.Ceiling(content.ActualWidth + content.Margin.Left + content.Margin.Right);
+        double height = Math.Ceiling(content.ActualHeight + content.Margin.Top + content.Margin.Bottom);
+        var frame = new DrawingVisual();
+        using (var dc = frame.RenderOpen())
+        {
+            dc.DrawRectangle(window.Background, null, new Rect(0, 0, width, height));
+            dc.DrawRectangle(new VisualBrush(content) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute,
+                Viewbox = new Rect(0, 0, content.ActualWidth, content.ActualHeight) }, null,
+                new Rect(content.Margin.Left, content.Margin.Top, content.ActualWidth, content.ActualHeight));
+        }
+        var target = new RenderTargetBitmap((int)width, (int)height, 96, 96, PixelFormats.Pbgra32);
+        target.Render(frame);
         var png = new PngBitmapEncoder();
         png.Frames.Add(BitmapFrame.Create(target));
         using (var bytes = new MemoryStream()) {
@@ -65,6 +75,11 @@ internal static class PersonalShoppingProbe
         entry.RaiseEvent(enter);
         Check(enter.Handled);
         w.UpdateLayout();
+        var sync = Find<Button>(w, x => System.Windows.Automation.AutomationProperties.GetName(x) == "Shopping lists sync");
+        Check(sync != null && sync.ToolTip as string == "On this device");
+        var right = ((FrameworkElement)w.Content).ActualWidth;
+        Check(sync.TranslatePoint(new Point(sync.ActualWidth, 0), (UIElement)w.Content).X <= right);
+        Check(add.TranslatePoint(new Point(add.ActualWidth, 0), (UIElement)w.Content).X <= right);
         Check(store.Snapshot().Lists[1].Items.Last().Title == "Apples");
         var purchased = Find<CheckBox>(w, x => System.Windows.Automation.AutomationProperties.GetName(x) == "Bread");
         Check(purchased != null);

@@ -144,6 +144,14 @@ internal static class ShoppingExchangeV2Probe
         var valid = pending.First();
         string duplicate = EventWire.Utf8.GetString(valid.Value).Insert(1, "\"schemaVersion\":2,");
         Fails(delegate { EventWire.Read(valid.Key, EventWire.Utf8.GetBytes(duplicate), space); }, "Duplicate JSON key accepted.");
+        var conflictBoard = new LocalBoard { Link = new ShoppingLink { Space = space, Proof = new String('b', 64), Enabled = true } };
+        foreach (var entry in pending)
+            conflictBoard.Link.Events.Add(new PendingShopping { Name = entry.Key, Json = EventWire.Utf8.GetString(entry.Value), Confirmed = true });
+        var orderConflict = ShoppingGraph.Project(space, JournalLocal.Read(conflictBoard.Link)).Conflicts.Single(c => c.Field == "place");
+        JournalLocal.Resolve(conflictBoard, orderConflict, orderConflict.EventIds[0]);
+        Check(!ShoppingGraph.Project(space, JournalLocal.Read(conflictBoard.Link)).Conflicts.Any(c => c.Field == "place"),
+            "Explicit placement choice was not persisted.");
+        Fails(() => JournalLocal.Resolve(conflictBoard, orderConflict, orderConflict.EventIds[1]), "Stale choice was applied.");
         DurableOutbox(args[1], space, json);
         Console.WriteLine("PASS 4 shared shopping-v2 cases and reversed delivery; conditional write, replay and immutable inventory guards.");
     }

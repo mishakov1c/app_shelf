@@ -21,7 +21,7 @@ namespace AppShelf
             }
             catch (Exception) { }
             shoppingWindow = new Shopping.PersonalWindow(ConfigStore.DirectoryPath,
-                UiLanguage.T("ru", "en") == "en", light) { Owner = this };
+                UiLanguage.T("ru", "en") == "en", light, null, Shopping.ShoppingConnection.Capture) { Owner = this };
             shoppingWindow.Closed += delegate { shoppingWindow = null; };
             shoppingWindow.Show();
         }

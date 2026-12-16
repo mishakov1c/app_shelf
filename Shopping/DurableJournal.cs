@@ -22,6 +22,16 @@ namespace AppShelf.Shopping
         [DataMember] internal List<PendingShopping> Events = new List<PendingShopping>();
     }
 
+    internal sealed class ShoppingSession
+    {
+        internal readonly string Space, Proof;
+        internal readonly IShoppingFolderV2 Folder;
+        internal ShoppingSession(string space, string proof, IShoppingFolderV2 folder)
+        { Space = space; Proof = proof; Folder = folder; }
+        internal bool Matches(ShoppingLink link)
+        { return link != null && Space == link.Space && Proof == link.Proof; }
+    }
+
     internal static class JournalLocal
     {
         private static readonly StringComparer Ordinal = StringComparer.Ordinal;
@@ -175,18 +185,41 @@ namespace AppShelf.Shopping
                 captured.Events.Where(x => !x.Confirmed).ToDictionary(x => x.Name, x => EventWire.Utf8.GetBytes(x.Json), Ordinal));
         }
 
-        internal static void Accept(LocalBoard board, string expectedRevision, ShoppingExchangeResult result)
+        internal static void Resolve(LocalBoard board, ShoppingChoice expected, string eventId)
         {
-            if (board.Link == null || !board.Link.Enabled || board.Revision != expectedRevision)
-                throw new IOException("Shopping changed during exchange; retry the same events.");
+            if (board.Link == null || !board.Link.Enabled) throw new IOException("Shopping sync is disabled.");
+            var events = Read(board.Link);
+            var projection = ShoppingGraph.Project(board.Link.Space, events);
+            bool exact = projection.Conflicts.Any(c => c.List == expected.List && c.Item == expected.Item &&
+                c.Field == expected.Field && c.EventIds.SequenceEqual(expected.EventIds));
+            if (!exact || !expected.EventIds.Contains(eventId, Ordinal)) throw new IOException("Shopping conflict changed.");
+            var chosen = events.Single(e => e.Id == eventId);
+            string field = expected.Field;
+            bool? deleted = field == "deleted" ? chosen.Deleted :
+                field == "delete/edit" ? (bool?)(chosen.Deleted == true) : null;
+            new Writer(board.Link).Add(expected.List, expected.Item, field == "title" ? chosen.Title : null,
+                field == "quantity" ? chosen.Quantity : null, field == "purchased" ? chosen.Purchased : null,
+                deleted, field == "place" ? chosen.Placement : null);
+            UpdateVisible(board, ShoppingGraph.Project(board.Link.Space, Read(board.Link)).Board);
+        }
+
+        private static void UpdateVisible(LocalBoard board, LocalBoard projected)
+        {
             var collapsed = board.Lists.ToDictionary(x => x.Id, x => x.Collapsed, Ordinal);
-            board.Lists = result.Projection.Board.Lists;
+            board.Lists = projected.Lists;
             foreach (var list in board.Lists)
             {
                 bool value;
                 if (collapsed.TryGetValue(list.Id, out value)) list.Collapsed = value;
             }
             if (!board.Lists.Any(l => l.Id == board.SelectedId)) board.SelectedId = board.Lists.Select(l => l.Id).FirstOrDefault();
+        }
+
+        internal static void Accept(LocalBoard board, string expectedRevision, ShoppingExchangeResult result)
+        {
+            if (board.Link == null || !board.Link.Enabled || board.Revision != expectedRevision)
+                throw new IOException("Shopping changed during exchange; retry the same events.");
+            UpdateVisible(board, result.Projection.Board);
             board.Link.Events = result.Objects.OrderBy(x => x.Key, Ordinal).Select(x => new PendingShopping {
                 Name = x.Key, Json = EventWire.Utf8.GetString(x.Value), Confirmed = true }).ToList();
         }

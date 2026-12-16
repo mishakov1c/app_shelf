@@ -5,13 +5,8 @@ using System.Security.Cryptography;
 
 namespace AppShelf.Shopping
 {
-    internal sealed class ShoppingConnection
+    internal static class ShoppingConnection
     {
-        internal readonly string Space, Proof;
-        internal readonly IShoppingFolderV2 Folder;
-        private ShoppingConnection(string space, string proof, IShoppingFolderV2 folder)
-        { Space = space; Proof = proof; Folder = folder; }
-
         private static Tuple<string, string> Binding(string profile)
         {
             if (profile != ConfigStore.DirectoryPath) return null;
@@ -32,7 +27,7 @@ namespace AppShelf.Shopping
 
         // Call only after an explicit local shopping sync action. Capture itself
         // reads local settings and binding only; no provider is contacted.
-        internal static ShoppingConnection Capture()
+        internal static ShoppingSession Capture()
         {
             string profile = ConfigStore.DirectoryPath;
             ReminderSyncSettings settings = ReminderSyncSettings.Load();
@@ -55,7 +50,7 @@ namespace AppShelf.Shopping
                     live.FolderUrl == settings.FolderUrl && live.Username == settings.Username &&
                     live.ProtectedPassword == settings.ProtectedPassword && binding.Equals(Binding(profile));
             };
-            return new ShoppingConnection(binding.Item1, proof, new ShoppingCloudFolder(settings, current, delegate {
+            return new ShoppingSession(binding.Item1, proof, new ShoppingCloudFolder(settings, current, delegate {
                 if (parent == null) parent = settings.CreateStore();
                 return ReminderSyncSpace.Decode(parent.Read(ReminderSyncSpace.ObjectName)).SpaceId;
             }));
