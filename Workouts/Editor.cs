@@ -40,6 +40,7 @@ namespace AppShelf.Workouts
         private Draft draft;
         private enum Pane { Workout, History, Progress, Cloud }
         private Pane pane;
+        private Pane lastDiaryPane = Pane.Workout;
         private bool dirty, rendering;
         private TElement Get<TElement>(string name) where TElement : class { return (TElement)Window.FindName(name); }
         private Brush Color(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
@@ -89,7 +90,8 @@ namespace AppShelf.Workouts
             calendarButton.Click += delegate { ShowCalendar(calendarButton); };
             On("WorkoutTab", UiLanguage.T("Тренировка", "Workout"), delegate { Switch(Pane.Workout); });
             On("HistoryTab", UiLanguage.T("История", "History"), delegate { Switch(Pane.History); });
-            On("ProgressTab", UiLanguage.T("Прогресс", "Progress"), delegate { Switch(Pane.Progress); });
+            On("DiaryEntryTab", UiLanguage.T("Дневник", "Diary"), delegate { Switch(lastDiaryPane); });
+            On("ProgressTab", UiLanguage.T("Статистика", "Statistics"), delegate { Switch(Pane.Progress); });
             PrepareProgress();
             PrepareCloud(selected);
             On("AddRowButton", UiLanguage.T("+ Упражнение", "+ Exercise"), AddRow);
@@ -230,7 +232,19 @@ namespace AppShelf.Workouts
 
         private void Switch(Pane next)
         {
+            if (pane == Pane.Progress && next != Pane.Progress)
+            {
+                LeaveProgress();
+                Get<Border>("WorkoutNavigation").Background = Color("#0D1724");
+                Get<Border>("WorkoutNavigation").BorderBrush = Color("#31435B");
+                Get<TextBlock>("WorkoutBrandText").Foreground = Color("#A5BBD4");
+            }
             pane = next;
+            if (next == Pane.Workout || next == Pane.History) lastDiaryPane = next;
+            bool statisticsOpen = next == Pane.Progress;
+            Get<Button>("DiaryEntryTab").Visibility = statisticsOpen ? Visibility.Visible : Visibility.Collapsed;
+            Get<Button>("WorkoutTab").Visibility = Get<Button>("HistoryTab").Visibility =
+                statisticsOpen ? Visibility.Collapsed : Visibility.Visible;
             bool workout = next == Pane.Workout;
             Get<Grid>("WorkoutPane").Visibility = workout ? Visibility.Visible : Visibility.Collapsed;
             Get<StackPanel>("Actions").Visibility = workout ? Visibility.Visible : Visibility.Collapsed;

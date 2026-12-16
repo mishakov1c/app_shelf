@@ -102,17 +102,18 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <Grid>
-            <Border CornerRadius="9" Padding="3" HorizontalAlignment="Left" BorderThickness="1" BorderBrush="#31435B" Background="#0D1724">
+            <Border Name="WorkoutNavigation" CornerRadius="9" Padding="3" HorizontalAlignment="Left" BorderThickness="1" BorderBrush="#31435B" Background="#0D1724">
                 <StackPanel Orientation="Horizontal">
+                    <Button Name="DiaryEntryTab" Width="120" Visibility="Collapsed"/>
                     <Button Name="WorkoutTab" Width="120"/>
                     <Button Name="HistoryTab" Width="104" Margin="3,0,0,0"/>
-                    <Button Name="ProgressTab" Width="112" Margin="3,0,0,0"/>
+                    <Button Name="ProgressTab" Width="124" Margin="3,0,0,0"/>
                     <Button Name="CloudTab" Width="108" Margin="3,0,0,0"/>
                 </StackPanel>
             </Border>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Image Name="JournalMark" Width="49" Height="27" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
-                <TextBlock Text="AppShelf" Foreground="#A5BBD4" Margin="9,0,0,0" VerticalAlignment="Center"/>
+                <TextBlock Name="WorkoutBrandText" Text="AppShelf" Foreground="#A5BBD4" Margin="9,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
         </Grid>
         <Grid Name="WorkoutPane" Grid.Row="1" Margin="0,14,0,0">
@@ -241,86 +242,7 @@
                 </ListBox.ItemTemplate>
             </ListBox>
         </Grid>
-        <Grid Name="ProgressPane" Grid.Row="1" Margin="0,14,0,10" Visibility="Collapsed">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-            </Grid.RowDefinitions>
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                    <TextBlock Name="ProgressCount" FontWeight="SemiBold" FontSize="18" TextWrapping="Wrap"/>
-                    <TextBlock Name="ProgressRange" FontSize="13" Foreground="#BBD0E8" Margin="0,2,0,0"/>
-                </StackPanel>
-                <ComboBox Name="ProgressExercise" Grid.Column="1" Width="265" MinHeight="35"
-                          VerticalAlignment="Center" IsTextSearchEnabled="True"/>
-            </Grid>
-            <TextBlock Name="ProgressEmpty" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
-                       Margin="16,8" TextAlignment="Center" Foreground="#C4D5E9" TextWrapping="Wrap" FontSize="16"/>
-            <Grid Grid.Row="1" Name="ProgressContent" Visibility="Collapsed">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                </Grid.RowDefinitions>
-                <Border Background="#172335" BorderBrush="#344A63" BorderThickness="1" CornerRadius="9" Padding="12,7" Margin="0,9,0,6">
-                    <StackPanel>
-                        <TextBlock Name="ChartHeading" Foreground="#C4D5E9" FontSize="13" FontWeight="SemiBold"/>
-                        <ScrollViewer Name="ChartScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
-                                      HorizontalContentAlignment="Stretch" Margin="0,3,0,0">
-                            <UniformGrid Name="ProgressBars" Rows="1"/>
-                        </ScrollViewer>
-                    </StackPanel>
-                </Border>
-                <Grid Grid.Row="1" Margin="12,0,12,4">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="128"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Name="ProgressDateTitle" Foreground="#B2C7E0" FontSize="13"/>
-                    <TextBlock Name="ProgressSetsTitle" Grid.Column="1" Foreground="#B2C7E0" FontSize="13"/>
-                    <TextBlock Name="ProgressTotalTitle" Grid.Column="2" Foreground="#B2C7E0" FontSize="13"/>
-                </Grid>
-                <ListBox Name="ProgressDetails" Grid.Row="2" Background="Transparent" BorderThickness="0" Foreground="#EAF3FF"
-                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
-                         ScrollViewer.CanContentScroll="True" VirtualizingPanel.ScrollUnit="Pixel"
-                         VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
-                    <ListBox.ItemContainerStyle>
-                        <Style TargetType="ListBoxItem">
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                            <Setter Property="Focusable" Value="False"/>
-                            <Setter Property="Template">
-                                <Setter.Value>
-                                    <ControlTemplate TargetType="ListBoxItem">
-                                        <ContentPresenter HorizontalAlignment="Stretch"/>
-                                    </ControlTemplate>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </ListBox.ItemContainerStyle>
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Border Background="#1B293D" CornerRadius="6" Padding="12,7" Margin="0,0,0,4">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="128"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{Binding When}" TextWrapping="Wrap" Foreground="#C4D5E9" FontSize="13" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding Sets}" TextWrapping="Wrap" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="2" Text="{Binding Reps}" FontWeight="SemiBold" Foreground="#A2D8FF" VerticalAlignment="Center"/>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-            </Grid>
-        </Grid>
+        <Grid Name="ProgressPane" Grid.Row="1" Margin="0,14,0,10" Visibility="Collapsed"/>
         <Grid Name="CloudPane" Grid.Row="1" Margin="0,14,0,10" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>

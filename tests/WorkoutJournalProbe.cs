@@ -88,6 +88,12 @@ public static class WorkoutJournalProbe
     private static void Click(Window window, string name)
     {
         Trace("click " + name);
+        if ((name == "WorkoutTab" || name == "HistoryTab") &&
+            !((Button)window.FindName(name)).IsVisible)
+        {
+            Click((Button)window.FindName("DiaryEntryTab"));
+            Drain();
+        }
         Click((Button)window.FindName(name));
         Drain();
         window.UpdateLayout();
@@ -284,23 +290,36 @@ public static class WorkoutJournalProbe
         return Visual<TextBlock>(container).Any(block => block.IsVisible && block.Text.Contains(label));
     }
 
+    private static void ExerciseStatistics(Window window)
+    {
+        Click(window, "ProgressTab");
+        Click(window, "StatsExercisesButton");
+    }
+
+    private static List<Button> GraphPoints(Panel chart)
+    {
+        return chart.Children.OfType<Button>().ToList();
+    }
+
     private static void CheckProgress(Window w)
     {
         double width = w.Width, height = w.Height;
         w.Width = 720; w.Height = 460;
-        Click(w, "ProgressTab");
+        ExerciseStatistics(w);
         ComboBox choice = (ComboBox)w.FindName("ProgressExercise");
         Panel bars = (Panel)w.FindName("ProgressBars");
         ListBox details = (ListBox)w.FindName("ProgressDetails");
         Check(choice.Items.Count == 2 && (string)choice.SelectedItem == "Synthetic-A" &&
-            ((TextBlock)w.FindName("ProgressCount")).Text == "Тренировок за 30 дней: 1", "saved workouts only in the rolling calendar range");
-        Check(bars.IsVisible && bars.Children.Count == 1 && Shows(bars, "162") &&
-            Shows(bars, DateTime.Today.ToString("dd.MM")) && Visual<TextBlock>(bars).All(t => t.ActualHeight > 10 && t.ActualWidth > 5),
-            "readable daily sum and date on a compact window");
-        Check(details.ActualHeight >= 30 && details.Items.Count == 1 && Shows(details, "47  ·  31  ·  41  ·  43") &&
+            ((TextBlock)w.FindName("ProgressCount")).Text == "1", "saved workouts only in this calendar month");
+        Check(bars.IsVisible && GraphPoints(bars).Count == 1 && Shows(bars, "162") &&
+            Shows(bars, DateTime.Today.ToString("dd.MM")) && Visual<TextBlock>(bars).Where(t => t.Text != "●").All(t => t.ActualHeight > 10),
+            "readable session sum and date on a compact window");
+        Check(details.ActualHeight >= 30 && details.Items.Count == 1 && Shows(details, "1) 47") && Shows(details, "4) 43") &&
             Shows(details, "2,345 кг") && Shows(details, "162"), "compact details show individual sets, recorded kg and total");
         choice.SelectedItem = "Synthetic-B"; Drain(); w.UpdateLayout();
-        Check(Shows(bars, "66") && Shows(details, "29  ·  37") && !Shows(details, "кг"), "changing selection refreshes totals; no inferred kg");
+        bars = (Panel)w.FindName("ProgressBars"); details = (ListBox)w.FindName("ProgressDetails");
+        Check(Shows(bars, "66") && Shows(details, "1) 29") && Shows(details, "2) 37") &&
+            !((Button)w.FindName("StatsMetricWeight")).IsEnabled, "changing selection refreshes totals; no inferred weight for the exercise");
         choice.SelectedItem = "Synthetic-A";
         w.Width = width; w.Height = height;
         Click(w, "HistoryTab");
@@ -315,15 +334,22 @@ public static class WorkoutJournalProbe
         Click(w, "SaveButton"); Click(w, "NewButton");
         Cell(w, 0, 0).Text = "example x"; Cell(w, 0, 1).Text = "73";
         Cell(w, 0, 4).Text = "2.75";
-        Click(w, "SaveButton"); Click(w, "ProgressTab");
+        Click(w, "SaveButton"); ExerciseStatistics(w);
+        ComboBox exercise = (ComboBox)w.FindName("ProgressExercise");
+        exercise.SelectedItem = exercise.Items.Cast<string>().First(label => label.Equals("Example X", StringComparison.OrdinalIgnoreCase));
+        Drain(); w.UpdateLayout();
         ListBox details = (ListBox)w.FindName("ProgressDetails");
         Panel bars = (Panel)w.FindName("ProgressBars");
-        Check(((TextBlock)w.FindName("ProgressCount")).Text == "Workouts in 30 days: 2" &&
-            ((ComboBox)w.FindName("ProgressExercise")).Items.Count == 3 && bars.Children.Count == 1 && Shows(bars, "144"),
-            "English progress combines same-day reps across normalized historical names only");
-        Check(details.Items.Count == 2 && Shows(details, "1/2") && Shows(details, "2/2") && Shows(details, "71")
-            && Shows(details, "73") && Shows(details, "1.25 kg") && Shows(details, "2.75 kg"),
-            "same-day workouts each retain their recorded sets and different weights");
+        List<Button> points = GraphPoints(bars);
+        Check(((TextBlock)w.FindName("ProgressCount")).Text == "2" &&
+            exercise.Items.Count == 3 && points.Count == 2 && Shows(bars, "71") && Shows(bars, "73") && !Shows(bars, "144"),
+            "English statistics has two separate points for normalized exercise on the same day");
+        Click(points.Single(p => AutomationProperties.GetName(p).Contains(": 71"))); Drain(); w.UpdateLayout();
+        Check(details.Items.Count == 1 && Shows(details, "71") && Shows(details, "1.25 kg") && !Shows(details, "2.75 kg"),
+            "first same-day point selects only the first exact workout");
+        Click(points.Single(p => AutomationProperties.GetName(p).Contains(": 73"))); Drain(); w.UpdateLayout();
+        Check(details.Items.Count == 1 && Shows(details, "73") && Shows(details, "2.75 kg") && !Shows(details, "1.25 kg"),
+            "second same-day point switches to its recorded sets and weight");
     }
 
     private static void DenseChart(Window w)
@@ -338,17 +364,19 @@ public static class WorkoutJournalProbe
             Cell(w, 0, 1).Text = (i * 3).ToString();
             Click(w, "SaveButton");
         }
-        Click(w, "ProgressTab");
+        ExerciseStatistics(w);
+        Click(w, "StatsPeriodAll");
         ScrollViewer chart = (ScrollViewer)w.FindName("ChartScroll");
         Panel bars = (Panel)w.FindName("ProgressBars");
         ListBox list = (ListBox)w.FindName("ProgressDetails");
-        Check(bars.Children.Count == 13 && list.Items.Count == 14 && list.ActualHeight >= 30 && chart.ScrollableWidth > 0 &&
-            bars.Children.Cast<FrameworkElement>().All(column => column.ActualWidth >= 56),
-            "compact chart scrolls instead of compressing training-day labels and session details");
+        List<Button> points = GraphPoints(bars);
+        Check(points.Count == 14 && list.Items.Count == 1 && list.ActualHeight >= 30 && chart.ScrollableWidth > 0 &&
+            points.All(button => button.ActualWidth >= 26),
+            "compact chart scrolls rather than combining or squeezing sessions");
         chart.ScrollToLeftEnd(); Drain();
-        Check(chart.HorizontalOffset == 0 && Shows(bars.Children[0], "36"), "oldest training day accessible");
+        Check(chart.HorizontalOffset == 0 && AutomationProperties.GetName(points[0]).Contains("36"), "oldest training session accessible");
         chart.ScrollToRightEnd(); Drain();
-        Check(chart.HorizontalOffset > 0 && Shows(bars.Children[12], "144"), "newest training day accessible");
+        Check(chart.HorizontalOffset > 0 && points.Skip(12).Any(p => AutomationProperties.GetName(p).Contains(": 73")), "newest training session accessible");
     }
 
     // Only the account/provider dependency is in memory. The entry point, WPF
@@ -773,6 +801,14 @@ public static class WorkoutJournalProbe
             "explicit opt-out preserves both histories");
         Check(copies().Length == 1 && File.ReadAllBytes(copies()[0]).SequenceEqual(original),
             "resolution, offline edit, retry and disconnect retain the first copy");
+        ExerciseStatistics(w); Click(w,"StatsPeriodAll");
+        ComboBox synced = (ComboBox)w.FindName("ProgressExercise");
+        synced.SelectedItem = synced.Items.Cast<string>().Single(x => x == "Remote-A");
+        Drain(); w.UpdateLayout();
+        Check(GraphPoints((Panel)w.FindName("ProgressBars")).Any(b =>
+            AutomationProperties.GetName(b).Contains(": 89")),
+            "saved synchronized and explicitly resolved records drive the same statistics chart");
+
         string archive = Path.Combine(Folder,"after-sync.zip");
         BackupStore.ExportAll(archive,Read(),new ReminderDocument());
         using (ZipArchive zip = new ZipArchive(File.OpenRead(archive),ZipArchiveMode.Read))
@@ -886,7 +922,7 @@ public static class WorkoutJournalProbe
             "original Tabata mark loaded from the executable");
         TextBox rest = (TextBox)w.FindName("RestEditor");
         Check(rest.IsVisible && rest.Text == "" && (string)rest.Tag == "мин:сек", "rest is optional on a blank workout");
-        Click(w, "ProgressTab");
+        ExerciseStatistics(w);
         Check(((TextBlock)w.FindName("ProgressEmpty")).IsVisible &&
             ((TextBlock)w.FindName("ProgressEmpty")).Text.Contains("нет сохранённых") &&
             !((ComboBox)w.FindName("ProgressExercise")).IsVisible && !File.Exists(FilePath), "empty progress creates no journal");
@@ -915,15 +951,15 @@ public static class WorkoutJournalProbe
             History(w, "edit", "23").IsVisible, "workout saved to local history");
         Check(original.Contains("\"restSeconds\":90") && Shows((ListBox)w.FindName("HistoryList"), "Отдых: 1:30"),
             "rest shown in saved history in minutes and seconds");
-        Click(w, "ProgressTab");
-        Check(((TextBlock)w.FindName("ProgressCount")).Text.EndsWith(": 0") &&
-            ((TextBlock)w.FindName("ProgressEmpty")).Text.Contains("30 дней") &&
+        ExerciseStatistics(w);
+        Check(((TextBlock)w.FindName("ProgressCount")).Text == "0" &&
+            ((TextBlock)w.FindName("ProgressEmpty")).Text.Contains("выбранный период") &&
             !((Panel)w.FindName("ProgressBars")).IsVisible, "old exercise has an explicit empty-period message");
         Click(w, "WorkoutTab");
         Click(w, "RepeatButton");
         Check(rest.Text == "1:30", "repeat includes rest in editable draft");
-        Click(w, "ProgressTab");
-        Check(((TextBlock)w.FindName("ProgressCount")).Text.EndsWith(": 0") && File.ReadAllText(FilePath) == original,
+        ExerciseStatistics(w);
+        Check(((TextBlock)w.FindName("ProgressCount")).Text == "0" && File.ReadAllText(FilePath) == original,
             "repeat stays unsaved and does not change progress");
         Click(w, "WorkoutTab");
         Check(Cell(w, 0, 4).Text == "43" && Cell(w, 0, 5).Text == "2,345" &&
@@ -942,14 +978,14 @@ public static class WorkoutJournalProbe
         Check(History(w, "edit", "53").IsVisible, "edit exact entry in history");
         Check(Shows((ListBox)w.FindName("HistoryList"), "Отдых: 2:05") && Shows((ListBox)w.FindName("HistoryList"), "Отдых: 1:30"),
             "edited copy has independent rest");
-        Click(w, "ProgressTab");
+        ExerciseStatistics(w);
         Check(Shows((Panel)w.FindName("ProgressBars"), "168"), "saved edit refreshes progress");
         Click(w, "HistoryTab");
         Answer(delegate { Click(History(w, "delete", "53")); }, false);
         Check(History(w, "edit", "53").IsVisible, "delete declined");
         Answer(delegate { Click(History(w, "delete", "53")); }, true);
         Check(((ListBox)w.FindName("HistoryList")).Items.Count == 1, "delete confirmed");
-        Click(w, "ProgressTab");
+        ExerciseStatistics(w);
         Check(((Panel)w.FindName("ProgressBars")).Children.Count == 0 && ((ListBox)w.FindName("ProgressDetails")).Items.Count == 0 &&
             ((TextBlock)w.FindName("ProgressEmpty")).IsVisible, "no stale points or details after history changes");
         Click(w, "HistoryTab");
@@ -1011,6 +1047,164 @@ public static class WorkoutJournalProbe
         w.Close(); main.Close();
     }
 
+
+    private static void StatScreenshot(Window window, string name)
+    {
+        string artifacts = Environment.GetEnvironmentVariable("APPSHELF_WORKOUT_STATS_SHOTS");
+        if (String.IsNullOrEmpty(artifacts)) return;
+        Directory.CreateDirectory(artifacts);
+        window.UpdateLayout();
+        var content = (FrameworkElement)window.Content;
+        int width = (int)Math.Ceiling(content.ActualWidth), height = (int)Math.Ceiling(content.ActualHeight);
+        var frame = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        var painting = new DrawingVisual();
+        using (DrawingContext dc = painting.RenderOpen())
+        {
+            dc.DrawRectangle(window.Background, null, new Rect(0,0,width,height));
+            dc.DrawRectangle(new VisualBrush(content), null, new Rect(0,0,width,height));
+        }
+        frame.Render(painting);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(frame));
+        using (FileStream output = File.Create(Path.Combine(artifacts,name + ".png"))) png.Save(output);
+    }
+
+    private static string FixtureFiles(string variable)
+    {
+        string path = Environment.GetEnvironmentVariable(variable);
+        Check(!String.IsNullOrEmpty(path) && Path.IsPathRooted(path) &&
+            Path.GetFullPath(path).StartsWith(Path.GetDirectoryName(Folder) + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase), "statistics fixture stays inside the disposable test root");
+        return path;
+    }
+
+    private static void StatisticsSeed()
+    {
+        var version = System.Diagnostics.FileVersionInfo.GetVersionInfo(Host.Location).ProductVersion;
+        Check(version == "2.36.0-beta.4", "seeding with the exact published beta.4 product assembly");
+        string journalFolder = Path.GetDirectoryName(FilePath);
+        Type store = Host.GetType("AppShelf.Workouts.Storage", true);
+        object history = store.GetMethod("Parse", Static).Invoke(null,
+            new object[] { File.ReadAllBytes(FixtureFiles("APPSHELF_WORKOUT_STATS_JOURNAL")) });
+        object writer = Activator.CreateInstance(store, Private, null, new object[] { journalFolder }, null);
+        store.GetMethod("Commit", Private).Invoke(writer, new[] { history });
+        ConfigStore.Save(new AppConfig { ShowWorkoutJournal = true, ShowWeather = false, ShowNetwork = false,
+            RdpKeepAwake = false, AutomaticBackupsEnabled = false, CloseToTray = false,
+            AutoCheckCoreUpdates = false, AutoCheckPluginUpdates = false, AutoCheckUpdatesAtStartup = false,
+            InterfaceLanguage = "ru-RU" });
+        string transfer = FixtureFiles("APPSHELF_WORKOUT_STATS_UPGRADE");
+        Directory.CreateDirectory(transfer);
+        File.Copy(FilePath, Path.Combine(transfer, "journal.json"));
+        File.Copy(ConfigStore.FilePath, Path.Combine(transfer, "apps.json"));
+    }
+
+    private static void ConfigureStatisticsClock(MainWindow owner, bool light)
+    {
+        object editor = typeof(MainWindow).GetField("_workoutEditor",Private).GetValue(owner);
+        Check(editor != null, "using actual workout editor");
+        editor.GetType().GetField("statsClock",Private).SetValue(editor, new Func<DateTime>(() => new DateTime(2026, 12, 15)));
+        editor.GetType().GetField("statsLightOverride",Private).SetValue(editor, (bool?)light);
+    }
+
+    private static void StatisticsRoute()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+        string transfer = Environment.GetEnvironmentVariable("APPSHELF_WORKOUT_STATS_UPGRADE");
+        if (!String.IsNullOrEmpty(transfer))
+        {
+            transfer = FixtureFiles("APPSHELF_WORKOUT_STATS_UPGRADE");
+            File.Copy(Path.Combine(transfer, "apps.json"), ConfigStore.FilePath);
+            File.Copy(Path.Combine(transfer, "journal.json"), FilePath);
+        }
+        else
+        {
+            ConfigStore.Save(new AppConfig { ShowWorkoutJournal = true, ShowWeather = false, ShowNetwork = false,
+                RdpKeepAwake = false, AutomaticBackupsEnabled = false, CloseToTray = false, InterfaceLanguage = "ru-RU" });
+            File.Copy(FixtureFiles("APPSHELF_WORKOUT_STATS_JOURNAL"), FilePath);
+        }
+        byte[] before = File.ReadAllBytes(FilePath);
+        ru = true;
+        MainWindow owner = Start();
+        Window w = Open(owner);
+        try
+        {
+            ConfigureStatisticsClock(owner,false);
+            w.Width = 730; w.Height = 700;
+            Click(w,"ProgressTab");
+            Panel calendar = (Panel)w.FindName("StatsCalendarDays");
+            var marked = calendar.Children.OfType<Button>().Where(b => ((string)b.Content).Contains("◆")).ToList();
+            Check(marked.Count == 6 &&
+                marked.Any(b => ((DateTime)b.Tag).Day == 15 && AutomationProperties.GetName(b).Contains("2")) &&
+                ((TextBlock)w.FindName("ProgressCount")).Text == "7" &&
+                ((TextBlock)w.FindName("StatisticsCurrentStreak")).Text == "2" &&
+                ((TextBlock)w.FindName("StatisticsLongestStreak")).Text == "3",
+                "real calendar: color plus visible marks/accessible count, two workouts on one day, streaks");
+            Check(Shows((Panel)w.FindName("StatsDayDetails"),"Тренировка 1") &&
+                Shows((Panel)w.FindName("StatsDayDetails"),"Тренировка 2"),
+                "calendar shows both exact saved workouts for the selected date");
+            StatScreenshot(w,"workout-statistics-ru-dark");
+            Button fourth = marked.Single(b => ((DateTime)b.Tag).Day == 4);
+            Click(fourth); Drain(); w.UpdateLayout();
+            Check(Shows((Panel)w.FindName("StatsDayDetails"),"Движение A") &&
+                !Shows((Panel)w.FindName("StatsDayDetails"),"Тренировка 2"),
+                "selecting day changes the actual training detail");
+            Click(w,"StatsCalendarPrevious");
+            Check(((Panel)w.FindName("StatsCalendarDays")).Children.OfType<Button>().All(b => !((string)b.Content).Contains("◆")),
+                "calendar browse shows empty historical month without adding data");
+
+            Click(w,"StatsPeriodWeek");
+            Click(w,"StatsExercisesButton");
+            var exercise = (ComboBox)w.FindName("ProgressExercise");
+            exercise.SelectedItem = exercise.Items.Cast<string>().First(name => name == "Движение A");
+            Drain(); w.UpdateLayout();
+            Panel graph = (Panel)w.FindName("ProgressBars");
+            List<Button> points = GraphPoints(graph);
+            Check(points.Count == 3 && Shows(graph,"3") && Shows(graph,"5") && Shows(graph,"4") &&
+                ((TextBlock)w.FindName("StatisticsPeriodTotals")).Text.Contains("7 подх. · 12 повт."),
+                "week chart follows verified synthetic values by workout rather than calendar day");
+            ListBox details = (ListBox)w.FindName("ProgressDetails");
+            Click(points[1]); Drain(); w.UpdateLayout();
+            Check(Shows(details, "Движение B") && Shows(details,"9 × 5,5 кг") && Shows(details,"2) 2"),
+                "choosing a graph point shows every exercise and all recorded sets");
+            points[2].BringIntoView(); points[2].Focus(); Drain();
+            Check(points[2].IsKeyboardFocusWithin && Shows(details,"2) 1 × 1 кг") && !Shows(details,"Движение B"),
+                "keyboard focus moves to the other same-day workout and refreshes its exact details");
+            Click(w,"StatsMetricSetReps");
+            graph = (Panel)w.FindName("ProgressBars");
+            Check(GraphPoints(graph).Count == 3 && AutomationProperties.GetName(GraphPoints(graph)[1]).Contains(": 3") &&
+                ((TextBlock)w.FindName("StatsRecordSessionReps")).Text.Contains("13"),
+                "max per set mode keeps the all-time session record outside this week");
+            Click(w, "StatsMetricWeight");
+            graph = (Panel)w.FindName("ProgressBars");
+            Check(GraphPoints(graph).Count == 3 && AutomationProperties.GetName(GraphPoints(graph)[1]).Contains("1,25 кг") &&
+                ((TextBlock)w.FindName("StatsRecordWeight")).Text.Contains("3,75 кг"), "recorded gram values and all-time ties");
+            exercise = (ComboBox)w.FindName("ProgressExercise");
+            exercise.SelectedItem = exercise.Items.Cast<string>().First(name => name == "Движение B");
+            Drain(); w.UpdateLayout();
+            Check(File.ReadAllBytes(FilePath).SequenceEqual(before), "statistics controls did not modify the real journal");
+            // Focused/selected controls remain accessible at the smallest supported size.
+            w.Width = w.MinWidth; w.Height = w.MinHeight;
+            Drain(); w.UpdateLayout();
+            Check(((ScrollViewer)w.FindName("StatisticsScroll")).ScrollableHeight > 0 &&
+                ((Button)w.FindName("StatsPeriodWeek")).IsVisible, "compact WPF mode keeps history period controls and scrolls the view");
+        }
+        finally { w.Close(); owner.Close(); Drain(); }
+        var config = Read(); config.InterfaceLanguage = "en-US"; ConfigStore.Save(config);
+        ru = false;
+        owner = Start(); w = Open(owner);
+        try
+        {
+            ConfigureStatisticsClock(owner,true);
+            w.Width = 760; w.Height = 730;
+            ExerciseStatistics(w);
+            Check((string)((ComboBox)w.FindName("ProgressExercise")).SelectedItem == "Движение B" &&
+                ((TextBlock)w.FindName("StatisticsPeriodTotals")).Text.Contains("1 set · 9 reps") &&
+                ((SolidColorBrush)w.Background).Color.R > 220, "exercise and period persist across reopened process language and light palette");
+            StatScreenshot(w,"workout-statistics-en-light");
+            Check(File.ReadAllBytes(FilePath).SequenceEqual(before), "legacy journal bytes preserved while opening and reopening native statistics");
+        } finally { w.Close(); owner.Close(); Drain(); }
+    }
+
     // Never leave an orphaned UI or modal confirmation after a failed assertion. The
     // external CI timeout kills PowerShell, not necessarily its child processes.
     private static void Fail(string details)
@@ -1028,15 +1222,15 @@ public static class WorkoutJournalProbe
         {
             try
             {
-                if (args.Length != 0 && (args.Length != 1 || args[0] != "--beta15")) throw new ArgumentException();
-                Run(args.Length == 1);
+                if (args.Length > 1) throw new ArgumentException();
+                Run(args.Length == 0 ? "" : args[0]);
                 return 0;
             }
             catch (Exception ex) { Fail(ex.ToString()); return 1; }
         }
     }
 
-    private static void Run(bool upgrade)
+    private static void Run(string mode)
     {
         Directory.CreateDirectory(Folder);
         Host.GetType("AppShelf.AppProfile", true).GetMethod("Configure", Static).Invoke(null, new object[] { Folder });
@@ -1059,10 +1253,15 @@ public static class WorkoutJournalProbe
                     Logical<Button>(w).Where(b => b.IsVisible).Select(b => Convert.ToString(b.Content)).Take(12)))));
         };
         stall.Start();
-        if (upgrade) UpgradeFromBeta15(); else Exercise();
+        if (mode == "--beta15") UpgradeFromBeta15();
+        else if (mode == "--stats-seed") StatisticsSeed();
+        else if (mode == "--stats") StatisticsRoute();
+        else if (String.IsNullOrEmpty(mode)) Exercise();
+        else throw new ArgumentException("Unknown workout check: " + mode);
         app.Shutdown();
         stall.Stop();
-        Console.WriteLine((upgrade ? "PASS AppShelf beta.15 profile upgrade: " :
+        Console.WriteLine((mode == "--beta15" ? "PASS AppShelf beta.15 profile upgrade: " :
+            mode == "--stats" ? "PASS AppShelf statistics WPF route and upgrade: " :
             "PASS AppShelf Workout Journal Windows route: ") + passed + " checks.");
     }
 }

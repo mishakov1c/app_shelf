@@ -16,7 +16,7 @@ try {
     $model = Join-Path $isolated 'WorkoutModel.exe'
     & $csc @base "/out:$model" "$root\Workouts\Journal.cs" "$root\Workouts\Storage.cs" "$root\Workouts\Progress.cs" "$PSScriptRoot\WorkoutJournalModel.cs"
     if ($LASTEXITCODE -ne 0) { throw 'Workout model compilation failed.' }
-    & $model
+    & $model "$PSScriptRoot\fixtures\workout-statistics-v1.json"
     if ($LASTEXITCODE -ne 0) { throw 'Workout model or serialization regression.' }
 
     # No production cloud credentials or HTTP providers are linked into this probe.
@@ -42,6 +42,34 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Workout application route failed.' }
     & $probe '--beta15'
     if ($LASTEXITCODE -ne 0) { throw 'Nonempty beta.15 profile upgrade failed.' }
+    $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures\workout-statistics-v1.json')) | ConvertFrom-Json
+    $env:APPSHELF_WORKOUT_STATS_JOURNAL = Join-Path $isolated 'stats-fixture.json'
+    [IO.File]::WriteAllText($env:APPSHELF_WORKOUT_STATS_JOURNAL, ($fixture.journal | ConvertTo-Json -Depth 20 -Compress), (New-Object Text.UTF8Encoding($false)))
+    $env:APPSHELF_WORKOUT_STATS_UPGRADE = $null
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+        $legacy = Join-Path $isolated 'legacy'
+        [void][IO.Directory]::CreateDirectory($legacy)
+        $prior = Join-Path $legacy 'AppShelf.exe'
+        $url = 'https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.4/AppShelf.exe'
+        try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 18 -Uri $url -OutFile $prior }
+        catch [Net.WebException] { Invoke-WebRequest -UseBasicParsing -TimeoutSec 18 -Uri $url -OutFile $prior }
+        $checksum = [Security.Cryptography.SHA256]::Create()
+        try {
+            $sha = [BitConverter]::ToString($checksum.ComputeHash([IO.File]::ReadAllBytes($prior))).Replace('-', '').ToLowerInvariant()
+        } finally { $checksum.Dispose() }
+        if ($sha -ne '229c6a3b276f6ffdecf7a75734ec97a27a994cebafa72743b062ea04fcb0dc32') { throw 'Published .4 executable SHA-256 mismatch.' }
+        $legacyProbe = Join-Path $legacy 'WorkoutUi.exe'
+        & $csc @base @wpf "/r:$prior" "/out:$legacyProbe" "$PSScriptRoot\WorkoutJournalProbe.cs"
+        if ($LASTEXITCODE -ne 0) { throw 'Could not compile statistics seeder against .4.' }
+        $env:APPSHELF_WORKOUT_STATS_UPGRADE = Join-Path $isolated 'beta4-to-candidate'
+        & $legacyProbe '--stats-seed'
+        if ($LASTEXITCODE -ne 0) { throw 'Published .4 could not save the fixture profile.' }
+    }
+    & $probe '--stats'
+    if ($LASTEXITCODE -ne 0) { throw 'Statistics WPF or published .4 profile upgrade failed.' }
+
 } finally {
+    $env:APPSHELF_WORKOUT_STATS_JOURNAL = $null
+    $env:APPSHELF_WORKOUT_STATS_UPGRADE = $null
     if (Test-Path -LiteralPath $isolated) { Remove-Item -LiteralPath $isolated -Recurse -Force }
 }

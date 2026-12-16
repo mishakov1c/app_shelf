@@ -224,6 +224,140 @@ namespace AppShelf.Workouts
                 "skip empty set placeholders in projection");
         }
 
+
+        [System.Runtime.Serialization.DataContract]
+        private sealed class StatisticsFixture
+        {
+            [System.Runtime.Serialization.DataMember(Name = "anchor")] public string Anchor;
+            [System.Runtime.Serialization.DataMember(Name = "journal")] public Journal Saved;
+            [System.Runtime.Serialization.DataMember(Name = "expected")] public StatisticsExpected Expected;
+        }
+
+        [System.Runtime.Serialization.DataContract]
+        private sealed class StatisticsTotals
+        {
+            [System.Runtime.Serialization.DataMember(Name = "sessions")] public int Sessions;
+            [System.Runtime.Serialization.DataMember(Name = "sets")] public long Sets;
+            [System.Runtime.Serialization.DataMember(Name = "reps")] public long Reps;
+        }
+
+        [System.Runtime.Serialization.DataContract]
+        private sealed class StatisticsRecord
+        {
+            [System.Runtime.Serialization.DataMember(Name = "value")] public long Value;
+            [System.Runtime.Serialization.DataMember(Name = "dates")] public string[] Dates;
+        }
+
+        [System.Runtime.Serialization.DataContract]
+        private sealed class StatisticsRecords
+        {
+            [System.Runtime.Serialization.DataMember(Name = "set")] public StatisticsRecord Set;
+            [System.Runtime.Serialization.DataMember(Name = "session")] public StatisticsRecord Session;
+            [System.Runtime.Serialization.DataMember(Name = "weight")] public StatisticsRecord Weight;
+        }
+
+        [System.Runtime.Serialization.DataContract]
+        private sealed class StatisticsExpected
+        {
+            [System.Runtime.Serialization.DataMember(Name = "week")] public int Week;
+            [System.Runtime.Serialization.DataMember(Name = "month")] public int Month;
+            [System.Runtime.Serialization.DataMember(Name = "year")] public int Year;
+            [System.Runtime.Serialization.DataMember(Name = "all")] public int All;
+            [System.Runtime.Serialization.DataMember(Name = "trainingDays")] public int Days;
+            [System.Runtime.Serialization.DataMember(Name = "currentStreak")] public int Current;
+            [System.Runtime.Serialization.DataMember(Name = "longestStreak")] public int Longest;
+            [System.Runtime.Serialization.DataMember(Name = "streakTomorrow")] public int Tomorrow;
+            [System.Runtime.Serialization.DataMember(Name = "streakDayAfter")] public int DayAfter;
+            [System.Runtime.Serialization.DataMember(Name = "exercise")] public string Exercise;
+            [System.Runtime.Serialization.DataMember(Name = "periodWeek")] public StatisticsTotals TotalsWeek;
+            [System.Runtime.Serialization.DataMember(Name = "periodAll")] public StatisticsTotals TotalsAll;
+            [System.Runtime.Serialization.DataMember(Name = "weekPoints")] public int[][] WeekPoints;
+            [System.Runtime.Serialization.DataMember(Name = "records")] public StatisticsRecords Records;
+            [System.Runtime.Serialization.DataMember(Name = "multiExercisePoint")] public string MultiExercisePoint;
+            [System.Runtime.Serialization.DataMember(Name = "sameDaySessions")] public string[] SameDaySessions;
+        }
+
+        private static bool RecordEqual(StatsRecord actual, StatisticsRecord expected)
+        {
+            return actual != null && actual.Value == expected.Value &&
+                actual.Dates.Select(d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).SequenceEqual(expected.Dates);
+        }
+
+        private static void Statistics(string path, string folder)
+        {
+            var fixture = Wire.Decode<StatisticsFixture>(File.ReadAllBytes(path));
+            Rules.Validate(fixture.Saved);
+            byte[] original = Wire.Encode(fixture.Saved);
+            Journal journal = Storage.Parse(original);
+            var expected = fixture.Expected;
+            DateTime anchor = Rules.Day(fixture.Anchor);
+            var stats = new WorkoutStatistics(journal, anchor.AddHours(23));
+            Check(stats.Count(StatsPeriod.Week) == expected.Week && stats.Count(StatsPeriod.Month) == expected.Month &&
+                stats.Count(StatsPeriod.Year) == expected.Year && stats.Count(StatsPeriod.All) == expected.All &&
+                stats.TrainingDays == expected.Days, "shared golden: week/month/year/all count sessions, not dates");
+            Check(stats.CurrentStreak == expected.Current && stats.LongestStreak == expected.Longest &&
+                new WorkoutStatistics(journal, anchor.AddDays(1).AddHours(23)).CurrentStreak == expected.Tomorrow &&
+                new WorkoutStatistics(journal, anchor.AddDays(2)).CurrentStreak == expected.DayAfter,
+                "shared golden: distinct streaks, yesterday still current until today ends");
+            Check(stats.On(anchor).Select(a => a.Id).SequenceEqual(expected.SameDaySessions) &&
+                stats.On(anchor.AddDays(1)).Count == 0, "shared golden: two separate workouts on one calendar day");
+            StatsSeries wk = stats.Exercise("  движение  a  ", StatsPeriod.Week);
+            StatsSeries all = stats.Exercise(expected.Exercise, StatsPeriod.All);
+            Check(wk.Points.Count == expected.TotalsWeek.Sessions && wk.Sets == expected.TotalsWeek.Sets && wk.Reps == expected.TotalsWeek.Reps &&
+                all.Points.Count == expected.TotalsAll.Sessions && all.Sets == expected.TotalsAll.Sets && all.Reps == expected.TotalsAll.Reps,
+                "shared golden: case and whitespace only, exact period totals");
+            for (int i = 0; i < wk.Points.Count; i++)
+            {
+                StatsPoint point = wk.Points[i]; int[] v = expected.WeekPoints[i];
+                Check(Int32.Parse(point.Workout.Id.Substring(24), CultureInfo.InvariantCulture) == v[0] &&
+                    point.Value(StatsMetric.SessionReps) == v[1] && point.Value(StatsMetric.SetReps) == v[2] &&
+                    point.Value(StatsMetric.Weight) == v[3], "shared golden: independent chronological metric points " + i);
+            }
+            Check(wk.Points.Single(p => p.Workout.Id == expected.MultiExercisePoint).Workout.Entries.Count == 2 &&
+                wk.Points.Single(p => p.Workout.Id == expected.SameDaySessions[1]).Workout.Entries.Count == 2,
+                "shared golden: selected point retains every original exercise row");
+            Check(RecordEqual(stats.Record(expected.Exercise, StatsMetric.SetReps), expected.Records.Set) &&
+                RecordEqual(stats.Record(expected.Exercise, StatsMetric.SessionReps), expected.Records.Session) &&
+                RecordEqual(stats.Record(expected.Exercise, StatsMetric.Weight), expected.Records.Weight),
+                "shared golden: all-time ties retain chronological distinct achievement dates regardless of graph period");
+            Check(original.SequenceEqual(Wire.Encode(journal)), "statistics view never mutates source journal");
+            Journal altered = journal.Delete(journal.Workouts[1].Id);
+            var refreshed = new WorkoutStatistics(altered, anchor);
+            Check(refreshed.Record(expected.Exercise, StatsMetric.SessionReps).Dates.SequenceEqual(new[] { anchor.AddDays(-6) }),
+                "deleting a tied record leaves the remaining achievement");
+            Workout replace = altered.Workouts.Last();
+            Draft d = Draft.Edit(replace, En);
+            d.Rows[0].Cells[0] = "20";
+            d.Rows[0].Weight = "7.125";
+            var edited = new WorkoutStatistics(Save(altered, d), anchor);
+            Check(edited.Record(expected.Exercise, StatsMetric.SessionReps).Value == 23 &&
+                edited.Record(expected.Exercise, StatsMetric.Weight).Value == 7125, "edited records immediately replace the old results");
+
+            Journal extended = Save(journal, Session(0, "Future", "999"));
+            Draft historical = new Draft(new DateTime(2025, 12, 31));
+            historical.Rows[0].Name = "Older unlocked"; historical.Rows[0].Cells[0] = "5";
+            extended = Save(extended, historical);
+            historical.Day = new DateTime(2026, 11, 30);
+            extended = Save(extended, historical);
+            var ranges = new WorkoutStatistics(extended, anchor);
+            Check(ranges.Count(StatsPeriod.Week) == 3 && ranges.Count(StatsPeriod.Month) == 7 &&
+                ranges.Count(StatsPeriod.Year) == 8 && ranges.Count(StatsPeriod.All) == 9 &&
+                !ranges.Names.Contains("Future") && ranges.Record("Older unlocked", StatsMetric.Weight) == null,
+                "calendar boundaries, future dates and workouts without a recorded weight");
+            string preferences = Path.Combine(folder, "statistics-view.json");
+            Check(StatsPreferences.Read(preferences).Period == StatsPeriod.Month && !File.Exists(preferences),
+                "reading statistics does not create preferences");
+            new StatsPreferences { Exercise = expected.Exercise, PeriodName = "Year" }.Write(preferences);
+            Check(StatsPreferences.Read(preferences).Period == StatsPeriod.Year &&
+                StatsPreferences.Read(preferences).Exercise == expected.Exercise, "statistics preferences survive a fresh read");
+            new StatsPreferences { Exercise = expected.Exercise, PeriodName = "Week" }.Write(preferences);
+            Check(StatsPreferences.Read(preferences).Period == StatsPeriod.Week && Directory.GetFiles(folder, "*.tmp").Length == 0,
+                "atomic preference replacement has no pending files");
+            File.WriteAllText(preferences, "broken");
+            Check(StatsPreferences.Read(preferences).Period == StatsPeriod.Month, "damaged view preferences do not block the journal");
+            File.Delete(preferences);
+        }
+
         private static void Input()
         {
             Check(Rules.Weight("0,001") == 1 && Rules.Weight("9999.999") == 9999999 && Rules.Weight(" ") == null &&
@@ -325,13 +459,14 @@ namespace AppShelf.Workouts
             Check(File.ReadAllText(path).Contains("\"schemaVersion\":2"), "unsupported source unchanged");
         }
 
-        private static int Main()
+        private static int Main(string[] args)
         {
             string folder = Path.Combine(Path.GetTempPath(), "WorkoutTest_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
             try
             {
-                Domain(); Input(); RestTime(); Progress(); PeerContract(); Files(folder);
+                Domain(); Input(); RestTime(); Progress(); PeerContract();
+                Statistics(args[0], folder); Files(folder);
                 Console.WriteLine("Workout model and persistence: " + passed + " checks passed.");
                 return 0;
             }

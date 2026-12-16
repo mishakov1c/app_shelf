@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### Русский
+- В дневнике тренировок появился раздел «Статистика»: календарь и серии, итоги за разные периоды, три показателя по упражнениям и рекорды за всё время. Выбор точки показывает всю тренировку. Записи и облачный обмен не меняются.
+
+### English
+- The workout journal now has Statistics: a workout calendar and streaks, period totals, three per-exercise metrics, and all-time records. Select a point to view the whole workout. Saved entries and sync are unchanged.
+
 ## [2.36.0-beta.4] — 2026-12-15
 
 ### Русский
