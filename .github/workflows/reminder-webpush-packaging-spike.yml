@@ -1,0 +1,78 @@
+name: Reminder Web Push packaging spike
+on:
+  push:
+    branches: [feature/reminder-webpush-packaging-spike]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Restore isolated probe and list dependency audit
+        shell: pwsh
+        run: |
+          $project = 'tools/WebPushSpike/WebPushSpike.csproj'
+          dotnet build $project -c Release
+          if ($LASTEXITCODE) { throw 'Probe failed to build' }
+          dotnet list $project package --include-transitive --vulnerable
+          if ($LASTEXITCODE) { throw 'Package audit failed' }
+      - name: Run single-file legacy probe with no adjacent assemblies or network
+        shell: pwsh
+        run: |
+          $probe = Resolve-Path 'tools/WebPushSpike/bin/Release/net48'
+          $temp = Join-Path $env:RUNNER_TEMP 'reminder-wake-net48-spike'
+          $isolated = New-Item -ItemType Directory -Path (Join-Path $temp 'isolated') -Force
+          $hostFile = Join-Path $temp 'Bootstrap.cs'
+          @'
+          using System;
+          using System.IO;
+          using System.Reflection;
+          static class Bootstrap {
+            static void Main(string[] args) {
+              Assembly self = typeof(Bootstrap).Assembly;
+              ResolveEventHandler resolver = delegate(object sender, ResolveEventArgs request) {
+                if (request.RequestingAssembly == null || request.RequestingAssembly == self ||
+                    request.RequestingAssembly.Location.Length != 0) return null;
+                return Embedded(self, new AssemblyName(request.Name).Name);
+              };
+              AppDomain.CurrentDomain.AssemblyResolve += resolver;
+              try { Embedded(self, "WebPushSpike").GetType("Probe").GetMethod("Run").Invoke(null, args); }
+              finally { AppDomain.CurrentDomain.AssemblyResolve -= resolver; }
+            }
+            static Assembly Embedded(Assembly self, string name) {
+              using (Stream bytes = self.GetManifestResourceStream("spike." + name + ".dll")) {
+                if (bytes == null) return null;
+                using (var memory = new MemoryStream()) { bytes.CopyTo(memory); return Assembly.Load(memory.ToArray()); }
+              }
+            }
+          }
+          '@ | Set-Content -LiteralPath $hostFile -Encoding UTF8
+          $exe = Join-Path $isolated.FullName 'WakeProbe.exe'
+          $compiler = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          $dlls = Get-ChildItem -LiteralPath $probe -Filter '*.dll'
+          $dlls | ForEach-Object { Write-Host "$($_.Name) $((Get-FileHash $_.FullName).Hash)" }
+          $resources = $dlls | ForEach-Object { "/resource:$($_.FullName),spike.$($_.Name)" }
+          & $compiler /nologo /target:exe "/out:$exe" @resources $hostFile
+          if ($LASTEXITCODE) { throw 'Framework bootstrap failed to package' }
+          python -m pip install 'http-ece==1.2.1'
+          if ($LASTEXITCODE) { throw 'Independent decrypt fixture unavailable' }
+          $keys = @(python tools/WebPushSpike/fixture.py keys)
+          if ($LASTEXITCODE -or $keys.Count -ne 4) { throw 'Fixture key generation failed' }
+          $cipher = Join-Path $temp 'fixture.bin'
+          Push-Location $isolated.FullName
+          try {
+            if (@(Get-ChildItem -File).Count -ne 1) { throw 'Probe is not single file' }
+            & $exe $keys[0] $keys[1] $keys[2] $keys[3] $cipher
+            if ($LASTEXITCODE) { throw 'Framework EXE could not encrypt or reject redirect fixture' }
+          } finally { Pop-Location }
+          python tools/WebPushSpike/fixture.py decrypt $cipher
+          if ($LASTEXITCODE) { throw 'Independent RFC8291 decrypt failed' }
