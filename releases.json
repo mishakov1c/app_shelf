@@ -133,6 +133,32 @@
       ]
     },
     {
+      "tag_name": "2.36.0-beta.10",
+      "body": "### Русский\r\n- В дневнике тренировок можно удалить любой подход через меню ячейки или Ctrl+Shift+Delete. Остальные подходы этой строки сдвигаются, а после удаления единственного подхода исчезает пустая строка в черновике. История меняется только после сохранения.\r\n- У отжиманий, подтягиваний и приседаний одинаковые стандартные идентификаторы на ПК и телефоне. Свои упражнения с одинаковым названием могут оставаться разными.\r\n- Справочник дневника позволяет явно связать два сохранённых представления одного упражнения. Тренировки, подходы, веса и даты не меняются; до изменения сохраняется локальная копия.\r\n- Прогресс учитывает подтверждённые связи, а спорные варианты сохраняет отдельно до решения.\r\n- Для ручной проверки новых связей между ПК и телефоном нужна совместимая бета PocketHub.\r\n\r\n### English\r\n- In Workout Journal, right-click a set or press Ctrl+Shift+Delete to remove it. Remaining sets shift in that row only; removing its last set removes the empty draft row. History changes only after saving.\r\n- Push-ups, pull-ups and squats use the same standard exercise identities on PC and phone. Custom exercises can stay independent even when their labels match.\r\n- Explicitly link duplicate entries through the workout catalog. Original workouts, sets, loads and dates stay intact, with a local recovery copy.\r\n- Progress follows confirmed links. Competing links remain separate until resolved.\r\n- Testing new exercise links between PC and phone requires a compatible PocketHub beta.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2140672,
+          "digest": "sha256:e457ee8285a8754e31493bf50f5c30d7d2b5e01de1d5b2bbe4de43ae0608def9",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.10/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23679,
+          "digest": "sha256:bf4003d0bbaa21ddebadb6f2ee842e31b61a6e30080416d7a070aa2b888589c5",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.10/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21080,
+          "digest": "sha256:49918efd6e4e0325a16c28c8aee76a46ff7f924f8ba6d75f954a6138d0ece550",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.10/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.4",
       "body": "### Русский\r\n- Компактный список «Сегодня» и боковой календарь недели. Из выбранного дня можно добавить напоминание, перенести или пропустить одно срабатывание, не меняя серию.\r\n- Виджет напоминаний компактнее: закреплённая шапка с прогрессом и быстрое добавление. Индикатор нижней панели показывает краткую сводку и ближайшее напоминание.\r\n- Первое подключение и управление текущим облаком теперь в отдельных компактных окнах. «Проверить подключение» проверяет только чтение, отдельно от обмена.\r\n- Яндекс Диск поддерживает вход через браузер с зарегистрированным публичным Client ID. Прежние подключения и токены сохранены.\r\n\r\n### English\r\n- Today uses a compact list and Week has a side calendar. Add a reminder to the selected day, or move or skip a single occurrence without changing its series.\r\n- The Reminders widget has a pinned progress header and quick add. The footer indicator shows a short summary and the next reminder.\r\n- Cloud setup and management now have compact, separate dialogs. Check connection only tests read access; it does not run sync.\r\n- Yandex Disk supports browser sign-in with a registered public Client ID. Existing connections and legacy tokens remain compatible.",
       "draft": false,
