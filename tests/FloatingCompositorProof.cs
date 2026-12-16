@@ -204,14 +204,15 @@ internal static class FloatingCompositorProof
     [STAThread]
     private static int Main(string[] args)
     {
-        Require(args.Length == 3 && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+        Require(args.Length == 4 && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted",
             "Compositor diagnostic must run on a dedicated GitHub-hosted synthetic runner");
-        version = args[0]; output = args[2];
-        Console.WriteLine("TRACE " + version + " start");
-        Directory.CreateDirectory(args[1]); Directory.CreateDirectory(output);
-        ProductCall("AppProfile", "Configure", args[1]);
-        ProductCall("ConfigStore", "UseDataDirectory", args[1]);
+        version = args[0]; string part = args[1]; output = args[3];
+        Require(part == "desktop" || part == "mini", "Use exactly one floating window per independent probe");
+        Console.WriteLine("TRACE " + version + " " + part + " start");
+        Directory.CreateDirectory(args[2]); Directory.CreateDirectory(output);
+        ProductCall("AppProfile", "Configure", args[2]);
+        ProductCall("ConfigStore", "UseDataDirectory", args[2]);
         var config = new AppConfig { InterfaceLanguage = "en-US", ShowWeather = false, ShowNetwork = false,
             CloseToTray = false, AutomaticBackupsEnabled = false, SoundsEnabled = false };
         ConfigStore.Save(config);
@@ -224,12 +225,9 @@ internal static class FloatingCompositorProof
             Console.WriteLine("TRACE " + version + " main constructed");
             main.Show(); Drain();
             Console.WriteLine("TRACE " + version + " main visible");
-            Choose("Desktop");
-            Console.WriteLine("TRACE " + version + " desktop opened with View");
-            Cases((Window)Field(main, "_desktopShelf"), "desktop");
-            Choose("Mini");
-            Console.WriteLine("TRACE " + version + " mini opened with View");
-            Cases((Window)Field(main, "_miniShelf"), "mini");
+            Choose(part == "desktop" ? "Desktop" : "Mini");
+            Console.WriteLine("TRACE " + version + " " + part + " opened with View");
+            Cases((Window)Field(main, part == "desktop" ? "_desktopShelf" : "_miniShelf"), part);
             return 0;
         }
         catch (Exception error)
