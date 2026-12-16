@@ -1,7 +1,7 @@
-name: Reminder Web Push packaging spike
+name: Reminder Web Push modern dependency spike
 on:
   push:
-    branches: [feature/reminder-webpush-packaging-spike]
+    branches: [feature/reminder-webpush-modern-spike]
 permissions:
   contents: read
 jobs:
@@ -17,12 +17,31 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: actions/checkout@v5
+        with:
+          repository: tpeczek/Lib.Net.Http.WebPush
+          ref: 5f601ff75f9de62ab2fa83206ff0ac9b9ab10d4c
+          path: upstream-webpush
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: tpeczek/Lib.Net.Http.EncryptedContentEncoding
+          ref: 6b98f8257e43badcd306cb989dc6913460017cfd
+          path: upstream-ece
+          persist-credentials: false
+      - name: Pin modern crypto in both licensed upstream builds
+        shell: pwsh
+        run: |
+          python tools/WebPushSpike/modern.py
+          if ($LASTEXITCODE) { throw 'Could not prepare the pinned dependency graph' }
       - name: Restore isolated probe and list dependency audit
         shell: pwsh
         run: |
           $project = 'tools/WebPushSpike/WebPushSpike.csproj'
           dotnet build $project -c Release
           if ($LASTEXITCODE) { throw 'Probe failed to build' }
+          dotnet list $project package --include-transitive
+          if ($LASTEXITCODE) { throw 'Could not list resolved dependency graph' }
           dotnet list $project package --include-transitive --vulnerable
           if ($LASTEXITCODE) { throw 'Package audit failed' }
       - name: Run single-file legacy probe with no adjacent assemblies or network
