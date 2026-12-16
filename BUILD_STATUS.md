@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49834670665) · release-beta: AppShelf 2.36.0-beta.10 · 2026-12-16 15:35 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49823528511) · release-beta: AppShelf 2.36.0-beta.9 · 2026-12-16 14:45 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49834670665) · release-beta: AppShelf 2.36.0-beta.10 · 2026-12-16 15:35 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49830503097) · test: run full regression with post-binding native profile reload · 2026-12-16 15:16 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
