@@ -407,7 +407,7 @@ public static class BackgroundTests
                 w.UpdateLayout();
                 int gap = (int)footer.TranslatePoint(new Point(0,0),host).Y-15;
                 Assert(WallpaperEdge(host, gap) > 200, "The ordinary wallpaper edge was blurred");
-                var headerBrush = (SolidColorBrush)header.Background;
+                string headerBrush = System.Windows.Markup.XamlWriter.Save(header.Background);
                 settings = delegate(Window d) {
                     Assert(!Controls<FrameworkElement>(d).Exists(e =>
                         e.Tag is string && ((string)e.Tag).StartsWith("MainAcrylic", StringComparison.Ordinal)),
@@ -416,9 +416,7 @@ public static class BackgroundTests
                 };
                 Call(w, "ShowSettings");
                 Assert(Object.ReferenceEquals(host.Background, brush) &&
-                    header.Background is SolidColorBrush &&
-                    ((SolidColorBrush)header.Background).Color == headerBrush.Color &&
-                    header.Background.Opacity == headerBrush.Opacity &&
+                    System.Windows.Markup.XamlWriter.Save(header.Background) == headerBrush &&
                     host.Effect == null && header.Effect == null && footer.Effect == null &&
                     WallpaperEdge(host,gap) > 200, "Settings cancel changed the ordinary wallpaper or blurred controls");
                 Assert(Load().BottomPanelOpacity == 67 && Load().GroupOpacity == 72,
