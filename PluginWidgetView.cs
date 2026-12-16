@@ -3012,6 +3012,8 @@ namespace AppShelf
                 [System.Runtime.Serialization.DataMember] public List<string> Order, Hidden, LaunchOrder, HiddenLaunch;
                 [System.Runtime.Serialization.DataMember] public bool Pin, Acrylic, HideInactiveTimer, HideInactiveMusic;
                 [System.Runtime.Serialization.DataMember] public string Monitor, Theme;
+                [System.Runtime.Serialization.DataMember(EmitDefaultValue = false)] public int? GlassOpacity;
+                internal int TintPercent { get { return Math.Max(15, Math.Min(80, GlassOpacity ?? 35)); } }
                 [System.Runtime.Serialization.DataMember] public double X = -1, Y = -1, Width = 280, Height = 350;
 
                 internal static Preferences Default(bool desktop)
@@ -3109,7 +3111,7 @@ namespace AppShelf
                 }
                 else MaxWidth = 460;
                 Topmost = !desktop && prefs.Pin;
-                frame.Padding = new Thickness(9, 6, 9, 7);
+                frame.Padding = new Thickness(8, 5, 8, 6);
                 frame.CornerRadius = new CornerRadius(12);
                 frame.BorderThickness = new Thickness(1);
                 Content = frame;
@@ -3278,28 +3280,52 @@ namespace AppShelf
                 accent = FluentUi.Brush(light ? "#126751" : "#65E0C4");
             }
 
+            private static readonly Lazy<ControlTemplate> FloatingCheckTemplate =
+                new Lazy<ControlTemplate>(delegate { return CreatePlanCheckTemplate(14); });
+            private string materialState;
+
             private void ApplyMaterial()
             {
                 frame.Background = solid;
                 frame.BorderBrush = line;
                 Background = solid;
-                var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-                if (hwnd == IntPtr.Zero) return;
-                bool acrylic = AcrylicMaterial.Apply(hwnd, prefs.Acrylic, light);
+                var helper = new System.Windows.Interop.WindowInteropHelper(this);
+                if (helper.Handle == IntPtr.Zero) return;
+                Color tint = ((SolidColorBrush)solid).Color;
+                if (SystemParameters.HighContrast)
+                {
+                    frame.Background = SystemColors.WindowBrush;
+                    frame.BorderBrush = SystemColors.WindowTextBrush;
+                    Background = frame.Background;
+                    tint = SystemColors.WindowColor;
+                }
+                byte alpha = (byte)Math.Round(prefs.TintPercent * 255.0 / 100);
+                string result = AcrylicMaterial.Apply(helper.Handle, prefs.Acrylic, light, tint, alpha);
                 var source = PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource;
+                bool acrylic = result == "dwm" || result == "legacy";
                 if (source != null && source.CompositionTarget != null)
-                    source.CompositionTarget.BackgroundColor = acrylic ? Colors.Transparent :
-                        (solid as SolidColorBrush ?? new SolidColorBrush(Colors.Black)).Color;
+                    source.CompositionTarget.BackgroundColor = acrylic ? Colors.Transparent : tint;
                 if (acrylic)
                 {
                     Background = Brushes.Transparent;
-                    // The window compositor supplies the blur, but text contrast
-                    // must not depend on the wallpaper behind it or on Window
-                    // Capture (which does not include the compositor surface).
-                    var tint = ((SolidColorBrush)solid).Color;
-                    frame.Background = new SolidColorBrush(Color.FromArgb(211, tint.R, tint.G, tint.B));
+                    // One app-controlled tint layer: Win11 overlays a WPF tint; the
+                    // older Accent backend carries the same tint in its own acrylic.
+                    frame.Background = result == "dwm" ?
+                        new SolidColorBrush(Color.FromArgb(alpha, tint.R, tint.G, tint.B)) : Brushes.Transparent;
                 }
-                AutomationProperties.SetItemStatus(this, acrylic ? "Acrylic" : UiLanguage.T("Обычный фон", "Solid background"));
+                materialState = acrylic ? (result == "dwm" ? "Acrylic (DWM)" : "Acrylic (Windows)") :
+                    UiLanguage.T("Обычный фон: ", "Solid background: ") + MaterialReason(result);
+                AutomationProperties.SetItemStatus(this, materialState);
+            }
+
+            private static string MaterialReason(string result)
+            {
+                if (result == "off") return UiLanguage.T("выключено", "off");
+                if (result == "contrast") return UiLanguage.T("высокий контраст", "high contrast");
+                if (result == "remote") return UiLanguage.T("удалённый сеанс", "remote session");
+                if (result == "setting") return UiLanguage.T("прозрачность отключена в Windows", "Windows transparency is off");
+                if (result == "version") return UiLanguage.T("версия Windows не поддерживается", "unsupported Windows version");
+                return UiLanguage.T("компоновщик Windows не применил эффект", "Windows compositor did not apply the effect");
             }
 
             private static class AcrylicMaterial
@@ -3315,7 +3341,7 @@ namespace AppShelf
                 [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
                 private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins margins);
                 [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
-                private static extern int DwmIsCompositionEnabled(out bool enabled);
+                private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
                 [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
                 private struct OsVersion
@@ -3327,64 +3353,79 @@ namespace AppShelf
                 [System.Runtime.InteropServices.DllImport("ntdll.dll")]
                 private static extern int RtlGetVersion(ref OsVersion data);
 
-                private static bool SupportsAcrylic()
+                private static bool AccentApply(IntPtr hwnd, Accent data)
                 {
-                    var version = new OsVersion { Size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(OsVersion)), ServicePack = "" };
-                    return RtlGetVersion(ref version) == 0 && version.Major >= 10 && version.Build >= 17763;
-                }
-
-                private static bool TransparencyAllowed()
-                {
+                    int size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Accent));
+                    IntPtr ptr = System.Runtime.InteropServices.Marshal.AllocHGlobal(size);
                     try
                     {
-                        return !SystemParameters.HighContrast && !System.Windows.Forms.SystemInformation.TerminalServerSession &&
-                            Convert.ToInt32(Microsoft.Win32.Registry.GetValue(
-                                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1),
-                                CultureInfo.InvariantCulture) != 0;
+                        System.Runtime.InteropServices.Marshal.StructureToPtr(data, ptr, false);
+                        var attribute = new Attribute { Kind = 19, Data = ptr, Size = size };
+                        return SetWindowCompositionAttribute(hwnd, ref attribute) != 0;
                     }
-                    catch (Exception) { return false; }
+                    finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(ptr); }
                 }
 
-                internal static bool Apply(IntPtr hwnd, bool wanted, bool light)
+                private static void Clear(IntPtr hwnd, int build)
                 {
-                    bool enabled = false;
+                    if (build >= 22621)
+                    {
+                        int none = 1;
+                        DwmSetWindowAttribute(hwnd, 38, ref none, sizeof(int));
+                    }
+                    if (build >= 17763)
+                        try { AccentApply(hwnd, new Accent()); } catch (EntryPointNotFoundException) { }
+                    var clear = new Margins();
+                    DwmExtendFrameIntoClientArea(hwnd, ref clear);
+                }
+
+                internal static string Apply(IntPtr hwnd, bool wanted, bool light, Color tint, byte alpha)
+                {
+                    int build = 0;
                     try
                     {
-                        bool composition;
-                        enabled = wanted && SupportsAcrylic() && TransparencyAllowed() &&
-                            DwmIsCompositionEnabled(out composition) == 0 && composition;
-                        var data = new Accent { State = enabled ? 4 : 0, Flags = enabled ? 2 : 0,
-                            Color = light ? unchecked((int)0xD8FCF5EF) : unchecked((int)0xDE352517) };
-                        int size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Accent));
-                        IntPtr ptr = System.Runtime.InteropServices.Marshal.AllocHGlobal(size);
-                        try
+                        var version = new OsVersion { Size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(OsVersion)), ServicePack = "" };
+                        if (RtlGetVersion(ref version) == 0 && version.Major >= 10) build = version.Build;
+                        if (!wanted || build < 17763 || SystemParameters.HighContrast ||
+                            System.Windows.Forms.SystemInformation.TerminalServerSession)
                         {
-                            System.Runtime.InteropServices.Marshal.StructureToPtr(data, ptr, false);
-                            var attribute = new Attribute { Kind = 19, Data = ptr, Size = size };
-                            int extension = enabled ? -1 : 0;
-                            var margins = new Margins { Left = extension, Right = extension, Top = extension, Bottom = extension };
-                            if (SetWindowCompositionAttribute(hwnd, ref attribute) == 0 ||
-                                DwmExtendFrameIntoClientArea(hwnd, ref margins) != 0)
-                            {
-                                data.State = data.Flags = 0;
-                                System.Runtime.InteropServices.Marshal.StructureToPtr(data, ptr, false);
-                                SetWindowCompositionAttribute(hwnd, ref attribute);
-                                margins = new Margins();
-                                DwmExtendFrameIntoClientArea(hwnd, ref margins);
-                                return false;
-                            }
+                            Clear(hwnd, build);
+                            return !wanted ? "off" : SystemParameters.HighContrast ? "contrast" :
+                                System.Windows.Forms.SystemInformation.TerminalServerSession ? "remote" : "version";
                         }
-                        finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(ptr); }
+                        if (Convert.ToInt32(Microsoft.Win32.Registry.GetValue(
+                            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1),
+                            CultureInfo.InvariantCulture) == 0)
+                        {
+                            Clear(hwnd, build); return "setting";
+                        }
+                        // Do not gate on DwmIsCompositionEnabled: on Windows 8+
+                        // it can return FALSE to apps without the compatibility manifest.
+                        var extend = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+                        if (DwmExtendFrameIntoClientArea(hwnd, ref extend) != 0)
+                        { Clear(hwnd, build); return "native"; }
+                        if (build >= 22621)
+                        {
+                            try { AccentApply(hwnd, new Accent()); } catch (EntryPointNotFoundException) { }
+                            int theme = light ? 0 : 1;
+                            DwmSetWindowAttribute(hwnd, 20, ref theme, sizeof(int));
+                            int backdrop = 3; // DWMSBT_TRANSIENTWINDOW (Desktop Acrylic)
+                            if (DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int)) == 0) return "dwm";
+                        }
+                        var accent = new Accent { State = 4, Flags = 2,
+                            Color = unchecked((int)(((uint)alpha << 24) | ((uint)tint.B << 16) | ((uint)tint.G << 8) | tint.R)) };
+                        if (AccentApply(hwnd, accent)) return "legacy";
                     }
-                    catch (Exception) { return false; }
-                    return enabled;
+                    catch (Exception) { }
+                    try { Clear(hwnd, build); } catch (Exception) { }
+                    return "native";
                 }
             }
 
             private Button Control(string glyph, string label, Action run, bool compact = true)
             {
-                var button = new Button { Content = glyph, ToolTip = label, Foreground = fg, Background = tile,
-                    BorderBrush = line, BorderThickness = new Thickness(1), MinHeight = compact ? 27 : 29,
+                var button = new Button { Content = glyph, ToolTip = label, Foreground = fg, Background = Brushes.Transparent, Template = FlatReminderLink(),
+                    BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0), MinHeight = compact ? 26 : 29,
                     Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(0, 0, 4, 0),
                     VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
                 AutomationProperties.SetName(button, label);
@@ -3410,6 +3451,9 @@ namespace AppShelf
                     highlight.Setters.Add(new Setter(Border.BackgroundProperty, tile, "FloatingTaskLink"));
                     template.Triggers.Add(highlight);
                 }
+                var pressed = new Trigger { Property = Button.IsPressedProperty, Value = true };
+                pressed.Setters.Add(new Setter(Border.BackgroundProperty, line, "FloatingTaskLink"));
+                template.Triggers.Add(pressed);
                 return template;
             }
 
@@ -3459,6 +3503,9 @@ namespace AppShelf
                 }
                 menu.Items.Add(theme);
                 ToggleMenu(menu, "Acrylic", prefs.Acrylic, delegate { prefs.Acrylic = !prefs.Acrylic; Changed(); });
+                var material = home.MenuAction(UiLanguage.T("Материал окна…", "Window material…"), EditFloatingMaterial);
+                material.ToolTip = materialState;
+                menu.Items.Add(material);
                 ToggleMenu(menu, UiLanguage.T("Скрывать неактивный таймер", "Hide inactive timer"), prefs.HideInactiveTimer,
                     delegate { prefs.HideInactiveTimer = !prefs.HideInactiveTimer; Changed(); });
                 ToggleMenu(menu, UiLanguage.T("Скрывать неактивную музыку", "Hide inactive music"), prefs.HideInactiveMusic,
@@ -3466,6 +3513,64 @@ namespace AppShelf
                 menu.Items.Add(home.MenuAction(UiLanguage.T("Закрыть", "Close"), Close));
                 menu.PlacementTarget = anchor;
                 menu.IsOpen = true;
+            }
+
+            private void EditFloatingMaterial()
+            {
+                bool original = prefs.Acrylic;
+                int? originalOpacity = prefs.GlassOpacity;
+                bool commit = false;
+                var dialog = new Window
+                {
+                    Owner = this, Title = UiLanguage.T("Материал окна", "Window material"),
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner, Width = 360,
+                    SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false,
+                    Background = solid, Foreground = fg
+                };
+                var body = new StackPanel { Margin = new Thickness(16) };
+                var enabled = new CheckBox { Content = "Acrylic", IsChecked = original, Foreground = fg };
+                var label = Text("", 13, fg);
+                var tint = new Slider { Tag = "FloatingMaterialTint", Minimum = 15, Maximum = 80, Value = prefs.TintPercent,
+                    TickFrequency = 1, IsSnapToTickEnabled = true, Margin = new Thickness(0, 3, 0, 8) };
+                AutomationProperties.SetName(tint, UiLanguage.T("Непрозрачность оттенка", "Tint opacity"));
+                var state = Text("", 12, muted);
+                state.TextWrapping = TextWrapping.Wrap;
+                var note = Text(UiLanguage.T("Окно меняется сразу для предпросмотра. Силу системного размытия задаёт Windows.",
+                    "The window updates live for preview. Windows controls system blur strength."), 12, muted);
+                note.TextWrapping = TextWrapping.Wrap;
+                Action refresh = delegate
+                {
+                    prefs.Acrylic = enabled.IsChecked == true;
+                    prefs.GlassOpacity = (int)tint.Value;
+                    tint.IsEnabled = prefs.Acrylic;
+                    label.Text = UiLanguage.T("Непрозрачность оттенка: ", "Tint opacity: ") + prefs.TintPercent + "%";
+                    ApplyMaterial();
+                    state.Text = materialState;
+                };
+                enabled.Checked += delegate { refresh(); };
+                enabled.Unchecked += delegate { refresh(); };
+                tint.ValueChanged += delegate { refresh(); };
+                body.Children.Add(enabled); body.Children.Add(label); body.Children.Add(tint);
+                body.Children.Add(state); body.Children.Add(note);
+                var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+                var reset = Control(UiLanguage.T("По умолчанию", "Reset"), UiLanguage.T("По умолчанию", "Reset"), delegate
+                { enabled.IsChecked = desktop; tint.Value = 35; refresh(); });
+                var cancel = Control(UiLanguage.T("Отмена", "Cancel"), UiLanguage.T("Отмена", "Cancel"), delegate { dialog.Close(); });
+                cancel.IsCancel = true; cancel.Tag = "FloatingMaterialCancel";
+                var save = Control(UiLanguage.T("Сохранить", "Save"), UiLanguage.T("Сохранить", "Save"), delegate
+                { commit = true; dialog.Close(); });
+                save.IsDefault = true; save.Tag = "FloatingMaterialSave";
+                actions.Children.Add(reset); actions.Children.Add(cancel); actions.Children.Add(save);
+                body.Children.Add(actions);
+                dialog.Content = body;
+                refresh();
+                try { dialog.ShowDialog(); }
+                finally
+                {
+                    if (!commit) { prefs.Acrylic = original; prefs.GlassOpacity = originalOpacity; }
+                    else Store(false);
+                    ApplyMaterial();
+                }
             }
 
             private void ToggleMenu(ItemsControl menu, string label, bool value, Action apply)
@@ -3583,7 +3688,7 @@ namespace AppShelf
                         name.TextTrimming = TextTrimming.CharacterEllipsis;
                         FrameworkElement item;
                         if (key == "clock" || key == "music")
-                            item = new Border { Child = name, Padding = new Thickness(5), Background = tile,
+                            item = new Border { Child = name, Padding = new Thickness(3), Background = Brushes.Transparent,
                                 CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 4, 2) };
                         else { var button = Control("", Caption(key), click); button.Content = name; item = button; }
                         if (key == "clock") clock = name;
@@ -3619,7 +3724,12 @@ namespace AppShelf
                         else if (key == "music-tool") { if (home.MusicActive) home._music.Send(MusicCommand.PlayPause); }
                         else if (key == "workout") home.ShowWorkoutJournal();
                     });
-                    button.Width = 32; quick.Children.Add(button);
+                    button.Width = 32;
+                    button.Content = key == "timers" ? (FrameworkElement)TimerIcon("Countdown", 16) :
+                        FluentUi.MenuGlyph(key == "reminders" ? "bell" : key == "workout" ? "workout" :
+                            "folder");
+                    if (key == "music-tool") button.Content = Text("♫", 16, fg);
+                    quick.Children.Add(button);
                 }
                 quick.Visibility = quick.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
                 return quick;
@@ -3628,8 +3738,8 @@ namespace AppShelf
             private FrameworkElement DesktopBlock(string key)
             {
                 var body = new DockPanel { LastChildFill = true };
-                var border = new Border { BorderBrush = line, BorderThickness = new Thickness(0, 0, 0, key == "launch" ? 0 : 1),
-                    Child = body, Padding = new Thickness(0, 3, 0, 5), Tag = "FloatingBlock:" + key };
+                var border = new Border { BorderBrush = line, BorderThickness = new Thickness(0),
+                    Child = body, Padding = new Thickness(0, 2, 0, 3), Tag = "FloatingBlock:" + key };
                 if (key == "clock")
                 {
                     var text = new StackPanel();
@@ -3799,7 +3909,7 @@ namespace AppShelf
                 {
                     var row = new DockPanel { MinHeight = 25 };
                     string label = slot.Expected.Title;
-                    var mark = new CheckBox { Template = PlanCheckTemplate.Value, Width = 26, Height = 25,
+                    var mark = new CheckBox { Template = FloatingCheckTemplate.Value, Width = 28, Height = 25,
                         IsEnabled = home._remindersCanSave, ToolTip = UiLanguage.T("Выполнить: ", "Complete: ") + label };
                     AutomationProperties.SetName(mark, (string)mark.ToolTip);
                     mark.Checked += delegate

@@ -2099,6 +2099,10 @@ public static class IndependentAudit
             desk.Height += 180; Drain();
             Assert(scroll.ViewportHeight > initial + 100, "Spare height did not go to Today's list");
             var check = Controls<CheckBox>(scroll)[0];
+            check.ApplyTemplate();
+            var ring = (Border)check.Template.FindName("Ring", check);
+            Assert(ring != null && ring.Width == 14 && check.ActualWidth >= 26 && check.ActualHeight >= 24,
+                "Floating reminder ring or hit area is not compact and accessible");
             Mark(check);
             Assert(Live(w).Reminders.Find(x => x.Id == "floating-one").TaskCompleted == true &&
                 Controls<CheckBox>(scroll).Count == 3, "Desktop checkbox did not use shared reminder state");
@@ -2125,7 +2129,28 @@ public static class IndependentAudit
             dp.Acrylic = true; redraw.Invoke(desk, null); Drain();
             Assert(!String.IsNullOrEmpty(AutomationProperties.GetItemStatus(desk)), "Material did not report Acrylic or Solid fallback");
             FloatingCapture(desk, "floating-desktop-acrylic-request");
+            var edit = typeof(MainWindow.FloatingShelfView).GetMethod("EditFloatingMaterial", Private);
+            foreach (bool saveTint in new[] { false, true })
+            {
+                bool previewed = false;
+                desk.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(delegate
+                {
+                    var dialog = desk.OwnedWindows.Cast<Window>().FirstOrDefault(x => x.IsVisible);
+                    if (dialog == null) return;
+                    try
+                    {
+                        var slider = Floater<Slider>(dialog, "FloatingMaterialTint");
+                        slider.Value = 72;
+                        previewed = dp.TintPercent == 72 && MainWindow.FloatingShelfView.ReadPreferences(false).TintPercent == 35;
+                        Click(Floater<Button>(dialog, saveTint ? "FloatingMaterialSave" : "FloatingMaterialCancel"));
+                    }
+                    finally { if (dialog.IsVisible) dialog.Close(); }
+                }));
+                edit.Invoke(desk, null);
+                Assert(previewed && dp.TintPercent == (saveTint ? 72 : 35), "Floating tint preview/cancel/save changed the wrong window");
+            }
             desk.Close(); Drain();
+            Assert(MainWindow.FloatingShelfView.ReadPreferences(true).TintPercent == 72, "Independent desktop tint did not persist");
             Assert(MainWindow.FloatingShelfView.ReadPreferences(true).Theme == "light" &&
                 MainWindow.FloatingShelfView.ReadPreferences(true).Acrylic, "Desktop theme/material prefs lost");
         }
