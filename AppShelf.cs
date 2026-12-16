@@ -3943,6 +3943,7 @@ namespace AppShelf
             SourceInitialized += OnWindowSourceInitialized;
             StateChanged += OnWindowStateChanged;
             Closing += OnWindowClosing;
+            Closed += delegate { CloseFloatingShelves(); };
             Closed += OnClosed;
             if (Application.Current != null)
                 Application.Current.SessionEnding += OnApplicationSessionEnding;
@@ -4248,6 +4249,7 @@ namespace AppShelf
             commandRow.Children.Add(more);
 
             ContextMenu tools = new ContextMenu();
+            AddFloatingViewCommands(tools);
             MenuItem reminders = new MenuItem { Header = UiLanguage.T("Напоминания", "Reminders"), Icon = FluentUi.MenuGlyph("bell") };
             reminders.Click += delegate { ShowRemindersWindow(); };
             tools.Items.Add(reminders);
@@ -5844,6 +5846,7 @@ namespace AppShelf
 
         private void UpdateForecastWindow()
         {
+            UpdateFloatingShelves("weather");
             if (_pluginWidgets != null) _pluginWidgets.RefreshCoreWidget(CoreWidgetSource.Weather);
             if (_forecastWindow == null) return;
             string city = (_config.WeatherCity ?? "").Trim();
@@ -8673,6 +8676,7 @@ namespace AppShelf
             else if (countdownActive) _timersText.Text = UiLanguage.T("Таймер: ", "Timer: ") + countdown;
             else if (pomodoroActive) _timersText.Text = UiLanguage.T("Помодоро: ", "Pomodoro: ") + PomodoroPhaseName() + " " + pomodoro;
             else _timersText.Text = UiLanguage.T("Таймеры", "Timers");
+            UpdateFloatingShelves("timer");
         }
 
         private void UpdateCountdownUi()

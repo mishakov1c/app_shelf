@@ -2346,6 +2346,11 @@ namespace AppShelf
         private void TimerWidgetCommand(string id, string command)
         {
             if (!_pluginWidgets.Contains(CoreWidgetSource.Id, id)) return;
+            ExecuteSharedTimerCommand(id, command);
+        }
+
+        private void ExecuteSharedTimerCommand(string id, string command)
+        {
             if (!TimerWidgetEnabled(id))
             {
                 if (command != "reset") ShowSettingsSection("appearance-panel");
@@ -2505,6 +2510,7 @@ namespace AppShelf
             bool wanted = MusicActive && BottomPanelFavorites(_config).Contains("music");
             if (placed != wanted) ApplyBottomPanelMode();
             if (_musicIndicator != null) UpdateMusicIndicator();
+            UpdateFloatingShelves("music");
             if (_coverTrack != null && (!MusicActive || !_music.IsCurrent(_coverTrack))) ClearMusicCover();
             if (_pluginWidgets != null)
                 foreach (string id in CoreWidgetSource.MusicWidgets) _pluginWidgets.RefreshCoreWidget(id);
@@ -2895,6 +2901,871 @@ namespace AppShelf
                 dialog.ShowDialog();
             }
             finally { _pluginWidgetPickerOpen = false; }
+        }
+    }
+}
+
+namespace AppShelf
+{
+    public sealed partial class MainWindow
+    {
+        private FloatingShelfView _miniShelf, _desktopShelf;
+        private System.Windows.Threading.DispatcherTimer _floatingClock;
+
+        private void AddFloatingViewCommands(ItemsControl menu)
+        {
+            var views = new MenuItem { Header = UiLanguage.T("Вид", "View"), Tag = "FloatingViews" };
+            views.Items.Add(MenuAction(UiLanguage.T("Мини-панель", "Mini panel"), delegate { OpenFloatingShelf(false); }));
+            views.Items.Add(MenuAction(UiLanguage.T("Виджет рабочего стола", "Desktop widget"), delegate { OpenFloatingShelf(true); }));
+            menu.Items.Add(views);
+        }
+
+        private void OpenFloatingShelf(bool desktop)
+        {
+            var existing = desktop ? _desktopShelf : _miniShelf;
+            if (existing != null) { existing.Activate(); return; }
+            var view = new FloatingShelfView(this, desktop);
+            if (desktop) _desktopShelf = view;
+            else _miniShelf = view;
+            view.Closed += delegate
+            {
+                if (desktop) _desktopShelf = null; else _miniShelf = null;
+                if (_desktopShelf == null && _miniShelf == null && _floatingClock != null)
+                { _floatingClock.Stop(); _floatingClock = null; }
+            };
+            view.Show();
+            if (_floatingClock == null)
+            {
+                _floatingClock = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+                // No additional weather, music, reminder or timer polling.
+                _floatingClock.Tick += delegate { UpdateFloatingShelves("clock"); var timer = _floatingClock;
+                    if (timer != null) timer.Interval = TimeSpan.FromSeconds(60 - DateTime.Now.Second); };
+                _floatingClock.Interval = TimeSpan.FromSeconds(60 - DateTime.Now.Second);
+                _floatingClock.Start();
+            }
+        }
+
+        private void UpdateFloatingShelves(string feature)
+        {
+            if (_miniShelf != null) _miniShelf.Refresh(feature);
+            if (_desktopShelf != null) _desktopShelf.Refresh(feature);
+        }
+
+        private void CloseFloatingShelves()
+        {
+            if (_miniShelf != null) _miniShelf.Close();
+            if (_desktopShelf != null) _desktopShelf.Close();
+        }
+
+        internal sealed class FloatingShelfView : Window
+        {
+            private static readonly string[] Components = { "clock", "weather", "today", "timer", "music", "launch" };
+            private static readonly string[] Launchers = { "reminders", "timers", "music-tool", "collections", "workout" };
+            private readonly MainWindow home;
+            private readonly bool desktop;
+            private readonly Preferences prefs;
+            private readonly Dictionary<string, FrameworkElement> frames = new Dictionary<string, FrameworkElement>();
+            private readonly List<Button> mediaButtons = new List<Button>();
+            private readonly Border frame = new Border();
+            private readonly System.Windows.Threading.DispatcherTimer saveLater;
+            private TextBlock clock, date, weather, city, count, timer, music;
+            private Button timerToggle;
+            private StackPanel tasks;
+            private Grid taskProgress;
+            private Grid desktopGrid;
+            private WrapPanel indicators, quick;
+            private Brush fg, muted, tile, solid, line, accent;
+            private bool applying, initialized, light;
+            private DateTime shownDay;
+            private string timerId;
+            private string snapshot;
+
+            public const double DesktopMinWidth = 240, DesktopMinHeight = 310;
+
+            [System.Runtime.Serialization.DataContract]
+            internal sealed class Preferences
+            {
+                [System.Runtime.Serialization.DataMember] public List<string> Order, Hidden, LaunchOrder, HiddenLaunch;
+                [System.Runtime.Serialization.DataMember] public bool Pin, Acrylic, HideInactiveTimer, HideInactiveMusic;
+                [System.Runtime.Serialization.DataMember] public string Monitor, Theme;
+                [System.Runtime.Serialization.DataMember] public double X = -1, Y = -1, Width = 280, Height = 350;
+
+                internal static Preferences Default(bool desktop)
+                {
+                    return new Preferences
+                    {
+                        Order = new List<string>(Components), Hidden = new List<string>(),
+                        LaunchOrder = new List<string>(Launchers), HiddenLaunch = new List<string>(),
+                        Acrylic = desktop, Theme = "system", HideInactiveMusic = true, HideInactiveTimer = true
+                    };
+                }
+
+                private static List<string> Valid(List<string> input, string[] allowed, bool fill)
+                {
+                    var list = new List<string>();
+                    if (input != null)
+                        foreach (string value in input)
+                            if (Array.IndexOf(allowed, value) >= 0 && !list.Contains(value)) list.Add(value);
+                    if (fill) foreach (string value in allowed) if (!list.Contains(value)) list.Add(value);
+                    return list;
+                }
+
+                internal void Validate()
+                {
+                    Order = Valid(Order, Components, true);
+                    Hidden = Valid(Hidden, Components, false);
+                    LaunchOrder = Valid(LaunchOrder, Launchers, true);
+                    HiddenLaunch = Valid(HiddenLaunch, Launchers, false);
+                    if (Theme != "light" && Theme != "dark") Theme = "system";
+                    Width = Clamp(Width, DesktopMinWidth, 800, 280);
+                    Height = Clamp(Height, DesktopMinHeight, 960, 350);
+                    X = X < 0 ? -1 : Clamp(X, 0, 1, -1); Y = Y < 0 ? -1 : Clamp(Y, 0, 1, -1);
+                    if (Monitor != null && Monitor.Length > 80) Monitor = null;
+                }
+            }
+
+            private static double Clamp(double value, double min, double max, double fallback)
+            { return Double.IsInfinity(value) || Double.IsNaN(value) ? fallback : Math.Max(min, Math.Min(max, value)); }
+
+            private static string PreferencePath(bool desktop)
+            {
+                return System.IO.Path.Combine(ConfigStore.LocalDataDirectory,
+                    desktop ? "floating-desktop.json" : "floating-mini.json");
+            }
+
+            internal static Preferences ReadPreferences(bool desktop)
+            {
+                try
+                {
+                    string file = PreferencePath(desktop);
+                    if (!System.IO.File.Exists(file) || new System.IO.FileInfo(file).Length > 8192) return Preferences.Default(desktop);
+                    using (var stream = new System.IO.FileStream(file, System.IO.FileMode.Open, System.IO.FileAccess.Read))
+                    {
+                        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(Preferences));
+                        var value = (Preferences)serializer.ReadObject(stream);
+                        value.Validate();
+                        return value;
+                    }
+                }
+                catch (Exception) { return Preferences.Default(desktop); }
+            }
+
+            internal static void WritePreferences(Preferences prefs, bool desktop)
+            {
+                string file = PreferencePath(desktop);
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file));
+                var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(Preferences));
+                string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    using (var stream = new System.IO.FileStream(temp, System.IO.FileMode.CreateNew, System.IO.FileAccess.Write))
+                    { serializer.WriteObject(stream, prefs); stream.Flush(true); }
+                    if (System.IO.File.Exists(file)) System.IO.File.Replace(temp, file, null);
+                    else System.IO.File.Move(temp, file);
+                }
+                finally { if (System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
+            }
+
+            internal FloatingShelfView(MainWindow home, bool desktop)
+            {
+                this.home = home; this.desktop = desktop; prefs = ReadPreferences(desktop);
+                Title = desktop ? UiLanguage.T("Виджет рабочего стола", "Desktop widget") : UiLanguage.T("Мини-панель", "Mini panel");
+                Tag = desktop ? "AppShelfDesktopWidget" : "AppShelfMiniPanel";
+                ShowInTaskbar = false;
+                WindowStyle = WindowStyle.None;
+                ResizeMode = desktop ? ResizeMode.CanResizeWithGrip : ResizeMode.NoResize;
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                SizeToContent = desktop ? SizeToContent.Manual : SizeToContent.WidthAndHeight;
+                if (desktop)
+                {
+                    MinWidth = DesktopMinWidth; MinHeight = DesktopMinHeight;
+                    Width = prefs.Width; Height = prefs.Height;
+                    System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome
+                    { CaptionHeight = 0, ResizeBorderThickness = new Thickness(5), GlassFrameThickness = new Thickness(0) });
+                }
+                else MaxWidth = 460;
+                Topmost = !desktop && prefs.Pin;
+                frame.Padding = new Thickness(9, 6, 9, 7);
+                frame.CornerRadius = new CornerRadius(12);
+                frame.BorderThickness = new Thickness(1);
+                Content = frame;
+                saveLater = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+                saveLater.Tick += delegate { saveLater.Stop(); Store(true); };
+                SourceInitialized += delegate { ApplyMaterial(); };
+                Loaded += delegate { Place(); initialized = true; };
+                SizeChanged += delegate
+                {
+                    if (!initialized || applying) return;
+                    if (desktop) { saveLater.Stop(); saveLater.Start(); }
+                    else if (IsVisible) Dispatcher.BeginInvoke(new Action(ClampVisible));
+                };
+                Closing += delegate { saveLater.Stop(); Store(true); };
+                SystemParameters.StaticPropertyChanged += SystemChanged;
+                Microsoft.Win32.SystemEvents.UserPreferenceChanged += UserPreferenceChanged;
+                Closed += delegate
+                {
+                    SystemParameters.StaticPropertyChanged -= SystemChanged;
+                    Microsoft.Win32.SystemEvents.UserPreferenceChanged -= UserPreferenceChanged;
+                };
+                Render();
+            }
+
+            private void SystemChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName == "HighContrast") Dispatcher.BeginInvoke(new Action(delegate { if (IsLoaded) Render(); }));
+            }
+
+            private void UserPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+            {
+                if (e.Category == Microsoft.Win32.UserPreferenceCategory.General)
+                    Dispatcher.BeginInvoke(new Action(delegate { if (IsLoaded) Render(); }));
+            }
+
+            private void Store(bool geometry)
+            {
+                if (geometry && initialized)
+                {
+                    IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                    if (hwnd != IntPtr.Zero)
+                    {
+                        var screen = System.Windows.Forms.Screen.FromHandle(hwnd);
+                        var work = screen.WorkingArea;
+                        NativeRect bounds;
+                        if (GetWindowRect(hwnd, out bounds))
+                        {
+                            prefs.Monitor = screen.DeviceName;
+                            prefs.X = Relative(bounds.Left - work.Left, work.Width - (bounds.Right - bounds.Left));
+                            prefs.Y = Relative(bounds.Top - work.Top, work.Height - (bounds.Bottom - bounds.Top));
+                            if (desktop) { prefs.Width = ActualWidth; prefs.Height = ActualHeight; }
+                        }
+                    }
+                }
+                try { WritePreferences(prefs, desktop); }
+                catch (Exception) { /* Layout preference failure does not affect AppShelf data. */ }
+            }
+
+            internal static double Relative(double offset, double room)
+            { return room <= 0 ? 0 : Clamp(offset / room, 0, 1, 0); }
+
+            internal static System.Drawing.Rectangle Placement(System.Drawing.Rectangle work, double x, double y, double width, double height, double scale)
+            {
+                scale = Clamp(scale, 0.75, 4.0, 1.0);
+                int w = (int)Math.Min(work.Width, Math.Max(1, Math.Round(width * scale)));
+                int h = (int)Math.Min(work.Height, Math.Max(1, Math.Round(height * scale)));
+                return new System.Drawing.Rectangle(work.Left + (int)Math.Round(Clamp(x, 0, 1, 1) * (work.Width - w)),
+                    work.Top + (int)Math.Round(Clamp(y, 0, 1, 0) * (work.Height - h)), w, h);
+            }
+
+            private double LayoutScale()
+            {
+                var source = PresentationSource.FromVisual(this);
+                return source == null || source.CompositionTarget == null ? 1 :
+                    source.CompositionTarget.TransformToDevice.M11;
+            }
+
+            private void Place()
+            {
+                var screen = System.Windows.Forms.Screen.PrimaryScreen;
+                foreach (var candidate in System.Windows.Forms.Screen.AllScreens)
+                    if (String.Equals(candidate.DeviceName, prefs.Monitor, StringComparison.OrdinalIgnoreCase)) screen = candidate;
+                if (screen == null) return;
+                var work = screen.WorkingArea;
+                SetPosition(Placement(work, prefs.X < 0 ? 0.95 : prefs.X,
+                    prefs.Y < 0 ? (desktop ? 0.85 : 0.07) : prefs.Y,
+                    ActualWidth, ActualHeight, DisplayScale(work, LayoutScale())), desktop);
+                ClampVisible();
+            }
+
+            private void ClampVisible()
+            {
+                if (!IsLoaded || applying) return;
+                IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                NativeRect current;
+                if (!GetWindowRect(hwnd, out current)) return;
+                var work = System.Windows.Forms.Screen.FromHandle(hwnd).WorkingArea;
+                var next = Placement(work, Relative(current.Left - work.Left, work.Width - (current.Right - current.Left)),
+                    Relative(current.Top - work.Top, work.Height - (current.Bottom - current.Top)),
+                    current.Right - current.Left, current.Bottom - current.Top, 1);
+                if (next.Left != current.Left || next.Top != current.Top ||
+                    (desktop && (next.Width != current.Right - current.Left || next.Height != current.Bottom - current.Top)))
+                    SetPosition(next, desktop);
+            }
+
+            private void SetPosition(System.Drawing.Rectangle rect, bool size)
+            {
+                IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                applying = true;
+                try { NativePosition(hwnd, IntPtr.Zero, rect.X, rect.Y, rect.Width, rect.Height, size ? 0x14u : 0x15u); }
+                finally { applying = false; }
+            }
+
+            [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint="SetWindowPos")]
+            private static extern bool NativePosition(IntPtr hwnd, IntPtr previous, int x, int y, int w, int h, uint flags);
+
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+            private struct Px { public int X, Y; }
+
+            [System.Runtime.InteropServices.DllImport("user32.dll")]
+            private static extern IntPtr MonitorFromPoint(Px point, uint flags);
+            [System.Runtime.InteropServices.DllImport("shcore.dll")]
+            private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
+
+            private static double DisplayScale(System.Drawing.Rectangle work, double fallback)
+            {
+                try
+                {
+                    uint x, y;
+                    if (GetDpiForMonitor(MonitorFromPoint(new Px { X = work.Left + work.Width / 2,
+                        Y = work.Top + work.Height / 2 }, 2), 0, out x, out y) == 0 && x != 0)
+                        return Clamp(x / 96.0, 0.75, 4.0, fallback);
+                }
+                catch (Exception) { }
+                return fallback;
+            }
+
+            private static bool DesktopWantsLight()
+            {
+                try
+                {
+                    object value = Microsoft.Win32.Registry.GetValue(
+                        @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                        "AppsUseLightTheme", 1);
+                    return value is int && (int)value != 0;
+                }
+                catch (Exception) { return false; }
+            }
+
+            private void Palette()
+            {
+                light = prefs.Theme == "light" || (prefs.Theme == "system" && DesktopWantsLight());
+                if (SystemParameters.HighContrast)
+                {
+                    fg = SystemColors.WindowTextBrush; muted = fg; solid = SystemColors.WindowBrush;
+                    tile = SystemColors.ControlBrush; line = fg; accent = SystemColors.HighlightBrush;
+                    return;
+                }
+                fg = FluentUi.Brush(light ? "#162E4D" : "#EEF4FF");
+                muted = FluentUi.Brush(light ? "#485F7D" : "#B2C3D9");
+                solid = FluentUi.Brush(light ? "#F2F6FC" : "#152337");
+                tile = FluentUi.Brush(light ? "#E1EAF7" : "#22344D");
+                line = FluentUi.Brush(light ? "#C2D0E2" : "#49637F");
+                accent = FluentUi.Brush(light ? "#126751" : "#65E0C4");
+            }
+
+            private void ApplyMaterial()
+            {
+                frame.Background = solid;
+                frame.BorderBrush = line;
+                Background = solid;
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                bool acrylic = AcrylicMaterial.Apply(hwnd, prefs.Acrylic, light);
+                var source = PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource;
+                if (source != null && source.CompositionTarget != null)
+                    source.CompositionTarget.BackgroundColor = acrylic ? Colors.Transparent :
+                        (solid as SolidColorBrush ?? new SolidColorBrush(Colors.Black)).Color;
+                if (acrylic) { Background = Brushes.Transparent; frame.Background = Brushes.Transparent; }
+                AutomationProperties.SetItemStatus(this, acrylic ? "Acrylic" : UiLanguage.T("Обычный фон", "Solid background"));
+            }
+
+            private static class AcrylicMaterial
+            {
+                [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+                private struct Accent { public int State, Flags, Color, Animation; }
+                [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+                private struct Attribute { public int Kind; public IntPtr Data; public int Size; }
+                [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+                private struct Margins { public int Left, Right, Top, Bottom; }
+                [System.Runtime.InteropServices.DllImport("user32.dll")]
+                private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref Attribute attribute);
+                [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+                private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins margins);
+                [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+                private static extern int DwmIsCompositionEnabled(out bool enabled);
+
+                [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+                private struct OsVersion
+                {
+                    public int Size, Major, Minor, Build, Platform;
+                    [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst=128)]
+                    public string ServicePack;
+                }
+                [System.Runtime.InteropServices.DllImport("ntdll.dll")]
+                private static extern int RtlGetVersion(ref OsVersion data);
+
+                private static bool SupportsAcrylic()
+                {
+                    var version = new OsVersion { Size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(OsVersion)), ServicePack = "" };
+                    return RtlGetVersion(ref version) == 0 && version.Major >= 10 && version.Build >= 17763;
+                }
+
+                private static bool TransparencyAllowed()
+                {
+                    try
+                    {
+                        return !SystemParameters.HighContrast && !System.Windows.Forms.SystemInformation.TerminalServerSession &&
+                            Convert.ToInt32(Microsoft.Win32.Registry.GetValue(
+                                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1),
+                                CultureInfo.InvariantCulture) != 0;
+                    }
+                    catch (Exception) { return false; }
+                }
+
+                internal static bool Apply(IntPtr hwnd, bool wanted, bool light)
+                {
+                    bool enabled = false;
+                    try
+                    {
+                        bool composition;
+                        enabled = wanted && SupportsAcrylic() && TransparencyAllowed() &&
+                            DwmIsCompositionEnabled(out composition) == 0 && composition;
+                        var data = new Accent { State = enabled ? 4 : 0, Flags = enabled ? 2 : 0,
+                            Color = light ? unchecked((int)0xD8FCF5EF) : unchecked((int)0xDE352517) };
+                        int size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Accent));
+                        IntPtr ptr = System.Runtime.InteropServices.Marshal.AllocHGlobal(size);
+                        try
+                        {
+                            System.Runtime.InteropServices.Marshal.StructureToPtr(data, ptr, false);
+                            var attribute = new Attribute { Kind = 19, Data = ptr, Size = size };
+                            int extension = enabled ? -1 : 0;
+                            var margins = new Margins { Left = extension, Right = extension, Top = extension, Bottom = extension };
+                            if (SetWindowCompositionAttribute(hwnd, ref attribute) == 0 ||
+                                DwmExtendFrameIntoClientArea(hwnd, ref margins) != 0)
+                            {
+                                data.State = data.Flags = 0;
+                                System.Runtime.InteropServices.Marshal.StructureToPtr(data, ptr, false);
+                                SetWindowCompositionAttribute(hwnd, ref attribute);
+                                margins = new Margins();
+                                DwmExtendFrameIntoClientArea(hwnd, ref margins);
+                                return false;
+                            }
+                        }
+                        finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(ptr); }
+                    }
+                    catch (Exception) { return false; }
+                    return enabled;
+                }
+            }
+
+            private Button Control(string glyph, string label, Action run, bool compact = true)
+            {
+                var button = new Button { Content = glyph, ToolTip = label, Foreground = fg, Background = tile,
+                    BorderBrush = line, BorderThickness = new Thickness(1), MinHeight = compact ? 27 : 29,
+                    Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(0, 0, 4, 0),
+                    VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
+                AutomationProperties.SetName(button, label);
+                button.Click += delegate { run(); };
+                return button;
+            }
+
+            private static string Caption(string key)
+            {
+                switch (key)
+                {
+                    case "clock": return UiLanguage.T("Часы", "Clock");
+                    case "weather": return UiLanguage.T("Погода", "Weather");
+                    case "today": return UiLanguage.T("Сегодня", "Today");
+                    case "timer": return UiLanguage.T("Таймер", "Timer");
+                    case "music": return UiLanguage.T("Музыка", "Music");
+                    case "launch": return UiLanguage.T("Быстрый запуск", "Quick launch");
+                    case "reminders": return UiLanguage.T("Напоминания", "Reminders");
+                    case "timers": return UiLanguage.T("Таймеры", "Timers");
+                    case "collections": return UiLanguage.T("Подборки", "Collections");
+                    case "music-tool": return UiLanguage.T("Воспроизвести или приостановить музыку", "Play or pause music");
+                    default: return UiLanguage.T("Дневник тренировок", "Workout journal");
+                }
+            }
+
+            private void MainWindowView()
+            {
+                if (!home.IsVisible) home.Show();
+                if (home.WindowState == WindowState.Minimized) home.WindowState = WindowState.Normal;
+                home.Activate();
+            }
+
+            private void Configure(Button anchor)
+            {
+                var menu = new ContextMenu();
+                foreach (string key in prefs.Order)
+                    ConfigChoice(menu, key, prefs.Order, prefs.Hidden);
+                var icons = new MenuItem { Header = UiLanguage.T("Иконки запуска", "Launch icons") };
+                foreach (string key in prefs.LaunchOrder) ConfigChoice(icons, key, prefs.LaunchOrder, prefs.HiddenLaunch);
+                menu.Items.Add(icons);
+                menu.Items.Add(new Separator());
+                var theme = new MenuItem { Header = UiLanguage.T("Тема", "Theme") };
+                foreach (var mode in new[] { "system", "light", "dark" })
+                {
+                    string choice = mode;
+                    var item = home.MenuAction(choice == "system" ? UiLanguage.T("Системная", "System") :
+                        choice == "light" ? UiLanguage.T("Светлая", "Light") : UiLanguage.T("Тёмная", "Dark"),
+                        delegate { prefs.Theme = choice; Changed(); });
+                    item.IsCheckable = true; item.IsChecked = prefs.Theme == choice;
+                    theme.Items.Add(item);
+                }
+                menu.Items.Add(theme);
+                ToggleMenu(menu, "Acrylic", prefs.Acrylic, delegate { prefs.Acrylic = !prefs.Acrylic; Changed(); });
+                ToggleMenu(menu, UiLanguage.T("Скрывать неактивный таймер", "Hide inactive timer"), prefs.HideInactiveTimer,
+                    delegate { prefs.HideInactiveTimer = !prefs.HideInactiveTimer; Changed(); });
+                ToggleMenu(menu, UiLanguage.T("Скрывать неактивную музыку", "Hide inactive music"), prefs.HideInactiveMusic,
+                    delegate { prefs.HideInactiveMusic = !prefs.HideInactiveMusic; Changed(); });
+                menu.Items.Add(home.MenuAction(UiLanguage.T("Закрыть", "Close"), Close));
+                menu.PlacementTarget = anchor;
+                menu.IsOpen = true;
+            }
+
+            private void ToggleMenu(ItemsControl menu, string label, bool value, Action apply)
+            {
+                var item = home.MenuAction(label, apply);
+                item.IsCheckable = true; item.IsChecked = value;
+                menu.Items.Add(item);
+            }
+
+            private void ConfigChoice(ItemsControl menu, string key, List<string> order, List<string> hidden)
+            {
+                var group = new MenuItem { Header = Caption(key) };
+                ToggleMenu(group, UiLanguage.T("Показывать", "Show"), !hidden.Contains(key), delegate
+                { if (hidden.Contains(key)) hidden.Remove(key); else hidden.Add(key); Changed(); });
+                group.Items.Add(home.MenuAction(UiLanguage.T("Выше", "Move up"), delegate { Shift(order, key, -1); Changed(); }));
+                group.Items.Add(home.MenuAction(UiLanguage.T("Ниже", "Move down"), delegate { Shift(order, key, 1); Changed(); }));
+                menu.Items.Add(group);
+            }
+
+            internal static void Shift(List<string> order, string key, int delta)
+            {
+                int index = order.IndexOf(key), next = index + delta;
+                if (index < 0 || next < 0 || next >= order.Count) return;
+                order.RemoveAt(index); order.Insert(next, key);
+            }
+
+            private void Changed() { Store(false); Render(); }
+
+            private DockPanel Toolbar()
+            {
+                var bar = new DockPanel { LastChildFill = true };
+                var grip = Text("⋮⋮", 16, muted);
+                grip.Width = 18; grip.Cursor = Cursors.SizeAll;
+                grip.ToolTip = UiLanguage.T("Переместить окно", "Move window");
+                AutomationProperties.SetName(grip, (string)grip.ToolTip);
+                grip.MouseLeftButtonDown += delegate
+                {
+                    try { DragMove(); } catch (InvalidOperationException) { }
+                    ClampVisible(); Store(true);
+                };
+                DockPanel.SetDock(grip, Dock.Left); bar.Children.Add(grip);
+                Button settings = null;
+                var main = Control("▣", UiLanguage.T("Главное окно", "Main window"), MainWindowView);
+                var right = new StackPanel { Orientation = Orientation.Horizontal };
+                if (!desktop)
+                {
+                    var pin = Control(prefs.Pin ? "●" : "○", UiLanguage.T("Поверх окон", "Always on top"), delegate
+                    { prefs.Pin = !prefs.Pin; Topmost = prefs.Pin; Changed(); });
+                    pin.Tag = "FloatingPin";
+                    AutomationProperties.SetItemStatus(pin, prefs.Pin ? UiLanguage.T("Включено", "On") : UiLanguage.T("Выключено", "Off"));
+                    right.Children.Add(pin);
+                }
+                settings = Control("…", UiLanguage.T("Настроить состав", "Configure composition"), delegate { Configure(settings); });
+                right.Children.Add(settings); right.Children.Add(main);
+                DockPanel.SetDock(right, Dock.Right); bar.Children.Add(right);
+                var header = Text("", 11, muted);
+                header.TextTrimming = TextTrimming.CharacterEllipsis;
+                bar.Children.Add(header);
+                return bar;
+            }
+
+            private void Render()
+            {
+                Palette();
+                frames.Clear(); mediaButtons.Clear(); snapshot = null;
+                clock = date = weather = city = count = timer = music = null;
+                timerToggle = null; tasks = null; taskProgress = null;
+                var root = new DockPanel { LastChildFill = true };
+                var toolbar = Toolbar();
+                DockPanel.SetDock(toolbar, Dock.Top); root.Children.Add(toolbar);
+                if (desktop)
+                {
+                    desktopGrid = new Grid { Margin = new Thickness(0, 3, 0, 0) };
+                    var shown = prefs.Order.FindAll(key => !prefs.Hidden.Contains(key));
+                    for (int i = 0; i < shown.Count; i++)
+                    {
+                        string key = shown[i];
+                        FrameworkElement card = DesktopBlock(key);
+                        if (card == null) continue;
+                        frames.Add(key, card);
+                        if (key == "clock" && i + 1 < shown.Count && shown[i + 1] == "weather")
+                        {
+                            var weatherCard = DesktopBlock("weather");
+                            frames.Add("weather", weatherCard);
+                            var pair = new Grid();
+                            pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                            pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(103) });
+                            pair.Children.Add(card);
+                            Grid.SetColumn(weatherCard, 1);
+                            pair.Children.Add(weatherCard);
+                            card = pair; i++;
+                        }
+                        var row = new RowDefinition { Height = key == "today" ? new GridLength(1, GridUnitType.Star) : GridLength.Auto };
+                        desktopGrid.RowDefinitions.Add(row);
+                        Grid.SetRow(card, desktopGrid.RowDefinitions.Count - 1);
+                        desktopGrid.Children.Add(card);
+                    }
+                    root.Children.Add(desktopGrid);
+                }
+                else
+                {
+                    var body = new StackPanel();
+                    indicators = new WrapPanel { Tag = "MiniIndicators", Margin = new Thickness(0, 5, 0, 0) };
+                    foreach (string key in prefs.Order)
+                    {
+                        if (prefs.Hidden.Contains(key) || key == "launch") continue;
+                        Action click = delegate
+                        {
+                            if (key == "weather") home.ShowForecastWindow();
+                            else if (key == "today") home.OpenReminderWidgetDay(false);
+                            else if (key == "timer") home.ExecuteSharedTimerCommand(SelectedTimer(), "open");
+                        };
+                        TextBlock name = Text("", 12, fg);
+                        name.MaxWidth = key == "music" ? 100 : 82;
+                        name.TextTrimming = TextTrimming.CharacterEllipsis;
+                        FrameworkElement item;
+                        if (key == "clock" || key == "music")
+                            item = new Border { Child = name, Padding = new Thickness(5), Background = tile,
+                                CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 4, 2) };
+                        else { var button = Control("", Caption(key), click); button.Content = name; item = button; }
+                        if (key == "clock") clock = name;
+                        else if (key == "weather") weather = name;
+                        else if (key == "today") count = name;
+                        else if (key == "timer") timer = name;
+                        else if (key == "music") music = name;
+                        frames[key] = item; indicators.Children.Add(item);
+                    }
+                    toolbar.Children.RemoveAt(toolbar.Children.Count - 1);
+                    toolbar.Children.Add(indicators);
+                    if (!prefs.Hidden.Contains("launch")) body.Children.Add(LaunchRow());
+                    root.Children.Add(body);
+                }
+                frame.Child = root;
+                ApplyMaterial();
+                Refresh(null);
+            }
+
+            private WrapPanel LaunchRow()
+            {
+                quick = new WrapPanel { Tag = "FloatingLaunchers", Margin = new Thickness(0, 5, 0, 0) };
+                foreach (string key in prefs.LaunchOrder)
+                {
+                    if (prefs.HiddenLaunch.Contains(key) || (key == "collections" && home._config.ShowCollections == false) ||
+                        (key == "workout" && !home._config.ShowWorkoutJournal) || (key == "music-tool" && !home._config.MusicEnabled)) continue;
+                    var button = Control(key == "reminders" ? "✓" : key == "timers" ? "◷" :
+                        key == "workout" ? "↕" : key == "music-tool" ? "♫" : "▱", Caption(key), delegate
+                    {
+                        if (key == "reminders") home.OpenReminderWidgetDay(false);
+                        else if (key == "timers") home.ExecuteSharedTimerCommand(SelectedTimer(), "open");
+                        else if (key == "collections") home.ShowCollectionsWindow();
+                        else if (key == "music-tool") { if (home.MusicActive) home._music.Send(MusicCommand.PlayPause); }
+                        else if (key == "workout") home.ShowWorkoutJournal();
+                    });
+                    button.Width = 32; quick.Children.Add(button);
+                }
+                quick.Visibility = quick.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+                return quick;
+            }
+
+            private FrameworkElement DesktopBlock(string key)
+            {
+                var body = new DockPanel { LastChildFill = true };
+                var border = new Border { BorderBrush = line, BorderThickness = new Thickness(0, 0, 0, key == "launch" ? 0 : 1),
+                    Child = body, Padding = new Thickness(0, 3, 0, 5), Tag = "FloatingBlock:" + key };
+                if (key == "clock")
+                {
+                    var text = new StackPanel();
+                    clock = Text("", 30, fg); clock.FontWeight = FontWeights.Bold;
+                    date = Text("", 12, muted); date.TextTrimming = TextTrimming.CharacterEllipsis;
+                    text.Children.Add(clock); text.Children.Add(date); body.Children.Add(text);
+                }
+                else if (key == "weather")
+                {
+                    var text = new StackPanel();
+                    weather = Text("", 17, fg); city = Text("", 12, muted);
+                    city.TextTrimming = TextTrimming.CharacterEllipsis; text.Children.Add(weather); text.Children.Add(city);
+                    Button open = Control("↗", Caption(key), home.ShowForecastWindow);
+                    DockPanel.SetDock(open, Dock.Right); body.Children.Add(open); body.Children.Add(text);
+                }
+                else if (key == "today")
+                {
+                    var header = new DockPanel();
+                    count = Text("", 13, accent);
+                    DockPanel.SetDock(count, Dock.Right); header.Children.Add(count);
+                    var open = Control(Caption(key) + " ↗", Caption(key), delegate { home.OpenReminderWidgetDay(false); });
+                    open.HorizontalAlignment = HorizontalAlignment.Left; header.Children.Add(open);
+                    DockPanel.SetDock(header, Dock.Top); body.Children.Add(header);
+                    taskProgress = new Grid { Height = 3, Background = line, Margin = new Thickness(0, 3, 0, 2) };
+                    taskProgress.ColumnDefinitions.Add(new ColumnDefinition());
+                    taskProgress.ColumnDefinitions.Add(new ColumnDefinition());
+                    taskProgress.Children.Add(new Border { Background = accent, CornerRadius = new CornerRadius(1) });
+                    DockPanel.SetDock(taskProgress, Dock.Top); body.Children.Add(taskProgress);
+                    tasks = new StackPanel();
+                    var scroll = new ScrollViewer { Content = tasks, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MinHeight = 24, Tag = "FloatingTodayScroll" };
+                    FluentUi.StyleSettingsScroll(scroll); body.Children.Add(scroll);
+                }
+                else if (key == "timer")
+                {
+                    timerToggle = Control("▶", Caption(key), delegate { home.ExecuteSharedTimerCommand(SelectedTimer(), "toggle"); });
+                    timerToggle.Tag = "FloatingTimerToggle";
+                    DockPanel.SetDock(timerToggle, Dock.Right); body.Children.Add(timerToggle);
+                    timer = Text("", 13, fg); timer.TextTrimming = TextTrimming.CharacterEllipsis;
+                    body.Children.Add(timer);
+                }
+                else if (key == "music")
+                {
+                    var actions = new StackPanel { Orientation = Orientation.Horizontal };
+                    foreach (MusicCommand id in MusicCommands)
+                    {
+                        var command = id;
+                        Button action = Control("", Caption(key), delegate { if (home.MusicActive) home._music.Send(command); });
+                        action.Tag = "FloatingMusic:" + command;
+                        mediaButtons.Add(action); actions.Children.Add(action);
+                    }
+                    DockPanel.SetDock(actions, Dock.Right); body.Children.Add(actions);
+                    music = Text("", 12, fg); music.TextTrimming = TextTrimming.CharacterEllipsis; body.Children.Add(music);
+                }
+                else
+                {
+                    if (prefs.Hidden.Contains("launch")) return null;
+                    body.Children.Add(LaunchRow());
+                }
+                return border;
+            }
+
+            private string SelectedTimer()
+            {
+                if (home._tabataEngine.Active) return CoreWidgetSource.Tabata;
+                if (home.PomodoroActive) return CoreWidgetSource.Pomodoro;
+                if (home.CountdownActive) return CoreWidgetSource.Countdown;
+                return home.TimerWidgetEnabled(CoreWidgetSource.Pomodoro) ? CoreWidgetSource.Pomodoro :
+                    home.TimerWidgetEnabled(CoreWidgetSource.Tabata) ? CoreWidgetSource.Tabata : CoreWidgetSource.Countdown;
+            }
+
+            private void ToggleFrame(string key, bool visible)
+            {
+                FrameworkElement target;
+                if (frames.TryGetValue(key, out target))
+                    target.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            internal void Refresh(string feature)
+            {
+                if (feature == null || feature == "clock")
+                {
+                    DateTime now = DateTime.Now;
+                    if (clock != null) clock.Text = now.ToString("HH:mm", CultureInfo.CurrentCulture);
+                    if (date != null) date.Text = now.ToString("dddd, d MMMM", CultureInfo.GetCultureInfo(UiLanguage.Current));
+                    if (shownDay != now.Date) { shownDay = now.Date; RefreshToday(); }
+                }
+                if (feature == null || feature == "weather")
+                {
+                    if (weather != null)
+                    {
+                        var data = home._config.ShowWeather && home.WeatherMatchesSettings((home._config.WeatherCity ?? "").Trim()) ? home._lastWeather : null;
+                        weather.Text = data == null ? (desktop ? Caption("weather") + " · —" : "☁ —") : "☁ " +
+                            WeatherSnapshot.TemperatureText(data.Temperature);
+                        weather.ToolTip = data == null ? Caption("weather") : data.City + " · " + weather.Text;
+                        if (city != null) { city.Text = data == null ? "" : data.City; city.ToolTip = city.Text; }
+                    }
+                }
+                if (feature == null || feature == "today") RefreshToday();
+                if (feature == null || feature == "timer") RefreshTimer();
+                if (feature == null || feature == "music") RefreshMusicView();
+                if (!desktop && indicators != null)
+                {
+                    bool used = false;
+                    foreach (FrameworkElement item in indicators.Children)
+                        if (item.Visibility == Visibility.Visible) { used = true; break; }
+                    indicators.Visibility = used ? Visibility.Visible : Visibility.Collapsed;
+                }
+            }
+
+            private void RefreshTimer()
+            {
+                if (timer == null) return;
+                bool active = home._tabataEngine.Active || home.PomodoroActive || home.CountdownActive;
+                ToggleFrame("timer", active || !prefs.HideInactiveTimer);
+                timerId = SelectedTimer();
+                bool paused = timerId == CoreWidgetSource.Tabata ? home._tabataEngine.Paused :
+                    timerId == CoreWidgetSource.Pomodoro ? home._pomodoroPaused : home._countdownEngine.Paused;
+                string left = timerId == CoreWidgetSource.Tabata ? CountdownClock(home._tabataEngine.RemainingAt(DateTime.UtcNow)).Substring(3) :
+                    timerId == CoreWidgetSource.Pomodoro ? CountdownClock(home.PomodoroRemainingNow()).Substring(3) :
+                    CountdownClock(home._countdownEngine.RemainingAt(DateTime.UtcNow));
+                timer.Text = desktop ? TimerWidgetTitle(timerId) + "  " + left : "◷ " + left;
+                timer.ToolTip = TimerWidgetTitle(timerId) + " " + left;
+                if (timerToggle != null)
+                {
+                    timerToggle.Content = active && !paused ? "Ⅱ" : "▶";
+                    timerToggle.ToolTip = active && !paused ? UiLanguage.T("Пауза", "Pause") : UiLanguage.T("Запустить или продолжить", "Start or resume");
+                    AutomationProperties.SetName(timerToggle, (string)timerToggle.ToolTip);
+                    timerToggle.IsEnabled = home.TimerWidgetEnabled(timerId);
+                }
+            }
+
+            private void RefreshMusicView()
+            {
+                if (music == null) return;
+                ToggleFrame("music", home.MusicActive || !prefs.HideInactiveMusic);
+                music.Text = desktop ? home.MusicLabel() : "♫ " + home.MusicLabel();
+                music.ToolTip = home.MusicLabel();
+                for (int i = 0; i < mediaButtons.Count; i++)
+                {
+                    var action = home.MusicAction(MusicCommands[i]);
+                    mediaButtons[i].Content = i == 0 ? "‹" : i == 2 ? "›" : home.MusicActive && home._music.Playback.Playing ? "Ⅱ" : "▶";
+                    mediaButtons[i].ToolTip = action.Label;
+                    AutomationProperties.SetName(mediaButtons[i], action.Label);
+                    mediaButtons[i].IsEnabled = action.CommandId != null;
+                }
+            }
+
+            private void RefreshToday()
+            {
+                if (count == null || home._reminderDocument == null) return;
+                DateTime now = DateTime.Now;
+                var day = BuildReminderPlan(home._reminderDocument, now.Date, null).Days[0];
+                count.Text = desktop ? day.Completed + "/" + day.Slots.Count :
+                    UiLanguage.T("Дел: ", "Tasks: ") + day.Slots.FindAll(x => !x.Completed && !x.Skipped).Count;
+                count.ToolTip = PlanTally(day);
+                if (!desktop || tasks == null) return;
+                taskProgress.ColumnDefinitions[0].Width = new GridLength(day.Completed, GridUnitType.Star);
+                taskProgress.ColumnDefinitions[1].Width = new GridLength(Math.Max(day.Slots.Count - day.Completed, day.Slots.Count == 0 ? 1 : 0), GridUnitType.Star);
+                var open = day.Slots.FindAll(x => !x.Completed && !x.Skipped);
+                string key = home._remindersCanSave + "|" + String.Join("|", open.ConvertAll(x => ReminderWidgetEntryId(x) +
+                    ":" + x.Due.Ticks + ":" + (x.Expected.Title ?? "").Length + ":" + x.Expected.Title));
+                if (key == snapshot) return;
+                snapshot = key; tasks.Children.Clear();
+                if (open.Count == 0) tasks.Children.Add(Text(UiLanguage.T("На сегодня дел нет", "Nothing left today"), 12, muted));
+                foreach (PlanSlot slot in open)
+                {
+                    var row = new DockPanel { MinHeight = 25 };
+                    string label = slot.Expected.Title;
+                    var mark = new CheckBox { Template = PlanCheckTemplate.Value, Width = 26, Height = 25,
+                        IsEnabled = home._remindersCanSave, ToolTip = UiLanguage.T("Выполнить: ", "Complete: ") + label };
+                    AutomationProperties.SetName(mark, (string)mark.ToolTip);
+                    mark.Checked += delegate
+                    {
+                        if (!home.ApplyReminderTaskActionsCore(new[] { slot.Expected }, "complete", DateTime.MinValue, true, slot))
+                            mark.IsChecked = false;
+                        home.UpdateFloatingShelves("today");
+                    };
+                    DockPanel.SetDock(mark, Dock.Left); row.Children.Add(mark);
+                    var time = Text(slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture), 11, muted);
+                    DockPanel.SetDock(time, Dock.Right); row.Children.Add(time);
+                    var title = Control("", label, delegate { home.OpenReminderWidgetOccurrence(slot); });
+                    title.BorderThickness = new Thickness(0); title.Background = Brushes.Transparent;
+                    title.HorizontalContentAlignment = HorizontalAlignment.Left; title.MinHeight = 23;
+                    title.Content = new TextBlock { Text = label, Foreground = fg, TextTrimming = TextTrimming.CharacterEllipsis,
+                        FontSize = 12, TextWrapping = TextWrapping.NoWrap };
+                    row.Children.Add(title); tasks.Children.Add(row);
+                }
+            }
         }
     }
 }

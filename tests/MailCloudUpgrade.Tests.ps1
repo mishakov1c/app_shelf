@@ -159,6 +159,11 @@ if ($version -eq '2.36.0-beta.4') {
     $publishedLength = 1957376
     $publishedSha = '91f0ebff68e56d5ad814c982262872f2ee1109dd6fad31e1cdde45d669e404a2'
 }
+if ($version -eq '2.36.0-beta.4' -and $env:APPSHELF_FLOATING_CI_IMAGES) {
+    $baseline = '2.36.0-beta.4'
+    $publishedLength = 2012672
+    $publishedSha = '229c6a3b276f6ffdecf7a75734ec97a27a994cebafa72743b062ea04fcb0dc32'
+}
 Assert (-not (Test-Path -LiteralPath $profileRoot) -and -not (Test-Path -LiteralPath $localRoot)) 'Refusing to use a nonempty profile'
 Assert (-not (Get-Process -Name AppShelf -ErrorAction SilentlyContinue)) 'Refusing to share a live AppShelf session'
 $temp = Join-Path $env:RUNNER_TEMP ('AppShelf-Mail-Transition-' + [Guid]::NewGuid().ToString('N'))

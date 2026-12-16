@@ -4106,6 +4106,7 @@ namespace AppShelf
         {
             _widgetPlanDate = DateTime.Now.Date;
             if (_pluginWidgets != null) _pluginWidgets.RefreshCoreWidget(CoreWidgetSource.Reminders);
+            UpdateFloatingShelves("today");
         }
 
         private void OpenReminderWidgetDay(bool overdue)

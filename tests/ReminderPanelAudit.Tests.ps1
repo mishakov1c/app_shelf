@@ -20,6 +20,9 @@ try {
             $anchor = 'ContextMenu addMenu = new ContextMenu();'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Add menu boundary missing.' }
             $text = $text.Replace($anchor, $anchor + ' IndependentAudit.AddMenu = addMenu; IndependentAudit.AddButton = add;')
+            $floating = 'AddFloatingViewCommands(tools);'
+            if ($text.Split(@($floating), [StringSplitOptions]::None).Length -ne 2) { throw 'Floating view menu boundary missing.' }
+            $text = $text.Replace($floating, $floating + ' IndependentAudit.FloatingMenu = tools;')
             $pattern = 'MessageBox.Show\(this, title \+ "\\n\\n" \+ error.Message \+\s*UiLanguage\.T\("[^"\r\n]*", "[^"\r\n]*"\) \+ ConfigStore.LogPath, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $pattern).Count -ne 1) { throw 'Config error boundary missing.' }
             $text = [regex]::Replace($text, $pattern, 'IndependentAudit.Errors++;')
@@ -64,6 +67,7 @@ public static class IndependentAudit
     public static int Errors;
     public static DateTime Now = DateTime.Now;
     public static ContextMenu AddMenu;
+    public static ContextMenu FloatingMenu;
     public static Button AddButton;
     private static Action<Window> modal;
     private static string Artifacts { get { return Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"); } }
@@ -1811,10 +1815,147 @@ public static class IndependentAudit
             Now = previousClock;
         }
     }
+    private sealed class FloatingMedia : IMusicManager, IMusicSession, IDisposable
+    {
+        internal int Watches, Sends, Opens;
+        private Action playback;
+        public IDisposable Watch(Action changed) { Watches++; return this; }
+        public IMusicSession Current() { return this; }
+        public IDisposable Watch(Action changed, Action track) { Watches++; playback = changed; return this; }
+        public MusicPlayback Playback() { return new MusicPlayback { Playing = Sends == 0, PlayPause = true }; }
+        public System.Threading.Tasks.Task<MusicTrack> TrackAsync(System.Threading.CancellationToken token)
+        { return System.Threading.Tasks.Task.FromResult(new MusicTrack { Title = "Synthetic ambient" }); }
+        public System.Threading.Tasks.Task<bool> SendAsync(MusicCommand command, MusicPlayback state, System.Threading.CancellationToken token)
+        { Sends++; if (playback != null) playback(); return System.Threading.Tasks.Task.FromResult(true); }
+        public void Dispose() { playback = null; }
+    }
+
+    private static T Floater<T>(DependencyObject root, string tag) where T : FrameworkElement
+    {
+        var child = Controls<T>(root).Find(x => Object.Equals(x.Tag, tag));
+        Assert(child != null, "Missing floater element " + tag);
+        return child;
+    }
+
+    private static void FloatingCapture(Window window, string name)
+    {
+        string path = Environment.GetEnvironmentVariable("APPSHELF_FLOATING_CI_IMAGES");
+        if (String.IsNullOrEmpty(path)) return;
+        Directory.CreateDirectory(path);
+        var view = (FrameworkElement)window.Content;
+        Picture(view, window.Background, path, name);
+    }
+
+    private static void FloatingViews()
+    {
+        var primary = new System.Drawing.Rectangle(0, 0, 1920, 1040);
+        var neighbor = new System.Drawing.Rectangle(-1600, -60, 1600, 960);
+        var restored = MainWindow.FloatingShelfView.Placement(neighbor, 1.4, -0.1, 280, 350, 1.5);
+        Assert(neighbor.Contains(restored) && restored.Width == 420 && restored.Height == 525 &&
+            restored.Right == 0 && restored.Top == -60, "150% secondary negative-origin restore clipped");
+        var fallback = MainWindow.FloatingShelfView.Placement(primary, Double.NaN, Double.NaN, 280, 350, 1.25);
+        Assert(primary.Contains(fallback) && fallback.Width == 350 && fallback.Height == 438, "125% primary fallback failed");
+        string old = ConfigStore.DirectoryPath;
+        DateTime previous = Now;
+        MainWindow w = null;
+        Now = DateTime.Today.AddHours(8);
+        try
+        {
+            ConfigStore.UseDataDirectory(Path.Combine(Artifacts, "isolated-floating-views"));
+            var a = MainWindow.FloatingShelfView.Preferences.Default(false);
+            a.Theme = "dark"; a.Acrylic = false;
+            MainWindow.FloatingShelfView.WritePreferences(a, false);
+            var b = MainWindow.FloatingShelfView.Preferences.Default(true);
+            b.Theme = "dark"; b.Acrylic = false;
+            MainWindow.FloatingShelfView.WritePreferences(b, true);
+            w = Open();
+            var doc = Live(w);
+            doc.Reminders.Add(Item("floating-one", true, "once", Now.AddHours(2)));
+            doc.Reminders.Add(Item("floating-two", true, "once", Now.AddHours(3)));
+            var views = MenuItemByName(FloatingMenu, UiLanguage.T("Вид", "View"));
+            MenuItemByName(views, UiLanguage.T("Мини-панель", "Mini panel")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            MenuItemByName(views, UiLanguage.T("Виджет рабочего стола", "Desktop widget")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Drain();
+            var mini = (MainWindow.FloatingShelfView)Get(w, "_miniShelf");
+            var desk = (MainWindow.FloatingShelfView)Get(w, "_desktopShelf");
+            Assert(w.IsVisible && mini.IsVisible && desk.IsVisible && mini.Dispatcher == desk.Dispatcher &&
+                !desk.ShowInTaskbar && !mini.Topmost, "Independent single-process windows or default pin broke");
+            var row = Floater<WrapPanel>(mini, "MiniIndicators");
+            var quick = Floater<WrapPanel>(mini, "FloatingLaunchers");
+            Assert(row.IsVisible && quick.IsVisible, "Default two mini rows missing");
+            double two = mini.ActualHeight;
+            FloatingCapture(mini, "floating-mini-two");
+            var pf = typeof(MainWindow.FloatingShelfView).GetField("prefs", Private);
+            var p = (MainWindow.FloatingShelfView.Preferences)pf.GetValue(mini);
+            var redraw = typeof(MainWindow.FloatingShelfView).GetMethod("Changed", Private);
+            p.Hidden.Add("launch"); redraw.Invoke(mini, null); Drain();
+            Assert(mini.ActualHeight < two, "Empty launch row still consumes space");
+            double one = mini.ActualHeight;
+            FloatingCapture(mini, "floating-mini-one");
+            p.Hidden.AddRange(new[] { "clock", "weather", "today", "timer", "music" });
+            redraw.Invoke(mini, null); Drain();
+            Assert(!Floater<WrapPanel>(mini, "MiniIndicators").IsVisible && mini.ActualHeight <= one,
+                "Empty indicator row still visible");
+            FloatingCapture(mini, "floating-mini-zero");
+            Click(Floater<Button>(mini, "FloatingPin"));
+            Assert(mini.Topmost && !desk.Topmost, "Pin is not independent or opt-in");
+            MainWindow.FloatingShelfView.Shift(p.Order, "weather", -1);
+            redraw.Invoke(mini, null); Drain();
+            mini.Close(); Drain();
+            MenuItemByName(views, UiLanguage.T("Мини-панель", "Mini panel")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Drain();
+            mini = (MainWindow.FloatingShelfView)Get(w, "_miniShelf");
+            Assert(mini.Topmost && MainWindow.FloatingShelfView.ReadPreferences(false).Order[0] == "weather",
+                "Local pin/order did not survive reopening");
+
+            var scroll = Floater<ScrollViewer>(desk, "FloatingTodayScroll");
+            double initial = scroll.ViewportHeight;
+            desk.Height += 180; Drain();
+            Assert(scroll.ViewportHeight > initial + 100, "Spare height did not go to Today's list");
+            var check = Controls<CheckBox>(scroll)[0];
+            Mark(check);
+            Assert(Live(w).Reminders.Find(x => x.Id == "floating-one").TaskCompleted == true &&
+                Controls<CheckBox>(scroll).Count == 1, "Desktop checkbox did not use shared reminder state");
+            var dp = (MainWindow.FloatingShelfView.Preferences)pf.GetValue(desk);
+            Assert(!Floater<Border>(desk, "FloatingBlock:timer").IsVisible &&
+                !Floater<Border>(desk, "FloatingBlock:music").IsVisible, "Inactive blocks were not hidden");
+            dp.HideInactiveTimer = false; redraw.Invoke(desk, null); Drain();
+            var timer = Floater<Button>(desk, "FloatingTimerToggle");
+            Click(timer);
+            Assert((bool)Get(w, "_pomodoroRunning"), "Desktop timer button did not start the main controller");
+            Click(timer);
+            Assert((bool)Get(w, "_pomodoroPaused"), "Desktop timer button did not pause the main controller");
+            var session = new FloatingMedia();
+            w.MusicManagerFactory = delegate { session.Opens++; return System.Threading.Tasks.Task.FromResult<IMusicManager>(session); };
+            var config = (AppConfig)Get(w, "_config");
+            config.MusicEnabled = true; Call(w, "ApplyMusicModule"); Drain();
+            Click(Floater<Button>(desk, "FloatingMusic:PlayPause"));
+            Assert(session.Sends == 1 && session.Opens == 1 && session.Watches == 2, "Music started another controller or did not share commands");
+
+            desk.Height = 350; desk.Width = 280; Drain();
+            FloatingCapture(desk, "floating-desktop-dark");
+            dp.Theme = "light"; redraw.Invoke(desk, null); Drain();
+            FloatingCapture(desk, "floating-desktop-light");
+            dp.Acrylic = true; redraw.Invoke(desk, null); Drain();
+            Assert(!String.IsNullOrEmpty(AutomationProperties.GetItemStatus(desk)), "Material did not report Acrylic or Solid fallback");
+            FloatingCapture(desk, "floating-desktop-acrylic-request");
+            desk.Close(); Drain();
+            Assert(MainWindow.FloatingShelfView.ReadPreferences(true).Theme == "light" &&
+                MainWindow.FloatingShelfView.ReadPreferences(true).Acrylic, "Desktop theme/material prefs lost");
+        }
+        finally
+        {
+            if (w != null) w.Close();
+            Drain();
+            ConfigStore.UseDataDirectory(old); Now = previous;
+        }
+    }
+
     public static void Run()
     {
         Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         FluentUi.Install(app);
+        Case("Floating views: actual menu, shared state, optional pin, two/one/zero rows and 125/150 placement", FloatingViews);
         Assert(ConfigStore.DirectoryPath == Path.Combine(Artifacts, "AppShelf"), "Isolation failed");
         Case("three snooze/redelivery cycles preserve identity and monthly anchor", RepeatedDelivery);
         Case("restored history returns to active list", SelectionReactivation);

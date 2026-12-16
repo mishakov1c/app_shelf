@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+### Русский
+- В «Вид» появились независимые мини-панель и виджет рабочего стола. Они используют те же напоминания, погоду, таймеры и музыку, что главное окно.
+- У каждого окна отдельный состав, порядок, тема и положение. Acrylic доступен там, где его позволяет Windows, иначе остаётся обычный фон.
+
+### English
+- The View menu now offers a mini panel and a resizable desktop widget. Both share reminders, weather, timer and music state with the main window.
+- Each has its own layout, order, theme and position. Acrylic falls back to a solid background where Windows does not support it.
+
+
 ## [2.36.0-beta.4] — 2026-12-15
 
 ### Русский
