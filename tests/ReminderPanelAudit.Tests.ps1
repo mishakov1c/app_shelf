@@ -1998,8 +1998,9 @@ public static class IndependentAudit
         Assert(hwnd != IntPtr.Zero && window.IsVisible, "No visible HWND for window contour " + name);
         ContourRect windowRect, client;
         var origin = new ContourPoint();
-        Assert(GetWindowRect(hwnd, out windowRect) && GetClientRect(hwnd, out client) &&
-            ClientToScreen(hwnd, ref origin), "Missing native bounds for window contour " + name);
+        Assert(GetWindowRect(hwnd, out windowRect), "Missing native window bounds for window contour " + name);
+        Assert(GetClientRect(hwnd, out client), "Missing native client bounds for window contour " + name);
+        Assert(ClientToScreen(hwnd, ref origin), "Missing client origin for window contour " + name);
         int width = client.Right - client.Left, height = client.Bottom - client.Top;
         Assert(width > 24 && height > 24, "Floating window is too small for contour " + name);
         int left = origin.X - windowRect.Left, top = origin.Y - windowRect.Top;

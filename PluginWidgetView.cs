@@ -3670,7 +3670,7 @@ namespace AppShelf
 
             private IntPtr ContourMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
             {
-                if (msg == 0x0005) ApplyContour(); // WM_SIZE
+                if (msg == 0x0005 || msg == 0x0047 || msg == 0x0320) ApplyContour(); // WM_SIZE / WM_WINDOWPOSCHANGED / WM_DWMCOMPOSITIONCHANGED
                 else if (msg == 0x02E0) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(ApplyContour)); // WM_DPICHANGED
                 return IntPtr.Zero;
             }
@@ -3723,7 +3723,8 @@ namespace AppShelf
                     int left = origin.X - window.Left, top = origin.Y - window.Top;
                     int diameterX = Math.Max(1, (int)Math.Round(radius * scaleX * 2.0));
                     int diameterY = Math.Max(1, (int)Math.Round(radius * scaleY * 2.0));
-                    IntPtr region = CreateRoundRectRgn(left, top, left + width, top + height, diameterX, diameterY);
+                    // Rounded HRGNs need one extra pixel at the bottom/right, as in WPF WindowChrome.
+                    IntPtr region = CreateRoundRectRgn(left, top, left + width + 1, top + height + 1, diameterX, diameterY);
                     if (region == IntPtr.Zero) return false;
                     if (SetWindowRgn(hwnd, region, true) == 0)
                     {
