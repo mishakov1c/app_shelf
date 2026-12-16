@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49785555311) · release-beta: AppShelf 2.36.0-beta.6 · 2026-12-16 11:25 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49773573334) · release-beta: AppShelf 2.36.0-beta.6 · 2026-12-16 10:19 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49785555311) · release-beta: AppShelf 2.36.0-beta.6 · 2026-12-16 11:25 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49786812918) · test: run full regression with isolated Acrylic fixture order · 2026-12-16 11:32 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/49786082875) · test: run full regression for wallpaper collection and main Acrylic · 2026-12-16 11:28 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
