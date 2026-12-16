@@ -118,20 +118,11 @@ internal static class BackgroundUpgradeProbe
                 if (rotation == null || rotation.GetValue(data) != null || File.Exists(
                     Path.Combine(ConfigStore.LocalDataDirectory, "background-rotation-last.txt")))
                     throw new Exception("Upgrade opted into rotation.");
-                if (args[2] == "2.36.0-beta.6")
-                {
-                    foreach (string name in new[] { "MainGlass", "MainGlassAlpha", "MainGlassRadius" })
-                    {
-                        FieldInfo field = typeof(AppConfig).GetField(name, inst);
-                        if (field == null || field.GetValue(data) != null)
-                            throw new Exception("The existing profile silently enabled or preset new Acrylic.");
-                    }
-                }
-                if (args[2] == "2.36.0-beta.7" &&
-                    (!Equals(typeof(AppConfig).GetField("MainGlass", inst).GetValue(data), true) ||
-                     !Equals(typeof(AppConfig).GetField("MainGlassAlpha", inst).GetValue(data), 87) ||
-                     !Equals(typeof(AppConfig).GetField("MainGlassRadius", inst).GetValue(data), 49)))
-                    throw new Exception("The user-selected beta.7 wallpaper settings changed.");
+                foreach (string name in new[] { "MainGlass", "MainGlassAlpha", "MainGlassRadius" })
+                    if (typeof(AppConfig).GetField(name, inst) != null)
+                        throw new Exception("Retired wallpaper settings are still live in the current configuration.");
+                if (args[2] == "2.36.0-beta.7" && File.ReadAllText(ConfigStore.FilePath).Contains("mainAcrylic"))
+                    throw new Exception("Normal save rewrote retired wallpaper settings instead of ignoring them.");
                 Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 MainWindow w = new MainWindow();
                 try {

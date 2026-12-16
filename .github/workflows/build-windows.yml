@@ -98,7 +98,7 @@ jobs:
           ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_NAME -in @('feature/floating-local-views', 'feature/appshell-beta6-candidate', 'feature/appshell-beta7-appearance-aggregate', 'feature/appshell-after-beta8-reminders')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/floating-local-views', 'feature/appshell-beta6-candidate', 'feature/appshell-beta7-appearance-aggregate', 'feature/appshell-after-beta8-reminders', 'feature/remove-appshelf-acrylic')) {
             $env:APPSHELF_FLOATING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-floating-views'
           }
           if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate')) {
@@ -110,6 +110,9 @@ jobs:
           }
           $env:APPSHELF_DISPLAY_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-display-modes'
           $env:APPSHELF_DISPLAY_UPGRADE = '1'
+          if ($env:GITHUB_REF_NAME -eq 'feature/remove-appshelf-acrylic') {
+            $env:APPSHELF_ACRYLIC_RETIREMENT_UPGRADE = '1'
+          }
           $env:APPSHELF_BACKGROUND_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-background-rotation'
           if ($env:GITHUB_REF_NAME -eq 'feature/appshell-after-beta8-reminders') {
             $env:APPSHELF_WAKE_RETIREMENT = 'yes'
@@ -124,6 +127,17 @@ jobs:
                 'Package6Ui.Tests.ps1' { 0 }
                 'WorkoutJournal.Tests.ps1' { 1 }
                 default { 2 }
+              }
+            } }, Name)
+          }
+          if ($env:APPSHELF_ACRYLIC_RETIREMENT_UPGRADE) {
+            $tests = @($tests | Sort-Object @{ Expression = {
+              switch ($_.Name) {
+                'DisplayModes.Tests.ps1' { 0 }
+                'MainBackground.Tests.ps1' { 1 }
+                'ReminderPanelAudit.Tests.ps1' { 2 }
+                'WorkoutIdentityRemovalUpgrade.Tests.ps1' { 3 }
+                default { 4 }
               }
             } }, Name)
           }
@@ -149,6 +163,11 @@ jobs:
             Write-Host $out.Result
             Write-Host $err.Result
             if ($process.ExitCode -ne 0) { throw "FAIL $($test.Name) (exit $($process.ExitCode))" }
+            if ($env:APPSHELF_ACRYLIC_RETIREMENT_UPGRADE -and $test.Name -eq 'DisplayModes.Tests.ps1') {
+              if (!$out.Result.Contains('PASS real published beta.10 -> Acrylic retirement keeps appearance, reminders and workouts')) {
+                throw 'Actual beta.10 upgrade was not verified.'
+              }
+            }
             if ($env:APPSHELF_CLOUD_SHOTS -and $test.Name -eq 'Package6Ui.Tests.ps1') {
               $images = @(Get-ChildItem -LiteralPath $env:APPSHELF_CLOUD_SHOTS -Filter '*.png')
               if ($images.Count -ne 14) { throw "Expected 14 synthetic cloud dialog images" }
@@ -157,7 +176,7 @@ jobs:
             Write-Host "PASS $($test.Name)"
           }
           if ($env:APPSHELF_FLOATING_CI_IMAGES) {
-            foreach ($figure in 'mini-zero','mini-one','mini-two','mini-acrylic-request','desktop-dark','desktop-light','desktop-acrylic-request') {
+            foreach ($figure in 'mini-zero','mini-one','mini-two','mini-dark','mini-light','desktop-dark','desktop-light') {
               $file = Join-Path $env:APPSHELF_FLOATING_CI_IMAGES "floating-$figure.png"
               if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -lt 300) {
                 throw "Missing synthetic floating view: $figure"
@@ -176,7 +195,7 @@ jobs:
             }
           }
 
-          foreach ($name in @('main-preview', 'settings-ru', 'settings-en', 'acrylic-before', 'acrylic-normal', 'acrylic-maximized')) {
+          foreach ($name in @('main-preview', 'settings-ru', 'settings-en', 'plain-normal', 'plain-maximized')) {
             $png = Join-Path $env:APPSHELF_BACKGROUND_SHOTS "background-$name.png"
             if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing synthetic background rotation screenshot: $name" }
           }
@@ -185,7 +204,7 @@ jobs:
             if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing synthetic reminder indicator screenshot: $name" }
           }
 
-          foreach ($name in @('main', 'mini', 'desktop', 'fullscreen', 'acrylic-window', 'acrylic-fullscreen')) {
+          foreach ($name in @('main', 'mini', 'desktop', 'fullscreen', 'wallpaper-window', 'wallpaper-fullscreen')) {
             $png = Join-Path $env:APPSHELF_DISPLAY_SHOTS "display-$name.png"
             if (!(Test-Path -LiteralPath $png -PathType Leaf) -or (Get-Item -LiteralPath $png).Length -lt 300) {
               throw "Missing synthetic WPF display screenshot: $name"
@@ -245,7 +264,7 @@ jobs:
 
       - name: Upload actual floating AppShelf views
         if: >-
-          ${{ (github.ref_name == 'feature/floating-local-views' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate' || github.ref_name == 'feature/appshell-after-beta8-reminders') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ (github.ref_name == 'feature/floating-local-views' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate' || github.ref_name == 'feature/appshell-after-beta8-reminders' || github.ref_name == 'feature/remove-appshelf-acrylic') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Floating-Views-${{ github.sha }}

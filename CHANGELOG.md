@@ -3,6 +3,16 @@
 Проект использует версионирование `MAJOR.MINOR.PATCH`. История версий приложения в этом CHANGELOG начинается с 2.6.1. Git-история нового чистого репозитория начинается с переноса исходников 2.19.0: прежние коммиты и обсуждения PR остались в приватном архивном репозитории и не реконструируются.
 
 
+## [Unreleased]
+
+### Русский
+- Убрали Acrylic из главного окна, мини-панели и виджета рабочего стола. Мини-панель и виджет снова используют обычный фон своей темы.
+- Сохранили исходные обои и их автоматическую смену, обычную непрозрачность панелей, режимы окон и настройки. Старые параметры Acrylic больше не применяются.
+
+### English
+- Removed Acrylic from the main window, mini panel, and desktop widget. The two floating windows now use their normal theme backgrounds.
+- Kept unmodified wallpapers and rotation, standard panel opacity, window modes, and existing preferences. Previous Acrylic settings no longer apply.
+
 ## [2.36.0-beta.10] — 2026-12-16
 
 ### Русский

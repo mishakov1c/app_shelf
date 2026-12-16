@@ -130,15 +130,11 @@ jobs:
               }
             }
             Confirm-SyntheticScreens $env:APPSHELF_DISPLAY_SHOTS @('display-main','display-mini','display-desktop',
-              'display-fullscreen','display-acrylic-window','display-acrylic-fullscreen')
+              'display-fullscreen','display-wallpaper-window','display-wallpaper-fullscreen')
             Confirm-SyntheticScreens $env:APPSHELF_FLOATING_CI_IMAGES @('floating-mini-zero','floating-mini-one','floating-mini-two',
-              'floating-mini-acrylic-request','floating-desktop-dark','floating-desktop-light','floating-desktop-acrylic-request')
+              'floating-mini-dark','floating-mini-light','floating-desktop-dark','floating-desktop-light')
             Confirm-SyntheticScreens $env:APPSHELF_BACKGROUND_SHOTS @('background-main-preview','background-settings-ru',
-              'background-settings-en','background-acrylic-before','background-acrylic-normal','background-acrylic-maximized')
-            if ($env:APP_RELEASE_VERSION -eq '2.36.0-beta.8') {
-              Confirm-SyntheticScreens $env:APPSHELF_BACKGROUND_SHOTS @('background-acrylic-wallpaper-off',
-                'background-acrylic-wallpaper-radius-8','background-acrylic-wallpaper-radius-60')
-            }
+              'background-settings-en','background-plain-normal','background-plain-maximized')
           }
 
       - name: Upload exact release-build synthetic appearance screenshots

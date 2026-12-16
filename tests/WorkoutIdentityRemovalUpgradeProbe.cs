@@ -105,11 +105,12 @@ public static partial class WorkoutJournalProbe
         Check(previous.SequenceEqual(File.ReadAllBytes(FilePath)) && !File.Exists(backup),
             "candidate starts on exact legacy journal bytes with no prior alias or recovery copy");
         AppConfig config = Read();
-        Check(config.ShowWorkoutJournal && config.GroupOpacity == 69 &&
-            Equals(typeof(AppConfig).GetField("MainGlass", Private).GetValue(config), true) &&
-            Equals(typeof(AppConfig).GetField("MainGlassAlpha", Private).GetValue(config), 86) &&
-            Equals(typeof(AppConfig).GetField("MainGlassRadius", Private).GetValue(config), 44),
-            "candidate preserves the " + baseline + " appearance settings independently of diary changes");
+        Check(config.ShowWorkoutJournal && config.GroupOpacity == 69,
+            "candidate preserves ordinary " + baseline + " appearance and the diary opt-in");
+        Check(typeof(AppConfig).GetField("MainGlass", Private) == null &&
+            typeof(AppConfig).GetField("MainGlassAlpha", Private) == null &&
+            typeof(AppConfig).GetField("MainGlassRadius", Private) == null,
+            "retired material settings cannot affect the upgraded diary profile");
         MainWindow main = Start();
         Window w = Open(main);
         Click(w, "ProgressTab");

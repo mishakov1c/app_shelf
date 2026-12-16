@@ -341,40 +341,25 @@ public static class DisplayModesProbe
             !View("Fullscreen").IsChecked, "Mini returned to a borderless or incorrectly restored main window");
     }
 
-    private static void WaitForGlass(DockPanel host, Border header, Border footer, Border group)
+    private static void CheckPlainWallpaper(DockPanel host, Border header, Border footer, Border group)
     {
-        var timer = Stopwatch.StartNew();
-        while (timer.ElapsedMilliseconds < 6000)
-        {
-            Drain();
-            var brush = host.Background as ImageBrush;
-            var frame = Get(main, "_mainGlassFrame") as BitmapSource;
-            if (brush != null && frame != null && frame.IsFrozen && ReferenceEquals(brush.ImageSource, frame) &&
-                !ReferenceEquals(brush, Get(main, "_mainWallpaperSource")) &&
-                Math.Abs((int)Get(main, "_mainGlassTakeWidth") - host.ActualWidth) <= 12 &&
-                Math.Abs((int)Get(main, "_mainGlassTakeHeight") - host.ActualHeight) <= 12 &&
-                header.Background is SolidColorBrush && footer.Background is SolidColorBrush && group.Background is SolidColorBrush &&
-                ReferenceEquals(header.Background, footer.Background) && ReferenceEquals(header.Background, group.Background))
-            {
-                Assert(header.Opacity == 1 && footer.Opacity == 1 && group.Opacity == 1 &&
-                    host.Effect == null && header.Effect == null && footer.Effect == null && group.Effect == null,
-                    "Wallpaper blur affected foreground controls");
-                return;
-            }
-            Thread.Sleep(15);
-        }
-        throw new InvalidOperationException("The full host did not repaint its wallpaper or the panes own more than solid tint.");
+        var brush = host.Background as ImageBrush;
+        var image = brush == null ? null : brush.ImageSource as BitmapSource;
+        Assert(image != null && image.IsFrozen && image.PixelWidth == 640 && image.PixelHeight == 400,
+            "Main window replaced the original wallpaper");
+        Assert(header.Opacity == 1 && footer.Opacity == 1 && group.Opacity == 1 &&
+            host.Effect == null && header.Effect == null && footer.Effect == null && group.Effect == null,
+            "A display mode faded or processed the foreground controls");
     }
 
-    private static void FullscreenWithMainAcrylic()
+    private static void FullscreenWithPlainWallpaper()
     {
-        NewProfile("fullscreen-acrylic", "ru-RU");
+        NewProfile("fullscreen-plain-wallpaper", "ru-RU");
         string warning; bool safe;
         AppConfig config = ConfigStore.Load(out warning, out safe);
-        Assert(safe && warning == null, "Could not read synthetic Acrylic configuration: " + warning);
+        Assert(safe && warning == null, "Could not read synthetic plain wallpaper configuration: " + warning);
         config.GroupingEnabled = true; config.Groups.Add("Тестовая группа");
         config.Items[0].Group = config.Groups[0];
-        Set(config, "MainGlass", (bool?)true);
         string wallpaper = Path.Combine(ConfigStore.DirectoryPath, "synthetic-wallpaper.png");
         var art = new DrawingVisual();
         using (var dc = art.RenderOpen())
@@ -400,26 +385,27 @@ public static class DisplayModesProbe
         var hwnd = Handle(main);
         var prior = Bounds(main);
         var search = (TextBox)Get(main, "_search");
-        WaitForGlass(host, header, footer, group);
-        Picture(main, "display-acrylic-window");
-        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent), "F11 was not routed with Acrylic enabled");
+        CheckPlainWallpaper(host, header, footer, group);
+        Picture(main, "display-wallpaper-window");
+        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent), "F11 was not routed with a custom wallpaper selected");
         VerifyFull(content, hwnd);
-        WaitForGlass(host, header, footer, group);
-        Picture(main, "display-acrylic-fullscreen");
+        CheckPlainWallpaper(host, header, footer, group);
+        Picture(main, "display-wallpaper-fullscreen");
         Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent) && Bounds(main) == prior &&
-            !View("Fullscreen").IsChecked, "Exiting Acrylic fullscreen did not restore the original bounds");
-        WaitForGlass(host, header, footer, group);
+            !View("Fullscreen").IsChecked, "Exiting wallpaper fullscreen did not restore the original bounds");
+        CheckPlainWallpaper(host, header, footer, group);
         Choose("Desktop");
         Window desktop = Desktop();
         Choose("Mini");
-        Assert(Mini().IsVisible && DeskStill(desktop), "Enabled main Acrylic changed the independence of the floating views");
+        Assert(Mini().IsVisible && DeskStill(desktop), "A configured main wallpaper changed the independence of the floating views");
         ClickFloating(Mini(), "FloatingMain");
-        Assert(Handle(main) == hwnd && DeskStill(desktop), "Returning from Mini recreated the main Acrylic window");
+        Assert(Handle(main) == hwnd && DeskStill(desktop), "Returning from Mini recreated the main wallpaper window");
         group = Find<Border>((DependencyObject)Get(main, "_tileHost"), "AppShelfMainGroupCard");
         Assert(group != null, "The main launcher group did not survive returning from Mini");
-        WaitForGlass(host, header, footer, group);
+        CheckPlainWallpaper(host, header, footer, group);
         AppConfig reopened = ConfigStore.Load(out warning, out safe);
-        Assert(safe && (bool?)Get(reopened, "MainGlass") == true, "Changing modes changed the Acrylic preference");
+        Assert(safe && reopened.MainBackgroundPreset == config.MainBackgroundPreset,
+            "Changing modes changed the selected wallpaper");
     }
 
     private static void DisplayChange()
@@ -492,7 +478,7 @@ public static class DisplayModesProbe
         }
     }
 
-    private static void CheckUpgradeProfile(string profile, string step)
+    private static void CheckUpgradeProfile(string profile, string step, string expectedJournal = JournalFixture)
     {
         string warning; bool canSave;
         AppConfig config = ConfigStore.Load(out warning, out canSave);
@@ -506,7 +492,7 @@ public static class DisplayModesProbe
         var reminders = (ReminderDocument)ProductCall("ReminderStore","ReadPersisted",args);
         Assert((bool)args[1] && reminders.Reminders.Count == 1 && reminders.Reminders[0].Id == EntryId,
             step + " did not retain the seeded reminder: " + args[0] + " / count " + reminders.Reminders.Count);
-        Assert(File.ReadAllText(JournalFile()) == JournalFixture &&
+        Assert(File.ReadAllText(JournalFile()) == expectedJournal &&
             !File.Exists(Path.Combine(ConfigStore.LocalDataDirectory, "display-modes.json")),
             step + " changed journal bytes or opted into another view");
     }
@@ -538,6 +524,129 @@ public static class DisplayModesProbe
             File.ReadAllText(JournalFile()) == JournalFixture, "AppShelf changed the previously opened data while switching upgrade modes");
     }
 
+    private static void InsertRetiredMembers(string path, string serialized)
+    {
+        string json = File.ReadAllText(path).TrimEnd();
+        Assert(json.EndsWith("}", StringComparison.Ordinal), "Missing JSON object in the disposable legacy profile");
+        File.WriteAllText(path, json.Substring(0, json.Length - 1) + "," + serialized + "}", new UTF8Encoding(false));
+    }
+
+    private static void SeedLegacyFloating(bool desktop)
+    {
+        var view = Product.GetType("AppShelf.MainWindow+FloatingShelfView", true);
+        var prefsType = view.GetNestedType("Preferences", BindingFlags.NonPublic);
+        var prefs = prefsType.GetMethod("Default", Static).Invoke(null, null);
+        Set(prefs, "Theme", desktop ? "light" : "dark");
+        Set(prefs, "Pin", !desktop);
+        Set(prefs, "X", desktop ? 0.42 : 0.31);
+        Set(prefs, "Y", desktop ? 0.54 : 0.22);
+        Set(prefs, "Width", desktop ? 311.0 : 283.0);
+        Set(prefs, "Height", desktop ? 398.0 : 351.0);
+        Set(prefs, "HideInactiveTimer", false);
+        Set(prefs, "HideInactiveMusic", desktop);
+        ((IList)Get(prefs, "Hidden")).Add(desktop ? "music" : "weather");
+        ((IList)Get(prefs, "Order")).Remove("clock");
+        ((IList)Get(prefs, "Order")).Add("clock");
+        view.GetMethod("WritePreferences", Static).Invoke(null, new object[] { prefs, desktop });
+        InsertRetiredMembers(FloatingProfileFile(desktop), "\"Acrylic\":true,\"GlassOpacity\":71");
+    }
+
+    private static string FloatingProfileFile(bool desktop)
+    {
+        return Path.Combine(ConfigStore.LocalDataDirectory, desktop ? "floating-desktop.json" : "floating-mini.json");
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+
+    private static void CheckPlainFloating(Window window, bool desktop)
+    {
+        Assert(window != null && window.IsVisible, "Could not open the upgraded floating window");
+        object prefs = Get(window, "prefs");
+        var order = (IList)Get(prefs, "Order");
+        Assert((string)Get(prefs, "Theme") == (desktop ? "light" : "dark") &&
+            (bool)Get(prefs, "Pin") == !desktop && !(bool)Get(prefs, "HideInactiveTimer") &&
+            (bool)Get(prefs, "HideInactiveMusic") == desktop &&
+            Math.Abs((double)Get(prefs, "X") - (desktop ? 0.42 : 0.31)) < 0.025 &&
+            Math.Abs((double)Get(prefs, "Y") - (desktop ? 0.54 : 0.22)) < 0.025 &&
+            ((IList)Get(prefs, "Hidden")).Contains(desktop ? "music" : "weather") &&
+            (string)order[order.Count - 1] == "clock", "Upgrade changed ordinary floating preferences");
+        var brush = window.Background as SolidColorBrush;
+        var frame = window.Content as Border;
+        Color expected = SystemParameters.HighContrast ? SystemColors.WindowColor :
+            desktop ? Color.FromRgb(242, 246, 252) : Color.FromRgb(21, 35, 55);
+        Assert(brush != null && frame != null && ReferenceEquals(brush, frame.Background) &&
+            brush.Opacity == 1 && brush.Color == expected && frame.Effect == null,
+            "Legacy floating Acrylic produced a non-solid material");
+        int backdrop;
+        if (DwmGetWindowAttribute(Handle(window), 38, out backdrop, sizeof(int)) == 0)
+            Assert(backdrop == 0 || backdrop == 1, "Legacy floating Acrylic activated a DWM backdrop");
+        Assert(!window.ShowInTaskbar && window.Topmost == !desktop &&
+            (desktop ? Math.Abs(window.ActualWidth - 311) < 4 && Math.Abs(window.ActualHeight - 398) < 4 : true),
+            "Update changed the desktop size, mini pin or taskbar behavior");
+    }
+
+    private static void AcrylicRetirementUpgrade(string exactBeta10)
+    {
+        NewProfile("acrylic-retirement-beta10");
+        string profile = ConfigStore.DirectoryPath;
+        string warning; bool safe;
+        AppConfig config = ConfigStore.Load(out warning, out safe);
+        Assert(safe && warning == null, "Cannot seed the beta.10 profile");
+        config.GroupOpacity = 72;
+        config.BottomPanelOpacity = 67;
+        config.MainBackgroundPreset = "graphite";
+        config.AutoCheckCoreUpdates = false;
+        config.AutoCheckPluginUpdates = false;
+        config.AutoCheckUpdatesAtStartup = false;
+        ConfigStore.Save(config);
+        const string exercise = "2028951a-b3f1-5a68-b17c-a7762225e800";
+        const string journal = @"{""schemaVersion"":1,""exercises"":[{""id"":""" + exercise + @""",""name"":""Push-ups""}],
+            ""workouts"":[{""id"":""00000000-0000-4000-8000-000000000081"",""localDate"":""2026-02-01"",
+            ""updatedAtUtc"":""2026-02-01T10:00:00.000Z"",""entries"":[{""exerciseId"":""" + exercise + @""",
+            ""nameAtTime"":""Push-ups"",""sets"":[{""reps"":6,""weightGrams"":null}]}],""restSeconds"":60}]}";
+        File.WriteAllText(JournalFile(), journal, new UTF8Encoding(false));
+        InsertRetiredMembers(ConfigStore.FilePath, "\"mainAcrylic\":true,\"mainAcrylicTint\":87,\"mainAcrylicRadius\":49");
+        SeedLegacyFloating(false);
+        SeedLegacyFloating(true);
+        string miniBefore = File.ReadAllText(FloatingProfileFile(false));
+        string desktopBefore = File.ReadAllText(FloatingProfileFile(true));
+
+        ActualLaunch(exactBeta10, profile);
+        CheckUpgradeProfile(profile, "Published beta.10", journal);
+        Assert(File.ReadAllText(ConfigStore.FilePath).Contains("mainAcrylic"), "The published baseline did not see its Acrylic settings");
+        ActualLaunch(Product.Location, profile);
+        CheckUpgradeProfile(profile, "Candidate without Acrylic", journal);
+        config = ConfigStore.Load(out warning, out safe);
+        Assert(safe && config.GroupOpacity == 72 && config.BottomPanelOpacity == 67 &&
+            config.MainBackgroundPreset == "graphite" && !File.ReadAllText(ConfigStore.FilePath).Contains("mainAcrylic") &&
+            File.ReadAllText(FloatingProfileFile(false)) == miniBefore && File.ReadAllText(FloatingProfileFile(true)) == desktopBefore,
+            "Ordinary settings changed, or a normal main save kept retired settings/rewrote unopened floating preferences");
+        Open();
+        Choose("Desktop");
+        var desktopWindow = Desktop();
+        CheckPlainFloating(desktopWindow, true);
+        Choose("Mini");
+        CheckPlainFloating(Mini(), false);
+        Picture(Mini(), "display-upgrade-plain-mini");
+        Picture(desktopWindow, "display-upgrade-plain-desktop");
+        ClickFloating(Mini(), "FloatingMain");
+        Assert(main.IsVisible && DeskStill(desktopWindow), "The desktop widget did not survive returning from Mini");
+        DisposeMain();
+        foreach (bool desktop in new[] { false, true })
+        {
+            string saved = File.ReadAllText(FloatingProfileFile(desktop));
+            Assert(!saved.Contains("Acrylic") && !saved.Contains("GlassOpacity") && saved.Contains("\"Order\""),
+                "A normal floating save did not retire the old material fields");
+        }
+        Open();
+        if (Desktop() == null) Choose("Desktop");
+        CheckPlainFloating(Desktop(), true);
+        Choose("Mini");
+        CheckPlainFloating(Mini(), false);
+        Assert(File.ReadAllText(JournalFile()) == journal, "Restarting after opacity-independent mode changes modified workout history");
+    }
+
     private static void RunCase(string title, Action action)
     {
         try { action(); passed++; Console.WriteLine("PASS " + title); }
@@ -545,7 +654,7 @@ public static class DisplayModesProbe
         finally { DisposeMain(); }
     }
 
-    public static int Run(string directory, string exactPublishedExe)
+    public static int Run(string directory, string exactPublishedExe, string exactBeta10)
     {
         data = directory; published = exactPublishedExe;
         var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -553,11 +662,14 @@ public static class DisplayModesProbe
         RunCase("native Main/Mini/desktop commands, tray hide, ordinary minimize and shared data", PrimaryAndDesktop);
         RunCase("persisted primary/independent visibility, no startup flash, desktop geometry and tray entry", StartupRestore);
         RunCase("routed F11, Escape, actual Settings modal, both menus, exact geometry and maximized restore", FullscreenAndDialogs);
-        RunCase("wallpaper-only blur: F11, resize, Mini and independent Desktop", FullscreenWithMainAcrylic);
+        RunCase("plain wallpaper: F11, resize, Mini and independent Desktop", FullscreenWithPlainWallpaper);
         RunCase("same-HWND per-monitor placement, display message, detached-monitor and negative origin fallback", DisplayChange);
         RunCase("unsupported local presentation version is not overwritten", FutureModeFile);
         if (!String.IsNullOrEmpty(published)) RunCase("real published beta.6 -> candidate executable on one nonempty synthetic profile", Upgrade);
         else Console.WriteLine("INFO published upgrade requires APPSHELF_DISPLAY_UPGRADE=1");
+        if (!String.IsNullOrEmpty(exactBeta10))
+            RunCase("real published beta.10 -> Acrylic retirement keeps appearance, reminders and workouts",
+                delegate { AcrylicRetirementUpgrade(exactBeta10); });
         app.Shutdown();
         Console.WriteLine("Display modes: " + passed + " passed, " + failures + " failed");
         return failures;

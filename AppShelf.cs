@@ -1163,9 +1163,6 @@ namespace AppShelf
 
         [DataMember(Name = "backgroundRotation", EmitDefaultValue = false)]
         internal BackgroundRotationSettings BackgroundRotation;
-        [DataMember(Name = "mainAcrylic", EmitDefaultValue = false)] internal bool? MainGlass;
-        [DataMember(Name = "mainAcrylicTint", EmitDefaultValue = false)] internal int? MainGlassAlpha;
-        [DataMember(Name = "mainAcrylicRadius", EmitDefaultValue = false)] internal int? MainGlassRadius;
 
 
         // Nullable to keep 2.12.0/earlier JSON compatible; default matches existing cards.
@@ -4037,6 +4034,12 @@ namespace AppShelf
             }
         }
 
+        private void SetMainWallpaper(Brush brush)
+        {
+            if (_mainBackgroundHost != null && !ReferenceEquals(_mainBackgroundHost.Background, brush))
+                _mainBackgroundHost.Background = brush;
+        }
+
         private void ApplyMainBackground(string preset)
         {
             if (_mainBackgroundHost == null) return;
@@ -4055,7 +4058,6 @@ namespace AppShelf
                     _config.MainBackgroundPreset, 850, 520)
             };
             _mainBackgroundHost = backgroundArea;
-            SetupMainGlass(backgroundArea);
             backgroundArea.SizeChanged += delegate(object sender, SizeChangedEventArgs e)
             {
                 if (_backgroundImage == null && !_backgroundSettings &&
@@ -5028,7 +5030,6 @@ namespace AppShelf
         {
             _notificationNavigationClosed = true;
             StopBackgroundRotation();
-            StopMainGlass();
             StopMusic();
             if (_nativeNotificationSession != null) { _nativeNotificationSession.Dispose(); _nativeNotificationSession = null; }
             NotificationAudio.CancelPendingCustomSound();
@@ -11264,7 +11265,7 @@ namespace AppShelf
 
             // Also update the actual groups; no mock-only preview or settings writes.
             // Original appearance is restored on close, including Cancel/failed Save.
-            Brush previousMainBackground = _mainWallpaperSource;
+            Brush previousMainBackground = _mainBackgroundHost == null ? null : _mainBackgroundHost.Background;
             Action refreshGroupPreview = delegate
             {
                 int opacity = FluentUi.NormalizeGroupOpacity((int)Math.Round(groupOpacitySlider.Value));
@@ -11473,10 +11474,6 @@ namespace AppShelf
             bottomPanelItems.RemoveAt(0);
             bottomPanelItems.Add(panelOpacityLabel);
             bottomPanelItems.Add(panelOpacityRow);
-            var mainGlassEnabled = new CheckBox();
-            var mainGlassAlpha = new Slider();
-            var mainGlassRadius = new Slider();
-            bottomPanelItems.Add(MainGlassSettings(mainGlassEnabled, mainGlassAlpha, mainGlassRadius));
             AddSettingsSection(appearanceRows, "appearance-panel", UiLanguage.T("Панели", "Panels"),
                 bottomPanelItems, appearanceBodies, appearanceArrows,
                 appearanceHeaders, toggleAppearance);
@@ -11627,8 +11624,6 @@ namespace AppShelf
             // must never leave preview-only changes on the main window.
             if (_mainBackgroundHost != null)
                 SetMainWallpaper(previousMainBackground);
-            _mainGlassPreview = false;
-            QueueMainGlass();
             ApplyPanelOpacity(_config.BottomPanelOpacity);
             ApplyGroupAppearancePreview(_config.MainBackgroundPreset,
                 FluentUi.NormalizeGroupOpacity(_config.GroupOpacity));
@@ -11692,9 +11687,6 @@ namespace AppShelf
                 pending.TileScalePercent = FluentUi.NormalizeTileScale((int)Math.Round(tileScaleSlider.Value));
                 pending.MainBackgroundPreset = (string)((ComboBoxItem)backgroundSetting.SelectedItem).Tag;
                 pending.BackgroundRotation = pendingRotation;
-                pending.MainGlass = mainGlassEnabled.IsChecked == true ? (bool?)true : null;
-                pending.MainGlassAlpha = (int)mainGlassAlpha.Value == MainWallpaperGlass.DefaultAlpha ? null : (int?)mainGlassAlpha.Value;
-                pending.MainGlassRadius = (int)mainGlassRadius.Value == MainWallpaperGlass.DefaultRadius ? null : (int?)mainGlassRadius.Value;
                 pending.GroupOpacity = FluentUi.NormalizeGroupOpacity((int)Math.Round(groupOpacitySlider.Value));
                 pending.BottomPanelOpacity = NormalizeBottomPanelOpacity(
                     (int)Math.Round(panelOpacitySlider.Value));
