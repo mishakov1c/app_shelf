@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Prepare exact embedded reminder wake
-        if: github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate'
+        if: github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate' || github.ref_name == 'feature/shopping-preview-on-beta7'
         uses: ./.github/actions/prepare-reminder-wake
 
       - name: Build AppShelf with .NET Framework
@@ -35,11 +35,11 @@ jobs:
           }
 
       - name: Verify embedded reminder wake without real network
-        if: github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate'
+        if: github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate' || github.ref_name == 'feature/shopping-preview-on-beta7'
         uses: ./.github/actions/verify-reminder-wake
 
       - name: Upload wake candidate lock graph and dependency hashes
-        if: github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate'
+        if: github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'feature/appshell-beta6-candidate' || github.ref_name == 'feature/appshell-beta7-appearance-aggregate' || github.ref_name == 'feature/shopping-preview-on-beta7'
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-wake-dependency-evidence-${{ github.sha }}
