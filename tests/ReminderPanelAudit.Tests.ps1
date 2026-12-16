@@ -45,6 +45,7 @@ try {
     }
     $sources += @'
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -2016,6 +2017,55 @@ public static class IndependentAudit
         Picture(view, window.Background, path, name);
     }
 
+    private static void VerifyFloatingTint(Window window, MainWindow.FloatingShelfView.Preferences prefs,
+        bool desktop, int desired, int independentTint, string evidence)
+    {
+        var edit = typeof(MainWindow.FloatingShelfView).GetMethod("EditFloatingMaterial", Private);
+        int previousTint = prefs.TintPercent;
+        bool previousEnabled = prefs.Acrylic;
+        foreach (bool saveTint in new[] { false, true })
+        {
+            bool previewed = false;
+            Exception issue = null;
+            window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(delegate
+            {
+                var dialog = window.OwnedWindows.Cast<Window>().FirstOrDefault(x => x.IsVisible);
+                if (dialog == null) return;
+                try
+                {
+                    var enable = Controls<CheckBox>(dialog).Find(x => Object.Equals(x.Content, "Acrylic"));
+                    var slider = Floater<Slider>(dialog, "FloatingMaterialTint");
+                    Assert(enable != null && Controls<TextBlock>(dialog).Exists(x => x.Text.Contains(
+                        UiLanguage.T("Силу системного размытия задаёт Windows.", "Windows controls system blur strength."))),
+                        "The floating options did not explain the fixed system blur");
+                    enable.IsChecked = true;
+                    Assert(slider.IsEnabled && !String.IsNullOrEmpty(AutomationProperties.GetName(slider)),
+                        "Cannot adjust floating tint after enabling Acrylic");
+                    slider.Value = desired;
+                    previewed = prefs.TintPercent == desired && prefs.Acrylic &&
+                        MainWindow.FloatingShelfView.ReadPreferences(desktop).TintPercent == previousTint &&
+                        MainWindow.FloatingShelfView.ReadPreferences(!desktop).TintPercent == independentTint;
+                    Click(Floater<Button>(dialog, saveTint ? "FloatingMaterialSave" : "FloatingMaterialCancel"));
+                }
+                catch (Exception ex) { issue = ex; }
+                finally { if (dialog.IsVisible) dialog.Close(); }
+            }));
+            edit.Invoke(window, null);
+            Assert(issue == null && previewed && prefs.TintPercent == (saveTint ? desired : previousTint) &&
+                prefs.Acrylic == (saveTint || previousEnabled),
+                "Floating tint preview/cancel/save changed the wrong window: " + issue);
+        }
+        Assert(MainWindow.FloatingShelfView.ReadPreferences(desktop).TintPercent == desired &&
+            MainWindow.FloatingShelfView.ReadPreferences(!desktop).TintPercent == independentTint,
+            "Native tint was not persisted independently");
+        string status = AutomationProperties.GetItemStatus(window);
+        Assert(status != null && (status.StartsWith("Acrylic", StringComparison.Ordinal) ||
+            status.StartsWith(UiLanguage.T("Обычный фон: ", "Solid background: "), StringComparison.Ordinal)),
+            "Floating window did not report its native backdrop or an explained solid fallback");
+        Console.WriteLine("FLOATING-MATERIAL " + (desktop ? "desktop" : "mini") + " " + status);
+        FloatingCapture(window, evidence);
+    }
+
     private static void FloatingViews()
     {
         var primary = new System.Drawing.Rectangle(0, 0, 1920, 1040);
@@ -2094,12 +2144,19 @@ public static class IndependentAudit
             mini = (MainWindow.FloatingShelfView)Get(w, "_miniShelf");
             Assert(mini.Topmost && MainWindow.FloatingShelfView.ReadPreferences(false).Order[0] == "weather",
                 "Local pin/order did not survive reopening");
+            var miniOptions = (MainWindow.FloatingShelfView.Preferences)pf.GetValue(mini);
+            miniOptions.Hidden.Clear(); redraw.Invoke(mini, null); Drain();
+            VerifyFloatingTint(mini, miniOptions, false, 54, 35, "floating-mini-acrylic-request");
 
             var scroll = Floater<ScrollViewer>(desk, "FloatingTodayScroll");
             double initial = scroll.ViewportHeight;
             desk.Height += 180; Drain();
             Assert(scroll.ViewportHeight > initial + 100, "Spare height did not go to Today's list");
             var check = Controls<CheckBox>(scroll)[0];
+            check.ApplyTemplate();
+            var ring = (Border)check.Template.FindName("Ring", check);
+            Assert(ring != null && ring.Width == 14 && check.ActualWidth >= 26 && check.ActualHeight >= 24,
+                "Floating reminder ring or hit area is not compact and accessible");
             Mark(check);
             Assert(Live(w).Reminders.Find(x => x.Id == "floating-one").TaskCompleted == true &&
                 Controls<CheckBox>(scroll).Count == 3, "Desktop checkbox did not use shared reminder state");
@@ -2123,10 +2180,9 @@ public static class IndependentAudit
             FloatingCapture(desk, "floating-desktop-dark");
             dp.Theme = "light"; redraw.Invoke(desk, null); Drain();
             FloatingCapture(desk, "floating-desktop-light");
-            dp.Acrylic = true; redraw.Invoke(desk, null); Drain();
-            Assert(!String.IsNullOrEmpty(AutomationProperties.GetItemStatus(desk)), "Material did not report Acrylic or Solid fallback");
-            FloatingCapture(desk, "floating-desktop-acrylic-request");
+            VerifyFloatingTint(desk, dp, true, 72, 54, "floating-desktop-acrylic-request");
             desk.Close(); Drain();
+            Assert(MainWindow.FloatingShelfView.ReadPreferences(true).TintPercent == 72, "Independent desktop tint did not persist");
             Assert(MainWindow.FloatingShelfView.ReadPreferences(true).Theme == "light" &&
                 MainWindow.FloatingShelfView.ReadPreferences(true).Acrylic, "Desktop theme/material prefs lost");
         }

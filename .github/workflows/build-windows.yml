@@ -174,7 +174,7 @@ jobs:
             Write-Host "PASS $($test.Name)"
           }
           if ($env:APPSHELF_FLOATING_CI_IMAGES) {
-            foreach ($figure in 'mini-zero','mini-one','mini-two','desktop-dark','desktop-light','desktop-acrylic-request') {
+            foreach ($figure in 'mini-zero','mini-one','mini-two','mini-acrylic-request','desktop-dark','desktop-light','desktop-acrylic-request') {
               $file = Join-Path $env:APPSHELF_FLOATING_CI_IMAGES "floating-$figure.png"
               if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -lt 300) {
                 throw "Missing synthetic floating view: $figure"
