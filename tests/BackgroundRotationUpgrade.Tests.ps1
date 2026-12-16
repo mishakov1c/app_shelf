@@ -17,7 +17,11 @@ function Get-Sha256([string]$path) {
     } finally { $sha.Dispose() }
 }
 $temp = Join-Path $env:RUNNER_TEMP ('AppShelf-Background-Upgrade-' + [Guid]::NewGuid().ToString('N'))
-$profile = Join-Path $temp 'profile'
+# Match the tested hosted Windows .4 launch path. Never use an existing profile.
+$profile = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)) 'AppShelf'
+$local = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'AppShelf'
+Assert (-not (Test-Path -LiteralPath $profile) -and -not (Test-Path -LiteralPath $local)) 'Refusing a nonempty runner profile.'
+Assert (-not (Get-Process -Name AppShelf -ErrorAction SilentlyContinue)) 'A runner AppShelf instance already exists.'
 $previous = Join-Path $temp 'previous'
 $candidate = Join-Path $temp 'candidate'
 $oldExe = Join-Path $previous 'AppShelf.exe'
@@ -118,8 +122,8 @@ function Build-Probe([string]$exe) {
     $output
 }
 function Start-Isolated([string]$exe) {
-    $arguments = '--data-dir "' + $profile + '"'
-    $proc = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory (Split-Path $exe -Parent) -PassThru
+    $stage = Split-Path (Split-Path $exe -Parent) -Leaf
+    $proc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe -Parent) -PassThru
     try {
         $deadline = [DateTime]::UtcNow.AddSeconds(22)
         do {
@@ -129,9 +133,17 @@ function Start-Isolated([string]$exe) {
         } until (($proc.MainWindowHandle -ne [IntPtr]::Zero -and $proc.MainWindowTitle -eq 'AppShelf — quick launcher') -or
             [DateTime]::UtcNow -ge $deadline)
         Assert ($proc.MainWindowHandle -ne [IntPtr]::Zero -and $proc.MainWindowTitle -eq 'AppShelf — quick launcher') 'AppShelf main window did not open.'
-        Assert ($proc.CloseMainWindow()) 'Could not close the real app normally.'
-        Assert ($proc.WaitForExit(15000)) 'Real app did not exit normally.'
-        Assert ($proc.ExitCode -eq 0) 'Real app failed.'
+        [void]$proc.WaitForInputIdle(6000)
+        Start-Sleep -Milliseconds 750
+        Assert ($proc.CloseMainWindow()) "Could not close $stage normally."
+        if (-not $proc.WaitForExit(15000)) {
+            $proc.Refresh()
+            $log = Join-Path $profile 'error.log'
+            if (Test-Path -LiteralPath $log -PathType Leaf) { Get-Content -LiteralPath $log -Tail 16 | Write-Output }
+            throw "The $stage EXE did not exit normally. MainWindowTitle: $($proc.MainWindowTitle)"
+        }
+        Assert ($proc.ExitCode -eq 0) "The $stage EXE failed."
+        Write-Output "PASS launched and closed the $stage EXE normally."
     } finally {
         if (-not $proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
         $proc.Dispose()
@@ -160,5 +172,7 @@ try {
     Assert ((Get-Sha256 $image.FullName) -ceq $before) 'Upgrade modified the old background file.'
     Write-Output 'PASS: published .4 to candidate EXE retained the static wallpaper bytes, selected theme-independent preset and appearance settings without opt-in.'
 } finally {
-    Remove-Item -LiteralPath $temp -Recurse -Force
+    foreach ($owned in @($profile, $local, $temp)) {
+        if (Test-Path -LiteralPath $owned) { Remove-Item -LiteralPath $owned -Recurse -Force }
+    }
 }
