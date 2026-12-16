@@ -228,53 +228,53 @@ namespace AppShelf.Workouts
         [System.Runtime.Serialization.DataContract]
         private sealed class StatisticsFixture
         {
-            [System.Runtime.Serialization.DataMember(Name = "anchor")] public string Anchor;
-            [System.Runtime.Serialization.DataMember(Name = "journal")] public Journal Saved;
-            [System.Runtime.Serialization.DataMember(Name = "expected")] public StatisticsExpected Expected;
+            [System.Runtime.Serialization.DataMember(Name = "anchor")] public string Anchor = null;
+            [System.Runtime.Serialization.DataMember(Name = "journal")] public Journal Saved = null;
+            [System.Runtime.Serialization.DataMember(Name = "expected")] public StatisticsExpected Expected = null;
         }
 
         [System.Runtime.Serialization.DataContract]
         private sealed class StatisticsTotals
         {
-            [System.Runtime.Serialization.DataMember(Name = "sessions")] public int Sessions;
-            [System.Runtime.Serialization.DataMember(Name = "sets")] public long Sets;
-            [System.Runtime.Serialization.DataMember(Name = "reps")] public long Reps;
+            [System.Runtime.Serialization.DataMember(Name = "sessions")] public int Sessions = 0;
+            [System.Runtime.Serialization.DataMember(Name = "sets")] public long Sets = 0;
+            [System.Runtime.Serialization.DataMember(Name = "reps")] public long Reps = 0;
         }
 
         [System.Runtime.Serialization.DataContract]
         private sealed class StatisticsRecord
         {
-            [System.Runtime.Serialization.DataMember(Name = "value")] public long Value;
-            [System.Runtime.Serialization.DataMember(Name = "dates")] public string[] Dates;
+            [System.Runtime.Serialization.DataMember(Name = "value")] public long Value = 0;
+            [System.Runtime.Serialization.DataMember(Name = "dates")] public string[] Dates = null;
         }
 
         [System.Runtime.Serialization.DataContract]
         private sealed class StatisticsRecords
         {
-            [System.Runtime.Serialization.DataMember(Name = "set")] public StatisticsRecord Set;
-            [System.Runtime.Serialization.DataMember(Name = "session")] public StatisticsRecord Session;
-            [System.Runtime.Serialization.DataMember(Name = "weight")] public StatisticsRecord Weight;
+            [System.Runtime.Serialization.DataMember(Name = "set")] public StatisticsRecord Set = null;
+            [System.Runtime.Serialization.DataMember(Name = "session")] public StatisticsRecord Session = null;
+            [System.Runtime.Serialization.DataMember(Name = "weight")] public StatisticsRecord Weight = null;
         }
 
         [System.Runtime.Serialization.DataContract]
         private sealed class StatisticsExpected
         {
-            [System.Runtime.Serialization.DataMember(Name = "week")] public int Week;
-            [System.Runtime.Serialization.DataMember(Name = "month")] public int Month;
-            [System.Runtime.Serialization.DataMember(Name = "year")] public int Year;
-            [System.Runtime.Serialization.DataMember(Name = "all")] public int All;
-            [System.Runtime.Serialization.DataMember(Name = "trainingDays")] public int Days;
-            [System.Runtime.Serialization.DataMember(Name = "currentStreak")] public int Current;
-            [System.Runtime.Serialization.DataMember(Name = "longestStreak")] public int Longest;
-            [System.Runtime.Serialization.DataMember(Name = "streakTomorrow")] public int Tomorrow;
-            [System.Runtime.Serialization.DataMember(Name = "streakDayAfter")] public int DayAfter;
-            [System.Runtime.Serialization.DataMember(Name = "exercise")] public string Exercise;
-            [System.Runtime.Serialization.DataMember(Name = "periodWeek")] public StatisticsTotals TotalsWeek;
-            [System.Runtime.Serialization.DataMember(Name = "periodAll")] public StatisticsTotals TotalsAll;
-            [System.Runtime.Serialization.DataMember(Name = "weekPoints")] public int[][] WeekPoints;
-            [System.Runtime.Serialization.DataMember(Name = "records")] public StatisticsRecords Records;
-            [System.Runtime.Serialization.DataMember(Name = "multiExercisePoint")] public string MultiExercisePoint;
-            [System.Runtime.Serialization.DataMember(Name = "sameDaySessions")] public string[] SameDaySessions;
+            [System.Runtime.Serialization.DataMember(Name = "week")] public int Week = 0;
+            [System.Runtime.Serialization.DataMember(Name = "month")] public int Month = 0;
+            [System.Runtime.Serialization.DataMember(Name = "year")] public int Year = 0;
+            [System.Runtime.Serialization.DataMember(Name = "all")] public int All = 0;
+            [System.Runtime.Serialization.DataMember(Name = "trainingDays")] public int Days = 0;
+            [System.Runtime.Serialization.DataMember(Name = "currentStreak")] public int Current = 0;
+            [System.Runtime.Serialization.DataMember(Name = "longestStreak")] public int Longest = 0;
+            [System.Runtime.Serialization.DataMember(Name = "streakTomorrow")] public int Tomorrow = 0;
+            [System.Runtime.Serialization.DataMember(Name = "streakDayAfter")] public int DayAfter = 0;
+            [System.Runtime.Serialization.DataMember(Name = "exercise")] public string Exercise = null;
+            [System.Runtime.Serialization.DataMember(Name = "periodWeek")] public StatisticsTotals TotalsWeek = null;
+            [System.Runtime.Serialization.DataMember(Name = "periodAll")] public StatisticsTotals TotalsAll = null;
+            [System.Runtime.Serialization.DataMember(Name = "weekPoints")] public int[][] WeekPoints = null;
+            [System.Runtime.Serialization.DataMember(Name = "records")] public StatisticsRecords Records = null;
+            [System.Runtime.Serialization.DataMember(Name = "multiExercisePoint")] public string MultiExercisePoint = null;
+            [System.Runtime.Serialization.DataMember(Name = "sameDaySessions")] public string[] SameDaySessions = null;
         }
 
         private static bool RecordEqual(StatsRecord actual, StatisticsRecord expected)

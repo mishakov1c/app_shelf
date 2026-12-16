@@ -41,7 +41,7 @@ namespace AppShelf.Workouts
         private DispatcherTimer statsClockTimer;
         // Tests inject a fixed clock/theme through the window; production follows Windows.
         private Func<DateTime> statsClock = delegate { return DateTime.Today; };
-        private bool? statsLightOverride;
+        private bool? statsLightOverride = null;
         private const int ChartPageSize = 48;
 
         private sealed class Palette
@@ -200,6 +200,12 @@ namespace AppShelf.Workouts
             statsEmpty = StatsName("ProgressEmpty", StatsLabel("", 14, true));
             if (statsExercises) BuildExerciseStatistics(); else BuildHistoryStatistics();
             statsScroll.ScrollToTop();
+        }
+
+        // The cloud conflict UI also uses the existing localized short-date format.
+        private string ShortDay(DateTime date)
+        {
+            return date.ToString(UiLanguage.T("dd.MM.yyyy", "MM/dd/yyyy"), text.Culture);
         }
 
         private string PeriodTitle(StatsPeriod period)
