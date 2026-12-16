@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### Русский
+- В дневнике тренировок можно удалить любой подход через меню ячейки или Ctrl+Shift+Delete. Остальные подходы этой строки сдвигаются, а после удаления единственного подхода исчезает пустая строка в черновике. История меняется только после сохранения.
+
+### English
+- In Workout Journal, right-click a set or press Ctrl+Shift+Delete to remove it. Remaining sets shift in that row only; removing its last set removes the empty draft row. History changes only after saving.
+
 ## [2.36.0-beta.6] — 2026-12-16
 
 ### Русский

@@ -284,6 +284,38 @@ namespace AppShelf.Workouts
             Columns++;
             foreach (DraftRow row in Rows) row.Cells.Add("");
         }
+        internal bool RemoveSet(DraftRow row, int position)
+        {
+            int index = Rows.IndexOf(row);
+            if (index < 0 || position < 0 || position >= row.Cells.Count ||
+                String.IsNullOrWhiteSpace(row.Cells[position])) return false;
+
+            var kept = Enumerable.Range(0, row.Cells.Count)
+                .Where(i => i != position && !String.IsNullOrWhiteSpace(row.Cells[i])).ToArray();
+            if (kept.Length == 0)
+            {
+                Rows.RemoveAt(index);
+                if (Rows.Count == 0) AddRow();
+                return true;
+            }
+
+            // Keep original offsets until all three values have moved together.
+            string[] values = kept.Select(i => row.Cells[i]).ToArray();
+            row.Mixed = RemainingOffsets(row.Mixed, kept);
+            row.SetExtras = RemainingOffsets(row.SetExtras, kept);
+            for (int i = 0; i < row.Cells.Count; i++)
+                row.Cells[i] = i < values.Length ? values[i] : "";
+            return true;
+        }
+
+        private static T[] RemainingOffsets<T>(T[] original, int[] kept)
+        {
+            if (original == null) return null;
+            // Newly added cells have no imported weight/extension data. Do
+            // not fabricate a null (bodyweight) for an unknown mixed weight.
+            return kept.TakeWhile(i => i < original.Length).Select(i => original[i]).ToArray();
+        }
+
         internal static Draft Edit(Workout w, CultureInfo culture)
         {
             return From(w, Rules.Day(w.LocalDate), culture, false);

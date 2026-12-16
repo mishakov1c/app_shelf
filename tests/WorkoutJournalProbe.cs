@@ -853,6 +853,66 @@ public static class WorkoutJournalProbe
         main.Close(); cloud.Entered.Close(); cloud.Proceed.Close();
     }
 
+    private static void RemoveSetFromMenu(Window w, int row, int column, bool only = false)
+    {
+        TextBox box = Cell(w,row,column);
+        var menu = box.ContextMenu;
+        Check(menu != null && Object.ReferenceEquals(menu,Cell(w,row,column == 1 ? 2 : 1).ContextMenu) &&
+            AutomationProperties.GetHelpText(box).Contains("Ctrl+Shift+Delete"), "sets share one discoverable WPF context menu");
+        menu.PlacementTarget = box;
+        menu.IsOpen = true; Drain();
+        var item = menu.Items.OfType<MenuItem>().Single(x => Object.Equals(x.Tag,"WorkoutRemoveSet"));
+        Check(menu.IsOpen && item.IsEnabled && item.InputGestureText == "Ctrl+Shift+Delete" &&
+            (string)item.Header == (only ? T("Удалить подход и строку упражнения","Remove set and exercise row") : T("Удалить подход","Remove set")) &&
+            menu.Items.OfType<MenuItem>().Any(x => x.Command == System.Windows.Input.ApplicationCommands.Copy),
+            "actual menu explains removal and keeps normal text commands");
+        // Exercise the framework PreviewClick, close and deferred Click sequence.
+        typeof(MenuItem).GetMethod("OnClick",Private).Invoke(item,null);
+        Drain(); w.UpdateLayout();
+    }
+
+    private static void CheckSetEditing(Window w)
+    {
+        Trace("specific set removal, cancellation and progress");
+        Click(w,"HistoryTab");
+        Click(History(w,"edit","23")); Drain();
+        string before = File.ReadAllText(FilePath);
+        RemoveSetFromMenu(w,0,2);
+        Check(Cell(w,0,1).Text == "23" && Cell(w,0,2).Text == "41" && Cell(w,0,3).Text == "43" &&
+            Cell(w,0,4).Text == "" && Cell(w,0,5).Text == "2.345" &&
+            Cell(w,1,1).Text == "29" && Cell(w,1,2).Text == "37" && File.ReadAllText(FilePath) == before,
+            "middle removal shifts same row only and does not save");
+        Answer(delegate { Click(w,"CancelButton"); },true);
+        Click(w,"HistoryTab"); Click(History(w,"edit","23")); Drain();
+        Check(Cell(w,0,2).Text == "31" && File.ReadAllText(FilePath) == before, "cancel restores the entire saved set sequence");
+
+        Click(w,"HistoryTab"); Click(w,"NewButton");
+        Cell(w,0,0).Text = "Temporary set-only exercise"; Cell(w,0,1).Text = "17";
+        RemoveSetFromMenu(w,0,1,true);
+        Check(Cell(w,0,0).Text == "" && Cell(w,0,1).Text == "", "last set removed the unsaved row");
+        Click(w,"SaveButton");
+        Check(File.ReadAllText(FilePath) == before, "empty draft cannot erase the saved history or create a workout");
+        Cell(w,0,0).Text = "Synthetic set editor";
+        Cell(w,0,1).Text = "4"; Cell(w,0,2).Text = "12"; Cell(w,0,3).Text = "6";
+        Click(w,"SaveButton");
+        Button saved = History(w,"edit","Synthetic set editor");
+        var idProperty = saved.DataContext.GetType().GetProperty("Id");
+        string id = (string)idProperty.GetValue(saved.DataContext,null);
+        Click(saved); Drain();
+        RemoveSetFromMenu(w,0,2);
+        Check(Cell(w,0,1).Text == "4" && Cell(w,0,2).Text == "6" && Cell(w,0,3).Text == "",
+            "saved record is editable without manual cramming or shifting");
+        Click(w,"SaveButton");
+        Check((string)idProperty.GetValue(History(w,"edit","Synthetic set editor").DataContext,null) == id,
+            "saving after set removal retains the original workout UUID");
+        Click(w,"ProgressTab");
+        var selector = (ComboBox)w.FindName("ProgressExercise");
+        selector.SelectedItem = "Synthetic set editor"; Drain();
+        Check(Shows((Panel)w.FindName("ProgressBars"),"10"), "progress is recomputed from the saved surviving approaches");
+        Click(w,"HistoryTab");
+        Answer(delegate { Click(History(w,"delete","Synthetic set editor")); },true);
+    }
+
     private static void Exercise()
     {
         string plugin = Path.Combine(Folder, "Plugins", "Data", "appshelf.workout", "journal.json");
@@ -1004,6 +1064,7 @@ public static class WorkoutJournalProbe
         Check(Cell(w, 0, 5).Text == "2.345" && Cell(w, 0, 1).Text == "23", "restart and language change preserve results");
         Check(((TextBox)w.FindName("RestEditor")).Text == "1:30" && ((TextBlock)w.FindName("RestLabel")).Text == "Rest between sets",
             "restart and language change preserve optional rest");
+        CheckSetEditing(w);
         SameDay(w);
         DenseChart(w);
         ProviderPaths();

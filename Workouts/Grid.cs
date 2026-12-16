@@ -7,11 +7,18 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace AppShelf.Workouts
 {
     internal sealed partial class Editor
     {
+        private ContextMenu approachMenu;
+        private MenuItem removeApproach;
+        private DraftRow approachMenuRow;
+        private int approachMenuIndex;
+        private readonly List<MenuItem> approachTextCommands = new List<MenuItem>();
+
         private void AddRow()
         {
             if (draft.Rows.Count >= Rules.MaxRows) return;
@@ -131,6 +138,7 @@ namespace AppShelf.Workouts
                 int pos = j;
                 TextBox reps = Cell(index, j + 1, UiLanguage.T("Повторы, подход ", "Repetitions, set ") + (j + 1),
                     row.Cells[j], value => row.Cells[pos] = value);
+                EnableApproachActions(reps, row, j);
                 Place(reps, y, j + 1);
             }
             TextBox kg = Cell(index, draft.Columns + 1, UiLanguage.T("Вес в кг, необязательно", "Weight in kg, optional"),
@@ -176,6 +184,94 @@ namespace AppShelf.Workouts
                 }
             };
             return input;
+        }
+
+        private void EnableApproachActions(TextBox input, DraftRow row, int position)
+        {
+            if (approachMenu == null) CreateApproachMenu();
+            input.ContextMenu = approachMenu;
+            string hint = UiLanguage.T("Удалить подход: меню по правому клику или Ctrl+Shift+Delete.",
+                "Remove set: right-click or press Ctrl+Shift+Delete.");
+            input.ToolTip = (string)input.ToolTip + "\n" + hint;
+            AutomationProperties.SetHelpText(input, hint);
+            input.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key != Key.Delete || Keyboard.Modifiers != (ModifierKeys.Control | ModifierKeys.Shift)) return;
+                e.Handled = true;
+                if (!e.IsRepeat) RemoveApproach(row, position);
+            };
+        }
+
+        private void CreateApproachMenu()
+        {
+            // One reusable menu instead of a permanent control or popup tree
+            // per cell on a 40-by-30 journal grid.
+            approachMenu = new ContextMenu();
+            removeApproach = new MenuItem { Tag = "WorkoutRemoveSet", InputGestureText = "Ctrl+Shift+Delete" };
+            removeApproach.Click += delegate
+            {
+                DraftRow row = approachMenuRow;
+                int index = approachMenuIndex;
+                approachMenu.IsOpen = false;
+                if (row != null) RemoveApproach(row, index);
+            };
+            approachMenu.Items.Add(removeApproach);
+            approachMenu.Items.Add(new Separator());
+            AddApproachTextCommand(UiLanguage.T("Отменить ввод", "Undo"), ApplicationCommands.Undo);
+            AddApproachTextCommand(UiLanguage.T("Повторить ввод", "Redo"), ApplicationCommands.Redo);
+            approachMenu.Items.Add(new Separator());
+            AddApproachTextCommand(UiLanguage.T("Вырезать", "Cut"), ApplicationCommands.Cut);
+            AddApproachTextCommand(UiLanguage.T("Копировать", "Copy"), ApplicationCommands.Copy);
+            AddApproachTextCommand(UiLanguage.T("Вставить", "Paste"), ApplicationCommands.Paste);
+            approachMenu.Items.Add(new Separator());
+            AddApproachTextCommand(UiLanguage.T("Выделить всё", "Select all"), ApplicationCommands.SelectAll);
+            approachMenu.Opened += delegate
+            {
+                TextBox target = approachMenu.PlacementTarget as TextBox;
+                foreach (MenuItem item in approachTextCommands) item.CommandTarget = target;
+                approachMenuRow = null;
+                for (int i = 0; target != null && approachMenuRow == null && i < cells.Count; i++)
+                    for (int j = 0; j < draft.Columns; j++)
+                        if (Object.ReferenceEquals(cells[i][j + 1], target))
+                        {
+                            approachMenuRow = draft.Rows[i];
+                            approachMenuIndex = j;
+                            break;
+                        }
+                bool available = approachMenuRow != null && !String.IsNullOrWhiteSpace(approachMenuRow.Cells[approachMenuIndex]);
+                bool only = available && approachMenuRow.Cells.Count(v => !String.IsNullOrWhiteSpace(v)) == 1;
+                removeApproach.IsEnabled = available;
+                removeApproach.Header = only ? UiLanguage.T("Удалить подход и строку упражнения", "Remove set and exercise row")
+                    : UiLanguage.T("Удалить подход", "Remove set");
+            };
+            approachMenu.Closed += delegate
+            {
+                // WPF closes the popup before dispatching Click at Render priority.
+                Window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate
+                {
+                    if (approachMenu.IsOpen) return;
+                    approachMenuRow = null;
+                    foreach (MenuItem item in approachTextCommands) item.CommandTarget = null;
+                }));
+            };
+        }
+
+        private void AddApproachTextCommand(string title, RoutedUICommand command)
+        {
+            var item = new MenuItem { Header = title, Command = command };
+            approachTextCommands.Add(item);
+            approachMenu.Items.Add(item);
+        }
+
+        private void RemoveApproach(DraftRow row, int position)
+        {
+            int index = draft.Rows.IndexOf(row);
+            if (!draft.RemoveSet(row, position)) return;
+            Changed();
+            RenderRows();
+            int next = Math.Min(index, draft.Rows.Count - 1);
+            int used = row.Cells.Count(v => !String.IsNullOrWhiteSpace(v));
+            FocusCell(next, Object.ReferenceEquals(draft.Rows[next], row) ? Math.Min(position + 1, used) : 0);
         }
 
         private Button Small(string glyph, string title)
