@@ -9352,6 +9352,7 @@ namespace AppShelf
                 // The current card may show a non-running summary, never a countdown.
                 _footer = Text("", current ? 12 : 15, palette.Secondary);
                 _footer.Tag = tag + (current ? "Summary" : "Duration");
+                _footer.TextTrimming = TextTrimming.CharacterEllipsis;
                 if (!current) _footer.FontFamily = ClockFont;
                 _footer.Visibility = Visibility.Hidden;
                 Grid.SetRow(_footer, 3);
@@ -9363,21 +9364,22 @@ namespace AppShelf
 
             internal void SetLayout(bool editing, bool stacked)
             {
-                // Stacked cards are wider, so their meta information fits in one row.
-                // Fixed title space keeps the controls still through every phase.
+                // Stacked cards can fit all metadata in one row. The editor's
+                // shorter cards keep the summary/duration below their titles.
+                bool compactCaption = stacked || editing;
                 double lineHeight = editing ? 22 : stacked ? 24 : 26;
                 int lines = editing ? 2 : stacked ? 3 : 4;
                 _title.FontSize = editing ? 19 : 22;
                 _title.LineHeight = lineHeight;
                 _titleSlot.Height = new GridLength(lineHeight * lines);
                 _title.MaxHeight = lineHeight * lines;
-                _typeSlot.Height = new GridLength(stacked ? 0 : 17);
-                _footerSlot.Height = new GridLength(stacked ? 0 : 20);
-                Grid.SetColumnSpan(_caption, stacked ? 1 : 3);
-                Grid.SetRow(_type, stacked ? 0 : 1);
-                Grid.SetColumn(_type, stacked ? 1 : 0);
-                Grid.SetColumnSpan(_type, stacked ? 1 : 3);
-                _type.Margin = new Thickness(stacked ? 8 : 0, 0, 0, 0);
+                _typeSlot.Height = new GridLength(compactCaption ? 0 : 17);
+                _footerSlot.Height = new GridLength(stacked ? 0 : editing ? 17 : 20);
+                Grid.SetColumnSpan(_caption, compactCaption ? 1 : 3);
+                Grid.SetRow(_type, compactCaption ? 0 : 1);
+                Grid.SetColumn(_type, compactCaption ? 1 : 0);
+                Grid.SetColumnSpan(_type, compactCaption ? 1 : 3);
+                _type.Margin = new Thickness(compactCaption ? 8 : 0, 0, 0, 0);
                 Grid.SetRow(_footer, stacked ? 0 : 3);
                 Grid.SetColumn(_footer, stacked ? 2 : 0);
                 Grid.SetColumnSpan(_footer, stacked ? 1 : 3);
@@ -9403,6 +9405,7 @@ namespace AppShelf
                 if (_footer.Text != footer)
                 {
                     _footer.Text = footer;
+                    _footer.ToolTip = footer.Length == 0 ? null : footer;
                     _footer.Visibility = footer.Length == 0 ? Visibility.Hidden : Visibility.Visible;
                 }
             }
@@ -9701,15 +9704,18 @@ namespace AppShelf
                     Stage.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
                     Stage.LineHeight = _editing || narrow ? 21 : 26;
                     _heading.Height = 2 * Stage.LineHeight;
+                    // Leave room for the existing exercise editor and its only scroller.
+                    // In training view the full-size cards still stack at narrow widths.
+                    bool stackStages = narrow && !_editing;
                     _stageCards.Margin = new Thickness(0, _editing ? 4 : 8, 0, 0);
-                    _stageCards.ColumnDefinitions[1].Width = new GridLength(narrow ? 0 : 10);
-                    _stageCards.ColumnDefinitions[2].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-                    _stageCards.RowDefinitions[1].Height = new GridLength(narrow ? 8 : 0);
-                    _stageCards.RowDefinitions[2].Height = narrow ? GridLength.Auto : new GridLength(0);
-                    SetRow(_nextCard.Border, narrow ? 2 : 0);
-                    SetColumn(_nextCard.Border, narrow ? 0 : 2);
-                    _currentCard.SetLayout(_editing, narrow);
-                    _nextCard.SetLayout(_editing, narrow);
+                    _stageCards.ColumnDefinitions[1].Width = new GridLength(stackStages ? 0 : 10);
+                    _stageCards.ColumnDefinitions[2].Width = stackStages ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+                    _stageCards.RowDefinitions[1].Height = new GridLength(stackStages ? 8 : 0);
+                    _stageCards.RowDefinitions[2].Height = stackStages ? GridLength.Auto : new GridLength(0);
+                    SetRow(_nextCard.Border, stackStages ? 2 : 0);
+                    SetColumn(_nextCard.Border, stackStages ? 0 : 2);
+                    _currentCard.SetLayout(_editing, stackStages);
+                    _nextCard.SetLayout(_editing, stackStages);
                 }
             }
         }
