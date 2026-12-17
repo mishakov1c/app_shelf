@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/50059338979) · release-beta: AppShelf 2.36.0-beta.17 · 2026-12-17 13:03 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50046148055) · release-beta: AppShelf 2.36.0-beta.16 · 2026-12-17 11:50 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50059338979) · release-beta: AppShelf 2.36.0-beta.17 · 2026-12-17 13:03 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50055951167) · test: run full regression with valid standalone Tabata evidence condi… · 2026-12-17 12:45 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
