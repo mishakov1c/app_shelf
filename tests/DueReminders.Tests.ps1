@@ -1701,11 +1701,14 @@ public static class DueReminderTests
             "Errors must be bounded and preserve last success");
         Assert(!String.Join(" ",state.Errors).Contains("private")&&!String.Join(" ",state.Errors).Contains("hidden.test"),
             "Raw exception details leaked to status");
-        string timeout = UiLanguage.T("Превышено время ожидания", "Request timed out");
-        Assert(MainWindow.SafeReminderSyncError(new TimeoutException("локализовано")) == timeout &&
-            MainWindow.SafeReminderSyncError(new IOException("wrapper", new System.Net.WebException("local", System.Net.WebExceptionStatus.Timeout))) == timeout &&
-            MainWindow.SafeReminderSyncError(new IOException("Cloud request timed out.")) == timeout,
-            "Typed or legacy timeout classification failed");
+        // The PowerShell 5.1 harness is BOM-less; keep this embedded C# literal ASCII.
+        string timeout = UiLanguage.T("\u041f\u0440\u0435\u0432\u044b\u0448\u0435\u043d\u043e \u0432\u0440\u0435\u043c\u044f \u043e\u0436\u0438\u0434\u0430\u043d\u0438\u044f", "Request timed out");
+        Assert(MainWindow.SafeReminderSyncError(new TimeoutException("localized text")) == timeout,
+            "Typed TimeoutException classification failed");
+        Assert(MainWindow.SafeReminderSyncError(new IOException("wrapper", new System.Net.WebException("local", System.Net.WebExceptionStatus.Timeout))) == timeout,
+            "Nested WebException timeout classification failed");
+        Assert(MainWindow.SafeReminderSyncError(new IOException("Cloud request timed out.")) == timeout,
+            "Legacy timeout text classification failed");
         string statusFile = Path.Combine(ConfigStore.DirectoryPath,"reminders-sync-status.json");
         string backup = statusFile + ".audit-preserved";
         File.Move(statusFile, backup);
