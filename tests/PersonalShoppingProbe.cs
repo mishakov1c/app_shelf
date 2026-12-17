@@ -29,17 +29,21 @@ internal static class PersonalShoppingProbe
     }
     private static void Capture(Window window, string name)
     {
+        window.UpdateLayout();
+        CaptureVisual((FrameworkElement)window.Content, name, window is PersonalWindow);
+    }
+    private static void CaptureVisual(FrameworkElement content, string name, bool opaque = false)
+    {
         var output = Environment.GetEnvironmentVariable("APPSHELF_SHOPPING_CI_IMAGES");
         if (String.IsNullOrWhiteSpace(output)) return;
         Directory.CreateDirectory(output);
-        window.UpdateLayout();
-        var content = (FrameworkElement)(window.Content);
+        content.UpdateLayout();
         var target = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight),
             96, 96, PixelFormats.Pbgra32);
         target.Render(content);
         var corner = new byte[4];
         target.CopyPixels(new Int32Rect(1, 1, 1, 1), corner, 4, 0);
-        if (window is PersonalWindow) Check(corner[3] == 255);
+        if (opaque) Check(corner[3] == 255);
         var png = new PngBitmapEncoder();
         png.Frames.Add(BitmapFrame.Create(target));
         using (var bytes = File.Create(Path.Combine(output, name + ".png")))
@@ -144,7 +148,7 @@ internal static class PersonalShoppingProbe
         var reopened = new PersonalLists(args[0]).Snapshot();
         Check(reopened.Lists[0].Title == "Home" && reopened.Lists[1].Collapsed &&
             reopened.Lists[1].Id == reopened.SelectedId && reopened.Lists[1].Items[0].Title == "Bread");
-        var w = new PersonalWindow(args[0], true, true, delegate { return false; });
+        var w = new PersonalWindow(args[0], true, true, delegate { return false; }, () => null);
         w.Show(); w.UpdateLayout();
         var entry = Find<TextBox>(w, x => System.Windows.Automation.AutomationProperties.GetName(x) == "Item title");
         var quantity = Find<TextBox>(w, x => System.Windows.Automation.AutomationProperties.GetName(x) == "Quantity (optional)");
@@ -182,6 +186,18 @@ internal static class PersonalShoppingProbe
             completed.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); w.UpdateLayout();
         }
         Capture(w, "03-completed-light");
+        var actions = ById<Button>(w, "Shopping.ListMenu");
+        Check(actions != null);
+        actions.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var actionMenu = actions.ContextMenu;
+        Check(actionMenu != null && actionMenu.IsOpen);
+        CaptureVisual(actionMenu, "04-management-light");
+        actionMenu.IsOpen = false;
+        sync.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var syncMenu = sync.ContextMenu;
+        Check(syncMenu != null && syncMenu.IsOpen);
+        CaptureVisual(syncMenu, "05-cloud-off-light");
+        syncMenu.IsOpen = false;
         purchased = Find<CheckBox>(w, x => System.Windows.Automation.AutomationProperties.GetName(x) == "Bread");
         Check(purchased != null);
         purchased.IsChecked = false; purchased.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

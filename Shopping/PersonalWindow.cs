@@ -18,7 +18,7 @@ namespace AppShelf.Shopping
         private readonly ProgressBar progress = new ProgressBar { Height = 3, Maximum = 1 };
         private readonly DockPanel input = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
         private readonly Button listActions;
-        private readonly Action<Window> openCloud;
+        private readonly Action<Window> openCloud, prepareDialog;
         private readonly Func<string> providerDisplay;
         private string syncState;
         private DateTime? lastSync;
@@ -40,11 +40,11 @@ namespace AppShelf.Shopping
         private Point dragStart;
 
         internal PersonalWindow(string profile, bool english, bool light, Func<string, bool> confirmation = null,
-            Func<ShoppingSession> session = null, SyncCoordinator syncCoordinator = null, Action<Window> cloudSettings = null, Func<string> providerDisplay = null)
+            Func<ShoppingSession> session = null, SyncCoordinator syncCoordinator = null, Action<Window> cloudSettings = null, Func<string> providerDisplay = null, Action<Window> dialogTheme = null)
         {
             en = english; store = new PersonalLists(profile); capture = session; coordinator = syncCoordinator;
             confirm = confirmation ?? Confirm;
-            openCloud = cloudSettings; this.providerDisplay = providerDisplay;
+            openCloud = cloudSettings; this.providerDisplay = providerDisplay; prepareDialog = dialogTheme;
             background = light ? Brush("#F1F5FC") : Brush("#192334");
             ink = light ? Brush("#192334") : Brush("#F1F5FF");
             muted = light ? Brush("#475872") : Brush("#A6B7D1");
@@ -285,6 +285,8 @@ namespace AppShelf.Shopping
                 conflicts.Click += delegate { OpenConflicts(); }; menu.Items.Add(conflicts);
             }
             menu.Items.Add(change);
+            menu.Closed += delegate { if (ReferenceEquals(sync.ContextMenu, menu)) sync.ContextMenu = null; };
+            sync.ContextMenu = menu;
             menu.IsOpen = true;
         }
 
@@ -364,6 +366,7 @@ namespace AppShelf.Shopping
                         }));
                     }
                 }
+                ApplyDialogTheme(conflictWindow);
                 conflictWindow.Content = Scroll(panel);
                 conflictWindow.ShowDialog();
             }
@@ -422,6 +425,7 @@ namespace AppShelf.Shopping
         {
             var dialog = new Window { Owner = this, Title = title, Width = 370, SizeToContent = SizeToContent.Height,
                 ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = background };
+            ApplyDialogTheme(dialog);
             var content = new StackPanel { Margin = new Thickness(14) };
             content.Children.Add(new TextBlock { Text = title, FontSize = 18, Foreground = ink,
                 FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10) });
@@ -440,6 +444,7 @@ namespace AppShelf.Shopping
             AutomationProperties.SetAutomationId(save, "Shopping.DialogAccept");
             save.IsDefault = true;
             var cancel = Button(T("Отмена", "Cancel"), delegate { dialog.Close(); }); cancel.IsCancel = true;
+            AutomationProperties.SetAutomationId(cancel, "Shopping.DialogCancel");
             content.Children.Add(DialogButtons(cancel, save));
             dialog.Content = content; dialog.Loaded += delegate { name.Focus(); name.SelectAll(); };
             bool accepted = dialog.ShowDialog() == true;
@@ -458,6 +463,16 @@ namespace AppShelf.Shopping
             Change(b => { b.Lists.RemoveAll(x => x.Id == list.Id);
                 if (b.SelectedId == list.Id) b.SelectedId = b.Lists.Select(x => x.Id).FirstOrDefault(); });
         }
+        private void ApplyDialogTheme(Window dialog)
+        {
+            if (prepareDialog != null) prepareDialog(dialog);
+            dialog.ShowInTaskbar = false;
+            dialog.Background = background;
+            dialog.Foreground = ink;
+            dialog.FontFamily = FontFamily;
+            dialog.FontSize = FontSize;
+        }
+
         private StackPanel DialogButtons(Button cancel, Button primary)
         {
             primary.Background = accent; primary.Foreground = accentInk; primary.BorderBrush = accent;
@@ -471,11 +486,14 @@ namespace AppShelf.Shopping
             var dialog = new Window { Owner = this, Title = Title, ShowInTaskbar = false, Width = 370,
                 SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, Background = background, Foreground = ink,
                 FontFamily = FontFamily, FontSize = FontSize, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            ApplyDialogTheme(dialog);
             var panel = new StackPanel { Margin = new Thickness(16) };
             panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
             var cancel = Button(T("Отмена", "Cancel"), () => dialog.Close());
             var yes = Button(T("Подтвердить", "Confirm"), () => dialog.DialogResult = true);
             cancel.IsCancel = true; cancel.IsDefault = true;
+            AutomationProperties.SetAutomationId(cancel, "Shopping.DialogCancel");
+            AutomationProperties.SetAutomationId(yes, "Shopping.DialogAccept");
             panel.Children.Add(DialogButtons(cancel, yes));
             dialog.Content = panel;
             return dialog.ShowDialog() == true;
@@ -519,6 +537,8 @@ namespace AppShelf.Shopping
             }).IsEnabled = ids.Length > 0;
             menu.Items.Add(new Separator());
             AddMenu(menu, T("Удалить список…", "Delete list…"), () => ConfirmDeleteList(current));
+            menu.Closed += delegate { if (ReferenceEquals(listActions.ContextMenu, menu)) listActions.ContextMenu = null; };
+            listActions.ContextMenu = menu;
             menu.IsOpen = true;
         }
 
