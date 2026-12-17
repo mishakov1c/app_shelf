@@ -26,8 +26,10 @@ namespace AppShelf.Shopping
     {
         internal readonly string Space, Proof;
         internal readonly IShoppingFolderV2 Folder;
-        internal ShoppingSession(string space, string proof, IShoppingFolderV2 folder)
-        { Space = space; Proof = proof; Folder = folder; }
+        private readonly Action<Action> commitGuard;
+        internal ShoppingSession(string space, string proof, IShoppingFolderV2 folder, Action<Action> commitGuard = null)
+        { Space = space; Proof = proof; Folder = folder; this.commitGuard = commitGuard; }
+        internal void Commit(Action action) { if (commitGuard == null) action(); else commitGuard(action); }
         internal bool Matches(ShoppingLink link)
         { return link != null && Space == link.Space && Proof == link.Proof; }
     }

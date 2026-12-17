@@ -3858,6 +3858,7 @@ namespace AppShelf
         private MenuItem _shoppingMenuItem;
         partial void ShowShoppingLists();
         partial void CloseShoppingLists();
+        partial void UpdateShoppingSync(bool enabled);
 
         // Keep the optional workspace separate from the launcher and reminder lifecycle.
         // Narrow legacy test assemblies compile the launcher without optional workspace sources.
@@ -4103,6 +4104,8 @@ namespace AppShelf
             Closing += OnWindowClosing;
             Closed += delegate { CloseFloatingShelves(); };
             Closed += OnClosed;
+            Closed += delegate { UpdateShoppingSync(false); };
+            if (monitorUpdates) UpdateShoppingSync(_config.ShowShoppingLists);
             if (Application.Current != null)
                 Application.Current.SessionEnding += OnApplicationSessionEnding;
             if (startInTray || _displayPreferences.Mode != ShelfDisplayPreferences.MainMode ||
@@ -11925,6 +11928,7 @@ namespace AppShelf
                     ? Visibility.Visible : Visibility.Collapsed;
                 if (!_config.ShowWorkoutJournal) CloseDisabledWorkoutJournal();
                 _shoppingMenuItem.Visibility = _config.ShowShoppingLists ? Visibility.Visible : Visibility.Collapsed;
+                UpdateShoppingSync(_config.ShowShoppingLists);
                 if (!_config.ShowShoppingLists) CloseShoppingLists();
                 _pinMenuItem.IsChecked = _config.AlwaysOnTop;
                 ApplyMainTopmost();

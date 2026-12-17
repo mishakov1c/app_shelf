@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+﻿// SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.IO;
 using System.Linq;
@@ -40,9 +40,65 @@ internal static class PersonalShoppingProbe
             Console.WriteLine("SHOPPING-PNG " + name + " " + Convert.ToBase64String(bytes.ToArray()));
         }
     }
+    private sealed class SyncFolder : IShoppingFolderV2
+    {
+        internal readonly System.Threading.ManualResetEventSlim Entered = new System.Threading.ManualResetEventSlim();
+        internal readonly System.Threading.ManualResetEventSlim Release = new System.Threading.ManualResetEventSlim();
+        private readonly System.Collections.Generic.Dictionary<string, byte[]> files =
+            new System.Collections.Generic.Dictionary<string, byte[]>();
+        private readonly string space;
+        internal SyncFolder(string space) { this.space = space; }
+        public bool IsCurrent() { return true; }
+        public string ReadConfirmedParentSpace()
+        {
+            Entered.Set();
+            if (!Release.Wait(10000)) throw new IOException("Fake transfer not released");
+            return space;
+        }
+        public void Open(bool allowFolderCreation) { }
+        public System.Collections.Generic.IList<string> Inventory() { return files.Keys.ToList(); }
+        public byte[] Read(string name, int maxBytes) { return files[name]; }
+        public bool CreateIfAbsent(string name, byte[] body)
+        {
+            if (files.ContainsKey(name)) return false;
+            files.Add(name, body);
+            return true;
+        }
+    }
+
+    private static void AutomaticSync(string profile)
+    {
+        var store = new PersonalLists(Path.Combine(profile, "automatic"));
+        var space = PersonalLists.Identity();
+        var proof = new string('a', 64);
+        var folder = new SyncFolder(space);
+        using (var done = new System.Threading.ManualResetEventSlim())
+        using (var sync = new SyncCoordinator(store, () => new ShoppingSession(space, proof, folder), () => true))
+        {
+            sync.Changed += state => { if (state == "done") done.Set(); };
+            sync.Request();
+            Check(!folder.Entered.Wait(850));
+            store.Change(b => b.Lists.Add(new LocalList { Id = PersonalLists.Identity(), Title = "Before" }));
+            store.ChangeSync(b => JournalLocal.Bind(b, space, proof));
+            sync.Request();
+            Check(folder.Entered.Wait(5000));
+            store.Change(b => b.Lists[0].Title = "During");
+            sync.Request();
+            sync.Request();
+            folder.Release.Set();
+            Check(done.Wait(10000));
+            var after = store.Snapshot();
+            Check(after.Lists[0].Title == "During" && after.Link.Events.Count == 2 &&
+                after.Link.Events.All(e => e.Confirmed));
+        }
+        folder.Release.Dispose();
+        folder.Entered.Dispose();
+    }
+
     [STAThread]
     private static void Main(string[] args)
     {
+        AutomaticSync(args[0]);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var store = new PersonalLists(args[0]);
         Check(store.Snapshot().Lists.Count == 0);

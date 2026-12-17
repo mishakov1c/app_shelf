@@ -7,10 +7,27 @@ namespace AppShelf
     public sealed partial class MainWindow
     {
         private Shopping.PersonalWindow shoppingWindow;
+        private Shopping.SyncCoordinator shoppingSync;
+
+        partial void UpdateShoppingSync(bool enabled)
+        {
+            if (!enabled)
+            {
+                if (shoppingSync != null) shoppingSync.Dispose();
+                shoppingSync = null;
+                return;
+            }
+            if (shoppingSync != null) return;
+            string profile = ConfigStore.DirectoryPath;
+            shoppingSync = new Shopping.SyncCoordinator(new Shopping.PersonalLists(profile),
+                Shopping.ShoppingConnection.Capture, () => ConfigStore.DirectoryPath == profile);
+            shoppingSync.Request();
+        }
 
         partial void ShowShoppingLists()
         {
             if (!_config.ShowShoppingLists) return;
+            UpdateShoppingSync(true);
             if (shoppingWindow != null) { shoppingWindow.Activate(); return; }
             bool light = false;
             try
@@ -21,7 +38,7 @@ namespace AppShelf
             }
             catch (Exception) { }
             shoppingWindow = new Shopping.PersonalWindow(ConfigStore.DirectoryPath,
-                UiLanguage.T("ru", "en") == "en", light, null, Shopping.ShoppingConnection.Capture) { Owner = this };
+                UiLanguage.T("ru", "en") == "en", light, null, Shopping.ShoppingConnection.Capture, shoppingSync) { Owner = this };
             shoppingWindow.Closed += delegate { shoppingWindow = null; };
             shoppingWindow.Show();
         }

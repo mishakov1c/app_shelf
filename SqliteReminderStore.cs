@@ -1042,6 +1042,17 @@ namespace AppShelf
     [DataContract]
     internal sealed class ReminderSyncSettings
     {
+        internal static readonly object ConnectionGate = new object();
+        internal static long ConnectionEpoch;
+        internal static void RemoveSettingsFile()
+        {
+            lock (ConnectionGate)
+            {
+                File.Delete(FilePath);
+                ConnectionEpoch++;
+            }
+        }
+
         [DataMember(Name = "version")] public int Version = 1;
         [DataMember(Name = "provider")] public string Provider = "webdav";
         [DataMember(Name = "folderUrl")] public string FolderUrl;
@@ -1126,8 +1137,12 @@ namespace AppShelf
                     stream.Write(bytes, 0, bytes.Length);
                     stream.Flush(true);
                 }
-                if (File.Exists(path)) File.Replace(temp, path, null);
-                else File.Move(temp, path);
+                lock (ConnectionGate)
+                {
+                    if (File.Exists(path)) File.Replace(temp, path, null);
+                    else File.Move(temp, path);
+                    ConnectionEpoch++;
+                }
             }
             finally
             {

@@ -6440,7 +6440,7 @@ namespace AppShelf
                                         if (!s.HasSyncBinding())
                                         {
                                             if (persisted != null && persisted.IsConfigured) persisted.Save();
-                                            else File.Delete(ReminderSyncSettings.FilePath);
+                                            else ReminderSyncSettings.RemoveSettingsFile();
                                         }
                                         throw;
                                     }
@@ -6543,7 +6543,7 @@ namespace AppShelf
                                     return s.DisconnectSync(bound, delegate
                                     {
                                         ReminderSyncHealth.ResetConnection();
-                                        File.Delete(ReminderSyncSettings.FilePath);
+                                        ReminderSyncSettings.RemoveSettingsFile();
                                     });
                                 });
                             }, delegate(object value)

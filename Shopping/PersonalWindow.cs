@@ -1,7 +1,6 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.Linq;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -23,6 +22,7 @@ namespace AppShelf.Shopping
         private readonly Button sync;
         private readonly ControlTemplate buttonTemplate;
         private readonly Func<ShoppingSession> capture;
+        private readonly SyncCoordinator coordinator;
         private bool busy;
         private volatile bool closed;
         private LocalBoard board;
@@ -32,9 +32,9 @@ namespace AppShelf.Shopping
         private Point dragStart;
 
         internal PersonalWindow(string profile, bool english, bool light, Func<string, bool> confirmation = null,
-            Func<ShoppingSession> session = null)
+            Func<ShoppingSession> session = null, SyncCoordinator syncCoordinator = null)
         {
-            en = english; store = new PersonalLists(profile); capture = session;
+            en = english; store = new PersonalLists(profile); capture = session; coordinator = syncCoordinator;
             confirm = confirmation ?? (s => MessageBox.Show(this, s, Title, MessageBoxButton.YesNo,
                 MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
             background = light ? Brush("#F1F5FC") : Brush("#192334");
@@ -58,7 +58,8 @@ namespace AppShelf.Shopping
             var top = new DockPanel();
             sync = Button("○", OpenSyncOptions);
             Put(top, sync, Dock.Right);
-            Closed += delegate { closed = true; };
+            if (coordinator != null) coordinator.Changed += SyncChanged;
+            Closed += delegate { closed = true; if (coordinator != null) coordinator.Changed -= SyncChanged; };
             heading.FontSize = 20; heading.FontWeight = FontWeights.SemiBold;
             heading.TextTrimming = TextTrimming.CharacterEllipsis; heading.VerticalAlignment = VerticalAlignment.Center;
             top.Children.Add(heading); Put(right, top, Dock.Top);
@@ -142,7 +143,7 @@ namespace AppShelf.Shopping
             bool enabled = board != null && board.Link != null && board.Link.Enabled;
             int pending = enabled ? board.Link.Events.Count(x => !x.Confirmed) : 0;
             sync.Content = busy ? "…" : enabled ? "↻" : "○";
-            sync.IsEnabled = !busy && board != null;
+            sync.IsEnabled = board != null;
             string detail = busy ? T("Идёт обмен", "Syncing") : enabled ?
                 T("В очереди: ", "Pending: ") + pending : T("На этом устройстве", "On this device");
             sync.ToolTip = detail;
@@ -152,7 +153,7 @@ namespace AppShelf.Shopping
 
         private void OpenSyncOptions()
         {
-            if (busy || board == null) return;
+            if (board == null) return;
             if (capture == null)
             {
                 status.Text = T("Данные хранятся на этом устройстве.", "Data stays on this device.");
@@ -167,7 +168,7 @@ namespace AppShelf.Shopping
             change.Click += delegate {
                 if (enabled)
                 {
-                    try { board = store.ChangeSync(b => b.Link.Enabled = false); Paint(); }
+                    try { board = store.ChangeSync(b => b.Link.Enabled = false); if (coordinator != null) coordinator.Retire(); Paint(); }
                     catch (Exception) { status.Text = T("Не удалось изменить настройку.", "Could not change the setting."); }
                 }
                 else if (confirm(T("Хранить копию этих списков в отдельной папке подключённого облака? Напоминания не изменятся.",
@@ -177,7 +178,8 @@ namespace AppShelf.Shopping
                         var selected = capture();
                         if (selected == null || !selected.Folder.IsCurrent()) throw new InvalidOperationException();
                         board = store.ChangeSync(b => JournalLocal.Bind(b, selected.Space, selected.Proof), true);
-                        status.Text = T("Обмен включён. Нажмите «Синхронизировать».", "Sync enabled. Choose Sync now.");
+                        if (coordinator != null) coordinator.Retire();
+                        status.Text = T("Автоматический обмен включён.", "Automatic sync enabled.");
                         Paint();
                     } catch (Exception) { status.Text = T("Подключите прежнее облако в настройках синхронизации.",
                         "Connect the original cloud account in Sync settings."); }
@@ -256,6 +258,7 @@ namespace AppShelf.Shopping
                             try
                             {
                                 board = store.ChangeSync(b => JournalLocal.Resolve(b, choice, selected));
+                                if (coordinator != null) coordinator.Request();
                                 Paint();
                                 status.Text = T("Выбор сохранён. Синхронизируйте списки, чтобы отправить его.",
                                     "Choice saved. Sync lists to send it.");
@@ -275,71 +278,27 @@ namespace AppShelf.Shopping
             catch (Exception) { status.Text = T("Не удалось открыть расхождения.", "Could not open conflicting versions."); }
         }
 
-        private void SyncNow()
-        {
-            if (closed || busy || capture == null) return;
-            LocalBoard before;
-            ShoppingSession session;
-            try
-            {
-                before = store.Snapshot(); session = capture();
-                if (before.Link == null || !before.Link.Enabled || session == null || !session.Matches(before.Link) ||
-                    !session.Folder.IsCurrent()) throw new InvalidOperationException();
-            }
-            catch (Exception)
-            {
-                status.Text = T("Обмен недоступен. Проверьте подключение облака.", "Sync unavailable. Check the cloud connection.");
-                return;
-            }
-            var elapsed = System.Diagnostics.Stopwatch.StartNew();
-            busy = true; PaintSync();
-            status.Text = T("Обмен с облаком…", "Syncing with cloud…");
-            Task.Factory.StartNew(() => JournalLocal.Transfer(new OpenWindowFolder(session.Folder, () => !closed && elapsed.Elapsed < TimeSpan.FromMinutes(3)),
-                before.Link), System.Threading.CancellationToken.None, TaskCreationOptions.None, TaskScheduler.Default)
-                .ContinueWith(task =>
-                {
-                    // Always observe the exception; only a still-current
-                    // window can check the binding and apply the result.
-                    bool succeeded = task.Status == TaskStatus.RanToCompletion;
-                    if (!succeeded) { var observed = task.Exception; if (observed != null) GC.KeepAlive(observed); }
-                    if (closed) return;
-                    Dispatcher.BeginInvoke(new Action(delegate {
-                        if (closed) return;
-                        busy = false;
-                        try
-                        {
-                            if (!succeeded || !session.Folder.IsCurrent()) throw new InvalidOperationException();
-                            board = store.ChangeSync(b => JournalLocal.Accept(b, before.Revision, task.Result));
-                            int conflicts = task.Result.Projection.Conflicts.Count;
-                            status.Text = conflicts == 0 ? T("Списки синхронизированы.", "Lists synced.") :
-                                T("Расхождения сохранены: ", "Conflicting versions kept: ") + conflicts;
-                            Paint();
-                        }
-                        catch (Exception) {
-                            status.Text = T("Обмен не завершён. Локальные данные сохранены.", "Sync did not finish. Local data was kept.");
-                            PaintSync();
-                        }
-                    }));
-                }, TaskScheduler.Default);
-        }
+        private void SyncNow() { if (coordinator != null) coordinator.Request(); }
 
-        private sealed class OpenWindowFolder : IShoppingFolderV2
+        private void SyncChanged(string state)
         {
-            private readonly IShoppingFolderV2 inner;
-            private readonly Func<bool> active;
-            internal OpenWindowFolder(IShoppingFolderV2 inner, Func<bool> active) { this.inner = inner; this.active = active; }
-            public bool IsCurrent() { return active() && inner.IsCurrent(); }
-            public string ReadConfirmedParentSpace() { return inner.ReadConfirmedParentSpace(); }
-            public void Open(bool allowFolderCreation) { inner.Open(allowFolderCreation); }
-            public System.Collections.Generic.IList<string> Inventory() { return inner.Inventory(); }
-            public byte[] Read(string name, int maxBytes) { return inner.Read(name, maxBytes); }
-            public bool CreateIfAbsent(string name, byte[] body) { return inner.CreateIfAbsent(name, body); }
+            if (closed || Dispatcher.HasShutdownStarted) return;
+            Dispatcher.BeginInvoke(new Action(delegate {
+                if (closed) return;
+                busy = state == "running";
+                try { board = store.Snapshot(); } catch (Exception) { }
+                if (state == "done" || state == "conflicts") Paint(); else PaintSync();
+                status.Text = state == "done" ? T("Списки синхронизированы.", "Lists synced.") :
+                    state == "conflicts" ? T("Есть расхождения.", "Conflicting versions kept.") :
+                    state == "blocked" ? T("Обмен недоступен. Проверьте подключение облака.", "Sync unavailable. Check the cloud connection.") :
+                    state == "retry" ? T("Локальные данные сохранены. Повторим обмен.", "Local data kept. Sync will retry.") :
+                    T("Обмен с облаком…", "Syncing with cloud…");
+            }));
         }
-
         private LocalList Current { get { return board == null ? null : board.Lists.FirstOrDefault(x => x.Id == board.SelectedId) ?? board.Lists.FirstOrDefault(); } }
         private bool Change(Action<LocalBoard> apply, string moved = null)
         {
-            try { board = store.Change(apply, moved); status.Text = ""; Paint(); return true; }
+            try { board = store.Change(apply, moved); if (coordinator != null && board.Link != null && board.Link.Enabled && board.Link.Events.Any(x => !x.Confirmed)) coordinator.Request(); status.Text = ""; Paint(); return true; }
             catch (Exception) { status.Text = T("Изменение не сохранено. Проверьте ввод или повторите.", "Change not saved. Check the input or retry."); return false; }
         }
         private void ChangeCurrent(Action<LocalList> change, string moved = null)
