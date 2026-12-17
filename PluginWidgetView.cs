@@ -3380,6 +3380,7 @@ namespace AppShelf
         }
 
         private FullscreenRestore _fullscreenRestore;
+        private FreeCanvasViewportSnapshot _fullscreenCanvasSnapshot;
         private bool _fullscreenTransition, _fullscreenRefreshQueued;
 
         private void ApplyMainTopmost() { Topmost = _fullscreenRestore == null && _config.AlwaysOnTop; }
@@ -3409,6 +3410,10 @@ namespace AppShelf
             };
             if (!ConfigStore.IsValidGeometry(state.Normal.Left, state.Normal.Top, state.Normal.Width, state.Normal.Height)) return;
             if (_windowPlacementSaveTimer != null) _windowPlacementSaveTimer.Stop();
+            UpdateLayout();
+            _fullscreenCanvasSnapshot = _canvasBoard != null ? _canvasBoard.CaptureFullscreenLayout() : null;
+            if (_canvasBoard != null && _fullscreenCanvasSnapshot != null)
+                _canvasBoard.SetFullscreenLayout(_fullscreenCanvasSnapshot);
             _fullscreenRestore = state;
             _fullscreenTransition = true;
             try
@@ -3495,6 +3500,8 @@ namespace AppShelf
                 _fullscreenRestore = null;
                 _fullscreenTransition = false;
                 _lastNonMinimizedWasMaximized = state.Maximized;
+                _fullscreenCanvasSnapshot = null;
+                if (_canvasBoard != null) _canvasBoard.ClearFullscreenLayout();
                 ApplyMainTopmost();
                 QueueCanvasMonitorRefresh();
                 RefreshViewCommands();
