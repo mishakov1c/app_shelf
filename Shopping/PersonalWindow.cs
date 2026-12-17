@@ -188,13 +188,13 @@ namespace AppShelf.Shopping
         private Button IconButton(string type, string name, Action action)
         {
             var button = Button("", action);
-            button.Content = Icon(type, ink);
+            button.Content = DrawListIcon(type, ink);
             button.ToolTip = name; AutomationProperties.SetName(button, name);
             button.BorderThickness = new Thickness(0);
             return button;
         }
 
-        private static FrameworkElement Icon(string type, Brush stroke)
+        private static FrameworkElement DrawListIcon(string type, Brush stroke)
         {
             string data;
             switch (type)
@@ -222,7 +222,7 @@ namespace AppShelf.Shopping
             int pending = enabled ? board.Link.Events.Count(x => !x.Confirmed) : 0;
             bool problem = syncState == "retry" || syncState == "blocked" || syncState == "conflicts";
             bool done = enabled && syncState == "done" && pending == 0;
-            sync.Content = Icon(!enabled ? "disabled" : busy ? "running" : problem ? "error" : done ? "done" : "waiting",
+            sync.Content = DrawListIcon(!enabled ? "disabled" : busy ? "running" : problem ? "error" : done ? "done" : "waiting",
                 problem && enabled ? accent : ink);
             sync.IsEnabled = board != null;
             string detail = !enabled ? T("Синхронизация отключена", "Sync is off") :
@@ -583,7 +583,7 @@ namespace AppShelf.Shopping
                 button.HorizontalContentAlignment = HorizontalAlignment.Left;
                 if (list == current) button.Background = selected;
                 var content = new DockPanel { LastChildFill = true };
-                Put(content, Icon("list", muted), Dock.Left);
+                Put(content, DrawListIcon("list", muted), Dock.Left);
                 Put(content, new TextBlock { Text = list.Items.Count(x => x.Purchased) + "/" + list.Items.Count,
                     Foreground = muted, FontSize = 11, VerticalAlignment = VerticalAlignment.Center }, Dock.Right);
                 content.Children.Add(new TextBlock { Text = list.Title, TextTrimming = TextTrimming.CharacterEllipsis,
@@ -677,7 +677,7 @@ namespace AppShelf.Shopping
             }, delegate { ChangeCurrent(l => l.Items.RemoveAll(x => x.Id == item.Id)); });
             AutomationProperties.SetAutomationId(row, "Shopping.ItemRow");
             row.ContextMenu = menu;
-            var grip = new Border { Child = Icon("drag", muted), Cursor = Cursors.SizeNS,
+            var grip = new Border { Child = DrawListIcon("drag", muted), Cursor = Cursors.SizeNS,
                 Padding = new Thickness(6, 0, 4, 0), Background = Brushes.Transparent,
                 ToolTip = T("Перетащить элемент", "Drag item") };
             Put(row, grip, Dock.Right);
