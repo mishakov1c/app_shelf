@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.17",
+      "body": "### Табата\r\n- Текущий и следующий этапы показаны в одинаковых карточках «Сейчас» и «Далее». Текущий этап выделен, названия упражнений переносятся на несколько строк. Текущий отсчёт остался только в кольце; в «Далее» показывается длительность следующего этапа.\r\n- Карточки встают рядом в широком окне и друг под другом в узком. Сохранены индикатор раундов и положение кнопок при смене этапов. Поддержаны светлая и тёмная темы.\r\n- Интервалы, настройки упражнений, звуки, голос и прочие таймеры не изменились. Acrylic из beta.16 сохранён.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2162688,
+          "digest": "sha256:ae44f6638cc9a8918cf0cafb5204a7486fc8d4d93504bbd3a5293e7996951bc3",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.17/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23677,
+          "digest": "sha256:69e0e5539c16b0f34e1645340e1a1b6fff279ee71d966b1e372130d0cf83bf03",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.17/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21082,
+          "digest": "sha256:9c367b350fb92253c48cd2a1cba7464d88932bec46786772ec7cbdc0ec96cd93",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.17/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.16",
       "body": "### Новое\r\n- Системное акриловое размытие в компактном и мини-режимах Windows 11. Для каждого режима можно отдельно включить эффект и настроить прозрачность. По умолчанию эффект выключен.\r\n- Прямоугольная форма окон, иконки Lucide и их состояния сохранены. Главное окно и виджет рабочего стола не изменились.\r\n- Если эффект недоступен, применяется обычный непрозрачный фон. В компактном режиме Windows также может сделать фон однотонным при переходе в другое окно.",
       "draft": false,
