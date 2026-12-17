@@ -16,4 +16,13 @@ powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\Package6Ui.Te
 
 For a release candidate, all test scripts must pass. The regular build workflow does not publish a release; designated release commits trigger the approved full Windows regression and publication workflows. See [update documentation](docs/github-updates.md). Report which tests were run and which manual checks remain. Separate feature branches and reviewable pull requests are preferred. Do not change the version or trigger release publication in ordinary feature PRs.
 
+## Branch responsibility and integration
+
+- Each developer is responsible for fixing CI failures in their own working branch until CI succeeds.
+- Ed is responsible for fixing failures in the integration branch, the final regression run, builds and release publication.
+- Do not weaken tests to make CI pass.
+- Do not fix failures in another developer's working branch without agreement.
+- Report a defect in another implementation to its owner, or fix it in the integration branch when required for correct integration.
+- A green CI run for an individual branch does not replace the mandatory CI run of the integrated version.
+
 See [ROADMAP](ROADMAP.md), [plugin architecture](docs/plugin-architecture.md), and [LICENSE](LICENSE).
