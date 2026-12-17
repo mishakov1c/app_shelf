@@ -117,7 +117,9 @@ jobs:
           }
           $env:APPSHELF_DISPLAY_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-display-modes'
           $env:APPSHELF_DISPLAY_UPGRADE = '1'
-          if ($env:GITHUB_REF_NAME -eq 'feature/remove-appshelf-acrylic') {
+          $env:APPSHELF_BACKDROP_EVIDENCE = '1'
+          $backdropVerified = $false
+          if ($env:GITHUB_REF_NAME -in @('feature/remove-appshelf-acrylic','feature/compact-mini-system-acrylic')) {
             $env:APPSHELF_ACRYLIC_RETIREMENT_UPGRADE = '1'
           }
           $env:APPSHELF_BACKGROUND_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-background-rotation'
@@ -170,6 +172,13 @@ jobs:
             Write-Host $out.Result
             Write-Host $err.Result
             if ($process.ExitCode -ne 0) { throw "FAIL $($test.Name) (exit $($process.ExitCode))" }
+            if ($test.Name -eq 'FloatingBackdrop.Tests.ps1') {
+              if (!$out.Result.Contains('PASS pinned beta.14 -> backdrop candidate, nonempty profile') -or
+                  !$out.Result.Contains('PASS floating backdrop contract: independent menus')) {
+                throw 'Missing published upgrade or floating backdrop contract verification.'
+              }
+              $backdropVerified = $true
+            }
             if ($env:APPSHELF_ACRYLIC_RETIREMENT_UPGRADE -and $test.Name -eq 'DisplayModes.Tests.ps1') {
               if (!$out.Result.Contains('PASS real published beta.10 -> Acrylic retirement keeps appearance, reminders and workouts')) {
                 throw 'Actual beta.10 upgrade was not verified.'
@@ -217,6 +226,20 @@ jobs:
               throw "Missing synthetic WPF display screenshot: $name"
             }
           }
+
+          if (!$backdropVerified) { throw 'Floating backdrop regression did not run.' }
+
+      - name: Upload floating backdrop evidence or explicit desktop limitation (manual visual review)
+        if: >-
+          ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Backdrop-Evidence-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/appshelf-backdrop-evidence/backdrop-status.txt
+            ${{ runner.temp }}/appshelf-backdrop-evidence/backdrop-*.png
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload synthetic main, mini, desktop and fullscreen screenshots
         if: >-
