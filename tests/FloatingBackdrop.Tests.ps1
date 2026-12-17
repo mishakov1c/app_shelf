@@ -15,8 +15,14 @@ if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-host
     & curl.exe --fail --location --silent --show-error --max-time 45 --output $old 'https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.14/AppShelf.exe'
     if ($LASTEXITCODE -ne 0) { throw 'Cannot download the pinned beta.14 executable.' }
     $asset = Get-Item -LiteralPath $old
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($old)
+        try { $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
     if ($asset.Length -ne 2145792 -or $asset.VersionInfo.ProductVersion -ne '2.36.0-beta.14' -or
-        (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ine '05b7c2da8d42f187bc73e14e4b88be202626ae06dd38ee7da845ef7b11d3cb42') {
+        $digest -ine '05b7c2da8d42f187bc73e14e4b88be202626ae06dd38ee7da845ef7b11d3cb42') {
         throw 'Published beta.14 differs from the pinned release.'
     }
     if ($env:APPSHELF_BACKDROP_EVIDENCE -eq '1') {
@@ -44,5 +50,6 @@ try {
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }
     [object[]]$paths = @($dir.PSObject.BaseObject,$old.PSObject.BaseObject,$evidence.PSObject.BaseObject)
     $method = $result.CompiledAssembly.GetType('FloatingBackdropProbe').GetMethod('Run')
-    [void]$method.Invoke($null, $paths)
+    try { [void]$method.Invoke($null, $paths) }
+    catch { throw $_.Exception.GetBaseException() }
 } finally { $provider.Dispose() }
