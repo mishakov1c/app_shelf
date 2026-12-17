@@ -507,7 +507,7 @@ namespace AppShelf.Shopping
             style.Setters.Add(new Setter(Control.ForegroundProperty, ink));
             var hover = new Trigger { Property = MenuItem.IsHighlightedProperty, Value = true };
             hover.Setters.Add(new Setter(Control.BackgroundProperty, selected)); style.Triggers.Add(hover);
-            menu.ItemContainerStyle = style;
+            menu.Resources[typeof(MenuItem)] = style;
             return menu;
         }
 
