@@ -30,9 +30,16 @@ internal static class PersonalShoppingProbe
     private static void Capture(Window window, string name)
     {
         window.UpdateLayout();
-        CaptureVisual((FrameworkElement)window.Content, name, window is PersonalWindow);
+        if (window is PersonalWindow)
+        {
+            CaptureVisual((FrameworkElement)window.Content, name, true);
+            return;
+        }
+        var client = VisualTreeHelper.GetChild(window, 0) as FrameworkElement;
+        Check(client != null);
+        CaptureVisual(client, name, true, window.Background);
     }
-    private static void CaptureVisual(FrameworkElement content, string name, bool opaque = false)
+    private static void CaptureVisual(FrameworkElement content, string name, bool opaque = false, Brush clientBackground = null)
     {
         var output = Environment.GetEnvironmentVariable("APPSHELF_SHOPPING_CI_IMAGES");
         if (String.IsNullOrWhiteSpace(output)) return;
@@ -40,7 +47,24 @@ internal static class PersonalShoppingProbe
         content.UpdateLayout();
         var target = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight),
             96, 96, PixelFormats.Pbgra32);
-        target.Render(content);
+        if (clientBackground == null) target.Render(content);
+        else
+        {
+            // Render the real arranged client visual over the Window's own
+            // background. Capturing just its StackPanel loses the margin.
+            var bounds = new Rect(0, 0, content.ActualWidth, content.ActualHeight);
+            var composite = new DrawingVisual();
+            using (var dc = composite.RenderOpen())
+            {
+                dc.DrawRectangle(clientBackground, null, bounds);
+                var client = new VisualBrush(content) {
+                    ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds,
+                    Stretch = Stretch.Fill, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top
+                };
+                dc.DrawRectangle(client, null, bounds);
+            }
+            target.Render(composite);
+        }
         var corner = new byte[4];
         target.CopyPixels(new Int32Rect(1, 1, 1, 1), corner, 4, 0);
         if (opaque) Check(corner[3] == 255);
