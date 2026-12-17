@@ -245,7 +245,7 @@ internal static class WorkoutIdentityModel
     {
         var draft = new Draft(new DateTime(2026, 2, 1), 1);
         draft.Rows[0].Name = name;
-        draft.Rows[0].Cells[0] = "5";
+        draft.Rows[0].Sets[0].Reps = "5";
         return draft;
     }
 
@@ -296,7 +296,7 @@ internal static class WorkoutIdentityModel
         catch (Problem e) { Check(e.Fault == Fault.ExerciseChoice, "two unrelated legacy custom IDs are not resolved by their label"); }
         var old = baseline.Workouts[0];
         var existing = Draft.Edit(old, System.Globalization.CultureInfo.InvariantCulture);
-        existing.Rows[0].Cells[0] = "8";
+        existing.Rows[0].Sets[0].Reps = "8";
         edited = baseline.Save(existing, utc, out id);
         Check(id == old.Id && edited.Find(id).Entries[0].ExerciseId == old.Entries[0].ExerciseId,
             "an ordinary saved legacy workout edit never replaces its original exercise ID");

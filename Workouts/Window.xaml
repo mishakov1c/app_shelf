@@ -251,6 +251,7 @@
         <Grid Name="ProgressPane" Grid.Row="1" Margin="0,14,0,10" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
             <Grid>
@@ -265,9 +266,11 @@
                 <ComboBox Name="ProgressExercise" Grid.Column="1" Width="265" MinHeight="35"
                           VerticalAlignment="Center" IsTextSearchEnabled="True"/>
             </Grid>
-            <TextBlock Name="ProgressEmpty" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+            <TextBlock Name="WeightSummary" Grid.Row="1" Foreground="#B5DEFA" Margin="0,3,0,0"
+                       TextWrapping="Wrap" FontSize="13" Visibility="Collapsed"/>
+            <TextBlock Name="ProgressEmpty" Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center"
                        Margin="16,8" TextAlignment="Center" Foreground="#C4D5E9" TextWrapping="Wrap" FontSize="16"/>
-            <Grid Grid.Row="1" Name="ProgressContent" Visibility="Collapsed">
+            <Grid Grid.Row="2" Name="ProgressContent" Visibility="Collapsed">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
@@ -275,7 +278,11 @@
                 </Grid.RowDefinitions>
                 <Border Background="#172335" BorderBrush="#344A63" BorderThickness="1" CornerRadius="9" Padding="12,7" Margin="0,9,0,6">
                     <StackPanel>
-                        <TextBlock Name="ChartHeading" Foreground="#C4D5E9" FontSize="13" FontWeight="SemiBold"/>
+                        <DockPanel>
+                            <CheckBox Name="WeightTrend" DockPanel.Dock="Right" Foreground="#C4D5E9"
+                                      FontSize="13" Visibility="Collapsed" VerticalContentAlignment="Center"/>
+                            <TextBlock Name="ChartHeading" Foreground="#C4D5E9" FontSize="13" FontWeight="SemiBold"/>
+                        </DockPanel>
                         <ScrollViewer Name="ChartScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
                                       HorizontalContentAlignment="Stretch" Margin="0,3,0,0">
                             <UniformGrid Name="ProgressBars" Rows="1"/>

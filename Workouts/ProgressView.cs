@@ -31,7 +31,9 @@ namespace AppShelf.Workouts
             {
                 if (!updatingProgress && pane == Pane.Progress) DrawProgress();
             };
-            Get<TextBlock>("ChartHeading").Text = UiLanguage.T("Сумма повторов по дням тренировок", "Total reps by training day");
+            CheckBox trend = Get<CheckBox>("WeightTrend");
+            trend.Content = UiLanguage.T("Макс. вес", "Peak load");
+            trend.Click += delegate { if (pane == Pane.Progress) DrawProgress(); };
             Get<TextBlock>("ProgressDateTitle").Text = UiLanguage.T("Дата", "Date");
             Get<TextBlock>("ProgressSetsTitle").Text = UiLanguage.T("Подходы и вес", "Sets and weight");
             Get<TextBlock>("ProgressTotalTitle").Text = UiLanguage.T("Повторы", "Reps");
@@ -66,11 +68,30 @@ namespace AppShelf.Workouts
             DrawProgress();
         }
 
+        private string Kilograms(long gramUnits)
+        {
+            return (gramUnits / 1000m).ToString("0.###", text.Culture) + UiLanguage.T(" кг", " kg");
+        }
+
         private void DrawProgress()
         {
             var choice = progressExercise.SelectedItem as ProgressExerciseChoice;
             progressExercise.ToolTip = choice == null ? null : choice.Title;
             List<ProgressDay> days = progress.SeriesByIdentity(choice == null ? "" : choice.Key);
+            WeightRecord record = progress.RecordByIdentity(choice == null ? "" : choice.Key);
+            bool weighted = days.Any(d => d.MaxGrams.HasValue);
+            var trend = Get<CheckBox>("WeightTrend");
+            trend.Visibility = weighted ? Visibility.Visible : Visibility.Collapsed;
+            bool loadChart = weighted && trend.IsChecked == true;
+            Get<TextBlock>("ChartHeading").Text = loadChart
+                ? UiLanguage.T("Максимальный вес по дням, кг", "Peak load by training day, kg")
+                : UiLanguage.T("Сумма повторов по дням тренировок", "Total reps by training day");
+            var summary = Get<TextBlock>("WeightSummary");
+            summary.Visibility = record == null ? Visibility.Collapsed : Visibility.Visible;
+            summary.Text = record == null ? "" : UiLanguage.T("Рекорд за всё время: ", "All-time record: ") +
+                Kilograms(record.Grams) + " (" + ShortDay(record.Day) + ")" +
+                (weighted ? UiLanguage.T("  ·  Объём за 30 дней: ", "  ·  Volume in 30 days: ") +
+                    Kilograms(days.Sum(d => d.VolumeGramReps)) : "");
             UniformGrid bars = Get<UniformGrid>("ProgressBars");
             ListBox details = Get<ListBox>("ProgressDetails");
             TextBlock empty = Get<TextBlock>("ProgressEmpty");
@@ -88,8 +109,9 @@ namespace AppShelf.Workouts
 
             // Date labels and exact totals stay readable even with 30 distinct days.
             // A horizontal scroll bar appears if the minimum column widths do not fit.
-            long peak = days.Max(x => x.Reps);
-            foreach (ProgressDay point in days) bars.Children.Add(ProgressBarFor(point, peak));
+            var plotted = days.Where(day => !loadChart || day.MaxGrams.HasValue).ToList();
+            long peak = plotted.Max(x => loadChart ? x.MaxGrams.Value : x.Reps);
+            foreach (ProgressDay point in plotted) bars.Children.Add(ProgressBarFor(point, peak, loadChart));
 
             List<ProgressDetail> rows = new List<ProgressDetail>();
             foreach (ProgressDay dayPoint in days.AsEnumerable().Reverse())
@@ -100,7 +122,9 @@ namespace AppShelf.Workouts
                     rows.Add(new ProgressDetail
                     {
                         When = ShortDay(dayPoint.Day) + suffix,
-                        Sets = String.Join(Environment.NewLine, session.Rows.Select(row => SetSummary(row))),
+                        Sets = String.Join(Environment.NewLine, session.Rows.Select(row => SetSummary(row))) +
+                            (session.MaxGrams.HasValue ? Environment.NewLine +
+                                UiLanguage.T("Объём: ", "Volume: ") + Kilograms(session.VolumeGramReps) : ""),
                         Reps = session.Reps.ToString(CultureInfo.InvariantCulture)
                     });
                 }
@@ -109,17 +133,20 @@ namespace AppShelf.Workouts
             Get<ScrollViewer>("ChartScroll").ScrollToRightEnd();
         }
 
-        private FrameworkElement ProgressBarFor(ProgressDay point, long peak)
+        private FrameworkElement ProgressBarFor(ProgressDay point, long peak, bool loadChart)
         {
-            string total = point.Reps.ToString(CultureInfo.InvariantCulture);
+            long value = loadChart ? point.MaxGrams.Value : point.Reps;
+            string total = loadChart ? Rules.Kg(point.MaxGrams, text.Culture) : point.Reps.ToString(CultureInfo.InvariantCulture);
             string date = point.Day.ToString(UiLanguage.T("dd.MM", "MM/dd"), text.Culture);
-            string description = ShortDay(point.Day) + UiLanguage.T(" · Повторы: ", " · Reps: ") + total;
+            string description = ShortDay(point.Day) + UiLanguage.T(" · Повторы: ", " · Reps: ") + point.Reps +
+                (point.MaxGrams.HasValue ? UiLanguage.T(" · Макс.: ", " · Peak: ") + Kilograms(point.MaxGrams.Value) +
+                    UiLanguage.T(" · Объём: ", " · Volume: ") + Kilograms(point.VolumeGramReps) : "");
             StackPanel column = new StackPanel { MinWidth = 56, Margin = new Thickness(3, 0, 3, 0), ToolTip = description };
             AutomationProperties.SetName(column, description);
             column.Children.Add(new TextBlock { Text = total, FontWeight = FontWeights.SemiBold, FontSize = 14,
                 Foreground = Color("#EAF3FF"), HorizontalAlignment = HorizontalAlignment.Center });
             Grid plot = new Grid { Height = 50, Margin = new Thickness(0, 3, 0, 2) };
-            plot.Children.Add(new Border { Background = Color("#8DCBFF"), Width = 26, Height = Math.Max(2, 50.0 * point.Reps / peak),
+            plot.Children.Add(new Border { Background = Color("#8DCBFF"), Width = 26, Height = Math.Max(2, 50.0 * value / peak),
                 VerticalAlignment = VerticalAlignment.Bottom, CornerRadius = new CornerRadius(4, 4, 0, 0) });
             column.Children.Add(plot);
             column.Children.Add(new TextBlock { Text = date, FontSize = 13, Foreground = Color("#C4D5E9"),

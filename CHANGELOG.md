@@ -3,6 +3,18 @@
 Проект использует версионирование `MAJOR.MINOR.PATCH`. История версий приложения в этом CHANGELOG начинается с 2.6.1. Git-история нового чистого репозитория начинается с переноса исходников 2.19.0: прежние коммиты и обсуждения PR остались в приватном архивном репозитории и не реконструируются.
 
 
+## [2.36.0-beta.14] — 2026-12-17
+
+### Русский
+- Дневник тренировок: повторы и необязательный вес теперь редактируются для каждого подхода. При добавлении подставляется вес предыдущего подхода. Доступны запятая и точка, до трёх знаков после разделителя. Повторение сохраняет каждый вес, а удаление подхода не сдвигает вес на соседний.
+- «Прогресс»: график максимального веса по дням, рекорд за всё время с датой и объём по упражнению за тренировку и за 30 дней. Подходы без веса учитываются только в повторах.
+- Существующий дневник v1 не конвертируется. Перед первой записью поверх непустой истории сохраняется её точная локальная копия. Для совместной проверки обмена установите PocketHub 0.50.0-beta.23.
+
+### English
+- The workout diary now edits reps and optional weight per set. Adding a set suggests the previous weight. Use a comma or a dot and up to three decimal places. Repeat keeps each weight; removing a set keeps the rest paired correctly.
+- Progress includes daily peak loads, a dated all-time record and exercise volume per session and over 30 days. Unweighted sets count towards reps only.
+- The v1 journal needs no conversion. An exact local snapshot precedes the first write to existing history. For paired testing install PocketHub 0.50.0-beta.23.
+
 ## [2.36.0-beta.12] — 2026-12-17
 
 ### Русский

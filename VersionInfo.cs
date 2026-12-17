@@ -2,13 +2,13 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.36.0.0")]
 [assembly: AssemblyFileVersion("2.36.0.0")]
-[assembly: AssemblyInformationalVersion("2.36.0-beta.12")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.12")]
+[assembly: AssemblyInformationalVersion("2.36.0-beta.14")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.14")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Убрали Acrylic из основного, компактного и мини-режимов. Обои, их смена и обычная непрозрачность панелей сохранены.\n" +
-    "Основной, компактный и мини-режимы переключаются взаимоисключающе; последний режим, положение, размеры и индивидуальные настройки восстанавливаются. Компактное и мини-окна прямоугольные и непрозрачные.\n" +
-    "Кнопки сохраняют цвет и читаемость при наведении и нажатии. Фокус с клавиатуры заметнее, напоминание подсвечивается всей строкой, подсказки и меню следуют теме окна.")]
+    "В дневнике тренировок у каждого подхода свои повторы и вес. Следующий подход подставляет предыдущий вес, его можно изменить или очистить.\n" +
+    "В «Прогрессе» видны объём, динамика максимального веса и личный рекорд с датой.\n" +
+    "Для совместной проверки обмена обновите PocketHub до 0.50.0-beta.23. Перед первым изменением истории сохраняется локальная копия.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Removed Acrylic from Main, Compact and Mini modes. Wallpapers, rotation, and standard panel opacity are preserved.\n" +
-    "Main, Compact and Mini modes switch exclusively; the last mode, position, size and individual settings are restored. Compact and Mini windows are rectangular and opaque.\n" +
-    "Buttons retain their color and contrast on hover and press. Keyboard focus is clearer, reminder hover covers the whole row, and floating tooltips and menus follow the window theme.")]
+    "Enter repetitions and optional weight per set. A new set suggests the previous weight; change or clear it independently.\n" +
+    "Progress shows training volume, peak loads over time and the all-time record with its date.\n" +
+    "For paired testing, update PocketHub to 0.50.0-beta.23. A local snapshot precedes the first change to existing history.")]

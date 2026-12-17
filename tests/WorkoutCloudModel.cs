@@ -57,7 +57,7 @@ namespace AppShelf.Workouts
             Check(one.Find(Item).UpdatedAtUtc.EndsWith(".123456789Z") && one.Exercises.Single().Name == "Пример A",
                 "stable exact timestamp and historical exercise catalog");
             Draft local = Draft.Edit(one.Find(Item), CultureInfo.InvariantCulture);
-            local.Rows[0].Cells[0] = "13";
+            local.Rows[0].Sets[0].Reps = "13";
             string id;
             Journal changed = one.Save(local, DateTime.UtcNow, out id);
             var revised = Graph(a).Record(id, changed.Find(id)).Pending.Single();
@@ -159,7 +159,7 @@ namespace AppShelf.Workouts
             {
                 Draft draft = id == null ? new Draft(Day) : Draft.Edit(Store.Current.Find(id), CultureInfo.InvariantCulture);
                 draft.Rows[0].Name = name;
-                draft.Rows[0].Cells[0] = reps;
+                draft.Rows[0].Sets[0].Reps = reps;
                 draft.Rest = "1:30";
                 Journal next = Store.Current.Save(draft, DateTime.UtcNow, out id);
                 Vault.Edit(next,id,false);
@@ -184,9 +184,9 @@ namespace AppShelf.Workouts
             var a = new Device(pa);
             var b = new Device(pb);
             Draft seed = new Draft(Day); seed.Rest = "1:30";
-            seed.Rows[0].Name = "Synthetic motion"; seed.Rows[0].Cells[0] = "5";
-            seed.Rows[0].Cells[1] = "7"; seed.Rows[0].Cells[2] = "9";
-            seed.Rows[1].Name = "Other motion"; seed.Rows[1].Cells[0] = "31";
+            seed.Rows[0].Name = "Synthetic motion"; seed.Rows[0].Sets[0].Reps = "5";
+            seed.Rows[0].Sets[1].Reps = "7"; seed.Rows[0].Sets[2].Reps = "9";
+            seed.Rows[1].Name = "Other motion"; seed.Rows[1].Sets[0].Reps = "31";
             string id;
             var original = a.Store.Current.Save(seed,DateTime.UtcNow,out id);
             string mixed = Json(original)
@@ -199,7 +199,7 @@ namespace AppShelf.Workouts
             Draft removal = Draft.Edit(a.Store.Current.Find(id),CultureInfo.InvariantCulture);
             removal.RemoveSet(removal.Rows[0],1);
             Draft parallel = Draft.Edit(b.Store.Current.Find(id),CultureInfo.InvariantCulture);
-            parallel.Rows[0].Cells[0] = "13";
+            parallel.Rows[0].Sets[0].Reps = "13";
             Check(a.Store.Current.Find(id).Entries[0].Sets.Count == 3 && cloud.Writes == 1,
                 "unsaved removal stays absent from storage and outbox");
             string sameA, sameB;
@@ -331,6 +331,55 @@ namespace AppShelf.Workouts
         // AppShelf-produced revisions in an in-memory object store. No credentials,
         // personal data or network transports are involved. Replay the received
         // bytes through the durable Windows profile, not a second Android stub.
+        // Byte-for-byte output of PocketHub's paired per-set test, including both
+        // offline edits to C. Exercise the real Windows outbox, not a merge stub.
+        private static void PairedLoads(string path, string folder)
+        {
+            Check(SyncWire.Hash(File.ReadAllBytes(path)) == "677496ee87b085c567d55ea19abcf8fd017686b9d0b86680c4396d5bea21b1c4",
+                "original PocketHub return stream, seven weight events");
+            string[] lines = File.ReadAllLines(path, SyncWire.Utf8);
+            var records = lines.Select(line => new CloudNode(Space,
+                SyncWire.Name(Wire.Decode<SyncEvent>(SyncWire.Utf8.GetBytes(line)).Id),line,true)).ToArray();
+            Check(records.Length == 7 && SyncWire.Hash(SyncWire.Utf8.GetBytes(String.Join("\n", lines.Take(3)) + "\n")) ==
+                "dfdb5293d27879b924ed584aabed098cb93167e8e19425207fa472799a6da07d" &&
+                SyncWire.Hash(SyncWire.Utf8.GetBytes(String.Join("\n", new[] {0,3,1,2,4}.Select(i => lines[i])) + "\n")) ==
+                "796e920bb8236f01857f02c7153e88aea8822013a8a919f71ecbb8ca20bd6b1a",
+                "Android retained all five Windows events byte-for-byte");
+            string a = records[0].Event.WorkoutId, b = records[1].Event.WorkoutId, c = records[2].Event.WorkoutId;
+            var remote = new MemoryCloud();
+            var endpoint = remote.Endpoint();
+            string root = Path.Combine(folder, "paired-loads");
+            var desktop = new Device(root);
+            desktop.Vault.Set(endpoint.Choice(true));
+            var outgoing = Graph(records.Take(5).Select(x => new CloudNode(Space,x.Name,x.Raw,false)).ToArray());
+            desktop.Vault.Commit(outgoing.Project(desktop.Store.Current), outgoing, false);
+            desktop = new Device(root);
+            desktop.Run(endpoint);
+            Check(remote.Writes == 5 && records.Take(5).All(x => remote.Objects[x.Name] == x.Raw),
+                "Windows replays only the original offline queue");
+            foreach (var n in records.Skip(5)) remote.Objects.Add(n.Name, n.Raw);
+            desktop.Run(endpoint);
+            Func<string,int?[]> loads = id => desktop.Store.Current.Find(id).Entries.Single().Sets.Select(s => s.WeightGrams).ToArray();
+            Check(desktop.Store.Current.Workouts.Count == 3 && loads(a).SequenceEqual(new int?[] {8000,12125,16000,null}) &&
+                loads(b).SequenceEqual(new int?[] {8125,12000,16000,null}) && loads(c).SequenceEqual(new int?[] {8000,12000,16500,null}) &&
+                desktop.Vault.Graph.Conflicts.Single() == c && desktop.Vault.Graph.Heads(c).Count == 2,
+                "independent edits converge; conflict keeps both loads and Windows shows its own version");
+            desktop = new Device(root);
+            desktop.Run(endpoint, false);
+            Check(remote.Writes == 5 && desktop.Vault.Graph.Conflicts.Single() == c,
+                "conflicting sessions survive an offline restart without duplicate writes");
+            SyncGraph chosen = desktop.Vault.Graph.Resolve(c, records[6].Event.Id);
+            desktop.Vault.Commit(chosen.Project(desktop.Store.Current), chosen, false);
+            desktop.Run(endpoint); desktop.Run(endpoint);
+            Check(!desktop.Vault.Graph.Conflicts.Any() && remote.Writes == 6 && remote.Objects.Count == 8 &&
+                loads(c).SequenceEqual(new int?[] {8000,12000,17000,null}) && desktop.Store.Current.Workouts.Count == 3 &&
+                desktop.Store.Current.Workouts.All(w => w.LocalDate == "2026-02-01" && w.RestSeconds == 75 &&
+                    w.Entries.Single().ExerciseId == "641aa356-c2d2-48c8-9e03-a726d9240881" &&
+                    w.Entries[0].Sets.Select(s => s.Reps).SequenceEqual(new[] {12,10,8,5}) &&
+                    Json(w).Split(new[] {"fixtureExtra"},StringSplitOptions.None).Length == 4),
+                "explicit PocketHub choice syncs once; same-day IDs, decimals, blank weights and unknown fields survive");
+        }
+
         private static void RoundTrip(string path, string folder)
         {
             byte[] data = File.ReadAllBytes(path);
@@ -565,6 +614,7 @@ namespace AppShelf.Workouts
             {
                 Protocol(args.Single());
                 RoundTrip(Path.Combine(Path.GetDirectoryName(args.Single()), "workout-pc-android-v1.jsonl"), folder);
+                PairedLoads(Path.Combine(Path.GetDirectoryName(args.Single()), "paired-weight-android-return.jsonl"), folder);
                 Transfer(folder);
                 SetRemovalTransfer(folder);
                 ReplacedAccount(folder);
