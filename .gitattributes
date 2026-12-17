@@ -1,3 +1,5 @@
 tests/fixtures/workout-exercise-alias-v1.jsonl text eol=lf
 tests/fixtures/paired-weight-android-return.jsonl text eol=lf
 tests/fixtures/shopping-windows-roundtrip.jsonl -text
+
+tests/fixtures/shared-list-manifest-v1.txt -text
