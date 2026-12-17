@@ -3523,7 +3523,14 @@ namespace AppShelf
             private readonly Dictionary<string, FrameworkElement> frames = new Dictionary<string, FrameworkElement>();
             private readonly List<Button> mediaButtons = new List<Button>();
             private readonly Border frame = new Border();
+            private readonly BackdropController backdrop = new BackdropController(new DwmBackdropNative());
             private readonly System.Windows.Threading.DispatcherTimer saveLater;
+            private HwndSource backdropSource;
+            private HwndTarget backdropTarget;
+            private DispatcherOperation backdropRefresh;
+            private bool refreshBackdropFrame;
+            private IntPtr powerNotification;
+            private Color originalTargetBackground;
             private TextBlock clock, date, weather, city, count, timer, music;
             private Button timerToggle;
             private StackPanel tasks;
@@ -3546,6 +3553,14 @@ namespace AppShelf
                 [System.Runtime.Serialization.DataMember] public bool Pin, HideInactiveTimer, HideInactiveMusic;
                 [System.Runtime.Serialization.DataMember] public string Monitor, Theme;
                 [System.Runtime.Serialization.DataMember] public double X = -1, Y = -1, Width = 280, Height = 350;
+                // The old material settings are intentionally not read. Only a fresh opt-in enables the system effect.
+                [System.Runtime.Serialization.DataMember(EmitDefaultValue = false)] public bool BackdropEnabled;
+                [System.Runtime.Serialization.DataMember(EmitDefaultValue = false)] public int? BackdropTintPercent;
+
+                internal int TintPercent
+                {
+                    get { return BackdropTintPercent >= 0 && BackdropTintPercent <= 100 ? BackdropTintPercent.Value : 70; }
+                }
 
                 internal static Preferences Default()
                 {
@@ -3650,13 +3665,14 @@ namespace AppShelf
                 else MaxWidth = 460;
                 Topmost = !desktop && prefs.Pin;
                 frame.Padding = new Thickness(8, 5, 8, 6);
-                // Floating modes use ordinary rectangular, opaque windows.
+                // The outer window stays rectangular with either background.
                 // Internal controls keep their own rounded corners.
                 frame.CornerRadius = new CornerRadius(0);
                 frame.BorderThickness = new Thickness(1);
                 Content = frame;
                 saveLater = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
                 saveLater.Tick += delegate { saveLater.Stop(); Store(true); };
+                SourceInitialized += AttachBackdrop;
                 Loaded += delegate { Place(); initialized = true; };
                 SizeChanged += delegate
                 {
@@ -3678,8 +3694,220 @@ namespace AppShelf
                     SystemParameters.StaticPropertyChanged -= SystemChanged;
                     Microsoft.Win32.SystemEvents.UserPreferenceChanged -= UserPreferenceChanged;
                     Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplaySettingsChanged;
+                    if (backdropRefresh != null) backdropRefresh.Abort();
+                    if (backdropSource != null && !backdropSource.IsDisposed)
+                        backdropSource.RemoveHook(BackdropWindowMessage);
+                    DwmBackdropNative.StopPowerUpdates(powerNotification);
+                    backdropSource = null; backdropTarget = null;
                 };
                 Render();
+            }
+
+            private void AttachBackdrop(object sender, EventArgs e)
+            {
+                backdropSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+                if (backdropSource == null) return;
+                backdropTarget = backdropSource.CompositionTarget;
+                if (backdropTarget == null) return;
+                originalTargetBackground = backdropTarget.BackgroundColor;
+                backdropSource.AddHook(BackdropWindowMessage);
+                powerNotification = DwmBackdropNative.RegisterPowerUpdates(backdropSource.Handle);
+                backdrop.KeepSquare(backdropSource.Handle);
+                ApplyBackdrop();
+            }
+
+            private IntPtr BackdropWindowMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+            {
+                const int SettingsChanged = 0x001A, DpiChanged = 0x02E0, ThemeChanged = 0x031A, CompositionChanged = 0x031E;
+                const int PowerBroadcast = 0x0218, PowerStatusChanged = 0x000A, PowerSettingChanged = 0x8013;
+                bool frameChanged = msg == SettingsChanged || msg == DpiChanged ||
+                    msg == ThemeChanged || msg == CompositionChanged;
+                bool powerChanged = msg == PowerBroadcast &&
+                    (wParam == new IntPtr(PowerStatusChanged) || wParam == new IntPtr(PowerSettingChanged));
+                if ((frameChanged || powerChanged) && prefs.BackdropEnabled &&
+                    !Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                {
+                    refreshBackdropFrame |= frameChanged;
+                    if (backdropRefresh == null)
+                    {
+                        backdropRefresh = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate
+                        {
+                            bool refresh = refreshBackdropFrame;
+                            refreshBackdropFrame = false;
+                            backdropRefresh = null;
+                            if (backdropSource != null && !backdropSource.IsDisposed) ApplyBackdrop(refresh);
+                        }));
+                    }
+                }
+                return IntPtr.Zero;
+            }
+
+            private void SetBackdropPresentation(bool enabled)
+            {
+                if (!enabled) Background = frame.Background = solid;
+                var chrome = WindowChrome.GetWindowChrome(this);
+                if (chrome != null)
+                {
+                    // Let WPF's chrome own the same margins it would otherwise reset on a DPI or theme change.
+                    chrome.UseAeroCaptionButtons = !enabled;
+                    chrome.GlassFrameThickness = enabled ? WindowChrome.GlassFrameCompleteThickness : new Thickness(0);
+                }
+                // Chrome can change the composition target while applying its frame.
+                if (backdropTarget != null)
+                    backdropTarget.BackgroundColor = enabled ? Colors.Transparent : originalTargetBackground;
+            }
+
+            private void ApplyBackdrop(bool refresh = false)
+            {
+                IntPtr hwnd = backdropTarget == null || backdropSource.IsDisposed ? IntPtr.Zero : backdropSource.Handle;
+                if (backdrop.Apply(hwnd, prefs.BackdropEnabled, light, SystemParameters.HighContrast,
+                    SetBackdropPresentation, refresh))
+                {
+                    Color tint = ((SolidColorBrush)solid).Color;
+                    tint.A = (byte)Math.Round((100 - EffectiveBackdropTransparency) * 255.0 / 100);
+                    // Apply transparency to the background color only; the controls and border stay sharp.
+                    Background = Brushes.Transparent;
+                    var overlay = new SolidColorBrush(tint);
+                    overlay.Freeze();
+                    frame.Background = overlay;
+                }
+                else Background = frame.Background = solid;
+            }
+
+            internal interface IBackdropNative
+            {
+                bool IsAllowed();
+                bool SetAttribute(IntPtr hwnd, int attribute, int value);
+                bool ExtendFrame(IntPtr hwnd, bool full);
+            }
+
+            internal sealed class BackdropController
+            {
+                private const int ImmersiveDarkMode = 20, WindowCornerPreference = 33, SystemBackdropType = 38;
+                private const int DoNotRound = 1, BackdropNone = 1, BackdropTransientWindow = 3;
+                private readonly IBackdropNative native;
+                private bool appliedLight;
+
+                internal BackdropController(IBackdropNative native) { this.native = native; }
+
+                internal bool Active { get; private set; }
+
+                internal void KeepSquare(IntPtr hwnd)
+                {
+                    if (hwnd != IntPtr.Zero) native.SetAttribute(hwnd, WindowCornerPreference, DoNotRound);
+                }
+
+                internal bool Apply(IntPtr hwnd, bool requested, bool light, bool highContrast,
+                    Action<bool> setPresentation, bool refresh = false)
+                {
+                    if (hwnd == IntPtr.Zero) return false;
+                    if (!requested || highContrast || !native.IsAllowed())
+                    {
+                        if (Active) Restore(hwnd, setPresentation);
+                        return false;
+                    }
+                    if (Active && appliedLight == light && !refresh) return true;
+                    if (!native.SetAttribute(hwnd, WindowCornerPreference, DoNotRound) ||
+                        !native.SetAttribute(hwnd, ImmersiveDarkMode, light ? 0 : 1) ||
+                        !native.SetAttribute(hwnd, SystemBackdropType, BackdropTransientWindow))
+                    {
+                        Restore(hwnd, setPresentation);
+                        return false;
+                    }
+                    setPresentation(true);
+                    if (!native.ExtendFrame(hwnd, true))
+                    {
+                        Restore(hwnd, setPresentation);
+                        return false;
+                    }
+                    Active = true;
+                    appliedLight = light;
+                    return true;
+                }
+
+                private void Restore(IntPtr hwnd, Action<bool> setPresentation)
+                {
+                    // Restore opaque WPF content first, even if Windows rejects one of the cleanup calls.
+                    Active = false;
+                    setPresentation(false);
+                    native.SetAttribute(hwnd, SystemBackdropType, BackdropNone);
+                    native.ExtendFrame(hwnd, false);
+                    native.SetAttribute(hwnd, ImmersiveDarkMode, 0);
+                }
+            }
+
+            private sealed class DwmBackdropNative : IBackdropNative
+            {
+                public bool IsAllowed()
+                {
+                    PowerStatus power;
+                    if (Forms.SystemInformation.TerminalServerSession ||
+                        !GetSystemPowerStatus(out power) || power.SystemStatusFlag != 0) return false;
+                    try
+                    {
+                        object value = Microsoft.Win32.Registry.GetValue(
+                            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                            "EnableTransparency", 1);
+                        return !(value is int) || (int)value != 0;
+                    }
+                    catch (System.Security.SecurityException) { return false; }
+                    catch (UnauthorizedAccessException) { return false; }
+                    catch (System.IO.IOException) { return false; }
+                }
+
+                public bool SetAttribute(IntPtr hwnd, int attribute, int value)
+                {
+                    // The HRESULT is the feature probe, including on an unmanifested Framework build.
+                    try { return DwmSetWindowAttribute(hwnd, attribute, ref value, sizeof(int)) >= 0; }
+                    catch (DllNotFoundException) { return false; }
+                    catch (EntryPointNotFoundException) { return false; }
+                }
+
+                public bool ExtendFrame(IntPtr hwnd, bool full)
+                {
+                    int margin = full ? -1 : 0;
+                    var margins = new Margins { Left = margin, Right = margin, Top = margin, Bottom = margin };
+                    try { return DwmExtendFrameIntoClientArea(hwnd, ref margins) >= 0; }
+                    catch (DllNotFoundException) { return false; }
+                    catch (EntryPointNotFoundException) { return false; }
+                }
+
+                internal static IntPtr RegisterPowerUpdates(IntPtr hwnd)
+                {
+                    // GUID_POWER_SAVING_STATUS, delivered to this HWND without background polling.
+                    var status = new Guid("E00958C0-C213-4ACE-AC77-FECCED2EEEA5");
+                    return RegisterPowerSettingNotification(hwnd, ref status, 0);
+                }
+
+                internal static void StopPowerUpdates(IntPtr registration)
+                {
+                    if (registration != IntPtr.Zero) UnregisterPowerSettingNotification(registration);
+                }
+
+                [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+                private struct PowerStatus
+                {
+                    public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag;
+                    public uint BatteryLifeTime, BatteryFullLifeTime;
+                }
+
+                [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+                private struct Margins { public int Left, Right, Top, Bottom; }
+
+                [System.Runtime.InteropServices.DllImport("kernel32.dll", ExactSpelling = true)]
+                private static extern bool GetSystemPowerStatus(out PowerStatus status);
+
+                [System.Runtime.InteropServices.DllImport("user32.dll", ExactSpelling = true)]
+                private static extern IntPtr RegisterPowerSettingNotification(IntPtr hwnd, ref Guid setting, uint flags);
+
+                [System.Runtime.InteropServices.DllImport("user32.dll", ExactSpelling = true)]
+                private static extern bool UnregisterPowerSettingNotification(IntPtr registration);
+
+                [System.Runtime.InteropServices.DllImport("dwmapi.dll", ExactSpelling = true)]
+                private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+                [System.Runtime.InteropServices.DllImport("dwmapi.dll", ExactSpelling = true)]
+                private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins margins);
             }
 
             private void SystemChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -4012,6 +4240,7 @@ namespace AppShelf
                     theme.Items.Add(item);
                 }
                 menu.Items.Add(theme);
+                AddBackdropMenu(menu);
                 ToggleMenu(menu, UiLanguage.T("Скрывать неактивный таймер", "Hide inactive timer"), prefs.HideInactiveTimer,
                     delegate { prefs.HideInactiveTimer = !prefs.HideInactiveTimer; Changed(); });
                 ToggleMenu(menu, UiLanguage.T("Скрывать неактивную музыку", "Hide inactive music"), prefs.HideInactiveMusic,
@@ -4032,6 +4261,72 @@ namespace AppShelf
                 menu.PlacementTarget = anchor;
                 FluentUi.ApplyMenuTheme(menu, solid, fg, line, muted, accent, hover);
                 menu.IsOpen = true;
+            }
+
+            private int BackdropTransparencyLimit
+            {
+                // DWM can force light, but can only opt into the Windows dark setting.
+                // Keep pale controls legible over a potentially light native backdrop.
+                get { return !light && DesktopWantsLight() ? 10 : 80; }
+            }
+
+            private int EffectiveBackdropTransparency
+            {
+                get { return Math.Min(100 - prefs.TintPercent, BackdropTransparencyLimit); }
+            }
+
+            private void AddBackdropMenu(ContextMenu menu)
+            {
+                var toggle = home.MenuAction(UiLanguage.T("Акриловое размытие", "Acrylic backdrop"),
+                    delegate { prefs.BackdropEnabled = !prefs.BackdropEnabled; SaveBackdrop(); });
+                toggle.Tag = "FloatingBackdropToggle";
+                toggle.IsCheckable = true;
+                toggle.IsChecked = prefs.BackdropEnabled;
+                if (prefs.BackdropEnabled && !backdrop.Active)
+                {
+                    string unavailable = UiLanguage.T("Размытие недоступно. Используется обычный фон.",
+                        "Blur is unavailable. The ordinary background is in use.");
+                    toggle.ToolTip = unavailable;
+                    AutomationProperties.SetHelpText(toggle, unavailable);
+                }
+                menu.Items.Add(toggle);
+                var transparency = new MenuItem
+                {
+                    Header = UiLanguage.T("Прозрачность фона", "Backdrop transparency"),
+                    Tag = "FloatingBackdropTransparency",
+                    IsEnabled = prefs.BackdropEnabled
+                };
+                int transparencyLimit = BackdropTransparencyLimit;
+                int effective = Math.Min(100 - prefs.TintPercent, transparencyLimit);
+                if (transparencyLimit < 80)
+                {
+                    string limited = UiLanguage.T("В светлой теме Windows прозрачность ограничена, чтобы текст оставался читаемым.",
+                        "Transparency is limited with Windows in light mode to keep text readable.");
+                    transparency.ToolTip = limited;
+                    AutomationProperties.SetHelpText(transparency, limited);
+                }
+                for (int percent = 0; percent <= 80; percent += 10)
+                {
+                    int choice = percent;
+                    string number = choice.ToString(CultureInfo.InvariantCulture);
+                    var option = home.MenuAction(number + "%", delegate
+                    {
+                        prefs.BackdropTintPercent = 100 - choice;
+                        SaveBackdrop();
+                    });
+                    option.Tag = "FloatingBackdropTransparency" + number;
+                    option.IsCheckable = true;
+                    option.IsEnabled = choice <= transparencyLimit;
+                    option.IsChecked = effective == choice;
+                    transparency.Items.Add(option);
+                }
+                menu.Items.Add(transparency);
+            }
+
+            private void SaveBackdrop()
+            {
+                Store(false);
+                ApplyBackdrop();
             }
 
             private void ToggleMenu(ItemsControl menu, string label, bool value, Action apply)
@@ -4193,8 +4488,8 @@ namespace AppShelf
                     root.Children.Add(body);
                 }
                 frame.Child = root;
-                Background = frame.Background = solid;
                 frame.BorderBrush = line;
+                ApplyBackdrop();
                 Refresh(null);
             }
 
