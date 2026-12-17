@@ -1,6 +1,7 @@
 // Real compiled AppShelf HWNDs, with disposable local data and no live providers.
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -535,6 +536,181 @@ public static class DisplayModesProbe
             "Negative-origin monitor restore did not preserve/fit native pixels");
     }
 
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            T match = child as T;
+            if (match != null) yield return match;
+            foreach (T nested in Descendants<T>(child)) yield return nested;
+        }
+    }
+
+    private static Border MainGroupCard(string group)
+    {
+        DependencyObject content = (DependencyObject)main.Content;
+        return Descendants<Border>(content).FirstOrDefault(delegate(Border card)
+        {
+            return Object.Equals(card.Tag, "AppShelfMainGroupCard") &&
+                System.Windows.Automation.AutomationProperties.GetName(card) == group;
+        });
+    }
+
+    private static List<Rect> MainGroupRects()
+    {
+        main.UpdateLayout();
+        DependencyObject content = (DependencyObject)main.Content;
+        UIElement board = (UIElement)Get(main, "_canvasBoard");
+        var result = new List<Rect>();
+        foreach (string group in new[] { "Group A", "Group B", "Group C", "Group D", "Group E" })
+        {
+            Border card = MainGroupCard(group);
+            Assert(card != null && card.IsVisible, "Missing visible main group card: " + group);
+            Point point = card.TranslatePoint(new Point(0, 0), board);
+            result.Add(new Rect(point, card.RenderSize));
+        }
+        return result;
+    }
+
+    private static void AssertStackedMainGroups(string stage)
+    {
+        List<Rect> rects = MainGroupRects();
+        UIElement board = (UIElement)Get(main, "_canvasBoard");
+        Assert(rects.Count == 5 && rects.All(delegate(Rect rect)
+        {
+            return Math.Abs(rect.Left - rects[0].Left) < 0.5 && Math.Abs(rect.Width - rects[0].Width) < 0.5;
+        }), stage + " broke the full-width vertical group composition: " +
+            String.Join("; ", rects.Select(r => r.ToString())));
+        for (int i = 1; i < rects.Count; i++)
+            Assert(rects[i].Top > rects[i - 1].Bottom - 0.5, stage + " reordered or overlapped lower groups");
+        double viewportWidth = (double)Get(board, "viewportWidth");
+        Assert(viewportWidth > 400 && Math.Abs(rects[0].Width - (viewportWidth - 8)) < 1.5,
+            stage + " did not stretch stacked groups to the available viewport width: " +
+            rects[0].Width + " / " + viewportWidth);
+        ScrollViewer scroller = (ScrollViewer)Get(main, "_tilesScroller");
+        if (scroller.ScrollableHeight > 0)
+        {
+            scroller.ScrollToEnd(); Drain();
+            FrameworkElement root = (FrameworkElement)main.Content;
+            Border footer = (Border)Get(main, "_footerBorder");
+            Border header = (Border)Get(main, "_headerBorder");
+            Rect last = MainGroupCard("Group E").TransformToAncestor(root).TransformBounds(
+                new Rect(MainGroupCard("Group E").RenderSize));
+            Rect footerRect = footer.TransformToAncestor(root).TransformBounds(new Rect(footer.RenderSize));
+            Rect headerRect = header.TransformToAncestor(root).TransformBounds(new Rect(header.RenderSize));
+            Assert(last.Top >= headerRect.Bottom - 0.5 && last.Bottom <= footerRect.Top + 0.5,
+                stage + " left the last group unreachable in the viewport");
+            scroller.ScrollToTop(); Drain();
+        }
+        Assert(rects[rects.Count - 1].Bottom > rects[0].Bottom, stage + " lost the lower groups");
+    }
+
+    private static void FullscreenLayout()
+    {
+        NewProfile("fullscreen-layout", "ru-RU");
+        string warning; bool safe;
+        AppConfig config = ConfigStore.Load(out warning, out safe);
+        Assert(safe && warning == null, "Could not seed fullscreen layout profile");
+        config.GroupingEnabled = true;
+        config.GroupLayoutMode = "canvas";
+        config.GroupWidthMode = "stretch";
+        config.CanvasGridStep = 20;
+        config.CanvasInitialized = true;
+        config.CanvasViewportMode = "adaptive";
+        config.WindowPlacementSaved = true;
+        config.WindowLeft = 40;
+        config.WindowTop = 40;
+        config.WindowWidth = 900;
+        config.WindowHeight = 620;
+        config.WindowMaximized = false;
+        config.CloseToTray = false;
+        config.MinimizeToTray = false;
+        config.CanvasPositions = new Dictionary<string, FreeCanvasRect>();
+        config.Groups.Clear();
+        config.Items.Clear();
+        string[] groups = { "Group A", "Group B", "Group C", "Group D", "Group E" };
+        for (int i = 0; i < groups.Length; i++)
+        {
+            config.Groups.Add(groups[i]);
+            int column = i % 2, row = i / 2;
+            config.CanvasPositions["app:" + groups[i]] =
+                new FreeCanvasRect(column * 24, row * 10, 24, 10);
+            for (int item = 1; item <= 3; item++)
+                config.Items.Add(new AppItem { Name = groups[i] + " app " + item,
+                    Path = ConfigStore.DirectoryPath, Group = groups[i], Kind = "folder" });
+        }
+        ConfigStore.Save(config);
+        string pluginSettings = Path.Combine(ConfigStore.DirectoryPath, "plugins-settings.json");
+        string settingsBefore = File.ReadAllText(pluginSettings);
+        Open();
+        try
+        {
+            AssertStackedMainGroups("Normal window");
+            Drawing.Rectangle normalBounds = Bounds(main);
+            List<Rect> normalRects = MainGroupRects();
+            TextBox search = (TextBox)Get(main, "_search");
+            for (int cycle = 0; cycle < 5; cycle++)
+            {
+                Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent), "F11 did not enter fullscreen cyclically");
+                Drain(); Drain();
+                VerifyFull(main.Content, Handle(main));
+                AssertStackedMainGroups("Fullscreen cycle " + cycle);
+                Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent), "F11 did not leave fullscreen cyclically");
+                Drain(); Drain();
+                Assert(Bounds(main) == normalBounds && main.WindowState == WindowState.Normal &&
+                    View("Fullscreen").IsChecked == false && Tray("Fullscreen").Checked == false,
+                    "F11 cycle " + cycle + " accumulated geometry or fullscreen flags");
+                List<Rect> restored = MainGroupRects();
+                for (int i = 0; i < restored.Count; i++)
+                    Assert(Math.Abs(restored[i].Left - normalRects[i].Left) < 0.5 &&
+                        Math.Abs(restored[i].Top - normalRects[i].Top) < 0.5 &&
+                        Math.Abs(restored[i].Width - normalRects[i].Width) < 0.5 &&
+                        Math.Abs(restored[i].Height - normalRects[i].Height) < 0.5,
+                        "F11 cycle " + cycle + " changed the restored normal composition");
+                Assert(Get(main, "_fullscreenRestore") == null && Get(main, "_fullscreenCanvasSnapshot") == null,
+                    "F11 cycle " + cycle + " retained fullscreen state");
+            }
+            Assert(File.ReadAllText(pluginSettings) == settingsBefore,
+                "Fullscreen cycles rewrote saved canvas geometry");
+
+            main.WindowState = WindowState.Maximized; Drain(); Drain();
+            Drawing.Rectangle maximizedBounds = Bounds(main);
+            List<Rect> maximizedRects = MainGroupRects();
+            Choose("Fullscreen"); Drain(); Drain();
+            VerifyFull(main.Content, Handle(main));
+            List<Rect> fullRects = MainGroupRects();
+            Assert(fullRects.Count == maximizedRects.Count,
+                "Fullscreen from maximized changed the group count");
+            bool maximizedStacked = maximizedRects.All(delegate(Rect rect)
+            {
+                return Math.Abs(rect.Left - maximizedRects[0].Left) < 0.5 &&
+                    Math.Abs(rect.Width - maximizedRects[0].Width) < 0.5;
+            });
+            if (maximizedStacked)
+            {
+                AssertStackedMainGroups("Fullscreen from maximized");
+            }
+            else
+            {
+                for (int i = 0; i < fullRects.Count; i++)
+                    Assert(Math.Abs(fullRects[i].Left - maximizedRects[i].Left) < 0.5 &&
+                        Math.Abs(fullRects[i].Top - maximizedRects[i].Top) < 0.5 &&
+                        Math.Abs(fullRects[i].Width - maximizedRects[i].Width) < 0.5 &&
+                        Math.Abs(fullRects[i].Height - maximizedRects[i].Height) < 0.5,
+                        "Fullscreen from maximized changed the visible saved composition");
+            }
+            Choose("Fullscreen"); Drain(); Drain();
+            Assert(main.WindowState == WindowState.Maximized && Bounds(main) == maximizedBounds &&
+                View("Fullscreen").IsChecked == false,
+                "Exiting fullscreen did not restore the maximized window");
+            main.WindowState = WindowState.Normal; Drain(); Drain();
+            Assert(Bounds(main) == normalBounds, "Restoring a normal window after fullscreen changed its geometry");
+        }
+        finally { DisposeMain(); }
+    }
+
     private static void FutureModeFile()
     {
         NewProfile("newer-preferences");
@@ -824,6 +1000,7 @@ public static class DisplayModesProbe
         RunCase("persisted last mode, no startup flash, independent geometry and tray entry", StartupRestore);
         RunCase("routed F11, Escape, actual Settings modal, both menus, exact geometry and maximized restore", FullscreenAndDialogs);
         RunCase("plain wallpaper: F11, resize, exclusive Mini and Compact modes", FullscreenWithPlainWallpaper);
+        RunCase("fullscreen layout: stacked adaptive groups stay ordered, reachable and restore after repeated F11", FullscreenLayout);
         RunCase("same-HWND per-monitor placement, display message, detached-monitor and negative origin fallback", DisplayChange);
         RunCase("unsupported local presentation version is not overwritten", FutureModeFile);
         RunCase("legacy display-modes v1 migration is exclusive, safe and preserves compact preferences", LegacyModeMigration);

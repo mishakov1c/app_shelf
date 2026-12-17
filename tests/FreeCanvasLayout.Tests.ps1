@@ -314,3 +314,173 @@ Assert ($result.Width -eq ($original.Width + 3) -and $result.Height -eq ($origin
 $back = $pointerResize.Invoke($board,[object[]]@('app:other',$original.PSObject.BaseObject,$start,$start))
 Assert ($back.Width -eq $original.Width -and $back.Height -eq $original.Height) 'D04 returning pointer did not restore original size'
 Write-Host 'PASS D04 absolute resize pointer'
+
+# Fullscreen must keep the resolved adaptive/temporary composition while growing.
+$captureLayout = $type.GetMethod('CaptureFullscreenLayout',$flags)
+$setLayout = $type.GetMethod('SetFullscreenLayout',$flags)
+$clearLayout = $type.GetMethod('ClearFullscreenLayout',$flags)
+$entriesField = $type.GetField('entries',$flags)
+function FullscreenBoardLayout($target, [double]$width, [double]$height, [string]$mode) {
+    [void]$viewport.Invoke($target,[object[]]@($width,$mode))
+    [void]$heightMethod.Invoke($target,[object[]]@($height))
+    $target.Measure((New-Object System.Windows.Size -ArgumentList ([double]::PositiveInfinity),([double]::PositiveInfinity)))
+    $target.Arrange((New-Object System.Windows.Rect -ArgumentList 0,0,$target.DesiredSize.Width,$target.DesiredSize.Height))
+}
+function BoardEntries($target) {
+    $result = @()
+    foreach ($entry in $entriesField.GetValue($target)) {
+        $entryType = $entry.GetType()
+        $result += [pscustomobject]@{
+            Key = $entryType.GetField('Key',$flags).GetValue($entry)
+            Card = $entryType.GetField('Card',$flags).GetValue($entry)
+            DisplayRect = $entryType.GetField('DisplayRect',$flags).GetValue($entry)
+        }
+    }
+    return $result
+}
+$stackBoard = [Activator]::CreateInstance($type,$true)
+$type.GetProperty('FillViewportOnArrange',$flags).SetValue($stackBoard,$true,$null)
+$stackCards = @()
+$stackIndex = 0
+foreach ($key in @('app:A','app:B','app:C')) {
+    $stackCard = New-Object System.Windows.Controls.Border
+    $stackCard.MinHeight = 400
+    $stackCards += $stackCard
+    [void]$add.Invoke($stackBoard,[object[]]@($key,$stackCard.PSObject.BaseObject,24,(Rect (24*$stackIndex) 0 24 20).PSObject.BaseObject))
+    $stackIndex++
+}
+FullscreenBoardLayout $stackBoard 800 466 'adaptive'
+$stackNormal = BoardEntries $stackBoard
+Assert ($temp.GetValue($stackBoard,$null)) 'normal overflow did not use temporary adaptive composition'
+Assert ($stackNormal[0].Key -eq 'app:A' -and $stackNormal[1].Key -eq 'app:B' -and $stackNormal[2].Key -eq 'app:C' -and
+    [Math]::Abs($stackNormal[0].DisplayRect.Width - 792) -lt 1 -and
+    $stackNormal[1].DisplayRect.Top -gt $stackNormal[0].DisplayRect.Top) 'normal temporary composition missing'
+$stackSnapshot = $captureLayout.Invoke($stackBoard,$null)
+Assert ($null -ne $stackSnapshot) 'temporary canvas snapshot missing'
+[void]$setLayout.Invoke($stackBoard,[object[]]@($stackSnapshot.PSObject.BaseObject))
+FullscreenBoardLayout $stackBoard 1480 748 'adaptive'
+$stackFull = BoardEntries $stackBoard
+Assert ($stackFull[0].Key -eq 'app:A' -and $stackFull[1].Key -eq 'app:B' -and $stackFull[2].Key -eq 'app:C' -and
+    [Math]::Abs($stackFull[0].DisplayRect.Width - 1472) -lt 1 -and
+    $stackFull[1].DisplayRect.Top -gt $stackFull[0].DisplayRect.Top -and
+    $stackFull[2].DisplayRect.Top -gt $stackFull[1].DisplayRect.Top) 'fullscreen changed the temporary group order or stack'
+[void]$clearLayout.Invoke($stackBoard,$null)
+FullscreenBoardLayout $stackBoard 1480 748 'adaptive'
+$stackRestored = BoardEntries $stackBoard
+$restorePoint0 = $stackRestored[0].Card.TranslatePoint((New-Object System.Windows.Point -ArgumentList 0,0),$stackBoard)
+$restorePoint1 = $stackRestored[1].Card.TranslatePoint((New-Object System.Windows.Point -ArgumentList 0,0),$stackBoard)
+Assert ([Math]::Abs($stackRestored[0].Card.RenderSize.Width - 472) -lt 1 -and
+    [Math]::Abs($restorePoint1.X - 480) -lt 1 -and
+    [Math]::Abs($restorePoint1.Y - $restorePoint0.Y) -lt 1) 'clearing the snapshot did not restore normal saved geometry'
+Write-Host 'PASS fullscreen snapshot preserves temporary adaptive composition and order'
+
+AdaptiveLayout 1100 600
+$fittedPersonal = Position $personal
+$fittedTools = Position $tools
+$fittedSnapshot = $captureLayout.Invoke($adaptive,$null)
+Assert ($null -ne $fittedSnapshot) 'fitted adaptive snapshot missing'
+[void]$setLayout.Invoke($adaptive,[object[]]@($fittedSnapshot.PSObject.BaseObject))
+AdaptiveLayout 1600 600
+Assert ((Position $personal).X -eq $fittedPersonal.X -and (Position $personal).Y -eq $fittedPersonal.Y -and
+    (Position $tools).X -eq $fittedTools.X -and (Position $tools).Y -eq $fittedTools.Y) 'fullscreen moved fitted adaptive groups'
+[void]$clearLayout.Invoke($adaptive,$null)
+AdaptiveLayout 1600 600
+Assert ((Position $personal).X -eq 1300 -and (Position $personal).Y -eq 320) 'clearing fitted snapshot did not restore saved geometry'
+Write-Host 'PASS fullscreen snapshot preserves fitted adaptive positions'
+
+function AssertNoDisplayOverlap($items, [string]$stage) {
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        for ($j = $i + 1; $j -lt $items.Count; $j++) {
+            $a = $items[$i].DisplayRect; $b = $items[$j].DisplayRect
+            if ($a.Width -le 0 -or $a.Height -le 0 -or $b.Width -le 0 -or $b.Height -le 0) { continue }
+            $hit = [System.Windows.Rect]::Intersect($a,$b)
+            Assert ($hit.IsEmpty -or $hit.Width -lt 0.01 -or $hit.Height -lt 0.01) "$stage overlaps $($items[$i].Key) and $($items[$j].Key)"
+        }
+    }
+}
+AdaptiveLayout 1100 600
+$growthSnapshot = $captureLayout.Invoke($adaptive,$null)
+Assert ($null -ne $growthSnapshot) 'fitted snapshot missing before growth'
+[void]$setLayout.Invoke($adaptive,[object[]]@($growthSnapshot.PSObject.BaseObject))
+$work.MinHeight = 240
+AdaptiveLayout 1600 600
+$grown = BoardEntries $adaptive
+$grownWork = $grown | Where-Object { $_.Key -eq 'app:work' }
+Assert ($null -ne $grownWork -and $grownWork.DisplayRect.Height -ge 240) 'fitted snapshot kept a stale card height'
+AssertNoDisplayOverlap $grown 'grown fitted snapshot'
+[void]$clearLayout.Invoke($adaptive,$null)
+$work.MinHeight = 72
+AdaptiveLayout 1100 600
+$newSnapshot = $captureLayout.Invoke($adaptive,$null)
+Assert ($null -ne $newSnapshot) 'fitted snapshot missing before new card'
+[void]$setLayout.Invoke($adaptive,[object[]]@($newSnapshot.PSObject.BaseObject))
+$newFitCard = New-Object System.Windows.Controls.Border
+$newFitCard.MinHeight = 72
+[void]$add.Invoke($adaptive,[object[]]@('app:new',$newFitCard.PSObject.BaseObject,10,$null))
+AdaptiveLayout 1600 600
+$withNew = BoardEntries $adaptive
+$newEntry = @($withNew | Where-Object { $_.Key -eq 'app:new' })
+Assert ($withNew.Count -eq 4 -and $newEntry.Count -eq 1) 'fitted snapshot dropped a new group'
+AssertNoDisplayOverlap $withNew 'fitted snapshot with new group'
+[void]$clearLayout.Invoke($adaptive,$null)
+Write-Host 'PASS fullscreen fitted snapshot follows content height and new keys without overlap'
+
+# A temporary fallback for grown content must not permanently replace a fitted snapshot.
+AdaptiveLayout 1100 600
+$recoverSnapshot = $captureLayout.Invoke($adaptive,$null)
+Assert ($null -ne $recoverSnapshot) 'fitted recovery snapshot missing'
+[void]$setLayout.Invoke($adaptive,[object[]]@($recoverSnapshot.PSObject.BaseObject))
+$work.MinHeight = 500
+AdaptiveLayout 1600 600
+Assert ($temp.GetValue($adaptive,$null)) 'grown content did not use temporary fullscreen fallback'
+$work.MinHeight = 72
+AdaptiveLayout 1600 600
+$recovered = Position $personal
+Assert ($recovered.X -eq 900 -and $recovered.Y -eq 320) 'fitted snapshot did not recover after content shrank'
+[void]$clearLayout.Invoke($adaptive,$null)
+Write-Host 'PASS fullscreen fitted snapshot recovers after temporary content growth fallback'
+
+# Temporary snapshot refreshes its saved order when a new key appears.
+FullscreenBoardLayout $stackBoard 800 466 'adaptive'
+$orderSnapshot = $captureLayout.Invoke($stackBoard,$null)
+Assert ($null -ne $orderSnapshot) 'temporary order snapshot missing'
+[void]$setLayout.Invoke($stackBoard,[object[]]@($orderSnapshot.PSObject.BaseObject))
+$newStackCard = New-Object System.Windows.Controls.Border
+$newStackCard.MinHeight = 100
+[void]$add.Invoke($stackBoard,[object[]]@('app:D',$newStackCard.PSObject.BaseObject,24,$null))
+FullscreenBoardLayout $stackBoard 1480 748 'adaptive'
+$orderedWithNew = BoardEntries $stackBoard
+Assert ($orderedWithNew.Count -eq 4 -and $orderedWithNew[0].Key -eq 'app:A' -and
+    $orderedWithNew[1].Key -eq 'app:B' -and $orderedWithNew[2].Key -eq 'app:C' -and
+    $orderedWithNew[3].Key -eq 'app:D') 'temporary snapshot lost or reordered a new group'
+$updatedOrder = $orderSnapshot.GetType().GetField('Order',$flags).GetValue($orderSnapshot)
+Assert ($null -ne $updatedOrder -and $updatedOrder.Count -eq 4 -and $updatedOrder[3] -eq 'app:D') 'temporary snapshot order was not refreshed'
+[void]$clearLayout.Invoke($stackBoard,$null)
+Write-Host 'PASS fullscreen temporary snapshot refreshes new keys and order'
+
+# Collapse snapshot preserves collapsed order; scroll/empty canvases need no snapshot.
+$collapseBoard = [Activator]::CreateInstance($type,$true)
+$type.GetProperty('FillViewportOnArrange',$flags).SetValue($collapseBoard,$true,$null)
+$collapseIndex = 0
+foreach ($key in @('app:C1','app:C2')) {
+    $collapseCard = New-Object System.Windows.Controls.Border
+    $collapseCard.MinHeight = 100
+    [void]$add.Invoke($collapseBoard,[object[]]@($key,$collapseCard.PSObject.BaseObject,24,(Rect (24*$collapseIndex) 0 24 6).PSObject.BaseObject))
+    $collapseIndex++
+}
+FullscreenBoardLayout $collapseBoard 800 466 'collapse'
+$collapseSnapshot = $captureLayout.Invoke($collapseBoard,$null)
+Assert ($null -ne $collapseSnapshot -and $collapseSnapshot.GetType().GetField('Temporary',$flags).GetValue($collapseSnapshot)) 'collapse snapshot missing'
+$collapseBefore = BoardEntries $collapseBoard
+[void]$setLayout.Invoke($collapseBoard,[object[]]@($collapseSnapshot.PSObject.BaseObject))
+FullscreenBoardLayout $collapseBoard 1480 748 'collapse'
+$collapseAfter = BoardEntries $collapseBoard
+Assert ($collapseAfter[0].Key -eq 'app:C1' -and $collapseAfter[1].Key -eq 'app:C2' -and
+    $collapseAfter[0].Card.Visibility -eq [System.Windows.Visibility]::Hidden) 'collapse snapshot lost collapsed state or order'
+[void]$clearLayout.Invoke($collapseBoard,$null)
+$emptySnapshot = $captureLayout.Invoke([Activator]::CreateInstance($type,$true),$null)
+Assert ($null -eq $emptySnapshot) 'empty canvas produced a fullscreen snapshot'
+EdgeLayout 1000 800 'scroll'
+$scrollSnapshot = $captureLayout.Invoke($edgeBoard,$null)
+Assert ($null -eq $scrollSnapshot) 'scroll mode produced an unnecessary fullscreen snapshot'
+Write-Host 'PASS fullscreen collapse snapshot and null snapshots for empty/scroll canvases'

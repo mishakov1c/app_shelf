@@ -474,6 +474,18 @@ namespace AppShelf
         }
     }
 
+    // Resolved temporary/adaptive canvas composition captured before fullscreen.
+    // Fitted adaptive layouts re-run against the captured normal viewport so content
+    // changes stay current; temporary layouts keep their order at the new width.
+    internal sealed class FreeCanvasViewportSnapshot
+    {
+        internal string Mode;
+        internal bool Temporary;
+        internal List<string> Order;
+        internal double ViewportWidth, ViewportHeight;
+        internal string ViewportMode;
+    }
+
     // Shared board: both kinds of group are measured and packed by the same
     // layout pass. Saved geometry is never rewritten by a measure/arrange pass.
     internal sealed class FreeCanvasBoard : Panel
@@ -505,6 +517,9 @@ namespace AppShelf
         private string viewportMode = "scroll";
         private string activeMode = "scroll";
         private double displayScale = 1;
+        private bool temporaryStacked;
+        private List<string> temporaryOrder;
+        private FreeCanvasViewportSnapshot fullscreenLayout;
         internal bool IsTemporaryLayout { get { return activeMode == "adaptive" || activeMode == "collapse" || displayScale < 0.999; } }
         internal double DisplayScale { get { return displayScale; } }
         internal bool FillViewportOnArrange { get; set; }
@@ -659,6 +674,19 @@ namespace AppShelf
 
         protected override Size MeasureOverride(Size availableSize)
         {
+            FreeCanvasViewportSnapshot layout = fullscreenLayout;
+            if (layout != null)
+            {
+                Size? frozen = MeasureFullscreenLayout(layout, availableSize);
+                if (frozen.HasValue) return frozen.Value;
+            }
+            return MeasureRegularLayout(availableSize);
+        }
+
+        private Size MeasureRegularLayout(Size availableSize)
+        {
+            temporaryStacked = false;
+            temporaryOrder = null;
             List<FreeCanvasRect> occupied = new List<FreeCanvasRect>();
             int columns = 0, rows = 0;
             foreach (Entry entry in entries)
@@ -731,6 +759,106 @@ namespace AppShelf
             return new Size(naturalWidth, naturalHeight);
         }
 
+        private Size? MeasureFullscreenLayout(FreeCanvasViewportSnapshot layout, Size availableSize)
+        {
+            if (layout == null || entries.Count == 0) return null;
+            if (layout.Temporary)
+            {
+                if (layout.Order == null || layout.Order.Count == 0) return null;
+                bool present = false;
+                foreach (string key in layout.Order)
+                    if (Find(key) != null) { present = true; break; }
+                if (!present) return null;
+                activeMode = layout.Mode == "collapse" ? "collapse" : "adaptive";
+                displayScale = 1;
+                foreach (Entry entry in entries) entry.Grip.Measure(new Size(18, 18));
+                Size expanded = MeasureTemporary(Math.Max(1, viewportWidth), layout.Order);
+                if (temporaryOrder != null && temporaryOrder.Count != 0)
+                    layout.Order = new List<string>(temporaryOrder);
+                return expanded;
+            }
+            double fullWidth = viewportWidth, fullHeight = viewportHeight;
+            string fullMode = viewportMode;
+            double baseWidth = layout.ViewportWidth > 0 && !Double.IsNaN(layout.ViewportWidth)
+                ? layout.ViewportWidth : fullWidth;
+            double baseHeight = layout.ViewportHeight > 0 && !Double.IsNaN(layout.ViewportHeight)
+                ? layout.ViewportHeight : fullHeight;
+            string baseMode = !String.IsNullOrEmpty(layout.ViewportMode) ? layout.ViewportMode : "adaptive";
+            bool regularAtFullscreen = false;
+            try
+            {
+                viewportWidth = baseWidth; viewportHeight = baseHeight; viewportMode = baseMode;
+                MeasureRegularLayout(availableSize);
+                if (temporaryStacked)
+                {
+                    List<string> order = temporaryOrder != null && temporaryOrder.Count != 0
+                        ? new List<string>(temporaryOrder) : layout.Order;
+                    viewportWidth = fullWidth; viewportHeight = fullHeight; viewportMode = fullMode;
+                    foreach (Entry entry in entries) entry.Grip.Measure(new Size(18, 18));
+                    activeMode = layout.Mode == "collapse" ? "collapse" : "adaptive";
+                    // Keep the original fitted snapshot so the next measure can return
+                    // to the normal adaptive composition after content shrinks again.
+                    return MeasureTemporary(Math.Max(1, fullWidth), order);
+                }
+                if (activeMode == "adaptive" && displayScale >= 0.999)
+                {
+                    double right = 0, bottom = 0;
+                    foreach (Entry entry in entries)
+                    {
+                        if (entry.DisplayRect.Width > 0 || entry.DisplayRect.Height > 0)
+                        {
+                            right = Math.Max(right, entry.DisplayRect.Right);
+                            bottom = Math.Max(bottom, entry.DisplayRect.Bottom);
+                        }
+                    }
+                    double height = Math.Max(1, Math.Max(fullHeight, bottom));
+                    double width = !Double.IsInfinity(fullWidth) && fullWidth >= right ? 0 : right;
+                    return new Size(FillViewportOnArrange ? width : Math.Max(fullWidth, right), height);
+                }
+                regularAtFullscreen = true;
+            }
+            finally
+            {
+                viewportWidth = fullWidth; viewportHeight = fullHeight; viewportMode = fullMode;
+            }
+            return regularAtFullscreen ? MeasureRegularLayout(availableSize) : (Size?)null;
+        }
+
+        internal FreeCanvasViewportSnapshot CaptureFullscreenLayout()
+        {
+            if (entries.Count == 0) return null;
+            if (activeMode == "adaptive" && !temporaryStacked && displayScale >= 0.999)
+            {
+                return new FreeCanvasViewportSnapshot
+                {
+                    Mode = activeMode, Temporary = false,
+                    ViewportWidth = viewportWidth, ViewportHeight = viewportHeight,
+                    ViewportMode = viewportMode
+                };
+            }
+            if (IsTemporaryLayout && activeMode != "scale" && temporaryOrder != null && temporaryOrder.Count != 0)
+            {
+                return new FreeCanvasViewportSnapshot
+                {
+                    Mode = activeMode, Temporary = true, Order = new List<string>(temporaryOrder)
+                };
+            }
+            return null;
+        }
+
+        internal void SetFullscreenLayout(FreeCanvasViewportSnapshot snapshot)
+        {
+            fullscreenLayout = snapshot;
+            InvalidateMeasure();
+        }
+
+        internal void ClearFullscreenLayout()
+        {
+            if (fullscreenLayout == null) return;
+            fullscreenLayout = null;
+            InvalidateMeasure();
+        }
+
         private Size? MeasureAdaptive(double width, int originalRows)
         {
             int columns = (int)Math.Min(FreeCanvasLayout.MaxCells, Math.Floor(width / CellStep));
@@ -784,16 +912,32 @@ namespace AppShelf
                 new Size(width, Math.Max(1, Math.Max(viewportHeight, bottom)));
         }
 
-        private Size MeasureTemporary(double width)
+        private Size MeasureTemporary(double width, List<string> savedOrder = null)
         {
-            // Sort by the original visual order, not by creation order.
-            List<Entry> ordered = new List<Entry>(entries);
-            ordered.Sort(delegate(Entry a, Entry b) {
-                if (a.Effective == null) return b.Effective == null ? 0 : 1;
-                if (b.Effective == null) return -1;
-                int y = a.Effective.Y.CompareTo(b.Effective.Y);
-                return y != 0 ? y : a.Effective.X.CompareTo(b.Effective.X);
-            });
+            temporaryStacked = true;
+            List<Entry> ordered = new List<Entry>();
+            if (savedOrder != null)
+            {
+                foreach (string key in savedOrder)
+                {
+                    Entry saved = Find(key);
+                    if (saved != null && !ordered.Contains(saved)) ordered.Add(saved);
+                }
+                foreach (Entry entry in entries)
+                    if (!ordered.Contains(entry)) ordered.Add(entry);
+            }
+            else
+            {
+                // Sort by the original visual order, not by creation order.
+                ordered.AddRange(entries);
+                ordered.Sort(delegate(Entry a, Entry b) {
+                    if (a.Effective == null) return b.Effective == null ? 0 : 1;
+                    if (b.Effective == null) return -1;
+                    int y = a.Effective.Y.CompareTo(b.Effective.Y);
+                    return y != 0 ? y : a.Effective.X.CompareTo(b.Effective.X);
+                });
+            }
+            temporaryOrder = ordered.ConvertAll(delegate(Entry entry) { return entry.Key; });
             double top = 0, cardWidth = Math.Max(1, width - Gap);
             foreach (Entry entry in ordered)
             {
@@ -7884,6 +8028,8 @@ namespace AppShelf
                         _canvasBoard.AddCard(card.Key, card.Value, (int)Math.Ceiling(400.0 / _canvasBoard.CellStep), CanvasPosition(card.Key));
                 else _pluginWidgets.AttachBoard(_freeZoneHosts, NormalizeGroupZone(_config.GroupDefaultZone));
             }
+            if (_canvasBoard != null && _fullscreenCanvasSnapshot != null)
+                _canvasBoard.SetFullscreenLayout(_fullscreenCanvasSnapshot);
             UpdateGroupWidths();
             if (_pluginWidgets != null) _pluginWidgets.ApplyAppearance(
                 FluentUi.MainGroupBackground(_config.MainBackgroundPreset, FluentUi.NormalizeGroupOpacity(_config.GroupOpacity)),
