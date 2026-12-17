@@ -115,6 +115,9 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/appshelf-beta5-aggregate')) {
             $env:APPSHELF_CLOUD_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-cloud-developer-fixture'
           }
+          if ($env:GITHUB_REF_NAME -eq 'feature/lists-ui-stage-1') {
+            $env:APPSHELF_SHOPPING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-lists-stage-one'
+          }
           $env:APPSHELF_DISPLAY_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-display-modes'
           $env:APPSHELF_DISPLAY_UPGRADE = '1'
           $env:APPSHELF_BACKDROP_EVIDENCE = '1'
@@ -262,6 +265,16 @@ jobs:
         with:
           name: AppShelf-Display-Modes-${{ github.sha }}
           path: ${{ runner.temp }}/appshelf-display-modes/display-*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload AppShelf Lists WPF screenshots
+        if: >-
+          ${{ github.ref_name == 'feature/lists-ui-stage-1' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Lists-WPF-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-lists-stage-one/*.png
           if-no-files-found: error
           retention-days: 14
 

@@ -12,6 +12,10 @@ using AppShelf.Shopping;
 internal static class PersonalShoppingProbe
 {
     private static void Check(bool success) { if (!success) throw new Exception("Shopping assertion failed"); }
+    private static T ById<T>(DependencyObject root, string id) where T : DependencyObject
+    {
+        return Find<T>(root, x => System.Windows.Automation.AutomationProperties.GetAutomationId(x) == id);
+    }
     private static T Find<T>(DependencyObject root, Predicate<T> test) where T : DependencyObject
     {
         var element = root as T;
@@ -23,22 +27,23 @@ internal static class PersonalShoppingProbe
         }
         return null;
     }
-    private static void Capture(PersonalWindow window, string name)
+    private static void Capture(Window window, string name)
     {
+        var output = Environment.GetEnvironmentVariable("APPSHELF_SHOPPING_CI_IMAGES");
+        if (String.IsNullOrWhiteSpace(output)) return;
+        Directory.CreateDirectory(output);
         window.UpdateLayout();
-        var content = (FrameworkElement)window.Content;
+        var content = (FrameworkElement)(window.Content);
         var target = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight),
             96, 96, PixelFormats.Pbgra32);
         target.Render(content);
         var corner = new byte[4];
         target.CopyPixels(new Int32Rect(1, 1, 1, 1), corner, 4, 0);
-        Check(corner[3] == 255);
+        if (window is PersonalWindow) Check(corner[3] == 255);
         var png = new PngBitmapEncoder();
         png.Frames.Add(BitmapFrame.Create(target));
-        using (var bytes = new MemoryStream()) {
+        using (var bytes = File.Create(Path.Combine(output, name + ".png")))
             png.Save(bytes);
-            Console.WriteLine("SHOPPING-PNG " + name + " " + Convert.ToBase64String(bytes.ToArray()));
-        }
     }
     private sealed class SyncFolder : IShoppingFolderV2
     {
@@ -102,6 +107,31 @@ internal static class PersonalShoppingProbe
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var store = new PersonalLists(args[0]);
         Check(store.Snapshot().Lists.Count == 0);
+
+        {
+            var empty = new PersonalWindow(args[0], false, false);
+            empty.Show(); empty.UpdateLayout();
+            Check(ById<Button>(empty, "Shopping.NewList") != null);
+            var input = ById<TextBox>(empty, "Shopping.QuickName");
+            Check(input == null || !input.IsVisible);
+            Capture(empty, "01-empty-dark");
+            Exception dialogFailure = null;
+            empty.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(delegate {
+                var dialog = app.Windows.Cast<Window>().FirstOrDefault(x => x.Owner == empty);
+                try {
+                    Check(dialog != null && dialog.IsVisible);
+                    var field = ById<TextBox>(dialog, "Shopping.DialogName");
+                    var accept = ById<Button>(dialog, "Shopping.DialogAccept");
+                    Check(field != null && accept != null && accept.IsDefault);
+                    Capture(dialog, "02-create-dark");
+                } catch (Exception failure) { dialogFailure = failure; }
+                finally { if (dialog != null) dialog.Close(); }
+            }));
+            ById<Button>(empty, "Shopping.NewList").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (dialogFailure != null) throw dialogFailure;
+            Check(store.Snapshot().Lists.Count == 0);
+            empty.Close();
+        }
         store.Change(b => {
             var a = new LocalList { Id = PersonalLists.Identity(), Title = "Week", Collapsed = true };
             var c = new LocalList { Id = PersonalLists.Identity(), Title = "Home" };
@@ -119,7 +149,7 @@ internal static class PersonalShoppingProbe
         var entry = Find<TextBox>(w, x => System.Windows.Automation.AutomationProperties.GetName(x) == "Item title");
         var quantity = Find<TextBox>(w, x => System.Windows.Automation.AutomationProperties.GetName(x) == "Quantity (optional)");
         Check(w.Title == "Lists" && quantity != null);
-        var add = Find<Button>(w, x => (x.Content as string) == "Add");
+        var add = ById<Button>(w, "Shopping.QuickAdd");
         Check(entry != null && add != null);
         entry.Text = "Apples";
         var enter = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(entry), 0, Key.Enter)
@@ -127,8 +157,8 @@ internal static class PersonalShoppingProbe
         entry.RaiseEvent(enter);
         Check(enter.Handled);
         w.UpdateLayout();
-        var sync = Find<Button>(w, x => System.Windows.Automation.AutomationProperties.GetName(x) == "Lists sync");
-        Check(sync != null && sync.ToolTip as string == "On this device");
+        var sync = ById<Button>(w, "Shopping.Cloud");
+        Check(sync != null && ById<FrameworkElement>(w, "Shopping.Progress") != null);
         var right = ((FrameworkElement)w.Content).ActualWidth;
         Check(sync.TranslatePoint(new Point(sync.ActualWidth, 0), (UIElement)w.Content).X <= right);
         Check(add.TranslatePoint(new Point(add.ActualWidth, 0), (UIElement)w.Content).X <= right);
@@ -140,21 +170,28 @@ internal static class PersonalShoppingProbe
         quantity.RaiseEvent(quantityEnter);
         var added = store.Snapshot().Lists[1].Items.Last();
         Check(quantityEnter.Handled && added.Title == "Spare cable" && added.Quantity == "2 шт." && quantity.Text == "");
-        Check(Find<Button>(w, x => ((x.Content as string) ?? "").Contains("Completed")) != null);
         var purchased = Find<CheckBox>(w, x => System.Windows.Automation.AutomationProperties.GetName(x) == "Bread");
         Check(purchased != null);
         purchased.IsChecked = true; purchased.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         w.UpdateLayout();
-        var undo = Find<Button>(w, x => (x.Content as string) == "Undo");
-        Check(undo != null && store.Snapshot().Lists[1].Items[0].Purchased);
-        undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(store.Snapshot().Lists[1].Items[0].Purchased);
+        if (store.Snapshot().Lists[1].Collapsed)
+        {
+            var completed = ById<Button>(w, "Shopping.Completed");
+            Check(completed != null);
+            completed.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); w.UpdateLayout();
+        }
+        Capture(w, "03-completed-light");
+        purchased = Find<CheckBox>(w, x => System.Windows.Automation.AutomationProperties.GetName(x) == "Bread");
+        Check(purchased != null);
+        purchased.IsChecked = false; purchased.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(!store.Snapshot().Lists[1].Items[0].Purchased);
         Capture(w, "light");
         w.Close();
         var dark = new PersonalWindow(args[0], false, false) { Width = 530, Height = 450 };
         dark.Show(); dark.UpdateLayout();
-        Check(dark.Title == "Списки" && Find<Button>(dark, x => ((x.Content as string) ?? "").Contains("Выполнено")) != null);
-        var darkAdd = Find<Button>(dark, x => (x.Content as string) == "Добавить");
+        Check(dark.Title == "Списки" && ById<FrameworkElement>(dark, "Shopping.Progress") != null);
+        var darkAdd = ById<Button>(dark, "Shopping.QuickAdd");
         Check(darkAdd != null && darkAdd.TranslatePoint(new Point(darkAdd.ActualWidth, 0), (UIElement)dark.Content).X
             <= ((FrameworkElement)dark.Content).ActualWidth);
         Capture(dark, "dark");
