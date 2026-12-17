@@ -589,7 +589,11 @@ public static class WeatherTests
             Assert(WeatherDiskCache.TryLoad("A", "metno", now, out found, out stored), "23-hour cache should be valid");
             Assert(!WeatherDiskCache.TryLoad("A", "metno", now.AddHours(1), out found, out stored), "24-hour cache must expire");
             WeatherDiskCache.Save("A", "metno", original, now.AddMinutes(2));
-            Assert(!WeatherDiskCache.TryLoad("A", "metno", now, out found, out stored), "Future-dated cache was accepted");
+            Assert(WeatherDiskCache.TryLoad("A", "metno", now, out found, out stored) &&
+                stored == now.AddHours(-23), "Future-dated save replaced the previous valid record");
+            WeatherDiskCache.Save("Future read", "metno", original, now);
+            Assert(!WeatherDiskCache.TryLoadWithLastSuccess("Future read", "metno", now.AddMinutes(-2), out found, out stored) &&
+                found == null && stored == DateTime.MinValue, "Persisted future-dated result was accepted on read");
         });
         Case("weather cache retains different providers and cities independently", delegate {
             DateTime now = DateTime.UtcNow;
