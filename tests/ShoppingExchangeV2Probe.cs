@@ -170,6 +170,13 @@ internal static class ShoppingExchangeV2Probe
         var bad = new Fake { Space = space, AllowOverwrite = true };
         Fails(delegate { CreateOnlyExchange.Run(bad, space, true, missing, pending); }, "Unconditional provider accepted.");
         Check(bad.EventWrites == 0, "Unconditional provider received real shopping events.");
+        var unverified = new Fake { Space = space };
+        var recorded = pending.First();
+        unverified.Values.Add(recorded.Key, recorded.Value);
+        Fails(() => CreateOnlyExchange.Run(unverified, space, true, missing, pending),
+            "Populated folder without the create-only marker was accepted.");
+        Check(unverified.Values.Count == 1 && unverified.Values[recorded.Key].SequenceEqual(recorded.Value) &&
+            unverified.EventWrites == 0, "Missing marker on a populated folder caused a write.");
         var changed = new Fake { Space = space, Current = false };
         Fails(delegate { CreateOnlyExchange.Run(changed, space, true, missing, pending); }, "Changed profile accepted.");
         Check(changed.Values.Count == 0, "Changed profile was contacted.");
