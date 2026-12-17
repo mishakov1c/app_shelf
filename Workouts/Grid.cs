@@ -148,13 +148,15 @@ namespace AppShelf.Workouts
             {
                 DraftSet set = row.Sets[j];
                 int number = j + 1;
-                var pair = new StackPanel { Width = 132 };
+                // Four pairs still fit the minimum window. Give the load enough
+                // space for the full precision of 9999.999 at the normal font size.
+                var pair = new StackPanel { Width = 140 };
                 if (j != 0) pair.Margin = new Thickness(9, 0, 0, 0);
                 var heading = Caption(UiLanguage.T("Подход ", "Set ") + number, 12, set.Carried ? "#8EDBF0" : "#B9CBE1");
                 heading.FontWeight = FontWeights.SemiBold;
                 pair.Children.Add(heading);
                 var values = new Grid { Margin = new Thickness(0, 2, 0, 0) };
-                values.ColumnDefinitions.Add(new ColumnDefinition());
+                values.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(58) });
                 values.ColumnDefinitions.Add(new ColumnDefinition());
                 pair.Children.Add(values);
                 var repStack = new StackPanel { Margin = new Thickness(0, 0, 4, 0) };
@@ -166,6 +168,7 @@ namespace AppShelf.Workouts
                 TextBox reps = Cell(index, j * 2 + 1, "cell_" + index + "_" + number,
                     UiLanguage.T("Повторы, подход ", "Repetitions, set ") + number, set.Reps, value => set.Reps = value);
                 reps.MaxLength = 4;
+                reps.Padding = new Thickness(3, 4, 3, 4);
                 EnableApproachActions(reps, row, j);
                 bool suggesting = false;
                 TextBox kg = Cell(index, j * 2 + 2, "weight_" + index + "_" + number,
@@ -177,6 +180,7 @@ namespace AppShelf.Workouts
                         heading.Foreground = Color("#B9CBE1");
                     });
                 kg.MaxLength = 16;
+                kg.Padding = new Thickness(3, 4, 3, 4);
                 // Typing directly into a pristine placeholder is also a new set.
                 // Do not derive a weight for an existing, explicitly unloaded set.
                 reps.TextChanged += delegate

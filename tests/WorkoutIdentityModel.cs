@@ -397,6 +397,11 @@ internal static class WorkoutIdentityModel
         Check(modern.SeriesByIdentity(push).First().Sessions.Count == 2 &&
             modern.SeriesByIdentity(push).First().Sessions[0].Rows[0].Any(x => x.WeightGrams != null),
             "identity projection retains same-day workout and recorded weight boundaries");
+        Check(modern.RecordByIdentity(push).Grams == 2000 &&
+            modern.RecordByIdentity(push).Day == new DateTime(2026, 2, 1) &&
+            modern.SeriesByIdentity(push).Sum(day => day.VolumeGramReps) == 8000 &&
+            modern.RecordByIdentity(Unrelated) == null && modern.RecordByIdentity(CustomB) == null,
+            "canonical loads merge only confirmed identities; same-name exercises never inherit another record");
         var divergent = new ExerciseAliasProjection(journal, Graph(Make(88, First, pull)), model);
         Check(divergent.Resolve(First) == First,
             "a differing independent local and cloud choice is not silently projected into one group");

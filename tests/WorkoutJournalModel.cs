@@ -411,6 +411,19 @@ namespace AppShelf.Workouts
             string path = Path.Combine(folder, "journal.json");
             Storage store = new Storage(folder);
             Check(!File.Exists(path), "opening an empty journal writes nothing");
+            string blocked = Path.Combine(folder, "blocked-backup");
+            var unavailable = new Storage(blocked);
+            unavailable.Commit(Save(new Journal(), Example()));
+            string blockedPath = Path.Combine(blocked, "journal.json");
+            var oldBytes = File.ReadAllBytes(blockedPath);
+            File.WriteAllText(Path.Combine(blocked, "recovery"), "occupied");
+            bool failed = false;
+            try { unavailable.Commit(new Journal()); }
+            catch (IOException) { failed = true; }
+            Check(failed && File.ReadAllBytes(blockedPath).SequenceEqual(oldBytes) &&
+                unavailable.Current.Workouts.Count == 1 && unavailable.IsCurrent(),
+                "unavailable recovery storage aborts the first write and leaves the original intact");
+
             Storage stale = new Storage(folder);
             store.Commit(Save(store.Current, Example()));
             byte[] data = File.ReadAllBytes(path);
@@ -428,7 +441,7 @@ namespace AppShelf.Workouts
             Check(File.ReadAllBytes(copy).SequenceEqual(data), "first edit backs up the unmodified v1 journal");
             Reject(Fault.Changed, () => second.Commit(new Journal()), "stale existing writer cannot overwrite");
             Check(new Storage(folder).Current.Workouts.Count == 2 && Directory.GetFiles(folder).Length == 1,
-                "atomic replacement without extra backup or temp files");
+                "atomic replacement leaves only the journal at profile root, with no orphan temporary files");
             store.Commit(store.Current.Delete(store.Current.Workouts[0].Id));
             Check(new Storage(folder).Current.Workouts.Count == 1, "deletion persists across restart");
             Check(File.ReadAllBytes(copy).SequenceEqual(data), "later saves never replace the first recovery copy");

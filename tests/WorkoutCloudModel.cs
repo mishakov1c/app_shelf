@@ -335,7 +335,7 @@ namespace AppShelf.Workouts
         // offline edits to C. Exercise the real Windows outbox, not a merge stub.
         private static void PairedLoads(string path, string folder)
         {
-            Check(SyncWire.Hash(File.ReadAllBytes(path)) == "677496ee87b085c567d55ea19abcf8fd017686b9d0b86680c4396d5bea21b1c4",
+            Check(SyncWire.Hash(File.ReadAllBytes(path)) == "e6fc882d65ccdd807913946ba7cdf7609744cffe130233102d2ee3402be63399",
                 "original PocketHub return stream, seven weight events");
             string[] lines = File.ReadAllLines(path, SyncWire.Utf8);
             var records = lines.Select(line => new CloudNode(Space,

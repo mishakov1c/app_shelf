@@ -5,10 +5,10 @@ if ($PSVersionTable.PSEdition -eq 'Core' -or [Threading.Thread]::CurrentThread.A
 $root = Split-Path $PSScriptRoot -Parent
 $framework = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
 $csc = Join-Path $framework 'csc.exe'
-$temp = Join-Path $env:RUNNER_TEMP ('AppShelf-PerSet-Upgrade-' + [Guid]::NewGuid().ToString('N'))
+$temp = Join-Path $env:RUNNER_TEMP ('AppShelf-Diary-Upgrade-' + [Guid]::NewGuid().ToString('N'))
 $old = Join-Path $temp 'old'
 $new = Join-Path $temp 'new'
-$profile = Join-Path $temp 'isolated-profile'
+$profile = Join-Path $temp 'profile'
 function Pinned-Sha([string]$path) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
@@ -38,9 +38,12 @@ try {
         (Pinned-Sha $oldExe) -ine 'b7c774a05cc20f786e98858bf8463197b9affaf369ea1d6f955ea45e769a9826') {
         throw 'Published beta.12 executable did not match the pinned release.'
     }
+    Write-Host ("Verified pinned AppShelf " + $info.VersionInfo.ProductVersion + " for mixed-weight upgrade and peer replay.")
     Copy-Item -LiteralPath (Join-Path $root 'AppShelf.exe') -Destination $new
-    Compile-And-Run $old '--weights12-seed'
-    Compile-And-Run $new '--weights12-verify'
+    Compile-And-Run $old '--weights-seed'
+    Compile-And-Run $new '--weights-verify'
+    Compile-And-Run $old '--weights-peer'
+    Compile-And-Run $new '--weights-return'
 } finally {
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
 }

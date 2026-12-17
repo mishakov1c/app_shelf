@@ -1220,9 +1220,15 @@ public static partial class WorkoutJournalProbe
                     Folder = HostedUpgradeProfile(args[1]);
                     Run(false, args[0], args[2]);
                 }
-                else if (args.Length == 2 && (args[0] == "--weights12-seed" || args[0] == "--weights12-verify"))
+                else if (args.Length == 2 && (args[0] == "--weights-seed" || args[0] == "--weights-verify" ||
+                    args[0] == "--weights-peer" || args[0] == "--weights-return"))
                 {
-                    Folder = Path.GetFullPath(args[1]);
+                    Folder = HostedUpgradeProfile(args[1]);
+                    if (args[0] == "--weights-peer")
+                    {
+                        Folder = Path.Combine(Path.GetDirectoryName(Folder), "legacy-peer");
+                        if (Directory.Exists(Folder)) throw new IOException("Peer profile must be fresh.");
+                    }
                     Run(false, null, null, args[0]);
                 }
                 else
@@ -1261,12 +1267,14 @@ public static partial class WorkoutJournalProbe
         stall.Start();
         if (weights != null)
         {
-            PerSetUpgrade(weights == "--weights12-seed");
+            if (weights == "--weights-peer" || weights == "--weights-return")
+                PerSetPeer(weights == "--weights-peer");
+            else PerSetUpgrade(weights == "--weights-seed");
             // Assertions read flushed files from production Save/Sync. End this
             // isolated probe without WPF shutdown callbacks, to prove the next
             // process reads disk state rather than a close-time save.
             stall.Stop();
-            Console.WriteLine("PASS AppShelf pinned beta.10 mixed-weight " + weights + ": " + passed + " checks.");
+            Console.WriteLine("PASS AppShelf pinned previous release mixed-weight " + weights + ": " + passed + " checks.");
             Console.Out.Flush();
             Environment.Exit(0);
             return;

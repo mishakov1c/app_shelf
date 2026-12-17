@@ -42,13 +42,88 @@ public static partial class WorkoutJournalProbe
         Check(host.Effect == null && host.Opacity == 1, "workout window does not replace or blur the foreground");
     }
 
+    private static void PerSetDefaults()
+    {
+        var config = new AppConfig { BottomPanelOpacity = 79, ShowWorkoutJournal = true, InterfaceLanguage = "en-US",
+            ShowWeather = false, ShowNetwork = false, MinimizeToTray = false, CloseToTray = false,
+            RdpKeepAwake = false, AutoCheckCoreUpdates = false, AutoCheckUpdatesAtStartup = false,
+            AutoCheckPluginUpdates = false, AutomaticBackupsEnabled = false };
+        ConfigStore.Save(config);
+    }
+
+    private static string PeerFolder { get { return Path.Combine(Path.GetDirectoryName(Folder), "events"); } }
+
+    private static void ShareEvents(SyntheticCloud cloud)
+    {
+        Directory.CreateDirectory(PeerFolder);
+        foreach (var item in cloud.Items)
+        {
+            string path = Path.Combine(PeerFolder, item.Key);
+            if (File.Exists(path)) Check(File.ReadAllText(path) == item.Value, "peer keeps immutable event bytes");
+            else File.WriteAllText(path, item.Value, new System.Text.UTF8Encoding(false));
+        }
+    }
+
+    // The old peer and the new profile exchange only the immutable v1 events.
+    // No journal, preferences, recovery copies or device-local queue are shared.
+    private static void PerSetPeer(bool legacy)
+    {
+        ru = false;
+        if (legacy)
+        {
+            Check(!File.Exists(FilePath), "old peer has no local journal before import");
+            PerSetDefaults();
+        }
+        var cloud = new SyntheticCloud();
+        foreach (string path in Directory.GetFiles(PeerFolder, "phw1-*.json"))
+            cloud.Items.Add(Path.GetFileName(path), File.ReadAllText(path));
+        Check(cloud.Items.Count == (legacy ? 3 : 4), "only expected immutable records are shared");
+        MainWindow main = Start();
+        cloud.Provide(main);
+        Window w = Open(main);
+        object editor = typeof(MainWindow).GetField("_workoutEditor", Private).GetValue(main);
+        FieldInfo running = editor.GetType().GetField("running", Private);
+        Action wait = delegate { PumpUntil(() => running.GetValue(editor) == null); w.UpdateLayout(); };
+        wait();
+        Click(w, "CloudTab");
+        if (legacy) SetCloud(w, true);
+        else Click(w, "CloudNow");
+        wait();
+        Check(cloud.Uploads == 0 && File.ReadAllText(FilePath).Contains("\"weightGrams\":12125"),
+            "receiving or reopening a mixed-weight workout never publishes replacements");
+        Click(w, "HistoryTab");
+        Check(((ListBox)w.FindName("HistoryList")).Items.Count == 3, "same three workouts on both devices");
+        Click(History(w, "edit", "Fixture Squat"));
+        if (legacy)
+        {
+            Check(Cell(w, 0, 1).Text == "14" && Cell(w, 0, 6).Text == "",
+                "old editor represents a mixed row without inventing a common load");
+            Cell(w, 0, 1).Text = "13";
+            Click(w, "SaveButton"); wait();
+            Click(w, "CloudTab"); Click(w, "CloudNow"); wait();
+            Check(cloud.Uploads == 1 && cloud.Items.Count == 4 &&
+                cloud.Items.Values.Any(s => s.Contains("\"reps\":13") && s.Contains("\"weightGrams\":12125") &&
+                    s.Contains("\"weightGrams\":8000") && s.Contains("\"weightGrams\":16000") && s.Contains("fixtureExtra")),
+                "a reps-only edit by the previous public release preserves each weight and extension");
+            ShareEvents(cloud);
+        }
+        else
+        {
+            Check(Cell(w, 0, 1).Text == "13" && Kg(w, 0, 1).Text == "8" && Kg(w, 0, 2).Text == "12.125" &&
+                Kg(w, 0, 3).Text == "16" && Kg(w, 0, 4).Text == "" && Kg(w, 0, 5).Text == "" &&
+                File.ReadAllText(FilePath).Contains("fixtureExtra") && cloud.Uploads == 0,
+                "the new editor accepts the old peer's edit with every load, unloaded set and extension intact");
+        }
+        cloud.Entered.Close(); cloud.Proceed.Close();
+    }
+
     private static void PerSetUpgrade(bool seed)
     {
         ru = false;
         string directory = Path.GetDirectoryName(FilePath);
         if (seed)
         {
-            Check(!File.Exists(FilePath), "fresh isolated beta.12 workout");
+            Check(!File.Exists(FilePath), "fresh isolated previous release workout");
             Directory.CreateDirectory(directory);
             const string fixture = @"{""schemaVersion"":1,""exercises"":[
                 {""id"":""641aa356-c2d2-48c8-9e03-a726d9240881"",""name"":""Fixture Squat""},
@@ -62,11 +137,7 @@ public static partial class WorkoutJournalProbe
                  ""entries"":[{""exerciseId"":""641aa356-c2d2-48c8-9e03-a726d9240882"",""nameAtTime"":""Fixture Press"",""sets"":[
                     {""reps"":6,""weightGrams"":15000},{""reps"":3,""weightGrams"":20000}]}]}]}";
             File.WriteAllText(FilePath, fixture, new System.Text.UTF8Encoding(false));
-            var config = new AppConfig { BottomPanelOpacity = 79, ShowWorkoutJournal = true, InterfaceLanguage = "en-US",
-                ShowWeather = false, ShowNetwork = false, MinimizeToTray = false, CloseToTray = false,
-                RdpKeepAwake = false, AutoCheckCoreUpdates = false, AutoCheckUpdatesAtStartup = false,
-                AutoCheckPluginUpdates = false, AutomaticBackupsEnabled = false };
-            ConfigStore.Save(config);
+            PerSetDefaults();
         }
         byte[] before = File.ReadAllBytes(FilePath);
         MainWindow main = Start();
@@ -81,19 +152,19 @@ public static partial class WorkoutJournalProbe
         if (seed)
         {
             var common = Cell(w, 0, 5);
-            Check(common.Text == "" && common.ToolTip.ToString().Contains("replaces all values"), "beta.12 shows explicit common-weight warning");
-            WorkoutWeightShot(w, "old-beta12");
+            Check(common.Text == "" && common.ToolTip.ToString().Contains("replaces all values"), "previous release shows explicit common-weight warning");
+            WorkoutWeightShot(w, "old-editor");
             Cell(w, 0, 1).Text = "14"; Click(w, "SaveButton");
             string edited = File.ReadAllText(FilePath);
             Check(edited.Contains("\"weightGrams\":8000") && edited.Contains("\"weightGrams\":12000") &&
                 edited.Contains("\"weightGrams\":16000") && edited.Contains("\"fixtureExtra\":\"intact\""),
-                "beta.12 offline reps edit retains original mixed weights and additive unknown fields");
+                "previous release offline reps edit retains original mixed weights and additive unknown fields");
             Click(History(w, "edit", "Fixture Press"));
             Cell(w, 0, 4).Text = "6.25"; Click(w, "SaveButton");
             edited = File.ReadAllText(FilePath);
             Check(edited.Split(new[] { "\"weightGrams\":6250" }, StringSplitOptions.None).Length == 3 &&
                 !edited.Contains("\"weightGrams\":15000") && !edited.Contains("\"weightGrams\":20000"),
-                "beta.12 explicit common value intentionally replaces both loads on the other exercise");
+                "previous release explicit common value intentionally replaces both loads on the other exercise");
         }
         else
         {
@@ -135,6 +206,7 @@ public static partial class WorkoutJournalProbe
                 Kg(w, 0, 4).Text == "" && Kg(w, 0, 5).Text == "" && Cell(w, 0, 5).Text == "9",
                 "mixed and unloaded sets remain exact after the v1 roundtrip");
             CheckPerSetAppearance(main);
+            ShareEvents(cloud);
             cloud.Entered.Close(); cloud.Proceed.Close();
         }
     }
