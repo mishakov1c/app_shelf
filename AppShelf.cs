@@ -3889,11 +3889,12 @@ namespace AppShelf
         private WeatherSnapshot _lastWeather;
         private bool _lastWeatherIsCached;
         private DateTime _lastWeatherSavedUtc;
+        private DateTime _lastWeatherSuccessUtc;
         private DispatcherTimer _weatherCacheExpiryTimer;
         private string _lastWeatherCity;
         private string _lastWeatherError;
         private string _lastWeatherProvider;
-        private Func<string, string, Task<WeatherSnapshot>> _weatherForecastFetcher;
+        private Func<string, string, Task<WeatherSnapshot>> _weatherForecastFetcher = null;
         private readonly HashSet<string> _weatherLoggedReasons = new HashSet<string>(StringComparer.Ordinal);
         private DateTime _weatherLogWindowUtc;
         private string _weatherSettingsCity;
@@ -6242,6 +6243,7 @@ namespace AppShelf
         {
             _lastWeather = forecast;
             _lastWeatherSavedUtc = savedUtc;
+            _lastWeatherSuccessUtc = savedUtc;
             _lastWeatherIsCached = cached;
             if (_weatherCacheExpiryTimer == null)
             {
@@ -6258,7 +6260,7 @@ namespace AppShelf
                     ResetWeatherSnapshot();
                     _lastWeatherError = UiLanguage.T("сохранённые данные устарели", "cached data expired");
                     _weather.Text = _weatherPending ? UiLanguage.T("Погода: обновление…", "Weather: refreshing…") : UiLanguage.T("Погода: ", "Weather: ") + _lastWeatherError;
-                    _weather.ToolTip = UiLanguage.T("Последний полученный прогноз старше 24 часов.", "Last forecast is older than 24 hours.");
+                    _weather.ToolTip = UiLanguage.T("Последний полученный прогноз старше 24 часов.", "Last forecast is older than 24 hours.") + LastWeatherSuccessHint();
                     UpdateForecastWindow();
                 };
             }
@@ -6290,6 +6292,13 @@ namespace AppShelf
                 UiLanguage.T("\nНажми для прогноза на 7 дней. Правая кнопка — настройки города.", "\nClick for a 7-day forecast. Right-click for city settings.");
         }
 
+        private string LastWeatherSuccessHint()
+        {
+            if (_lastWeatherSuccessUtc == DateTime.MinValue) return "";
+            return UiLanguage.T("\nПоследнее успешное обновление: ", "\nLast successful update: ") +
+                _lastWeatherSuccessUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm", CultureInfo.CurrentCulture);
+        }
+
         private void SynchronizeWeatherSettings()
         {
             string city = (_config.WeatherCity ?? "").Trim();
@@ -6305,19 +6314,22 @@ namespace AppShelf
             _lastWeatherProvider = provider;
             _lastWeatherError = null;
             WeatherSnapshot cached;
-            DateTime savedUtc;
-            if (_config.ShowWeather && WeatherDiskCache.TryLoad(city, provider, DateTime.UtcNow, out cached, out savedUtc))
+            _lastWeatherSuccessUtc = DateTime.MinValue;
+            if (_config.ShowWeather && WeatherDiskCache.TryLoadWithLastSuccess(city, provider, DateTime.UtcNow, out cached, out _lastWeatherSuccessUtc))
             {
-                SetWeatherSnapshot(cached, savedUtc, true);
+                SetWeatherSnapshot(cached, _lastWeatherSuccessUtc, true);
                 // Successful MET responses count against the three-hour provider interval across restarts.
                 if (provider == "metno" && !_metWeatherRequests.ContainsKey(city))
-                    _metWeatherRequests[city] = savedUtc;
+                    _metWeatherRequests[city] = _lastWeatherSuccessUtc;
                 ShowWeatherSnapshot();
             }
             else
             {
                 _weather.Text = city.Length == 0 ? UiLanguage.T("Погода: указать город", "Weather: set city") : UiLanguage.T("Погода: обновление…", "Weather: refreshing…");
-                _weather.ToolTip = UiLanguage.T("Прогноз для новых настроек ещё не получен.", "Forecast for the new settings is not available yet.");
+                _weather.ToolTip = (_lastWeatherSuccessUtc == DateTime.MinValue
+                    ? UiLanguage.T("Прогноз для новых настроек ещё не получен.", "Forecast for the new settings is not available yet.")
+                    : UiLanguage.T("Последний полученный прогноз старше 24 часов.", "Last forecast is older than 24 hours.")) +
+                    LastWeatherSuccessHint();
             }
         }
 
@@ -6350,7 +6362,7 @@ namespace AppShelf
                     (String.IsNullOrWhiteSpace(_lastWeatherError) ? "" :
                         UiLanguage.T("Не удалось обновить: ", "Could not refresh: ") + _lastWeatherError + ".\n") +
                     UiLanguage.T("MET Norway: следующий запрос для этого города не раньше ", "MET Norway: next request for this city no earlier than ") +
-                    previousRequest.AddHours(3).ToLocalTime().ToString("dd.MM HH:mm") + ".";
+                    previousRequest.AddHours(3).ToLocalTime().ToString("dd.MM HH:mm") + "." + LastWeatherSuccessHint();
                 // A warm restart should poll when the remaining cooldown ends,
                 // not another three hours after opening AppShelf.
                 if (_weatherTimer != null)
@@ -6413,6 +6425,7 @@ namespace AppShelf
                         ResetWeatherSnapshot();
                         _weather.Text = UiLanguage.T("Погода: ", "Weather: ") + _lastWeatherError;
                         _weather.ToolTip = UiLanguage.T("Ошибка получения погоды: ", "Could not fetch weather: ") + _lastWeatherError +
+                            LastWeatherSuccessHint() +
                             UiLanguage.T("\nСледующее обновление по расписанию.", "\nThe next update will run as scheduled.") +
                             UiLanguage.T("\nНажми для прогноза или открой настройки правой кнопкой.", "\nClick for the forecast or right-click for settings.");
                     }

@@ -609,15 +609,21 @@ public static class WeatherTests
             Assert(WeatherDiskCache.TryLoad("A", "openmeteo", now, out found, out at) &&
                 found.City == "City A Open", "Updating MET erased Open-Meteo cache");
         });
-        Case("weather cache prunes expired records before preserving other sources", delegate {
+        Case("weather cache hides expired predictions but preserves last success on other provider saves", delegate {
             DateTime now = DateTime.UtcNow;
-            WeatherDiskCache.Save("A", "metno", Snapshot("Expired", "MET Norway"), now.AddHours(-25));
+            DateTime expired = now.AddHours(-25);
+            WeatherDiskCache.Save("A", "metno", Snapshot("Expired", "MET Norway"), expired);
             WeatherDiskCache.Save("A", "openmeteo", Snapshot("Fresh", "Open-Meteo"), now);
             WeatherSnapshot found; DateTime at;
-            Assert(!WeatherDiskCache.TryLoad("A", "metno", now, out found, out at),
-                "Expired record was revived by saving another provider");
+            Assert(!WeatherDiskCache.TryLoad("A", "metno", now, out found, out at) &&
+                found == null && at == DateTime.MinValue, "Expired record was revived through regular loading");
+            Assert(!WeatherDiskCache.TryLoadWithLastSuccess("A", "metno", now, out found, out at) &&
+                found == null && at == expired, "Expired success time was lost after another provider save");
             Assert(WeatherDiskCache.TryLoad("A", "openmeteo", now, out found, out at),
-                "Fresh cache was lost while purging expired records");
+                "Fresh cache was lost while preserving the expired record");
+            WeatherDiskCache.Save("Future", "metno", Snapshot("Future", "MET Norway"), now.AddHours(1));
+            Assert(!WeatherDiskCache.TryLoadWithLastSuccess("Future", "metno", now, out found, out at) &&
+                at == DateTime.MinValue, "Future success was exposed as historical evidence");
         });
         Case("corrupt weather cache never blocks loading", delegate {
             File.WriteAllText(WeatherDiskCache.FilePath, "{ broken", Encoding.UTF8);
@@ -730,6 +736,8 @@ public static class WeatherTests
             try {
                 Assert(requests.Count == 1 && Get(window, "_lastWeather") == null,
                     "Expired cache was used or normal refresh was skipped");
+                Assert(((TextBlock)Get(window, "_weather")).ToolTip.ToString().Contains("Последнее успешное обновление"),
+                    "Expired cache did not show its last successful update time");
             } finally { window.Close(); }
         });
         Case("visible cached forecast expires at 24 hours without a new request", delegate {
