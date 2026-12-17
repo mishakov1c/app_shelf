@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/49958712141) · release-beta: AppShelf 2.36.0-beta.12 · 2026-12-17 02:22 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49883389682) · release-beta: AppShelf 2.36.0-beta.11 · 2026-12-16 19:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49958712141) · release-beta: AppShelf 2.36.0-beta.12 · 2026-12-17 02:22 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/49957089574) · test: run full regression for rectangular compact windows in AppShelf… · 2026-12-17 02:11 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
