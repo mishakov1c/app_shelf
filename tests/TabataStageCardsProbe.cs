@@ -1,4 +1,4 @@
-﻿// Reuses CountdownTests' native WPF window, UI actions, isolation, and deterministic clock.
+// Reuses CountdownTests' native WPF window, UI actions, isolation, and deterministic clock.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -406,6 +406,57 @@ public static partial class CountdownTests
                 }
                 AdvanceTabataCards(w, 17);
                 AssertStageCardText(d, "Отдых", "", "Работа", "", "00:19", "00:09");
+            }
+            finally { if (w != null) w.Close(); ForcedTabataDark = null; }
+        });
+
+        Case("Tabata small work area: native bounds, usable actions, and normal sizing restored", delegate
+        {
+            MainWindow w = null;
+            try
+            {
+                const string exercise = "Приседания с гирей с паузой в нижней точке";
+                w = OpenStageCardWorkout(true, new TabataIntervals(20, 10, 2, 2, 0, 40, new[] { exercise }));
+                Call(w, "ShowTabataWindow");
+                Window d = Dialog(w);
+                d.Width = 659;
+                d.Height = 455;
+                Drain();
+                double originalMinimum = d.MinHeight;
+                Assert(originalMinimum == 430, "Expected the regular stacked Tabata minimum");
+                // Model a 1366x768 monitor at 200% with a 48-DIP taskbar:
+                // 336 DIP remains. Use real window layout, with only the work area supplied.
+                Call(w, "ApplyTabataWorkArea", 336.0);
+                Assert(d.MinHeight == 332 && d.ActualHeight > 430, "Work area changed the user's existing window size");
+                d.Height = d.MinHeight;
+                Drain();
+                Assert(Math.Abs(d.ActualHeight - 332) < 1.5 &&
+                    Tagged<Grid>(d, "TabataStageActions").Height == 36, "Compact native geometry did not apply");
+                AssertStageCardText(d, "Готов к запуску", "", exercise, "Работа", "00:20", "00:20");
+                Rect[] baseline = StageCardPositions(d, true);
+                TextBlock title = Tagged<TextBlock>(d, TabataNext + "Title");
+                Assert(title.FontSize == 22 && title.TextWrapping == TextWrapping.Wrap &&
+                    Convert.ToString(title.ToolTip) == exercise, "Compact work area lost readable exercise text");
+                Click(Tagged<Button>(d, "TabataToggle"));
+                AssertStageCardText(d, exercise, "Работа", "Отдых", "", "00:10", "00:20");
+                AssertStableStageCards(d, true, baseline);
+                Click(Tagged<Button>(d, "TabataToggle"));
+                Assert(((TabataTimerEngine)Get(w, "_tabataEngine")).Paused, "Compact pause button was not reachable");
+                Click(Tagged<Button>(d, "TabataReset"));
+                AssertStageCardText(d, "Готов к запуску", "", exercise, "Работа", "00:20", "00:20");
+                Call(w, "ApplyTabataWorkArea", 700.0);
+                Drain();
+                Assert(d.MinHeight == originalMinimum && Tagged<Grid>(d, "TabataStageActions").Height == 42,
+                    "Normal Tabata dimensions were not restored");
+                StageCardPositions(d, true);
+                Call(w, "ShowPomodoroWindow");
+                Drain();
+                Assert(Dialog(w) == d && d.MinHeight == 350 && Tagged<FrameworkElement>(d, "PomodoroRing").IsVisible,
+                    "Work-area policy leaked into Pomodoro");
+                Call(w, "ShowCountdownWindow");
+                Drain();
+                Assert(Dialog(w) == d && d.MinHeight == 540 && Tagged<FrameworkElement>(d, "CountdownDisplay").IsVisible,
+                    "Work-area policy leaked into Countdown");
             }
             finally { if (w != null) w.Close(); ForcedTabataDark = null; }
         });

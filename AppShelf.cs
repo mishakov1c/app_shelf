@@ -3814,7 +3814,7 @@ namespace AppShelf
         private ObservableCollection<TabItem> _orderedTimerTabs;
         private TimerTabDrag _timerTabDrag;
         private IntervalTimerFace _tabataFace, _pomodoroFace;
-        private TextBlock _tabataStage, _tabataClock, _tabataCounts;
+        private TextBlock _tabataStage, _tabataClock;
         private ProgressBar _tabataProgress;
         private Button _tabataToggle;
         private int _tabataSoundGeneration;
@@ -8955,15 +8955,21 @@ namespace AppShelf
         {
             if (_timersWindow == null)
             {
+                // The new timer window opens on its owner's display. Temporarily
+                // cap saved/default size during restore, not a user's later resize.
+                double initialCap = tab == "tabata" ? TabataHeightCap(TabataWorkAreaHeight(this)) : Double.PositiveInfinity;
                 Window dialog = new Window
                 {
                     Title = UiLanguage.T("AppShelf — Таймеры", "AppShelf — Timers"), Owner = this,
                     Width = tab == "countdown" ? 620 : Math.Max(560, Math.Min(968, SystemParameters.WorkArea.Width - 24)),
-                    Height = tab == "countdown" ? 560 : 350, MinWidth = 560, MinHeight = 350,
+                    Height = Math.Min(tab == "countdown" ? 560 : 350, initialCap), MinWidth = 560,
+                    MinHeight = Math.Min(350, initialCap), MaxHeight = initialCap,
                     WindowStartupLocation = WindowStartupLocation.CenterOwner
                 };
                 FluentUi.PrepareWindow(dialog);
+                if (!Double.IsPositiveInfinity(initialCap)) dialog.ClearValue(MaxHeightProperty);
                 _timersWindow = dialog;
+                TrackTabataWorkArea(dialog);
                 _timerTabs = new TabControl { Background = dialog.Background, Foreground = WhiteBrush,
                     BorderThickness = new Thickness(0), Margin = new Thickness(12, 8, 12, 8),
                     HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
@@ -9010,7 +9016,7 @@ namespace AppShelf
                     _pomodoroStage = null;
                     _pomodoroToggle = null;
                     _tabataTab = null;
-                    _tabataStage = _tabataClock = _tabataCounts = null;
+                    _tabataStage = _tabataClock = null;
                     _tabataProgress = null;
                     _tabataToggle = null;
                 };
@@ -9116,8 +9122,8 @@ namespace AppShelf
                 _tabataStage.Text = TabataStageName(stage) + (_tabataEngine.Paused ? UiLanguage.T(" · Пауза", " · Paused") : "");
                 TabataStagePalette palette = _tabataFace.TabataPalette;
                 _tabataStage.Foreground = stage == TabataStage.Prepare ? palette.Secondary : palette.Text;
-                _tabataCounts.Text = UiLanguage.T("Раунд ", "Round ") + _tabataEngine.Round + UiLanguage.T(" из ", " of ") + plan.Rounds +
-                    (plan.Cycles > 1 ? UiLanguage.T("\nЦикл ", "\nCycle ") + _tabataEngine.Cycle + UiLanguage.T(" из ", " of ") + plan.Cycles : "");
+                _tabataFace.SetTabataCount(UiLanguage.T("Раунд ", "Round ") + _tabataEngine.Round + UiLanguage.T(" из ", " of ") + plan.Rounds +
+                    (plan.Cycles > 1 ? UiLanguage.T("\nЦикл ", "\nCycle ") + _tabataEngine.Cycle + UiLanguage.T(" из ", " of ") + plan.Cycles : ""));
                 _tabataProgress.Foreground = stage == TabataStage.Work ? palette.Work : stage == TabataStage.Rest ? palette.Rest :
                     stage == TabataStage.CycleRest ? palette.CycleRest : stage == TabataStage.Complete ? palette.Text : palette.Prepare;
                 _tabataProgress.Maximum = plan.Rounds;
@@ -9314,6 +9320,7 @@ namespace AppShelf
             internal readonly Border Border;
             private readonly bool _isCurrent;
             private readonly TextBlock _caption, _type, _title, _footer;
+            private readonly RowDefinition _captionSlot = new RowDefinition();
             private readonly RowDefinition _typeSlot = new RowDefinition();
             private readonly RowDefinition _titleSlot = new RowDefinition();
             private readonly RowDefinition _footerSlot = new RowDefinition();
@@ -9327,7 +9334,7 @@ namespace AppShelf
                 content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 content.ColumnDefinitions.Add(new ColumnDefinition());
                 content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(20) });
+                content.RowDefinitions.Add(_captionSlot);
                 content.RowDefinitions.Add(_typeSlot);
                 content.RowDefinitions.Add(_titleSlot);
                 content.RowDefinitions.Add(_footerSlot);
@@ -9365,7 +9372,7 @@ namespace AppShelf
                     BorderBrush = current ? palette.Accent : palette.Line, BorderThickness = new Thickness(2) };
             }
 
-            internal void SetLayout(bool editing, bool stacked)
+            internal void SetLayout(bool editing, bool stacked, bool shortHeight)
             {
                 // A single metadata row leaves height for the editor even when
                 // its footer wraps in the narrowest supported window.
@@ -9373,9 +9380,10 @@ namespace AppShelf
                 // In the editor the current summary shares the type slot:
                 // Ready/Complete have a summary, but never an exercise type.
                 bool shareTypeSlot = editing && _isCurrent;
-                double lineHeight = editing ? 22 : stacked ? 24 : 26;
-                int lines = editing ? 2 : stacked ? 3 : 4;
+                double lineHeight = editing ? 22 : stacked || shortHeight ? 24 : 26;
+                int lines = editing || (stacked && shortHeight) ? 2 : stacked || shortHeight ? 3 : 4;
                 _title.FontSize = editing ? 19 : 22;
+                _captionSlot.Height = new GridLength(shortHeight ? 18 : 20);
                 _title.LineHeight = lineHeight;
                 _titleSlot.Height = new GridLength(lineHeight * lines);
                 _title.MaxHeight = lineHeight * lines;
@@ -9390,7 +9398,7 @@ namespace AppShelf
                 Grid.SetColumn(_footer, shareTypeSlot ? 1 : compactCaption ? 2 : 0);
                 Grid.SetColumnSpan(_footer, shareTypeSlot ? 2 : compactCaption ? 1 : 3);
                 _footer.Margin = new Thickness(shareTypeSlot ? 8 : 0, 0, 0, 0);
-                double padding = editing ? 4 : stacked ? 6 : 8;
+                double padding = editing ? 4 : shortHeight ? 3 : stacked ? 6 : 8;
                 Border.Padding = new Thickness(stacked ? 12 : 13, padding, stacked ? 12 : 13, padding);
             }
 
@@ -9472,7 +9480,9 @@ namespace AppShelf
             internal readonly TabataStagePalette TabataPalette;
             private readonly Grid _stageCards;
             private readonly TabataStageCard _currentCard, _nextCard;
-            private bool _editing;
+            private readonly Border _roundBadge;
+            private bool _editing, _shortWorkArea;
+            private string _tabataCountText = "";
             internal bool Editing { get { return _editing; } }
 
             internal IntervalTimerFace(string key, Brush accent, TabataStagePalette palette = null)
@@ -9537,6 +9547,7 @@ namespace AppShelf
                     badge.BorderBrush = palette.Line;
                     _commands.Tag = "TabataStageActions";
                 }
+                _roundBadge = badge;
                 SetColumn(badge, 2);
                 _heading.Children.Add(badge);
                 info.Children.Add(_heading);
@@ -9628,6 +9639,19 @@ namespace AppShelf
                 ArrangeFace();
             }
 
+            internal void SetShortWorkArea(bool shortArea)
+            {
+                if (_shortWorkArea == shortArea) return;
+                _shortWorkArea = shortArea;
+                ArrangeFace();
+            }
+
+            internal void SetTabataCount(string count)
+            {
+                _tabataCountText = count;
+                Count.Text = _shortWorkArea && !_editing ? count.Replace("\n", " · ") : count;
+            }
+
             internal void SetTabataStages(string current, string currentExercise, string summary,
                 string next, string nextExercise, string duration)
             {
@@ -9708,35 +9732,107 @@ namespace AppShelf
                 }
                 else
                 {
+                    bool shortHeight = _shortWorkArea && !_editing;
                     Stage.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-                    Stage.LineHeight = _editing || narrow ? 21 : 26;
-                    _heading.Height = 2 * Stage.LineHeight;
+                    Stage.LineHeight = shortHeight ? 19 : _editing || narrow ? 21 : 26;
+                    Stage.TextWrapping = shortHeight ? TextWrapping.NoWrap : TextWrapping.Wrap;
+                    Stage.TextTrimming = shortHeight ? TextTrimming.CharacterEllipsis : TextTrimming.None;
+                    _heading.Height = shortHeight ? 32 : 2 * Stage.LineHeight;
+                    _roundBadge.Width = shortHeight ? 190 : 124;
+                    _roundBadge.Padding = shortHeight ? new Thickness(8, 2, 8, 2) : new Thickness(12, 4, 12, 4);
+                    SetTabataCount(_tabataCountText);
+                    if (shortHeight)
+                    {
+                        // Preserve the 22-DIP exercise titles and avoid clipping the commands.
+                        Stage.FontSize = 16;
+                        _commands.Height = 36;
+                        _commands.Margin = new Thickness(0, 6, 0, 0);
+                    }
                     // Leave room for the existing exercise editor and its only scroller.
                     // In training view the full-size cards still stack at narrow widths.
                     bool stackStages = narrow && !_editing;
-                    _stageCards.Margin = new Thickness(0, _editing ? 4 : 8, 0, 0);
+                    _stageCards.Margin = new Thickness(0, _editing || shortHeight ? 4 : 8, 0, 0);
                     _stageCards.ColumnDefinitions[1].Width = new GridLength(stackStages ? 0 : 10);
                     _stageCards.ColumnDefinitions[2].Width = stackStages ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-                    _stageCards.RowDefinitions[1].Height = new GridLength(stackStages ? 8 : 0);
+                    _stageCards.RowDefinitions[1].Height = new GridLength(stackStages ? shortHeight ? 5 : 8 : 0);
                     _stageCards.RowDefinitions[2].Height = stackStages ? GridLength.Auto : new GridLength(0);
                     SetRow(_nextCard.Border, stackStages ? 2 : 0);
                     SetColumn(_nextCard.Border, stackStages ? 0 : 2);
-                    _currentCard.SetLayout(_editing, stackStages);
-                    _nextCard.SetLayout(_editing, stackStages);
+                    _currentCard.SetLayout(_editing, stackStages, shortHeight);
+                    _nextCard.SetLayout(_editing, stackStages, shortHeight);
                 }
             }
+        }
+
+        private const double TabataStackedMinHeight = 430;
+
+        private static double TabataHeightCap(double workAreaHeight)
+        {
+            return workAreaHeight > 0 && workAreaHeight < TabataStackedMinHeight
+                ? Math.Max(1, workAreaHeight - 4) : Double.PositiveInfinity;
+        }
+
+        private static double TabataWorkAreaHeight(Window window)
+        {
+            // Before SourceInitialized the timer is still being centered on its owner.
+            IntPtr handle = new WindowInteropHelper(window).Handle;
+            if (handle == IntPtr.Zero && window.Owner != null)
+                handle = new WindowInteropHelper(window.Owner).Handle;
+            if (handle != IntPtr.Zero)
+            {
+                Drawing.Rectangle screen, work;
+                HwndSource source = HwndSource.FromHwnd(handle);
+                if (source != null && source.CompositionTarget != null &&
+                    ShelfDisplayNative.GetBounds(ShelfDisplayNative.MonitorFor(handle), out screen, out work))
+                {
+                    double dips = source.CompositionTarget.TransformFromDevice.Transform(new Vector(0, work.Height)).Y;
+                    if (dips > 0 && !Double.IsInfinity(dips)) return dips;
+                }
+            }
+            return SystemParameters.WorkArea.Height;
+        }
+
+        private void TrackTabataWorkArea(Window dialog)
+        {
+            bool queued = false;
+            Action queue = delegate
+            {
+                if (queued || _timersWindow != dialog || _timerTabs == null ||
+                    _timerTabs.SelectedItem != _tabataTab || Dispatcher.HasShutdownStarted) return;
+                queued = true;
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(delegate
+                {
+                    queued = false;
+                    if (_timersWindow == dialog && _timerTabs != null && _timerTabs.SelectedItem == _tabataTab)
+                        UpdateTimerMinHeight();
+                }));
+            };
+            dialog.SourceInitialized += delegate { queue(); };
+            dialog.LocationChanged += delegate { queue(); };
+            dialog.DpiChanged += delegate { queue(); };
+        }
+
+        private void ApplyTabataWorkArea(double workAreaHeight)
+        {
+            double cap = TabataHeightCap(workAreaHeight);
+            _tabataFace.SetShortWorkArea(!Double.IsPositiveInfinity(cap));
+            // Only lower the forced minimum. Don't replace a size a user chose
+            // before moving to this display; the existing editor minimum is unchanged.
+            bool stacked = _tabataFace.ActualWidth > 0 && _tabataFace.ActualWidth < 680;
+            _timersWindow.MinHeight = _tabataFace.Editing ? 540 :
+                Math.Min(stacked ? TabataStackedMinHeight : 350, cap);
         }
 
         private void UpdateTimerMinHeight()
         {
             if (_timersWindow == null || _timerTabs == null) return;
-            IntervalTimerFace selected = _timerTabs.SelectedItem == _tabataTab ? _tabataFace :
-                _timerTabs.SelectedItem == _pomodoroTab ? _pomodoroFace : null;
-            // Leave enough height for stacked Tabata cards and the original
-            // readable ring. This is independent of the running phase.
-            bool stackedTabata = selected != null && selected == _tabataFace &&
-                selected.ActualWidth > 0 && selected.ActualWidth < 680;
-            _timersWindow.MinHeight = selected == null || selected.Editing ? 540 : stackedTabata ? 430 : 350;
+            if (_timerTabs.SelectedItem == _tabataTab && _tabataFace != null)
+            {
+                ApplyTabataWorkArea(TabataWorkAreaHeight(_timersWindow));
+                return;
+            }
+            bool pomodoro = _timerTabs.SelectedItem == _pomodoroTab && _pomodoroFace != null;
+            _timersWindow.MinHeight = !pomodoro || _pomodoroFace.Editing ? 540 : 350;
         }
 
         private Grid IntervalPage(IntervalTimerFace face, Border card)
@@ -9775,7 +9871,6 @@ namespace AppShelf
             };
             _tabataStage = _tabataFace.Stage;
             _tabataClock = _tabataFace.Clock;
-            _tabataCounts = _tabataFace.Count;
             _tabataProgress = new ProgressBar { Height = 3, Margin = new Thickness(0, 3, 0, 0), Background = palette.Line };
             System.Windows.Automation.AutomationProperties.SetName(_tabataProgress, UiLanguage.T("Завершённые раунды", "Completed rounds"));
             _tabataFace.Badge.Children.Add(_tabataProgress);
