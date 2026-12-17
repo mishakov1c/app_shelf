@@ -684,21 +684,23 @@ public static class WeatherTests
                     "Offline forecast was not labeled as saved");
             } finally { window.Close(); }
         });
-        Case("transfer failures do not write full logs, malformed data remains diagnostic", delegate {
+        Case("transfer failures log bounded reasons, malformed data remains diagnostic", delegate {
             MainWindow window = Window();
             try {
                 if (File.Exists(ConfigStore.LogPath)) File.Delete(ConfigStore.LogPath);
                 requests[0].SetException(new InvalidOperationException("response",
                     new System.Net.WebException("incomplete HTTP body", System.Net.WebExceptionStatus.ConnectionClosed)));
                 Drain();
-                Assert(!File.Exists(ConfigStore.LogPath), "Expected transfer failure wrote a full log");
+                string transfer = File.ReadAllText(ConfigStore.LogPath);
+                Assert(transfer.Contains("web:ConnectionClosed") && !transfer.Contains("incomplete HTTP body") &&
+                    !transfer.Contains("System.Net.WebException"), "Expected transfer lost its safe reason or leaked the raw exception");
                 Assert(Get(window, "_lastWeatherError") != null, "Expected transfer error was hidden from UI");
                 ((Dictionary<string,DateTime>)Get(window, "_metWeatherRequests"))["A"] = DateTime.UtcNow.AddHours(-4);
                 Call(window, "RefreshWeather");
                 requests[1].SetException(UnexpectedWeatherError()); Drain();
                 string log = File.ReadAllText(ConfigStore.LogPath);
-                Assert(log.Contains("malformed-json-diagnostic-marker") && log.Contains("InvalidDataException") &&
-                    log.Contains("metno") && log.Contains("UnexpectedWeatherError"),
+                Assert(log.Contains("invalid-response") && !log.Contains("malformed-json-diagnostic-marker") &&
+                    log.Contains("InvalidDataException") && log.Contains("metno") && log.Contains("UnexpectedWeatherError"),
                     "Unexpected data error lost detailed diagnostics/stack");
             } finally { window.Close(); }
         });
@@ -1003,7 +1005,7 @@ public static class WeatherTests
                 }
                 Assert(requests.Count == 3, "Context refresh did not request exactly one update");
                 requests[2].SetException(new System.Net.WebException("offline", System.Net.WebExceptionStatus.ConnectFailure)); Drain();
-                Assert(CardText(w).Contains("-9 °C") && CardText(w).Contains("сохранено"), "Offline cache presented as live or lost");
+                Assert(CardText(w).Contains("-9 °C") && CardText(w).Contains("не обновлено"), "Offline cache presented as live or lost");
                 Assert(WeatherCard(w).Background.Opacity == tint && WeatherCard(w).Opacity == 1, "Offline refresh lost widget tint");
                 CheckPlace(w, "B");
                 Set(w, "_lastWeatherSavedUtc", DateTime.UtcNow.AddHours(-25)); Call(w, "UpdateForecastWindow");

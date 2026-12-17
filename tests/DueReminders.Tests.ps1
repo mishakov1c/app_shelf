@@ -1701,6 +1701,31 @@ public static class DueReminderTests
             "Errors must be bounded and preserve last success");
         Assert(!String.Join(" ",state.Errors).Contains("private")&&!String.Join(" ",state.Errors).Contains("hidden.test"),
             "Raw exception details leaked to status");
+        string timeout = UiLanguage.T("Превышено время ожидания", "Request timed out");
+        Assert(MainWindow.SafeReminderSyncError(new TimeoutException("локализовано")) == timeout &&
+            MainWindow.SafeReminderSyncError(new IOException("wrapper", new System.Net.WebException("local", System.Net.WebExceptionStatus.Timeout))) == timeout &&
+            MainWindow.SafeReminderSyncError(new IOException("Cloud request timed out.")) == timeout,
+            "Typed or legacy timeout classification failed");
+        string statusFile = Path.Combine(ConfigStore.DirectoryPath,"reminders-sync-status.json");
+        string backup = statusFile + ".audit-preserved";
+        File.Move(statusFile, backup);
+        Directory.CreateDirectory(statusFile);
+        try
+        {
+            string diagnosticAnchor = "Could not save local sync status. Stage=publish-status; category=";
+            string beforeLog = File.Exists(ConfigStore.LogPath) ? File.ReadAllText(ConfigStore.LogPath) : "";
+            for (int repeat=0; repeat<3; repeat++)
+                ReminderSyncHealth.Record(null,new IOException("HTTP 403 hidden.test/private"));
+            string delta = File.ReadAllText(ConfigStore.LogPath).Substring(beforeLog.Length);
+            Assert(delta.Contains(diagnosticAnchor) && delta.IndexOf(diagnosticAnchor) == delta.LastIndexOf(diagnosticAnchor) &&
+                !delta.Contains("hidden.test") && !delta.Contains(ConfigStore.DirectoryPath),
+                "Status publish failure log is not bounded/redacted");
+        }
+        finally
+        {
+            Directory.Delete(statusFile);
+            File.Move(backup, statusFile);
+        }
         ReminderSyncHealth.Pause(false);
         pass.MorePending=true;
         ReminderSyncHealth.Record(pass,null);

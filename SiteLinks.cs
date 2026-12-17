@@ -129,7 +129,7 @@ namespace AppShelf
             request.UserAgent = "AppShelf/2.6 (favicon)";
             // ReadWriteTimeout alone restarts on each read and does not bound a trickle response.
             using (Timer deadline = new Timer(delegate { request.Abort(); }, null, timeout, Timeout.Infinite))
-            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+            using (HttpWebResponse response = OpenIconResponse(request))
             {
                 Uri final = response.ResponseUri;
                 responseAddress = final;
@@ -153,6 +153,18 @@ namespace AppShelf
                     }
                     return output.Length == 0 ? null : output.ToArray();
                 }
+            }
+        }
+
+        private static HttpWebResponse OpenIconResponse(HttpWebRequest request)
+        {
+            try { return (HttpWebResponse)request.GetResponse(); }
+            catch (WebException failure)
+            {
+                // GetResponse can throw before its caller's successful-response
+                // using block has acquired a response; it is still ours to close.
+                if (failure.Response != null) failure.Response.Close();
+                throw;
             }
         }
 

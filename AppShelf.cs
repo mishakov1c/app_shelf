@@ -1,4 +1,4 @@
-// AppShelf - native WPF launcher for Windows.
+﻿// AppShelf - native WPF launcher for Windows.
 // Compatible with C# 5 / .NET Framework 4.8 and .NET 8 WPF.
 using System;
 using System.Collections.Generic;
@@ -2544,6 +2544,20 @@ namespace AppShelf
         private const int WeatherTimeoutMilliseconds = 9000;
         private const int MaxWeatherJsonBytes = 2 * 1024 * 1024;
 
+        // An exception may outlive its HTTP response. Capture the number while
+        // we own the response; error presentation never needs its headers/body.
+        private const string HttpStatusKey = "AppShelf.HttpStatusCode";
+
+        internal static int? WeatherHttpStatus(WebException error)
+        {
+            int? captured = error.Data[HttpStatusKey] as int?;
+            if (captured.HasValue) return captured;
+            var live = error.Response as HttpWebResponse;
+            if (live == null) return null;
+            try { return (int)live.StatusCode; }
+            catch (ObjectDisposedException) { return null; }
+        }
+
         private static async Task<T> ReadJson<T>(string url, string stage, bool allowTlsRetry = true)
         {
             using (CancellationTokenSource timeout = new CancellationTokenSource(WeatherTimeoutMilliseconds))
@@ -2700,36 +2714,32 @@ namespace AppShelf
                 }
                 catch (WebException ex)
                 {
-                    if (ex.Status == WebExceptionStatus.Timeout)
+                    int? status = WeatherHttpStatus(ex);
+                    if (status.HasValue) ex.Data[HttpStatusKey] = status.Value;
+                    using (WebResponse ownedErrorResponse = ex.Response)
                     {
-                        if (ex.Response != null) ex.Response.Dispose();
-                        throw new TimeoutException(stage + UiLanguage.T(": превышено время ожидания (9 с).", ": request timed out (9 s)."), ex);
-                    }
-                    HttpWebResponse response = ex.Response as HttpWebResponse;
-                    // HttpWebRequest exposes 304 as ProtocolError on .NET Framework.
-                    if (metNorway && response != null &&
-                        response.StatusCode == HttpStatusCode.NotModified && cachedMet != null)
-                    {
-                        using (response)
+                        if (ex.Status == WebExceptionStatus.Timeout)
+                            throw new TimeoutException(stage + UiLanguage.T(": превышено время ожидания (9 с).", ": request timed out (9 s)."), ex);
+
+                        // .NET Framework exposes a conditional 304 as ProtocolError.
+                        if (metNorway && status == (int)HttpStatusCode.NotModified && cachedMet != null)
                         {
-                            if (response.ResponseUri == null ||
-                                response.ResponseUri.Scheme != Uri.UriSchemeHttps)
+                            if (ownedErrorResponse.ResponseUri == null ||
+                                ownedErrorResponse.ResponseUri.Scheme != Uri.UriSchemeHttps)
                                 throw new InvalidDataException(stage + UiLanguage.T(": ответ 304 получен не по HTTPS.", ": 304 response was not received over HTTPS."));
                             T unchanged = ParseMetCachedJson<T>(cachedMet.Body, stage);
                             token.ThrowIfCancellationRequested();
                             MetHttpResponseCache.Save(url, cachedMet.Body,
-                                response.Headers[HttpResponseHeader.LastModified],
-                                response.Headers[HttpResponseHeader.Expires], cachedMet);
+                                ownedErrorResponse.Headers[HttpResponseHeader.LastModified],
+                                ownedErrorResponse.Headers[HttpResponseHeader.Expires], cachedMet);
                             return unchanged;
                         }
+                        retryTls = allowTlsRetry && ex.Status == WebExceptionStatus.SecureChannelFailure &&
+                            NetworkTls.RetryWithTls12();
+                        if (!retryTls)
+                            throw new InvalidOperationException(stage + ": " + (status.HasValue
+                                ? "HTTP " + status.Value.ToString(CultureInfo.InvariantCulture) : ex.Status.ToString()), ex);
                     }
-                    retryTls = allowTlsRetry && ex.Status == WebExceptionStatus.SecureChannelFailure &&
-                        NetworkTls.RetryWithTls12();
-                    string detail = response == null ? ex.Message : "HTTP " + (int)response.StatusCode + " " + response.StatusDescription;
-                    // RefreshWeather classifies this error after the response has been disposed.
-                    if (response != null) ex.Data["AppShelf.HttpStatusCode"] = (int)response.StatusCode;
-                    if (response != null) response.Dispose();
-                    if (!retryTls) throw new InvalidOperationException(stage + ": " + detail, ex);
                 }
             }
             if (retryTls) return ReadJsonWorker<T>(url, stage, false, token);
@@ -3883,10 +3893,9 @@ namespace AppShelf
         private string _lastWeatherCity;
         private string _lastWeatherError;
         private string _lastWeatherProvider;
-        // Expected HTTPS certificate/handshake failures get one short diagnostic
-        // per city, provider and reason during a session, not a stack on every poll.
-        private readonly HashSet<string> _loggedWeatherTlsFailures =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private Func<string, string, Task<WeatherSnapshot>> _weatherForecastFetcher;
+        private readonly HashSet<string> _weatherLoggedReasons = new HashSet<string>(StringComparer.Ordinal);
+        private DateTime _weatherLogWindowUtc;
         private string _weatherSettingsCity;
         private string _weatherSettingsProvider;
         private bool _weatherSettingsVisible;
@@ -5965,77 +5974,110 @@ namespace AppShelf
         private static bool IsExpectedWeatherNetworkFailure(Exception error, out bool tlsFailure)
         {
             tlsFailure = false;
-            for (Exception current = error; current != null; current = current.InnerException)
+            foreach (Exception current in WeatherCauses(error))
             {
-                if (current is TimeoutException) return true;
                 if (current is System.Security.Authentication.AuthenticationException)
-                {
-                    tlsFailure = true;
+                { tlsFailure = true; return true; }
+                if (current is TimeoutException || current is OperationCanceledException || current is SocketException)
                     return true;
-                }
-                WebException web = current as WebException;
+                var web = current as WebException;
                 if (web == null) continue;
-                if (web.Status == WebExceptionStatus.SecureChannelFailure ||
-                    web.Status == WebExceptionStatus.TrustFailure)
-                {
-                    tlsFailure = true;
-                    return true;
-                }
-                switch (web.Status)
-                {
-                    case WebExceptionStatus.Timeout:
-                    case WebExceptionStatus.NameResolutionFailure:
-                    case WebExceptionStatus.ProxyNameResolutionFailure:
-                    case WebExceptionStatus.ConnectFailure:
-                    case WebExceptionStatus.ConnectionClosed:
-                    case WebExceptionStatus.ReceiveFailure:
-                    case WebExceptionStatus.SendFailure:
-                    case WebExceptionStatus.KeepAliveFailure:
-                    case WebExceptionStatus.RequestCanceled:
-                        return true;
-                    case WebExceptionStatus.ProtocolError:
-                        HttpWebResponse response = web.Response as HttpWebResponse;
-                        int? status = web.Data["AppShelf.HttpStatusCode"] as int?;
-                        if (!status.HasValue && response != null)
-                        {
-                            try { status = (int)response.StatusCode; }
-                            catch (ObjectDisposedException) { }
-                        }
-                        if (status == 408 || status == 429 || status >= 500)
-                            return true;
-                        break;
-                }
+                tlsFailure = web.Status == WebExceptionStatus.SecureChannelFailure || web.Status == WebExceptionStatus.TrustFailure;
+                return true;
             }
             return false;
         }
 
+        // Follow AggregateException as well as standard InnerException chains.
+        // Limit the walk so a malformed diagnostic cannot stall the UI.
+        private static IEnumerable<Exception> WeatherCauses(Exception error)
+        {
+            var pending = new Queue<Exception>();
+            if (error != null) pending.Enqueue(error);
+            for (int visited = 0; pending.Count != 0 && visited < 32; visited++)
+            {
+                var current = pending.Dequeue();
+                yield return current;
+                var aggregate = current as AggregateException;
+                if (aggregate != null)
+                {
+                    for (int index = 0; index < Math.Min(32, aggregate.InnerExceptions.Count); index++)
+                        pending.Enqueue(aggregate.InnerExceptions[index]);
+                }
+                else if (current.InnerException != null) pending.Enqueue(current.InnerException);
+            }
+        }
+
         private static string WeatherErrorText(Exception error)
         {
-            // Read nested causes: the weather client wraps the original WebException.
-            for (Exception current = error; current != null; current = current.InnerException)
+            string ignored;
+            return DescribeWeatherFailure(error, out ignored);
+        }
+
+        private static string DescribeWeatherFailure(Exception error, out string reason)
+        {
+            bool invalid = false;
+            foreach (Exception current in WeatherCauses(error))
             {
-                if (current is TimeoutException) return UiLanguage.T("тайм-аут запроса", "request timed out");
-                WebException web = current as WebException;
-                if (web == null) continue;
-                if (web.Status == WebExceptionStatus.SecureChannelFailure)
-                    return UiLanguage.T("ошибка TLS/HTTPS", "TLS/HTTPS error");
-                if (web.Status == WebExceptionStatus.TrustFailure)
-                    return UiLanguage.T("неверный сертификат HTTPS", "invalid HTTPS certificate");
-                if (web.Status == WebExceptionStatus.NameResolutionFailure)
-                    return UiLanguage.T("ошибка DNS", "DNS error");
-                if (web.Status == WebExceptionStatus.ConnectFailure)
-                    return UiLanguage.T("нет соединения с сервисом", "cannot connect to service");
-                if (web.Status == WebExceptionStatus.Timeout)
-                    return UiLanguage.T("тайм-аут HTTPS", "HTTPS timeout");
-                if (web.Status == WebExceptionStatus.ProtocolError)
+                if (current is TimeoutException)
+                { reason = "timeout"; return UiLanguage.T("тайм-аут запроса", "request timed out"); }
+                if (current is OperationCanceledException)
+                { reason = "canceled"; return UiLanguage.T("запрос отменён", "request canceled"); }
+                if (current is System.Security.Authentication.AuthenticationException)
+                { reason = "tls"; return UiLanguage.T("ошибка TLS/HTTPS", "TLS/HTTPS error"); }
+                var web = current as WebException;
+                if (web != null)
                 {
-                    HttpWebResponse response = web.Response as HttpWebResponse;
-                    if (response != null) return "HTTP " + (int)response.StatusCode;
+                    reason = "web:" + web.Status;
+                    switch (web.Status)
+                    {
+                        case WebExceptionStatus.SecureChannelFailure:
+                            return UiLanguage.T("ошибка TLS/HTTPS", "TLS/HTTPS error");
+                        case WebExceptionStatus.TrustFailure:
+                            return UiLanguage.T("неверный сертификат HTTPS", "invalid HTTPS certificate");
+                        case WebExceptionStatus.NameResolutionFailure:
+                        case WebExceptionStatus.ProxyNameResolutionFailure:
+                            return UiLanguage.T("ошибка DNS", "DNS error");
+                        case WebExceptionStatus.Timeout:
+                            return UiLanguage.T("тайм-аут запроса", "request timed out");
+                        case WebExceptionStatus.RequestCanceled:
+                            return UiLanguage.T("запрос отменён", "request canceled");
+                        case WebExceptionStatus.ProtocolError:
+                            int? code = WeatherClient.WeatherHttpStatus(web);
+                            if (!code.HasValue)
+                                return UiLanguage.T("ошибка HTTP, код недоступен", "HTTP error, status unavailable");
+                            reason = "http:" + code.Value.ToString(CultureInfo.InvariantCulture);
+                            if (code == 429)
+                                return UiLanguage.T("слишком много запросов (HTTP 429)", "rate limit (HTTP 429)");
+                            return "HTTP " + code.Value.ToString(CultureInfo.InvariantCulture);
+                        default:
+                            return UiLanguage.T("нет соединения с сервисом", "cannot connect to service");
+                    }
                 }
-                return UiLanguage.T("сбой HTTPS: ", "HTTPS failure: ") + web.Status;
+                if (current is SocketException)
+                { reason = "socket"; return UiLanguage.T("нет соединения с сервисом", "cannot connect to service"); }
+                invalid |= current is InvalidDataException || current is System.Runtime.Serialization.SerializationException ||
+                    current is FormatException || current is System.Xml.XmlException;
             }
-            string message = error.Message ?? UiLanguage.T("неизвестная ошибка", "unknown error");
-            return message.Length <= 72 ? message : message.Substring(0, 69) + "…";
+            reason = invalid ? "invalid-response" : "unexpected";
+            return invalid ? UiLanguage.T("некорректный ответ сервиса", "invalid service response") :
+                UiLanguage.T("прогноз недоступен", "forecast unavailable");
+        }
+
+        private void LogWeatherFailure(Exception error, string provider, string reason)
+        {
+            DateTime now = DateTime.UtcNow;
+            if (now - _weatherLogWindowUtc >= TimeSpan.FromHours(1) || now < _weatherLogWindowUtc)
+            {
+                _weatherLogWindowUtc = now;
+                _weatherLoggedReasons.Clear();
+            }
+            // Small fixed budget and no server messages, URLs, bodies or user data.
+            if (_weatherLoggedReasons.Count >= 12 || !_weatherLoggedReasons.Add(provider + "|" + reason)) return;
+            string diagnostic = "Weather [" + provider + "] " + reason;
+            if ((reason == "unexpected" || reason == "invalid-response") && error != null)
+                diagnostic += " " + error.GetType().FullName + "\n" + (error.StackTrace ?? "");
+            ConfigStore.Log(new InvalidOperationException(diagnostic));
         }
 
         private bool WeatherMatchesSettings(string city)
@@ -6287,6 +6329,11 @@ namespace AppShelf
 
         private async void RefreshWeather()
         {
+            await RefreshWeatherCore();
+        }
+
+        private async Task RefreshWeatherCore()
+        {
             SynchronizeWeatherSettings();
             if (_weatherPending || !_config.ShowWeather) { UpdateForecastWindow(); return; }
             string city = _weatherSettingsCity;
@@ -6300,6 +6347,8 @@ namespace AppShelf
                 else _weather.Text = UiLanguage.T("MET Norway: ожидаем интервал обновления", "MET Norway: waiting for refresh interval");
                 _weather.ToolTip = (_lastWeather != null ? _lastWeather.Summary() + "\n" : "") +
                     (_lastWeatherIsCached ? UiLanguage.T("Сохранённые данные. ", "Cached data. ") : "") +
+                    (String.IsNullOrWhiteSpace(_lastWeatherError) ? "" :
+                        UiLanguage.T("Не удалось обновить: ", "Could not refresh: ") + _lastWeatherError + ".\n") +
                     UiLanguage.T("MET Norway: следующий запрос для этого города не раньше ", "MET Norway: next request for this city no earlier than ") +
                     previousRequest.AddHours(3).ToLocalTime().ToString("dd.MM HH:mm") + ".";
                 // A warm restart should poll when the remaining cooldown ends,
@@ -6330,7 +6379,9 @@ namespace AppShelf
             UpdateForecastWindow();
             try
             {
-                WeatherSnapshot current = await WeatherClient.GetForecast(city, provider);
+                WeatherSnapshot current = _weatherForecastFetcher == null
+                    ? await WeatherClient.GetForecast(city, provider) : await _weatherForecastFetcher(city, provider);
+                if (current == null) throw new InvalidDataException("Weather forecast missing.");
                 if (WeatherRequestIsCurrent(revision))
                 {
                     DateTime savedUtc = DateTime.UtcNow;
@@ -6347,23 +6398,11 @@ namespace AppShelf
             {
                 if (WeatherRequestIsCurrent(revision))
                 {
-                    bool tlsFailure;
-                    bool expectedNetworkFailure = IsExpectedWeatherNetworkFailure(ex, out tlsFailure);
-                    if (!expectedNetworkFailure)
-                        ConfigStore.Log(new InvalidOperationException(
-                            UiLanguage.T("Ошибка погоды для '", "Weather error for '") + city + "' (" + provider + ")", ex));
-                    else if (tlsFailure)
-                    {
-                        string reason = WeatherErrorText(ex);
-                        string key = city + "|" + provider + "|" + reason;
-                        if (_loggedWeatherTlsFailures.Add(key))
-                            ConfigStore.Log(new InvalidOperationException(
-                                UiLanguage.T("Погода: проблема TLS/HTTPS для '", "Weather: TLS/HTTPS issue for '") + city +
-                                "' (" + provider + "): " + reason + "."));
-                    }
+                    string reason;
+                    _lastWeatherError = DescribeWeatherFailure(ex, out reason);
+                    LogWeatherFailure(ex, provider, reason);
                     _lastWeatherCity = city;
                     _lastWeatherProvider = provider;
-                    _lastWeatherError = WeatherErrorText(ex);
                     if (_lastWeather != null && WeatherDiskCache.IsFresh(_lastWeatherSavedUtc, DateTime.UtcNow))
                     {
                         _lastWeatherIsCached = true;
@@ -6374,9 +6413,7 @@ namespace AppShelf
                         ResetWeatherSnapshot();
                         _weather.Text = UiLanguage.T("Погода: ", "Weather: ") + _lastWeatherError;
                         _weather.ToolTip = UiLanguage.T("Ошибка получения погоды: ", "Could not fetch weather: ") + _lastWeatherError +
-                            (expectedNetworkFailure
-                                ? UiLanguage.T("\nПовтори обновление позже.", "\nTry refreshing later.")
-                                : UiLanguage.T("\nПодробности: ", "\nDetails: ") + ConfigStore.LogPath) +
+                            UiLanguage.T("\nСледующее обновление по расписанию.", "\nThe next update will run as scheduled.") +
                             UiLanguage.T("\nНажми для прогноза или открой настройки правой кнопкой.", "\nClick for the forecast or right-click for settings.");
                     }
                     UpdateForecastWindow();

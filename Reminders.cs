@@ -21,6 +21,7 @@ namespace AppShelf
     internal sealed class ReminderSyncHealth
     {
         private static readonly object Gate = new object();
+        private static long nextWriteDiagnostic;
         [DataMember] internal bool Paused;
         [DataMember] internal long LastSuccessUtc;
         [DataMember] internal string[] Errors;
@@ -49,23 +50,29 @@ namespace AppShelf
             }
         }
 
-        private static void Update(Action<ReminderSyncHealth> change)
+        private static void Update(Action<ReminderSyncHealth> change, Action<string> progress = null)
         {
             lock (Gate)
             {
                 var state = Read();
                 change(state);
+                if (progress != null) progress("prepare-directory");
                 Directory.CreateDirectory(ConfigStore.DirectoryPath);
                 string temp = StatePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try
                 {
+                    if (progress != null) progress("open-temp");
                     using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     {
+                        if (progress != null) progress("write-temp");
                         new DataContractJsonSerializer(typeof(ReminderSyncHealth)).WriteObject(stream, state);
+                        if (progress != null) progress("flush-temp");
                         stream.Flush(true);
                     }
+                    if (progress != null) progress("publish-status");
                     if (File.Exists(StatePath)) File.Replace(temp, StatePath, null);
                     else File.Move(temp, StatePath);
+                    if (progress != null) progress("cleanup-temp");
                 }
                 finally { if (File.Exists(temp)) File.Delete(temp); }
             }
@@ -80,6 +87,7 @@ namespace AppShelf
 
         internal static void Record(ReminderSyncPassResult pass, Exception error)
         {
+            string stage = "prepare-status";
             try
             {
                 Update(delegate(ReminderSyncHealth state)
@@ -96,9 +104,22 @@ namespace AppShelf
                         MainWindow.SafeReminderSyncError(error));
                     if (errors.Count > 5) errors.RemoveRange(5, errors.Count - 5);
                     state.Errors = errors.ToArray();
-                });
+                }, value => stage = value);
             }
-            catch (Exception) { ConfigStore.Log(new IOException("Could not save local sync status.")); }
+            catch (Exception failure) { LogWriteFailure(stage, failure); }
+        }
+
+        private static void LogWriteFailure(string stage, Exception error)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            lock (Gate)
+            {
+                if (now < nextWriteDiagnostic) return;
+                nextWriteDiagnostic = now + 300 * System.Diagnostics.Stopwatch.Frequency;
+            }
+            string category = error is UnauthorizedAccessException || error is System.Security.SecurityException ? "access-denied" :
+                error is IOException ? "io" : error is SerializationException ? "serialization" : "other";
+            ConfigStore.Log(new IOException("Could not save local sync status. Stage=" + stage + "; category=" + category + "."));
         }
     }
 
@@ -5276,6 +5297,12 @@ namespace AppShelf
         internal static string SafeReminderSyncError(Exception error)
         {
             if (error is YandexOAuthException) return YandexOAuthMessage(error);
+            for (Exception current = error; current != null; current = current.InnerException)
+            {
+                var web = current as System.Net.WebException;
+                if (current is TimeoutException || (web != null && web.Status == System.Net.WebExceptionStatus.Timeout))
+                    return UiLanguage.T("Превышено время ожидания", "Request timed out");
+            }
             string message = error.Message ?? "";
             var match = System.Text.RegularExpressions.Regex.Match(message, @"HTTP (\d{3})");
             if (match.Success)
