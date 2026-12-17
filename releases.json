@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.15",
+      "body": "### Русский\r\n- F11: полноэкранное окно сохраняет порядок, группировку и доступ к плиткам. Выход по Escape восстанавливает размеры и положение окна.\r\n- Компактный и мини-режимы, новые иконки и индивидуальный вес подходов сохранены. Для обмена подходит PocketHub 0.50.0-beta.23.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2148352,
+          "digest": "sha256:b35e6afe907771610678c25a1e16d5a1996053abf4537f9d5eeb3aa89bca45f0",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.15/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23676,
+          "digest": "sha256:60a00323dd60adc9eccc40fef204c2ad90dfce77edd5c4d58cb33abee569c671",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.15/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21083,
+          "digest": "sha256:57a85c7c6f7d0ac8101c9aca5dbc628a14f19a636f81864c03a47dd71e56e6b0",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.15/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.14",
       "body": "### Русский\r\n- Дневник тренировок: повторы и необязательный вес теперь редактируются для каждого подхода. При добавлении подставляется вес предыдущего подхода. Доступны запятая и точка, до трёх знаков после разделителя. Повторение сохраняет каждый вес, а удаление подхода не сдвигает вес на соседний.\r\n- «Прогресс»: график максимального веса по дням, рекорд за всё время с датой и объём по упражнению за тренировку и за 30 дней. Подходы без веса учитываются только в повторах.\r\n- Существующий дневник v1 не конвертируется. Перед первой записью поверх непустой истории сохраняется её точная локальная копия. Для совместной проверки обмена установите PocketHub 0.50.0-beta.23.\r\n- Иконки компактного и мини-режимов заменены на оригинальные векторные контуры Lucide: напоминания (`bell`), таймеры (`timer`), музыка (`music`), подборки (`folder-plus`), дневник тренировок (`dumbbell`), перемещение окна (`grip-vertical`), закрепление (`pin`/`pin-off`), дополнительное меню (`ellipsis`), основной режим (`maximize-2`), скрытие в трей (`minus`), управление музыкой (`skip-back`, `play`, `pause`, `skip-forward`). Для индикаторов и переходов добавлены `cloud` и `arrow-up-right`.\r\n- Общие ресурсы WPF `Geometry`/`Path` используют единую сетку 24×24, толщину линий 2 и скруглённые окончания и соединения; иконки монохромные и следуют светлой и тёмной темам. Области нажатия инструментов — не менее 32×32 DIP, кнопок окна — не менее 24×24 DIP.\r\n- Наведение и нажатие показывают мягкую скруглённую подложку вместо яркой заливки; активное закрепление и клавиатурный фокус остаются различимыми, недоступные кнопки приглушены. Добавлены уведомления о лицензиях Lucide (ISC) и Feather (MIT).\r\n- Функциональность кнопок, состав и порядок элементов, переключение режимов, прямоугольные контуры окон, данные и синхронизация не изменены.\r\n\r\n### English\r\n- The workout diary now edits reps and optional weight per set. Adding a set suggests the previous weight. Use a comma or a dot and up to three decimal places. Repeat keeps each weight; removing a set keeps the rest paired correctly.\r\n- Progress includes daily peak loads, a dated all-time record and exercise volume per session and over 30 days. Unweighted sets count towards reps only.\r\n- The v1 journal needs no conversion. An exact local snapshot precedes the first write to existing history. For paired testing install PocketHub 0.50.0-beta.23.\r\n- Compact and Mini mode icons now use original Lucide vector contours: reminders (`bell`), timers (`timer`), music (`music`), collections (`folder-plus`), workout journal (`dumbbell`), window drag (`grip-vertical`), pinning (`pin`/`pin-off`), more menu (`ellipsis`), main mode (`maximize-2`), hide to tray (`minus`), and music controls (`skip-back`, `play`, `pause`, `skip-forward`). Added `cloud` and `arrow-up-right` for indicators and navigation.\r\n- Shared WPF `Geometry`/`Path` resources use one 24×24 grid, stroke width 2, and rounded caps and joins; icons are monochrome and follow light and dark themes. Tool hit targets are at least 32×32 DIP and window buttons at least 24×24 DIP.\r\n- Hover and press show a soft rounded surface instead of a bright fill; active pinning and keyboard focus remain distinct, and disabled buttons are muted. Added Lucide (ISC) and Feather (MIT) license notices.\r\n- Button functionality, element composition and order, mode switching, rectangular window contours, data and synchronization are unchanged.",
       "draft": false,
