@@ -111,24 +111,39 @@ internal static class ShoppingUpgradeProbe
                     Module(owner, true);
                     Check((bool)flag.GetValue(Load()) && menu.Visibility == Visibility.Visible, "Setting did not persist or reveal Tools entry");
                     var list = OpenList(owner, menu);
-                    var add = Find<Button>(list, b => (b.Content as string) == "+ Список" || (b.Content as string) == "+ List");
+                    var add = Find<Button>(list, b => System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "Shopping.NewList");
                     Check(add != null, "Shopping tool lacks Add list");
+                    string createFailure = null;
                     list.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate {
                         var edit = list.OwnedWindows.Cast<Window>().SingleOrDefault(w => w.IsVisible);
-                        if (edit == null) return;
-                        var title = Find<TextBox>(edit, _ => true);
-                        var save = Find<Button>(edit, b => (b.Content as string) == "Сохранить" || (b.Content as string) == "Save");
-                        if (title != null && save != null) { title.Text = "Synthetic pantry"; save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
-                        if (edit.IsVisible) edit.Close();
+                        if (edit == null) { createFailure = "Add list did not open a dialog"; return; }
+                        try
+                        {
+                            var title = Find<TextBox>(edit, b => System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "Shopping.DialogName");
+                            var create = Find<Button>(edit, b => System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "Shopping.DialogAccept");
+                            if (title == null || create == null || !create.IsEnabled)
+                            { createFailure = "Create dialog is missing its enabled primary action or title field"; return; }
+                            title.Text = "Synthetic pantry";
+                            create.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            if (edit.IsVisible) createFailure = "Create did not accept a nonempty list name";
+                        }
+                        catch (Exception error) { createFailure = error.Message; }
+                        finally { if (edit.IsVisible) edit.Close(); }
                     }));
                     add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    var item = Find<TextBox>(list, x => { var name = System.Windows.Automation.AutomationProperties.GetName(x); return name == "Название элемента" || name == "Item title"; });
-                    Check(item != null, "Missing item editor");
+                    Check(createFailure == null, "Create list failed: " + createFailure);
+                    Check(File.Exists(local) && File.ReadAllText(local).Contains("Synthetic pantry"),
+                        "Create dialog did not persist the list in the candidate profile");
+                    list.UpdateLayout();
+                    var item = Find<TextBox>(list, x => System.Windows.Automation.AutomationProperties.GetAutomationId(x) == "Shopping.QuickName");
+                    Check(item != null && item.IsVisible && item.IsEnabled, "Created list did not enable its item editor");
                     item.Text = "Synthetic rice";
-                    item.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(item), 0, Key.Enter)
-                        { RoutedEvent = Keyboard.KeyDownEvent });
+                    var enter = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(item), 0, Key.Enter)
+                        { RoutedEvent = Keyboard.KeyDownEvent };
+                    item.RaiseEvent(enter);
+                    Check(enter.Handled && item.Text == "", "Enter was not handled or quick entry was not cleared");
                     string before = File.ReadAllText(local);
-                    Check(before.Contains("Synthetic pantry") && before.Contains("Synthetic rice"), "Tools UI did not save the list");
+                    Check(before.Contains("Synthetic pantry") && before.Contains("Synthetic rice"), "Tools UI did not save the item");
                     Module(owner, false);
                     Check(!(bool)flag.GetValue(Load()) && menu.Visibility == Visibility.Collapsed && !list.IsVisible,
                         "Disabling the module did not hide the tool");
