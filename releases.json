@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.16",
+      "body": "### Новое\r\n- Системное акриловое размытие в компактном и мини-режимах Windows 11. Для каждого режима можно отдельно включить эффект и настроить прозрачность. По умолчанию эффект выключен.\r\n- Прямоугольная форма окон, иконки Lucide и их состояния сохранены. Главное окно и виджет рабочего стола не изменились.\r\n- Если эффект недоступен, применяется обычный непрозрачный фон. В компактном режиме Windows также может сделать фон однотонным при переходе в другое окно.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2155008,
+          "digest": "sha256:e99bfdca1eafa397dc4a839310acc7b28534ab0ee6ca8696319b54a829d68cd6",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.16/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23679,
+          "digest": "sha256:d96c76ce95ea53c4c17774bac5b8ac5ce73ba41c612573296647bbf6633fbda8",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.16/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21081,
+          "digest": "sha256:3e8c595db0f93758f48214dab9a362c9b2f73f81f50e56fb2b289367a9d939fd",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.16/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.15",
       "body": "### Русский\r\n- F11: полноэкранное окно сохраняет порядок, группировку и доступ к плиткам. Выход по Escape восстанавливает размеры и положение окна.\r\n- Компактный и мини-режимы, новые иконки и индивидуальный вес подходов сохранены. Для обмена подходит PocketHub 0.50.0-beta.23.",
       "draft": false,
