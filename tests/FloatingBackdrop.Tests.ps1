@@ -44,7 +44,7 @@ try {
         [void]$options.ReferencedAssemblies.Add((Join-Path $framework $reference))
     }
     [void]$options.ReferencedAssemblies.Add($exe)
-    [string[]]$sources = @('DisplayModesProbe.cs','FloatingBackdropProbe.cs','FloatingBackdropCapture.cs') |
+    [string[]]$sources = @('DisplayModesProbe.cs','FloatingBackdropProbe.cs','FloatingBackdropCapture.cs','FloatingBackdropNativeControl.cs') |
         ForEach-Object { Join-Path $PSScriptRoot $_ }
     $result = $provider.CompileAssemblyFromFile($options, $sources)
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }

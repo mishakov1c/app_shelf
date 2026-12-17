@@ -14,7 +14,7 @@ using System.Threading;
 using System.Windows.Forms;
 using AppShelf;
 
-internal static class FloatingBackdropCapture
+internal static partial class FloatingBackdropCapture
 {
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect { public int Left, Top, Right, Bottom; }
@@ -34,12 +34,14 @@ internal static class FloatingBackdropCapture
 
     private sealed class Fixture : Form
     {
+        internal bool SwapSides;
         protected override bool ShowWithoutActivation { get { return true; } }
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.Clear(Color.FromArgb(29, 185, 144));
             for (int x = 12; x < Width - 12; x += 12)
-                e.Graphics.FillRectangle(x < Width / 2 ? Brushes.MidnightBlue : Brushes.Orange, x, 0, 7, Height);
+                e.Graphics.FillRectangle((x < Width / 2) != SwapSides ? Brushes.MidnightBlue : Brushes.Orange,
+                    x, 0, 7, Height);
         }
     }
 
@@ -236,10 +238,11 @@ internal static class FloatingBackdropCapture
         var log = new List<string> {
             "MANUAL: inspect desktop blur, all edges, icon contrast, mixed DPI, monitor moves and sustained power use."
         };
+        bool hostedFixture = !String.IsNullOrEmpty(folder) && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted";
         if (!supported || !Environment.UserInteractive)
             log.Add("BLOCKED: no active system material or interactive session; no visual PASS.");
-        else if (String.IsNullOrEmpty(folder) || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
-            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
+        else if (!hostedFixture)
             log.Add("BLOCKED: capture disabled outside isolated hosted evidence lane.");
         else
             foreach (bool desktop in new[] { true, false })
@@ -249,6 +252,12 @@ internal static class FloatingBackdropCapture
                         try { log.Add(RecordOne(folder, desktop, theme, enabled)); }
                         catch (System.ComponentModel.Win32Exception) { log.Add("BLOCKED: desktop not capturable"); }
                     }
+        if (hostedFixture && Environment.UserInteractive)
+            foreach (bool light in new[] { true, false })
+            {
+                try { log.Add(RecordNative(folder, light)); }
+                catch (System.ComponentModel.Win32Exception) { log.Add("BLOCKED: native control desktop not capturable"); }
+            }
         foreach (string line in log) Console.WriteLine(line);
         if (!String.IsNullOrEmpty(folder)) File.WriteAllLines(Path.Combine(folder, "backdrop-status.txt"), log.ToArray());
     }
