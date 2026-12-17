@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.14",
+      "body": "### Русский\r\n- Дневник тренировок: повторы и необязательный вес теперь редактируются для каждого подхода. При добавлении подставляется вес предыдущего подхода. Доступны запятая и точка, до трёх знаков после разделителя. Повторение сохраняет каждый вес, а удаление подхода не сдвигает вес на соседний.\r\n- «Прогресс»: график максимального веса по дням, рекорд за всё время с датой и объём по упражнению за тренировку и за 30 дней. Подходы без веса учитываются только в повторах.\r\n- Существующий дневник v1 не конвертируется. Перед первой записью поверх непустой истории сохраняется её точная локальная копия. Для совместной проверки обмена установите PocketHub 0.50.0-beta.23.\r\n- Иконки компактного и мини-режимов заменены на оригинальные векторные контуры Lucide: напоминания (`bell`), таймеры (`timer`), музыка (`music`), подборки (`folder-plus`), дневник тренировок (`dumbbell`), перемещение окна (`grip-vertical`), закрепление (`pin`/`pin-off`), дополнительное меню (`ellipsis`), основной режим (`maximize-2`), скрытие в трей (`minus`), управление музыкой (`skip-back`, `play`, `pause`, `skip-forward`). Для индикаторов и переходов добавлены `cloud` и `arrow-up-right`.\r\n- Общие ресурсы WPF `Geometry`/`Path` используют единую сетку 24×24, толщину линий 2 и скруглённые окончания и соединения; иконки монохромные и следуют светлой и тёмной темам. Области нажатия инструментов — не менее 32×32 DIP, кнопок окна — не менее 24×24 DIP.\r\n- Наведение и нажатие показывают мягкую скруглённую подложку вместо яркой заливки; активное закрепление и клавиатурный фокус остаются различимыми, недоступные кнопки приглушены. Добавлены уведомления о лицензиях Lucide (ISC) и Feather (MIT).\r\n- Функциональность кнопок, состав и порядок элементов, переключение режимов, прямоугольные контуры окон, данные и синхронизация не изменены.\r\n\r\n### English\r\n- The workout diary now edits reps and optional weight per set. Adding a set suggests the previous weight. Use a comma or a dot and up to three decimal places. Repeat keeps each weight; removing a set keeps the rest paired correctly.\r\n- Progress includes daily peak loads, a dated all-time record and exercise volume per session and over 30 days. Unweighted sets count towards reps only.\r\n- The v1 journal needs no conversion. An exact local snapshot precedes the first write to existing history. For paired testing install PocketHub 0.50.0-beta.23.\r\n- Compact and Mini mode icons now use original Lucide vector contours: reminders (`bell`), timers (`timer`), music (`music`), collections (`folder-plus`), workout journal (`dumbbell`), window drag (`grip-vertical`), pinning (`pin`/`pin-off`), more menu (`ellipsis`), main mode (`maximize-2`), hide to tray (`minus`), and music controls (`skip-back`, `play`, `pause`, `skip-forward`). Added `cloud` and `arrow-up-right` for indicators and navigation.\r\n- Shared WPF `Geometry`/`Path` resources use one 24×24 grid, stroke width 2, and rounded caps and joins; icons are monochrome and follow light and dark themes. Tool hit targets are at least 32×32 DIP and window buttons at least 24×24 DIP.\r\n- Hover and press show a soft rounded surface instead of a bright fill; active pinning and keyboard focus remain distinct, and disabled buttons are muted. Added Lucide (ISC) and Feather (MIT) license notices.\r\n- Button functionality, element composition and order, mode switching, rectangular window contours, data and synchronization are unchanged.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2145792,
+          "digest": "sha256:05b7c2da8d42f187bc73e14e4b88be202626ae06dd38ee7da845ef7b11d3cb42",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.14/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23679,
+          "digest": "sha256:97096a399dfce638a279fbc71ecda5d4ed1e7fd893099742cbd3d35eb1ec4c19",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.14/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21076,
+          "digest": "sha256:56c38c8d1fbd688a582e235a496a38e42be110e96e7b78eaa67d7121e7080807",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.14/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.12",
       "body": "### Русский\r\n- Основной, компактный и мини-режимы теперь взаимоисключающие. Переключение доступно в меню «Вид» основного окна, в меню значка в трее и в меню управления компактным или мини-окном; текущий режим отмечен. При перезапуске и восстановлении из трея открывается последний выбранный режим.\r\n- Компактный и мини-режимы используют обычные прямоугольные непрозрачные окна без внешнего скругления. Положение, размеры, тема, состав, порядок и закрепление сохраняются для каждого режима независимо; при смене мониторов окно возвращается в доступную область.\r\n- Настройки прежнего отдельного виджета переходят в компактный режим без потери данных. Если раньше одновременно были открыты основное окно и виджет, при первом запуске выбирается основной режим, а настройки компактного режима сохраняются. Миграция повторяемая.\r\n- Переключение режимов не перезапускает фоновые службы, таймеры, музыку, напоминания и плагины: все режимы используют общее состояние приложения.\r\n\r\n### English\r\n- Main, Compact and Mini modes are now mutually exclusive. Switch from the main window's View menu, the tray icon menu, or the floating window's management menu; the current mode is checked. Restart and restore from the tray open the last selected mode.\r\n- Compact and Mini modes use ordinary rectangular, opaque windows without outer corner rounding. Position, size, theme, composition, order and pinning are saved independently; monitor changes keep the window inside the available area.\r\n- Former separate-widget settings become Compact-mode settings without data loss. If the main window and widget were both open, the first launch selects Main mode and keeps Compact settings. Migration is repeatable.\r\n- Switching modes does not restart background services, timers, music, reminders or plugins: every mode shares the same application state.",
       "draft": false,
