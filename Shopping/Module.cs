@@ -38,9 +38,22 @@ namespace AppShelf
             }
             catch (Exception) { }
             shoppingWindow = new Shopping.PersonalWindow(ConfigStore.DirectoryPath,
-                UiLanguage.T("ru", "en") == "en", light, null, Shopping.ShoppingConnection.Capture, shoppingSync) { Owner = this };
+                UiLanguage.T("ru", "en") == "en", light, null, Shopping.ShoppingConnection.Capture, shoppingSync, owner => ShowCloudConnection(owner), ShoppingProviderDisplay) { Owner = this };
             shoppingWindow.Closed += delegate { shoppingWindow = null; };
             shoppingWindow.Show();
+        }
+
+        private static string ShoppingProviderDisplay()
+        {
+            try
+            {
+                var cloud = ReminderSyncSettings.Load();
+                if (cloud == null || !cloud.IsConfigured) return null;
+                if (cloud.Provider == "yandex") return UiLanguage.T("Яндекс Диск", "Yandex Disk");
+                return (cloud.FolderUrl ?? "").IndexOf("webdav.cloud.mail.ru", StringComparison.OrdinalIgnoreCase) >= 0
+                    ? UiLanguage.T("Облако Mail.ru", "Mail.ru Cloud") : "WebDAV";
+            }
+            catch (Exception) { return null; }
         }
 
         partial void CloseShoppingLists() { if (shoppingWindow != null) shoppingWindow.Close(); }

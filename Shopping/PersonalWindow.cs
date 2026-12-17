@@ -13,7 +13,15 @@ namespace AppShelf.Shopping
     {
         private readonly PersonalLists store;
         private readonly bool en;
-        private readonly Brush background, ink, muted, line, selected;
+        private readonly Brush background, ink, muted, line, selected, accent, accentInk;
+        private readonly TextBlock progressText = new TextBlock();
+        private readonly ProgressBar progress = new ProgressBar { Height = 3, Maximum = 1 };
+        private readonly DockPanel input = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+        private readonly Button listActions;
+        private readonly Action<Window> openCloud;
+        private readonly Func<string> providerDisplay;
+        private string syncState;
+        private DateTime? lastSync;
         private readonly StackPanel lists = new StackPanel(), rows = new StackPanel();
         private readonly TextBox entry = new TextBox { MaxLength = 100, MinHeight = 32 };
         private readonly TextBox entryQuantity = new TextBox { MaxLength = 40, MinHeight = 32, Width = 100, Margin = new Thickness(6, 0, 6, 0) };
@@ -32,43 +40,68 @@ namespace AppShelf.Shopping
         private Point dragStart;
 
         internal PersonalWindow(string profile, bool english, bool light, Func<string, bool> confirmation = null,
-            Func<ShoppingSession> session = null, SyncCoordinator syncCoordinator = null)
+            Func<ShoppingSession> session = null, SyncCoordinator syncCoordinator = null, Action<Window> cloudSettings = null, Func<string> providerDisplay = null)
         {
             en = english; store = new PersonalLists(profile); capture = session; coordinator = syncCoordinator;
-            confirm = confirmation ?? (s => MessageBox.Show(this, s, Title, MessageBoxButton.YesNo,
-                MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
+            confirm = confirmation ?? Confirm;
+            openCloud = cloudSettings; this.providerDisplay = providerDisplay;
             background = light ? Brush("#F1F5FC") : Brush("#192334");
             ink = light ? Brush("#192334") : Brush("#F1F5FF");
             muted = light ? Brush("#475872") : Brush("#A6B7D1");
             line = light ? Brush("#CCD8E9") : Brush("#34435A");
             selected = light ? Brush("#DEEAFF") : Brush("#29486A");
+            accent = light ? Brush("#315CB0") : Brush("#A4BEFF");
+            accentInk = light ? Brushes.White : Brush("#192334");
             buttonTemplate = MakeButtonTemplate(light ? Brush("#335EAA") : Brush("#9BBDFC"));
             Title = T("Списки", "Lists");
-            Width = 710; Height = 580; MinWidth = 510; MinHeight = 410;
+            Width = 820; Height = 560; MinWidth = 510; MinHeight = 410;
             FontFamily = new FontFamily("Segoe UI"); FontSize = 14;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = background; Foreground = ink;
             var root = new Grid();
-            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(152) });
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(172) });
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var left = new DockPanel { Margin = new Thickness(0, 0, 12, 0) };
-            Put(left, Button(T("+ Список", "+ List"), NewList), Dock.Top);
-            left.Children.Add(Scroll(lists)); root.Children.Add(left);
+            var left = new DockPanel { Margin = new Thickness(0, 0, 10, 0) };
+            var leftTop = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var newList = IconButton("plus", T("Создать список", "Create list"), NewList);
+            AutomationProperties.SetAutomationId(newList, "Shopping.NewList");
+            Put(leftTop, newList, Dock.Right);
+            leftTop.Children.Add(new TextBlock { Text = T("Мои списки", "My lists"), FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            Put(left, leftTop, Dock.Top);
+            left.Children.Add(Scroll(lists));
+            root.Children.Add(new Border { BorderBrush = line, BorderThickness = new Thickness(0, 0, 1, 0),
+                Margin = new Thickness(0, 0, 14, 0), Child = left });
             var right = new DockPanel(); Grid.SetColumn(right, 1); root.Children.Add(right);
             var top = new DockPanel();
-            sync = Button("○", OpenSyncOptions);
+            listActions = IconButton("menu", T("Действия списка", "List actions"), OpenListActions);
+            AutomationProperties.SetAutomationId(listActions, "Shopping.ListMenu");
+            Put(top, listActions, Dock.Right);
+            sync = IconButton("disabled", T("Синхронизация списков", "List sync"), OpenSyncOptions);
+            AutomationProperties.SetAutomationId(sync, "Shopping.Cloud");
             Put(top, sync, Dock.Right);
             if (coordinator != null) coordinator.Changed += SyncChanged;
             Closed += delegate { closed = true; if (coordinator != null) coordinator.Changed -= SyncChanged; };
             heading.FontSize = 20; heading.FontWeight = FontWeights.SemiBold;
             heading.TextTrimming = TextTrimming.CharacterEllipsis; heading.VerticalAlignment = VerticalAlignment.Center;
             top.Children.Add(heading); Put(right, top, Dock.Top);
-            var input = new DockPanel { Margin = new Thickness(0, 9, 0, 10) };
-            Put(input, Button(T("Добавить", "Add"), Add), Dock.Right);
+            var progressPanel = new StackPanel { Margin = new Thickness(0, 7, 0, 8) };
+            progressText.Foreground = muted;
+            progressText.Margin = new Thickness(0, 0, 0, 5);
+            progress.Foreground = accent; progress.Background = line; progress.BorderThickness = new Thickness(0);
+            AutomationProperties.SetAutomationId(progress, "Shopping.Progress");
+            progressPanel.Children.Add(progressText); progressPanel.Children.Add(progress);
+            Put(right, progressPanel, Dock.Top);
+            var add = IconButton("plus", T("Добавить элемент", "Add item"), Add);
+            add.Background = accent; add.Foreground = accentInk;
+            ((System.Windows.Shapes.Path)add.Content).Stroke = accentInk;
+            AutomationProperties.SetAutomationId(add, "Shopping.QuickAdd");
+            Put(input, add, Dock.Right);
             entryQuantity.Background = background; entryQuantity.Foreground = ink; entryQuantity.BorderBrush = line;
             entryQuantity.Padding = new Thickness(7, 4, 7, 4);
             entryQuantity.ToolTip = T("Количество (необязательно)", "Quantity (optional)");
             AutomationProperties.SetName(entryQuantity, (string)entryQuantity.ToolTip);
+            AutomationProperties.SetAutomationId(entryQuantity, "Shopping.QuickQuantity");
             entryQuantity.KeyDown += AddOnEnter;
             var quantityInput = new Grid();
             quantityInput.Children.Add(entryQuantity);
@@ -83,8 +116,10 @@ namespace AppShelf.Shopping
             entry.Background = background; entry.Foreground = ink; entry.BorderBrush = line;
             entry.Padding = new Thickness(7, 4, 7, 4);
             AutomationProperties.SetName(entry, T("Название элемента", "Item title"));
+            AutomationProperties.SetAutomationId(entry, "Shopping.QuickName");
             entry.KeyDown += AddOnEnter;
-            input.Children.Add(entry); Put(right, input, Dock.Top);
+            input.Children.Add(Hint(entry, T("Добавить элемент…", "Add an item…"), 8));
+            Put(right, input, Dock.Bottom);
             var bottom = new DockPanel();
             undo.Content = T("Отменить", "Undo"); undo.Visibility = Visibility.Collapsed;
             undo.Template = buttonTemplate; undo.Foreground = ink; undo.Background = background; undo.BorderBrush = line;
@@ -106,6 +141,7 @@ namespace AppShelf.Shopping
         {
             var template = new ControlTemplate(typeof(Button));
             var box = new FrameworkElementFactory(typeof(Border), "Surface");
+            box.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
             box.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
             box.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
             box.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
@@ -138,16 +174,64 @@ namespace AppShelf.Shopping
                 Foreground = ink, Background = background, BorderBrush = line, MinHeight = 28, Template = buttonTemplate };
             b.Click += delegate { action(); }; return b;
         }
+        private UIElement Hint(TextBox text, string hint, int inset)
+        {
+            var panel = new Grid();
+            panel.Children.Add(text);
+            var placeholder = new TextBlock { Text = hint, Foreground = muted, Margin = new Thickness(inset, 0, 4, 0),
+                VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+            Action refresh = () => placeholder.Visibility = String.IsNullOrEmpty(text.Text) ? Visibility.Visible : Visibility.Collapsed;
+            text.TextChanged += delegate { refresh(); };
+            refresh(); panel.Children.Add(placeholder); return panel;
+        }
+
+        private Button IconButton(string type, string name, Action action)
+        {
+            var button = Button("", action);
+            button.Content = Icon(type, ink);
+            button.ToolTip = name; AutomationProperties.SetName(button, name);
+            button.BorderThickness = new Thickness(0);
+            return button;
+        }
+
+        private static FrameworkElement Icon(string type, Brush stroke)
+        {
+            string data;
+            switch (type)
+            {
+                case "plus": data = "M 4,9 L 14,9 M 9,4 L 9,14"; break;
+                case "list": data = "M 4,3 L 14,3 14,15 4,15 Z M 6,7 L 12,7 M 6,10 L 12,10"; break;
+                case "menu": data = "M 9,4 L 9,5 M 9,8.5 L 9,9.5 M 9,13 L 9,14"; break;
+                case "drag": data = "M 5,5 L 13,5 M 5,9 L 13,9 M 5,13 L 13,13"; break;
+                case "running": data = "M 14,6 A 5,5 0 1 0 13.5,13.5 M 14,3 L 14,7 10,7"; break;
+                default:
+                    data = "M 5,13 L 4,13 A 3,3 0 0 1 4,7 A 5,5 0 0 1 13,6.5 A 3.5,3.5 0 0 1 14,13 L 12,13";
+                    data += type == "done" ? " M 6.5,11.5 L 8.5,13.5 12,9.5" :
+                        type == "error" ? " M 9,9 L 9,12 M 9,14 L 9,14.5" :
+                        type == "disabled" ? " M 3,3 L 15,15" : " M 6.5,13 L 10.5,13";
+                    break;
+            }
+            return new System.Windows.Shapes.Path { Data = Geometry.Parse(data), Stroke = stroke, StrokeThickness = 1.45,
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Width = 17, Height = 17,
+                Stretch = Stretch.None, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        }
+
         private void PaintSync()
         {
             bool enabled = board != null && board.Link != null && board.Link.Enabled;
             int pending = enabled ? board.Link.Events.Count(x => !x.Confirmed) : 0;
-            sync.Content = busy ? "…" : enabled ? "↻" : "○";
+            bool problem = syncState == "retry" || syncState == "blocked" || syncState == "conflicts";
+            bool done = enabled && syncState == "done" && pending == 0;
+            sync.Content = Icon(!enabled ? "disabled" : busy ? "running" : problem ? "error" : done ? "done" : "waiting",
+                problem && enabled ? accent : ink);
             sync.IsEnabled = board != null;
-            string detail = busy ? T("Идёт обмен", "Syncing") : enabled ?
-                T("В очереди: ", "Pending: ") + pending : T("На этом устройстве", "On this device");
+            string detail = !enabled ? T("Синхронизация отключена", "Sync is off") :
+                busy ? T("Синхронизация выполняется", "Syncing") :
+                problem ? SyncMessage(syncState) :
+                done ? T("Списки синхронизированы", "Lists synced") : pending > 0 ?
+                T("Изменений в очереди: ", "Pending changes: ") + pending :
+                T("Ожидает синхронизации", "Waiting for sync");
             sync.ToolTip = detail;
-            AutomationProperties.SetName(sync, T("Обмен списками", "Lists sync"));
             AutomationProperties.SetHelpText(sync, detail);
         }
 
@@ -159,16 +243,24 @@ namespace AppShelf.Shopping
                 status.Text = T("Данные хранятся на этом устройстве.", "Data stays on this device.");
                 return;
             }
-            var menu = new ContextMenu { PlacementTarget = sync };
+            var menu = ThemedMenu(sync);
             var state = new MenuItem { Header = sync.ToolTip, IsEnabled = false };
             menu.Items.Add(state);
+            string provider = providerDisplay == null ? null : providerDisplay();
+            if (!String.IsNullOrEmpty(provider))
+                menu.Items.Add(new MenuItem { Header = T("Облако: ", "Cloud: ") + provider, IsEnabled = false });
+            if (lastSync.HasValue && board.Link != null && board.Link.Enabled)
+                menu.Items.Add(new MenuItem { Header = T("Последняя синхронизация: ", "Last sync: ") +
+                    lastSync.Value.ToString("g"), IsEnabled = false });
+            if (openCloud != null)
+                AddMenu(menu, T("Настройки облака…", "Cloud settings…"), () => openCloud(this));
             bool enabled = board.Link != null && board.Link.Enabled;
-            var change = new MenuItem { Header = enabled ? T("Отключить обмен списками", "Disable list sync") :
-                T("Включить обмен списками…", "Enable list sync…") };
+            var change = new MenuItem { Header = enabled ? T("Отключить синхронизацию списков", "Disable list sync") :
+                T("Включить синхронизацию списков…", "Enable list sync…") };
             change.Click += delegate {
                 if (enabled)
                 {
-                    try { board = store.ChangeSync(b => b.Link.Enabled = false); if (coordinator != null) coordinator.Retire(); Paint(); }
+                    try { syncState = null; lastSync = null; board = store.ChangeSync(b => b.Link.Enabled = false); if (coordinator != null) coordinator.Retire(); Paint(); }
                     catch (Exception) { status.Text = T("Не удалось изменить настройку.", "Could not change the setting."); }
                 }
                 else if (confirm(T("Хранить копию этих списков в отдельной папке подключённого облака? Напоминания не изменятся.",
@@ -179,7 +271,7 @@ namespace AppShelf.Shopping
                         if (selected == null || !selected.Folder.IsCurrent()) throw new InvalidOperationException();
                         board = store.ChangeSync(b => JournalLocal.Bind(b, selected.Space, selected.Proof), true);
                         if (coordinator != null) coordinator.Retire();
-                        status.Text = T("Автоматический обмен включён.", "Automatic sync enabled.");
+                        status.Text = T("Синхронизация списков включена.", "List sync enabled.");
                         Paint();
                     } catch (Exception) { status.Text = T("Подключите прежнее облако в настройках синхронизации.",
                         "Connect the original cloud account in Sync settings."); }
@@ -286,14 +378,19 @@ namespace AppShelf.Shopping
             Dispatcher.BeginInvoke(new Action(delegate {
                 if (closed) return;
                 busy = state == "running";
+                syncState = state;
+                if (state == "done") lastSync = DateTime.Now;
                 try { board = store.Snapshot(); } catch (Exception) { }
                 if (state == "done" || state == "conflicts") Paint(); else PaintSync();
-                status.Text = state == "done" ? T("Списки синхронизированы.", "Lists synced.") :
-                    state == "conflicts" ? T("Есть расхождения.", "Conflicting versions kept.") :
-                    state == "blocked" ? T("Обмен недоступен. Проверьте подключение облака.", "Sync unavailable. Check the cloud connection.") :
-                    state == "retry" ? T("Локальные данные сохранены. Повторим обмен.", "Local data kept. Sync will retry.") :
-                    T("Обмен с облаком…", "Syncing with cloud…");
+                status.Text = "";
             }));
+        }
+
+        private string SyncMessage(string state)
+        {
+            return state == "conflicts" ? T("Есть расхождения. Выберите версию.", "Conflicts need your attention.") :
+                state == "blocked" ? T("Синхронизация недоступна. Проверьте подключение облака.", "Sync unavailable. Check the cloud connection.") :
+                T("Списки не отправлены. Облако не подтвердило безопасную запись или недоступно.", "Lists not sent. Safe writes were not confirmed or the cloud is unavailable.");
         }
         private LocalList Current { get { return board == null ? null : board.Lists.FirstOrDefault(x => x.Id == board.SelectedId) ?? board.Lists.FirstOrDefault(); } }
         private bool Change(Action<LocalBoard> apply, string moved = null)
@@ -321,22 +418,29 @@ namespace AppShelf.Shopping
                 Id = PersonalLists.Identity(), Title = PersonalLists.Clean(title, 100, false), Quantity = PersonalLists.Clean(quantity, 40, true) })))
             { entry.Clear(); entryQuantity.Clear(); entry.Focus(); }
         }
-        private bool Edit(string title, string initial, string amount, out string value, out string quantity)
+        private bool Edit(string title, string initial, string amount, out string value, out string quantity, bool create = false)
         {
             var dialog = new Window { Owner = this, Title = title, Width = 370, SizeToContent = SizeToContent.Height,
                 ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = background };
             var content = new StackPanel { Margin = new Thickness(14) };
-            var name = new TextBox { Text = initial, MaxLength = 100 };
-            AutomationProperties.SetName(name, T("Название", "Title")); content.Children.Add(name);
-            var qty = new TextBox { Text = amount ?? "", MaxLength = 40, Margin = new Thickness(0, 5, 0, 0) };
+            content.Children.Add(new TextBlock { Text = title, FontSize = 18, Foreground = ink,
+                FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10) });
+            var name = new TextBox { Text = initial, MaxLength = 100, MinHeight = 32,
+                Background = background, Foreground = ink, BorderBrush = line, Padding = new Thickness(7, 4, 7, 4) };
+            AutomationProperties.SetName(name, T("Название", "Title"));
+            AutomationProperties.SetAutomationId(name, "Shopping.DialogName");
+            content.Children.Add(Hint(name, T("Введите название", "Enter a title"), 8));
+            var qty = new TextBox { Text = amount ?? "", MaxLength = 40, Background = background, Foreground = ink, BorderBrush = line, Margin = new Thickness(0, 5, 0, 0) };
             if (amount != null)
             {
                 content.Children.Add(new TextBlock { Text = T("Количество (необязательно)", "Quantity (optional)"), Foreground = ink });
                 content.Children.Add(qty);
             }
-            var save = Button(T("Сохранить", "Save"), delegate { if (!String.IsNullOrWhiteSpace(name.Text)) dialog.DialogResult = true; });
-            save.IsDefault = true; content.Children.Add(save);
-            var cancel = Button(T("Отмена", "Cancel"), delegate { dialog.Close(); }); cancel.IsCancel = true; content.Children.Add(cancel);
+            var save = Button(create ? T("Создать", "Create") : T("Сохранить", "Save"), delegate { if (!String.IsNullOrWhiteSpace(name.Text)) dialog.DialogResult = true; });
+            AutomationProperties.SetAutomationId(save, "Shopping.DialogAccept");
+            save.IsDefault = true;
+            var cancel = Button(T("Отмена", "Cancel"), delegate { dialog.Close(); }); cancel.IsCancel = true;
+            content.Children.Add(DialogButtons(cancel, save));
             dialog.Content = content; dialog.Loaded += delegate { name.Focus(); name.SelectAll(); };
             bool accepted = dialog.ShowDialog() == true;
             value = name.Text; quantity = qty.Text; return accepted;
@@ -344,7 +448,7 @@ namespace AppShelf.Shopping
         private void NewList()
         {
             string title, unused;
-            if (Edit(T("Новый список", "New list"), "", null, out title, out unused))
+            if (Edit(T("Новый список", "New list"), "", null, out title, out unused, true))
                 Change(b => { var l = new LocalList { Id = PersonalLists.Identity(), Title = PersonalLists.Clean(title, 100, false) };
                     b.Lists.Add(l); b.SelectedId = l.Id; });
         }
@@ -354,9 +458,73 @@ namespace AppShelf.Shopping
             Change(b => { b.Lists.RemoveAll(x => x.Id == list.Id);
                 if (b.SelectedId == list.Id) b.SelectedId = b.Lists.Select(x => x.Id).FirstOrDefault(); });
         }
+        private StackPanel DialogButtons(Button cancel, Button primary)
+        {
+            primary.Background = accent; primary.Foreground = accentInk; primary.BorderBrush = accent;
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 12, 0, 0) };
+            buttons.Children.Add(cancel); buttons.Children.Add(primary); return buttons;
+        }
+
+        private bool Confirm(string message)
+        {
+            var dialog = new Window { Owner = this, Title = Title, ShowInTaskbar = false, Width = 370,
+                SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, Background = background, Foreground = ink,
+                FontFamily = FontFamily, FontSize = FontSize, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            var panel = new StackPanel { Margin = new Thickness(16) };
+            panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+            var cancel = Button(T("Отмена", "Cancel"), () => dialog.Close());
+            var yes = Button(T("Подтвердить", "Confirm"), () => dialog.DialogResult = true);
+            cancel.IsCancel = true; cancel.IsDefault = true;
+            panel.Children.Add(DialogButtons(cancel, yes));
+            dialog.Content = panel;
+            return dialog.ShowDialog() == true;
+        }
+
+        private ContextMenu ThemedMenu(FrameworkElement target = null)
+        {
+            var menu = new ContextMenu { PlacementTarget = target, Background = background, Foreground = ink,
+                BorderBrush = line, BorderThickness = new Thickness(1), FontFamily = FontFamily, FontSize = FontSize };
+            var style = new Style(typeof(MenuItem));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, ink));
+            var hover = new Trigger { Property = MenuItem.IsHighlightedProperty, Value = true };
+            hover.Setters.Add(new Setter(Control.BackgroundProperty, selected)); style.Triggers.Add(hover);
+            menu.ItemContainerStyle = style;
+            return menu;
+        }
+
+        private MenuItem AddMenu(ContextMenu menu, string header, Action action)
+        {
+            var item = new MenuItem { Header = header };
+            item.Click += delegate { action(); }; menu.Items.Add(item); return item;
+        }
+
+        private void Rename(LocalList list)
+        {
+            string value, unused;
+            if (Edit(T("Переименовать список", "Rename list"), list.Title, null, out value, out unused))
+                Change(b => b.Lists.Single(x => x.Id == list.Id).Title = PersonalLists.Clean(value, 100, false));
+        }
+
+        private void OpenListActions()
+        {
+            var current = Current;
+            if (current == null) return;
+            var menu = ThemedMenu(listActions);
+            AddMenu(menu, T("Переименовать…", "Rename…"), () => Rename(current));
+            var ids = current.Items.Where(x => x.Purchased).Select(x => x.Id).ToArray();
+            AddMenu(menu, T("Очистить выполненные…", "Clear completed…"), delegate {
+                if (confirm(T("Очистить выполненные элементы? Остальные останутся.", "Clear completed items? Remaining items stay.")))
+                    Change(b => b.Lists.Single(l => l.Id == current.Id).Items.RemoveAll(x => x.Purchased && ids.Contains(x.Id)));
+            }).IsEnabled = ids.Length > 0;
+            menu.Items.Add(new Separator());
+            AddMenu(menu, T("Удалить список…", "Delete list…"), () => ConfirmDeleteList(current));
+            menu.IsOpen = true;
+        }
+
         private ContextMenu Menu(string edit, Action change, Action remove)
         {
-            var m = new ContextMenu();
+            var m = ThemedMenu();
             var e = new MenuItem { Header = edit }; e.Click += delegate { change(); }; m.Items.Add(e);
             var x = new MenuItem { Header = T("Удалить", "Delete") }; x.Click += delegate { remove(); }; m.Items.Add(x);
             return m;
@@ -394,40 +562,86 @@ namespace AppShelf.Shopping
                 var button = Button(list.Title, delegate { Change(b => b.SelectedId = list.Id); });
                 button.HorizontalContentAlignment = HorizontalAlignment.Left;
                 if (list == current) button.Background = selected;
-                button.ContextMenu = Menu(T("Переименовать", "Rename"), delegate {
-                    string value, unused;
-                    if (Edit(T("Имя списка", "List name"), list.Title, null, out value, out unused))
-                        Change(b => b.Lists.Single(x => x.Id == list.Id).Title = PersonalLists.Clean(value, 100, false));
-                }, delegate { ConfirmDeleteList(list); });
+                var content = new DockPanel { LastChildFill = true };
+                Put(content, Icon("list", muted), Dock.Left);
+                Put(content, new TextBlock { Text = list.Items.Count(x => x.Purchased) + "/" + list.Items.Count,
+                    Foreground = muted, FontSize = 11, VerticalAlignment = VerticalAlignment.Center }, Dock.Right);
+                content.Children.Add(new TextBlock { Text = list.Title, TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
+                button.Content = content; button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                button.BorderThickness = new Thickness(0); button.ToolTip = list.Title;
+                AutomationProperties.SetName(button, list.Title);
+                button.ContextMenu = Menu(T("Переименовать", "Rename"), () => Rename(list),
+                    () => ConfirmDeleteList(list));
                 Drag(button, "list", list.Id, (source, after) => Change(b => PersonalLists.Move(b.Lists,
                     b.Lists.FirstOrDefault(x => x.Id == source), b.Lists.FirstOrDefault(x => x.Id == list.Id), after), source));
                 lists.Children.Add(button);
             }
-            heading.Text = current == null ? T("Создайте список", "Create a list") : current.Title;
-            entry.IsEnabled = current != null;
-            entryQuantity.IsEnabled = current != null;
+            heading.Text = current == null ? "" : current.Title;
+            heading.ToolTip = heading.Text;
+            input.Visibility = current == null ? Visibility.Collapsed : Visibility.Visible;
+            listActions.Visibility = current == null ? Visibility.Collapsed : Visibility.Visible;
+            progressText.Visibility = progress.Visibility = input.Visibility;
             if (!board.Lists.Any(l => l.Id == purchaseList && l.Items.Any(x => x.Id == purchaseItem && x.Purchased)))
             { purchaseList = purchaseItem = null; undo.Visibility = Visibility.Collapsed; }
-            if (current == null) return;
-            rows.Children.Add(new TextBlock { Text = T("Осталось", "Remaining") + " · " + current.Items.Count(x => !x.Purchased), Foreground = muted });
-            foreach (var item in current.Items.Where(x => !x.Purchased)) ItemRow(item);
+            if (current == null)
+            {
+                rows.Children.Add(new TextBlock { Text = T("У вас пока нет списков", "No lists yet"),
+                    Foreground = muted, Margin = new Thickness(0, 24, 0, 8) });
+                var create = Button(T("Создать список", "Create list"), NewList);
+                create.Background = accent; create.Foreground = accentInk; create.HorizontalAlignment = HorizontalAlignment.Left;
+                rows.Children.Add(create); return;
+            }
             var purchased = current.Items.Where(x => x.Purchased).ToArray();
-            var section = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
-            var clear = Button(T("Очистить выполненное…", "Clear completed…"), delegate {
-                if (!confirm(T("Очистить выполненные элементы? Остальные останутся.", "Clear completed items? Remaining items stay."))) return;
-                var ids = purchased.Select(x => x.Id).ToArray();
-                ChangeCurrent(l => l.Items.RemoveAll(x => x.Purchased && ids.Contains(x.Id)));
-            });
-            clear.IsEnabled = purchased.Length != 0; Put(section, clear, Dock.Right);
-            section.Children.Add(Button((current.Collapsed ? "› " : "⌄ ") + T("Выполнено", "Completed") + " · " + purchased.Length,
-                delegate { ChangeCurrent(x => x.Collapsed = !x.Collapsed); }));
+            int total = current.Items.Count;
+            progressText.Text = en ? "Completed " + purchased.Length + " of " + total :
+                "Выполнено " + purchased.Length + " из " + total;
+            progress.Maximum = Math.Max(1, total); progress.Value = purchased.Length;
+            if (total == 0)
+                rows.Children.Add(new TextBlock { Text = T("Список пуст", "List is empty"),
+                    Foreground = muted, Margin = new Thickness(0, 12, 0, 0) });
+            foreach (var item in current.Items.Where(x => !x.Purchased)) ItemRow(item);
+            if (purchased.Length == 0) return;
+            var section = Button((current.Collapsed ? "› " : "⌄ ") + T("Выполненные", "Completed") + " (" + purchased.Length + ")",
+                delegate { ChangeCurrent(x => x.Collapsed = !x.Collapsed); });
+            AutomationProperties.SetAutomationId(section, "Shopping.Completed");
+            section.HorizontalAlignment = HorizontalAlignment.Left; section.BorderThickness = new Thickness(0);
+            section.Foreground = muted; section.Margin = new Thickness(0, 8, 0, 2);
             rows.Children.Add(section);
             if (!current.Collapsed) foreach (var item in purchased) ItemRow(item);
         }
+        private ControlTemplate CompletionTemplate()
+        {
+            var t = new ControlTemplate(typeof(CheckBox));
+            var hit = new FrameworkElementFactory(typeof(Border));
+            hit.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            var disc = new FrameworkElementFactory(typeof(Border), "Disc");
+            disc.SetValue(Border.WidthProperty, 16.0); disc.SetValue(Border.HeightProperty, 16.0);
+            disc.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+            disc.SetValue(Border.BorderThicknessProperty, new Thickness(1.5));
+            disc.SetValue(Border.BorderBrushProperty, muted);
+            var tick = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path), "Tick");
+            tick.SetValue(System.Windows.Shapes.Path.DataProperty, Geometry.Parse("M 2,5 L 5,8 10,2"));
+            tick.SetValue(System.Windows.Shapes.Path.StrokeProperty, accentInk);
+            tick.SetValue(System.Windows.Shapes.Path.StrokeThicknessProperty, 1.5);
+            tick.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            tick.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            tick.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
+            disc.AppendChild(tick); hit.AppendChild(disc); t.VisualTree = hit;
+            var on = new Trigger { Property = System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, Value = true };
+            on.Setters.Add(new Setter(Border.BackgroundProperty, accent, "Disc"));
+            on.Setters.Add(new Setter(Border.BorderBrushProperty, accent, "Disc"));
+            on.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "Tick"));
+            var focus = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
+            focus.Setters.Add(new Setter(Border.BorderBrushProperty, ink, "Disc"));
+            t.Triggers.Add(on); t.Triggers.Add(focus);
+            return t;
+        }
+
         private void ItemRow(LocalItem item)
         {
             var row = new DockPanel { MinHeight = 32, Background = Brushes.Transparent };
-            var box = new CheckBox { IsChecked = item.Purchased, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 8, 0) };
+            var box = new CheckBox { IsChecked = item.Purchased, Width = 32, Height = 32, Template = CompletionTemplate(), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
             AutomationProperties.SetName(box, item.Title);
             box.Click += delegate {
                 string listId = Current.Id;
@@ -441,22 +655,28 @@ namespace AppShelf.Shopping
                     ChangeCurrent(l => { var target = l.Items.Single(x => x.Id == item.Id);
                         target.Title = PersonalLists.Clean(value, 100, false); target.Quantity = PersonalLists.Clean(qty, 40, true); });
             }, delegate { ChangeCurrent(l => l.Items.RemoveAll(x => x.Id == item.Id)); });
-            var more = Button("⋯", delegate { }); more.ContextMenu = menu;
-            AutomationProperties.SetName(more, T("Действия элемента", "Item actions"));
-            more.Click += delegate { menu.PlacementTarget = more; menu.IsOpen = true; };
-            Put(row, more, Dock.Right);
+            AutomationProperties.SetAutomationId(row, "Shopping.ItemRow");
+            row.ContextMenu = menu;
+            var grip = new Border { Child = Icon("drag", muted), Cursor = Cursors.SizeNS,
+                Padding = new Thickness(6, 0, 4, 0), Background = Brushes.Transparent,
+                ToolTip = T("Перетащить элемент", "Drag item") };
+            Put(row, grip, Dock.Right);
             if (!String.IsNullOrEmpty(item.Quantity))
                 Put(row, new TextBlock { Text = item.Quantity, Foreground = muted, MaxWidth = 130,
                     TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(6, 0, 8, 0),
                     TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }, Dock.Right);
             row.Children.Add(new TextBlock { Text = item.Title, Foreground = item.Purchased ? muted : ink,
-                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = item.Title, TextDecorations = item.Purchased ? TextDecorations.Strikethrough : null });
             Drag(row, "item", item.Id, (source, after) => ChangeCurrent(l => {
                 var from = l.Items.FirstOrDefault(x => x.Id == source);
                 var to = l.Items.FirstOrDefault(x => x.Id == item.Id);
                 if (from != null && to != null && from.Purchased == to.Purchased) PersonalLists.Move(l.Items, from, to, after);
             }, source));
-            rows.Children.Add(new Border { BorderBrush = line, BorderThickness = new Thickness(0, 0, 0, 1), Child = row });
+            var border = new Border { CornerRadius = new CornerRadius(6), Child = row };
+            row.MouseEnter += delegate { row.Background = selected; };
+            row.MouseLeave += delegate { row.Background = Brushes.Transparent; };
+            rows.Children.Add(border);
         }
     }
 }
