@@ -2,11 +2,11 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.36.0.0")]
 [assembly: AssemblyFileVersion("2.36.0.0")]
-[assembly: AssemblyInformationalVersion("2.36.0-beta.16")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.16")]
+[assembly: AssemblyInformationalVersion("2.36.0-beta.17")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.17")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "В компактном и мини-режимах появилось системное акриловое размытие. Его можно включить отдельно для каждого режима и настроить прозрачность.\n" +
-    "В Windows фон компактного окна может стать однотонным, пока активно другое окно. Главное окно и виджет рабочего стола не изменились.")]
+    "В Табате теперь две одинаковые карточки «Сейчас» и «Далее». Текущая выделена, названия упражнений переносятся, а отсчёт остаётся только в кольце.\n" +
+    "В узком окне карточки стоят друг под другом. Логика таймера, звуки и настройки упражнений не изменились.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Compact and Mini modes now support the Windows Acrylic backdrop. Enable it or adjust transparency separately for each mode.\n" +
-    "Windows can make the Compact window background solid while another window is active. The main window and desktop widget are unchanged.")]
+    "Tabata now shows matching Now and Next cards. The current interval is highlighted, exercise names wrap, and the countdown stays in the ring.\n" +
+    "The cards stack in narrow windows. Timer behavior, audio and exercise settings are unchanged.")]
