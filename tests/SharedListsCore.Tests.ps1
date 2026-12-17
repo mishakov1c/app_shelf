@@ -15,6 +15,7 @@ try {
     $binding = "$root\Shopping\SharedListBinding.cs"
     Invoke-Probe -name 'Binding' -sources @($binding, "$PSScriptRoot\SharedListBindingProbe.cs") -probeArgs @("$PSScriptRoot\fixtures\shared-list-manifest-v1.txt")
     Invoke-Probe -name 'Replay' -sources @($binding, "$root\Shopping\SharedListReplay.cs", "$root\Shopping\PersonalLists.cs", "$root\Shopping\DurableJournal.cs", "$root\Shopping\EventWire.cs", "$root\Shopping\EventGraph.cs", "$root\Shopping\CreateOnlyExchange.cs", "$PSScriptRoot\SharedListReplayProbe.cs")
+    Invoke-Probe -name 'Journal' -sources @($binding, "$root\Shopping\SharedListReplay.cs", "$root\Shopping\PersonalLists.cs", "$root\Shopping\DurableJournal.cs", "$root\Shopping\EventWire.cs", "$root\Shopping\EventGraph.cs", "$root\Shopping\CreateOnlyExchange.cs", "$root\Shopping\SharedListJournal.cs", "$PSScriptRoot\SharedListJournalProbe.cs") -probeArgs @($tmp)
     Invoke-Probe -name 'Notices' -sources @("$root\Shopping\SharedNoticeCore.cs", "$PSScriptRoot\SharedNoticeGoldenProbe.cs") -probeArgs @("$PSScriptRoot\fixtures\shared-notice-golden-v1.json")
 } finally {
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
