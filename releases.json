@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.12",
+      "body": "### Русский\r\n- Основной, компактный и мини-режимы теперь взаимоисключающие. Переключение доступно в меню «Вид» основного окна, в меню значка в трее и в меню управления компактным или мини-окном; текущий режим отмечен. При перезапуске и восстановлении из трея открывается последний выбранный режим.\r\n- Компактный и мини-режимы используют обычные прямоугольные непрозрачные окна без внешнего скругления. Положение, размеры, тема, состав, порядок и закрепление сохраняются для каждого режима независимо; при смене мониторов окно возвращается в доступную область.\r\n- Настройки прежнего отдельного виджета переходят в компактный режим без потери данных. Если раньше одновременно были открыты основное окно и виджет, при первом запуске выбирается основной режим, а настройки компактного режима сохраняются. Миграция повторяемая.\r\n- Переключение режимов не перезапускает фоновые службы, таймеры, музыку, напоминания и плагины: все режимы используют общее состояние приложения.\r\n\r\n### English\r\n- Main, Compact and Mini modes are now mutually exclusive. Switch from the main window's View menu, the tray icon menu, or the floating window's management menu; the current mode is checked. Restart and restore from the tray open the last selected mode.\r\n- Compact and Mini modes use ordinary rectangular, opaque windows without outer corner rounding. Position, size, theme, composition, order and pinning are saved independently; monitor changes keep the window inside the available area.\r\n- Former separate-widget settings become Compact-mode settings without data loss. If the main window and widget were both open, the first launch selects Main mode and keeps Compact settings. Migration is repeatable.\r\n- Switching modes does not restart background services, timers, music, reminders or plugins: every mode shares the same application state.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2132992,
+          "digest": "sha256:b7c774a05cc20f786e98858bf8463197b9affaf369ea1d6f955ea45e769a9826",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.12/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23679,
+          "digest": "sha256:a7b5d7fcaab7a0a9e4051ae0e2c50dd45bbdf628d37a2dfe79a61ea4058d8299",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.12/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21082,
+          "digest": "sha256:8d0d20d99ed63512a860b5c49c64f22137b0b8af992fc48244dbbfed1004491e",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.12/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.9",
       "body": "### Русский\r\n- Сработавшие, но не выполненные напоминания идут перед будущими. История и расписания остаются прежними.\r\n- Экспериментальный быстрый сигнал через ntfy удалён. Обычный облачный обмен продолжает работать.\r\n\r\n### English\r\n- Fired but unfinished reminders precede upcoming reminders. History and schedules are unchanged.\r\n- Removed the experimental ntfy wake. Normal cloud sync remains available.",
       "draft": false,
