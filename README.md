@@ -91,6 +91,6 @@ GitHub Actions выполняет Windows-сборку; релизные сце�
 
 Основные данные локальные. Погодные сервисы, получение иконок сайтов и проверка обновлений могут обращаться к сети. Резервные ZIP-архивы не зашифрованы; не публикуйте рабочие данные и логи с персональными путями.
 
-Исходный код распространяется под [GPL-3.0-only](LICENSE). [Уведомления о сторонних данных](docs/THIRD-PARTY-NOTICES.md).
+Исходный код распространяется под [GPL-3.0-only](LICENSE). [Уведомления о сторонних данных и иконках Lucide](docs/THIRD-PARTY-NOTICES.md).
 
 [Сообщить об ошибке](https://github.com/mishakov1c/app_shelf/issues/new/choose) · [Предложить функцию](https://github.com/mishakov1c/app_shelf/issues/new/choose)

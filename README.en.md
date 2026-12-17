@@ -84,7 +84,7 @@ Automated Windows regression scripts are in [tests/](tests/). Run them with Wind
 - [Release history](CHANGELOG.md) and [roadmap](ROADMAP.md)
 - [Plugin architecture and API](docs/plugin-architecture.md)
 - [Update documentation](docs/github-updates.md)
-- [Third-party notices](docs/THIRD-PARTY-NOTICES.md)
+- [Third-party notices, including Lucide icons](docs/THIRD-PARTY-NOTICES.md)
 - [Full Russian documentation](docs/user-guide.md)
 
-AppShelf is distributed under the GNU General Public License version 3 only ([LICENSE](LICENSE)). Third-party weather data and user-provided images have their own terms. Copyright © 2026 mishakov1c.
+AppShelf is distributed under the GNU General Public License version 3 only ([LICENSE](LICENSE)). Third-party weather data, Lucide icons and user-provided images have their own terms. Copyright © 2026 mishakov1c.

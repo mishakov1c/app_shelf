@@ -3,6 +3,20 @@
 Проект использует версионирование `MAJOR.MINOR.PATCH`. История версий приложения в этом CHANGELOG начинается с 2.6.1. Git-история нового чистого репозитория начинается с переноса исходников 2.19.0: прежние коммиты и обсуждения PR остались в приватном архивном репозитории и не реконструируются.
 
 
+## [2.36.0-beta.13] — 2026-12-17
+
+### Русский
+- Иконки компактного и мини-режимов заменены на оригинальные векторные контуры Lucide: напоминания (`bell`), таймеры (`timer`), музыка (`music`), подборки (`folder-plus`), дневник тренировок (`dumbbell`), перемещение окна (`grip-vertical`), закрепление (`pin`/`pin-off`), дополнительное меню (`ellipsis`), основной режим (`maximize-2`), скрытие в трей (`minus`), управление музыкой (`skip-back`, `play`, `pause`, `skip-forward`). Для индикаторов и переходов добавлены `cloud` и `arrow-up-right`.
+- Общие ресурсы WPF `Geometry`/`Path` используют единую сетку 24×24, толщину линий 2 и скруглённые окончания и соединения; иконки монохромные и следуют светлой и тёмной темам. Области нажатия инструментов — не менее 32×32 DIP, кнопок окна — не менее 24×24 DIP.
+- Наведение и нажатие показывают мягкую скруглённую подложку вместо яркой заливки; активное закрепление и клавиатурный фокус остаются различимыми, недоступные кнопки приглушены. Добавлены уведомления о лицензиях Lucide (ISC) и Feather (MIT).
+- Функциональность кнопок, состав и порядок элементов, переключение режимов, прямоугольные контуры окон, данные и синхронизация не изменены.
+
+### English
+- Compact and Mini mode icons now use original Lucide vector contours: reminders (`bell`), timers (`timer`), music (`music`), collections (`folder-plus`), workout journal (`dumbbell`), window drag (`grip-vertical`), pinning (`pin`/`pin-off`), more menu (`ellipsis`), main mode (`maximize-2`), hide to tray (`minus`), and music controls (`skip-back`, `play`, `pause`, `skip-forward`). Added `cloud` and `arrow-up-right` for indicators and navigation.
+- Shared WPF `Geometry`/`Path` resources use one 24×24 grid, stroke width 2, and rounded caps and joins; icons are monochrome and follow light and dark themes. Tool hit targets are at least 32×32 DIP and window buttons at least 24×24 DIP.
+- Hover and press show a soft rounded surface instead of a bright fill; active pinning and keyboard focus remain distinct, and disabled buttons are muted. Added Lucide (ISC) and Feather (MIT) license notices.
+- Button functionality, element composition and order, mode switching, rectangular window contours, data and synchronization are unchanged.
+
 ## [2.36.0-beta.12] — 2026-12-17
 
 ### Русский

@@ -3518,7 +3518,7 @@ namespace AppShelf
             private Grid taskProgress;
             private Grid desktopGrid;
             private WrapPanel indicators, quick;
-            private Brush fg, muted, tile, solid, line, accent, hover, pressed;
+            private Brush fg, muted, tile, solid, line, accent, hover, pressed, activeSurface, activeFg;
             private ControlTemplate floatingCheckTemplate;
             private bool applying, initialized, light;
             private DateTime shownDay;
@@ -3829,6 +3829,7 @@ namespace AppShelf
                     fg = SystemColors.WindowTextBrush; muted = fg; solid = SystemColors.WindowBrush;
                     tile = SystemColors.ControlBrush; line = fg; accent = SystemColors.HighlightBrush;
                     hover = SystemColors.ControlBrush; pressed = SystemColors.HighlightBrush;
+                    activeSurface = SystemColors.HighlightBrush; activeFg = SystemColors.HighlightTextBrush;
                 }
                 else
                 {
@@ -3841,6 +3842,8 @@ namespace AppShelf
                     // Soft translucent layers keep the panel material and shape visible.
                     hover = FluentUi.Brush(light ? "#14000000" : "#18FFFFFF");
                     pressed = FluentUi.Brush("#26000000");
+                    activeSurface = FluentUi.Brush(light ? "#1F126751" : "#2665E0C4");
+                    activeFg = accent;
                 }
                 floatingCheckTemplate = CreatePlanCheckTemplate(14, accent, muted, hover, pressed);
             }
@@ -3879,17 +3882,40 @@ namespace AppShelf
                 return FluentUi.FocusVisualStyleFor(accent, radius, solid);
             }
 
-            private Button Control(string glyph, string label, Action run, bool compact = true)
+            private Button BaseButton(string label, Action run)
             {
-                var button = new Button { Content = glyph, Foreground = fg, Background = Brushes.Transparent, Template = FlatReminderLink(),
-                    BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0), MinHeight = compact ? 26 : 29,
-                    Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(0, 0, 4, 0),
+                var button = new Button { Foreground = fg, Background = Brushes.Transparent, Template = FlatReminderLink(),
+                    BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0),
+                    Padding = new Thickness(0), Margin = new Thickness(0, 0, 2, 0),
+                    HorizontalContentAlignment = HorizontalAlignment.Center,
+                    VerticalContentAlignment = VerticalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand,
-                    FocusVisualStyle = FocusStyle(4) };
+                    FocusVisualStyle = FocusStyle(6) };
                 SetTip(button, label);
                 AutomationProperties.SetName(button, label);
                 button.Click += delegate { run(); };
                 return button;
+            }
+
+            private Button IconButton(string icon, string label, Action run, double iconSize, double hitSize, bool active = false)
+            {
+                Button button = BaseButton(label, run);
+                Brush iconBrush = active ? activeFg : muted;
+                button.Foreground = iconBrush;
+                button.Background = active ? activeSurface : Brushes.Transparent;
+                button.MinWidth = button.Width = hitSize;
+                button.MinHeight = button.Height = hitSize;
+                button.Content = LucideIcons.Icon(icon, iconSize, iconBrush);
+                return button;
+            }
+
+            private StackPanel IconTextRow(FrameworkElement icon, TextBlock label)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                row.Children.Add(icon);
+                label.Margin = new Thickness(4, 0, 0, 0);
+                row.Children.Add(label);
+                return row;
             }
 
             private ControlTemplate FlatReminderLink(bool hoverEnabled = true)
@@ -3900,14 +3926,15 @@ namespace AppShelf
                 root.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
                 var surface = new FrameworkElementFactory(typeof(Border));
                 surface.Name = "FloatingTaskLink";
-                surface.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-                surface.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+                surface.SetBinding(Border.BackgroundProperty,
+                    new System.Windows.Data.Binding("Background") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+                surface.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
                 surface.SetValue(UIElement.IsHitTestVisibleProperty, false);
                 root.AppendChild(surface);
                 var state = new FrameworkElementFactory(typeof(Border));
                 state.Name = "FloatingTaskState";
                 state.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-                state.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+                state.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
                 state.SetValue(UIElement.IsHitTestVisibleProperty, false);
                 root.AppendChild(state);
                 var content = new FrameworkElementFactory(typeof(ContentPresenter));
@@ -4024,8 +4051,13 @@ namespace AppShelf
             private DockPanel Toolbar()
             {
                 var bar = new DockPanel { LastChildFill = true };
-                var grip = Text("⋮⋮", 16, muted);
-                grip.Width = 18; grip.Cursor = Cursors.SizeAll;
+                var grip = new Border
+                {
+                    Width = 24, Height = 24, Background = Brushes.Transparent,
+                    Cursor = Cursors.SizeAll, VerticalAlignment = VerticalAlignment.Center,
+                    Child = LucideIcons.Icon("grip-vertical", 16, muted),
+                    Margin = new Thickness(0)
+                };
                 SetTip(grip, UiLanguage.T("Переместить окно", "Move window"));
                 AutomationProperties.SetName(grip, UiLanguage.T("Переместить окно", "Move window"));
                 grip.MouseLeftButtonDown += delegate
@@ -4035,21 +4067,21 @@ namespace AppShelf
                 };
                 DockPanel.SetDock(grip, Dock.Left); bar.Children.Add(grip);
                 Button settings = null;
-                var main = Control("▣", UiLanguage.T("Основной режим", "Main mode"), home.ShowPanel);
+                var main = IconButton("maximize-2", UiLanguage.T("Основной режим", "Main mode"), home.ShowPanel, 16, 24);
                 main.Tag = "FloatingMain";
-                var right = new StackPanel { Orientation = Orientation.Horizontal };
+                var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 if (!desktop)
                 {
-                    var pin = Control(prefs.Pin ? "●" : "○", UiLanguage.T("Поверх окон", "Always on top"), delegate
-                    { prefs.Pin = !prefs.Pin; Topmost = prefs.Pin; Changed(); });
+                    var pin = IconButton(prefs.Pin ? "pin-off" : "pin", UiLanguage.T("Поверх окон", "Always on top"), delegate
+                    { prefs.Pin = !prefs.Pin; Topmost = prefs.Pin; Changed(); }, 16, 24, prefs.Pin);
                     pin.Tag = "FloatingPin";
                     AutomationProperties.SetItemStatus(pin, prefs.Pin ? UiLanguage.T("Включено", "On") : UiLanguage.T("Выключено", "Off"));
                     right.Children.Add(pin);
                 }
-                settings = Control("…", UiLanguage.T("Настроить состав", "Configure composition"), delegate { Configure(settings); });
+                settings = IconButton("ellipsis", UiLanguage.T("Настроить состав", "Configure composition"), delegate { Configure(settings); }, 16, 24);
                 right.Children.Add(settings);
                 if (!desktop) right.Children.Add(main);
-                var close = Control("−", UiLanguage.T("Скрыть в трей", "Hide to tray"), home.HideMiniShelfToTray);
+                var close = IconButton("minus", UiLanguage.T("Скрыть в трей", "Hide to tray"), home.HideMiniShelfToTray, 16, 24);
                 close.Tag = "FloatingHideToTray";
                 right.Children.Add(close);
                 DockPanel.SetDock(right, Dock.Right); bar.Children.Add(right);
@@ -4114,10 +4146,28 @@ namespace AppShelf
                         name.MaxWidth = key == "music" ? 100 : 82;
                         name.TextTrimming = TextTrimming.CharacterEllipsis;
                         FrameworkElement item;
-                        if (key == "clock" || key == "music")
-                            item = new Border { Child = name, Padding = new Thickness(3), Background = Brushes.Transparent,
-                                CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 4, 2) };
-                        else { var button = Control("", Caption(key), click); button.Content = name; item = button; }
+                        if (key == "clock")
+                        {
+                            item = new Border { Child = name, MinHeight = 32, Padding = new Thickness(2, 0, 2, 0),
+                                Background = Brushes.Transparent, CornerRadius = new CornerRadius(6),
+                                Margin = new Thickness(0, 0, 2, 2), VerticalAlignment = VerticalAlignment.Center };
+                        }
+                        else if (key == "music")
+                        {
+                            item = new Border { Child = IconTextRow(LucideIcons.Icon("music", 16, muted), name),
+                                MinHeight = 32, Padding = new Thickness(2, 0, 2, 0), Background = Brushes.Transparent,
+                                CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 2, 2),
+                                VerticalAlignment = VerticalAlignment.Center };
+                        }
+                        else
+                        {
+                            Button button = BaseButton(Caption(key), click);
+                            button.MinHeight = 32; button.MinWidth = 32; button.Padding = new Thickness(2, 0, 2, 0);
+                            if (key == "weather") button.Content = IconTextRow(LucideIcons.Icon("cloud", 16, muted), name);
+                            else if (key == "timer") button.Content = IconTextRow(LucideIcons.Icon("timer", 16, muted), name);
+                            else button.Content = name;
+                            item = button;
+                        }
                         if (key == "clock") clock = name;
                         else if (key == "weather") weather = name;
                         else if (key == "today") count = name;
@@ -4143,20 +4193,16 @@ namespace AppShelf
                 {
                     if (prefs.HiddenLaunch.Contains(key) || (key == "collections" && home._config.ShowCollections == false) ||
                         (key == "workout" && !home._config.ShowWorkoutJournal) || (key == "music-tool" && !home._config.MusicEnabled)) continue;
-                    var button = Control(key == "reminders" ? "✓" : key == "timers" ? "◷" :
-                        key == "workout" ? "↕" : key == "music-tool" ? "♫" : "▱", Caption(key), delegate
+                    string icon = key == "reminders" ? "bell" : key == "timers" ? "timer" :
+                        key == "workout" ? "dumbbell" : key == "music-tool" ? "music" : "folder-plus";
+                    var button = IconButton(icon, Caption(key), delegate
                     {
                         if (key == "reminders") home.OpenReminderWidgetDay(false);
                         else if (key == "timers") home.ExecuteSharedTimerCommand(SelectedTimer(), "open");
                         else if (key == "collections") home.ShowCollectionsWindow();
                         else if (key == "music-tool") { if (home.MusicActive) home._music.Send(MusicCommand.PlayPause); }
                         else if (key == "workout") home.ShowWorkoutJournal();
-                    });
-                    button.Width = 32;
-                    button.Content = key == "timers" ? (FrameworkElement)TimerIcon("Countdown", 16) :
-                        FluentUi.MenuGlyph(key == "reminders" ? "bell" : key == "workout" ? "workout" :
-                            "folder");
-                    if (key == "music-tool") button.Content = Text("♫", 16, fg);
+                    }, 20, 32);
                     quick.Children.Add(button);
                 }
                 quick.Visibility = quick.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -4179,8 +4225,9 @@ namespace AppShelf
                 {
                     var text = new StackPanel();
                     weather = Text("", 17, fg); city = Text("", 12, muted);
-                    city.TextTrimming = TextTrimming.CharacterEllipsis; text.Children.Add(weather); text.Children.Add(city);
-                    Button open = Control("↗", Caption(key), home.ShowForecastWindow);
+                    city.TextTrimming = TextTrimming.CharacterEllipsis;
+                    text.Children.Add(weather); text.Children.Add(city);
+                    Button open = IconButton("arrow-up-right", Caption(key), home.ShowForecastWindow, 14, 24);
                     DockPanel.SetDock(open, Dock.Right); body.Children.Add(open); body.Children.Add(text);
                 }
                 else if (key == "today")
@@ -4188,7 +4235,15 @@ namespace AppShelf
                     var header = new DockPanel();
                     count = Text("", 13, accent);
                     DockPanel.SetDock(count, Dock.Right); header.Children.Add(count);
-                    var open = Control(Caption(key) + " ↗", Caption(key), delegate { home.OpenReminderWidgetDay(false); });
+                    var open = BaseButton(Caption(key), delegate { home.OpenReminderWidgetDay(false); });
+                    open.MinHeight = 28; open.Padding = new Thickness(4, 0, 4, 0);
+                    open.Margin = new Thickness(0, 0, 0, 2);
+                    var openRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    openRow.Children.Add(Text(Caption(key), 12, fg));
+                    var openArrow = LucideIcons.Icon("arrow-up-right", 14, muted);
+                    openArrow.Margin = new Thickness(4, 0, 0, 0);
+                    openRow.Children.Add(openArrow);
+                    open.Content = openRow;
                     open.HorizontalAlignment = HorizontalAlignment.Left; header.Children.Add(open);
                     DockPanel.SetDock(header, Dock.Top); body.Children.Add(header);
                     taskProgress = new Grid { Height = 3, Background = line, Margin = new Thickness(0, 3, 0, 2) };
@@ -4203,7 +4258,7 @@ namespace AppShelf
                 }
                 else if (key == "timer")
                 {
-                    timerToggle = Control("▶", Caption(key), delegate { home.ExecuteSharedTimerCommand(SelectedTimer(), "toggle"); });
+                    timerToggle = IconButton("play", Caption(key), delegate { home.ExecuteSharedTimerCommand(SelectedTimer(), "toggle"); }, 18, 30);
                     timerToggle.Tag = "FloatingTimerToggle";
                     DockPanel.SetDock(timerToggle, Dock.Right); body.Children.Add(timerToggle);
                     timer = Text("", 13, fg); timer.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -4215,7 +4270,9 @@ namespace AppShelf
                     foreach (MusicCommand id in MusicCommands)
                     {
                         var command = id;
-                        Button action = Control("", Caption(key), delegate { if (home.MusicActive) home._music.Send(command); });
+                        string icon = command == MusicCommand.Previous ? "skip-back" :
+                            command == MusicCommand.Next ? "skip-forward" : "play";
+                        Button action = IconButton(icon, Caption(key), delegate { if (home.MusicActive) home._music.Send(command); }, 18, 30);
                         action.Tag = "FloatingMusic:" + command;
                         mediaButtons.Add(action); actions.Children.Add(action);
                     }
@@ -4260,7 +4317,7 @@ namespace AppShelf
                     if (weather != null)
                     {
                         var data = home._config.ShowWeather && home.WeatherMatchesSettings((home._config.WeatherCity ?? "").Trim()) ? home._lastWeather : null;
-                        weather.Text = data == null ? (desktop ? Caption("weather") + " · —" : "☁ —") : "☁ " +
+                        weather.Text = data == null ? (desktop ? Caption("weather") + " · —" : "—") :
                             WeatherSnapshot.TemperatureText(data.Temperature);
                         SetTip(weather, data == null ? Caption("weather") : data.City + " · " + weather.Text);
                         if (city != null) { city.Text = data == null ? "" : data.City; SetTip(city, city.Text); }
@@ -4289,11 +4346,11 @@ namespace AppShelf
                 string left = timerId == CoreWidgetSource.Tabata ? CountdownClock(home._tabataEngine.RemainingAt(DateTime.UtcNow)).Substring(3) :
                     timerId == CoreWidgetSource.Pomodoro ? CountdownClock(home.PomodoroRemainingNow()).Substring(3) :
                     CountdownClock(home._countdownEngine.RemainingAt(DateTime.UtcNow));
-                timer.Text = desktop ? TimerWidgetTitle(timerId) + "  " + left : "◷ " + left;
+                timer.Text = desktop ? TimerWidgetTitle(timerId) + "  " + left : left;
                 SetTip(timer, TimerWidgetTitle(timerId) + " " + left);
                 if (timerToggle != null)
                 {
-                    timerToggle.Content = active && !paused ? "Ⅱ" : "▶";
+                    timerToggle.Content = LucideIcons.Icon(active && !paused ? "pause" : "play", 18, timerToggle.Foreground);
                     string toggleLabel = active && !paused ? UiLanguage.T("Пауза", "Pause") : UiLanguage.T("Запустить или продолжить", "Start or resume");
                     SetTip(timerToggle, toggleLabel);
                     AutomationProperties.SetName(timerToggle, toggleLabel);
@@ -4305,12 +4362,14 @@ namespace AppShelf
             {
                 if (music == null) return;
                 ToggleFrame("music", home.MusicActive || !prefs.HideInactiveMusic);
-                music.Text = desktop ? home.MusicLabel() : "♫ " + home.MusicLabel();
+                music.Text = home.MusicLabel();
                 SetTip(music, home.MusicLabel());
                 for (int i = 0; i < mediaButtons.Count; i++)
                 {
                     var action = home.MusicAction(MusicCommands[i]);
-                    mediaButtons[i].Content = i == 0 ? "‹" : i == 2 ? "›" : home.MusicActive && home._music.Playback.Playing ? "Ⅱ" : "▶";
+                    string icon = i == 0 ? "skip-back" : i == 2 ? "skip-forward" :
+                        home.MusicActive && home._music.Playback.Playing ? "pause" : "play";
+                    mediaButtons[i].Content = LucideIcons.Icon(icon, 18, mediaButtons[i].Foreground);
                     SetTip(mediaButtons[i], action.Label);
                     AutomationProperties.SetName(mediaButtons[i], action.Label);
                     mediaButtons[i].IsEnabled = action.CommandId != null;
@@ -4354,7 +4413,7 @@ namespace AppShelf
                     DockPanel.SetDock(mark, Dock.Left); row.Children.Add(mark);
                     var time = Text(slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture), 11, muted);
                     DockPanel.SetDock(time, Dock.Right); row.Children.Add(time);
-                    var title = Control("", label, delegate { home.OpenReminderWidgetOccurrence(slot); });
+                    var title = BaseButton(label, delegate { home.OpenReminderWidgetOccurrence(slot); });
                     title.Template = FlatReminderLink(false);
                     title.BorderThickness = new Thickness(0); title.Background = Brushes.Transparent;
                     title.HorizontalContentAlignment = HorizontalAlignment.Left; title.MinHeight = 23;

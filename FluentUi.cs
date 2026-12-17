@@ -2768,4 +2768,110 @@ namespace AppShelf
             return chip;
         }
     }
+
+    // Official Lucide vector geometry (lucide-static 1.93.0, commit 4efd7845f98665cbc764c055fa90f3ac526ffc90).
+    // Monochrome stroke-only contours use the original 24x24 grid, stroke-width 2 and round caps/joins.
+    // See docs/THIRD-PARTY-NOTICES.md for the Lucide ISC and derived Feather MIT notices.
+    internal static class LucideIcons
+    {
+        internal const double GridSize = 24;
+        internal const double StrokeWidth = 2;
+        private static readonly Dictionary<string, Geometry> Shapes = CreateShapes();
+
+        private static Dictionary<string, Geometry> CreateShapes()
+        {
+            var shapes = new Dictionary<string, Geometry>(StringComparer.Ordinal);
+            Add(shapes, "bell",
+                "M10.268 21a2 2 0 0 0 3.464 0 M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326");
+            Add(shapes, "timer",
+                "M10 2 H14 M12 14 L15 11 M4 14 A8 8 0 1 0 20 14 A8 8 0 1 0 4 14 Z");
+            Add(shapes, "music",
+                "M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19 M15 16 A3 3 0 1 0 21 16 A3 3 0 1 0 15 16 Z M3 19 A3 3 0 1 0 9 19 A3 3 0 1 0 3 19 Z");
+            Add(shapes, "folder-plus",
+                "M12 10v6 M9 13h6 M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z");
+            Add(shapes, "dumbbell",
+                "M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z " +
+                "M2.5 21.5l1.4-1.4 M20.1 3.9l1.4-1.4 " +
+                "M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z M9.6 14.4l4.8-4.8");
+            Add(shapes, "grip-vertical",
+                "M8 12 A1 1 0 1 0 10 12 A1 1 0 1 0 8 12 Z M8 5 A1 1 0 1 0 10 5 A1 1 0 1 0 8 5 Z M8 19 A1 1 0 1 0 10 19 A1 1 0 1 0 8 19 Z " +
+                "M14 12 A1 1 0 1 0 16 12 A1 1 0 1 0 14 12 Z M14 5 A1 1 0 1 0 16 5 A1 1 0 1 0 14 5 Z M14 19 A1 1 0 1 0 16 19 A1 1 0 1 0 14 19 Z");
+            Add(shapes, "pin",
+                "M12 17v5 M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z");
+            Add(shapes, "pin-off",
+                "M12 17v5 M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89 M2 2L22 22 M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11");
+            Add(shapes, "ellipsis",
+                "M11 12 A1 1 0 1 0 13 12 A1 1 0 1 0 11 12 Z M18 12 A1 1 0 1 0 20 12 A1 1 0 1 0 18 12 Z M4 12 A1 1 0 1 0 6 12 A1 1 0 1 0 4 12 Z");
+            Add(shapes, "maximize-2",
+                "M15 3h6v6 M21 3l-7 7 M3 21l7-7 M9 21H3v-6");
+            Add(shapes, "minus", "M5 12h14");
+            Add(shapes, "skip-back",
+                "M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1-3.029 1.715l-9.997-5.998a2 2 0 0 1-.003-3.432z M3 20V4");
+            Add(shapes, "play",
+                "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z");
+            Add(shapes, "pause",
+                "M15 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M6 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z");
+            Add(shapes, "skip-forward",
+                "M21 4v16 M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z");
+            Add(shapes, "cloud",
+                "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9");
+            Add(shapes, "arrow-up-right", "M7 7h10v10 M7 17L17 7");
+            return shapes;
+        }
+
+        private static void Add(Dictionary<string, Geometry> shapes, string name, string data)
+        {
+            Geometry geometry = Geometry.Parse(data);
+            geometry.Freeze();
+            shapes.Add(name, geometry);
+        }
+
+        internal static bool Contains(string name)
+        {
+            return name != null && Shapes.ContainsKey(name);
+        }
+
+        internal static Geometry GeometryFor(string name)
+        {
+            Geometry geometry;
+            if (name == null || !Shapes.TryGetValue(name, out geometry))
+                throw new ArgumentException("Unknown Lucide icon: " + name, "name");
+            return geometry;
+        }
+
+        internal static FrameworkElement Icon(string name, double size, Brush stroke)
+        {
+            var canvas = new Canvas
+            {
+                Width = GridSize, Height = GridSize,
+                IsHitTestVisible = false, SnapsToDevicePixels = true
+            };
+            var path = new System.Windows.Shapes.Path
+            {
+                Data = GeometryFor(name),
+                Stroke = stroke ?? FluentUi.Foreground,
+                StrokeThickness = StrokeWidth,
+                StrokeLineJoin = PenLineJoin.Round,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                Fill = Brushes.Transparent,
+                IsHitTestVisible = false,
+                SnapsToDevicePixels = true,
+                Tag = "Lucide:" + name
+            };
+            canvas.Children.Add(path);
+            return new Viewbox
+            {
+                Child = canvas,
+                Width = size, Height = size,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+                SnapsToDevicePixels = true,
+                UseLayoutRounding = true,
+                Tag = "LucideIcon:" + name
+            };
+        }
+    }
 }

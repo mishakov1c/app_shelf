@@ -2361,12 +2361,265 @@ public static class IndependentAudit
         }
     }
 
+    private sealed class LucideCheck
+    {
+        internal string Name;
+        internal Viewbox Box;
+        internal System.Windows.Shapes.Path Path;
+    }
+
+    private static void FindLucide(DependencyObject root, List<LucideCheck> result)
+    {
+        if (root == null) return;
+        Viewbox box = root as Viewbox;
+        string tag = box == null ? null : box.Tag as string;
+        if (tag != null && tag.StartsWith("LucideIcon:", StringComparison.Ordinal))
+        {
+            Canvas canvas = box.Child as Canvas;
+            System.Windows.Shapes.Path path = canvas != null && canvas.Children.Count == 1
+                ? canvas.Children[0] as System.Windows.Shapes.Path : null;
+            result.Add(new LucideCheck { Name = tag.Substring("LucideIcon:".Length), Box = box, Path = path });
+            return;
+        }
+        foreach (object child in LogicalTreeHelper.GetChildren(root))
+            if (child is DependencyObject) FindLucide((DependencyObject)child, result);
+    }
+
+    private static List<LucideCheck> LucideIn(DependencyObject root)
+    {
+        var result = new List<LucideCheck>();
+        FindLucide(root, result);
+        return result;
+    }
+
+    private static void CheckLucide(FrameworkElement owner, string name, double size, Brush stroke = null)
+    {
+        List<LucideCheck> icons = LucideIn(owner);
+        Assert(icons.Count == 1, "Expected one Lucide icon " + name + ", found " + icons.Count);
+        LucideCheck icon = icons[0];
+        Assert(icon.Name == name && icon.Box.Width == size && icon.Box.Height == size &&
+            icon.Box.Stretch == Stretch.Uniform && icon.Box.IsHitTestVisible == false,
+            "Wrong Lucide box for " + name + ": " + icon.Name + " " + icon.Box.Width + "x" + icon.Box.Height);
+        Canvas canvas = icon.Box.Child as Canvas;
+        Assert(canvas != null && canvas.Width == LucideIcons.GridSize && canvas.Height == LucideIcons.GridSize &&
+            canvas.Children.Count == 1 && icon.Path != null && icon.Path.Data == LucideIcons.GeometryFor(name) &&
+            icon.Path.Data.IsFrozen && icon.Path.StrokeThickness == LucideIcons.StrokeWidth &&
+            icon.Path.StrokeLineJoin == PenLineJoin.Round && icon.Path.StrokeStartLineCap == PenLineCap.Round &&
+            icon.Path.StrokeEndLineCap == PenLineCap.Round && icon.Path.Fill == Brushes.Transparent &&
+            icon.Path.Stroke is SolidColorBrush && (stroke == null || Object.Equals(icon.Path.Stroke, stroke)),
+            "Lucide icon does not keep its 24x24 vector contour, stroke or monochrome brush: " + name);
+        Rect bounds = icon.Path.Data.Bounds;
+        Assert(bounds.Left >= -0.01 && bounds.Top >= -0.01 && bounds.Right <= 24.01 && bounds.Bottom <= 24.01,
+            "Lucide contour escaped the 24x24 grid: " + name);
+    }
+
+    private static Button NamedButton(DependencyObject root, string label)
+    {
+        Button button = Controls<Button>(root).Find(x => AutomationProperties.GetName(x) == label);
+        Assert(button != null, "Missing named button: " + label);
+        return button;
+    }
+
+    private static bool TemplateDisables(ControlTemplate template)
+    {
+        if (template == null) return false;
+        foreach (TriggerBase triggerBase in template.Triggers)
+        {
+            Trigger trigger = triggerBase as Trigger;
+            if (trigger != null && trigger.Property == UIElement.IsEnabledProperty && Equals(trigger.Value, false))
+            {
+                foreach (SetterBase setterBase in trigger.Setters)
+                {
+                    Setter setter = setterBase as Setter;
+                    if (setter != null && setter.Property == UIElement.OpacityProperty) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void UnifiedIcons()
+    {
+        string[] names = { "bell", "timer", "music", "folder-plus", "dumbbell", "grip-vertical",
+            "pin", "pin-off", "ellipsis", "maximize-2", "minus", "skip-back", "play", "pause",
+            "skip-forward", "cloud", "arrow-up-right" };
+        foreach (string name in names)
+        {
+            Geometry geometry = LucideIcons.GeometryFor(name);
+            Rect bounds = geometry.Bounds;
+            Assert(LucideIcons.Contains(name) && geometry.IsFrozen && bounds.Left >= -0.01 &&
+                bounds.Top >= -0.01 && bounds.Right <= 24.01 && bounds.Bottom <= 24.01,
+                "Missing or out-of-grid Lucide geometry: " + name);
+        }
+        Assert(!LucideIcons.Contains("not-an-icon"), "Unknown Lucide name accepted");
+
+        string old = ConfigStore.DirectoryPath;
+        DateTime previous = Now;
+        Now = DateTime.Today.AddHours(9);
+        MainWindow w = null;
+        try
+        {
+            ConfigStore.UseDataDirectory(Path.Combine(Artifacts, "unified-icons"));
+            var miniPrefs = MainWindow.FloatingShelfView.Preferences.Default();
+            miniPrefs.Theme = "dark"; miniPrefs.HideInactiveTimer = false; miniPrefs.HideInactiveMusic = false;
+            MainWindow.FloatingShelfView.WritePreferences(miniPrefs, false);
+            var deskPrefs = MainWindow.FloatingShelfView.Preferences.Default();
+            deskPrefs.Theme = "dark"; deskPrefs.HideInactiveTimer = false; deskPrefs.HideInactiveMusic = false;
+            MainWindow.FloatingShelfView.WritePreferences(deskPrefs, true);
+            w = Open(keepTray: true);
+            var config = (AppConfig)Get(w, "_config");
+            config.MusicEnabled = true; config.ShowWorkoutJournal = true; config.ShowCollections = true;
+            config.ShowWeather = false;
+            Call(w, "ShowMiniShelf"); Drain();
+            var mini = (Window)Get(w, "_miniShelf");
+            Assert(mini != null && mini.IsVisible, "Mini mode did not open for icon audit");
+            mini.UpdateLayout(); Drain();
+            string[] banned = { "⋮⋮", "▣", "●", "○", "…", "−", "✓", "◷", "↕", "♫", "▱", "↗", "▶", "Ⅱ", "‹", "›", "☁" };
+            foreach (TextBlock text in Controls<TextBlock>(mini))
+                foreach (string glyph in banned)
+                    Assert(!(text.Text ?? "").Contains(glyph), "Mini mode still uses a text glyph: " + glyph);
+
+            Button pin = Floater<Button>(mini, "FloatingPin");
+            Button main = Floater<Button>(mini, "FloatingMain");
+            Button close = Floater<Button>(mini, "FloatingHideToTray");
+            Button configure = NamedButton(mini, UiLanguage.T("Настроить состав", "Configure composition"));
+            Border grip = Controls<Border>(mini).Find(x => AutomationProperties.GetName(x) == UiLanguage.T("Переместить окно", "Move window"));
+            CheckLucide(pin, "pin", 16, pin.Foreground);
+            CheckLucide(main, "maximize-2", 16, main.Foreground);
+            CheckLucide(close, "minus", 16, close.Foreground);
+            CheckLucide(configure, "ellipsis", 16, configure.Foreground);
+            Assert(grip != null && grip.Width >= 24 && grip.Height >= 24,
+                "Mini drag grip lost its 24 DIP target");
+            CheckLucide(grip, "grip-vertical", 16);
+            foreach (Button button in new[] { pin, main, close, configure })
+                Assert(button.Width >= 24 && button.Height >= 24 && button.ActualWidth >= 24 && button.ActualHeight >= 24 &&
+                    button.Focusable && button.FocusVisualStyle != null &&
+                    TemplateHasMouseOverOverlay(button.Template, "FloatingTaskState") &&
+                    TemplateHasPressedOverlay(button.Template, "FloatingTaskState") &&
+                    TemplateDisables(button.Template),
+                    "Mini window button lost its hit area, focus or states: " + AutomationProperties.GetName(button));
+
+            var quick = Floater<WrapPanel>(mini, "FloatingLaunchers");
+            var launchLabels = new Dictionary<string, string> {
+                { UiLanguage.T("Напоминания", "Reminders"), "bell" },
+                { UiLanguage.T("Таймеры", "Timers"), "timer" },
+                { UiLanguage.T("Воспроизвести или приостановить музыку", "Play or pause music"), "music" },
+                { UiLanguage.T("Подборки", "Collections"), "folder-plus" },
+                { UiLanguage.T("Дневник тренировок", "Workout journal"), "dumbbell" }
+            };
+            Assert(quick.Children.Count == 5, "Mini launch row must contain all five tools");
+            Brush toolStroke = null;
+            foreach (Button button in quick.Children.OfType<Button>())
+            {
+                string label = AutomationProperties.GetName(button);
+                Assert(launchLabels.ContainsKey(label), "Unexpected mini tool button: " + label);
+                CheckLucide(button, launchLabels[label], 20, button.Foreground);
+                if (toolStroke == null) toolStroke = button.Foreground;
+                else Assert(Object.Equals(toolStroke, button.Foreground), "Tool icons use different colors: " + label);
+                Assert(button.Width >= 32 && button.Height >= 32 && button.ActualWidth >= 32 && button.ActualHeight >= 32 &&
+                    button.Focusable && button.FocusVisualStyle != null &&
+                    TemplateHasMouseOverOverlay(button.Template, "FloatingTaskState") &&
+                    TemplateHasPressedOverlay(button.Template, "FloatingTaskState"),
+                    "Tool button lost its 32 DIP hit area, focus or hover/press states: " + label);
+            }
+
+            WrapPanel indicators = Floater<WrapPanel>(mini, "MiniIndicators");
+            List<LucideCheck> indicatorIcons = LucideIn(indicators);
+            Assert(indicatorIcons.Count == 3 && indicatorIcons.Exists(x => x.Name == "cloud" && x.Box.Width == 16) &&
+                indicatorIcons.Exists(x => x.Name == "timer" && x.Box.Width == 16) &&
+                indicatorIcons.Exists(x => x.Name == "music" && x.Box.Width == 16),
+                "Mini indicators must use uniform 16 DIP cloud/timer/music vectors");
+            CheckLucide(NamedButton(mini, UiLanguage.T("Погода", "Weather")), "cloud", 16);
+            CheckLucide(NamedButton(mini, UiLanguage.T("Таймер", "Timer")), "timer", 16);
+
+            Brush normalPinBackground = pin.Background, normalPinForeground = pin.Foreground;
+            Click(pin); Drain(); mini = (Window)Get(w, "_miniShelf");
+            pin = Floater<Button>(mini, "FloatingPin");
+            CheckLucide(pin, "pin-off", 16, pin.Foreground);
+            Assert(mini.Topmost && AutomationProperties.GetItemStatus(pin) == UiLanguage.T("Включено", "On") &&
+                !Object.Equals(pin.Background, Brushes.Transparent) &&
+                !Object.Equals(pin.Background, normalPinBackground) &&
+                !Object.Equals(pin.Foreground, normalPinForeground),
+                "Pinned state is not visibly active or lost pin-off");
+            Click(pin); Drain(); mini = (Window)Get(w, "_miniShelf");
+            pin = Floater<Button>(mini, "FloatingPin");
+            CheckLucide(pin, "pin", 16, pin.Foreground);
+            Assert(!mini.Topmost && AutomationProperties.GetItemStatus(pin) == UiLanguage.T("Выключено", "Off") &&
+                Object.Equals(pin.Background, Brushes.Transparent) &&
+                ((SolidColorBrush)pin.Foreground).Color == ((SolidColorBrush)normalPinForeground).Color,
+                "Unpinned state did not restore the ordinary icon surface");
+
+            Call(w, "TryShowDesktopShelf", false); Drain();
+            var desk = (Window)Get(w, "_desktopShelf");
+            Assert(desk != null && desk.IsVisible && ((Window)Get(w, "_miniShelf")) == null,
+                "Compact mode did not open for icon audit");
+            desk.UpdateLayout(); Drain();
+            foreach (TextBlock text in Controls<TextBlock>(desk))
+                foreach (string glyph in banned)
+                    Assert(!(text.Text ?? "").Contains(glyph), "Compact mode still uses a text glyph: " + glyph);
+            Button deskClose = Floater<Button>(desk, "FloatingHideToTray");
+            Button deskConfigure = NamedButton(desk, UiLanguage.T("Настроить состав", "Configure composition"));
+            CheckLucide(deskClose, "minus", 16, deskClose.Foreground);
+            CheckLucide(deskConfigure, "ellipsis", 16, deskConfigure.Foreground);
+            CheckLucide(NamedButton(desk, UiLanguage.T("Погода", "Weather")), "arrow-up-right", 14);
+            var todayOpen = NamedButton(desk, UiLanguage.T("Сегодня", "Today"));
+            List<LucideCheck> todayIcons = LucideIn(todayOpen);
+            Assert(todayIcons.Count == 1 && todayIcons[0].Name == "arrow-up-right" && todayIcons[0].Box.Width == 14 &&
+                Controls<TextBlock>(todayOpen).Exists(x => x.Text == UiLanguage.T("Сегодня", "Today")),
+                "Compact Today command lost its text or navigation icon");
+            Button timerToggle = Floater<Button>(desk, "FloatingTimerToggle");
+            CheckLucide(timerToggle, "play", 18, timerToggle.Foreground);
+            Assert(timerToggle.Width >= 30 && timerToggle.Height >= 30, "Timer toggle is too small");
+            Click(timerToggle); Drain();
+            timerToggle = Floater<Button>(desk, "FloatingTimerToggle");
+            CheckLucide(timerToggle, "pause", 18, timerToggle.Foreground);
+            Click(timerToggle); Drain();
+            timerToggle = Floater<Button>(desk, "FloatingTimerToggle");
+            CheckLucide(timerToggle, "play", 18, timerToggle.Foreground);
+
+            Button prev = Floater<Button>(desk, "FloatingMusic:Previous");
+            Button play = Floater<Button>(desk, "FloatingMusic:PlayPause");
+            Button next = Floater<Button>(desk, "FloatingMusic:Next");
+            CheckLucide(prev, "skip-back", 18, prev.Foreground);
+            CheckLucide(play, "play", 18, play.Foreground);
+            CheckLucide(next, "skip-forward", 18, next.Foreground);
+            Assert(!play.IsEnabled && play.Width >= 30 && play.Height >= 30 && TemplateDisables(play.Template),
+                "Disabled music control lost its 30 DIP target, state or vector icon");
+
+            var deskQuick = Floater<WrapPanel>(desk, "FloatingLaunchers");
+            Assert(deskQuick.Children.Count == 5, "Compact launch row must contain all five tools");
+            foreach (Button button in deskQuick.Children.OfType<Button>())
+            {
+                string label = AutomationProperties.GetName(button);
+                Assert(launchLabels.ContainsKey(label), "Unexpected compact tool button: " + label);
+                CheckLucide(button, launchLabels[label], 20, button.Foreground);
+                Assert(button.Width >= 32 && button.Height >= 32, "Compact tool target is too small: " + label);
+            }
+            Color darkStroke = ((SolidColorBrush)LucideIn(deskQuick)[0].Path.Stroke).Color;
+            var prefsField = typeof(MainWindow.FloatingShelfView).GetField("prefs", Private);
+            var deskPrefsValue = (MainWindow.FloatingShelfView.Preferences)prefsField.GetValue(desk);
+            deskPrefsValue.Theme = "light";
+            typeof(MainWindow.FloatingShelfView).GetMethod("Changed", Private).Invoke(desk, null);
+            Drain(); desk.UpdateLayout();
+            List<LucideCheck> lightIcons = LucideIn(desk);
+            Assert(lightIcons.Count > 0 && ((SolidColorBrush)lightIcons[0].Path.Stroke).Color != darkStroke,
+                "Floating icons did not follow the light theme");
+        }
+        finally
+        {
+            if (w != null) w.Close();
+            Drain();
+            ConfigStore.UseDataDirectory(old); Now = previous;
+        }
+    }
+
     public static void Run()
     {
         Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         FluentUi.Install(app);
         Case("Floating views: actual menu, shared state, optional pin, two/one/zero rows and 125/150 placement", FloatingViews);
         Case("Interaction: Add contrast and tooltip close, reminder row, keyboard focus and light floating themes", InteractionStates);
+        Case("Unified icons: original Lucide vectors, uniform sizes, hit targets, states, themes and no text glyphs", UnifiedIcons);
         Assert(ConfigStore.DirectoryPath == Path.Combine(Artifacts, "AppShelf"), "Isolation failed");
         Case("three snooze/redelivery cycles preserve identity and monthly anchor", RepeatedDelivery);
         Case("restored history returns to active list", SelectionReactivation);
