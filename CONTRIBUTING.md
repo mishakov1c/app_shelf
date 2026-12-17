@@ -8,7 +8,7 @@ Please use Russian or English for issues and pull requests. Do not attach real p
 Build-AppShelf.cmd --no-start --no-pause
 ```
 
-Windows 10/11, .NET Framework 4.8. Run the regression scripts with Windows PowerShell 5.1 in STA mode, on an isolated test profile. Do not run destructive restore or update tests on your only copy of real data.
+Windows 10/11, .NET Framework 4.8. Build and run automated checks in GitHub Actions; local runs require explicit approval from the project owner. Run the regression scripts with Windows PowerShell 5.1 in STA mode, on an isolated test profile. Do not run destructive restore or update tests on your only copy of real data.
 
 ```powershell
 powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\Package6Ui.Tests.ps1
@@ -19,7 +19,7 @@ For a release candidate, all test scripts must pass. The regular build workflow 
 ## Branch responsibility and integration
 
 - Each developer is responsible for fixing CI failures in their own working branch until CI succeeds.
-- Ed is responsible for fixing failures in the integration branch, the final regression run, builds and release publication.
+- Ed owns integration, the final regression run, builds, releases and shared project documentation. For the exact scope of branch pushes and release authorization, see [AGENTS.md](AGENTS.md).
 - Do not weaken tests to make CI pass.
 - Do not fix failures in another developer's working branch without agreement.
 - Report a defect in another implementation to its owner, or fix it in the integration branch when required for correct integration.
