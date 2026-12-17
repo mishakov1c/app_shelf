@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.18",
+      "body": "### Личные списки\r\n- Встроенный отключаемый модуль «Списки»: свободное назначение, количество текстом, ручной порядок, сворачиваемые выполненные и работа без интернета.\r\n- Личный обмен через уже подключённое облако включается отдельно. Приложение сохраняет очередь правок до подтверждения, проверяет безопасную запись без перезаписи и не переносит данные на неподтверждённую привязку.\r\n- Для проверки пары нужен PocketHub 0.50.0-beta.25. Общие списки ещё не добавлены. Табата и Acrylic из предыдущих бет сохранены.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2238464,
+          "digest": "sha256:28fa01586c74cb2e17f12f35819a990f339cc099b855c8188ff2ada8545e8921",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.18/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23676,
+          "digest": "sha256:2e0c70352e609966bc5250c01526837579461cf1dd51f819edf8bca859c553ce",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.18/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21085,
+          "digest": "sha256:e8a5a5ec0bdb82b099eb3221534de7cbff80ff4bc972b4aca2d37e4a6e87b244",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.18/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.17",
       "body": "### Табата\r\n- Текущий и следующий этапы показаны в одинаковых карточках «Сейчас» и «Далее». Текущий этап выделен, названия упражнений переносятся на несколько строк. Текущий отсчёт остался только в кольце; в «Далее» показывается длительность следующего этапа.\r\n- Карточки встают рядом в широком окне и друг под другом в узком. Сохранены индикатор раундов и положение кнопок при смене этапов. Поддержаны светлая и тёмная темы.\r\n- Интервалы, настройки упражнений, звуки, голос и прочие таймеры не изменились. Acrylic из beta.16 сохранён.",
       "draft": false,
