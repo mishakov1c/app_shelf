@@ -14,10 +14,13 @@ namespace AppShelf.Shopping
     // revision on every callback. These callbacks never enter PersonalLists.
     internal sealed class SharedShoppingView
     {
-        internal bool Verified, Writable, ExportAllowed;
-        internal string Provider, Folder;
-        internal int? ParticipantCount;
-        internal string State;
+        internal bool Verified { get; set; }
+        internal bool Writable { get; set; }
+        internal bool ExportAllowed { get; set; }
+        internal string Provider { get; set; }
+        internal string Folder { get; set; }
+        internal int? ParticipantCount { get; set; }
+        internal string State { get; set; }
         internal LocalList[] Lists = new LocalList[0];
         internal IDictionary<string, string> Unread = new Dictionary<string, string>();
         internal ISet<string> NewItems = new HashSet<string>();
@@ -25,21 +28,23 @@ namespace AppShelf.Shopping
 
     internal sealed class SharedShoppingUi
     {
-        internal Func<SharedShoppingView> Read;
-        internal Action<Window> Configure, ManageAccess;
-        internal Func<SharedShoppingNotices> ReadNotifications;
-        internal Action<SharedShoppingNotices> SaveNotifications;
-        internal Action<SharedShoppingView> Sync;
-        internal Func<SharedShoppingView, string, string> Create;
-        internal Action<SharedShoppingView, string, Action<LocalList>, string> Edit;
-        internal Action<SharedShoppingView, string> Delete;
-        internal Action<SharedShoppingView, string, string, bool> Move;
-        internal Action<SharedShoppingView, string, string> Observe;
+        internal Func<SharedShoppingView> Read { get; set; }
+        internal Action<Window> Configure { get; set; }
+        internal Action<Window> ManageAccess { get; set; }
+        internal Func<SharedShoppingNotices> ReadNotifications { get; set; }
+        internal Action<SharedShoppingNotices> SaveNotifications { get; set; }
+        internal Action<SharedShoppingView> Sync { get; set; }
+        internal Func<SharedShoppingView, string, string> Create { get; set; }
+        internal Action<SharedShoppingView, string, Action<LocalList>, string> Edit { get; set; }
+        internal Action<SharedShoppingView, string> Delete { get; set; }
+        internal Action<SharedShoppingView, string, string, bool> Move { get; set; }
+        internal Action<SharedShoppingView, string, string> Observe { get; set; }
         // Move re-reads the personal source by ID and commits atomically/recoverably;
         // it must never silently downgrade into a copy or upload another list.
-        internal Action<SharedShoppingView, string> MovePersonal, CopyToPersonal;
-        internal Func<SharedShoppingView, string, bool?> Muted;
-        internal Action<SharedShoppingView, string, bool> SetMute;
+        internal Action<SharedShoppingView, string> MovePersonal { get; set; }
+        internal Action<SharedShoppingView, string> CopyToPersonal { get; set; }
+        internal Func<SharedShoppingView, string, bool?> Muted { get; set; }
+        internal Action<SharedShoppingView, string, bool> SetMute { get; set; }
         internal event Action Changed;
         internal void Refresh() { var changed = Changed; if (changed != null) changed(); }
     }

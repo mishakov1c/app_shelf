@@ -1384,7 +1384,8 @@ public static class IndependentAudit
         MainWindow w = Open();
         try
         {
-            Live(w).Reminders.Add(Item("daily", true, "daily", DateTime.Now.AddMinutes(-1)));
+            // Candidate code and test fixtures share the frozen audit clock.
+            Live(w).Reminders.Add(Item("daily", true, "daily", Now.AddMinutes(-1)));
             ReminderStore.Save(Live(w)); Call(w, "CheckDueReminders");
             Window alert = (Window)Get(w, "_reminderAlertWindow");
             Call(w, "ShowRemindersWindow");
@@ -1620,11 +1621,13 @@ public static class IndependentAudit
             {
                 for (int i = 0; i < 5; i++)
                 {
-                    ReminderItem item = Item("alert-" + i, true, "once", DateTime.Now.AddMinutes(-1));
+                    // Use the same fixed clock as CheckDueReminders, even on slow runners.
+                    ReminderItem item = Item("alert-" + i, true, "once", Now.AddMinutes(-1));
                     item.Title = new string('Ж', 100); Live(w).Reminders.Add(item);
                 }
                 ReminderStore.Save(Live(w)); Call(w, "CheckDueReminders");
                 Window alert = (Window)Get(w, "_reminderAlertWindow");
+                Assert(alert != null, "Due alert was not rendered");
                 if (minimum) { alert.Width = alert.MinWidth; alert.Height = alert.MinHeight; }
                 Drain(); Picture(alert, kind + (minimum ? "-minimum" : "-default")); ButtonsInside(alert);
                 if (minimum) ScrollInput(alert, "due alert");
