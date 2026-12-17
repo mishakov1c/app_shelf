@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using AppShelf.Shopping;
 
 internal static class SharedListJournalProbe
@@ -26,16 +27,49 @@ internal static class SharedListJournalProbe
         }, Room);
     }
 
+    sealed class LeaseProvider : ISharedListGenerationLease
+    {
+        private readonly object gate = new object();
+        private string current = Gen;
+        internal bool ChangeOnAcquire;
+        internal string Current { get { lock (gate) return current; } }
+        internal void Restore() { lock (gate) current = Gen; }
+        public IDisposable TryAcquire(string expectedGeneration)
+        {
+            Monitor.Enter(gate);
+            if (ChangeOnAcquire)
+            {
+                ChangeOnAcquire = false;
+                current = "changed-before-rename";
+            }
+            if (current == expectedGeneration) return new Held(gate);
+            Monitor.Exit(gate);
+            return null;
+        }
+        private sealed class Held : IDisposable
+        {
+            private readonly object gate;
+            internal Held(object gate) { this.gate = gate; }
+            public void Dispose() { Monitor.Exit(gate); }
+        }
+    }
+
     sealed class Fixture : ISharedListReplayTransport
     {
         internal readonly Dictionary<string, SharedListRecord> Files = new Dictionary<string, SharedListRecord>();
         internal Action AfterCreate;
+        internal Action BeforeInventoryReturns;
         internal bool Timeout;
         internal int Writes;
         public SharedListObservation Observe()
         { return new SharedListObservation(Scope, B, Gen, SharedListRole.Editor, true, true, true); }
         public SharedListManifest ReadManifest() { return Manifest; }
-        public IList<string> Inventory() { return Files.Keys.ToArray(); }
+        public IList<string> Inventory()
+        {
+            var names = Files.Keys.ToArray();
+            if (BeforeInventoryReturns != null) BeforeInventoryReturns();
+            return names;
+        }
         public SharedListRecord ReadVerified(string name, int maxBytes) { return Files[name]; }
         public void CreateOnly(string name, byte[] bytes)
         {
@@ -56,9 +90,10 @@ internal static class SharedListJournalProbe
     static void Main(string[] args)
     {
         string root = Path.Combine(args[0], "journal-probe-" + Guid.NewGuid().ToString("N"));
-        var j = new SharedListJournal(root);
+        var leases = new LeaseProvider();
+        var j = new SharedListJournal(root, leases);
         var provider = new Fixture();
-        Func<string> active = () => Gen;
+        Func<string> active = () => leases.Current;
         provider.Files.Add(Name(Seed), new SharedListRecord(A, Event(Seed, "Initial", null)));
         long first = j.Initialize(Pin, Manifest, provider.Observe(), active);
         long joined = j.Exchange(provider, Pin, active);
@@ -66,7 +101,7 @@ internal static class SharedListJournalProbe
         long queued = j.Queue(Pin, joined, Name(Rename), Event(Rename, "Edited offline", Seed), active);
         provider.Timeout = true;
         Refuses(() => j.Exchange(provider, Pin, active), "Unknown result confirmed");
-        var reopened = new SharedListJournal(root);
+        var reopened = new SharedListJournal(root, leases);
         var state = reopened.Snapshot(Pin, active);
         Check(state.Revision == queued && state.Pending.ContainsKey(Name(Rename)) &&
             state.Project().Board.Lists.Single().Title == "Initial", "Uncertain write cleared or projected pending data");
@@ -80,7 +115,7 @@ internal static class SharedListJournalProbe
             "CAS race discarded queue or duplicated upload");
         provider.AfterCreate = null;
         long committed = reopened.Exchange(provider, Pin, active);
-        state = new SharedListJournal(root).Snapshot(Pin, active);
+        state = new SharedListJournal(root, leases).Snapshot(Pin, active);
         var receipt = reopened.NoticeBatchesAfter(Pin, joined, active).Single();
         Check(state.Revision == committed && state.Pending.Count == 0 && provider.Writes == 3 &&
             state.Project().Board.Lists.Single().Title == "Another offline edit" && receipt.OwnActor == B &&
@@ -88,9 +123,26 @@ internal static class SharedListJournalProbe
             receipt.Before.Board.Lists.Single().Title == "Initial" &&
             receipt.After.Board.Lists.Single().Title == "Another offline edit", "Durable own-source receipt after retry");
         reopened.Revoke(Pin);
-        Refuses(() => new SharedListJournal(root).Exchange(provider, Pin, active), "Revoked journal reopened");
+        Refuses(() => new SharedListJournal(root, leases).Exchange(provider, Pin, active), "Revoked journal reopened");
         Refuses(() => reopened.NoticeBatchesAfter(Pin, joined, active), "Revoked receipt exposed");
         Check(provider.Writes == 3, "Revoked journal wrote remotely");
-        Console.WriteLine("PASS shared journal durable CAS, unknown remote result, silent baseline, and revoke.");
+        string secondRoot = Path.Combine(root, "before-append");
+        var guarded = new SharedListJournal(secondRoot, leases);
+        var guardTransport = new Fixture();
+        guardTransport.Files.Add(Name(Seed), new SharedListRecord(A, Event(Seed, "Initial", null)));
+        guarded.Initialize(Pin, Manifest, guardTransport.Observe(), active);
+        long joinedAgain = guarded.Exchange(guardTransport, Pin, active);
+        leases.ChangeOnAcquire = true;
+        Refuses(() => guarded.Queue(Pin, joinedAgain, Name(Rename), Event(Rename, "Not committed", Seed), active),
+            "Generation changed after flush but rename still proceeded");
+        leases.Restore();
+        var unchanged = new SharedListJournal(secondRoot, leases).Snapshot(Pin, active);
+        Check(unchanged.Revision == joinedAgain && unchanged.Pending.Count == 0, "Expired lease replaced journal");
+        guarded.Queue(Pin, joinedAgain, Name(Rename), Event(Rename, "Still queued", Seed), active);
+        int inventories = 0;
+        guardTransport.BeforeInventoryReturns = () => { if (++inventories == 2) guarded.Revoke(Pin); };
+        Refuses(() => guarded.Exchange(guardTransport, Pin, active), "Revoke before append was ignored");
+        Check(inventories == 2 && guardTransport.Writes == 0, "Stale remote append reached provider");
+        Console.WriteLine("PASS shared journal durable CAS, pre-append revoke, generation lease, unknown result, and silent baseline.");
     }
 }

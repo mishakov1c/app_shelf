@@ -8,6 +8,15 @@ using System.Text;
 
 namespace AppShelf.Shopping
 {
+    internal interface ISharedListGenerationLease
+    {
+        // Must serialize against EVERY owner-generation change until Dispose.
+        // Null means unavailable or mismatched, and must not act as approval.
+        // Acquire only under the journal lock; generation writers must not
+        // hold their generation lock while trying to enter this journal.
+        IDisposable TryAcquire(string expectedGeneration);
+    }
+
     // Separate local store. Callers explicitly opt in with a verified binding;
     // nothing here discovers a provider or reads the personal lists directory.
     internal sealed class SharedListJournal
@@ -16,10 +25,13 @@ namespace AppShelf.Shopping
         private static readonly UTF8Encoding Encoding = new UTF8Encoding(false, true);
         private static readonly StringComparer Ordinal = StringComparer.Ordinal;
         private readonly string path, gate, profile;
+        private readonly ISharedListGenerationLease generations;
 
-        internal SharedListJournal(string profileDirectory)
+        internal SharedListJournal(string profileDirectory, ISharedListGenerationLease generations)
         {
             if (String.IsNullOrWhiteSpace(profileDirectory)) throw new ArgumentException("Shared list profile missing.");
+            if (generations == null) throw new ArgumentNullException("generations");
+            this.generations = generations;
             string root = Path.GetFullPath(profileDirectory);
             string directory = Path.Combine(root, "SharedLists-v1");
             path = Path.Combine(directory, "journal.dat");
@@ -74,7 +86,7 @@ namespace AppShelf.Shopping
                 if (File.Exists(path)) throw new IOException("Shared journal already exists.");
                 RequireLive(pin, active);
                 var initial = new State { Pin = pin, Revision = 1 };
-                Commit(initial);
+                Commit(initial, active);
                 return initial.Revision;
             }
         }
@@ -110,7 +122,7 @@ namespace AppShelf.Shopping
                 s.Pending.Add(name, data);
                 s.Revision = checked(s.Revision + 1);
                 RequireLive(pin, active);
-                Commit(s);
+                Commit(s, active);
                 return s.Revision;
             }
         }
@@ -119,7 +131,12 @@ namespace AppShelf.Shopping
         {
             State original = Snapshot(pin, active);
             var trusted = new SharedListReceipt(pin, original.Verified);
-            SharedListReplayResult applied = SharedListReplay.Run(transport, pin, active, trusted, original.Pending);
+            if (transport == null) throw new ArgumentNullException("transport");
+            var checkedTransport = new RevisionGuardedTransport(transport, () =>
+            {
+                using (Lock(false)) CheckRevisionAndBinding(pin, original.Revision, active);
+            });
+            SharedListReplayResult applied = SharedListReplay.Run(checkedTransport, pin, active, trusted, original.Pending);
             using (Lock(false))
             {
                 State s = RequireCurrent(pin, active);
@@ -137,9 +154,48 @@ namespace AppShelf.Shopping
                     if (!s.Pending.Remove(name)) throw new IOException("Shared pending revision differs.");
                 s.Baseline = true;
                 RequireLive(pin, active);
-                Commit(s);
+                Commit(s, active);
                 return s.Revision;
             }
+        }
+
+        // Never hold a local journal lock during a remote operation. If a
+        // revoke/race happens after a remote call has started, that call cannot
+        // be undone; the next boundary and local receipt commit still refuse.
+        private sealed class RevisionGuardedTransport : ISharedListReplayTransport
+        {
+            private readonly ISharedListReplayTransport inner;
+            private readonly Action check;
+            internal RevisionGuardedTransport(ISharedListReplayTransport inner, Action check)
+            { this.inner = inner; this.check = check; }
+            public SharedListObservation Observe() { check(); return inner.Observe(); }
+            public SharedListManifest ReadManifest() { check(); return inner.ReadManifest(); }
+            public IList<string> Inventory() { check(); return inner.Inventory(); }
+            public SharedListRecord ReadVerified(string name, int maxBytes)
+            { check(); return inner.ReadVerified(name, maxBytes); }
+            public void CreateOnly(string name, byte[] bytes) { check(); inner.CreateOnly(name, bytes); }
+        }
+
+        private void CheckRevisionAndBinding(SharedListPin pin, long revision, Func<string> active)
+        {
+            RequireLive(pin, active);
+            // Only the fixed-prefix identity and revision are needed per
+            // boundary. Full checksum and graph validation run on snapshot
+            // and again before commit, not once per remote object.
+            using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var read = new BinaryReader(f, Encoding))
+            {
+                if (f.Length < 32 || f.Length > MaxJournal || read.ReadInt32() != Magic)
+                    throw new InvalidDataException("Invalid shared journal header.");
+                string scope = read.ReadString(), actor = read.ReadString(), generation = read.ReadString();
+                var manifest = SharedListManifest.Parse(ReadBlob(read, 256));
+                var actual = new SharedListPin(scope, actor, generation, manifest);
+                long current = read.ReadInt64();
+                bool revoked = read.ReadBoolean();
+                if (revoked || current != revision || !SamePin(pin, actual))
+                    throw new IOException("Shared journal access or revision changed; retry.");
+            }
+            RequireLive(pin, active);
         }
 
         internal NoticeBatch[] NoticeBatchesAfter(SharedListPin pin, long since, Func<string> active)
@@ -162,7 +218,7 @@ namespace AppShelf.Shopping
                 if (s.Revoked) return;
                 s.Revoked = true;
                 s.Revision = checked(s.Revision + 1);
-                Commit(s);
+                Commit(s, null);
             }
         }
 
@@ -229,7 +285,7 @@ namespace AppShelf.Shopping
             }
         }
 
-        private void Commit(State state)
+        private void Commit(State state, Func<string> active)
         {
             byte[] bytes = Encode(state);
             // Verify the complete candidate, including DAG and local bounds,
@@ -243,11 +299,29 @@ namespace AppShelf.Shopping
                     f.Write(bytes, 0, bytes.Length);
                     f.Flush(true);
                 }
-                if (File.Exists(path)) File.Replace(temp, path, null);
-                else File.Move(temp, path);
-                if (!ReadBounded(path).SequenceEqual(bytes)) throw new IOException("Shared journal readback differs.");
+                if (active == null)
+                {
+                    if (!state.Revoked) throw new IOException("Shared generation lease missing.");
+                    ReplaceAndVerify(temp, bytes);
+                }
+                else
+                {
+                    using (var hold = generations.TryAcquire(state.Pin.Generation))
+                    {
+                        if (hold == null) throw new IOException("Shared generation lease unavailable.");
+                        RequireLive(state.Pin, active);
+                        ReplaceAndVerify(temp, bytes);
+                    }
+                }
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+
+        private void ReplaceAndVerify(string temp, byte[] bytes)
+        {
+            if (File.Exists(path)) File.Replace(temp, path, null);
+            else File.Move(temp, path);
+            if (!ReadBounded(path).SequenceEqual(bytes)) throw new IOException("Shared journal readback differs.");
         }
 
         private static byte[] Encode(State s)
