@@ -9114,31 +9114,46 @@ namespace AppShelf
                 _tabataFace.Ring.ShowRemaining(left, duration);
                 _tabataClock.Text = CountdownClock(left).Substring(3);
                 _tabataStage.Text = TabataStageName(stage) + (_tabataEngine.Paused ? UiLanguage.T(" · Пауза", " · Paused") : "");
-                _tabataStage.Foreground = stage == TabataStage.Prepare ? MutedBrush : WhiteBrush;
+                TabataStagePalette palette = _tabataFace.TabataPalette;
+                _tabataStage.Foreground = stage == TabataStage.Prepare ? palette.Secondary : palette.Text;
                 _tabataCounts.Text = UiLanguage.T("Раунд ", "Round ") + _tabataEngine.Round + UiLanguage.T(" из ", " of ") + plan.Rounds +
                     (plan.Cycles > 1 ? UiLanguage.T("\nЦикл ", "\nCycle ") + _tabataEngine.Cycle + UiLanguage.T(" из ", " of ") + plan.Cycles : "");
-                _tabataProgress.Foreground = stage == TabataStage.Work ? FluentUi.Green : stage == TabataStage.Rest ? FluentUi.Amber :
-                    stage == TabataStage.CycleRest ? TabataCycleRestBrush : stage == TabataStage.Complete ? WhiteBrush : AccentBrush;
+                _tabataProgress.Foreground = stage == TabataStage.Work ? palette.Work : stage == TabataStage.Rest ? palette.Rest :
+                    stage == TabataStage.CycleRest ? palette.CycleRest : stage == TabataStage.Complete ? palette.Text : palette.Prepare;
                 _tabataProgress.Maximum = plan.Rounds;
                 _tabataProgress.Value = _tabataEngine.FinishedRounds;
-                string exercise = stage == TabataStage.Prepare ? plan.RoundName(1) : _tabataEngine.ExerciseName;
+                // Project the engine state and schedule without advancing the workout.
+                string currentExercise = stage == TabataStage.Work ? _tabataEngine.ExerciseName : "";
+                TabataStage? next = null;
+                string nextExercise = "";
                 if (stage == TabataStage.Ready)
-                    _tabataFace.SetDetails(UiLanguage.T("Тренировка", "Workout"),
-                        plan.Work + UiLanguage.T(" с работы · ", " s work · ") + plan.Rest + UiLanguage.T(" с отдыха", " s rest"), "");
-                else if (stage == TabataStage.Complete)
-                    _tabataFace.SetDetails(UiLanguage.T("Итог", "Result"), UiLanguage.T("Тренировка завершена", "Workout complete"), "");
-                else if (exercise.Length != 0)
-                    _tabataFace.SetDetails(stage == TabataStage.Work ? UiLanguage.T("Сейчас", "Now") : UiLanguage.T("Далее", "Next"), exercise, "");
-                else
                 {
-                    TabataStage next = stage != TabataStage.Work ? TabataStage.Work :
-                        _tabataEngine.Round < plan.Rounds ? TabataStage.Rest :
-                        _tabataEngine.Cycle < plan.Cycles ? TabataStage.CycleRest : TabataStage.Complete;
-                    int seconds = next == TabataStage.Work ? plan.Work : next == TabataStage.Rest ? plan.Rest : plan.CycleRest;
-                    _tabataFace.SetDetails(UiLanguage.T("Далее", "Next"),
-                        next == TabataStage.Complete ? UiLanguage.T("Завершение", "Finish") : TabataStageName(next),
-                        next == TabataStage.Complete ? "" : CountdownClock(TimeSpan.FromSeconds(seconds)).Substring(3));
+                    next = plan.Prepare > 0 ? TabataStage.Prepare : TabataStage.Work;
+                    if (next == TabataStage.Work) nextExercise = plan.RoundName(1);
                 }
+                else if (stage == TabataStage.Prepare)
+                {
+                    next = TabataStage.Work;
+                    nextExercise = plan.RoundName(1);
+                }
+                else if (stage == TabataStage.Rest || stage == TabataStage.CycleRest)
+                {
+                    next = TabataStage.Work;
+                    nextExercise = _tabataEngine.ExerciseName;
+                }
+                else if (stage == TabataStage.Work)
+                {
+                    next = _tabataEngine.Round < plan.Rounds ? TabataStage.Rest :
+                        _tabataEngine.Cycle < plan.Cycles ? TabataStage.CycleRest : TabataStage.Complete;
+                }
+                int nextSeconds = next == TabataStage.Prepare ? plan.Prepare : next == TabataStage.Work ? plan.Work :
+                    next == TabataStage.Rest ? plan.Rest : next == TabataStage.CycleRest ? plan.CycleRest : 0;
+                string summary = stage == TabataStage.Ready
+                    ? plan.Work + UiLanguage.T(" с работы · ", " s work · ") + plan.Rest + UiLanguage.T(" с отдыха", " s rest")
+                    : stage == TabataStage.Complete ? UiLanguage.T("Тренировка завершена", "Workout complete") : "";
+                _tabataFace.SetTabataStages(TabataStageName(stage), currentExercise, summary,
+                    !next.HasValue ? "—" : next.Value == TabataStage.Complete ? UiLanguage.T("Завершение", "Finish") : TabataStageName(next.Value),
+                    nextExercise, nextSeconds > 0 ? CountdownClock(TimeSpan.FromSeconds(nextSeconds)).Substring(3) : "");
                 _tabataToggle.Content = _tabataEngine.Running ? UiLanguage.T("Пауза", "Pause") :
                     _tabataEngine.Paused ? UiLanguage.T("Продолжить", "Resume") : UiLanguage.T("Старт", "Start");
             }
@@ -9219,13 +9234,14 @@ namespace AppShelf
         // new dispatcher timer, or per-view copy of a running session is needed.
         private sealed class TimerArc : FrameworkElement
         {
-            private readonly Pen _track = new Pen(StrokeBrush, 7);
+            private readonly Pen _track;
             private readonly Pen _fill;
             private double _fraction;
             internal double Fraction { get { return _fraction; } }
 
-            internal TimerArc(Brush accent)
+            internal TimerArc(Brush accent, Brush track)
             {
+                _track = new Pen(track, 7);
                 _fill = new Pen(accent, 7) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
                 _fill.Freeze();
                 _track.Freeze();
@@ -9267,6 +9283,130 @@ namespace AppShelf
 
         private static readonly Brush TabataAccent = FluentUi.Brush("#BD9AFF");
         private static readonly FontFamily ClockFont = new FontFamily("Consolas, Courier New");
+
+        // Only the Tabata face follows Windows here; the other timer pages keep their palette.
+        private sealed class TabataStagePalette
+        {
+            internal readonly Brush Canvas, Current, Next, Line, Accent, AccentText, Text, Secondary;
+            internal readonly Brush Button, Work, Rest, CycleRest, Prepare;
+
+            internal TabataStagePalette(bool dark)
+            {
+                bool contrast = SystemParameters.HighContrast;
+                Canvas = contrast ? SystemColors.WindowBrush : dark ? BackgroundBrush : Solid("#F7F9FD");
+                Current = contrast ? Canvas : Solid(dark ? "#29243D" : "#F0E9FB");
+                Next = contrast ? Canvas : dark ? HeaderBrush : Solid("#EDF3FA");
+                Line = contrast ? SystemColors.WindowTextBrush : dark ? StrokeBrush : Solid("#A8B7CC");
+                Accent = contrast ? SystemColors.HighlightBrush : dark ? TabataAccent : Solid("#6D3EA6");
+                AccentText = contrast ? SystemColors.HighlightTextBrush : dark ? BackgroundBrush : Brushes.White;
+                Text = contrast ? SystemColors.WindowTextBrush : dark ? WhiteBrush : Solid("#17263A");
+                Secondary = contrast ? Text : dark ? MutedBrush : Solid("#475A71");
+                Button = contrast ? Canvas : dark ? TileBrush : Solid("#E2EBF7");
+                Work = contrast ? Accent : dark ? FluentUi.Green : Solid("#116F54");
+                Rest = contrast ? Accent : dark ? FluentUi.Amber : Solid("#865000");
+                CycleRest = contrast ? Accent : dark ? TabataCycleRestBrush : Accent;
+                Prepare = contrast ? Accent : dark ? AccentBrush : Solid("#235997");
+            }
+        }
+
+        private sealed class TabataStageCard
+        {
+            internal readonly Border Border;
+            private readonly TextBlock _caption, _type, _title, _footer;
+            private readonly RowDefinition _typeSlot = new RowDefinition();
+            private readonly RowDefinition _titleSlot = new RowDefinition();
+            private readonly RowDefinition _footerSlot = new RowDefinition();
+
+            internal TabataStageCard(bool current, TabataStagePalette palette)
+            {
+                string tag = current ? "TabataStageCurrent" : "TabataStageNext";
+                string caption = current ? UiLanguage.T("Сейчас", "Now") : UiLanguage.T("Далее", "Next");
+                Grid content = new Grid();
+                content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                content.ColumnDefinitions.Add(new ColumnDefinition());
+                content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(20) });
+                content.RowDefinitions.Add(_typeSlot);
+                content.RowDefinitions.Add(_titleSlot);
+                content.RowDefinitions.Add(_footerSlot);
+
+                _caption = Text(caption, 14, current ? palette.Accent : palette.Secondary);
+                _caption.Tag = tag + "Caption";
+                _caption.FontWeight = FontWeights.SemiBold;
+                content.Children.Add(_caption);
+                _type = Text("", 13, palette.Secondary);
+                _type.Tag = tag + "Type";
+                _type.Visibility = Visibility.Hidden;
+                Grid.SetRow(_type, 1);
+                content.Children.Add(_type);
+                _title = Text("", 22, palette.Text);
+                _title.Tag = tag + "Title";
+                _title.FontWeight = FontWeights.SemiBold;
+                _title.VerticalAlignment = VerticalAlignment.Top;
+                _title.TextWrapping = TextWrapping.Wrap;
+                _title.TextTrimming = TextTrimming.CharacterEllipsis;
+                _title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+                Grid.SetRow(_title, 2);
+                Grid.SetColumnSpan(_title, 3);
+                content.Children.Add(_title);
+                // The current card may show a non-running summary, never a countdown.
+                _footer = Text("", current ? 12 : 15, palette.Secondary);
+                _footer.Tag = tag + (current ? "Summary" : "Duration");
+                if (!current) _footer.FontFamily = ClockFont;
+                _footer.Visibility = Visibility.Hidden;
+                Grid.SetRow(_footer, 3);
+                content.Children.Add(_footer);
+                Border = new Border { Child = content, Tag = tag, CornerRadius = new CornerRadius(11),
+                    Background = current ? palette.Current : palette.Next,
+                    BorderBrush = current ? palette.Accent : palette.Line, BorderThickness = new Thickness(2) };
+            }
+
+            internal void SetLayout(bool editing, bool stacked)
+            {
+                // Stacked cards are wider, so their meta information fits in one row.
+                // Fixed title space keeps the controls still through every phase.
+                double lineHeight = editing ? 22 : stacked ? 24 : 26;
+                int lines = editing ? 2 : stacked ? 3 : 4;
+                _title.FontSize = editing ? 19 : 22;
+                _title.LineHeight = lineHeight;
+                _titleSlot.Height = new GridLength(lineHeight * lines);
+                _title.MaxHeight = lineHeight * lines;
+                _typeSlot.Height = new GridLength(stacked ? 0 : 17);
+                _footerSlot.Height = new GridLength(stacked ? 0 : 20);
+                Grid.SetColumnSpan(_caption, stacked ? 1 : 3);
+                Grid.SetRow(_type, stacked ? 0 : 1);
+                Grid.SetColumn(_type, stacked ? 1 : 0);
+                Grid.SetColumnSpan(_type, stacked ? 1 : 3);
+                _type.Margin = new Thickness(stacked ? 8 : 0, 0, 0, 0);
+                Grid.SetRow(_footer, stacked ? 0 : 3);
+                Grid.SetColumn(_footer, stacked ? 2 : 0);
+                Grid.SetColumnSpan(_footer, stacked ? 1 : 3);
+                double padding = editing ? 4 : stacked ? 6 : 8;
+                Border.Padding = new Thickness(stacked ? 12 : 13, padding, stacked ? 12 : 13, padding);
+            }
+
+            internal void SetStage(string stage, string exercise, string footer)
+            {
+                bool named = !String.IsNullOrEmpty(exercise);
+                string title = named ? exercise : stage;
+                if (_title.Text != title)
+                {
+                    _title.Text = title;
+                    _title.ToolTip = title;
+                }
+                string type = named ? stage : "";
+                if (_type.Text != type)
+                {
+                    _type.Text = type;
+                    _type.Visibility = named ? Visibility.Visible : Visibility.Hidden;
+                }
+                if (_footer.Text != footer)
+                {
+                    _footer.Text = footer;
+                    _footer.Visibility = footer.Length == 0 ? Visibility.Hidden : Visibility.Visible;
+                }
+            }
+        }
 
         // A single, vector-scaled surface per timer page. Viewbox normally
         // measures its child at infinity; give it a finite design width so
@@ -9319,12 +9459,16 @@ namespace AppShelf
             private readonly Border _detail;
             private readonly Grid _heading = new Grid();
             private readonly Brush _accent;
+            internal readonly TabataStagePalette TabataPalette;
+            private readonly Grid _stageCards;
+            private readonly TabataStageCard _currentCard, _nextCard;
             private bool _editing;
             internal bool Editing { get { return _editing; } }
 
-            internal IntervalTimerFace(string key, Brush accent)
+            internal IntervalTimerFace(string key, Brush accent, TabataStagePalette palette = null)
             {
                 _accent = accent;
+                TabataPalette = palette;
                 Tag = key + "Face";
                 Display = new TimerDisplay(this, key, 744);
                 VerticalAlignment = VerticalAlignment.Center;
@@ -9333,7 +9477,12 @@ namespace AppShelf
                 RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-                Ring = new TimerArc(accent) { Tag = key + "Ring" };
+                Ring = new TimerArc(accent, palette == null ? StrokeBrush : palette.Line) { Tag = key + "Ring" };
+                if (palette != null)
+                {
+                    Clock.Foreground = palette.Text;
+                    Stage.Foreground = palette.Text;
+                }
                 Grid dial = new Grid { Width = 176, Height = 176 };
                 dial.Children.Add(Ring);
                 Clock.FontFamily = ClockFont;
@@ -9371,30 +9520,55 @@ namespace AppShelf
                 Border badge = new Border { Background = TileBrush, BorderBrush = StrokeBrush, BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(7), Padding = new Thickness(12, 4, 12, 4), Child = Badge,
                     Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                if (palette != null)
+                {
+                    badge.Width = 124;
+                    badge.Background = palette.Button;
+                    badge.BorderBrush = palette.Line;
+                    _commands.Tag = "TabataStageActions";
+                }
                 SetColumn(badge, 2);
                 _heading.Children.Add(badge);
                 info.Children.Add(_heading);
 
-                Caption = Text("", 13, accent);
-                Caption.FontWeight = FontWeights.SemiBold;
-                Caption.Tag = key + "DetailCaption";
-                Title.Tag = key + "Detail";
-                Title.FontWeight = FontWeights.SemiBold;
-                Title.TextWrapping = TextWrapping.Wrap;
-                Title.TextTrimming = TextTrimming.CharacterEllipsis;
-                Title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-                Title.HorizontalAlignment = HorizontalAlignment.Left;
-                Subtitle.Tag = key + "Duration";
-                Subtitle.FontFamily = ClockFont;
-                Subtitle.Visibility = Visibility.Collapsed;
-                StackPanel details = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                details.Children.Add(Caption);
-                details.Children.Add(Title);
-                details.Children.Add(Subtitle);
-                details.SizeChanged += delegate(object sender, SizeChangedEventArgs e) { if (e.WidthChanged) FitTitle(); };
-                _detail = new Border { BorderBrush = StrokeBrush, BorderThickness = new Thickness(1), Background = HeaderBrush,
-                    CornerRadius = new CornerRadius(10), Child = details, Tag = key + "Details" };
-                info.Children.Add(_detail);
+                if (palette == null)
+                {
+                    Caption = Text("", 13, accent);
+                    Caption.FontWeight = FontWeights.SemiBold;
+                    Caption.Tag = key + "DetailCaption";
+                    Title.Tag = key + "Detail";
+                    Title.FontWeight = FontWeights.SemiBold;
+                    Title.TextWrapping = TextWrapping.Wrap;
+                    Title.TextTrimming = TextTrimming.CharacterEllipsis;
+                    Title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+                    Title.HorizontalAlignment = HorizontalAlignment.Left;
+                    Subtitle.Tag = key + "Duration";
+                    Subtitle.FontFamily = ClockFont;
+                    Subtitle.Visibility = Visibility.Collapsed;
+                    StackPanel details = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                    details.Children.Add(Caption);
+                    details.Children.Add(Title);
+                    details.Children.Add(Subtitle);
+                    details.SizeChanged += delegate(object sender, SizeChangedEventArgs e) { if (e.WidthChanged) FitTitle(); };
+                    _detail = new Border { BorderBrush = StrokeBrush, BorderThickness = new Thickness(1), Background = HeaderBrush,
+                        CornerRadius = new CornerRadius(10), Child = details, Tag = key + "Details" };
+                    info.Children.Add(_detail);
+                }
+                else
+                {
+                    _stageCards = new Grid { Tag = "TabataStageCards" };
+                    _stageCards.ColumnDefinitions.Add(new ColumnDefinition());
+                    _stageCards.ColumnDefinitions.Add(new ColumnDefinition());
+                    _stageCards.ColumnDefinitions.Add(new ColumnDefinition());
+                    _stageCards.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    _stageCards.RowDefinitions.Add(new RowDefinition());
+                    _stageCards.RowDefinitions.Add(new RowDefinition());
+                    _currentCard = new TabataStageCard(true, palette);
+                    _nextCard = new TabataStageCard(false, palette);
+                    _stageCards.Children.Add(_currentCard.Border);
+                    _stageCards.Children.Add(_nextCard.Border);
+                    info.Children.Add(_stageCards);
+                }
                 _commands.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
                 _commands.ColumnDefinitions.Add(new ColumnDefinition());
                 _commands.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(146) });
@@ -9419,9 +9593,22 @@ namespace AppShelf
                     _commands.Children.Add(button);
                 }
                 toggle.Background = toggle.BorderBrush = _accent;
-                // The shared button template switches to a dark surface on hover.
-                toggle.MouseEnter += delegate { toggle.Foreground = WhiteBrush; };
-                toggle.MouseLeave += delegate { toggle.Foreground = BackgroundBrush; };
+                if (TabataPalette != null)
+                {
+                    toggle.Foreground = TabataPalette.AccentText;
+                    foreach (Button button in new[] { reset, settings })
+                    {
+                        button.Background = TabataPalette.Button;
+                        button.BorderBrush = TabataPalette.Line;
+                        button.Foreground = TabataPalette.Text;
+                    }
+                }
+                else
+                {
+                    // Preserve the existing Pomodoro button presentation.
+                    toggle.MouseEnter += delegate { toggle.Foreground = WhiteBrush; };
+                    toggle.MouseLeave += delegate { toggle.Foreground = BackgroundBrush; };
+                }
             }
 
             internal void SetEditing(bool editing)
@@ -9429,6 +9616,13 @@ namespace AppShelf
                 _editing = editing;
                 Display.SetEditing(editing);
                 ArrangeFace();
+            }
+
+            internal void SetTabataStages(string current, string currentExercise, string summary,
+                string next, string nextExercise, string duration)
+            {
+                _currentCard.SetStage(current, currentExercise, summary);
+                _nextCard.SetStage(next, nextExercise, duration);
             }
 
             internal void SetDetails(string caption, string title, string subtitle)
@@ -9494,11 +9688,29 @@ namespace AppShelf
                 _commands.Margin = new Thickness(0, _editing ? 8 : 16, 0, 0);
                 Stage.FontSize = _editing || narrow ? 17 : 22;
                 Count.FontSize = narrow ? 12 : 13;
-                _heading.MinHeight = _editing ? 30 : 38;
-                _detail.Margin = new Thickness(0, _editing ? 5 : 10, 0, 0);
-                _detail.Padding = new Thickness(narrow ? 10 : 15, _editing ? 3 : 7, narrow ? 10 : 15, _editing ? 3 : 7);
-                _detail.MinHeight = _editing ? 75 : 102;
-                FitTitle();
+                if (TabataPalette == null)
+                {
+                    _heading.MinHeight = _editing ? 30 : 38;
+                    _detail.Margin = new Thickness(0, _editing ? 5 : 10, 0, 0);
+                    _detail.Padding = new Thickness(narrow ? 10 : 15, _editing ? 3 : 7, narrow ? 10 : 15, _editing ? 3 : 7);
+                    _detail.MinHeight = _editing ? 75 : 102;
+                    FitTitle();
+                }
+                else
+                {
+                    Stage.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+                    Stage.LineHeight = _editing || narrow ? 21 : 26;
+                    _heading.Height = 2 * Stage.LineHeight;
+                    _stageCards.Margin = new Thickness(0, _editing ? 4 : 8, 0, 0);
+                    _stageCards.ColumnDefinitions[1].Width = new GridLength(narrow ? 0 : 10);
+                    _stageCards.ColumnDefinitions[2].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+                    _stageCards.RowDefinitions[1].Height = new GridLength(narrow ? 8 : 0);
+                    _stageCards.RowDefinitions[2].Height = narrow ? GridLength.Auto : new GridLength(0);
+                    SetRow(_nextCard.Border, narrow ? 2 : 0);
+                    SetColumn(_nextCard.Border, narrow ? 0 : 2);
+                    _currentCard.SetLayout(_editing, narrow);
+                    _nextCard.SetLayout(_editing, narrow);
+                }
             }
         }
 
@@ -9507,7 +9719,11 @@ namespace AppShelf
             if (_timersWindow == null || _timerTabs == null) return;
             IntervalTimerFace selected = _timerTabs.SelectedItem == _tabataTab ? _tabataFace :
                 _timerTabs.SelectedItem == _pomodoroTab ? _pomodoroFace : null;
-            _timersWindow.MinHeight = selected == null || selected.Editing ? 540 : 350;
+            // Leave enough height for stacked Tabata cards and the original
+            // readable ring. This is independent of the running phase.
+            bool stackedTabata = selected != null && selected == _tabataFace &&
+                selected.ActualWidth > 0 && selected.ActualWidth < 680;
+            _timersWindow.MinHeight = selected == null || selected.Editing ? 540 : stackedTabata ? 430 : 350;
         }
 
         private Grid IntervalPage(IntervalTimerFace face, Border card)
@@ -9533,12 +9749,21 @@ namespace AppShelf
 
         private FrameworkElement BuildTabataPage()
         {
-            _tabataFace = new IntervalTimerFace("Tabata", TabataAccent);
+            return BuildTabataPageWithPalette(CloudDarkTheme());
+        }
+
+        private FrameworkElement BuildTabataPageWithPalette(bool dark)
+        {
+            var palette = new TabataStagePalette(dark);
+            _tabataFace = new IntervalTimerFace("Tabata", palette.Accent, palette);
+            _tabataFace.SizeChanged += delegate(object sender, SizeChangedEventArgs e)
+            {
+                if (e.WidthChanged) UpdateTimerMinHeight();
+            };
             _tabataStage = _tabataFace.Stage;
             _tabataClock = _tabataFace.Clock;
             _tabataCounts = _tabataFace.Count;
-            _tabataFace.Title.Tag = "TabataExercise";
-            _tabataProgress = new ProgressBar { Height = 3, Margin = new Thickness(0, 3, 0, 0), Background = StrokeBrush };
+            _tabataProgress = new ProgressBar { Height = 3, Margin = new Thickness(0, 3, 0, 0), Background = palette.Line };
             System.Windows.Automation.AutomationProperties.SetName(_tabataProgress, UiLanguage.T("Завершённые раунды", "Completed rounds"));
             _tabataFace.Badge.Children.Add(_tabataProgress);
             _tabataToggle = ActionButton(UiLanguage.T("Старт", "Start"), true);
@@ -9823,7 +10048,7 @@ namespace AppShelf
                 save(pending);
             };
             refresh();
-            return page;
+            return new Border { Tag = "TabataPage", Child = page, Background = palette.Canvas };
         }
 
         private static Style TimerTabStyle()

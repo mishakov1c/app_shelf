@@ -19,6 +19,9 @@ try {
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Storage isolation anchor missing.' }
             $text = $text.Replace($anchor, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
             $text = $text.Replace('DateTime.UtcNow', 'CountdownTests.UtcNow')
+            $themeAnchor = 'BuildTabataPageWithPalette(CloudDarkTheme())'
+            if ($text.Split(@($themeAnchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Tabata page theme boundary missing.' }
+            $text = $text.Replace($themeAnchor, 'BuildTabataPageWithPalette(CountdownTests.ForcedTabataDark ?? CloudDarkTheme())')
             $anchor = 'ContextMenu addMenu = new ContextMenu();'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Add menu boundary missing.' }
             $text = $text.Replace($anchor, $anchor + ' CountdownTests.WidgetAddMenu = addMenu; CountdownTests.WidgetAddButton = add;')
@@ -69,7 +72,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AppShelf;
 
-public static class CountdownTests
+public static partial class CountdownTests
 {
     public static DateTime Now = new DateTime(2031, 1, 1, 12, 0, 0, DateTimeKind.Utc);
     public static bool RealTime;
@@ -585,27 +588,30 @@ public static class CountdownTests
                 Tagged<TextBox>(d, "TabataPresetName").Text = "Training";
                 Click(Tagged<Button>(d, "TabataCreatePreset"));
                 Button toggle = Tagged<Button>(d, "TabataToggle"), edit = Tagged<Button>(d, "TabataEditPreset");
-                TextBlock label = Tagged<TextBlock>(d, "TabataExercise");
+                TextBlock label = Tagged<TextBlock>(d, "TabataStageCurrentTitle");
+                TextBlock next = Tagged<TextBlock>(d, "TabataStageNextTitle");
                 Click(toggle);
                 Assert(label.Text == "Велосипед" && label.Visibility == Visibility.Visible, "Work label missing");
                 Tagged<TextBox>(d, "TabataRoundName1").Text = "Новое";
                 Click(edit);
                 Assert(label.Text == "Велосипед" && Load().TabataSettings.RoundName(1) == "Новое", "Live name changed");
                 Now = Now.AddSeconds(2); Call(w, "TickTabata");
-                Assert(label.Text == "Скакалка" && Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Далее", "Rest showed the wrong next exercise");
+                Assert(label.Text == "Отдых" && next.Text == "Скакалка", "Rest showed the wrong current stage or next exercise");
                 Click(toggle);
                 Tagged<TextBox>(d, "TabataRoundName2").Text = "Второе";
                 Click(edit);
-                Assert(label.Text == "Скакалка" && Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Далее" && Load().TabataPresets[0].Intervals.RoundName(2) == "Второе", "Paused session changed");
+                Assert(label.Text == "Отдых" && next.Text == "Скакалка" && Load().TabataPresets[0].Intervals.RoundName(2) == "Второе", "Paused session changed");
                 Click(toggle);
                 Now = Now.AddSeconds(1); Call(w, "TickTabata");
                 Assert(label.Text == "Скакалка", "Resume adopted a new draft");
                 Now = Now.AddSeconds(2); Call(w, "TickTabata");
-                Assert(label.Text == "Велосипед" && Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Далее", "Cycle break did not wrap to round one");
+                Assert(label.Text == "Отдых между циклами" && next.Text == "Велосипед", "Cycle break did not wrap to round one");
                 Now = Now.AddSeconds(3); Call(w, "TickTabata");
                 Assert(label.Text == "Велосипед", "New cycle lost frozen names");
                 Click(Tagged<Button>(d, "TabataReset"));
-                Assert(Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Тренировка" && label.Text == "2 с работы · 1 с отдыха", "Ready state leaked a name");
+                Assert(label.Text == "Готов к запуску" && next.Text == "Новое" && Tagged<TextBlock>(d, "TabataStageNextDuration").Text == "00:02" &&
+                    Tagged<TextBlock>(d, "TabataStageCurrentSummary").Text == "2 с работы · 1 с отдыха",
+                    "Ready state leaked the frozen name or lost the plan summary/updated next interval");
                 Click(toggle); Assert(label.Text == "Новое", "Next start lost updated names");
                 Click(Tagged<Button>(d, "TabataReset"));
                 reductionQuestions = 0; allowReduction = false;
@@ -768,9 +774,9 @@ public static class CountdownTests
                 Call(w, "ShowTabataWindow"); Drain();
                 Window d = Dialog(w);
                 Assert(((TabItem)Get(w, "_tabataTab")).Header.Equals("Tabata") &&
-                    ((TextBlock)Get(w, "_tabataStage")).Text == "Ready to start", "English Tabata labels missing");
+                    Tagged<TextBlock>(d, "TabataStageCurrentTitle").Text == "Ready to start", "English Tabata labels missing");
                 Click(Tagged<Button>(d, "TabataToggle"));
-                Brush prepareColor = ((TextBlock)Get(w, "_tabataStage")).Foreground;
+                Brush prepareColor = ((ProgressBar)Get(w, "_tabataProgress")).Foreground;
                 TabataTimerEngine timer = (TabataTimerEngine)Get(w, "_tabataEngine");
                 tick = (DispatcherTimer)Get(w, "_tabataTimer");
                 Call(w, "ShowCountdownWindow"); Drain();
@@ -797,7 +803,7 @@ public static class CountdownTests
                 tabata.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); footer.ContextMenu.IsOpen = false; Drain();
                 Assert(Dialog(w) != d && ((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_tabataTab") &&
                     ((TextBlock)Get(w, "_tabataClock")).Text == "00:18" && timer.Stage == TabataStage.Work, "Reopen lost current Tabata stage");
-                Assert(!Object.ReferenceEquals(prepareColor, ((TextBlock)Get(w, "_tabataStage")).Foreground) &&
+                Assert(!Object.ReferenceEquals(prepareColor, ((ProgressBar)Get(w, "_tabataProgress")).Foreground) &&
                     ((ProgressBar)Get(w, "_tabataProgress")).Maximum == 8, "Stage colors or round progress missing");
                 Assert(!Controls<Image>(Dialog(w)).Exists(i => Object.Equals(i.Tag, "CountdownIcon")), "Countdown icon on Tabata");
                 Assert(Engine(w).Running && (bool)Get(w, "_pomodoroRunning"), "Other timers stopped on Tabata catch-up");
@@ -852,7 +858,7 @@ public static class CountdownTests
                 Assert(session.TryActivate(token) && !session.TryActivate(token), "Activation ticket invalid or reused");
                 Drain();
                 Assert(((TabControl)Get(w, "_timerTabs")).SelectedItem == Get(w, "_tabataTab") &&
-                    ((TextBlock)Get(w, "_tabataStage")).Text == "Завершено", "Notification did not open localized Tabata tab");
+                    Tagged<TextBlock>(Dialog(w), "TabataStageCurrentTitle").Text == "Завершено", "Notification did not open localized Tabata tab");
                 Call(w, "ResetTabata");
                 Assert(!isTabataAudioCurrent(), "Reset left an old cue queued");
                 TabataAudio.Clear();
@@ -895,7 +901,8 @@ public static class CountdownTests
         Rect digits = VisibleBounds(d, Tagged<TextBlock>(d, key + "Clock"));
         Rect badge = VisibleBounds(d, Tagged<TextBlock>(d, key + "Count"));
         Rect stage = VisibleBounds(d, Tagged<TextBlock>(d, key + "Stage"));
-        Rect card = VisibleBounds(d, Tagged<Border>(d, key + "Details"));
+        FrameworkElement details = key == "Tabata" ? Tagged<FrameworkElement>(d, "TabataStageCards") : Tagged<Border>(d, key + "Details");
+        Rect card = VisibleBounds(d, details);
         Image icon = Tagged<Image>(d, key + "Icon");
         Assert(icon.Source is BitmapSource && icon.Source.IsFrozen && !icon.IsHitTestVisible && VisibleBounds(d, icon).Left > dial.Right,
             key + " artwork missing or misplaced");
@@ -955,12 +962,28 @@ public static class CountdownTests
         CheckFace(d, key, key == "Tabata" ? 0.7 : 1122.0 / 1500, face.ActualWidth < 680);
         Assert(Math.Abs(block.Left + block.Right - size.X) < 12 * scale &&
             Math.Abs(block.Top + block.Bottom - size.Y) < 80 * scale, "Timer block not centred: " + block);
-        double fit = CheckTimerFit(d, key, scale, Tagged<FrameworkElement>(d, key + "Ring"),
-            Tagged<TextBlock>(d, key + "Clock"), Tagged<Image>(d, key + "Icon"),
-            Tagged<TextBlock>(d, key + "Stage"), Tagged<TextBlock>(d, key + "Count"),
-            Tagged<TextBlock>(d, key == "Tabata" ? "TabataExercise" : "PomodoroDetail"),
-            Tagged<Border>(d, key + "Details"), Tagged<Button>(d, key + "Reset"),
-            Tagged<Button>(d, key + "Toggle"), Tagged<Button>(d, key == "Pomodoro" ? "PomodoroSettings" : "TabataExercises"));
+        List<FrameworkElement> parts = new List<FrameworkElement> {
+            Tagged<FrameworkElement>(d, key + "Ring"), Tagged<TextBlock>(d, key + "Clock"),
+            Tagged<Image>(d, key + "Icon"), Tagged<TextBlock>(d, key + "Count"),
+            Tagged<Button>(d, key + "Reset"), Tagged<Button>(d, key + "Toggle") };
+        if (key == "Tabata")
+        {
+            parts.Add(Tagged<TextBlock>(d, "TabataStage"));
+            parts.Add(Tagged<FrameworkElement>(d, "TabataStageCards"));
+            parts.Add(Tagged<Border>(d, "TabataStageCurrent"));
+            parts.Add(Tagged<Border>(d, "TabataStageNext"));
+            parts.Add(Tagged<TextBlock>(d, "TabataStageCurrentTitle"));
+            parts.Add(Tagged<TextBlock>(d, "TabataStageNextTitle"));
+            parts.Add(Tagged<Button>(d, "TabataExercises"));
+        }
+        else
+        {
+            parts.Add(Tagged<TextBlock>(d, "PomodoroStage"));
+            parts.Add(Tagged<TextBlock>(d, "PomodoroDetail"));
+            parts.Add(Tagged<Border>(d, "PomodoroDetails"));
+            parts.Add(Tagged<Button>(d, "PomodoroSettings"));
+        }
+        double fit = CheckTimerFit(d, key, scale, parts.ToArray());
         Assert(Math.Abs(ring.Width / fit - (face.ActualWidth < 680 ? 127 : 176)) < 2 &&
             Math.Abs(button.Height / fit - 42) < 1 && button.Width / fit < 340,
             "Stretched timer block or action: " + block + " / " + button);
@@ -1112,7 +1135,8 @@ public static class CountdownTests
                 Click(toggle);
                 TabataTimerEngine workout = (TabataTimerEngine)Get(w, "_tabataEngine");
                 Now = Now.AddSeconds(53); Call(w, "TickTabata"); Drain();
-                TextBlock exercise = Tagged<TextBlock>(d, "TabataExercise");
+                TextBlock exercise = Tagged<TextBlock>(d, "TabataStageNextTitle");
+                TextBlock current = Tagged<TextBlock>(d, "TabataStageCurrentTitle");
                 Picture(d, "ring-tabata-running");
                 Console.WriteLine("Tabata dashboard: stage={0} round={1} time={2} lines={3:0.00} nameLength={4} width={5:0.0}",
                     workout.Stage, workout.Round, Tagged<TextBlock>(d, "TabataClock").Text,
@@ -1120,10 +1144,11 @@ public static class CountdownTests
                 Assert(workout.Running && workout.Stage == TabataStage.Rest && workout.Round == 2 &&
                     Tagged<TextBlock>(d, "TabataClock").Text == "00:07" &&
                     Tagged<TextBlock>(d, "TabataCount").Text == "Раунд 2 из 8", "Wrong round, remaining seconds or running phase");
-                Assert(Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Далее" && exercise.Text == longName,
+                Assert(current.Text == "Отдых" && Tagged<TextBlock>(d, "TabataStageNextCaption").Text == "Далее" && exercise.Text == longName,
                     "Wrong frozen exercise or preview caption");
-                Assert(exercise.ActualHeight > exercise.LineHeight && exercise.ActualHeight <= 2 * exercise.LineHeight + 1,
-                    "Long exercise did not occupy two lines");
+                Assert(exercise.TextWrapping != TextWrapping.NoWrap && exercise.ActualHeight >= exercise.FontSize &&
+                    exercise.ActualHeight <= 3 * Math.Max(exercise.FontSize * 1.4, Double.IsNaN(exercise.LineHeight) ? 0 : exercise.LineHeight) + 1,
+                    "Long exercise could not wrap in its bounded title slot");
                 CheckFace(d, "Tabata", 0.7, false);
                 Assert(VisibleBounds(d, toggle) == start && (string)toggle.Content == "Пауза", "Pause moved the primary action");
                 Click(toggle);
@@ -1132,7 +1157,7 @@ public static class CountdownTests
                 Now = Now.AddMinutes(2); Call(w, "TickTabata"); Drain();
                 Picture(d, "ring-tabata-paused-narrow");
                 CheckFace(d, "Tabata", 0.7, true);
-                Assert(workout.Paused && exercise.Text == longName && exercise.ActualHeight <= 2 * exercise.LineHeight + 1,
+                Assert(workout.Paused && exercise.Text == longName && exercise.TextWrapping != TextWrapping.NoWrap,
                     "Resize lost the exercise or advanced the paused timer");
                 Click(options);
                 Picture(d, "ring-tabata-editor-narrow");
@@ -1141,7 +1166,7 @@ public static class CountdownTests
                 Assert(workout.Paused && exercise.Text == longName, "Draft leaked to paused phase");
                 Click(toggle);
                 Now = Now.AddSeconds(7); Call(w, "TickTabata"); Drain();
-                Assert(workout.Running && exercise.Text == longName && Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Сейчас",
+                Assert(workout.Running && current.Text == longName && Tagged<TextBlock>(d, "TabataStageCurrentCaption").Text == "Сейчас",
                     "Resume did not use the running snapshot");
                 Picture(d, "ring-tabata-work");
             }
@@ -1212,10 +1237,11 @@ public static class CountdownTests
                 Click(Tagged<Button>(d, "TabataToggle"));
                 Now = Now.AddSeconds(3); Call(w, "TickTabata");
                 Click(Tagged<Button>(d, "TabataToggle"));
-                TextBlock exercise = Tagged<TextBlock>(d, "TabataExercise");
+                TextBlock exercise = Tagged<TextBlock>(d, "TabataStageNextTitle");
                 Assert(Tagged<TextBlock>(d, "TabataCount").Text.Contains("Cycle 1 of 32") &&
-                    Tagged<TextBlock>(d, "TabataDetailCaption").Text == "Next" &&
-                    exercise.ActualHeight <= exercise.LineHeight * 2 + 1 && (string)exercise.ToolTip == new string('W', 60),
+                    Tagged<TextBlock>(d, "TabataStageNextCaption").Text == "Next" &&
+                    exercise.TextWrapping != TextWrapping.NoWrap && exercise.Text == new string('W', 60) &&
+                    Convert.ToString(exercise.ToolTip) == new string('W', 60),
                     "Long-name/cycle preview overflowed or lost full tooltip");
                 Picture(d, "ring-tabata-english-150");
                 CheckFace(d, "Tabata", 59.0 / 60, true);
@@ -1706,11 +1732,13 @@ public static class CountdownTests
         TestTabataEditor();
         TestTimerTabOrder();
         TestTimerFaces();
+        TestTabataStageCards();
         TestTimerWidgets();
         Console.WriteLine("Timer scenarios passed=" + passed + "; failed=" + failed); app.Shutdown(); if (failed != 0) throw new Exception("Timer failures: " + failed);
     }
 }
 '@
+    $sources += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'TabataStageCardsProbe.cs'))
     $options = New-Object CodeDom.Compiler.CompilerParameters
     $options.GenerateInMemory = $true
     foreach ($asset in @('Countdown','Tabata','Pomodoro')) {
@@ -1722,6 +1750,11 @@ public static class CountdownTests
     $result = $provider.CompileAssemblyFromSource($options, [string[]]$sources)
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }
     $result.CompiledAssembly.GetType('CountdownTests').GetMethod('Run').Invoke($null, @())
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $env:APPSHELF_TABATA_STAGE_RENDERS) {
+        [void][IO.Directory]::CreateDirectory($env:APPSHELF_TABATA_STAGE_RENDERS)
+        # Never copy a desktop, the synthetic profile, or other files from this temp directory.
+        Get-ChildItem -LiteralPath $temp -File -Filter 'tabata-cards-*.png' | Copy-Item -Destination $env:APPSHELF_TABATA_STAGE_RENDERS
+    }
     "PASS isolated timer tests; renders: $temp"
 } finally {
     $provider.Dispose()

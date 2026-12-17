@@ -129,6 +129,7 @@ jobs:
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           $env:APPSHELF_REMINDER_CHIP_ARTIFACTS = Join-Path $env:RUNNER_TEMP 'reminder-indicator-ui'
+          $env:APPSHELF_TABATA_STAGE_RENDERS = Join-Path $env:RUNNER_TEMP 'appshelf-tabata-stage-cards'
           if ($env:APPSHELF_CLOUD_SHOTS) {
             # The feature's expensive native UI gate runs first, once, with the full suite unchanged.
             $tests = @($tests | Sort-Object @{ Expression = {
@@ -227,6 +228,19 @@ jobs:
             }
           }
 
+          $tabataFrames = @(
+            'dark-wide-prepare', 'dark-wide-work', 'dark-wide-rest', 'dark-wide-final', 'dark-wide-complete',
+            'light-narrow-long', 'light-narrow-paused', 'light-maximized-paused', 'light-narrow-unnamed'
+          )
+          foreach ($name in $tabataFrames) {
+            $png = Join-Path $env:APPSHELF_TABATA_STAGE_RENDERS "tabata-cards-$name.png"
+            if (!(Test-Path -LiteralPath $png -PathType Leaf) -or (Get-Item -LiteralPath $png).Length -lt 1024) {
+              throw "Missing live WPF Tabata screenshot: $name"
+            }
+          }
+          $tabataImages = @(Get-ChildItem -LiteralPath $env:APPSHELF_TABATA_STAGE_RENDERS -Filter 'tabata-cards-*.png' -File)
+          if ($tabataImages.Count -ne $tabataFrames.Count) { throw 'Unexpected Tabata evidence image count.' }
+
           if (!$backdropVerified) { throw 'Floating backdrop regression did not run.' }
 
       - name: Upload floating backdrop evidence or explicit desktop limitation (manual visual review)
@@ -260,6 +274,16 @@ jobs:
           path: |
             ${{ runner.temp }}/appshelf-reminder-widget-images/reminder-widget-*.png
             ${{ runner.temp }}/appshelf-reminder-widget-images/planning-*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload live WPF Tabata stage-card screenshots (synthetic profile)
+        if: >-
+          ${{ github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Tabata-Stage-Cards-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-tabata-stage-cards/tabata-cards-*.png
           if-no-files-found: error
           retention-days: 14
 
