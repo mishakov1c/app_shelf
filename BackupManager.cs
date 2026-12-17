@@ -1289,7 +1289,9 @@ namespace AppShelf
                         return true;
                     DirectoryInfo parent = Directory.GetParent(current);
                     if (parent == null) break;
-                    current = parent.FullName.TrimEnd('\\', '/');
+                    string next = parent.FullName;
+                    if (next.Length >= current.Length) break; // Never loop on "C:" / drive-relative paths.
+                    current = next.Length == 3 && next[1] == ':' ? next : next.TrimEnd('\\', '/');
                 }
             }
             catch (Exception error) { ConfigStore.Log(error); return true; }

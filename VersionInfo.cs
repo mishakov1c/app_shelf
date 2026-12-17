@@ -2,8 +2,8 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.36.0.0")]
 [assembly: AssemblyFileVersion("2.36.0.0")]
-[assembly: AssemblyInformationalVersion("2.36.0-beta.11")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.11")]
+[assembly: AssemblyInformationalVersion("2.36.0-beta.12")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.12")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
     "Убрали Acrylic из основного, компактного и мини-режимов. Обои, их смена и обычная непрозрачность панелей сохранены.\n" +
     "Основной, компактный и мини-режимы переключаются взаимоисключающе; последний режим, положение, размеры и индивидуальные настройки восстанавливаются. Компактное и мини-окна прямоугольные и непрозрачные.\n" +

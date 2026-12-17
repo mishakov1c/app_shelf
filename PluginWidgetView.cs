@@ -3674,10 +3674,10 @@ namespace AppShelf
 
             private void UserPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
             {
-                if (e.Category == Microsoft.Win32.UserPreferenceCategory.General)
+                if (e.Category == Microsoft.Win32.UserPreferenceCategory.General ||
+                    e.Category == Microsoft.Win32.UserPreferenceCategory.Color ||
+                    e.Category == Microsoft.Win32.UserPreferenceCategory.VisualStyle)
                     Dispatcher.BeginInvoke(new Action(delegate { if (IsLoaded) Render(); }));
-                else if (e.Category == Microsoft.Win32.UserPreferenceCategory.Display)
-                    Dispatcher.BeginInvoke(new Action(delegate { if (IsLoaded) EnsureVisibleOnScreen(); }));
             }
 
             private void DisplaySettingsChanged(object sender, EventArgs e)
