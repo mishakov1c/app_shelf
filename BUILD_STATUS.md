@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50059338979) · release-beta: AppShelf 2.36.0-beta.17 · 2026-12-17 13:03 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/50086277025) · release-beta: AppShelf 2.36.0-beta.18 · 2026-12-17 15:17 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50059338979) · release-beta: AppShelf 2.36.0-beta.17 · 2026-12-17 13:03 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50079664858) · test: run full regression with byte-exact PocketHub list fixture · 2026-12-17 14:46 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
