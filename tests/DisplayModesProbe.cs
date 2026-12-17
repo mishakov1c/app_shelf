@@ -732,6 +732,8 @@ public static class DisplayModesProbe
             brush.Opacity == 1 && brush.Color == expected && frame.Effect == null &&
             frame.CornerRadius.TopLeft == 0 && frame.CornerRadius.TopRight == 0 &&
             frame.CornerRadius.BottomLeft == 0 && frame.CornerRadius.BottomRight == 0 &&
+            (System.Windows.Shell.WindowChrome.GetWindowChrome(window) == null ||
+             System.Windows.Shell.WindowChrome.GetWindowChrome(window).CornerRadius.TopLeft == 0) &&
             !window.AllowsTransparency,
             "Legacy floating Acrylic or corners produced a non-solid or rounded outer material");
         int backdrop;

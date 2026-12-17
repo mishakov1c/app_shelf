@@ -1995,8 +1995,10 @@ public static class IndependentAudit
         Assert(brush != null && brush.Color == expected && brush.Opacity == 1 &&
             frame != null && Object.ReferenceEquals(frame.Background, brush) && frame.Effect == null,
             "The ordinary floating background was not opaque or used the wrong theme");
+        var chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(window);
         Assert(frame != null && frame.CornerRadius.TopLeft == 0 && frame.CornerRadius.TopRight == 0 &&
             frame.CornerRadius.BottomLeft == 0 && frame.CornerRadius.BottomRight == 0 &&
+            (chrome == null || chrome.CornerRadius.TopLeft == 0) &&
             frame.BorderThickness == new Thickness(1) && window.WindowStyle == WindowStyle.None &&
             !window.AllowsTransparency,
             "The compact/mini window is not an ordinary rectangular opaque window");

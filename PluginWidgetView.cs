@@ -3630,7 +3630,10 @@ namespace AppShelf
                     MinWidth = DesktopMinWidth; MinHeight = DesktopMinHeight;
                     Width = prefs.Width; Height = prefs.Height;
                     System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome
-                    { CaptionHeight = 0, ResizeBorderThickness = new Thickness(5), GlassFrameThickness = new Thickness(0) });
+                    {
+                        CaptionHeight = 0, ResizeBorderThickness = new Thickness(5),
+                        GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0)
+                    });
                 }
                 else MaxWidth = 460;
                 Topmost = !desktop && prefs.Pin;
