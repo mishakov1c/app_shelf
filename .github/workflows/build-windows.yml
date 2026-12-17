@@ -278,7 +278,8 @@ jobs:
           retention-days: 14
 
       - name: Capture standalone Tabata timer (optional hosted evidence)
-        if: ${{ github.ref_name == 'feature/tabata-stage-cards' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        if: >-
+          ${{ github.ref_name == 'feature/tabata-stage-cards' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         continue-on-error: true
         timeout-minutes: 2
         shell: pwsh
@@ -287,7 +288,8 @@ jobs:
           & $ps51 -NoProfile -STA -ExecutionPolicy Bypass -File tests\TabataStandaloneCapture.ps1 -OutputDirectory "$env:RUNNER_TEMP\appshelf-tabata-standalone"
 
       - name: Upload optional standalone Tabata evidence
-        if: ${{ !cancelled() && github.ref_name == 'feature/tabata-stage-cards' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        if: >-
+          ${{ !cancelled() && github.ref_name == 'feature/tabata-stage-cards' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Tabata-Standalone-${{ github.sha }}
