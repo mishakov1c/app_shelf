@@ -56,7 +56,8 @@ internal static class PersonalShoppingProbe
         private readonly System.Collections.Generic.Dictionary<string, byte[]> files =
             new System.Collections.Generic.Dictionary<string, byte[]>();
         private readonly string space;
-        internal SyncFolder(string space) { this.space = space; }
+        private readonly bool rejectWrites;
+        internal SyncFolder(string space, bool rejectWrites = false) { this.space = space; this.rejectWrites = rejectWrites; }
         public bool IsCurrent() { return true; }
         public string ReadConfirmedParentSpace()
         {
@@ -69,7 +70,7 @@ internal static class PersonalShoppingProbe
         public byte[] Read(string name, int maxBytes) { return files[name]; }
         public bool CreateIfAbsent(string name, byte[] body)
         {
-            if (files.ContainsKey(name)) return false;
+            if (rejectWrites || files.ContainsKey(name)) return false;
             files.Add(name, body);
             return true;
         }
@@ -104,11 +105,69 @@ internal static class PersonalShoppingProbe
         folder.Entered.Dispose();
     }
 
+    private static void CaptureCloudMenu(PersonalWindow window, Button button, string expected, string name)
+    {
+        Check(((string)button.ToolTip).Contains(expected));
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var menu = button.ContextMenu;
+        Check(menu != null && menu.IsOpen);
+        Check(menu.Items.OfType<MenuItem>().Any(x => (x.Header as string ?? "").Contains(expected)));
+        CaptureVisual(menu, name);
+        menu.IsOpen = false;
+        window.Dispatcher.Invoke(new Action(delegate { }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
+
+    private static void LiveCloudStates(string profile, bool rejectWrites)
+    {
+        string dir = Path.Combine(profile, rejectWrites ? "cloud-refused-ui" : "cloud-success-ui");
+        var store = new PersonalLists(dir);
+        var space = PersonalLists.Identity();
+        var proof = new string('b', 64);
+        var folder = new SyncFolder(space, rejectWrites);
+        store.Change(b => b.Lists.Add(new LocalList { Id = PersonalLists.Identity(), Title = "Продукты" }));
+        store.ChangeSync(b => JournalLocal.Bind(b, space, proof));
+        Func<ShoppingSession> capture = () => new ShoppingSession(space, proof, folder);
+        using (var finished = new System.Threading.ManualResetEventSlim())
+        using (var coordinator = new SyncCoordinator(store, capture, () => true))
+        {
+            var window = new PersonalWindow(dir, false, false, null, capture, coordinator, null, () => "WebDAV");
+            string terminal = rejectWrites ? "retry" : "done";
+            coordinator.Changed += state => { if (state == terminal) finished.Set(); };
+            window.Show(); window.UpdateLayout();
+            var button = ById<Button>(window, "Shopping.Cloud");
+            try
+            {
+                Check(button != null && !((string)button.ToolTip).Contains("синхронизированы"));
+                coordinator.Request();
+                Check(folder.Entered.Wait(5000));
+                window.Dispatcher.Invoke(new Action(delegate { }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                if (!rejectWrites)
+                    CaptureCloudMenu(window, button, "Синхронизация выполняется", "06-cloud-running-dark");
+                folder.Release.Set();
+                Check(finished.Wait(5000));
+                window.Dispatcher.Invoke(new Action(delegate { }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                var linked = store.Snapshot();
+                Check(linked.Link.Enabled && linked.Lists.Single().Title == "Продукты");
+                Check(linked.Link.Events.Any() && linked.Link.Events.All(e => e.Confirmed != rejectWrites));
+                if (rejectWrites) Check(folder.Inventory().Count == 0);
+                CaptureCloudMenu(window, button, rejectWrites ? "Облако не подтвердило безопасную запись" : "Списки синхронизированы",
+                    rejectWrites ? "08-cloud-refused-dark" : "07-cloud-success-dark");
+            }
+            finally
+            {
+                folder.Release.Set();
+                window.Close();
+            }
+        }
+    }
+
     [STAThread]
     private static void Main(string[] args)
     {
         AutomaticSync(args[0]);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        LiveCloudStates(args[0], false);
+        LiveCloudStates(args[0], true);
         var store = new PersonalLists(args[0]);
         Check(store.Snapshot().Lists.Count == 0);
 
