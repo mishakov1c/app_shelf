@@ -161,11 +161,108 @@ internal static class PersonalShoppingProbe
         }
     }
 
+    private static void SharedVisual(string profile, bool light)
+    {
+        string dir = Path.Combine(profile, light ? "shared-window-light" : "shared-window-dark");
+        var local = new PersonalLists(dir);
+        local.Change(board => board.Lists.Add(new LocalList { Id = PersonalLists.Identity(), Title = "Личный черновик" }));
+        var food = new LocalList { Id = PersonalLists.Identity(), Title = "Продукты" };
+        var trip = new LocalList { Id = PersonalLists.Identity(), Title = "В поездку" };
+        var milk = new LocalItem { Id = PersonalLists.Identity(), Title = "Молоко", Quantity = "2 л" };
+        food.Items.Add(milk);
+        food.Items.Add(new LocalItem { Id = PersonalLists.Identity(), Title = "Яйца", Quantity = "10 шт." });
+        food.Items.Add(new LocalItem { Id = PersonalLists.Identity(), Title = "Хлеб", Purchased = true });
+        var view = new SharedShoppingView { Lists = new[] { food, trip }, Provider = "Synthetic WebDAV",
+            Folder = "Семейные списки", State = "waiting" };
+        view.Unread.Add(food.Id, "view-1");
+        view.Unread.Add(trip.Id, "view-2");
+        view.NewItems.Add(milk.Id);
+        var prefs = new SharedShoppingNotices();
+        string observed = null;
+        bool edited = false;
+        var adapter = new SharedShoppingUi {
+            Read = () => view,
+            Create = (state, title) => { throw new InvalidOperationException("Unexpected fixture creation"); },
+            Edit = (state, id, mutation, moved) => {
+                Check(state == view && id == food.Id && state.Verified && state.Writable);
+                mutation(food); edited = true;
+            },
+            Observe = (state, id, cursor) => {
+                Check(state == view && id == food.Id && cursor == "view-1");
+                observed = cursor;
+                state.Unread[id] = "concurrent-view-3";
+            },
+            ReadNotifications = () => prefs,
+            SaveNotifications = input => prefs = input
+        };
+        var window = new PersonalWindow(dir, false, light, null, null, null, null, null, null, adapter);
+        string theme = light ? "light" : "dark";
+        window.Show(); window.UpdateLayout();
+        try
+        {
+            Check(!ById<Button>(window, "Shopping.NewSharedList").IsEnabled);
+            Check(ById<Button>(window, "Shopping.SharedList." + food.Id) == null);
+            Capture(window, "09-shared-unbound-" + theme);
+
+            view.Verified = true; view.Writable = true; view.ParticipantCount = 2;
+            adapter.Refresh();
+            window.Dispatcher.Invoke(new Action(delegate { }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Check(ById<Button>(window, "Shopping.NewSharedList").IsEnabled);
+            Check(ById<FrameworkElement>(window, "Shopping.SharedUnread") != null);
+            Capture(window, "10-shared-unread-" + theme);
+            ById<Button>(window, "Shopping.SharedList." + food.Id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            Check(observed == "view-1" && view.Unread[food.Id] == "concurrent-view-3");
+            Check(ById<FrameworkElement>(window, "Shopping.SharedUnread") != null);
+            Check(ById<FrameworkElement>(window, "Shopping.SharedItemUnread") != null);
+            Capture(window, "11-shared-selected-" + theme);
+
+            var quantity = ById<TextBox>(window, "Shopping.QuickQuantity");
+            var entry = ById<TextBox>(window, "Shopping.QuickName");
+            entry.Text = "Кофе"; quantity.Text = "1 пачка";
+            ById<Button>(window, "Shopping.QuickAdd").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(edited && food.Items.Any(x => x.Title == "Кофе" && x.Quantity == "1 пачка"));
+            Check(local.Snapshot().Lists.Count == 1 && local.Snapshot().Lists[0].Items.Count == 0);
+
+            Exception modalError = null;
+            window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(delegate {
+                var folder = window.OwnedWindows.Cast<Window>().FirstOrDefault();
+                try
+                {
+                    Check(folder != null);
+                    Capture(folder, "12-shared-folder-" + theme);
+                    var settings = ById<Button>(folder, "Shopping.SharedNotifications");
+                    Check(settings != null);
+                    window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(delegate {
+                        var notice = folder.OwnedWindows.Cast<Window>().FirstOrDefault();
+                        try
+                        {
+                            Check(notice != null);
+                            Check(ById<CheckBox>(notice, "Shopping.SharedNotice.Added").IsChecked == true);
+                            Check(ById<CheckBox>(notice, "Shopping.SharedNotice.Edited").IsChecked == false);
+                            Capture(notice, "13-shared-notices-" + theme);
+                        }
+                        catch (Exception ex) { modalError = ex; }
+                        finally { if (notice != null) notice.Close(); }
+                    }));
+                    settings.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                catch (Exception ex) { modalError = ex; }
+                finally { if (folder != null) folder.Close(); }
+            }));
+            ById<Button>(window, "Shopping.SharedFolder").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (modalError != null) throw modalError;
+        }
+        finally { window.Close(); }
+    }
+
     [STAThread]
     private static void Main(string[] args)
     {
         AutomaticSync(args[0]);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        SharedVisual(args[0], false);
+        SharedVisual(args[0], true);
         LiveCloudStates(args[0], false);
         LiveCloudStates(args[0], true);
         var store = new PersonalLists(args[0]);

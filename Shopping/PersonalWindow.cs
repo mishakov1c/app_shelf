@@ -1,6 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -9,9 +10,58 @@ using System.Windows.Media;
 
 namespace AppShelf.Shopping
 {
+    // Detached views only. The runtime must revalidate binding, role and
+    // revision on every callback. These callbacks never enter PersonalLists.
+    internal sealed class SharedShoppingView
+    {
+        internal bool Verified, Writable, ExportAllowed;
+        internal string Provider, Folder;
+        internal int? ParticipantCount;
+        internal string State;
+        internal LocalList[] Lists = new LocalList[0];
+        internal IDictionary<string, string> Unread = new Dictionary<string, string>();
+        internal ISet<string> NewItems = new HashSet<string>();
+    }
+
+    internal sealed class SharedShoppingUi
+    {
+        internal Func<SharedShoppingView> Read;
+        internal Action<Window> Configure, ManageAccess;
+        internal Func<SharedShoppingNotices> ReadNotifications;
+        internal Action<SharedShoppingNotices> SaveNotifications;
+        internal Action<SharedShoppingView> Sync;
+        internal Func<SharedShoppingView, string, string> Create;
+        internal Action<SharedShoppingView, string, Action<LocalList>, string> Edit;
+        internal Action<SharedShoppingView, string> Delete;
+        internal Action<SharedShoppingView, string, string, bool> Move;
+        internal Action<SharedShoppingView, string, string> Observe;
+        // Move re-reads the personal source by ID and commits atomically/recoverably;
+        // it must never silently downgrade into a copy or upload another list.
+        internal Action<SharedShoppingView, string> MovePersonal, CopyToPersonal;
+        internal Func<SharedShoppingView, string, bool?> Muted;
+        internal Action<SharedShoppingView, string, bool> SetMute;
+        internal event Action Changed;
+        internal void Refresh() { var changed = Changed; if (changed != null) changed(); }
+    }
+
+    internal sealed class SharedShoppingNotices
+    {
+        internal bool Enabled = true, Added = true, Edited, Completed, Deleted, ShowNames = true;
+    }
+
     internal sealed class PersonalWindow : Window
     {
         private readonly PersonalLists store;
+        private readonly SharedShoppingUi shared;
+        private SharedShoppingView sharedView;
+        private string selectedShared;
+        private readonly HashSet<string> sharedCollapsed = new HashSet<string>();
+        private bool showingShared;
+        private readonly TextBlock sharedCaption = new TextBlock();
+        private bool SharedReady { get { return sharedView != null && sharedView.Verified; } }
+        private bool SharedWritable { get { return SharedReady && sharedView.Writable; } }
+        private bool SharedItemsEditable { get { return SharedWritable && shared.Edit != null; } }
+        private LocalList[] SharedLists { get { return SharedReady && sharedView.Lists != null ? sharedView.Lists : new LocalList[0]; } }
         private readonly bool en;
         private readonly Brush background, ink, muted, line, selected, accent, accentInk;
         private readonly TextBlock progressText = new TextBlock();
@@ -40,10 +90,11 @@ namespace AppShelf.Shopping
         private Point dragStart;
 
         internal PersonalWindow(string profile, bool english, bool light, Func<string, bool> confirmation = null,
-            Func<ShoppingSession> session = null, SyncCoordinator syncCoordinator = null, Action<Window> cloudSettings = null, Func<string> providerDisplay = null, Action<Window> dialogTheme = null)
+            Func<ShoppingSession> session = null, SyncCoordinator syncCoordinator = null, Action<Window> cloudSettings = null, Func<string> providerDisplay = null, Action<Window> dialogTheme = null, SharedShoppingUi sharedUi = null)
         {
             en = english; store = new PersonalLists(profile); capture = session; coordinator = syncCoordinator;
             confirm = confirmation ?? Confirm;
+            shared = sharedUi;
             openCloud = cloudSettings; this.providerDisplay = providerDisplay; prepareDialog = dialogTheme;
             background = light ? Brush("#F1F5FC") : Brush("#192334");
             ink = light ? Brush("#192334") : Brush("#F1F5FF");
@@ -66,7 +117,7 @@ namespace AppShelf.Shopping
             var newList = IconButton("plus", T("Создать список", "Create list"), NewList);
             AutomationProperties.SetAutomationId(newList, "Shopping.NewList");
             Put(leftTop, newList, Dock.Right);
-            leftTop.Children.Add(new TextBlock { Text = T("Мои списки", "My lists"), FontWeight = FontWeights.SemiBold,
+            leftTop.Children.Add(new TextBlock { Text = T("Личные", "Personal"), FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             Put(left, leftTop, Dock.Top);
             left.Children.Add(Scroll(lists));
@@ -81,10 +132,18 @@ namespace AppShelf.Shopping
             AutomationProperties.SetAutomationId(sync, "Shopping.Cloud");
             Put(top, sync, Dock.Right);
             if (coordinator != null) coordinator.Changed += SyncChanged;
-            Closed += delegate { closed = true; if (coordinator != null) coordinator.Changed -= SyncChanged; };
+            if (shared != null) shared.Changed += SharedChanged;
+            Closed += delegate {
+                closed = true;
+                if (coordinator != null) coordinator.Changed -= SyncChanged;
+                if (shared != null) shared.Changed -= SharedChanged;
+            };
             heading.FontSize = 20; heading.FontWeight = FontWeights.SemiBold;
             heading.TextTrimming = TextTrimming.CharacterEllipsis; heading.VerticalAlignment = VerticalAlignment.Center;
-            top.Children.Add(heading); Put(right, top, Dock.Top);
+            var stackedTitle = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            sharedCaption.Foreground = muted; sharedCaption.FontSize = 12;
+            stackedTitle.Children.Add(heading); stackedTitle.Children.Add(sharedCaption);
+            top.Children.Add(stackedTitle); Put(right, top, Dock.Top);
             var progressPanel = new StackPanel { Margin = new Thickness(0, 7, 0, 8) };
             progressText.Foreground = muted;
             progressText.Margin = new Thickness(0, 0, 0, 5);
@@ -199,6 +258,7 @@ namespace AppShelf.Shopping
             string data;
             switch (type)
             {
+                case "shared": data = "M 6,4 A 2,2 0 1 0 6,8 A 2,2 0 1 0 6,4 M 12,4 A 2,2 0 1 0 12,8 A 2,2 0 1 0 12,4 M 2,14 C 2,9 10,9 10,14 M 9,10 C 13,9 16,10 16,14"; break;
                 case "plus": data = "M 4,9 L 14,9 M 9,4 L 9,14"; break;
                 case "list": data = "M 4,3 L 14,3 14,15 4,15 Z M 6,7 L 12,7 M 6,10 L 12,10"; break;
                 case "menu": data = "M 9,4 L 9,5 M 9,8.5 L 9,9.5 M 9,13 L 9,14"; break;
@@ -218,6 +278,16 @@ namespace AppShelf.Shopping
 
         private void PaintSync()
         {
+            if (showingShared)
+            {
+                var state = SharedReady ? sharedView.State : null;
+                sync.Content = DrawListIcon(!SharedReady ? "disabled" : state == "running" ? "running" :
+                    state == "done" ? "done" : state == "error" ? "error" : "waiting", ink);
+                sync.ToolTip = SharedStatus();
+                AutomationProperties.SetHelpText(sync, (string)sync.ToolTip);
+                sync.IsEnabled = true;
+                return;
+            }
             bool enabled = board != null && board.Link != null && board.Link.Enabled;
             int pending = enabled ? board.Link.Events.Count(x => !x.Confirmed) : 0;
             bool problem = syncState == "retry" || syncState == "blocked" || syncState == "conflicts";
@@ -237,6 +307,7 @@ namespace AppShelf.Shopping
 
         private void OpenSyncOptions()
         {
+            if (showingShared) { SharedFolder(); return; }
             if (board == null) return;
             if (capture == null)
             {
@@ -395,16 +466,22 @@ namespace AppShelf.Shopping
                 state == "blocked" ? T("Синхронизация недоступна. Проверьте подключение облака.", "Sync unavailable. Check the cloud connection.") :
                 T("Списки не отправлены. Облако не подтвердило безопасную запись или недоступно.", "Lists not sent. Safe writes were not confirmed or the cloud is unavailable.");
         }
-        private LocalList Current { get { return board == null ? null : board.Lists.FirstOrDefault(x => x.Id == board.SelectedId) ?? board.Lists.FirstOrDefault(); } }
+        private LocalList Current { get { if (showingShared) return SharedLists.FirstOrDefault(x => x.Id == selectedShared); return board == null ? null : board.Lists.FirstOrDefault(x => x.Id == board.SelectedId) ?? board.Lists.FirstOrDefault(); } }
         private bool Change(Action<LocalBoard> apply, string moved = null)
         {
             try { board = store.Change(apply, moved); if (coordinator != null && board.Link != null && board.Link.Enabled && board.Link.Events.Any(x => !x.Confirmed)) coordinator.Request(); status.Text = ""; Paint(); return true; }
             catch (Exception) { status.Text = T("Изменение не сохранено. Проверьте ввод или повторите.", "Change not saved. Check the input or retry."); return false; }
         }
-        private void ChangeCurrent(Action<LocalList> change, string moved = null)
+        private bool ChangeCurrent(Action<LocalList> change, string moved = null)
         {
-            var current = Current; if (current == null) return;
-            Change(b => change(b.Lists.Single(x => x.Id == current.Id)), moved);
+            var current = Current;
+            return current != null && ChangeFor(current.Id, showingShared, sharedView, change, moved);
+        }
+        private bool ChangeFor(string id, bool inShared, SharedShoppingView expected, Action<LocalList> change, string moved = null)
+        {
+            if (!inShared) return Change(b => change(b.Lists.Single(x => x.Id == id)), moved);
+            if (shared == null || shared.Edit == null || expected == null || !expected.Verified || !expected.Writable) return false;
+            return SharedAction(() => shared.Edit(expected, id, change, moved));
         }
         private void AddOnEnter(object sender, KeyEventArgs e)
         {
@@ -416,8 +493,8 @@ namespace AppShelf.Shopping
         private void Add()
         {
             if (Current == null || String.IsNullOrWhiteSpace(entry.Text)) return;
-            string id = Current.Id, title = entry.Text, quantity = entryQuantity.Text;
-            if (Change(b => b.Lists.Single(x => x.Id == id).Items.Add(new LocalItem {
+            string title = entry.Text, quantity = entryQuantity.Text;
+            if (ChangeCurrent(l => l.Items.Add(new LocalItem {
                 Id = PersonalLists.Identity(), Title = PersonalLists.Clean(title, 100, false), Quantity = PersonalLists.Clean(quantity, 40, true) })))
             { entry.Clear(); entryQuantity.Clear(); entry.Focus(); }
         }
@@ -454,8 +531,12 @@ namespace AppShelf.Shopping
         {
             string title, unused;
             if (Edit(T("Новый список", "New list"), "", null, out title, out unused, true))
+            {
+                if (showingShared) ClearComposer();
+                showingShared = false;
                 Change(b => { var l = new LocalList { Id = PersonalLists.Identity(), Title = PersonalLists.Clean(title, 100, false) };
                     b.Lists.Add(l); b.SelectedId = l.Id; });
+            }
         }
         private void ConfirmDeleteList(LocalList list)
         {
@@ -517,26 +598,65 @@ namespace AppShelf.Shopping
             item.Click += delegate { action(); }; menu.Items.Add(item); return item;
         }
 
-        private void Rename(LocalList list)
+        private void Rename(LocalList list, bool inShared = false, SharedShoppingView expected = null)
         {
             string value, unused;
             if (Edit(T("Переименовать список", "Rename list"), list.Title, null, out value, out unused))
-                Change(b => b.Lists.Single(x => x.Id == list.Id).Title = PersonalLists.Clean(value, 100, false));
+                ChangeFor(list.Id, inShared, expected, x => x.Title = PersonalLists.Clean(value, 100, false));
+        }
+
+        private ContextMenu ListMenu(LocalList current, bool inShared, FrameworkElement target = null)
+        {
+            var menu = ThemedMenu(target);
+            var expected = sharedView;
+            bool editable = !inShared || SharedItemsEditable;
+            string label = current.Title.Length > 38 ? current.Title.Substring(0, 38) + "…" : current.Title;
+            menu.Items.Add(new MenuItem { Header = label, IsEnabled = false });
+            menu.Items.Add(new Separator());
+            AddMenu(menu, T("Переименовать…", "Rename…"), () => Rename(current, inShared, expected)).IsEnabled = editable;
+            if (!inShared)
+            {
+                AddMenu(menu, T("Создать копию", "Make a copy"), () => CopyPersonal(current.Id));
+                if (SharedWritable && shared.MovePersonal != null)
+                    AddMenu(menu, T("Сделать общим…", "Make shared…"), delegate {
+                        if (confirm(T("Содержимое станет доступно участникам общей папки. Продолжить?",
+                            "Members of the shared folder will see this list. Continue?")))
+                            SharedAction(() => shared.MovePersonal(expected, current.Id));
+                    });
+            }
+            else
+            {
+                if (SharedReady && expected.ExportAllowed && shared.CopyToPersonal != null)
+                    AddMenu(menu, T("Создать личную копию", "Make a personal copy"),
+                        () => SharedAction(() => shared.CopyToPersonal(expected, current.Id)));
+                bool? mutedState = null;
+                if (shared.Muted != null && shared.SetMute != null)
+                    try { mutedState = shared.Muted(expected, current.Id); }
+                    catch (Exception) { }
+                if (mutedState.HasValue)
+                    AddMenu(menu, mutedState.Value ? T("Включить уведомления", "Unmute notifications") :
+                        T("Отключить уведомления", "Mute notifications"),
+                        () => SharedAction(() => shared.SetMute(expected, current.Id, !mutedState.Value)));
+            }
+            var ids = current.Items.Where(x => x.Purchased).Select(x => x.Id).ToArray();
+            AddMenu(menu, T("Очистить выполненные…", "Clear completed…"), delegate {
+                if (confirm(T("Очистить выполненные элементы? Остальные останутся.", "Clear completed items? Remaining items stay.")))
+                    ChangeFor(current.Id, inShared, expected, l => l.Items.RemoveAll(x => x.Purchased && ids.Contains(x.Id)));
+            }).IsEnabled = editable && ids.Length > 0;
+            menu.Items.Add(new Separator());
+            AddMenu(menu, T("Удалить список…", "Delete list…"), delegate {
+                if (!inShared) { ConfirmDeleteList(current); return; }
+                if (confirm(T("Удалить общий список для всех участников?", "Delete this shared list for all members?")))
+                    SharedAction(() => shared.Delete(expected, current.Id));
+            }).IsEnabled = !inShared || (SharedWritable && shared.Delete != null);
+            return menu;
         }
 
         private void OpenListActions()
         {
             var current = Current;
             if (current == null) return;
-            var menu = ThemedMenu(listActions);
-            AddMenu(menu, T("Переименовать…", "Rename…"), () => Rename(current));
-            var ids = current.Items.Where(x => x.Purchased).Select(x => x.Id).ToArray();
-            AddMenu(menu, T("Очистить выполненные…", "Clear completed…"), delegate {
-                if (confirm(T("Очистить выполненные элементы? Остальные останутся.", "Clear completed items? Remaining items stay.")))
-                    Change(b => b.Lists.Single(l => l.Id == current.Id).Items.RemoveAll(x => x.Purchased && ids.Contains(x.Id)));
-            }).IsEnabled = ids.Length > 0;
-            menu.Items.Add(new Separator());
-            AddMenu(menu, T("Удалить список…", "Delete list…"), () => ConfirmDeleteList(current));
+            var menu = ListMenu(current, showingShared, listActions);
             menu.Closed += delegate { if (ReferenceEquals(listActions.ContextMenu, menu)) listActions.ContextMenu = null; };
             listActions.ContextMenu = menu;
             menu.IsOpen = true;
@@ -575,40 +695,52 @@ namespace AppShelf.Shopping
         }
         private void Paint()
         {
+            if (shared != null && shared.Read != null)
+            {
+                try { sharedView = shared.Read(); }
+                catch (Exception) { sharedView = null; }
+            }
             PaintSync();
             lists.Children.Clear(); rows.Children.Clear(); var current = Current;
-            foreach (var list in board.Lists)
-            {
-                var button = Button(list.Title, delegate { Change(b => b.SelectedId = list.Id); });
-                button.HorizontalContentAlignment = HorizontalAlignment.Left;
-                if (list == current) button.Background = selected;
-                var content = new DockPanel { LastChildFill = true };
-                Put(content, DrawListIcon("list", muted), Dock.Left);
-                Put(content, new TextBlock { Text = list.Items.Count(x => x.Purchased) + "/" + list.Items.Count,
-                    Foreground = muted, FontSize = 11, VerticalAlignment = VerticalAlignment.Center }, Dock.Right);
-                content.Children.Add(new TextBlock { Text = list.Title, TextTrimming = TextTrimming.CharacterEllipsis,
-                    Margin = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
-                button.Content = content; button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                button.BorderThickness = new Thickness(0); button.ToolTip = list.Title;
-                AutomationProperties.SetName(button, list.Title);
-                button.ContextMenu = Menu(T("Переименовать", "Rename"), () => Rename(list),
-                    () => ConfirmDeleteList(list));
-                Drag(button, "list", list.Id, (source, after) => Change(b => PersonalLists.Move(b.Lists,
-                    b.Lists.FirstOrDefault(x => x.Id == source), b.Lists.FirstOrDefault(x => x.Id == list.Id), after), source));
-                lists.Children.Add(button);
-            }
-            heading.Text = current == null ? "" : current.Title;
+            foreach (var list in board.Lists) ListRow(list, current, false);
+
+            var group = new DockPanel { Margin = new Thickness(0, 12, 0, 3) };
+            var add = IconButton("plus", T("Создать общий список", "Create shared list"), NewSharedList);
+            AutomationProperties.SetAutomationId(add, "Shopping.NewSharedList");
+            add.IsEnabled = SharedWritable && shared.Create != null;
+            Put(group, add, Dock.Right);
+            var folder = IconButton("shared", T("Общая папка", "Shared folder"), SharedFolder);
+            AutomationProperties.SetAutomationId(folder, "Shopping.SharedFolder");
+            Put(group, folder, Dock.Right);
+            if (SharedReady && SharedLists.Any(l => sharedView.Unread.ContainsKey(l.Id)))
+                Put(group, Unread("Shopping.SharedUnread"), Dock.Right);
+            group.Children.Add(new TextBlock { Text = T("Общие", "Shared"), FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            lists.Children.Add(group);
+            foreach (var list in SharedLists) ListRow(list, current, true);
+            if (SharedLists.Length == 0)
+                lists.Children.Add(new TextBlock { Text = SharedReady ? T("Нет общих списков", "No shared lists") : SharedStatus(),
+                    FontSize = 12, Foreground = muted, TextWrapping = TextWrapping.Wrap });
+
+            heading.Text = current == null ? (showingShared ? T("Общие списки", "Shared lists") : "") : current.Title;
+            sharedCaption.Visibility = showingShared && current != null ? Visibility.Visible : Visibility.Collapsed;
+            sharedCaption.Text = T("Общий список", "Shared list");
+            if (showingShared && SharedReady && sharedView.ParticipantCount.GetValueOrDefault() > 0)
+                sharedCaption.Text += " · " + Participants(sharedView.ParticipantCount.Value);
             heading.ToolTip = heading.Text;
-            input.Visibility = current == null ? Visibility.Collapsed : Visibility.Visible;
+            input.Visibility = current == null || (showingShared && !SharedItemsEditable) ? Visibility.Collapsed : Visibility.Visible;
             listActions.Visibility = current == null ? Visibility.Collapsed : Visibility.Visible;
-            progressText.Visibility = progress.Visibility = input.Visibility;
+            progressText.Visibility = progress.Visibility = current == null ? Visibility.Collapsed : Visibility.Visible;
+            if (showingShared) undo.Visibility = Visibility.Collapsed;
+            else if (purchaseList != null && purchaseItem != null) undo.Visibility = Visibility.Visible;
             if (!board.Lists.Any(l => l.Id == purchaseList && l.Items.Any(x => x.Id == purchaseItem && x.Purchased)))
             { purchaseList = purchaseItem = null; undo.Visibility = Visibility.Collapsed; }
             if (current == null)
             {
-                rows.Children.Add(new TextBlock { Text = T("У вас пока нет списков", "No lists yet"),
+                rows.Children.Add(new TextBlock { Text = showingShared ? SharedStatus() : T("У вас пока нет списков", "No lists yet"),
                     Foreground = muted, Margin = new Thickness(0, 24, 0, 8) });
-                var create = Button(T("Создать список", "Create list"), NewList);
+                var create = Button(showingShared ? T("Общая папка", "Shared folder") :
+                    T("Создать список", "Create list"), showingShared ? (Action)SharedFolder : NewList);
                 create.Background = accent; create.Foreground = accentInk; create.HorizontalAlignment = HorizontalAlignment.Left;
                 rows.Children.Add(create); return;
             }
@@ -622,14 +754,206 @@ namespace AppShelf.Shopping
                     Foreground = muted, Margin = new Thickness(0, 12, 0, 0) });
             foreach (var item in current.Items.Where(x => !x.Purchased)) ItemRow(item);
             if (purchased.Length == 0) return;
-            var section = Button((current.Collapsed ? "› " : "⌄ ") + T("Выполненные", "Completed") + " (" + purchased.Length + ")",
-                delegate { ChangeCurrent(x => x.Collapsed = !x.Collapsed); });
+            bool collapsed = showingShared ? sharedCollapsed.Contains(current.Id) : current.Collapsed;
+            var section = Button((collapsed ? "› " : "⌄ ") + T("Выполненные", "Completed") + " (" + purchased.Length + ")",
+                delegate { if (showingShared) { if (!sharedCollapsed.Add(current.Id)) sharedCollapsed.Remove(current.Id); Paint(); }
+                    else ChangeCurrent(x => x.Collapsed = !x.Collapsed); });
             AutomationProperties.SetAutomationId(section, "Shopping.Completed");
             section.HorizontalAlignment = HorizontalAlignment.Left; section.BorderThickness = new Thickness(0);
             section.Foreground = muted; section.Margin = new Thickness(0, 8, 0, 2);
             rows.Children.Add(section);
-            if (!current.Collapsed) foreach (var item in purchased) ItemRow(item);
+            if (!collapsed) foreach (var item in purchased) ItemRow(item);
         }
+        private void SharedChanged()
+        {
+            if (!closed && !Dispatcher.HasShutdownStarted)
+                Dispatcher.BeginInvoke(new Action(delegate { if (!closed && board != null) Paint(); }));
+        }
+        private bool SharedAction(Action action)
+        {
+            try { action(); status.Text = ""; Paint(); return true; }
+            catch (Exception)
+            {
+                Paint();
+                status.Text = T("Действие недоступно. Проверьте общую папку.", "Action unavailable. Check the shared folder.");
+                return false;
+            }
+        }
+        private string SharedStatus()
+        {
+            if (!SharedReady) return T("Общая папка не подключена", "No shared folder connected");
+            return sharedView.State == "running" ? T("Синхронизация выполняется", "Syncing") :
+                sharedView.State == "done" ? T("Общие списки синхронизированы", "Shared lists synced") :
+                sharedView.State == "error" ? T("Не удалось синхронизировать общие списки", "Could not sync shared lists") :
+                T("Ожидает синхронизации", "Waiting for sync");
+        }
+        private void ClearComposer()
+        {
+            entry.Clear(); entryQuantity.Clear();
+        }
+        private FrameworkElement Unread(string id)
+        {
+            var dot = new System.Windows.Shapes.Ellipse { Width = 6, Height = 6, Fill = accent,
+                Margin = new Thickness(3, 0, 3, 0), VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetAutomationId(dot, id);
+            AutomationProperties.SetName(dot, T("Непросмотренные изменения", "Unread changes"));
+            return dot;
+        }
+        private string Participants(int n)
+        {
+            if (en) return n + (n == 1 ? " participant" : " participants");
+            int tens = n % 100, ones = n % 10;
+            return n + (tens >= 11 && tens <= 14 ? " участников" : ones == 1 ? " участник" :
+                ones >= 2 && ones <= 4 ? " участника" : " участников");
+        }
+        private void ListRow(LocalList list, LocalList current, bool inShared)
+        {
+            var expected = sharedView;
+            string observed = null;
+            bool unread = inShared && expected.Unread.TryGetValue(list.Id, out observed);
+            var button = Button(list.Title, delegate {
+                if (inShared != showingShared || current == null || current.Id != list.Id) ClearComposer();
+                showingShared = inShared;
+                if (inShared)
+                {
+                    selectedShared = list.Id;
+                    if (unread && shared.Observe != null)
+                        SharedAction(() => shared.Observe(expected, list.Id, observed));
+                    else Paint();
+                }
+                else Change(b => b.SelectedId = list.Id);
+            });
+            button.Background = ReferenceEquals(list, current) ? selected : background;
+            var content = new DockPanel();
+            Put(content, DrawListIcon(inShared ? "shared" : "list", muted), Dock.Left);
+            Put(content, new TextBlock { Text = list.Items.Count(x => x.Purchased) + "/" + list.Items.Count,
+                Foreground = muted, FontSize = 11, VerticalAlignment = VerticalAlignment.Center }, Dock.Right);
+            if (unread) Put(content, Unread("Shopping.SharedListUnread"), Dock.Right);
+            content.Children.Add(new TextBlock { Text = list.Title, TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
+            button.Content = content; button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            button.BorderThickness = new Thickness(0); button.ToolTip = list.Title;
+            AutomationProperties.SetName(button, list.Title + (unread ? T(", новые изменения", ", unread changes") : ""));
+            if (inShared) AutomationProperties.SetAutomationId(button, "Shopping.SharedList." + list.Id);
+            button.ContextMenu = ListMenu(list, inShared, button);
+            if (!inShared)
+                Drag(button, "list", list.Id, (source, after) => Change(b => PersonalLists.Move(b.Lists,
+                    b.Lists.FirstOrDefault(x => x.Id == source), b.Lists.FirstOrDefault(x => x.Id == list.Id), after), source));
+            else if (expected.Writable && shared.Move != null)
+                Drag(button, "shared-list", list.Id, (source, after) => SharedAction(() => shared.Move(expected, source, list.Id, after)));
+            lists.Children.Add(button);
+        }
+        private void NewSharedList()
+        {
+            var expected = sharedView;
+            if (!SharedWritable || shared.Create == null) return;
+            string title, unused;
+            if (!Edit(T("Новый общий список", "New shared list"), "", null, out title, out unused, true)) return;
+            SharedAction(delegate {
+                selectedShared = shared.Create(expected, PersonalLists.Clean(title, 100, false));
+                showingShared = true; ClearComposer();
+            });
+        }
+        private void CopyPersonal(string id)
+        {
+            showingShared = false; ClearComposer();
+            Change(b => {
+                var source = b.Lists.Single(x => x.Id == id);
+                string suffix = T(" (копия)", " (copy)");
+                var copy = new LocalList { Id = PersonalLists.Identity(),
+                    Title = source.Title.Substring(0, Math.Min(source.Title.Length, 100 - suffix.Length)) + suffix };
+                foreach (var item in source.Items)
+                    copy.Items.Add(new LocalItem { Id = PersonalLists.Identity(), Title = item.Title,
+                        Quantity = item.Quantity, Purchased = item.Purchased });
+                b.Lists.Add(copy); b.SelectedId = copy.Id;
+            });
+        }
+        private void SharedFolder()
+        {
+            var expected = sharedView;
+            var dialog = new Window { Title = T("Совместная синхронизация", "Shared list sync"), Owner = this, Width = 390,
+                SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            ApplyDialogTheme(dialog);
+            var panel = new StackPanel { Margin = new Thickness(16) };
+            AutomationProperties.SetAutomationId(panel, "Shopping.SharedFolderPanel");
+            panel.Children.Add(new TextBlock { Text = dialog.Title, FontWeight = FontWeights.SemiBold, FontSize = 18 });
+            panel.Children.Add(new TextBlock { Text = SharedStatus(), Foreground = muted, TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 8, 0, 8) });
+            if (SharedReady)
+            {
+                if (!String.IsNullOrWhiteSpace(expected.Provider))
+                    panel.Children.Add(new TextBlock { Text = T("Облачное хранилище: ", "Cloud: ") + expected.Provider, TextWrapping = TextWrapping.Wrap });
+                if (!String.IsNullOrWhiteSpace(expected.Folder))
+                    panel.Children.Add(new TextBlock { Text = T("Общая папка: ", "Shared folder: ") + expected.Folder, TextWrapping = TextWrapping.Wrap });
+                if (expected.ParticipantCount.GetValueOrDefault() > 0)
+                    panel.Children.Add(new TextBlock { Text = Participants(expected.ParticipantCount.Value) });
+                if (shared.ManageAccess != null)
+                    panel.Children.Add(Button(T("Управление доступом…", "Manage access…"), () => SharedAction(() => shared.ManageAccess(dialog))));
+                if (shared.Sync != null)
+                    panel.Children.Add(Button(T("Синхронизировать", "Sync now"), () => SharedAction(() => shared.Sync(expected))));
+            }
+            if (shared != null && shared.Configure != null)
+                panel.Children.Add(Button(T("Настроить общую папку…", "Set up shared folder…"), () => SharedAction(() => shared.Configure(dialog))));
+            if (shared != null && shared.ReadNotifications != null && shared.SaveNotifications != null)
+            {
+                var settings = Button(T("Настройки уведомлений…", "Notification settings…"), () => NoticeSettings(dialog));
+                AutomationProperties.SetAutomationId(settings, "Shopping.SharedNotifications");
+                panel.Children.Add(settings);
+            }
+            var close = Button(T("Закрыть", "Close"), dialog.Close); close.IsCancel = true;
+            AutomationProperties.SetAutomationId(close, "Shopping.SharedFolderClose");
+            panel.Children.Add(close); dialog.Content = panel; dialog.ShowDialog();
+        }
+
+        private CheckBox NoticeOption(StackPanel panel, string title, string id, bool value)
+        {
+            var box = new CheckBox { Content = title, Foreground = ink, IsChecked = value,
+                Margin = new Thickness(0, 5, 0, 4), MinHeight = 22 };
+            AutomationProperties.SetAutomationId(box, "Shopping.SharedNotice." + id);
+            panel.Children.Add(box); return box;
+        }
+
+        private void NoticeSettings(Window owner)
+        {
+            SharedShoppingNotices current;
+            try { current = shared.ReadNotifications(); }
+            catch (Exception) { current = null; }
+            if (current == null) return;
+            var title = T("Уведомления об общих списках", "Shared list notifications");
+            var dialog = new Window { Title = title, Owner = owner, Width = 420, SizeToContent = SizeToContent.Height,
+                ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            ApplyDialogTheme(dialog);
+            var panel = new StackPanel { Margin = new Thickness(16) };
+            panel.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 18,
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
+            var enabled = NoticeOption(panel, T("Получать уведомления", "Receive notifications"), "Enabled", current.Enabled);
+            var added = NoticeOption(panel, T("Добавление новых элементов", "New items"), "Added", current.Added);
+            var edited = NoticeOption(panel, T("Редактирование элементов", "Item edits"), "Edited", current.Edited);
+            var completed = NoticeOption(panel, T("Отметки выполнения", "Completion changes"), "Completed", current.Completed);
+            var deleted = NoticeOption(panel, T("Удаление элементов", "Item removals"), "Deleted", current.Deleted);
+            var names = NoticeOption(panel, T("Показывать названия элементов", "Show item names"), "ShowNames", current.ShowNames);
+            var note = new TextBlock { Foreground = muted, TextWrapping = TextWrapping.Wrap,
+                Text = T("Эти настройки не отключают синхронизацию и отметки новых изменений.",
+                    "These settings do not disable sync or unread indicators.") };
+            panel.Children.Add(note);
+            var accept = Button(T("Сохранить", "Save"), delegate {
+                try
+                {
+                    shared.SaveNotifications(new SharedShoppingNotices { Enabled = enabled.IsChecked == true,
+                        Added = added.IsChecked == true, Edited = edited.IsChecked == true,
+                        Completed = completed.IsChecked == true, Deleted = deleted.IsChecked == true, ShowNames = names.IsChecked == true });
+                    dialog.DialogResult = true;
+                }
+                catch (Exception)
+                {
+                    note.Text = T("Не удалось сохранить настройки.", "Could not save settings.");
+                }
+            });
+            var cancel = Button(T("Отмена", "Cancel"), dialog.Close); cancel.IsCancel = true;
+            accept.IsDefault = true;
+            panel.Children.Add(DialogButtons(cancel, accept)); dialog.Content = panel; dialog.ShowDialog();
+        }
+
         private ControlTemplate CompletionTemplate()
         {
             var t = new ControlTemplate(typeof(CheckBox));
@@ -661,26 +985,33 @@ namespace AppShelf.Shopping
         private void ItemRow(LocalItem item)
         {
             var row = new DockPanel { MinHeight = 32, Background = Brushes.Transparent };
-            var box = new CheckBox { IsChecked = item.Purchased, Width = 32, Height = 32, Template = CompletionTemplate(), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+            bool inShared = showingShared;
+            var expected = sharedView;
+            string listId = Current.Id;
+            bool editable = !inShared || SharedItemsEditable;
+            if (inShared && expected.NewItems.Contains(item.Id))
+                Put(row, Unread("Shopping.SharedItemUnread"), Dock.Left);
+            var box = new CheckBox { IsEnabled = editable, IsChecked = item.Purchased, Width = 32, Height = 32, Template = CompletionTemplate(), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
             AutomationProperties.SetName(box, item.Title);
             box.Click += delegate {
-                string listId = Current.Id;
-                if (Change(b => b.Lists.Single(l => l.Id == listId).Items.Single(x => x.Id == item.Id).Purchased = box.IsChecked == true) && box.IsChecked == true)
+                bool changed = ChangeFor(listId, inShared, expected, l => l.Items.Single(x => x.Id == item.Id).Purchased = box.IsChecked == true);
+                if (!changed) box.IsChecked = item.Purchased;
+                if (!inShared && changed && box.IsChecked == true)
                 { purchaseList = listId; purchaseItem = item.Id; status.Text = T("Отмечено выполненным", "Marked complete"); undo.Visibility = Visibility.Visible; }
             };
             Put(row, box, Dock.Left);
             var menu = Menu(T("Изменить", "Edit"), delegate {
                 string value, qty;
                 if (Edit(T("Изменить элемент", "Edit item"), item.Title, item.Quantity, out value, out qty))
-                    ChangeCurrent(l => { var target = l.Items.Single(x => x.Id == item.Id);
+                    ChangeFor(listId, inShared, expected, l => { var target = l.Items.Single(x => x.Id == item.Id);
                         target.Title = PersonalLists.Clean(value, 100, false); target.Quantity = PersonalLists.Clean(qty, 40, true); });
-            }, delegate { ChangeCurrent(l => l.Items.RemoveAll(x => x.Id == item.Id)); });
+            }, delegate { ChangeFor(listId, inShared, expected, l => l.Items.RemoveAll(x => x.Id == item.Id)); });
             AutomationProperties.SetAutomationId(row, "Shopping.ItemRow");
-            row.ContextMenu = menu;
+            if (editable) row.ContextMenu = menu;
             var grip = new Border { Child = DrawListIcon("drag", muted), Cursor = Cursors.SizeNS,
                 Padding = new Thickness(6, 0, 4, 0), Background = Brushes.Transparent,
                 ToolTip = T("Перетащить элемент", "Drag item") };
-            Put(row, grip, Dock.Right);
+            if (editable) Put(row, grip, Dock.Right);
             if (!String.IsNullOrEmpty(item.Quantity))
                 Put(row, new TextBlock { Text = item.Quantity, Foreground = muted, MaxWidth = 130,
                     TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(6, 0, 8, 0),
@@ -688,7 +1019,7 @@ namespace AppShelf.Shopping
             row.Children.Add(new TextBlock { Text = item.Title, Foreground = item.Purchased ? muted : ink,
                 TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = item.Title, TextDecorations = item.Purchased ? TextDecorations.Strikethrough : null });
-            Drag(row, "item", item.Id, (source, after) => ChangeCurrent(l => {
+            if (editable) Drag(row, inShared ? "shared-item" : "item", item.Id, (source, after) => ChangeFor(listId, inShared, expected, l => {
                 var from = l.Items.FirstOrDefault(x => x.Id == source);
                 var to = l.Items.FirstOrDefault(x => x.Id == item.Id);
                 if (from != null && to != null && from.Purchased == to.Purchased) PersonalLists.Move(l.Items, from, to, after);
