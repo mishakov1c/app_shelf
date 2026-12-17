@@ -1995,6 +1995,11 @@ public static class IndependentAudit
         Assert(brush != null && brush.Color == expected && brush.Opacity == 1 &&
             frame != null && Object.ReferenceEquals(frame.Background, brush) && frame.Effect == null,
             "The ordinary floating background was not opaque or used the wrong theme");
+        Assert(frame != null && frame.CornerRadius.TopLeft == 0 && frame.CornerRadius.TopRight == 0 &&
+            frame.CornerRadius.BottomLeft == 0 && frame.CornerRadius.BottomRight == 0 &&
+            frame.BorderThickness == new Thickness(1) && window.WindowStyle == WindowStyle.None &&
+            !window.AllowsTransparency,
+            "The compact/mini window is not an ordinary rectangular opaque window");
         Assert(typeof(MainWindow.FloatingShelfView).GetMethod("EditFloatingMaterial", Private) == null,
             "The obsolete floating material dialog can still open");
         FloatingCapture(window, evidence);
@@ -2041,14 +2046,18 @@ public static class IndependentAudit
             var provider = typeof(MainWindow).GetMethod("WeatherProviderKey", BindingFlags.Static | BindingFlags.NonPublic);
             typeof(MainWindow).GetField("_lastWeatherProvider", Private).SetValue(w, provider.Invoke(null, new object[] { weather.WeatherProvider }));
             var views = MenuItemByName(FloatingMenu, UiLanguage.T("Вид", "View"));
-            MenuItemByName(views, UiLanguage.T("Мини-панель", "Mini panel")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            MenuItemByName(views, UiLanguage.T("Виджет рабочего стола", "Desktop widget")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var miniItem = MenuItemByName(views, UiLanguage.T("Мини-режим", "Mini mode"));
+            var compactItem = MenuItemByName(views, UiLanguage.T("Компактный режим", "Compact mode"));
+            var mainItem = MenuItemByName(views, UiLanguage.T("Основной режим", "Main mode"));
+            miniItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Drain();
             var mini = (MainWindow.FloatingShelfView)Get(w, "_miniShelf");
             var desk = (MainWindow.FloatingShelfView)Get(w, "_desktopShelf");
-            Assert(!w.IsVisible && mini.IsVisible && desk.IsVisible && mini.Dispatcher == desk.Dispatcher &&
-                !desk.ShowInTaskbar && !mini.Topmost && mini.Owner == null && desk.Owner == null,
-                "Main and mini must be exclusive while the independent desktop widget and default pin are unchanged");
+            Assert(!w.IsVisible && mini != null && mini.IsVisible && desk == null &&
+                !mini.ShowInTaskbar && !mini.Topmost && mini.Owner == null &&
+                miniItem.IsChecked && !compactItem.IsChecked && !mainItem.IsChecked &&
+                mini.Title == UiLanguage.T("Мини-режим", "Mini mode"),
+                "Mini mode must be exclusive, unchecked alternatives must be clear and default pin unchanged");
             var row = Floater<WrapPanel>(mini, "MiniIndicators");
             var quick = Floater<WrapPanel>(mini, "FloatingLaunchers");
             Assert(row.IsVisible && quick.IsVisible, "Default two mini rows missing");
@@ -2069,14 +2078,16 @@ public static class IndependentAudit
                 "Empty indicator row still visible");
             FloatingCapture(mini, "floating-mini-zero");
             Click(Floater<Button>(mini, "FloatingPin"));
-            Assert(mini.Topmost && !desk.Topmost, "Pin is not independent or opt-in");
+            Assert(mini.Topmost && MainWindow.FloatingShelfView.ReadPreferences(true).Pin == false,
+                "Pin is not independent or opt-in");
             MainWindow.FloatingShelfView.Shift(p.Order, "weather", -1);
             redraw.Invoke(mini, null); Drain();
             mini.Close(); Drain();
-            MenuItemByName(views, UiLanguage.T("Мини-панель", "Mini panel")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            miniItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Drain();
             mini = (MainWindow.FloatingShelfView)Get(w, "_miniShelf");
-            Assert(mini.Topmost && MainWindow.FloatingShelfView.ReadPreferences(false).Order[0] == "weather",
+            Assert(mini != null && mini.IsVisible && mini.Topmost &&
+                MainWindow.FloatingShelfView.ReadPreferences(false).Order[0] == "weather",
                 "Local pin/order did not survive reopening");
             var miniOptions = (MainWindow.FloatingShelfView.Preferences)pf.GetValue(mini);
             miniOptions.Hidden.Clear(); redraw.Invoke(mini, null); Drain();
@@ -2084,8 +2095,18 @@ public static class IndependentAudit
             miniOptions.Theme = "light"; redraw.Invoke(mini, null); Drain();
             VerifyFloatingSolid(mini, true, "floating-mini-light");
             Assert(MainWindow.FloatingShelfView.ReadPreferences(true).Theme == "dark",
-                "Changing the mini theme changed the separate desktop theme");
+                "Changing the mini theme changed the separate compact theme");
             miniOptions.Theme = "dark"; redraw.Invoke(mini, null); Drain();
+
+            compactItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Drain();
+            mini = (MainWindow.FloatingShelfView)Get(w, "_miniShelf");
+            desk = (MainWindow.FloatingShelfView)Get(w, "_desktopShelf");
+            Assert(!w.IsVisible && mini == null && desk != null && desk.IsVisible &&
+                compactItem.IsChecked && !miniItem.IsChecked && !mainItem.IsChecked &&
+                !desk.ShowInTaskbar && !desk.Topmost && desk.Owner == null &&
+                desk.Title == UiLanguage.T("Компактный режим", "Compact mode"),
+                "Compact mode must be exclusive and keep its own ordinary window settings");
 
             var scroll = Floater<ScrollViewer>(desk, "FloatingTodayScroll");
             double initial = scroll.ViewportHeight;
@@ -2290,7 +2311,7 @@ public static class IndependentAudit
 
             Call(w, "TryShowDesktopShelf", false); Drain();
             var desktop = (Window)Get(w, "_desktopShelf");
-            Assert(desktop != null && desktop.IsVisible, "Desktop widget did not open");
+            Assert(desktop != null && desktop.IsVisible, "Compact mode did not open");
             var scroll = Floater<ScrollViewer>(desktop, "FloatingTodayScroll");
             var checks = Controls<CheckBox>(scroll);
             Assert(checks.Count == 3, "Synthetic desktop reminder rows missing");
@@ -2319,7 +2340,7 @@ public static class IndependentAudit
 
             Call(w, "ShowMiniShelf"); Drain();
             var mini = (Window)Get(w, "_miniShelf");
-            Assert(mini != null && mini.IsVisible, "Mini panel did not open");
+            Assert(mini != null && mini.IsVisible, "Mini mode did not open");
             CheckInteractionLayers(Floater<Button>(mini, "FloatingMain"), "FloatingTaskState",
                 "Mini lost transparent hover/press feedback or visible keyboard focus");
             var min = (MainWindow.FloatingShelfView.Preferences)prefsField.GetValue(mini);

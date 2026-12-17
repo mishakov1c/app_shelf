@@ -161,17 +161,87 @@ namespace AppShelf
     }
 
     // Window selection belongs to this machine, not the portable app/reminder data.
+    // Version 2 stores one current mode; version 1 stored independent visibility flags.
     [DataContract]
     internal sealed class ShelfDisplayPreferences
     {
-        [DataMember(Name = "version", IsRequired = true)] internal int Version = 1;
-        [DataMember(Name = "mini", EmitDefaultValue = false)] internal bool Mini;
+        internal const string MainMode = "main";
+        internal const string CompactMode = "compact";
+        internal const string MiniMode = "mini";
+        internal const int CurrentVersion = 2;
+
+        [DataMember(Name = "version", IsRequired = true)] internal int Version = CurrentVersion;
+        [DataMember(Name = "mode", EmitDefaultValue = false)] internal string Mode = MainMode;
         [DataMember(Name = "hidden", EmitDefaultValue = false)] internal bool Hidden;
-        [DataMember(Name = "desktop", EmitDefaultValue = false)] internal bool Desktop;
+        // Legacy version 1 fields are read only for migration and are not written back.
+        [DataMember(Name = "mini", EmitDefaultValue = false)] internal bool LegacyMini;
+        [DataMember(Name = "desktop", EmitDefaultValue = false)] internal bool LegacyDesktop;
         private bool mayWrite = true;
+        private bool migrated;
+
+        internal bool Migrated { get { return migrated; } }
 
         private static string FileName
         { get { return Path.Combine(ConfigStore.LocalDataDirectory, "display-modes.json"); } }
+
+        internal static bool IsValidMode(string mode)
+        {
+            return mode == MainMode || mode == CompactMode || mode == MiniMode;
+        }
+
+        internal static string NormalizeMode(string mode)
+        {
+            return IsValidMode(mode) ? mode : MainMode;
+        }
+
+        private void MigrateVersion1()
+        {
+            // Old main window was visible when neither mini nor hidden was set.
+            // The former separate widget could also be open independently, so older
+            // profiles can contain more than one visible view.
+            bool mainVisible = !LegacyMini && !Hidden;
+            bool miniVisible = LegacyMini && !Hidden;
+            bool desktopVisible = LegacyDesktop;
+            if (desktopVisible && mainVisible)
+            {
+                // Explicit migration rule: main + desktop opens the main mode first.
+                Mode = MainMode;
+                Hidden = false;
+            }
+            else if (desktopVisible && miniVisible)
+            {
+                // The last selected primary view was the Mini mode; the former
+                // separate window becomes an inactive Compact-mode preference.
+                Mode = MiniMode;
+                Hidden = false;
+            }
+            else if (desktopVisible)
+            {
+                // Only the former separate widget was visible.
+                Mode = CompactMode;
+                Hidden = false;
+            }
+            else if (miniVisible)
+            {
+                Mode = MiniMode;
+                Hidden = false;
+            }
+            else if (mainVisible)
+            {
+                Mode = MainMode;
+                Hidden = false;
+            }
+            else
+            {
+                // Everything was hidden in the tray; remember that state and mode.
+                Mode = LegacyMini ? MiniMode : MainMode;
+                Hidden = true;
+            }
+            LegacyMini = false;
+            LegacyDesktop = false;
+            Version = CurrentVersion;
+            migrated = true;
+        }
 
         internal static ShelfDisplayPreferences Read()
         {
@@ -182,7 +252,18 @@ namespace AppShelf
                 {
                     if (input.Length > 4096) throw new InvalidDataException();
                     var value = (ShelfDisplayPreferences)new DataContractJsonSerializer(typeof(ShelfDisplayPreferences)).ReadObject(input);
-                    if (value == null || value.Version != 1) throw new InvalidDataException();
+                    if (value == null) throw new InvalidDataException();
+                    if (value.Version == 1) value.MigrateVersion1();
+                    else if (value.Version != CurrentVersion) throw new InvalidDataException();
+                    else
+                    {
+                        // Be tolerant of compact files that omit the default mode.
+                        if (String.IsNullOrEmpty(value.Mode)) value.Mode = MainMode;
+                        if (!IsValidMode(value.Mode)) throw new InvalidDataException();
+                        value.LegacyMini = false;
+                        value.LegacyDesktop = false;
+                    }
+                    value.Mode = NormalizeMode(value.Mode);
                     value.mayWrite = true;
                     return value;
                 }
@@ -210,6 +291,7 @@ namespace AppShelf
                 }
                 if (File.Exists(file)) File.Replace(temp, file, null);
                 else File.Move(temp, file);
+                migrated = false;
             }
             catch (Exception error) { ConfigStore.Log(error); }
             finally

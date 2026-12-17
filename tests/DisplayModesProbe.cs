@@ -183,7 +183,14 @@ public static class DisplayModesProbe
     {
         NewProfile("modes", "ru-RU");
         Open();
-        Assert((string)View("Mini").Header == "Мини-панель" && View("Main").IsCheckable, "Wrong language or missing selection controls");
+        Assert((string)View("Main").Header == "Основной режим" &&
+            (string)View("Desktop").Header == "Компактный режим" &&
+            (string)View("Mini").Header == "Мини-режим" &&
+            Tray("Main").Text == "Основной режим" && Tray("Desktop").Text == "Компактный режим" &&
+            Tray("Mini").Text == "Мини-режим" &&
+            View("Main").IsChecked && !View("Desktop").IsChecked && !View("Mini").IsChecked &&
+            Tray("Main").Checked && !Tray("Desktop").Checked && !Tray("Mini").Checked,
+            "Wrong Russian mode names or initial selection");
         string path = ConfigStore.FilePath;
         var baseline = (AppConfig)Get(main, "_config");
         var controller = Get(main, "_countdownEngine");
@@ -193,36 +200,82 @@ public static class DisplayModesProbe
         Picture(main, "display-main");
         Choose("Desktop");
         Window widget = Desktop();
-        Assert(main.IsVisible && widget.IsVisible && widget.Owner == null && !widget.ShowInTaskbar, "Desktop cannot coexist with Main");
+        Assert(!main.IsVisible && widget != null && widget.IsVisible && Mini() == null &&
+            widget.Owner == null && !widget.ShowInTaskbar &&
+            View("Desktop").IsChecked && Tray("Desktop").Checked &&
+            !View("Main").IsChecked && !Tray("Main").Checked && !View("Mini").IsChecked &&
+            widget.Title == "Компактный режим",
+            "Main and compact overlapped or mode menus are stale");
         Picture(widget, "display-desktop");
+        Choose("Main");
+        Assert(main.IsVisible && main.ShowInTaskbar && Desktop() == null && Mini() == null &&
+            View("Main").IsChecked && Tray("Main").Checked && !Tray("Desktop").Checked,
+            "Switching to main did not close compact exclusively");
         main.WindowState = WindowState.Minimized; Drain();
-        Assert(Mini() == null && main.IsVisible && main.ShowInTaskbar && Desktop() == widget && widget.IsVisible,
-            "Ordinary minimize incorrectly switched the primary mode or hid the widget");
+        Assert(main.IsVisible && main.ShowInTaskbar && Desktop() == null && Mini() == null,
+            "Ordinary minimize switched the selected mode or opened another window");
+        main.WindowState = WindowState.Normal; Drain();
+        ChooseTray("Desktop");
+        widget = Desktop();
+        Assert(!main.IsVisible && widget != null && widget.IsVisible && Mini() == null &&
+            Tray("Desktop").Checked && !Tray("Main").Checked,
+            "Tray compact mode was not exclusive or checked");
         ChooseTray("Mini");
         Window mini = Mini();
-        Assert(!main.IsVisible && mini.IsVisible && mini.Owner == null && DeskStill(widget), "Main and Mini overlap or widget was replaced");
+        Assert(!main.IsVisible && mini != null && mini.IsVisible && Desktop() == null &&
+            mini.Owner == null && !mini.ShowInTaskbar &&
+            Tray("Mini").Checked && !Tray("Desktop").Checked && !Tray("Main").Checked &&
+            mini.Title == "Мини-режим",
+            "Switching to mini left compact visible or mode menus are stale");
         Picture(mini, "display-mini");
         ChooseTray("Mini");
-        Assert(Mini() == mini && DeskStill(widget) && Tray("Mini").Checked && !Tray("Main").Checked, "Repeated mini action created another window or stale selection");
-        ClickFloating(mini, "FloatingMain");
-        Assert(main.IsVisible && Mini() == null && DeskStill(widget), "Mini's return action did not switch exclusively to Main");
+        Window again = Mini();
+        Assert(again == mini && again.IsVisible && Desktop() == null &&
+            Tray("Mini").Checked && !Tray("Desktop").Checked && !Tray("Main").Checked,
+            "Repeated mini action created another window or stale selection");
+        Choose("Desktop");
+        Window compactAgain = Desktop();
+        Assert(!main.IsVisible && compactAgain != null && compactAgain.IsVisible && Mini() == null &&
+            View("Desktop").IsChecked && !View("Mini").IsChecked,
+            "Repeated compact action duplicated or overlapped modes");
+        Choose("Mini");
+        Assert(!main.IsVisible && Mini() != null && Mini().IsVisible && Desktop() == null,
+            "Switching compact -> mini left the previous window visible");
+        ClickFloating(Mini(), "FloatingMain");
+        Assert(main.IsVisible && Mini() == null && Desktop() == null &&
+            View("Main").IsChecked && Tray("Main").Checked,
+            "Mini's return action did not switch exclusively to Main");
         for (int i = 0; i < 5; i++) { Choose("Mini"); ChooseTray("Main"); }
-        Assert(main.IsVisible && Mini() == null && DeskStill(widget), "Repeated switching changed the independent widget");
+        Assert(main.IsVisible && Mini() == null && Desktop() == null && close == 0 &&
+            View("Main").IsChecked && Tray("Main").Checked,
+            "Repeated switching created duplicates, changed mode or exited the app");
+        Choose("Desktop");
+        Window hiddenCompact = Desktop();
+        ClickFloating(hiddenCompact, "FloatingHideToTray");
+        Assert(close == 0 && !main.IsVisible && Desktop() == null && Mini() == null &&
+            Tray("Desktop").Checked, "Hiding compact exited the app or opened main");
+        ChooseTray("Open");
+        Window restoredCompact = Desktop();
+        Assert(close == 0 && !main.IsVisible && restoredCompact != null && restoredCompact.IsVisible &&
+            Mini() == null && Tray("Desktop").Checked,
+            "Tray did not restore the selected compact mode");
         Choose("Mini");
         ClickFloating(Mini(), "FloatingHideToTray");
-        Assert(!main.IsVisible && Mini() == null && DeskStill(widget), "Tray hide did not leave the widget independently visible");
-        ClickFloating(widget, "FloatingClose");
-        Assert(close == 0 && !main.IsVisible && Desktop() == null && Mini() == null && Get(main, "_floatingClock") == null,
-            "Closing the independent widget exited the app or left a floating clock running");
+        Assert(close == 0 && !main.IsVisible && Mini() == null && Desktop() == null,
+            "Hiding mini exited the app or left another mode visible");
         ChooseTray("Open");
-        Assert(!main.IsVisible && Mini().IsVisible, "Tray did not restore the selected mini mode");
+        Assert(close == 0 && !main.IsVisible && Mini() != null && Mini().IsVisible &&
+            Desktop() == null && Tray("Mini").Checked,
+            "Tray did not restore the selected mini mode");
+        ChooseTray("Main");
+        Assert(main.IsVisible && Mini() == null && Desktop() == null &&
+            Tray("Main").Checked && !Tray("Mini").Checked && !Tray("Desktop").Checked,
+            "Returning to Main from tray is not exclusive or checked");
         Assert(Object.ReferenceEquals(controller, Get(main, "_countdownEngine")) &&
             Object.ReferenceEquals(reminder, Get(main, "_reminderDocument")) && reminder.Reminders.Single().Id == EntryId &&
             ((AppConfig)Get(main, "_config")).Items.Single().Name == baseline.Items.Single().Name && File.Exists(path) &&
             File.ReadAllText(JournalFile()) == JournalFixture, "A display transition replaced data or controller state");
     }
-
-    private static bool DeskStill(Window widget) { return widget != null && Desktop() == widget && widget.IsVisible; }
 
     private static Drawing.Rectangle MoveInsideWorkArea(Window window, int x, int y)
     {
@@ -239,11 +292,15 @@ public static class DisplayModesProbe
     private static void StartupRestore()
     {
         NewProfile("startup", "en-US"); Open();
-        Assert((string)View("Mini").Header == "Mini panel" && Tray("Main").Text == "Main window", "English menu regressed");
+        Assert((string)View("Main").Header == "Main mode" &&
+            (string)View("Desktop").Header == "Compact mode" &&
+            (string)View("Mini").Header == "Mini mode" &&
+            Tray("Main").Text == "Main mode" && Tray("Desktop").Text == "Compact mode" &&
+            Tray("Mini").Text == "Mini mode", "English menu regressed");
         Choose("Desktop");
         Desktop().Width = 365; Desktop().Height = 414; Drain();
         Assert(Math.Abs(Desktop().ActualWidth - 365) < 4 && Math.Abs(Desktop().ActualHeight - 414) < 4,
-            "User resize did not establish the requested desktop widget size");
+            "User resize did not establish the requested compact size");
         // A resize at the default right edge can leave part of the old window outside
         // the work area. Save deliberately placed, fully visible geometry instead.
         Drawing.Rectangle previousWidget = MoveInsideWorkArea(Desktop(),64,84);
@@ -251,33 +308,59 @@ public static class DisplayModesProbe
         Drawing.Rectangle previousMini = MoveInsideWorkArea(Mini(),44,36);
         DisposeMain();
         Open(expectQuiet: true);
-        Assert(Mini() != null && Mini().IsVisible && Desktop() != null && Desktop().IsVisible,
-            "Restart lost visible Mini or independent widget");
-        Drawing.Rectangle widget = Bounds(Desktop()), compact = Bounds(Mini());
-        Assert(Math.Abs(Desktop().ActualWidth - 365) < 4 && Math.Abs(Desktop().ActualHeight - 414) < 4 &&
-            Math.Abs(widget.X - previousWidget.X) < 5 && Math.Abs(widget.Y - previousWidget.Y) < 5 &&
-            Math.Abs(compact.X - previousMini.X) < 5 && Math.Abs(compact.Y - previousMini.Y) < 5,
-            "Restart lost geometry. Desktop " + previousWidget + " -> " + widget +
-            " (DIPs " + Desktop().ActualWidth + " x " + Desktop().ActualHeight + "); Mini " + previousMini + " -> " + compact);
+        Assert(Mini() != null && Mini().IsVisible && Desktop() == null && !main.IsVisible &&
+            Tray("Mini").Checked && !Tray("Desktop").Checked && !Tray("Main").Checked,
+            "Restart lost or duplicated the last selected Mini mode");
+        Drawing.Rectangle compact = Bounds(Mini());
+        Assert(Math.Abs(compact.X - previousMini.X) < 5 && Math.Abs(compact.Y - previousMini.Y) < 5 &&
+            Math.Abs(compact.Width - previousMini.Width) < 5 && Math.Abs(compact.Height - previousMini.Height) < 5,
+            "Restart lost mini geometry: " + previousMini + " -> " + compact);
         var launchers = Find<WrapPanel>(Mini(), "FloatingLaunchers");
         var reminder = launchers.Children.OfType<Button>().Single(x =>
             System.Windows.Automation.AutomationProperties.GetName(x) == "Reminders");
         reminder.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Drain();
         var reminders = (Window)Get(main, "_remindersWindow");
-        Assert(reminders != null && reminders.IsVisible && IsWindowVisible(Handle(reminders)) && !main.IsVisible,
-            "Opening reminders from the restored mini panel lost the tool or revealed Main");
+        Assert(reminders != null && reminders.IsVisible && IsWindowVisible(Handle(reminders)) &&
+            !main.IsVisible && Mini() != null && Mini().IsVisible,
+            "Opening reminders from the restored mini mode lost the tool, revealed Main or hid Mini");
         reminders.Close(); Drain();
+        Choose("Desktop");
+        Assert(!main.IsVisible && Desktop() != null && Desktop().IsVisible && Mini() == null,
+            "Switching from Mini to Compact did not replace the mode exclusively");
+        Drawing.Rectangle widget = Bounds(Desktop());
+        Assert(Math.Abs(Desktop().ActualWidth - 365) < 4 && Math.Abs(Desktop().ActualHeight - 414) < 4 &&
+            Math.Abs(widget.X - previousWidget.X) < 5 && Math.Abs(widget.Y - previousWidget.Y) < 5,
+            "Switching to Compact lost its own geometry. " + previousWidget + " -> " + widget +
+            " (DIPs " + Desktop().ActualWidth + " x " + Desktop().ActualHeight + ")");
+        ClickFloating(Desktop(), "FloatingHideToTray");
+        Choose("Mini");
         ClickFloating(Mini(), "FloatingHideToTray"); DisposeMain();
         Open(expectQuiet: true);
-        Assert(Mini() == null && DeskStill(Desktop()), "Restart failed to restore an intentionally widget-only session");
+        Assert(Mini() == null && Desktop() == null && !main.IsVisible,
+            "Restart failed to keep an intentionally hidden-to-tray mode hidden");
         ChooseTray("Open");
-        Assert(Mini().IsVisible && !main.IsVisible, "Could not reliably restore the previously selected mode from tray");
+        Assert(Mini() != null && Mini().IsVisible && !main.IsVisible && Desktop() == null &&
+            Tray("Mini").Checked, "Tray did not restore the remembered mini mode after restart");
         ChooseTray("Main");
-        Assert(main.IsVisible && Mini() == null && Tray("Main").Checked && !Tray("Mini").Checked, "Returning to Main from tray is not exclusive/checked");
+        Assert(main.IsVisible && Mini() == null && Desktop() == null &&
+            Tray("Main").Checked && !Tray("Mini").Checked,
+            "Returning to Main from tray is not exclusive or checked");
         DisposeMain(); Open(launchInTray: true, expectQuiet: true);
-        Assert(Mini() == null && Desktop().IsVisible, "Windows tray launch showed the primary view or lost the passive independent widget");
+        Assert(!main.IsVisible && Mini() == null && Desktop() == null,
+            "Windows tray launch showed the main window or a floating mode");
         ChooseTray("Open");
-        Assert(main.IsVisible && main.ShowInTaskbar && Mini() == null, "Tray startup could not reopen selected Main");
+        Assert(main.IsVisible && main.ShowInTaskbar && Mini() == null && Desktop() == null,
+            "Tray startup could not reopen the selected Main mode");
+        Choose("Desktop");
+        Assert(!main.IsVisible && Desktop() != null && Desktop().IsVisible && Mini() == null,
+            "Could not select Compact before tray launch");
+        DisposeMain(); Open(launchInTray: true, expectQuiet: true);
+        Assert(!main.IsVisible && Desktop() == null && Mini() == null,
+            "Windows tray launch showed Compact instead of staying in the tray");
+        ChooseTray("Open");
+        Assert(!main.IsVisible && Desktop() != null && Desktop().IsVisible && Mini() == null &&
+            Tray("Desktop").Checked,
+            "Tray startup could not reopen the selected Compact mode");
     }
 
     private static void FullscreenAndDialogs()
@@ -396,10 +479,14 @@ public static class DisplayModesProbe
         CheckPlainWallpaper(host, header, footer, group);
         Choose("Desktop");
         Window desktop = Desktop();
+        Assert(!main.IsVisible && desktop != null && desktop.IsVisible && Mini() == null,
+            "A configured main wallpaper prevented exclusive Compact mode");
         Choose("Mini");
-        Assert(Mini().IsVisible && DeskStill(desktop), "A configured main wallpaper changed the independence of the floating views");
+        Assert(Mini() != null && Mini().IsVisible && Desktop() == null && !main.IsVisible,
+            "Switching from Compact to Mini overlapped modes with a configured wallpaper");
         ClickFloating(Mini(), "FloatingMain");
-        Assert(Handle(main) == hwnd && DeskStill(desktop), "Returning from Mini recreated the main wallpaper window");
+        Assert(main.IsVisible && Handle(main) == hwnd && Desktop() == null && Mini() == null,
+            "Returning from Mini recreated the main wallpaper window or left a floating mode");
         group = Find<Border>((DependencyObject)Get(main, "_tileHost"), "AppShelfMainGroupCard");
         Assert(group != null, "The main launcher group did not survive returning from Mini");
         CheckPlainWallpaper(host, header, footer, group);
@@ -461,6 +548,68 @@ public static class DisplayModesProbe
         Assert(Mini().IsVisible && File.ReadAllText(path) == future, "Unsupported preference file was overwritten or blocked the session");
     }
 
+    private static void LegacyModeMigration()
+    {
+        NewProfile("legacy-modes", "ru-RU");
+        string path = Path.Combine(ConfigStore.LocalDataDirectory, "display-modes.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        // Old main + independent floating window: first launch must choose Main
+        // and keep the former Compact preferences.
+        File.WriteAllText(path, "{\"version\":1,\"mini\":false,\"hidden\":false,\"desktop\":true}", new UTF8Encoding(false));
+        SeedLegacyFloating(true);
+        Open();
+        Assert(main.IsVisible && Mini() == null && Desktop() == null && View("Main").IsChecked &&
+            File.ReadAllText(path).Contains("\"version\":2"),
+            "Legacy Main + Desktop migration did not start in Main or preserve the version");
+        Choose("Desktop");
+        Assert(!main.IsVisible && Desktop() != null && Desktop().IsVisible && Mini() == null,
+            "Migrated profile could not switch to Compact exclusively");
+        CheckPlainFloating(Desktop(), true);
+        string saved = File.ReadAllText(path);
+        Assert(saved.Contains("\"version\":2") && saved.Contains("\"mode\":\"compact\""),
+            "Migrated mode state was not saved as a single current mode");
+        DisposeMain();
+
+        NewProfile("legacy-compact", "ru-RU");
+        path = Path.Combine(ConfigStore.LocalDataDirectory, "display-modes.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        File.WriteAllText(path, "{\"version\":1,\"mini\":false,\"hidden\":true,\"desktop\":true}", new UTF8Encoding(false));
+        Open(expectQuiet: true);
+        Assert(!main.IsVisible && Desktop() != null && Desktop().IsVisible && Mini() == null &&
+            Tray("Desktop").Checked, "Legacy desktop-only state did not become Compact mode");
+        DisposeMain();
+
+        NewProfile("legacy-mini", "en-US");
+        path = Path.Combine(ConfigStore.LocalDataDirectory, "display-modes.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        File.WriteAllText(path, "{\"version\":1,\"mini\":true,\"hidden\":false,\"desktop\":false}", new UTF8Encoding(false));
+        Open(expectQuiet: true);
+        Assert(!main.IsVisible && Mini() != null && Mini().IsVisible && Desktop() == null &&
+            Tray("Mini").Checked, "Legacy Mini state did not restore exclusively");
+        DisposeMain();
+
+        NewProfile("legacy-both-floating", "ru-RU");
+        path = Path.Combine(ConfigStore.LocalDataDirectory, "display-modes.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        File.WriteAllText(path, "{\"version\":1,\"mini\":true,\"hidden\":false,\"desktop\":true}", new UTF8Encoding(false));
+        Open(expectQuiet: true);
+        Assert(!main.IsVisible && Mini() != null && Mini().IsVisible && Desktop() == null,
+            "Legacy Mini + Desktop state left two modes visible at once");
+        DisposeMain();
+
+        NewProfile("v2-default-mode", "en-US");
+        path = Path.Combine(ConfigStore.LocalDataDirectory, "display-modes.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        File.WriteAllText(path, "{\"version\":2}", new UTF8Encoding(false));
+        Open();
+        Assert(main.IsVisible && Mini() == null && Desktop() == null && View("Main").IsChecked,
+            "Version 2 default-Main file was treated as damaged");
+        Choose("Desktop");
+        Assert(!main.IsVisible && Desktop() != null && Desktop().IsVisible &&
+            File.ReadAllText(path).Contains("\"mode\":\"compact\""),
+            "Version 2 default-Main file blocked later mode saves");
+    }
+
     private static void ActualLaunch(string exe, string profile)
     {
         using (var process = Process.Start(new ProcessStartInfo(exe, "--data-dir \"" + profile + "\"") { UseShellExecute = false }))
@@ -513,12 +662,16 @@ public static class DisplayModesProbe
         var hwnd = Handle(main);
         var content = main.Content;
         Choose("Desktop"); Window desktop = Desktop();
-        Assert(DeskStill(desktop), "The real upgraded profile could not open Desktop");
+        Assert(!main.IsVisible && desktop != null && desktop.IsVisible && Mini() == null,
+            "The real upgraded profile could not open Compact mode exclusively");
         Choose("Fullscreen"); VerifyFull(content, hwnd);
+        Assert(Desktop() == null && Mini() == null && View("Main").IsChecked && View("Fullscreen").IsChecked,
+            "Fullscreen did not return to the Main mode or left a floating mode open");
         Choose("Mini");
-        Assert(!main.IsVisible && Mini().IsVisible && DeskStill(desktop), "Could not switch the upgraded profile from F11 to Mini");
+        Assert(!main.IsVisible && Mini() != null && Mini().IsVisible && Desktop() == null,
+            "Could not switch the upgraded profile from F11 to Mini exclusively");
         ClickFloating(Mini(), "FloatingMain");
-        Assert(main.IsVisible && Handle(main) == hwnd && DeskStill(desktop) &&
+        Assert(main.IsVisible && Handle(main) == hwnd && Mini() == null && Desktop() == null &&
             ((AppConfig)Get(main, "_config")).Items.Single().Name == "Synthetic local folder" &&
             ((ReminderDocument)Get(main, "_reminderDocument")).Reminders.Single().Id == EntryId &&
             File.ReadAllText(JournalFile()) == JournalFixture, "AppShelf changed the previously opened data while switching upgrade modes");
@@ -576,8 +729,11 @@ public static class DisplayModesProbe
         Color expected = SystemParameters.HighContrast ? SystemColors.WindowColor :
             desktop ? Color.FromRgb(242, 246, 252) : Color.FromRgb(21, 35, 55);
         Assert(brush != null && frame != null && ReferenceEquals(brush, frame.Background) &&
-            brush.Opacity == 1 && brush.Color == expected && frame.Effect == null,
-            "Legacy floating Acrylic produced a non-solid material");
+            brush.Opacity == 1 && brush.Color == expected && frame.Effect == null &&
+            frame.CornerRadius.TopLeft == 0 && frame.CornerRadius.TopRight == 0 &&
+            frame.CornerRadius.BottomLeft == 0 && frame.CornerRadius.BottomRight == 0 &&
+            !window.AllowsTransparency,
+            "Legacy floating Acrylic or corners produced a non-solid or rounded outer material");
         int backdrop;
         if (DwmGetWindowAttribute(Handle(window), 38, out backdrop, sizeof(int)) == 0)
             Assert(backdrop == 0 || backdrop == 1, "Legacy floating Acrylic activated a DWM backdrop");
@@ -626,12 +782,15 @@ public static class DisplayModesProbe
         Choose("Desktop");
         var desktopWindow = Desktop();
         CheckPlainFloating(desktopWindow, true);
+        Picture(desktopWindow, "display-upgrade-plain-desktop");
         Choose("Mini");
         CheckPlainFloating(Mini(), false);
+        Assert(Desktop() == null && !main.IsVisible && Mini() != null && Mini().IsVisible,
+            "Switching to Mini did not close the former compact widget");
         Picture(Mini(), "display-upgrade-plain-mini");
-        Picture(desktopWindow, "display-upgrade-plain-desktop");
         ClickFloating(Mini(), "FloatingMain");
-        Assert(main.IsVisible && DeskStill(desktopWindow), "The desktop widget did not survive returning from Mini");
+        Assert(main.IsVisible && Mini() == null && Desktop() == null,
+            "Returning to Main did not close the compact mode");
         DisposeMain();
         foreach (bool desktop in new[] { false, true })
         {
@@ -659,12 +818,13 @@ public static class DisplayModesProbe
         data = directory; published = exactPublishedExe;
         var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         ProductCall("FluentUi", "Install", app);
-        RunCase("native Main/Mini/desktop commands, tray hide, ordinary minimize and shared data", PrimaryAndDesktop);
-        RunCase("persisted primary/independent visibility, no startup flash, desktop geometry and tray entry", StartupRestore);
+        RunCase("native Main/Compact/Mini commands, tray hide, ordinary minimize and shared data", PrimaryAndDesktop);
+        RunCase("persisted last mode, no startup flash, independent geometry and tray entry", StartupRestore);
         RunCase("routed F11, Escape, actual Settings modal, both menus, exact geometry and maximized restore", FullscreenAndDialogs);
-        RunCase("plain wallpaper: F11, resize, Mini and independent Desktop", FullscreenWithPlainWallpaper);
+        RunCase("plain wallpaper: F11, resize, exclusive Mini and Compact modes", FullscreenWithPlainWallpaper);
         RunCase("same-HWND per-monitor placement, display message, detached-monitor and negative origin fallback", DisplayChange);
         RunCase("unsupported local presentation version is not overwritten", FutureModeFile);
+        RunCase("legacy display-modes v1 migration is exclusive, safe and preserves compact preferences", LegacyModeMigration);
         if (!String.IsNullOrEmpty(published)) RunCase("real published beta.6 -> candidate executable on one nonempty synthetic profile", Upgrade);
         else Console.WriteLine("INFO published upgrade requires APPSHELF_DISPLAY_UPGRADE=1");
         if (!String.IsNullOrEmpty(exactBeta10))

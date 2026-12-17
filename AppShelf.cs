@@ -3942,10 +3942,11 @@ namespace AppShelf
             Closed += OnClosed;
             if (Application.Current != null)
                 Application.Current.SessionEnding += OnApplicationSessionEnding;
-            if (startInTray || (HasDisplayTray && (_displayPreferences.Mini || _displayPreferences.Hidden)))
+            if (startInTray || _displayPreferences.Mode != ShelfDisplayPreferences.MainMode ||
+                (HasDisplayTray && _displayPreferences.Hidden))
             {
                 // Avoid briefly showing the main HWND or taskbar button when
-                // restoring a compact/tray session, including Windows logon.
+                // restoring a floating or tray session, including Windows logon.
                 // Wait for Loaded before hiding so background monitors still initialize.
                 _startupHidePending = true;
                 ShowActivated = false;
@@ -4711,7 +4712,7 @@ namespace AppShelf
                 menu.Items.Add(remindersMenu);
                 Forms.ToolStripMenuItem updatesMenu = new Forms.ToolStripMenuItem(UiLanguage.T("Обновления…", "Updates…")) { Name = "AppShelfTrayUpdates" };
                 updatesMenu.Click += delegate { Dispatcher.BeginInvoke(new Action(delegate {
-                    ShowPanel(); ShowAutomaticUpdateWindow(this);
+                    ShowSelectedDisplay(); ShowAutomaticUpdateWindow(this);
                 })); };
                 menu.Items.Add(updatesMenu);
                 _trayMuteMenu = new Forms.ToolStripMenuItem(UiLanguage.T("Не беспокоить", "Do not disturb"))
@@ -4760,7 +4761,8 @@ namespace AppShelf
         {
             Dispatcher.VerifyAccess();
             if (_notificationNavigationClosed || _explicitExitRequested || _sessionEnding) return;
-            ShowPanel();
+            // Restore the selected mode, not necessarily the main window.
+            ShowSelectedDisplay();
             // Never nest a modal dialog over a user operation such as
             // installation, editing or backup restoration.
             if (ComponentDispatcher.IsThreadModal) return;
@@ -5016,9 +5018,14 @@ namespace AppShelf
             {
                 QueueCanvasMonitorRefresh();
                 QueueFullscreenMonitorRefresh();
+                Dispatcher.BeginInvoke(new Action(RefreshDisplaysAfterChange));
                 // Leave DPI messages unhandled so WPF still scales its content.
             }
-            else if (msg == 0x001A) QueueFullscreenMonitorRefresh(); // WM_SETTINGCHANGE
+            else if (msg == 0x001A)
+            {
+                QueueFullscreenMonitorRefresh(); // WM_SETTINGCHANGE
+                Dispatcher.BeginInvoke(new Action(RefreshDisplaysAfterChange));
+            }
             if (msg == WmHotkey && wParam.ToInt32() == HotKeyId)
             {
                 ToggleSelectedDisplay();

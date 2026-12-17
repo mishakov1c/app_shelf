@@ -3,15 +3,29 @@
 Проект использует версионирование `MAJOR.MINOR.PATCH`. История версий приложения в этом CHANGELOG начинается с 2.6.1. Git-история нового чистого репозитория начинается с переноса исходников 2.19.0: прежние коммиты и обсуждения PR остались в приватном архивном репозитории и не реконструируются.
 
 
+## [Unreleased]
+
+### Русский
+- Основной, компактный и мини-режимы теперь взаимоисключающие. Переключение доступно в меню «Вид» основного окна, в меню значка в трее и в меню управления компактным или мини-окном; текущий режим отмечен. При перезапуске и восстановлении из трея открывается последний выбранный режим.
+- Компактный и мини-режимы используют обычные прямоугольные непрозрачные окна без внешнего скругления. Положение, размеры, тема, состав, порядок и закрепление сохраняются для каждого режима независимо; при смене мониторов окно возвращается в доступную область.
+- Настройки прежнего отдельного виджета переходят в компактный режим без потери данных. Если раньше одновременно были открыты основное окно и виджет, при первом запуске выбирается основной режим, а настройки компактного режима сохраняются. Миграция повторяемая.
+- Переключение режимов не перезапускает фоновые службы, таймеры, музыку, напоминания и плагины: все режимы используют общее состояние приложения.
+
+### English
+- Main, Compact and Mini modes are now mutually exclusive. Switch from the main window's View menu, the tray icon menu, or the floating window's management menu; the current mode is checked. Restart and restore from the tray open the last selected mode.
+- Compact and Mini modes use ordinary rectangular, opaque windows without outer corner rounding. Position, size, theme, composition, order and pinning are saved independently; monitor changes keep the window inside the available area.
+- Former separate-widget settings become Compact-mode settings without data loss. If the main window and widget were both open, the first launch selects Main mode and keeps Compact settings. Migration is repeatable.
+- Switching modes does not restart background services, timers, music, reminders or plugins: every mode shares the same application state.
+
 ## [2.36.0-beta.11] — 2026-12-16
 
 ### Русский
-- Убрали Acrylic из главного окна, мини-панели и виджета рабочего стола. Мини-панель и виджет снова используют обычный фон своей темы.
+- Убрали Acrylic из основного, мини- и компактного режимов. Компактный и мини-режимы снова используют обычный фон своей темы.
 - Сохранили исходные обои и их автоматическую смену, обычную непрозрачность панелей, режимы окон и настройки. Старые параметры Acrylic больше не применяются.
 - Кнопки, включая «Добавить», сохраняют читаемость при наведении и нажатии. Фокус с клавиатуры лучше виден, напоминания подсвечиваются всей строкой, а подсказки и меню плавающих окон следуют их теме.
 
 ### English
-- Removed Acrylic from the main window, mini panel, and desktop widget. The two floating windows now use their normal theme backgrounds.
+- Removed Acrylic from Main, Mini and Compact modes. The two floating windows now use their normal theme backgrounds.
 - Kept unmodified wallpapers and rotation, standard panel opacity, window modes, and existing preferences. Previous Acrylic settings no longer apply.
 - Buttons, including Add, stay readable on hover and press. Keyboard focus is clearer, reminder hover covers the whole row, and floating tooltips and menus follow their own window theme.
 
@@ -46,36 +60,36 @@
 ### Русский
 - В главном окне теперь размываются только обои, и под панелями, и в свободном пространстве между ними.
 - Панели, кнопки, надписи и значки остаются чёткими. Плотность оттенка панелей и силу размытия обоев можно изменить отдельно в настройках главного окна.
-- Выбранные обои и настройки сохраняются при обновлении. Мини-панель и виджет рабочего стола не менялись.
+- Выбранные обои и настройки сохраняются при обновлении. Мини- и компактный режимы не менялись.
 
 ### English
 - In the main window, only the wallpaper is blurred, continuously beneath panels and through the gaps between them.
 - Panels, buttons, text and icons stay sharp. Adjust panel tint and wallpaper blur independently in the main-window settings.
-- The selected wallpaper and saved appearance settings are kept on upgrade. The mini panel and desktop widget are unchanged.
+- The selected wallpaper and saved appearance settings are kept on upgrade. Mini and Compact modes are unchanged.
 
 ## [2.36.0-beta.7] — 2026-12-16
 
 ### Русский
-- Главное окно и мини-панель переключаются через «Вид» и трей. Виджет рабочего стола открывается и закрывается независимо. Режим и расположение каждого окна сохраняются на этом ПК.
+- Основной и мини-режимы переключаются через «Вид» и трей. Компактный режим открывается и закрывается отдельно. Режим и расположение каждого окна сохраняются на этом ПК.
 - F11 или «Вид → Полноэкранный режим» разворачивает главное окно на текущий монитор без принудительного закрепления. Повторное нажатие восстанавливает рамку, положение, размеры и прежнюю максимизацию.
 - Для панелей, групп и виджетов главного окна можно включить Acrylic и настроить плотность и размытие. Случайный фон умеет брать уже добавленные изображения из коллекции AppShelf.
-- У мини-панели и виджета рабочего стола разные настройки оттенка. Размытие задаёт Windows; если эффект недоступен, используется обычный фон.
+- У мини- и компактного режима разные настройки оттенка. Размытие задаёт Windows; если эффект недоступен, используется обычный фон.
 
 ### English
-- Switch between the main window and mini panel from View or the tray. The desktop widget opens and closes independently. The selected view and window positions are remembered on this PC.
+- Switch between Main and Mini modes from View or the tray. Compact mode opens and closes separately. The selected view and window positions are remembered on this PC.
 - F11 or View → Fullscreen fills the current monitor without forcing the window on top. Toggle again to restore the frame, placement, size, and maximized state.
 - Enable Acrylic and adjust tint and blur for the main window panels, groups and widgets. Random wallpaper can use the existing AppShelf collection without reimporting files.
-- Mini panel and desktop widget have independent tint controls. Windows controls their blur; unsupported sessions use a solid background.
+- Mini and Compact modes have independent tint controls. Windows controls their blur; unsupported sessions use a solid background.
 
 ## [2.36.0-beta.6] — 2026-12-16
 
 ### Русский
-- В «Вид» появились независимые мини-панель и виджет рабочего стола. Они используют те же напоминания, погоду, таймеры и музыку, что главное окно.
+- В «Вид» появились независимые мини- и компактный режимы. Они используют те же напоминания, погоду, таймеры и музыку, что основной режим.
 - У каждого окна отдельный состав, порядок, тема и положение. Acrylic доступен там, где его позволяет Windows, иначе остаётся обычный фон.
 - В «Внешний вид → Фон главного окна» можно сохранить статический фон или случайно менять его при запуске и по интервалу. Источник: локальная папка или свой список JPG/PNG. Есть предпросмотр и команда «Следующий фон»; недоступные изображения пропускаются. Старые настройки сохраняются.
 
 ### English
-- The View menu now offers a mini panel and a resizable desktop widget. Both share reminders, weather, timer and music state with the main window.
+- The View menu now offers Mini and resizable Compact modes. Both share reminders, weather, timer and music state with Main mode.
 - Each has its own layout, order, theme and position. Acrylic falls back to a solid background where Windows does not support it.
 - Appearance → Main window background now offers a static wallpaper, a random image on startup, or timed rotation. Choose a local folder or a list of JPG/PNG files, preview without saving, or use Next background. Unavailable images are skipped and existing settings stay intact.
 
