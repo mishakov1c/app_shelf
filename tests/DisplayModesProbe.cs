@@ -842,6 +842,127 @@ public static class DisplayModesProbe
             File.ReadAllText(JournalFile()) == journal, "Changing viewport or mode modified reminders or per-set history");
     }
 
+    private static Rect GroupOnCanvas(string group)
+    {
+        Border card = MainGroupCard(group);
+        Assert(card != null && card.IsVisible, "Missing visible group: " + group);
+        return new Rect(card.TranslatePoint(new Point(), (UIElement)Get(main, "_canvasBoard")), card.RenderSize);
+    }
+
+    private static void EditableGroups(object value, IEnumerable<string> keys)
+    {
+        var layout = value as Dictionary<string, FreeCanvasRect>;
+        Assert(layout != null && new HashSet<string>(keys, StringComparer.OrdinalIgnoreCase).SetEquals(layout.Keys),
+            "Fullscreen re-render lost editable group positions");
+        var positions = layout.Values.ToArray();
+        for (int i = 0; i < positions.Length; i++)
+        {
+            Assert(FreeCanvasLayout.IsValid(positions[i]), "Invalid editable group position");
+            for (int j = i + 1; j < positions.Length; j++)
+                Assert(!FreeCanvasLayout.Intersects(positions[i], positions[j]), "Editable group positions overlap");
+        }
+    }
+
+    private static void FullscreenSearchAndMonitorLayout()
+    {
+        SeedFullscreenLayout("fullscreen-filtered-order", "en-US");
+        string warning;
+        bool safe;
+        AppConfig config = ConfigStore.Load(out warning, out safe);
+        Assert(safe && warning == null, "Could not seed the fullscreen search fixture");
+        // Named groups are visible when empty. The ungrouped section really goes away
+        // under search. Give it the earliest position and force a stacked viewport.
+        foreach (FreeCanvasRect r in config.CanvasPositions.Values) { r.Y += 10; r.ManualHeight = 10; }
+        config.CanvasPositions["app:"] = new FreeCanvasRect(0, 0, 24, 10) { ManualHeight = 10 };
+        config.Items.Add(new AppItem { Name = "Synthetic loose launcher", Path = ConfigStore.DirectoryPath, Kind = "folder" });
+        ConfigStore.Save(config);
+        string[] keys = new[] { "app:", "app:Group A", "app:Group B", "app:Group C", "app:Group D", "app:Group E" };
+        string pluginSettings = Path.Combine(ConfigStore.DirectoryPath, "plugins-settings.json");
+        string before = File.ReadAllText(pluginSettings);
+        Open();
+        var hwnd = Handle(main);
+        var content = main.Content;
+        var bounds = Bounds(main);
+        var search = (TextBox)Get(main, "_search");
+        Choose("Fullscreen"); Drain(); Drain();
+        VerifyFull(content, hwnd);
+        object snapshot = Get(main, "_fullscreenCanvasSnapshot");
+        Assert(snapshot != null && (bool)Get(snapshot, "Temporary") &&
+            ((List<string>)Get(snapshot, "Order")).SequenceEqual(keys), "The fixture did not capture the intended stack");
+        Assert(GroupOnCanvas("Ungrouped").Top < GroupOnCanvas("Group A").Top, "Fixture must put ungrouped items first");
+
+        search.Text = "Group B"; Drain(); Drain();
+        Assert(MainGroupCard("Ungrouped") == null && MainGroupCard("Group B").IsVisible,
+            "Search did not remove the actual ungrouped section");
+        bool filteredSnapshotRetainsOrder = ((List<string>)Get(snapshot, "Order")).SequenceEqual(keys);
+        Assert(KeyPress(search, Key.Escape, Keyboard.KeyDownEvent) && search.Text == "",
+            "Escape did not clear the fullscreen search");
+        Drain(); Drain();
+        Assert(GroupOnCanvas("Ungrouped").Top < GroupOnCanvas("Group A").Top && filteredSnapshotRetainsOrder &&
+            ((List<string>)Get(snapshot, "Order")).SequenceEqual(keys),
+            "A filter changed fullscreen order when the ungrouped section reappeared");
+        Assert(File.ReadAllText(pluginSettings) == before, "Fullscreen search rewrote the saved layout");
+
+        // This board was recreated twice; capture must not rely on Entry geometry left in the original visual tree.
+        var monitor = (string)Get(main, "_canvasMonitorKey");
+        Assert(!String.IsNullOrEmpty(monitor), "The current Screen did not resolve to a monitor layout key");
+        Call(main, "ConfigureCanvasMonitor");
+        Drain(); Drain();
+        VerifyFull(content, hwnd);
+        AppConfig persisted = ConfigStore.Load(out warning, out safe);
+        Assert(safe && warning == null && persisted.CanvasMonitorPositions != null &&
+            persisted.CanvasMonitorPositions.ContainsKey(monitor),
+            "Configure layout for this display did not persist a profile after fullscreen re-render");
+        EditableGroups(persisted.CanvasMonitorPositions[monitor], keys);
+        Assert(persisted.CanvasPositions.Count == config.CanvasPositions.Count &&
+            config.CanvasPositions.All(entry =>
+            {
+                FreeCanvasRect value;
+                return persisted.CanvasPositions.TryGetValue(entry.Key, out value) &&
+                    value.X == entry.Value.X && value.Y == entry.Value.Y && value.Width == entry.Value.Width &&
+                    value.Height == entry.Value.Height && value.ManualHeight == entry.Value.ManualHeight;
+            }), "Creating a monitor-specific layout altered the shared layout");
+        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent) && Bounds(main) == bounds &&
+            Handle(main) == hwnd && !View("Fullscreen").IsChecked &&
+            Get(main, "_fullscreenCanvasSnapshot") == null,
+            "Leaving fullscreen after individual layout creation changed normal bounds or kept stale state");
+    }
+
+    private static void FullscreenCollapseDoesNotReset()
+    {
+        SeedFullscreenLayout("fullscreen-collapsed-order", "en-US");
+        string warning;
+        bool safe;
+        AppConfig config = ConfigStore.Load(out warning, out safe);
+        Assert(safe && warning == null, "Could not seed the fullscreen collapse fixture");
+        config.CanvasViewportMode = "collapse";
+        ConfigStore.Save(config);
+        Open();
+        var bounds = Bounds(main);
+        var content = main.Content;
+        var hwnd = Handle(main);
+        var search = (TextBox)Get(main, "_search");
+        Choose("Fullscreen"); Drain(); Drain();
+        VerifyFull(content, hwnd);
+        search.Text = "Group A"; Drain(); Drain();
+        Assert(KeyPress(search, Key.Escape, Keyboard.KeyDownEvent), "Escape did not restore the full collapsed board");
+        var board = (UIElement)Get(main, "_canvasBoard");
+        Assert((string)Get(board, "activeMode") == "collapse", "Fullscreen lost the collapse policy");
+        var expand = Descendants<Button>(board).Single(b => Object.Equals(b.Tag, "Group A") && b.IsVisible);
+        expand.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Drain();
+        Assert(MainGroupCard("Group A").IsVisible && !MainGroupCard("Group B").IsVisible,
+            "Temporarily expanding a collapsed group did not show only that group");
+        for (int cycle = 0; cycle < 2; cycle++)
+        {
+            board.InvalidateMeasure(); main.UpdateLayout(); Drain();
+            Assert(MainGroupCard("Group A").IsVisible && !MainGroupCard("Group B").IsVisible,
+                "Fullscreen re-measure reset the temporary expansion or opened another group");
+        }
+        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent) && Bounds(main) == bounds &&
+            Handle(main) == hwnd && !View("Fullscreen").IsChecked, "Collapse mode did not restore the normal HWND bounds");
+    }
+
     private static void FutureModeFile()
     {
         NewProfile("newer-preferences");
@@ -1133,6 +1254,8 @@ public static class DisplayModesProbe
         RunCase("plain wallpaper: F11, resize, exclusive Mini and Compact modes", FullscreenWithPlainWallpaper);
         RunCase("fullscreen layout: stacked adaptive groups stay ordered, reachable and restore after repeated F11", FullscreenLayout);
         RunCase("fullscreen settings: save/cancel viewport policy live and restore Compact/Mini/Main", FullscreenLayoutSettings);
+        RunCase("fullscreen search: preserve filtered group order and capture a monitor layout after reconstruction", FullscreenSearchAndMonitorLayout);
+        RunCase("fullscreen collapse: preserve temporary expansion through re-measure after search", FullscreenCollapseDoesNotReset);
         RunCase("same-HWND per-monitor placement, display message, detached-monitor and negative origin fallback", DisplayChange);
         RunCase("unsupported local presentation version is not overwritten", FutureModeFile);
         RunCase("legacy display-modes v1 migration is exclusive, safe and preserves compact preferences", LegacyModeMigration);

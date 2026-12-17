@@ -683,12 +683,9 @@ namespace AppShelf
             return MeasureRegularLayout(availableSize);
         }
 
-        private Size MeasureRegularLayout(Size availableSize)
+        private List<FreeCanvasRect> MeasureEffectiveLayout()
         {
-            temporaryStacked = false;
-            temporaryOrder = null;
             List<FreeCanvasRect> occupied = new List<FreeCanvasRect>();
-            int columns = 0, rows = 0;
             foreach (Entry entry in entries)
             {
                 int width = WidthFor(entry), manual = entry.Preferred == null || CardCollapsed(entry) ? 0 : entry.Preferred.ManualHeight;
@@ -717,7 +714,15 @@ namespace AppShelf
                     occupied.Add(entry.Effective);
                 }
             }
-            foreach (FreeCanvasRect rect in occupied)
+            return occupied;
+        }
+
+        private Size MeasureRegularLayout(Size availableSize)
+        {
+            temporaryStacked = false;
+            temporaryOrder = null;
+            int columns = 0, rows = 0;
+            foreach (FreeCanvasRect rect in MeasureEffectiveLayout())
             {
                 columns = Math.Max(columns, rect.X + rect.Width);
                 rows = Math.Max(rows, rect.Y + rect.Height);
@@ -769,12 +774,21 @@ namespace AppShelf
                 foreach (string key in layout.Order)
                     if (Find(key) != null) { present = true; break; }
                 if (!present) return null;
+                // Rebuilt boards still need normal grid geometry for an
+                // explicit monitor-layout capture. Do not change presentation
+                // modes here: that could reset temporary collapse expansion.
+                MeasureEffectiveLayout();
                 activeMode = layout.Mode == "collapse" ? "collapse" : "adaptive";
                 displayScale = 1;
-                foreach (Entry entry in entries) entry.Grip.Measure(new Size(18, 18));
                 Size expanded = MeasureTemporary(Math.Max(1, viewportWidth), layout.Order);
                 if (temporaryOrder != null && temporaryOrder.Count != 0)
-                    layout.Order = new List<string>(temporaryOrder);
+                {
+                    // Search can hide cards temporarily. Only extend the
+                    // captured order; never replace it with the visible subset.
+                    var known = new HashSet<string>(layout.Order, StringComparer.OrdinalIgnoreCase);
+                    foreach (string key in temporaryOrder)
+                        if (known.Add(key)) layout.Order.Add(key);
+                }
                 return expanded;
             }
             double fullWidth = viewportWidth, fullHeight = viewportHeight;
