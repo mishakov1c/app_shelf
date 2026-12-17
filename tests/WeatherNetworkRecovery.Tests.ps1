@@ -27,9 +27,17 @@ try {
     $exe = Join-Path $tmp 'WeatherNetworkRecoveryProbe.exe'
     & (Join-Path $net 'csc.exe') /nologo /target:exe /main:WeatherNetworkRecoveryProbe /codepage:65001 "/out:$exe" @references @resources @sources "$PSScriptRoot\WeatherNetworkRecoveryProbe.cs"
     if ($LASTEXITCODE -ne 0) { throw 'Weather network regression could not compile.' }
-    $run = Start-Process -FilePath $exe -WorkingDirectory $tmp -PassThru -NoNewWindow
-    if (!$run.WaitForExit(45000)) { $run.Kill(); $run.WaitForExit(); throw 'Weather regression stalled (possible modal window or stuck request).' }
-    if ($run.ExitCode -ne 0) { throw "Weather network regression failed: $($run.ExitCode)." }
+    # Own the native handle: Windows PowerShell's Start-Process can return a
+    # detached Process whose ExitCode is null after a short console probe.
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $exe
+    $info.WorkingDirectory = $tmp
+    $info.UseShellExecute = $false
+    $run = [System.Diagnostics.Process]::Start($info)
+    try {
+        if (!$run.WaitForExit(45000)) { $run.Kill(); $run.WaitForExit(); throw 'Weather regression stalled (possible modal window or stuck request).' }
+        if ($run.ExitCode -ne 0) { throw "Weather network regression failed: $($run.ExitCode)." }
+    } finally { $run.Dispose() }
 } finally {
     $env:APPSHELF_WEATHER_NETWORK_TEST_DATA = $old
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
