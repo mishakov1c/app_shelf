@@ -5046,7 +5046,12 @@ namespace AppShelf
         private void ApplyCanvasMonitorKey(string key)
         {
             if (key == null || String.Equals(key, _canvasMonitorKey, StringComparison.OrdinalIgnoreCase)) return;
+            bool hadMonitorLayout = HasCanvasMonitorLayout(_config);
             _canvasMonitorKey = key;
+            // A DPI or size change may keep using the shared arrangement. A
+            // different saved monitor arrangement must never inherit this one.
+            if (_fullscreenCanvasSnapshot != null && (hadMonitorLayout || HasCanvasMonitorLayout(_config)))
+                ClearFullscreenCanvasSnapshot();
             if (_canvasBoard != null) RenderTiles();
         }
 
@@ -6545,7 +6550,11 @@ namespace AppShelf
             if (HasCanvasMonitorLayout(pending))
                 pending.CanvasMonitorPositions[_canvasMonitorKey] = new Dictionary<string, FreeCanvasRect>(StringComparer.OrdinalIgnoreCase);
             else pending.CanvasPositions = null;
-            if (SaveConfigChanges(pending)) RenderTiles();
+            if (SaveConfigChanges(pending))
+            {
+                ClearFullscreenCanvasSnapshot();
+                RenderTiles();
+            }
         }
 
         private void MigrateCanvasLayout(AppConfig pending)
@@ -11951,6 +11960,15 @@ namespace AppShelf
             pending.ApplySavedItemCopies();
             if (_config != null && _config.SoundsEnabled != false && pending.SoundsEnabled == false)
                 NotificationAudio.CancelPendingCustomSound();
+            // The snapshot protects against reflow on entering fullscreen, not
+            // against explicit choices. Only a successful settings save may drop it.
+            if (_fullscreenCanvasSnapshot != null && _config != null &&
+                (_config.GroupingEnabled != pending.GroupingEnabled ||
+                 NormalizeGroupLayoutMode(_config.GroupLayoutMode) != NormalizeGroupLayoutMode(pending.GroupLayoutMode) ||
+                 FreeCanvasLayout.NormalizeStep(_config.CanvasGridStep) != FreeCanvasLayout.NormalizeStep(pending.CanvasGridStep) ||
+                 FreeCanvasLayout.NormalizeViewportMode(_config.CanvasViewportMode) != FreeCanvasLayout.NormalizeViewportMode(pending.CanvasViewportMode) ||
+                 HasCanvasMonitorLayout(_config) != HasCanvasMonitorLayout(pending)))
+                ClearFullscreenCanvasSnapshot();
             _config = pending;
             return true;
         }

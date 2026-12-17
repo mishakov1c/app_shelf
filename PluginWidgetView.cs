@@ -3383,6 +3383,12 @@ namespace AppShelf
         private FreeCanvasViewportSnapshot _fullscreenCanvasSnapshot;
         private bool _fullscreenTransition, _fullscreenRefreshQueued;
 
+        private void ClearFullscreenCanvasSnapshot()
+        {
+            _fullscreenCanvasSnapshot = null;
+            if (_canvasBoard != null) _canvasBoard.ClearFullscreenLayout();
+        }
+
         private void ApplyMainTopmost() { Topmost = _fullscreenRestore == null && _config.AlwaysOnTop; }
 
         private void ToggleShelfFullscreen()
@@ -3500,8 +3506,7 @@ namespace AppShelf
                 _fullscreenRestore = null;
                 _fullscreenTransition = false;
                 _lastNonMinimizedWasMaximized = state.Maximized;
-                _fullscreenCanvasSnapshot = null;
-                if (_canvasBoard != null) _canvasBoard.ClearFullscreenLayout();
+                ClearFullscreenCanvasSnapshot();
                 ApplyMainTopmost();
                 QueueCanvasMonitorRefresh();
                 RefreshViewCommands();

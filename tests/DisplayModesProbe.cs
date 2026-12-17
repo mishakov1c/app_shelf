@@ -607,9 +607,9 @@ public static class DisplayModesProbe
         Assert(rects[rects.Count - 1].Bottom > rects[0].Bottom, stage + " lost the lower groups");
     }
 
-    private static void FullscreenLayout()
+    private static void SeedFullscreenLayout(string profile, string language)
     {
-        NewProfile("fullscreen-layout", "ru-RU");
+        NewProfile(profile, language);
         string warning; bool safe;
         AppConfig config = ConfigStore.Load(out warning, out safe);
         Assert(safe && warning == null, "Could not seed fullscreen layout profile");
@@ -641,7 +641,13 @@ public static class DisplayModesProbe
                 config.Items.Add(new AppItem { Name = groups[i] + " app " + item,
                     Path = ConfigStore.DirectoryPath, Group = groups[i], Kind = "folder" });
         }
+        config.SettingsLastSection = "appearance-tiles";
         ConfigStore.Save(config);
+    }
+
+    private static void FullscreenLayout()
+    {
+        SeedFullscreenLayout("fullscreen-layout", "ru-RU");
         string pluginSettings = Path.Combine(ConfigStore.DirectoryPath, "plugins-settings.json");
         string settingsBefore = File.ReadAllText(pluginSettings);
         Open();
@@ -709,6 +715,131 @@ public static class DisplayModesProbe
             Assert(Bounds(main) == normalBounds, "Restoring a normal window after fullscreen changed its geometry");
         }
         finally { DisposeMain(); }
+    }
+
+    private static void SelectViewportInSettings(string before, string target, bool save)
+    {
+        bool dialogProcessed = false;
+        Exception failure = null;
+        var tick = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromMilliseconds(65) };
+        tick.Tick += delegate
+        {
+            var dialog = Application.Current.Windows.Cast<Window>().FirstOrDefault(x => x.Owner == main && x.IsVisible);
+            if (dialog == null) return;
+            tick.Stop();
+            try
+            {
+                Assert(dialog.Title.IndexOf("settings", StringComparison.OrdinalIgnoreCase) >= 0,
+                    "Unexpected modal during layout change: " + dialog.Title);
+                var combo = Descendants<ComboBox>(dialog).Single(x => x.Items.OfType<ComboBoxItem>()
+                    .Select(item => item.Tag as string).SequenceEqual(new[] { "adaptive", "scale", "collapse", "scroll" }));
+                Assert(combo.IsVisible && combo.IsEnabled && Object.Equals(((ComboBoxItem)combo.SelectedItem).Tag, before),
+                    "The viewport option was not accessible or did not show the current selection");
+                combo.BringIntoView();
+                combo.SelectedItem = combo.Items.OfType<ComboBoxItem>().Single(x => Object.Equals(x.Tag, target));
+                var button = Descendants<Button>(dialog).Single(x => x.IsVisible && (save ? x.IsDefault : x.IsCancel));
+                Assert(button.IsEnabled, "The Settings confirmation button was disabled");
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert(!dialog.IsVisible, "The Settings command did not close the dialog");
+                dialogProcessed = true;
+            }
+            catch (Exception error) { failure = error; }
+            finally { if (dialog.IsVisible) dialog.Close(); }
+        };
+        tick.Start();
+        try { Call(main, "ShowSettings"); } finally { tick.Stop(); }
+        Assert(dialogProcessed && failure == null, "The actual Settings dialog did not complete a layout change: " + failure);
+        Drain(); Drain();
+    }
+
+    private static void AssertSavedViewport(string stage, string policy)
+    {
+        string warning;
+        bool safe;
+        AppConfig config = ConfigStore.Load(out warning, out safe);
+        Assert(safe && warning == null && config.CanvasViewportMode == policy &&
+            config.GroupLayoutMode == "canvas" && config.CanvasGridStep == 20 &&
+            config.CanvasPositions.Count == 5 && config.Groups.Count == 5 && config.Items.Count == 15,
+            stage + " did not preserve the saved profile and viewport policy");
+        for (int i = 0; i < 5; i++)
+        {
+            string group = "Group " + (char)('A' + i);
+            FreeCanvasRect position = config.CanvasPositions["app:" + group];
+            Assert(position.X == (i % 2) * 24 && position.Y == (i / 2) * 10 &&
+                position.Width == 24 && position.Height == 10, stage + " rewrote saved geometry for " + group);
+        }
+        Assert(Math.Abs(config.WindowWidth - 900) < 4 && Math.Abs(config.WindowHeight - 620) < 4 &&
+            !config.WindowMaximized, stage + " saved fullscreen bounds in place of the normal window");
+    }
+
+    private static void AssertScrollableComposition(string stage)
+    {
+        List<Rect> rects = MainGroupRects();
+        object canvas = Get(main, "_canvasBoard");
+        Assert((string)Get(canvas, "activeMode") == "scroll" &&
+            rects[1].Left > rects[0].Left + 100 && Math.Abs(rects[1].Top - rects[0].Top) < 0.5,
+            stage + " did not show the saved side-by-side columns: " + String.Join("; ", rects.Select(r => r.ToString())));
+    }
+
+    private static void FullscreenLayoutSettings()
+    {
+        SeedFullscreenLayout("fullscreen-layout-settings", "en-US");
+        // A nonempty fixture from the published mixed-weight API, not a user profile.
+        const string journal = @"{""schemaVersion"":1,""exercises"":[{""id"":""2028951a-b3f1-5a68-b17c-a7762225e800"",""name"":""Test squats""}],
+            ""workouts"":[{""id"":""00000000-0000-4000-8000-000000000082"",""localDate"":""2026-03-05"",
+            ""updatedAtUtc"":""2026-03-05T08:30:00.000Z"",""entries"":[{""exerciseId"":""2028951a-b3f1-5a68-b17c-a7762225e800"",
+            ""nameAtTime"":""Test squats"",""sets"":[{""reps"":12,""weightGrams"":8000},{""reps"":10,""weightGrams"":12500}]}],""restSeconds"":60}]}";
+        File.WriteAllText(JournalFile(), journal, new UTF8Encoding(false));
+        Open();
+        var hwnd = Handle(main);
+        var content = main.Content;
+        var bounds = Bounds(main);
+        var normalStyle = main.WindowStyle;
+        var search = (TextBox)Get(main, "_search");
+        object timer = Get(main, "_countdownEngine");
+        AssertStackedMainGroups("Before Settings");
+        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent), "F11 did not open the Settings scenario");
+        VerifyFull(content, hwnd);
+        AssertStackedMainGroups("Fullscreen before Settings");
+
+        SelectViewportInSettings("adaptive", "scroll", false);
+        VerifyFull(content, hwnd);
+        AssertSavedViewport("Cancelled Settings", "adaptive");
+        AssertStackedMainGroups("Cancelled Settings");
+
+        SelectViewportInSettings("adaptive", "scroll", true);
+        VerifyFull(content, hwnd);
+        AssertSavedViewport("Saved while fullscreen", "scroll");
+        AssertScrollableComposition("Still fullscreen after saving");
+        Picture(main, "display-f11-settings-scroll");
+
+        search.Text = "Group A"; Drain();
+        Assert(KeyPress(search, Key.Escape, Keyboard.KeyDownEvent) && search.Text == "",
+            "Escape stopped clearing the focused search");
+        VerifyFull(content, hwnd);
+        AssertScrollableComposition("After Escape clears search");
+        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent) && Bounds(main) == bounds &&
+            main.WindowStyle == normalStyle && !Tray("Fullscreen").Checked &&
+            Get(main, "_fullscreenRestore") == null && Get(main, "_fullscreenCanvasSnapshot") == null,
+            "F11 did not restore the prior normal HWND geometry/style after a Settings change");
+        AssertScrollableComposition("Returned to normal after saving");
+        Picture(main, "display-f11-settings-return");
+
+        Choose("Desktop");
+        Assert(!main.IsVisible && Desktop() != null && Desktop().IsVisible && Mini() == null,
+            "Entering Compact left another mode open");
+        Choose("Mini");
+        Assert(!main.IsVisible && Mini() != null && Mini().IsVisible && Desktop() == null,
+            "Entering Mini left another mode open");
+        ClickFloating(Mini(), "FloatingMain");
+        Assert(main.IsVisible && Handle(main) == hwnd && main.Content == content &&
+            Bounds(main) == bounds && main.WindowStyle == normalStyle && Desktop() == null &&
+            Mini() == null && !View("Fullscreen").IsChecked && Get(main, "_countdownEngine") == timer,
+            "Mode transitions lost the original window, fullscreen state or shared timer");
+        AssertSavedViewport("After Compact -> Mini -> Main", "scroll");
+        AssertScrollableComposition("After Compact -> Mini -> Main");
+        Assert(((ReminderDocument)Get(main, "_reminderDocument")).Reminders.Single().Id == EntryId &&
+            File.ReadAllText(JournalFile()) == journal, "Changing viewport or mode modified reminders or per-set history");
     }
 
     private static void FutureModeFile()
@@ -1001,6 +1132,7 @@ public static class DisplayModesProbe
         RunCase("routed F11, Escape, actual Settings modal, both menus, exact geometry and maximized restore", FullscreenAndDialogs);
         RunCase("plain wallpaper: F11, resize, exclusive Mini and Compact modes", FullscreenWithPlainWallpaper);
         RunCase("fullscreen layout: stacked adaptive groups stay ordered, reachable and restore after repeated F11", FullscreenLayout);
+        RunCase("fullscreen settings: save/cancel viewport policy live and restore Compact/Mini/Main", FullscreenLayoutSettings);
         RunCase("same-HWND per-monitor placement, display message, detached-monitor and negative origin fallback", DisplayChange);
         RunCase("unsupported local presentation version is not overwritten", FutureModeFile);
         RunCase("legacy display-modes v1 migration is exclusive, safe and preserves compact preferences", LegacyModeMigration);
