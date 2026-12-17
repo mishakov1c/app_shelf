@@ -111,18 +111,18 @@ internal static class ShoppingUpgradeProbe
                     Module(owner, true);
                     Check((bool)flag.GetValue(Load()) && menu.Visibility == Visibility.Visible, "Setting did not persist or reveal Tools entry");
                     var list = OpenList(owner, menu);
-                    var add = Find<Button>(list, b => (b.Content as string) == "+ Список" || (b.Content as string) == "+ List");
+                    var add = Find<Button>(list, b => System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "Shopping.NewList");
                     Check(add != null, "Shopping tool lacks Add list");
                     list.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate {
                         var edit = list.OwnedWindows.Cast<Window>().SingleOrDefault(w => w.IsVisible);
                         if (edit == null) return;
-                        var title = Find<TextBox>(edit, _ => true);
+                        var title = Find<TextBox>(edit, b => System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "Shopping.DialogName");
                         var save = Find<Button>(edit, b => (b.Content as string) == "Сохранить" || (b.Content as string) == "Save");
                         if (title != null && save != null) { title.Text = "Synthetic pantry"; save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
                         if (edit.IsVisible) edit.Close();
                     }));
                     add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    var item = Find<TextBox>(list, x => { var name = System.Windows.Automation.AutomationProperties.GetName(x); return name == "Название элемента" || name == "Item title"; });
+                    var item = Find<TextBox>(list, x => System.Windows.Automation.AutomationProperties.GetAutomationId(x) == "Shopping.QuickName");
                     Check(item != null, "Missing item editor");
                     item.Text = "Synthetic rice";
                     item.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(item), 0, Key.Enter)
