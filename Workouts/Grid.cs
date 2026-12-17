@@ -27,12 +27,23 @@ namespace AppShelf.Workouts
             FocusCell(draft.Rows.Count - 1, 0);
         }
 
+        private int lastSetRow;
         private void AddColumn()
         {
-            if (draft.Columns >= Rules.MaxSets) return;
-            draft.AddColumn();
+            if (draft.Rows.Count != 0) AddSet(Math.Min(lastSetRow, draft.Rows.Count - 1));
+        }
+
+        private void AddSet(int index)
+        {
+            DraftRow row = draft.Rows[index];
+            if (row.Sets.Count >= Rules.MaxSets) return;
+            int slot = row.Sets.FindLastIndex(s => s.HasInput()) + 1;
+            // Short existing rows have blank placeholders. Use the next one, not
+            // the fourth field beyond a gap. A copied value alone is not a set.
+            if (slot > 0 && slot < row.Sets.Count) row.Sets[slot].Suggest(row.Sets[slot - 1].Weight);
+            else row.AppendSet();
             RenderRows();
-            FocusCell(0, draft.Columns);
+            FocusCell(index, slot * 2 + 1);
         }
 
         private void Move(int index, int delta)
@@ -68,53 +79,48 @@ namespace AppShelf.Workouts
             table.ColumnDefinitions.Clear();
             table.RowDefinitions.Clear();
             cells.Clear();
-            Column(3.2, 215);
-            for (int j = 0; j < draft.Columns; j++) Column(1, 96);
-            Column(1.15, 110);
-            table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(55) });
-            table.RowDefinitions.Add(new RowDefinition { Height = new GridLength(40) });
-            Header(0, UiLanguage.T("Упражнение", "Exercise"));
-            for (int j = 0; j < draft.Columns; j++) Header(j + 1, UiLanguage.T("Подход ", "Set ") + (j + 1));
-            Header(draft.Columns + 1, UiLanguage.T("Вес, кг", "Weight, kg"));
             for (int i = 0; i < draft.Rows.Count; i++) RenderRow(i);
             Get<Button>("AddRowButton").IsEnabled = draft.Rows.Count < Rules.MaxRows;
-            Get<Button>("AddSetButton").IsEnabled = draft.Columns < Rules.MaxSets;
+            RefreshAddSetButton();
             rendering = false;
         }
 
-        private void Column(double width, int minWidth)
+        private void RefreshAddSetButton()
         {
-            table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width, GridUnitType.Star), MinWidth = minWidth });
+            Get<Button>("AddSetButton").IsEnabled = draft.Rows.Count != 0 &&
+                draft.Rows[Math.Min(lastSetRow, draft.Rows.Count - 1)].Sets.Count < Rules.MaxSets;
         }
 
-        private void Place(UIElement ui, int row, int col)
+        private TextBlock Caption(string value, int size, string foreground)
         {
-            Grid.SetRow(ui, row); Grid.SetColumn(ui, col); table.Children.Add(ui);
-        }
-
-        private void Header(int col, string title)
-        {
-            Place(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Color("#B9CBE1"),
-                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(col == 0 ? 14 : 2, 0, 0, 0),
-                HorizontalAlignment = col == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Center }, 0, col);
+            return new TextBlock { Text = value, FontSize = size, Foreground = Color(foreground),
+                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         }
 
         private void RenderRow(int index)
         {
             DraftRow row = draft.Rows[index];
-            int y = index + 1;
-            table.RowDefinitions.Add(new RowDefinition { Height = new GridLength(54) });
-            Border stripe = new Border { Background = Color(index % 2 == 0 ? "#131D2B" : "#182436"),
-                BorderThickness = new Thickness(0, 1, 0, 0), BorderBrush = Color("#2D4159"), IsHitTestVisible = false };
-            Grid.SetColumnSpan(stripe, draft.Columns + 3);
-            Place(stripe, y, 0);
-            TextBox[] fields = new TextBox[draft.Columns + 2];
-            cells.Add(fields);
-            Grid namePanel = new Grid { Margin = new Thickness(10, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
-            TextBox name = Cell(index, 0, UiLanguage.T("Упражнение", "Exercise"), row.Name, row.NameTyped);
+            table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var body = new StackPanel();
+            var card = new Border { Child = body, CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1),
+                BorderBrush = Color("#344A63"), Background = Color(index % 2 == 0 ? "#131D2B" : "#182436"),
+                Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(4, 4, 4, 3) };
+            Grid.SetRow(card, index);
+            table.Children.Add(card);
+
+            var fields = new TextBox[1 + 2 * row.Sets.Count]; cells.Add(fields);
+            var header = new DockPanel();
+            Button more = Small("•••", UiLanguage.T("Действия со строкой ", "Row actions ") + (index + 1));
+            more.Margin = new Thickness(6, 0, 0, 0);
+            more.Click += delegate { RowMenu(more, index); };
+            DockPanel.SetDock(more, Dock.Right); header.Children.Add(more);
+            var namePanel = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            TextBox name = Cell(index, 0, "cell_" + index + "_0",
+                UiLanguage.T("Упражнение", "Exercise"), row.Name, row.NameTyped);
             name.Margin = new Thickness(0);
             name.HorizontalContentAlignment = HorizontalAlignment.Left;
             name.TextAlignment = TextAlignment.Left;
+            name.FontWeight = FontWeights.SemiBold;
             name.Background = Color("#1C2A3D");
             namePanel.Children.Add(name);
             Button choose = Small("⌄", UiLanguage.T("Выбрать стандартное или своё упражнение", "Choose a standard or custom exercise"));
@@ -128,57 +134,109 @@ namespace AppShelf.Workouts
                 { e.Handled = true; Choose(choose, name, row); }
             };
             name.Padding = new Thickness(9, 4, 33, 4);
-
             namePanel.Children.Add(choose);
-            Place(namePanel, y, 0);
-            for (int j = 0; j < draft.Columns; j++)
-            {
-                int pos = j;
-                TextBox reps = Cell(index, j + 1, UiLanguage.T("Повторы, подход ", "Repetitions, set ") + (j + 1),
-                    row.Cells[j], value => row.Cells[pos] = value);
-                EnableApproachActions(reps, row, j);
-                Place(reps, y, j + 1);
-            }
-            TextBox kg = Cell(index, draft.Columns + 1, UiLanguage.T("Вес в кг, необязательно", "Weight in kg, optional"),
-                row.Weight, value => row.Weight = value);
-            if (row.Mixed != null)
-            {
-                kg.Tag = UiLanguage.T("Разный", "Mixed");
-                kg.ToolTip = String.Join(" / ", row.Mixed.Select(x => x.HasValue ? Rules.Kg(x, text.Culture) : "—"))
-                    + UiLanguage.T(" кг. Новый вес заменит все значения.", " kg. A new weight replaces all values.");
-            }
-            Place(kg, y, draft.Columns + 1);
-            Button more = Small("•••", UiLanguage.T("Действия со строкой ", "Row actions ") + y);
-            more.Margin = new Thickness(2, 0, 7, 0);
-            more.Click += delegate { RowMenu(more, index); };
-            Place(more, y, draft.Columns + 2);
             name.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
             {
                 if (e.Key == Key.Apps || (e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift))
                 { e.Handled = true; RowMenu(more, index); }
             };
+            header.Children.Add(namePanel); body.Children.Add(header);
+
+            var horizontal = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+            body.Children.Add(horizontal);
+            for (int j = 0; j < row.Sets.Count; j++)
+            {
+                DraftSet set = row.Sets[j];
+                int number = j + 1;
+                // Four pairs still fit the minimum window. Give the load enough
+                // space for the full precision of 9999.999 at the normal font size.
+                var pair = new StackPanel { Width = 140 };
+                if (j != 0) pair.Margin = new Thickness(9, 0, 0, 0);
+                var heading = Caption(UiLanguage.T("Подход ", "Set ") + number, 12, set.Carried ? "#8EDBF0" : "#B9CBE1");
+                heading.FontWeight = FontWeights.SemiBold;
+                pair.Children.Add(heading);
+                var values = new Grid { Margin = new Thickness(0, 2, 0, 0) };
+                values.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(58) });
+                values.ColumnDefinitions.Add(new ColumnDefinition());
+                pair.Children.Add(values);
+                var repStack = new StackPanel { Margin = new Thickness(0, 0, 4, 0) };
+                var weightStack = new StackPanel { Margin = new Thickness(4, 0, 0, 0) };
+                Grid.SetColumn(weightStack, 1);
+                values.Children.Add(repStack); values.Children.Add(weightStack);
+                repStack.Children.Add(Caption(UiLanguage.T("Повторы", "Reps"), 11, "#AABAD0"));
+                weightStack.Children.Add(Caption(UiLanguage.T("Вес, кг", "Weight, kg"), 11, "#AABAD0"));
+                TextBox reps = Cell(index, j * 2 + 1, "cell_" + index + "_" + number,
+                    UiLanguage.T("Повторы, подход ", "Repetitions, set ") + number, set.Reps, value => set.Reps = value);
+                reps.MaxLength = 4;
+                reps.Padding = new Thickness(3, 4, 3, 4);
+                EnableApproachActions(reps, row, j);
+                bool suggesting = false;
+                TextBox kg = Cell(index, j * 2 + 2, "weight_" + index + "_" + number,
+                    UiLanguage.T("Вес в кг, необязательно, подход ", "Weight in kg, optional, set ") + number,
+                    set.Weight, value =>
+                    {
+                        if (suggesting) return;
+                        set.Weight = value;
+                        heading.Foreground = Color("#B9CBE1");
+                    });
+                kg.MaxLength = 16;
+                kg.Padding = new Thickness(3, 4, 3, 4);
+                // Typing directly into a pristine placeholder is also a new set.
+                // Do not derive a weight for an existing, explicitly unloaded set.
+                reps.TextChanged += delegate
+                {
+                    if (!set.Unused || String.IsNullOrWhiteSpace(reps.Text)) return;
+                    DraftSet prior = number == 1 ? null : row.Sets[number - 2];
+                    set.Suggest(prior == null || String.IsNullOrWhiteSpace(prior.Reps) ? "" : prior.Weight);
+                    if (!set.Carried) return;
+                    suggesting = true;
+                    try { kg.Text = set.Weight; }
+                    finally { suggesting = false; }
+                    heading.Foreground = Color("#8EDBF0");
+                };
+                if (set.Carried) kg.ToolTip = UiLanguage.T("Вес взят из подхода ", "Weight copied from set ") + j;
+                EnableApproachActions(kg, row, j);
+                repStack.Children.Add(reps); weightStack.Children.Add(kg);
+                horizontal.Children.Add(pair);
+            }
+            Button append = Small(UiLanguage.T("+ Подход", "+ Set"), UiLanguage.T("Добавить подход к этому упражнению", "Add a set to this exercise"));
+            append.Tag = "workout-add-set-" + index;
+            append.IsTabStop = true; append.HorizontalAlignment = HorizontalAlignment.Left;
+            append.Margin = new Thickness(0, 4, 0, 0);
+            append.IsEnabled = row.Sets.Count < Rules.MaxSets;
+            append.Click += delegate { AddSet(index); };
+            body.Children.Add(append);
         }
 
-        private TextBox Cell(int row, int col, string label, string value, Action<string> update)
+        private TextBox Cell(int row, int col, string id, string label, string value, Action<string> update)
         {
             TextBox input = new TextBox { Style = (Style)Window.FindResource("Cell"), Text = value, ToolTip = label,
-                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(9, 0, 9, 0),
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 3, 0, 0),
                 TextAlignment = TextAlignment.Center, Tag = col == 0 ? "" : "—" };
-            AutomationProperties.SetAutomationId(input, "cell_" + row + "_" + col);
+            AutomationProperties.SetAutomationId(input, id);
             AutomationProperties.SetName(input, UiLanguage.T("Строка ", "Row ") + (row + 1) + ", " + label);
             cells[row][col] = input;
             input.TextChanged += delegate { update(input.Text); Changed(); };
-            input.GotKeyboardFocus += delegate { input.SelectAll(); };
+            input.GotKeyboardFocus += delegate { lastSetRow = row; RefreshAddSetButton(); input.SelectAll(); };
             input.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
             {
                 if (e.Key != Key.Tab && e.Key != Key.Enter) return;
                 if (Keyboard.Modifiers != ModifierKeys.None && Keyboard.Modifiers != ModifierKeys.Shift) return;
-                int width = draft.Columns + 2;
-                int next = row * width + col + (Keyboard.Modifiers == ModifierKeys.Shift ? -1 : 1);
-                if (next >= 0 && next < cells.Count * width)
+                int step = Keyboard.Modifiers == ModifierKeys.Shift ? -1 : 1;
+                int target = col + step, targetRow = row;
+                if (target < 0) { targetRow--; if (targetRow >= 0) target = cells[targetRow].Length - 1; }
+                else if (target >= cells[row].Length) { targetRow++; target = 0; }
+                if (targetRow >= 0 && targetRow < cells.Count)
                 {
                     e.Handled = true;
-                    FocusCell(next / width, next % width);
+                    FocusCell(targetRow, target);
+                }
+                else if (step > 0 && e.Key == Key.Tab)
+                {
+                    // The explicit append button follows the final weight at the
+                    // end; do not create an unsaved set merely by pressing Tab.
+                    e.Handled = true;
+                    Get<Button>("AddSetButton").Focus();
                 }
             };
             return input;
@@ -229,15 +287,15 @@ namespace AppShelf.Workouts
                 foreach (MenuItem item in approachTextCommands) item.CommandTarget = target;
                 approachMenuRow = null;
                 for (int i = 0; target != null && approachMenuRow == null && i < cells.Count; i++)
-                    for (int j = 0; j < draft.Columns; j++)
-                        if (Object.ReferenceEquals(cells[i][j + 1], target))
+                    for (int j = 0; j < draft.Rows[i].Sets.Count; j++)
+                        if (Object.ReferenceEquals(cells[i][j * 2 + 1], target) || Object.ReferenceEquals(cells[i][j * 2 + 2], target))
                         {
                             approachMenuRow = draft.Rows[i];
                             approachMenuIndex = j;
                             break;
                         }
-                bool available = approachMenuRow != null && !String.IsNullOrWhiteSpace(approachMenuRow.Cells[approachMenuIndex]);
-                bool only = available && approachMenuRow.Cells.Count(v => !String.IsNullOrWhiteSpace(v)) == 1;
+                bool available = approachMenuRow != null && !String.IsNullOrWhiteSpace(approachMenuRow.Sets[approachMenuIndex].Reps);
+                bool only = available && approachMenuRow.Sets.Count(v => v.HasInput()) == 1;
                 removeApproach.IsEnabled = available;
                 removeApproach.Header = only ? UiLanguage.T("Удалить подход и строку упражнения", "Remove set and exercise row")
                     : UiLanguage.T("Удалить подход", "Remove set");
@@ -268,8 +326,8 @@ namespace AppShelf.Workouts
             Changed();
             RenderRows();
             int next = Math.Min(index, draft.Rows.Count - 1);
-            int used = row.Cells.Count(v => !String.IsNullOrWhiteSpace(v));
-            FocusCell(next, Object.ReferenceEquals(draft.Rows[next], row) ? Math.Min(position + 1, used) : 0);
+            int used = row.Sets.Count(v => v.HasInput());
+            FocusCell(next, Object.ReferenceEquals(draft.Rows[next], row) && used > 0 ? Math.Min(position, used - 1) * 2 + 1 : 0);
         }
 
         private Button Small(string glyph, string title)

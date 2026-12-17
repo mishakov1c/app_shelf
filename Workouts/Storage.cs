@@ -70,7 +70,7 @@ namespace AppShelf.Workouts
 
     internal sealed class Storage
     {
-        // Bound memory and disk usage by the encoded size. No backup or sync is implied.
+        // Bound memory and disk usage by the encoded size. Reading a journal never rewrites it.
         internal const int Limit = 4 * 1024 * 1024;
         private readonly string directory, path;
         private byte[] original;
@@ -168,6 +168,37 @@ namespace AppShelf.Workouts
             CommitGuarded(next, null);
         }
 
+        // Existing v1 already stores the load on each set. No conversion is needed.
+        // Keep a single immutable copy of the pre-edit bytes before the first write,
+        // including an offline edit. The cloud and identity snapshots remain separate.
+        private void PreserveBeforeSetWeights(byte[] disk)
+        {
+            string recovery = Path.Combine(directory, "recovery");
+            Directory.CreateDirectory(recovery);
+            if ((File.GetAttributes(recovery) & FileAttributes.ReparsePoint) != 0) throw new Problem(Fault.IO);
+            string copy = Path.Combine(recovery, "before-set-weights-v1.json");
+            if (File.Exists(copy))
+            {
+                if ((File.GetAttributes(copy) & FileAttributes.ReparsePoint) != 0 ||
+                    new FileInfo(copy).Length == 0 || new FileInfo(copy).Length > Limit) throw new Problem(Fault.IO);
+                return;
+            }
+            string temp = Path.Combine(recovery, Rules.Id() + ".tmp");
+            try
+            {
+                using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    file.Write(disk, 0, disk.Length);
+                    file.Flush(true);
+                }
+                File.Move(temp, copy); // publish once, never truncate a previous copy
+            }
+            finally
+            {
+                try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+
         internal void CommitGuarded(Journal next, Action<byte[]> preserve)
         {
             Rules.Validate(next);
@@ -178,7 +209,11 @@ namespace AppShelf.Workouts
                 byte[] disk = CheckedCurrent();
                 // Under the same writer lock, after the stale-file check: the snapshot
                 // must contain the exact old bytes, not a reserialized journal.
-                if (preserve != null && disk != null && Current.Workouts.Count != 0) preserve(disk);
+                if (disk != null && Current.Workouts.Count != 0)
+                {
+                    if (preserve != null) preserve(disk);
+                    PreserveBeforeSetWeights(disk);
+                }
                 string temp = Path.Combine(directory, "journal." + Rules.Id() + ".tmp");
                 try
                 {

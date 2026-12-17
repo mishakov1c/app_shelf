@@ -7,12 +7,14 @@ using System.Text.RegularExpressions;
 namespace AppShelf.Workouts
 {
     // One point per local calendar day. Each contributing session and each row of
-    // recorded sets remain separate in the detail view; no implied weight or volume.
+    // recorded sets remain separate in the detail view; only explicitly recorded weights contribute.
     internal sealed class ProgressDay
     {
         internal readonly DateTime Day;
         internal readonly List<ProgressSession> Sessions = new List<ProgressSession>();
         internal long Reps { get { return Sessions.Sum(x => x.Reps); } }
+        internal int? MaxGrams { get { return Sessions.Max(x => x.MaxGrams); } }
+        internal long VolumeGramReps { get { return Sessions.Sum(x => x.VolumeGramReps); } }
 
         internal ProgressDay(DateTime day) { Day = day; }
     }
@@ -22,6 +24,12 @@ namespace AppShelf.Workouts
         internal readonly string WorkoutId;
         internal readonly List<SetResult[]> Rows;
         internal long Reps { get { return Rows.SelectMany(x => x).Sum(x => (long)x.Reps); } }
+
+        internal int? MaxGrams { get { return Rows.SelectMany(x => x).Max(s => s.WeightGrams); } }
+        internal long VolumeGramReps
+        {
+            get { return Rows.SelectMany(x => x).Sum(s => (long)s.Reps * s.WeightGrams.GetValueOrDefault()); }
+        }
 
         internal ProgressSession(string workoutId, List<SetResult[]> rows)
         {
@@ -38,10 +46,25 @@ namespace AppShelf.Workouts
         public override string ToString() { return Title; }
     }
 
+    internal sealed class WeightRecord
+    {
+        internal readonly int Grams;
+        internal readonly DateTime Day;
+        internal WeightRecord(int grams, DateTime day) { Grams = grams; Day = day; }
+    }
+
     internal sealed class WorkoutProgress
     {
         private readonly List<Workout> recent = new List<Workout>();
         private readonly Func<Entry, string> exerciseKey;
+        private readonly Dictionary<string, WeightRecord> records =
+            new Dictionary<string, WeightRecord>(StringComparer.OrdinalIgnoreCase);
+
+        internal WeightRecord RecordByIdentity(string key)
+        {
+            WeightRecord result;
+            return records.TryGetValue(key ?? "", out result) ? result : null;
+        }
         internal readonly DateTime Start, End;
         internal readonly List<string> Names = new List<string>();
         internal readonly List<ProgressExerciseChoice> ExerciseChoices = new List<ProgressExerciseChoice>();
@@ -72,7 +95,16 @@ namespace AppShelf.Workouts
                 foreach (Entry entry in workout.Entries)
                 {
                     string key = exerciseKey(entry);
-                    if (key.Length > 0 && entry.Sets.Any(Recorded) && known.Add(key))
+                    if (key.Length == 0 || !entry.Sets.Any(Recorded)) continue;
+                    // All-time record by identity, not display label or visible range.
+                    // On a tie retain the day the load was first achieved.
+                    DateTime day = Rules.Day(workout.LocalDate);
+                    int? load = entry.Sets.Where(Recorded).Max(s => s.WeightGrams);
+                    WeightRecord previous;
+                    if (day <= End && load.HasValue && (!records.TryGetValue(key, out previous) ||
+                        load.Value > previous.Grams || (load.Value == previous.Grams && day < previous.Day)))
+                        records[key] = new WeightRecord(load.Value, day);
+                    if (known.Add(key))
                         ExerciseChoices.Add(new ProgressExerciseChoice(key, display == null ? NameKey(entry.NameAtTime) :
                             display(key, NameKey(entry.NameAtTime))));
                 }

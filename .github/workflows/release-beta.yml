@@ -80,6 +80,9 @@ jobs:
           }
           $mustVerifyDiaryUpgrade = $env:APP_RELEASE_VERSION -eq '2.36.0-beta.10'
           $diaryUpgradeVerified = $false
+          $mustVerifyPairedWorkoutIcons = $env:APP_RELEASE_VERSION -eq '2.36.0-beta.14'
+          $pairedWorkoutVerified = $false
+          $pairedIconsVerified = $false
           $mustVerifyAcrylicRetirement = $env:APP_RELEASE_VERSION -eq '2.36.0-beta.11'
           $acrylicRetirementVerified = $false
           if ($mustVerifyAcrylicRetirement) {
@@ -131,8 +134,17 @@ jobs:
               }
               $acrylicRetirementVerified = $true
             }
+            if ($mustVerifyPairedWorkoutIcons -and $test.Name -eq 'WorkoutPerSetUpgrade.Tests.ps1') {
+              if (!$out.Result.Contains('PASS pinned published AppShelf mixed-version workout round trip')) { throw 'Missing pinned workout compatibility gate.' }
+              $pairedWorkoutVerified = $true
+            }
+            if ($mustVerifyPairedWorkoutIcons -and $test.Name -eq 'ReminderPanelAudit.Tests.ps1') {
+              if (!$out.Result.Contains('PASS Unified icons: original Lucide vectors')) { throw 'Missing unified compact and mini icon gate.' }
+              $pairedIconsVerified = $true
+            }
             Write-Host "PASS $($test.Name)"
           }
+          if ($mustVerifyPairedWorkoutIcons -and (!$pairedWorkoutVerified -or !$pairedIconsVerified)) { throw "The paired workout and icon gates did not run." }
           if ($mustVerifyDiaryUpgrade -and -not $diaryUpgradeVerified) {
             throw "The pinned beta.9 and beta.8 diary upgrade gate did not run."
           }

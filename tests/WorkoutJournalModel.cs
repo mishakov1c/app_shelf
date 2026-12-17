@@ -33,11 +33,11 @@ namespace AppShelf.Workouts
         {
             Draft d = new Draft(Day);
             d.Rows[0].Name = "  Контроль A  ";
-            d.Rows[0].Cells[0] = "13";
-            d.Rows[0].Cells[1] = "17";
-            d.Rows[0].Weight = "3,025";
+            d.Rows[0].Sets[0].Reps = "13";
+            d.Rows[0].Sets[1].Reps = "17";
+            d.Rows[0].Sets[0].Weight = d.Rows[0].Sets[1].Weight = "3,025";
             d.Rows[2].Name = "B & C <✓>";
-            d.Rows[2].Cells[0] = "19";
+            d.Rows[2].Sets[0].Reps = "19";
             return d;
         }
 
@@ -69,12 +69,13 @@ namespace AppShelf.Workouts
             Draft copy = Draft.Repeat(first, Day.AddDays(1), Ru);
             Check(copy.Day == Day.AddDays(1) && copy.EditingId == null && first.Workouts.Count == 1,
                 "repeat produces an unsaved draft for today");
-            Check(copy.Rows[0].ExerciseId == w.Entries[0].ExerciseId && copy.Rows[0].Weight == "3,025" &&
-                copy.Rows[0].Cells.SequenceEqual(new [] { "13", "17", "" }) &&
-                copy.Rows[1].Cells[0] == "19" && copy.Rows[1].Weight == "", "repeat copies sets, kg and IDs");
-            copy.Rows[0].Cells[0] = "41"; copy.Rows[0].Weight = "3.5";
-            copy.AddColumn(); copy.AddRow();
-            Check(copy.Rows[2].Cells.Count == 4 && copy.Rows[2].Blank(), "added rows match dynamic column count");
+            Check(copy.Rows[0].ExerciseId == w.Entries[0].ExerciseId && copy.Rows[0].Sets[0].Weight == "3,025" &&
+                copy.Rows[0].Sets.Select(set => set.Reps).SequenceEqual(new [] { "13", "17", "" }) &&
+                copy.Rows[1].Sets[0].Reps == "19" && copy.Rows[1].Sets[0].Weight == "", "repeat copies sets, kg and IDs");
+            copy.Rows[0].Sets[0].Reps = "41"; copy.Rows[0].Sets[0].Weight = "3.5";
+            copy.Rows[0].AppendSet(); copy.AddRow();
+            Check(copy.Rows[0].Sets.Count == 4 && copy.Rows[0].Sets[3].Weight == "" &&
+                copy.Rows[2].Sets.Count == 3 && copy.Rows[2].Blank(), "append is local and follows the immediately preceding blank weight");
             string id;
             Journal second = first.Save(copy, Now.AddMinutes(2), out id);
             Check(second.Exercises.Count == 2 && second.Workouts.Count == 2 && id != w.Id &&
@@ -85,8 +86,8 @@ namespace AppShelf.Workouts
                 !Object.ReferenceEquals(w.Entries[0].Sets[0], second.Find(id).Entries[0].Sets[0]),
                 "deep copy does not mutate any source entry, set or weight");
             Draft edit = Draft.Edit(second.Find(id), En);
-            Check(edit.Rows[0].Weight == "3.5" && edit.Day == Day.AddDays(1), "edit loads existing date and localized kg");
-            edit.Day = Day; edit.Rows[0].Name = "контроль a"; edit.Rows[0].Cells[0] = "43";
+            Check(edit.Rows[0].Sets[0].Weight == "3.5" && edit.Day == Day.AddDays(1), "edit loads existing date and localized kg");
+            edit.Day = Day; edit.Rows[0].Name = "контроль a"; edit.Rows[0].Sets[0].Reps = "43";
             string updated;
             Journal third = second.Save(edit, Now.AddHours(1), out updated);
             Check(updated == id && third.Exercises.Count == 2 && third.Workouts.Count == 2 &&
@@ -106,26 +107,40 @@ namespace AppShelf.Workouts
             Journal repeatedExercise = Save(empty, duplicate);
             Check(repeatedExercise.Exercises.Count == 1 && repeatedExercise.Workouts[0].Entries.Count == 2,
                 "repeated exercise, distinct loads, same catalog ID");
-            Draft earlier = Example(); earlier.Day = Day.AddDays(-2); earlier.Rows[0].Weight = "1";
-            Check(Draft.Repeat(first.Save(earlier, Now.AddDays(5), out id), Day, Ru).Rows[0].Weight == "3,025",
+            Draft earlier = Example(); earlier.Day = Day.AddDays(-2); earlier.Rows[0].Sets[0].Weight = "1";
+            Check(Draft.Repeat(first.Save(earlier, Now.AddDays(5), out id), Day, Ru).Rows[0].Sets[0].Weight == "3,025",
                 "repeat uses most recent training day, not the last backdated edit");
+            Journal exactTie = Save(empty, Example());
+            exactTie.Workouts[0].Id = "99999999-0000-4000-8000-000000000001";
+            var sameTime = new Workout { Id = "11111111-0000-4000-8000-000000000001",
+                LocalDate = exactTie.Workouts[0].LocalDate, UpdatedAtUtc = exactTie.Workouts[0].UpdatedAtUtc };
+            var entry = new Entry { ExerciseId = exactTie.Workouts[0].Entries[0].ExerciseId, NameAtTime = "Same time" };
+            entry.Sets.Add(new SetResult { Reps = 42, WeightGrams = 333 });
+            sameTime.Entries.Add(entry); exactTie.Workouts.Add(sameTime);
+            Check(Draft.Repeat(exactTie, Day, En).Rows[0].Sets[0].Reps == "42", "exact timestamp ties pick the same ID independent of import order");
+            exactTie.Workouts.Reverse();
+            Check(Draft.Repeat(exactTie, Day, Ru).Rows[0].Sets[0].Weight == "0,333", "repeat tie-break is not locale or array order");
             Journal mixed = Save(empty, Example());
             mixed.Workouts[0].Entries[0].Sets[1].WeightGrams = null;
             Draft varied = Draft.Edit(mixed.Workouts[0], Ru);
             Check(Save(mixed, varied).Workouts[0].Entries[0].Sets[1].WeightGrams == null,
                 "preserve foreign mixed weights when editing unrelated cells");
-            varied.Rows[0].Cells[2] = "23";
-            Reject(Fault.Mixed, () => Save(mixed, varied), "no silent guessed weight on new set");
-            varied.Rows[0].Weight = "6.25";
-            Check(Save(mixed, varied).Workouts[0].Entries[0].Sets.All(x => x.WeightGrams == 6250),
-                "explicit replacement of a mixed load");
+            varied.Rows[0].Sets[2].Reps = "23";
+            varied.Rows[0].Sets[2].Weight = "8";
+            varied.Rows[0].AppendSet();
+            Check(varied.Rows[0].Sets[3].Weight == "8" && varied.Rows[0].Sets[3].Carried, "append copies only immediately preceding weight");
+            Check(Save(mixed, varied).Workouts[0].Entries[0].Sets.Count == 3, "an unfilled inherited set does not enter the journal");
+            varied.Rows[0].Sets[3].Reps = "29";
+            varied.Rows[0].Sets[0].Weight = "6.25";
+            Check(Save(mixed, varied).Workouts[0].Entries[0].Sets.Select(x => x.WeightGrams)
+                .SequenceEqual(new int?[] { 6250, null, 8000, 8000 }), "editing one set cannot flatten other weights");
         }
 
         private static void SetRemoval()
         {
             Draft seed = Example();
-            seed.Rows[0].Cells[0] = "5"; seed.Rows[0].Cells[1] = "7"; seed.Rows[0].Cells[2] = "9";
-            seed.Rows[0].Weight = "";
+            seed.Rows[0].Sets[0].Reps = "5"; seed.Rows[0].Sets[1].Reps = "7"; seed.Rows[0].Sets[2].Reps = "9";
+            foreach (DraftSet slot in seed.Rows[0].Sets) slot.Weight = "";
             Journal initial = Save(new Journal(), seed);
             string raw = Encoding.UTF8.GetString(Wire.Encode(initial))
                 .Replace("\"reps\":5,\"weightGrams\":null", "\"reps\":5,\"weightGrams\":1250,\"syntheticSet\":\"first-set\"")
@@ -141,10 +156,10 @@ namespace AppShelf.Workouts
             {
                 Draft edit = Draft.Edit(workout, Ru);
                 DraftRow row = edit.Rows[0], other = edit.Rows[1];
-                string[] otherCells = other.Cells.ToArray();
-                int columns = edit.Columns;
-                Check(edit.RemoveSet(row, i) && edit.Columns == columns && row.Cells.Last() == "" &&
-                    other.Cells.SequenceEqual(otherCells) && Object.ReferenceEquals(edit.Rows[1], other), "remove one cell only " + i);
+                string[] otherCells = other.Sets.Select(slot => slot.Reps).ToArray();
+                int columns = row.Sets.Count;
+                Check(edit.RemoveSet(row, i) && row.Sets.Count == columns && !row.Sets.Last().HasInput() &&
+                    other.Sets.Select(slot => slot.Reps).SequenceEqual(otherCells) && Object.ReferenceEquals(edit.Rows[1], other), "remove one cell only " + i);
                 Check(!edit.RemoveSet(row, columns - 1) && !edit.RemoveSet(other, -1),
                     "blank and invalid positions are no-ops " + i);
                 int[] surviving = Enumerable.Range(0,3).Where(k => k != i).ToArray();
@@ -170,17 +185,23 @@ namespace AppShelf.Workouts
             Draft next = Draft.Edit(workout, Ru);
             DraftRow mixed = next.Rows[0];
             next.RemoveSet(mixed,1);
-            mixed.Cells[2] = "11";
-            Reject(Fault.Mixed, () => Save(original,next), "new set after removal cannot infer a mixed weight");
-            mixed.Weight = "3,125";
-            Check(Save(original,next).Workouts.Single().Entries[0].Sets.Select(s => s.Reps)
-                .SequenceEqual(new [] {5,9,11}), "can enter a new approach after removal with the existing row weight control");
+            mixed.Sets[2].Reps = "11";
+            mixed.Sets[2].Weight = "3,125";
+            var after = Save(original,next).Workouts.Single().Entries[0].Sets;
+            Check(after.Select(t => t.Reps).SequenceEqual(new[] { 5, 9, 11 }) &&
+                after.Select(t => t.WeightGrams).SequenceEqual(new int?[] { 1250, 2500, 3125 }),
+                "new set after removal has its own load; previous loads and surviving offsets stay unchanged");
 
             Draft holes = new Draft(Day,1);
-            holes.AddColumn(); holes.Rows[0].Name = "Gaps";
-            holes.Rows[0].Cells[0] = "3"; holes.Rows[0].Cells[2] = "5"; holes.Rows[0].Cells[3] = "7";
-            holes.RemoveSet(holes.Rows[0],2);
-            Check(holes.Rows[0].Cells.SequenceEqual(new [] {"3","7","",""}), "draft blanks compact without moving other rows");
+            var draftRow = holes.Rows[0];
+            draftRow.AppendSet(); draftRow.Name = "Gaps";
+            draftRow.Sets[0].Reps = "3"; draftRow.Sets[2].Reps = "5"; draftRow.Sets[3].Reps = "7";
+            holes.RemoveSet(draftRow,2);
+            Check(draftRow.Sets.Select(t => t.Reps).SequenceEqual(new [] {"3","7","",""}), "draft blanks compact without moving other rows");
+            draftRow.Sets[2].Weight = "4,125";
+            holes.RemoveSet(draftRow,1);
+            Check(draftRow.Sets[1].Reps == "" && draftRow.Sets[1].Weight == "4,125",
+                "an explicit pending weight is not silently discarded when removing another set");
 
             Draft last = Draft.Edit(workout,Ru);
             Check(last.RemoveSet(last.Rows[1],0) && last.Rows.Count == 1 && last.Rows[0].Name == "Контроль A",
@@ -236,8 +257,43 @@ namespace AppShelf.Workouts
         {
             Draft draft = new Draft(Day.AddDays(days));
             draft.Rows[0].Name = name;
-            draft.Rows[0].Cells[0] = reps;
+            draft.Rows[0].Sets[0].Reps = reps;
             return draft;
+        }
+
+        private static void WeightProgress()
+        {
+            Draft original = Session(0, "Squat", "12");
+            var row = original.Rows[0];
+            row.Sets[0].Weight = "8";
+            row.Sets[1].Reps = "10"; row.Sets[1].Weight = "12";
+            row.Sets[2].Reps = "8"; row.Sets[2].Weight = "16";
+            row.AppendSet(); row.Sets[3].Reps = "5"; row.Sets[3].Weight = "";
+            Journal journal = Save(new Journal(), original);
+            string current = journal.Workouts.Single().Id;
+            Draft older = Session(-120, "Squat", "1"); older.Rows[0].Sets[0].Weight = "16.125";
+            journal = Save(journal, older);
+            Draft future = Session(1, "Squat", "1"); future.Rows[0].Sets[0].Weight = "99";
+            journal = Save(journal, future);
+            WorkoutProgress p = new WorkoutProgress(Storage.Parse(Wire.Encode(journal)), Day);
+            ProgressDay today = p.Series("Squat").Single();
+            var record = p.RecordByIdentity("Squat");
+            Check(today.MaxGrams == 16000 && today.VolumeGramReps == 344000 &&
+                today.Reps == 35 && today.Sessions.Single().VolumeGramReps == 344000,
+                "12x8 + 10x12 + 8x16 = 344 kg; an unweighted set contributes reps only");
+            Check(record.Grams == 16125 && record.Day == Day.AddDays(-120),
+                "load record includes older history but not future dates");
+            journal = journal.Delete(journal.Workouts.Single(w => Rules.Day(w.LocalDate) < Day).Id);
+            Draft edit = Draft.Edit(journal.Find(current), Ru);
+            edit.Rows[0].Sets[2].Weight = "12,125";
+            journal = Save(journal, edit);
+            p = new WorkoutProgress(journal, Day);
+            Check(p.RecordByIdentity("Squat").Grams == 12125 && p.Series("Squat").Single().VolumeGramReps == 313000,
+                "editing and deleting recalculate the all-time record and daily load");
+            var large = Session(0, "Heavy", "9999"); large.Rows[0].Sets[0].Weight = "9999.999";
+            p = new WorkoutProgress(Save(journal, large), Day);
+            Check(p.Series("Heavy").Single().VolumeGramReps == 9999L * 9999999L,
+                "volume multiplication uses 64-bit arithmetic before summing");
         }
 
         private static void Progress()
@@ -249,10 +305,10 @@ namespace AppShelf.Workouts
             saved = Save(saved, Session(-29, "Контроль   A", "7"));
             saved = Save(saved, Session(-5, "Контроль A +", "23"));
             Draft d = Session(0, "  контроль A ", "11");
-            d.Rows[0].Cells[1] = "13";
-            d.Rows[0].Weight = "2,125";
+            d.Rows[0].Sets[1].Reps = "13";
+            d.Rows[0].Sets[0].Weight = d.Rows[0].Sets[1].Weight = "2,125";
             d.Rows[1].Name = "Контроль  A";
-            d.Rows[1].Cells[0] = "17";
+            d.Rows[1].Sets[0].Reps = "17";
             saved = Save(saved, d);
             saved = Save(saved, Session(0, "КОНТРОЛЬ A", "19"));
             saved = Storage.Parse(Wire.Encode(saved));
@@ -277,7 +333,7 @@ namespace AppShelf.Workouts
                 "no merging of exercise variations beyond case and whitespace");
             Check(prior == Encoding.UTF8.GetString(Wire.Encode(saved)), "viewing progress does not mutate saved data");
             Draft edit = Draft.Edit(saved.Find(multi.WorkoutId), En);
-            edit.Rows[0].Cells[0] = "31";
+            edit.Rows[0].Sets[0].Reps = "31";
             Check(new WorkoutProgress(saved, Day).Series("Контроль A").Last().Reps == 60, "unsaved draft excluded");
             Journal changed = Save(saved, edit);
             Check(new WorkoutProgress(changed, Day).Series("Контроль A").Last().Reps == 80, "saved edit reflected");
@@ -302,13 +358,15 @@ namespace AppShelf.Workouts
                 Reject(Fault.Weight, () => Rules.Weight(kg), "reject invalid kg " + kg);
             foreach (string rep in new [] { "0", "-1", "2.5", "10000", "11/17/23", "3 5" })
             {
-                Draft d = Example(); d.Rows[0].Cells[0] = rep;
+                Draft d = Example(); d.Rows[0].Sets[0].Reps = rep;
                 Reject(Fault.Reps, () => Save(new Journal(), d), "reject invalid repetition cell " + rep);
             }
             Draft draft = Example();
-            draft.Rows[0].Cells[0] = "";
+            draft.Rows[0].Sets[0].Reps = "";
             Reject(Fault.Gap, () => Save(new Journal(), draft), "no renumbering of internal gaps");
-            draft.Rows[0].Cells[1] = "";
+            draft.Rows[0].Sets[1].Reps = "";
+            Reject(Fault.Gap, () => Save(new Journal(), draft), "explicit weights without repetitions cannot disappear");
+            draft.Rows[0].Sets[0].Weight = draft.Rows[0].Sets[1].Weight = "";
             Reject(Fault.Sets, () => Save(new Journal(), draft), "named row cannot lose results silently");
             draft = Example(); draft.Rows[0].Name = "";
             Reject(Fault.Name, () => Save(new Journal(), draft), "results cannot lose their name");
@@ -317,11 +375,11 @@ namespace AppShelf.Workouts
             draft.Rows[0].Name = "a\tb";
             Reject(Fault.Name, () => Save(new Journal(), draft), "no control characters in name");
             while (draft.Rows.Count < Rules.MaxRows) draft.AddRow();
-            while (draft.Columns < Rules.MaxSets) draft.AddColumn();
+            while (draft.Rows[0].Sets.Count < Rules.MaxSets) draft.Rows[0].AppendSet();
             Reject(Fault.Rows, draft.AddRow, "row cap");
-            Reject(Fault.Sets, draft.AddColumn, "set cap");
+            Reject(Fault.Sets, draft.Rows[0].AppendSet, "set cap");
             draft.Rows[0].Name = new String('x', 100);
-            for (int j = 0; j < Rules.MaxSets; j++) draft.Rows[0].Cells[j] = "9999";
+            for (int j = 0; j < Rules.MaxSets; j++) draft.Rows[0].Sets[j].Reps = "9999";
             Check(Save(new Journal(), draft).Workouts[0].Entries[0].Sets.Count == 30, "maximum valid sets and reps");
             Check(Rules.Instant("2031-07-22T23:45:50Z").Kind == DateTimeKind.Utc &&
                 Rules.Instant("2031-07-22T23:45:50.123456789Z").Kind == DateTimeKind.Utc, "UTC timestamps from peers");
@@ -333,8 +391,8 @@ namespace AppShelf.Workouts
             const string sample = "{\"schemaVersion\":1,\"exercises\":[{\"id\":\"641aa356-c2d2-48c8-9e03-a726d9240881\",\"name\":\"Движение A\"}],\"workouts\":[{\"id\":\"e003b9a1-ae8a-460f-b73c-9c2baa6562af\",\"localDate\":\"2026-01-31\",\"updatedAtUtc\":\"2026-01-31T04:36:05.321Z\",\"entries\":[{\"exerciseId\":\"641aa356-c2d2-48c8-9e03-a726d9240881\",\"nameAtTime\":\"Движение A\",\"sets\":[{\"reps\":11,\"weightGrams\":4250},{\"reps\":6,\"weightGrams\":4250}]},{\"exerciseId\":\"641aa356-c2d2-48c8-9e03-a726d9240881\",\"nameAtTime\":\"Движение A\",\"sets\":[{\"reps\":9,\"weightGrams\":null}]}]}]}";
             Journal peer = Storage.Parse(Encoding.UTF8.GetBytes(sample));
             Draft draft = Draft.Repeat(peer, Day, Ru);
-            Check(draft.Rows.Count == 2 && draft.Rows[0].Weight == "4,25" &&
-                draft.Rows[0].Cells[1] == "6" && draft.Rows[1].Weight == "", "read synthetic PocketHub contract");
+            Check(draft.Rows.Count == 2 && draft.Rows[0].Sets[0].Weight == "4,25" &&
+                draft.Rows[0].Sets[1].Reps == "6" && draft.Rows[1].Sets[0].Weight == "", "read synthetic PocketHub contract");
             Journal updated = Storage.Parse(Wire.Encode(Save(peer, draft)));
             Check(updated.Exercises.Count == 1 && updated.Workouts.Count == 2 &&
                 updated.Find("e003b9a1-ae8a-460f-b73c-9c2baa6562af").Entries[1].Sets[0].WeightGrams == null &&
@@ -353,6 +411,19 @@ namespace AppShelf.Workouts
             string path = Path.Combine(folder, "journal.json");
             Storage store = new Storage(folder);
             Check(!File.Exists(path), "opening an empty journal writes nothing");
+            string blocked = Path.Combine(folder, "blocked-backup");
+            var unavailable = new Storage(blocked);
+            unavailable.Commit(Save(new Journal(), Example()));
+            string blockedPath = Path.Combine(blocked, "journal.json");
+            var oldBytes = File.ReadAllBytes(blockedPath);
+            File.WriteAllText(Path.Combine(blocked, "recovery"), "occupied");
+            bool failed = false;
+            try { unavailable.Commit(new Journal()); }
+            catch (IOException) { failed = true; }
+            Check(failed && File.ReadAllBytes(blockedPath).SequenceEqual(oldBytes) &&
+                unavailable.Current.Workouts.Count == 1 && unavailable.IsCurrent(),
+                "unavailable recovery storage aborts the first write and leaves the original intact");
+
             Storage stale = new Storage(folder);
             store.Commit(Save(store.Current, Example()));
             byte[] data = File.ReadAllBytes(path);
@@ -366,11 +437,14 @@ namespace AppShelf.Workouts
             Reject(Fault.Changed, () => stale.Commit(new Journal()), "stale first writer cannot overwrite");
             Storage second = new Storage(folder);
             store.Commit(Save(store.Current, Draft.Repeat(loaded, Day, En)));
+            string copy = Path.Combine(folder, "recovery", "before-set-weights-v1.json");
+            Check(File.ReadAllBytes(copy).SequenceEqual(data), "first edit backs up the unmodified v1 journal");
             Reject(Fault.Changed, () => second.Commit(new Journal()), "stale existing writer cannot overwrite");
             Check(new Storage(folder).Current.Workouts.Count == 2 && Directory.GetFiles(folder).Length == 1,
-                "atomic replacement without extra backup or temp files");
+                "atomic replacement leaves only the journal at profile root, with no orphan temporary files");
             store.Commit(store.Current.Delete(store.Current.Workouts[0].Id));
             Check(new Storage(folder).Current.Workouts.Count == 1, "deletion persists across restart");
+            Check(File.ReadAllBytes(copy).SequenceEqual(data), "later saves never replace the first recovery copy");
             string extra = json.Replace("\"schemaVersion\":1", "\"schemaVersion\":1,\"flags\":{\"peer\":true}")
                 .Replace("\"reps\":13", "\"reps\":13,\"future\":17");
             Journal future = Storage.Parse(Encoding.UTF8.GetBytes(extra));
@@ -401,7 +475,7 @@ namespace AppShelf.Workouts
             Directory.CreateDirectory(folder);
             try
             {
-                Domain(); Input(); SetRemoval(); RestTime(); Progress(); PeerContract(); Files(folder);
+                Domain(); Input(); SetRemoval(); RestTime(); Progress(); WeightProgress(); PeerContract(); Files(folder);
                 Console.WriteLine("Workout model and persistence: " + passed + " checks passed.");
                 return 0;
             }
