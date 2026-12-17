@@ -9312,6 +9312,7 @@ namespace AppShelf
         private sealed class TabataStageCard
         {
             internal readonly Border Border;
+            private readonly bool _isCurrent;
             private readonly TextBlock _caption, _type, _title, _footer;
             private readonly RowDefinition _typeSlot = new RowDefinition();
             private readonly RowDefinition _titleSlot = new RowDefinition();
@@ -9319,6 +9320,7 @@ namespace AppShelf
 
             internal TabataStageCard(bool current, TabataStagePalette palette)
             {
+                _isCurrent = current;
                 string tag = current ? "TabataStageCurrent" : "TabataStageNext";
                 string caption = current ? UiLanguage.T("Сейчас", "Now") : UiLanguage.T("Далее", "Next");
                 Grid content = new Grid();
@@ -9336,6 +9338,7 @@ namespace AppShelf
                 content.Children.Add(_caption);
                 _type = Text("", 13, palette.Secondary);
                 _type.Tag = tag + "Type";
+                _type.TextTrimming = TextTrimming.CharacterEllipsis;
                 _type.Visibility = Visibility.Hidden;
                 Grid.SetRow(_type, 1);
                 content.Children.Add(_type);
@@ -9364,9 +9367,12 @@ namespace AppShelf
 
             internal void SetLayout(bool editing, bool stacked)
             {
-                // Stacked cards can fit all metadata in one row. The editor's
-                // shorter cards keep the summary/duration below their titles.
+                // A single metadata row leaves height for the editor even when
+                // its footer wraps in the narrowest supported window.
                 bool compactCaption = stacked || editing;
+                // In the editor the current summary shares the type slot:
+                // Ready/Complete have a summary, but never an exercise type.
+                bool shareTypeSlot = editing && _isCurrent;
                 double lineHeight = editing ? 22 : stacked ? 24 : 26;
                 int lines = editing ? 2 : stacked ? 3 : 4;
                 _title.FontSize = editing ? 19 : 22;
@@ -9374,15 +9380,16 @@ namespace AppShelf
                 _titleSlot.Height = new GridLength(lineHeight * lines);
                 _title.MaxHeight = lineHeight * lines;
                 _typeSlot.Height = new GridLength(compactCaption ? 0 : 17);
-                _footerSlot.Height = new GridLength(stacked ? 0 : editing ? 17 : 20);
+                _footerSlot.Height = new GridLength(compactCaption ? 0 : 20);
                 Grid.SetColumnSpan(_caption, compactCaption ? 1 : 3);
                 Grid.SetRow(_type, compactCaption ? 0 : 1);
                 Grid.SetColumn(_type, compactCaption ? 1 : 0);
                 Grid.SetColumnSpan(_type, compactCaption ? 1 : 3);
                 _type.Margin = new Thickness(compactCaption ? 8 : 0, 0, 0, 0);
-                Grid.SetRow(_footer, stacked ? 0 : 3);
-                Grid.SetColumn(_footer, stacked ? 2 : 0);
-                Grid.SetColumnSpan(_footer, stacked ? 1 : 3);
+                Grid.SetRow(_footer, compactCaption ? 0 : 3);
+                Grid.SetColumn(_footer, shareTypeSlot ? 1 : compactCaption ? 2 : 0);
+                Grid.SetColumnSpan(_footer, shareTypeSlot ? 2 : compactCaption ? 1 : 3);
+                _footer.Margin = new Thickness(shareTypeSlot ? 8 : 0, 0, 0, 0);
                 double padding = editing ? 4 : stacked ? 6 : 8;
                 Border.Padding = new Thickness(stacked ? 12 : 13, padding, stacked ? 12 : 13, padding);
             }
