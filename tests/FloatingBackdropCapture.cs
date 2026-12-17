@@ -19,6 +19,8 @@ internal static class FloatingBackdropCapture
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] private static extern IntPtr GetTopWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out NativeRect rect);
@@ -83,6 +85,72 @@ internal static class FloatingBackdropCapture
         return false;
     }
 
+    private static bool TryForeground(IntPtr expected)
+    {
+        if (GetForegroundWindow() == expected) return true;
+        // Normal Win32 activation only. The hosted runner can deny it; never substitute a visible HWND.
+        SetForegroundWindow(expected);
+        var wait = Stopwatch.StartNew();
+        while (wait.ElapsedMilliseconds < 800)
+        {
+            Application.DoEvents();
+            if (GetForegroundWindow() == expected) return true;
+            Thread.Sleep(40);
+        }
+        return GetForegroundWindow() == expected;
+    }
+
+    private static Rectangle FocusSinkBounds(Rectangle area)
+    {
+        Rectangle work = Screen.FromRectangle(area).WorkingArea;
+        foreach (int x in new[] { work.Left + 8, work.Right - 40 })
+            foreach (int y in new[] { work.Top + 8, work.Bottom - 40 })
+            {
+                var bounds = new Rectangle(x, y, 32, 32);
+                if (work.Contains(bounds) && !area.IntersectsWith(bounds)) return bounds;
+            }
+        return Rectangle.Empty;
+    }
+
+    private static bool ShowFocusSink(Form sink)
+    {
+        if (sink == null) return false;
+        if (!sink.Visible) sink.Show();
+        return TryForeground(sink.Handle);
+    }
+
+    private static string TakePicture(string folder, string name, IntPtr target, IntPtr fixture, Rectangle area,
+        int processId, int material, IntPtr expectedForeground)
+    {
+        bool active = expectedForeground == target;
+        string foreground = active ? "target" : "synthetic sink";
+        Thread.Sleep(330); // Allow activation/deactivation to reach the compositor.
+        if (DwmFlush() != 0 || !Isolated(target, fixture, area, processId))
+            return name + ": BLOCKED occlusion or no interactive DWM";
+        int observedType;
+        if (DwmGetWindowAttribute(target, 38, out observedType, 4) != 0 ||
+            (material == 3 ? observedType != 3 : (observedType != 0 && observedType != 1)))
+            return name + ": BLOCKED DWM type changed";
+        using (var bitmap = new Bitmap(area.Width, area.Height))
+        {
+            if (GetForegroundWindow() != expectedForeground)
+                return name + ": BLOCKED missing foreground " + foreground;
+            using (var g = Graphics.FromImage(bitmap)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
+            if (GetForegroundWindow() != expectedForeground || !Isolated(target, fixture, area, processId))
+                return name + ": BLOCKED desktop or focus changed during capture";
+            foreach (int x in new[] { 4, area.Width - 5 })
+                foreach (int y in new[] { 4, area.Height - 5 })
+                {
+                    var c = bitmap.GetPixel(x, y);
+                    if (Math.Abs(c.R-29) > 5 || Math.Abs(c.G-185) > 5 || Math.Abs(c.B-144) > 5)
+                        return name + ": BLOCKED synthetic board signature missing";
+                }
+            bitmap.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
+            return name + ": CAPTURED standalone EXE; foreground=" + foreground + "; DWM type=" +
+                observedType + "; visual inspection required";
+        }
+    }
+
     private static void Seed(string name, bool desktop, string theme, bool enabled)
     {
         const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
@@ -128,22 +196,29 @@ internal static class FloatingBackdropCapture
                     board.Show();
                     if (!SetWindowPos(board.Handle, target, area.X, area.Y, area.Width, area.Height, 0x10))
                         return name + ": BLOCKED cannot position test backdrop";
-                    board.Refresh(); Application.DoEvents(); Thread.Sleep(400);
-                    if (DwmFlush() != 0 || !Isolated(target, board.Handle, area, process.Id))
-                        return name + ": BLOCKED occlusion or no interactive DWM";
-                    using (var bitmap = new Bitmap(area.Width, area.Height))
+                    board.Refresh(); Application.DoEvents();
+                    if (!Isolated(target, board.Handle, area, process.Id))
+                        return name + ": BLOCKED initial synthetic isolation failed";
+                    Rectangle sinkBounds = FocusSinkBounds(area);
+                    using (var sink = sinkBounds.IsEmpty ? null : new Form
                     {
-                        using (var g = Graphics.FromImage(bitmap)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
-                        if (!Isolated(target, board.Handle, area, process.Id)) return name + ": BLOCKED desktop changed";
-                        foreach (int x in new[] { 4, area.Width - 5 })
-                            foreach (int y in new[] { 4, area.Height - 5 })
-                            {
-                                var c = bitmap.GetPixel(x, y);
-                                if (Math.Abs(c.R-29) > 5 || Math.Abs(c.G-185) > 5 || Math.Abs(c.B-144) > 5)
-                                    return name + ": BLOCKED synthetic board signature missing";
-                            }
-                        bitmap.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
-                        return name + ": CAPTURED standalone EXE; visual inspection required";
+                        FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false,
+                        StartPosition = FormStartPosition.Manual, Bounds = sinkBounds
+                    })
+                    {
+                        // A disposable startup restore can deliberately show without activating.
+                        // Do not let that path silently turn the requested material into an inactive fallback.
+                        if (!TryForeground(target) && !(ShowFocusSink(sink) && TryForeground(target)))
+                            return name + ": BLOCKED runner did not activate the target";
+                        string activeCapture = TakePicture(folder, name, target, board.Handle, area,
+                            process.Id, material, target);
+                        if (!enabled || !activeCapture.StartsWith(name + ": CAPTURED", StringComparison.Ordinal))
+                            return activeCapture;
+                        string inactive = name + "-inactive";
+                        if (!ShowFocusSink(sink))
+                            return activeCapture + Environment.NewLine + inactive + ": BLOCKED missing synthetic focus sink";
+                        return activeCapture + Environment.NewLine + TakePicture(folder, inactive, target,
+                            board.Handle, area, process.Id, material, sink.Handle);
                     }
                 }
             }
