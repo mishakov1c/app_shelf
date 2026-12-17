@@ -50,6 +50,8 @@ internal static class ShoppingReverseProbe
         var first = Obj(json.DeserializeObject(lines[0]));
         string space = Id(first["spaceId"]);
         var endpoint = new Fake { Space = space };
+        // Model an initialized provider inventory without changing the pinned Android event bytes.
+        endpoint.Values.Add(EventWire.Probe, EventWire.Utf8.GetBytes(EventWire.ProbeBody));
         foreach (string line in lines)
         {
             var value = EventWire.Utf8.GetBytes(line);
