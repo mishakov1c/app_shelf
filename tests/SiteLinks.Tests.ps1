@@ -325,9 +325,42 @@ public static class SiteTests
         });
         Case("add dialog rejects invalid input and preserves group and title", delegate {
             using (IconServer server = new IconServer("missing")) { MainWindow w = Open("compact"); try {
-                drive = delegate(Window d) { List<TextBox> fields = Controls<TextBox>(d); fields[0].Text = "file:///C:/Windows"; fields[1].Text = "Keep title"; Click(ButtonNamed(d, "Добавить сайт")); Assert(d.IsVisible && fields[0].Text == "file:///C:/Windows" && fields[1].Text == "Keep title" && Live(w).Items.Count == 0, "Invalid input lost or saved"); fields[0].Text = server.Url.AbsoluteUri; Click(ButtonNamed(d, "Добавить сайт")); };
+                drive = delegate(Window d) {
+                    List<TextBox> fields = Controls<TextBox>(d);
+                    List<Button> actions = Controls<Button>(d);
+                    Assert(d.SizeToContent == SizeToContent.Height && fields[0].IsKeyboardFocused, "Compact add-site sizing or focus regressed");
+                    Assert(actions.Count == 2 && actions[0].IsCancel && actions[1].IsDefault && !actions[1].IsEnabled, "Add-site keyboard or default actions regressed");
+                    Assert(System.Windows.Automation.AutomationProperties.GetLabeledBy(fields[0]) != null &&
+                        System.Windows.Automation.AutomationProperties.GetLabeledBy(fields[1]) != null, "Add-site labels missing");
+                    fields[0].Text = "file:///C:/Windows"; fields[1].Text = "Keep title";
+                    Assert(!actions[1].IsEnabled && Live(w).Items.Count == 0, "Invalid address enabled saving");
+                    fields[0].Text = server.Url.AbsoluteUri;
+                    Assert(actions[1].IsEnabled && fields[1].Text == "Keep title", "Valid URL lost custom title or left save disabled");
+                    Click(actions[1]);
+                };
                 Call(w, "ShowAddSiteDialog", null, "B"); Assert(Live(w).Items.Count == 1 && Live(w).Items[0].Group == "B" && Live(w).Items[0].Name == "Keep title", "Dialog lost group/title");
             } finally { w.Close(); } }
+        });
+        Case("RDP confirmation defaults to cancellation", delegate {
+            MainWindow w = Open("compact"); try {
+                Exception failure = null;
+                w.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate {
+                    Window d = null;
+                    foreach (Window candidate in w.OwnedWindows) if (candidate.IsVisible) { d = candidate; break; }
+                    if (d == null) { failure = new Exception("RDP confirmation window missing"); return; }
+                    try {
+                        List<Button> actions = Controls<Button>(d);
+                        Assert(d.SizeToContent == SizeToContent.Height && actions.Count == 2 &&
+                            actions[0].IsCancel && actions[0].IsDefault && !actions[1].IsDefault,
+                            "RDP confirmation must not enable on default Enter");
+                        Click(actions[0]);
+                    } catch (Exception ex) { failure = ex; }
+                    finally { if (d.IsVisible) d.Close(); }
+                }));
+                Call(w, "SetRdpKeepAwake", true);
+                if (failure != null) throw failure;
+                Assert(!Live(w).RdpKeepAwake, "Cancel enabled RDP keep-awake");
+            } finally { w.Close(); }
         });
         Case("favicon task keeps UI responsive and replaces fallback", delegate {
             using (IconServer server = new IconServer("headers-timeout")) { MainWindow w = Open("compact"); try {

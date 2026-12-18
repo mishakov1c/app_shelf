@@ -7208,32 +7208,27 @@ namespace AppShelf
         private void ShowAddSiteDialog(string initialUrl, string destinationGroup)
         {
             if (!_canSave) { ShowSaveDisabled(); return; }
-            Window dialog = new Window
-            {
-                Title = UiLanguage.T("AppShelf — Добавить сайт", "AppShelf — Add website"),
-                Owner = this, Width = 490, Height = 275, MinWidth = 390,
-                ResizeMode = ResizeMode.NoResize,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Background = HeaderBrush, Foreground = WhiteBrush,
-                FontFamily = new FontFamily("Segoe UI")
-            };
-            StackPanel form = new StackPanel { Margin = new Thickness(18, 14, 18, 14) };
-            dialog.Content = form;
-            form.Children.Add(Text(UiLanguage.T("Адрес сайта (https://...)", "Website address (https://...)"), 13, MutedBrush));
+            StackPanel form;
+            Window dialog = CompactDialog(this, UiLanguage.T("Добавить сайт", "Add website"), "globe", 420, out form);
+            var urlLabel = Text(UiLanguage.T("Адрес сайта (https://...)", "Website address (https://...)"), 13, MutedBrush);
+            form.Children.Add(urlLabel);
             TextBox urlBox = new TextBox
             {
                 Text = initialUrl ?? "", MaxLength = 4096, Height = 32,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 5, 0, 9), Padding = new Thickness(6, 4, 6, 4)
             };
+            System.Windows.Automation.AutomationProperties.SetLabeledBy(urlBox, urlLabel);
             form.Children.Add(urlBox);
-            form.Children.Add(Text(UiLanguage.T("Название плитки", "Tile name"), 13, MutedBrush));
+            var nameLabel = Text(UiLanguage.T("Название плитки", "Tile name"), 13, MutedBrush);
+            form.Children.Add(nameLabel);
             TextBox nameBox = new TextBox
             {
                 MaxLength = 120, Height = 32,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 5, 0, 5), Padding = new Thickness(6, 4, 6, 4)
             };
+            System.Windows.Automation.AutomationProperties.SetLabeledBy(nameBox, nameLabel);
             form.Children.Add(nameBox);
             bool editingName = false;
             bool fillingName = false;
@@ -7251,14 +7246,26 @@ namespace AppShelf
             error.TextWrapping = TextWrapping.Wrap;
             error.Margin = new Thickness(0, 0, 0, 5);
             form.Children.Add(error);
-            StackPanel actions = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Right
+            Button save = CompactActions(dialog, form, UiLanguage.T("Добавить сайт", "Add website"), true);
+            Action validate = delegate {
+                Uri parsed;
+                bool validUrl = SiteLinks.TryNormalize(urlBox.Text, out parsed);
+                bool named = !String.IsNullOrWhiteSpace(nameBox.Text);
+                save.IsEnabled = validUrl && named;
+                error.Text = !validUrl && !String.IsNullOrWhiteSpace(urlBox.Text)
+                    ? UiLanguage.T("Введите корректный адрес HTTP или HTTPS.", "Enter a valid HTTP or HTTPS address.")
+                    : validUrl && !named ? UiLanguage.T("Укажите название сайта.", "Enter a website name.") : "";
             };
-            form.Children.Add(actions);
-            Button save = ActionButton(UiLanguage.T("Добавить сайт", "Add website"), true);
-            save.IsDefault = true;
+            urlBox.TextChanged += delegate { validate(); };
+            nameBox.TextChanged += delegate { validate(); };
+            Uri initialSite;
+            if (SiteLinks.TryNormalize(urlBox.Text, out initialSite))
+            {
+                fillingName = true;
+                nameBox.Text = SiteLinks.SuggestedName(initialSite);
+                fillingName = false;
+            }
+            validate();
             save.Click += delegate
             {
                 Uri url;
@@ -7276,11 +7283,6 @@ namespace AppShelf
                     dialog.DialogResult = true;
                 else error.Text = UiLanguage.T("Сайт уже добавлен или сохранить изменения не удалось.", "The website is already added or changes could not be saved.");
             };
-            actions.Children.Add(save);
-            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
-            cancel.IsCancel = true;
-            cancel.Click += delegate { dialog.DialogResult = false; };
-            actions.Children.Add(cancel);
             dialog.Loaded += delegate { urlBox.Focus(); urlBox.CaretIndex = urlBox.Text.Length; };
             dialog.ShowDialog();
         }
@@ -8618,11 +8620,10 @@ namespace AppShelf
         {
             if (!_canSave) { ShowSaveDisabled(); return; }
             if (enabled == _config.RdpKeepAwake) return;
-            if (enabled && MessageBox.Show(this,
-                UiLanguage.T("AppShelf будет отправлять F15 при бездействии только внутри RDP-сеанса. ", "AppShelf sends F15 during inactivity only within an RDP session. ") +
-                UiLanguage.T("Это не отменяет серверные политики. Включить?", "This does not override server policies. Enable?"),
-                UiLanguage.T("AppShelf — антипростой RDP", "AppShelf — RDP keep-awake"), MessageBoxButton.YesNo,
-                MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            if (enabled && !ConfirmCompactAction(this, UiLanguage.T("Антипростой RDP", "RDP keep-awake"), "monitor-check",
+                UiLanguage.T("AppShelf будет отправлять F15 при бездействии только внутри RDP-сеанса. Это не отменяет серверные политики.",
+                    "AppShelf sends F15 during inactivity only within an RDP session. This does not override server policies."),
+                UiLanguage.T("Включить", "Enable"))) return;
             AppConfig pending = _config.Copy();
             pending.RdpKeepAwake = enabled;
             if (SaveConfigChanges(pending)) UpdateRdpStatus();
@@ -8847,41 +8848,78 @@ namespace AppShelf
             dialog.ShowDialog();
         }
 
-        private string InputDialog(string title, string caption, string initial)
+        private Window CompactDialog(Window owner, string title, string icon, double width, out StackPanel layout)
         {
-            Window dialog = new Window
-            {
-                Title = title, Owner = this, Width = 440, Height = 178,
-                ResizeMode = ResizeMode.NoResize,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Background = HeaderBrush, Foreground = WhiteBrush, FontFamily = new FontFamily("Segoe UI")
-            };
-            StackPanel layout = new StackPanel { Margin = new Thickness(16) };
+            var dialog = new Window { Owner = owner, Title = title, Width = width, SizeToContent = SizeToContent.Height,
+                ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Background = HeaderBrush, Foreground = WhiteBrush, FontFamily = new FontFamily("Segoe UI"), ShowInTaskbar = false };
+            layout = new StackPanel { Margin = new Thickness(16, 14, 16, 10) };
             dialog.Content = layout;
-            layout.Children.Add(Text(caption, 13, WhiteBrush));
-            TextBox edit = new TextBox
-            {
-                Text = initial ?? "", Height = 29,
-                Margin = new Thickness(0, 9, 0, 10), Padding = new Thickness(5, 3, 5, 3)
-            };
-            layout.Children.Add(edit);
-            StackPanel row = new StackPanel
-            {
-                Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right
-            };
-            layout.Children.Add(row);
-            Button ok = ActionButton(UiLanguage.T("Сохранить", "Save"), true);
-            ok.IsDefault = true;
-            ok.Click += delegate
-            {
-                if (!String.IsNullOrWhiteSpace(edit.Text)) dialog.DialogResult = true;
-            };
-            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
+            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var glyph = FluentUi.MenuGlyph(icon);
+            glyph.Margin = new Thickness(0, 0, 9, 0);
+            DockPanel.SetDock(glyph, Dock.Left);
+            header.Children.Add(glyph);
+            var heading = Text(title, 17, WhiteBrush);
+            heading.TextWrapping = TextWrapping.Wrap;
+            heading.FontWeight = FontWeights.SemiBold;
+            header.Children.Add(heading);
+            layout.Children.Add(header);
+            return dialog;
+        }
+
+        private Button CompactActions(Window dialog, StackPanel layout, string action, bool defaultPrimary)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 8, 0, 0) };
+            var cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
             cancel.IsCancel = true;
+            cancel.IsDefault = !defaultPrimary;
             cancel.Click += delegate { dialog.DialogResult = false; };
-            row.Children.Add(ok);
             row.Children.Add(cancel);
+            var primary = ActionButton(action, true);
+            primary.IsDefault = defaultPrimary;
+            row.Children.Add(primary);
+            layout.Children.Add(row);
+            if (!defaultPrimary) dialog.Loaded += delegate { cancel.Focus(); };
+            return primary;
+        }
+
+        private bool ConfirmCompactAction(Window owner, string title, string icon, string warning, string action)
+        {
+            StackPanel layout;
+            var dialog = CompactDialog(owner, title, icon, 430, out layout);
+            var message = Text(warning, 13, WhiteBrush);
+            message.TextWrapping = TextWrapping.Wrap;
+            layout.Children.Add(message);
+            CompactActions(dialog, layout, action, false).Click += delegate { dialog.DialogResult = true; };
+            return dialog.ShowDialog() == true;
+        }
+
+        private string InputDialog(string title, string caption, string initial, string icon = "pencil",
+            string action = null, Func<string, bool> allowed = null)
+        {
+            StackPanel layout;
+            var dialog = CompactDialog(this, title, icon, 385, out layout);
+            var label = Text(caption, 13, WhiteBrush);
+            layout.Children.Add(label);
+            var edit = new TextBox { Text = initial ?? "", Height = 31, Margin = new Thickness(0, 6, 0, 3),
+                Padding = new Thickness(6, 4, 6, 4) };
+            System.Windows.Automation.AutomationProperties.SetLabeledBy(edit, label);
+            layout.Children.Add(edit);
+            var error = Text(UiLanguage.T("Такая группа уже существует.", "A group with this name already exists."), 12, MutedBrush);
+            if (allowed != null) layout.Children.Add(error);
+            var ok = CompactActions(dialog, layout, action ?? UiLanguage.T("Сохранить", "Save"), true);
+            Action validate = delegate {
+                bool filled = !String.IsNullOrWhiteSpace(edit.Text);
+                bool valid = filled && (allowed == null || allowed(edit.Text.Trim()));
+                ok.IsEnabled = valid;
+                error.Visibility = allowed != null && filled && !valid ? Visibility.Visible : Visibility.Collapsed;
+            };
+            edit.TextChanged += delegate { validate(); };
+            ok.Click += delegate { if (ok.IsEnabled) dialog.DialogResult = true; };
             dialog.Loaded += delegate { edit.Focus(); edit.SelectAll(); };
+            validate();
             return dialog.ShowDialog() == true ? edit.Text.Trim() : null;
         }
 
@@ -8893,7 +8931,8 @@ namespace AppShelf
         private string CreateGroup(AppItem item)
         {
             if (!_canSave) { ShowSaveDisabled(); return null; }
-            string name = InputDialog(UiLanguage.T("Новая группа", "New group"), UiLanguage.T("Название группы:", "Group name:"), "");
+            string name = InputDialog(UiLanguage.T("Новая группа", "New group"), UiLanguage.T("Название группы:", "Group name:"), "",
+                "folder-plus", UiLanguage.T("Создать", "Create"), value => !ContainsGroup(AllGroups(), value));
             if (String.IsNullOrWhiteSpace(name)) return null;
             if (ContainsGroup(AllGroups(), name))
             {
@@ -8994,7 +9033,8 @@ namespace AppShelf
         private void RenameGroup(string name)
         {
             if (!_canSave) { ShowSaveDisabled(); return; }
-            string newName = InputDialog(UiLanguage.T("Переименовать группу", "Rename group"), UiLanguage.T("Новое название:", "New name:"), name);
+            string newName = InputDialog(UiLanguage.T("Переименовать группу", "Rename group"),
+                UiLanguage.T("Новое название:", "New name:"), name, "pencil", null, value => value == name || !ContainsGroup(AllGroups(), value));
             if (String.IsNullOrWhiteSpace(newName) || newName == name) return;
             if (ContainsGroup(AllGroups(), newName))
             {
@@ -12586,11 +12626,10 @@ namespace AppShelf
                 bool changedProvider = _config.WeatherProvider != selectedProvider;
                 if (rdp.IsChecked == true && !_config.RdpKeepAwake)
                 {
-                    if (MessageBox.Show(this,
-                        UiLanguage.T("AppShelf будет отправлять F15 при бездействии только если работает внутри RDP-сеанса. ", "AppShelf sends F15 during inactivity only when running inside an RDP session. ") +
-                        UiLanguage.T("Это может влиять на приложения и не гарантирует отмену серверных ограничений. Включить?", "This may affect applications and does not guarantee bypassing server restrictions. Enable?"),
-                        UiLanguage.T("AppShelf — антипростой RDP", "AppShelf — RDP keep-awake"), MessageBoxButton.YesNo,
-                        MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    if (!ConfirmCompactAction(dialog, UiLanguage.T("Антипростой RDP", "RDP keep-awake"), "monitor-check",
+                        UiLanguage.T("AppShelf будет отправлять F15 при бездействии только внутри RDP-сеанса. Это может влиять на приложения и не отменяет серверные политики.",
+                            "AppShelf sends F15 during inactivity only within an RDP session. This may affect applications and does not override server policies."),
+                        UiLanguage.T("Включить", "Enable")))
                         rdp.IsChecked = false;
                 }
                 AppConfig pending = _config.Copy();
