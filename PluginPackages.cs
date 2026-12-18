@@ -877,6 +877,20 @@ namespace AppShelf
             return match;
         }
 
+        private static string CurrentRollbackDataFingerprint(string data, out int items)
+        {
+            try { return DataFingerprint(data, null, out items); }
+            catch (IOException error)
+            {
+                int code = error.HResult & 0xffff;
+                if (code == 32 || code == 33)
+                    throw new IOException(LocalizeText(
+                        "Файл данных плагина занят. Остановите плагин, закройте программы, работающие с его данными, и повторите.",
+                        "A plugin data file is locked. Stop the plugin, close programs using its data, and retry."), error);
+                throw;
+            }
+        }
+
         private PluginManifest CheckCatalogDowngradeCurrent(string target, PluginManifest older, string repository,
             string currentVersion, string expectedCode)
         {
@@ -902,7 +916,7 @@ namespace AppShelf
                 Reject(LocalizeText("Не подтверждены точные метаданные старой версии.", "The older version metadata is not verified."));
             EnsureInstalledRoot();
             string token = Guid.NewGuid().ToString("N");
-            string stage = StagePath(token);
+            string stage = StagePath(token), stagingRetention = null;
             bool pending = false;
             Directory.CreateDirectory(stage);
             try
@@ -918,7 +932,7 @@ namespace AppShelf
                     oldCode = CodeFingerprint(target);
                     PlainIfPresent(DataRoot);
                     int items;
-                    DataFingerprint(data, null, out items);
+                    CurrentRollbackDataFingerprint(data, out items);
                     string backupDigest;
                     if (items != 0 && FindCatalogRollbackData(older, repository, newCode, out backupDigest) == null)
                         Reject(LocalizeText("Старая версия доступна для скачивания. Нет однозначно проверенной копии её данных; установленный плагин не изменён.",
@@ -935,7 +949,7 @@ namespace AppShelf
                             Reject(LocalizeText("Проверенный пакет старой версии изменился.", "The verified older package changed."));
                         PlainIfPresent(DataRoot);
                         int items;
-                        string oldData = DataFingerprint(data, null, out items);
+                        string oldData = CurrentRollbackDataFingerprint(data, out items);
                         string backupDigest = null;
                         string matched = FindCatalogRollbackData(older, repository, newCode, out backupDigest);
                         if (items != 0 && matched == null)
@@ -943,7 +957,10 @@ namespace AppShelf
                         string home = RollbackHome(expectedId, true);
                         CheckRollbackQuota(home, matched != null ? MaxRollbackTreeBytes + 16L * 1024 * 1024 : 0);
                         string tx = Child(home, "retained-" + token);
+                        if (Directory.Exists(tx) || File.Exists(tx))
+                            Reject(LocalizeText("Каталог операции отката уже существует.", "Rollback transaction directory already exists."));
                         Directory.CreateDirectory(tx);
+                        stagingRetention = tx;
                         string newDataPath = Child(tx, "candidate-data");
                         string newData = "-";
                         if (matched != null)
@@ -953,7 +970,7 @@ namespace AppShelf
                             if (newData != backupDigest || DataFingerprint(newDataPath) != newData || DataFingerprint(matched) != newData)
                                 Reject(LocalizeText("Проверенная копия данных изменилась.", "The verified data snapshot changed."));
                         }
-                        if (DataFingerprint(data) != oldData)
+                        if (CurrentRollbackDataFingerprint(data, out items) != oldData)
                             Reject(LocalizeText("Текущие данные плагина изменились.", "The current plugin data changed."));
                         WriteApproval(stage, older.Version); // Never inherit the enable flag for older code.
                         var journal = new UpdateJournal { Id = expectedId, Token = token, Format = 2,
@@ -986,7 +1003,16 @@ namespace AppShelf
             {
                 lock (CommitGate)
                 {
-                    if (!pending || !File.Exists(JournalPath(expectedId))) TryRemoveStage(stage);
+                    bool hasJournal = File.Exists(JournalPath(expectedId));
+                    if (!pending || !hasJournal) TryRemoveStage(stage);
+                    // No move can have happened before WriteJournal succeeds.
+                    // Delete only our fresh staging copies; never clean up a
+                    // journaled or complete retained pair on this path.
+                    if (!pending && !hasJournal && stagingRetention != null &&
+                        !Directory.Exists(Child(stagingRetention, "package")) && !File.Exists(Child(stagingRetention, "package")) &&
+                        !Directory.Exists(Child(stagingRetention, "data")) && !File.Exists(Child(stagingRetention, "data")) &&
+                        !File.Exists(Child(stagingRetention, "point.json")))
+                        TryRemoveStage(stagingRetention);
                 }
             }
         }

@@ -5,6 +5,9 @@ $root = Split-Path $PSScriptRoot -Parent
 $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
 try {
     $source = [IO.File]::ReadAllText((Join-Path $root 'PluginPackages.cs'))
+    $preJournal = 'WriteApproval(stage, older.Version); // Never inherit the enable flag for older code.'
+    if ($source.Split(@($preJournal), [StringSplitOptions]::None).Length -ne 2) { throw 'Rollback pre-journal test boundary missing.' }
+    $source = $source.Replace($preJournal, 'PluginPackageTests.BeforeCatalogJournal(); ' + $preJournal)
     $harness = @'
 using System;
 using System.IO;
@@ -130,6 +133,10 @@ public static class PluginPackageTests {
 
     }
     const string CatalogRepository = "example/rollback";
+    static bool failBeforeCatalogJournal;
+    public static void BeforeCatalogJournal() {
+        if(failBeforeCatalogJournal) throw new IOException("synthetic pre-journal failure");
+    }
     static string ReleaseManifest(string version, string id) {
         return Manifest(version,id,1).Replace("\"capabilities\"", "\"update\":{\"provider\":\"github\",\"repository\":\""+CatalogRepository+"\"},\"capabilities\"");
     }
@@ -193,7 +200,7 @@ public static class PluginPackageTests {
         {
             try { store.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
                 delegate { confirmations++; return true; },reserve); }
-            catch (IOException) { locked=true; }
+            catch (IOException error) { locked=error.Message.Contains("locked") || error.Message.Contains("\u0437\u0430\u043d\u044f\u0442"); }
         }
         Assert(locked && File.ReadAllText(Path.Combine(data,"history.txt"))=="newer private fixture",
             "externally open data must block without modification");
@@ -201,6 +208,17 @@ public static class PluginPackageTests {
         Assert(store.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
             delegate { confirmations++; return false; },reserve)==null && reservations==1 && store.IsEnabled(id),
             "decline did not stop or change active plugin");
+        bool stagingFailure=false;
+        failBeforeCatalogJournal=true;
+        try {
+            store.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
+                delegate { return true; },reserve);
+        } catch(IOException error) { stagingFailure=error.Message=="synthetic pre-journal failure"; }
+        finally { failBeforeCatalogJournal=false; }
+        Assert(stagingFailure && Directory.GetDirectories(home,"retained-*").Length==0 &&
+            store.IsEnabled(id) && store.ReadInstalled(id).Version=="2.0.0" &&
+            File.ReadAllText(Path.Combine(data,"history.txt"))=="newer private fixture" &&
+            File.ReadAllText(checkpointData)=="older private fixture","pre-journal failure leaked staging or changed active/backup data");
         Assert(store.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
             delegate { confirmations++; Assert(store.ReadInstalled(id).Version=="2.0.0","confirmation before swap"); return true; },reserve).Version=="1.0.0",
             "matching package plus data point is actionable");
