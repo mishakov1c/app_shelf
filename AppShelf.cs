@@ -11324,17 +11324,17 @@ namespace AppShelf
             bool started = false, finished = false, closed = false;
             import.Click += async delegate
             {
-                OpenFileDialog picker = new OpenFileDialog
+                OpenFileDialog galleryPicker = new OpenFileDialog
                 {
                     Title = UiLanguage.T("Добавить собственный фон AppShelf", "Add custom AppShelf background"),
                     Filter = UiLanguage.T("Изображения (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png", "Images (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png"),
                     CheckFileExists = true, Multiselect = false
                 };
-                if (picker.ShowDialog(dialog) != true) return;
+                if (galleryPicker.ShowDialog(dialog) != true) return;
                 import.IsEnabled = false;
                 try
                 {
-                    string preset = await Task.Run(delegate { return CustomBackgroundStore.Import(picker.FileName); });
+                    string preset = await Task.Run(delegate { return CustomBackgroundStore.Import(galleryPicker.FileName); });
                     if (closed) return;
                     Brush preview;
                     await BackgroundGalleryDecodeGate.WaitAsync();
