@@ -2,11 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.36.0.0")]
 [assembly: AssemblyFileVersion("2.36.0.0")]
-[assembly: AssemblyInformationalVersion("2.36.0-beta.18")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.18")]
+[assembly: AssemblyInformationalVersion("2.36.0-beta.19")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.19")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Встроенный модуль «Списки»: произвольные записи, необязательное количество, ручной порядок и работа без интернета.\n" +
-    "Личный обмен включается отдельно и использует подключённое облако. Изменения остаются в очереди до подтверждения.")]
+    "Новый интерфейс личных списков и исправление сбоя погоды. Раздел «Общие» пока доступен для просмотра, без обмена между аккаунтами.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Built-in Lists supports any purpose, optional quantities, manual ordering and offline use.\n" +
-    "Personal sync is opt-in and reuses the connected cloud. Local edits stay queued until confirmed.")]
+    "Updated personal lists and fixed a weather error crash. The Shared view is a preview, without cross-account sync.")]
