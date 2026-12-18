@@ -1,0 +1,34 @@
+name: Synthetic reminder DAV Windows return leg
+on:
+  push:
+    branches: [feature/reminder-shared-dav-interop-windows]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-return:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build AppShelf with .NET Framework
+        shell: cmd
+        run: Build-AppShelf.cmd --no-start --no-pause
+      - name: Run isolated Windows PowerShell 5.1 STA interop test
+        shell: pwsh
+        run: |
+          if ((Get-Item -LiteralPath "AppShelf.exe").Length -le 0) { throw "AppShelf.exe is empty." }
+          $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          $env:APPSHELF_REMINDER_INTEROP_OUT = Join-Path $env:RUNNER_TEMP "windows-to-android.json"
+          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\ReminderSharedDavInterop.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic reminder DAV interop test failed" }
+          Get-FileHash -LiteralPath $env:APPSHELF_REMINDER_INTEROP_OUT -Algorithm SHA256
+      - uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Mail-Reminder-Pair-${{ github.sha }}
+          path: ${{ runner.temp }}/windows-to-android.json
+          if-no-files-found: error
+          retention-days: 7
