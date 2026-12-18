@@ -1680,15 +1680,6 @@ public static class Package6Tests
                 return Math.Abs(corner.X-cardRect.Right)<=1&&Math.Abs(corner.Y-cardRect.Bottom)<=1;
             });
             Assert(thumb!=null,"Resize overlay missing");
-            var viewport=Controls<ScrollViewer>(w).Find(x=>board.IsDescendantOf(x));
-            Assert(viewport!=null,"Group canvas scroll host missing");
-            // Put the shared group bottom-right corner inside the captured
-            // viewport rather than rendering identical above-the-fold images.
-            viewport.ScrollToVerticalOffset(Math.Max(0,cardRect.Bottom-viewport.ViewportHeight+12));
-            Drain(); w.UpdateLayout();
-            var visibleCorner=thumb.TranslatePoint(new Point(thumb.ActualWidth,thumb.ActualHeight),viewport);
-            Assert(visibleCorner.Y>=18&&visibleCorner.Y<=viewport.ViewportHeight+1,
-                "The evidence crop misses the group resize marker");
             MouseGroup(card,Mouse.MouseLeaveEvent); MouseGroup(thumb,Mouse.MouseLeaveEvent);
             var before=board.Capture()[cards[0].Key];
             var cellBounds=cells.TransformToAncestor(board).TransformBounds(new Rect(cells.RenderSize));
@@ -1698,9 +1689,10 @@ public static class Package6Tests
             if(!String.IsNullOrEmpty(dir))
             {
                 Directory.CreateDirectory(dir);
-                Picture(w,"main-group-hover");
-                File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"),"main-group-hover.png"),
-                    Path.Combine(dir,"main-group-hover.png"),true);
+                Picture(w,"main-group-wide");
+                File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"),"main-group-wide.png"),
+                    Path.Combine(dir,"main-group-wide.png"),true);
+                PictureGroupEvidence(board,cardRect,Path.Combine(dir,"main-group-hover.png"));
             }
             thumb.RaiseEvent(new System.Windows.Controls.Primitives.DragStartedEventArgs(0,0) {
                 RoutedEvent=System.Windows.Controls.Primitives.Thumb.DragStartedEvent });
@@ -1717,11 +1709,11 @@ public static class Package6Tests
                 Inside((FrameworkElement)cells.Children[i],cells,"widget "+i);
             if(!String.IsNullOrEmpty(dir))
             {
-                Picture(w,"main-group-idle");
-                File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"),"main-group-idle.png"),
-                    Path.Combine(dir,"main-group-idle.png"),true);
+                PictureGroupEvidence(board,cardRect,Path.Combine(dir,"main-group-idle.png"));
+                Assert(!File.ReadAllBytes(Path.Combine(dir,"main-group-idle.png")).SequenceEqual(
+                    File.ReadAllBytes(Path.Combine(dir,"main-group-hover.png"))),
+                    "The live board renders do not show the hover marker difference");
             }
-            viewport.ScrollToTop();
             w.Width=w.MinWidth;
             Drain(); w.UpdateLayout();
             Assert(VisibleGroupChildren(cells)==4&&workspace.CaptureLayout()[0].Widgets.Count==4,
@@ -1747,6 +1739,25 @@ public static class Package6Tests
                     "Fullscreen overwrote a widget placement");
         }
         finally { w.Close(); }
+    }
+
+    private static void PictureGroupEvidence(FreeCanvasBoard board, Rect card, string path)
+    {
+        // Capture the actual board subtree at the card bounds (including its
+        // sibling resize overlay), independent of ancestor scroll clipping.
+        Rect frame=new Rect(card.Size);
+        var visual=new DrawingVisual();
+        using(DrawingContext dc=visual.RenderOpen())
+        {
+            dc.DrawRectangle(FluentUi.Surface,null,frame);
+            dc.DrawRectangle(new VisualBrush(board) { ViewboxUnits=BrushMappingMode.Absolute, Viewbox=card },null,frame);
+        }
+        var bitmap=new RenderTargetBitmap((int)Math.Ceiling(frame.Width),(int)Math.Ceiling(frame.Height),
+            96,96,PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var encoder=new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using(var output=File.Create(path)) encoder.Save(output);
     }
 
     private static int VisibleGroupChildren(Grid cells)
