@@ -3086,26 +3086,43 @@ namespace AppShelf
             try
             {
                 Window dialog = new Window { Owner = owner, Title = indicator ? UiLanguage.T("AppShelf — Добавить индикатор", "AppShelf — Add indicator") : UiLanguage.T("AppShelf — Добавить виджет", "AppShelf — Add widget"),
-                    Width = 480, Height = 410, MinWidth = 360, MinHeight = 330,
+                    Width = 460, Height = 350, MinWidth = 360, MinHeight = 315,
                     WindowStartupLocation = WindowStartupLocation.CenterOwner };
                 FluentUi.PrepareWindow(dialog);
-                DockPanel layout = new DockPanel { Margin = new Thickness(18) };
+                DockPanel layout = new DockPanel { Margin = new Thickness(16), Tag = "PluginWidgetPicker" };
                 dialog.Content = layout;
                 StackPanel top = new StackPanel();
                 DockPanel.SetDock(top, Dock.Top); layout.Children.Add(top);
-                top.Children.Add(Text(indicator ? UiLanguage.T("Индикаторы плагинов", "Plugin indicators") : UiLanguage.T("Виджеты плагинов", "Plugin widgets"), 20, WhiteBrush));
+                StackPanel title = new StackPanel { Orientation = Orientation.Horizontal };
+                FrameworkElement kindIcon = LucideIcons.Icon(indicator ? "panel-bottom" : "puzzle", 20, FluentUi.Foreground);
+                kindIcon.Margin = new Thickness(0, 0, 8, 0);
+                title.Children.Add(kindIcon);
+                TextBlock heading = Text(indicator ? UiLanguage.T("Индикаторы плагинов", "Plugin indicators") : UiLanguage.T("Виджеты плагинов", "Plugin widgets"), 20, FluentUi.Foreground);
+                heading.FontWeight = FontWeights.SemiBold;
+                title.Children.Add(heading);
+                top.Children.Add(title);
                 TextBlock hint = Text(indicator ? UiLanguage.T("Выберите включённый плагин и загрузите его индикаторы.", "Choose an enabled plugin and load its indicators.") : UiLanguage.T("Выберите включённый плагин и загрузите список его виджетов.", "Choose an enabled plugin and load its widgets."), 12, MutedBrush);
                 hint.TextWrapping = TextWrapping.Wrap;
                 hint.Margin = new Thickness(0, 6, 0, 10); top.Children.Add(hint);
-                ComboBox packages = new ComboBox { MinHeight = 32, IsEnabled = false };
-                FluentUi.StyleComboBox(packages);
-                top.Children.Add(packages);
+                DockPanel selection = new DockPanel { LastChildFill = true };
+                top.Children.Add(selection);
+                ComboBox packages = new ComboBox { MinHeight = 32, IsEnabled = false, Tag = "PluginWidgetPackages" };
+                AutomationProperties.SetName(packages, UiLanguage.T("Плагин", "Plugin"));
                 Button load = ActionButton(indicator ? UiLanguage.T("Загрузить индикаторы", "Load indicators") : UiLanguage.T("Загрузить виджеты", "Load widgets"), false);
-                load.Margin = new Thickness(0, 8, 0, 8); load.IsEnabled = false;
-                top.Children.Add(load);
+                load.Margin = new Thickness(8, 0, 0, 0); load.IsEnabled = false;
+                load.Tag = "PluginWidgetLoad";
+                DockPanel.SetDock(load, Dock.Right);
+                selection.Children.Add(load); selection.Children.Add(packages);
                 TextBlock status = Text(UiLanguage.T("Поиск установленных плагинов…", "Searching installed plugins…"), 12, MutedBrush);
-                status.TextWrapping = TextWrapping.Wrap; status.Margin = new Thickness(0, 0, 0, 8);
+                status.TextWrapping = TextWrapping.Wrap; status.Margin = new Thickness(0, 8, 0, 6);
+                status.Tag = "PluginWidgetStatus:loading-packages";
                 top.Children.Add(status);
+                Action<string, string> showStatus = delegate(string state, string message)
+                {
+                    status.Tag = "PluginWidgetStatus:" + state;
+                    status.Text = message;
+                    status.Foreground = state == "error" ? FluentUi.Amber : FluentUi.Secondary;
+                };
                 StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
                 DockPanel.SetDock(buttons, Dock.Bottom); layout.Children.Add(buttons);
                 Button add = ActionButton(UiLanguage.T("Добавить", "Add"), true); add.IsEnabled = false;
@@ -3113,7 +3130,9 @@ namespace AppShelf
                 close.IsCancel = true;
                 close.Click += delegate { dialog.Close(); };
                 buttons.Children.Add(close); buttons.Children.Add(add);
-                ListBox widgets = new ListBox { Margin = new Thickness(0, 0, 0, 10) };
+                ListBox widgets = new ListBox { Margin = new Thickness(0, 0, 0, 8), Tag = "PluginWidgetResults" };
+                AutomationProperties.SetName(widgets, indicator ? UiLanguage.T("Индикаторы", "Indicators") : UiLanguage.T("Виджеты", "Widgets"));
+                FluentUi.StyleBottomPanelInputs(packages, widgets);
                 layout.Children.Add(widgets);
                 PluginWidgetSnapshot snapshot = null;
                 InstalledPlugin selected = null;
@@ -3123,7 +3142,7 @@ namespace AppShelf
                 {
                     snapshot = null; selected = null; widgets.Items.Clear(); add.IsEnabled = false;
                     load.IsEnabled = !busy && packages.SelectedItem != null;
-                    if (load.IsEnabled) status.Text = UiLanguage.T("Загрузка виджетов может запустить выбранный плагин.", "Loading widgets may start the selected plugin.");
+                    if (load.IsEnabled) showStatus("awaiting-load", UiLanguage.T("Загрузка может запустить выбранный плагин.", "Loading may start the selected plugin."));
                 };
                 widgets.SelectionChanged += delegate { add.IsEnabled = !busy && snapshot != null && widgets.SelectedItem != null; };
                 dialog.Loaded += async delegate
@@ -3144,11 +3163,11 @@ namespace AppShelf
                         packages.IsEnabled = packages.Items.Count > 0;
                         if (packages.Items.Count > 0)
                         {
-                            packages.SelectedIndex = 0; status.Text = UiLanguage.T("Загрузка виджетов может запустить выбранный плагин.", "Loading widgets may start the selected plugin.");
+                            packages.SelectedIndex = 0;
                         }
-                        else status.Text = UiLanguage.T("Нет включённых плагинов с поддержкой виджетов.", "No enabled plugins support widgets.");
+                        else showStatus("empty-packages", UiLanguage.T("Нет включённых плагинов с поддержкой виджетов.", "No enabled plugins support widgets."));
                     }
-                    catch (Exception error) { ConfigStore.Log(error); if (!closed) status.Text = UiLanguage.T("Не удалось получить список плагинов.", "Could not get plugin list."); }
+                    catch (Exception error) { ConfigStore.Log(error); if (!closed) showStatus("error", UiLanguage.T("Не удалось получить список плагинов.", "Could not get plugin list.")); }
                 };
                 load.Click += async delegate
                 {
@@ -3156,7 +3175,7 @@ namespace AppShelf
                     if (busy || choice == null) return;
                     busy = true; packages.IsEnabled = load.IsEnabled = add.IsEnabled = false;
                     widgets.Items.Clear(); snapshot = null; selected = (InstalledPlugin)choice.Tag;
-                    status.Text = UiLanguage.T("Загрузка…", "Loading…");
+                    showStatus("loading", UiLanguage.T("Загрузка…", "Loading…"));
                     try
                     {
                         PluginWidgetSnapshot result = await GetPluginRuntime().ReadWidgetSnapshotAsync(selected.Id, selected.Manifest.Version, true);
@@ -3165,11 +3184,13 @@ namespace AppShelf
                         foreach (PluginWidget widget in result.Widgets)
                             if ((indicator ? widget.Kind == "indicator" : widget.Kind == "card" || widget.Kind == "tile") && !_pluginWidgets.Contains(selected.Id, widget.Id))
                                 widgets.Items.Add(new ListBoxItem { Content = Text(widget.Title, 13, WhiteBrush), Tag = widget.Id });
-                        status.Text = widgets.Items.Count == 0 ? (indicator ? UiLanguage.T("Нет доступных новых индикаторов.", "No new indicators available.") : UiLanguage.T("Нет доступных новых карточек или плиток.", "No new cards or tiles available.")) :
-                            indicator ? UiLanguage.T("Выберите индикатор для нижней панели.", "Select an indicator for the bottom panel.") : UiLanguage.T("Выберите виджет для рабочего пространства.", "Select a widget for the workspace.");
+                        showStatus(widgets.Items.Count == 0 ? "empty" : "ready",
+                            widgets.Items.Count == 0
+                                ? (indicator ? UiLanguage.T("Нет доступных новых индикаторов.", "No new indicators available.") : UiLanguage.T("Нет доступных новых карточек или плиток.", "No new cards or tiles available."))
+                                : (indicator ? UiLanguage.T("Выберите индикатор для нижней панели.", "Select an indicator for the bottom panel.") : UiLanguage.T("Выберите виджет для рабочего пространства.", "Select a widget for the workspace.")));
                         if (widgets.Items.Count > 0) widgets.SelectedIndex = 0;
                     }
-                    catch (Exception error) { ConfigStore.Log(error); if (!closed) status.Text = UiLanguage.T("Не удалось загрузить виджеты. Проверьте состояние плагина и повторите попытку.", "Could not load widgets. Check the plugin status and retry."); }
+                    catch (Exception error) { ConfigStore.Log(error); if (!closed) showStatus("error", UiLanguage.T("Не удалось загрузить виджеты. Проверьте состояние плагина и повторите попытку.", "Could not load widgets. Check the plugin status and retry.")); }
                     finally
                     {
                         busy = false;
