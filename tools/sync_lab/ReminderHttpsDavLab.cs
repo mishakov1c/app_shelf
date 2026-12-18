@@ -34,7 +34,40 @@ public static class ReminderHttpsDavLab
         if (!ok) throw new InvalidDataException(label);
     }
 
-    public static void Run(string testHome, string input, string certFile, string digest, bool paired)
+    // Controlled test-service outage only. The same fixture process, memory,
+    // certificate and reference binding survive both sides of the outage.
+    private static ReminderSyncEnvelope ExerciseFixtureOutage(string path,string flag,
+        ReminderSyncClient client,SqliteReminderStore store,string occurrence)
+    {
+        var before=store.ReadPendingChanges(2);
+        Check(before.Count==1&&before[0].Collection=="reminder_occurrences"&&
+            before[0].RecordId==occurrence,"Expected one durable occurrence before the outage.");
+        byte[] ownership=Encoding.ASCII.GetBytes(Guid.NewGuid().ToString("N"));
+        bool unavailable=false;
+        using(var file=new FileStream(flag,FileMode.CreateNew,FileAccess.Write,FileShare.Read))
+        {
+            file.Write(ownership,0,ownership.Length);
+            file.Flush(true);
+            try { client.Synchronize(); }
+            catch(IOException e) { unavailable=String.Equals(e.Message,"WebDAV HTTP 503.",StringComparison.Ordinal); }
+            finally
+            {
+                file.Dispose();
+                var entry=new FileInfo(flag);
+                if (!entry.Exists||(entry.Attributes&FileAttributes.ReparsePoint)!=0||
+                    entry.Length!=ownership.Length||!File.ReadAllBytes(flag).SequenceEqual(ownership))
+                    throw new InvalidDataException("Fixture outage marker lost its ownership.");
+                File.Delete(flag);
+            }
+        }
+        var queued=new SqliteReminderStore(path).ReadPendingChanges(2);
+        Check(unavailable&&queued.Count==1&&before[0].SameEnvelope(queued[0]),
+            "Server outage was not observed, discarded or changed the durable outbox.");
+        Console.WriteLine("PASS fixture service outage: protected HTTPS 503, same pending occurrence after reopening SQLite.");
+        return queued[0];
+    }
+
+    public static void Run(string testHome, string input, string certFile, string digest, bool paired,bool outage)
     {
         Check(ConfigStore.DirectoryPath == Path.Combine(testHome, "AppShelf"), "Unexpected data root.");
         const string endpoint = "https://127.0.0.1:8443/sync-lab/";
@@ -132,13 +165,27 @@ public static class ReminderHttpsDavLab
             row.MovedByUser = false;
             row.RecordTimeChange("snoozed", Move, new DateTime(2027, 2, 28, 16, 11, 0));
             store.Save(doc);
+            ReminderSyncEnvelope pending=null;
+            if(outage)
+            {
+                string flag=Path.Combine(Path.GetDirectoryName(certFile),"fixture-offline.flag");
+                pending=ExerciseFixtureOutage(db,flag,client,store,id);
+                Check(dav.ListNames().Count==3&&map.Files.All(x=>dav.Read(x.Key)==Utf8.GetString(Convert.FromBase64String(x.Value))),
+                    "Unavailable server changed immutable inputs before reconnect.");
+                store=new SqliteReminderStore(db);
+                client=new ReminderSyncClient(store,dav);
+            }
             var upload = client.Synchronize();
             Check(upload.Uploaded == 1 && upload.ConflictCount == 0 && !store.HasPendingChanges(), "Expected exactly one acknowledged upload");
             var names = dav.ListNames();
             Check(names.Count == 4 && map.Files.All(x => dav.Read(x.Key) == Utf8.GetString(Convert.FromBase64String(x.Value))),
                 "Existing objects changed");
             var answerName = names.Single(n => !map.Files.ContainsKey(n));
-            var answer = ReminderSlotAction.Decode(ReminderSyncEnvelope.Decode(answerName, dav.Read(answerName)));
+            string answerBytes=dav.Read(answerName);
+            var uploaded=ReminderSyncEnvelope.Decode(answerName,answerBytes);
+            Check(!outage||(answerName==pending.ObjectName()&&pending.SameEnvelope(uploaded)&&pending.Encode()==answerBytes),
+                "Reconnect did not publish the exact durable pending bytes.");
+            var answer = ReminderSlotAction.Decode(uploaded);
             Check(answer != null && answer.Id == id && answer.State == "snoozed" && answer.Effective == Snooze &&
                 answer.BaseDevice == movedEnvelope.DeviceId && answer.BaseCounter == movedEnvelope.Counter.ToString(CultureInfo.InvariantCulture),
                 "Wrong actual causal reply");

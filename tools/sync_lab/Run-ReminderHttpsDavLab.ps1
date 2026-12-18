@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory=$true)][string]$LabDigest,
     [switch]$Paired,
     [string]$LabRoot,
-    [switch]$CiReplay
+    [switch]$CiReplay,
+    [switch]$FixtureOutage
 )
 $ErrorActionPreference='Stop'
 if ($PSVersionTable.PSEdition -eq 'Core' -or
@@ -61,8 +62,8 @@ try {
     $result=$provider.CompileAssemblyFromSource($options,[string[]]$sources)
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }
     $inputPath=Join-Path $root 'tests/fixtures/reminder-pair/android-to-windows.json'
-    $run=[Delegate]::CreateDelegate([Action[string,string,string,string,bool]],$result.CompiledAssembly.GetType('ReminderHttpsDavLab').GetMethod('Run'))
-    $run.Invoke([string]$testHome,[string]$inputPath,[string]$cert,[string]$LabDigest,[bool]($Paired -or $CiReplay))
+    $run=[Delegate]::CreateDelegate([Action[string,string,string,string,bool,bool]],$result.CompiledAssembly.GetType('ReminderHttpsDavLab').GetMethod('Run'))
+    $run.Invoke([string]$testHome,[string]$inputPath,[string]$cert,[string]$LabDigest,[bool]($Paired -or $CiReplay),[bool]$FixtureOutage)
 } finally {
     $provider.Dispose()
     $env:APPSHELF_TEST_DATA=$previous

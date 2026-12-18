@@ -1,7 +1,7 @@
 name: Windows isolated reminder HTTPS lab
 on:
   push:
-    branches: [test/reminder-https-paired-lab-20261218]
+    branches: [test/reminder-https-outage-lab-20261218]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [static-fixture, live-consume-contract]
+        scenario: [live-consume-outage-contract]
     steps:
       - uses: actions/checkout@v5
       - name: Synthetic fixture conformance and actual Windows sync
@@ -36,8 +36,9 @@ jobs:
           $digest=(Get-FileHash -Algorithm SHA256 -LiteralPath $der).Hash
           # Generated paths remain under the controlled runner temp directory.
           $script=Join-Path $tool 'webdav_fixture.py'
+          $flag=Join-Path $tls 'fixture-offline.flag'
           $job=Start-Process -PassThru -WindowStyle Hidden python.exe -ArgumentList @('-B', ('"'+$script+'"'), '--port', '8443',
-            '--cert', ('"'+$pem+'"'), '--key', ('"'+$key+'"'))
+            '--cert', ('"'+$pem+'"'), '--key', ('"'+$key+'"'), '--offline-flag', ('"'+$flag+'"'))
           try {
             $ready=$false
             foreach($attempt in 1..40) {
@@ -48,10 +49,10 @@ jobs:
             }
             if (!$ready) { throw 'Synthetic HTTPS server did not start.' }
             $runArgs=@('-NoProfile','-NonInteractive','-STA','-File',(Join-Path $tool 'Run-ReminderHttpsDavLab.ps1'),'-LabDer',$der,'-LabDigest',$digest)
-            if ($env:LAB_SCENARIO -eq 'live-consume-contract') {
+            if ($env:LAB_SCENARIO -eq 'live-consume-outage-contract') {
               python -B (Join-Path $tool 'seed_pair_replay.py') (Join-Path $PWD 'tests/fixtures/reminder-pair/android-to-windows.json') (Join-Path $tls 'lab-ca.pem')
               if ($LASTEXITCODE) { throw 'Controlled replay seed failed.' }
-              $runArgs+= '-CiReplay'
+              $runArgs+= @('-CiReplay','-FixtureOutage')
             }
             powershell.exe @runArgs
             if ($LASTEXITCODE) { throw 'AppShelf isolated HTTPS/SQLite test failed.' }

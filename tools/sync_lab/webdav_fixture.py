@@ -3,6 +3,7 @@ import argparse
 import base64
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 import re
 import socket
 import ssl
@@ -67,6 +68,9 @@ class Handler(BaseHTTPRequestHandler):
             if not hmac.compare_digest(supplied.encode("latin1"), expected.encode("ascii")):
                 self.send_bytes(401, extra={"WWW-Authenticate": 'Basic realm="synthetic-sync-lab"'})
                 return False
+        if self.server.offline_flag is not None and self.server.offline_flag.is_file():
+            self.send_bytes(503)
+            return False
         return True
 
     def log_message(self, *unused):
@@ -228,8 +232,9 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port=8443, state=None, tls=None, fixture_auth=False):
+    def __init__(self, port=8443, state=None, tls=None, fixture_auth=False, offline_flag=None):
         self.fixture_auth = fixture_auth
+        self.offline_flag = offline_flag
         self.state = state or State()
         super().__init__(("127.0.0.1", port), Handler)
         if tls is not None:
@@ -247,11 +252,17 @@ def main():
     parser.add_argument("--key", required=True)
     parser.add_argument("--ignore-put-condition", action="store_true")
     parser.add_argument("--drop-move-response-once", action="store_true")
+    parser.add_argument("--offline-flag", type=Path)
     args = parser.parse_args()
+    if args.offline_flag is not None:
+        if (args.offline_flag.name != "fixture-offline.flag" or
+                args.offline_flag.parent.resolve() != Path(args.cert).resolve().parent or
+                args.offline_flag.exists() or args.offline_flag.is_symlink()):
+            parser.error("outage flag must be absent and beside the fresh fixture certificate")
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(args.cert, args.key)
-    with Server(args.port, State(args.ignore_put_condition, args.drop_move_response_once), tls, fixture_auth=True) as server:
+    with Server(args.port, State(args.ignore_put_condition, args.drop_move_response_once), tls, fixture_auth=True, offline_flag=args.offline_flag) as server:
         print("Synthetic WebDAV listening on HTTPS loopback port " + str(server.server_port), flush=True)
         server.serve_forever()
 
