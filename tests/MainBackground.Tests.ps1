@@ -390,6 +390,9 @@ public static class BackgroundTests
         MainWindow w = Open();
         try
         {
+            // CI runs on a 1024-wide synthetic desktop. Test a genuinely wide
+            // DIP layout independently of Win32's maximum tracked window size.
+            Content(w).LayoutTransform = new ScaleTransform(0.75, 0.75);
             w.Width = 1350; w.Height = 650; w.UpdateLayout(); Drain();
             StackPanel host = (StackPanel)Get(w, "_mainHeaderGroupHost");
             Grid reservation = (Grid)Get(w, "_mainHeaderSearchReservation");
@@ -417,7 +420,15 @@ public static class BackgroundTests
             Assert(box.Right <= searchBox.Left + 0.5 && box.Top < searchBox.Bottom,
                 "Actual group sits below or overlaps the reserved upper search field");
             typeof(MainWindow).GetMethod("SetMainHeaderGroup", Private).Invoke(w, new object[] { second });
-            Until(delegate { return host.Children.Count == 2; }, "two real groups in the free central area");
+            w.UpdateLayout();
+            var desiredHeaderWidths = (List<double>)Get(w, "_mainHeaderRequestedWidths");
+            Grid middleHeader = (Grid)Get(w, "_mainHeaderMiddle");
+            string geometry = String.Format("central {0:0.0} DIP, reserve {1:0.0}, requested [{2}], mounted {3}",
+                middleHeader.ActualWidth, reservation.ActualWidth, String.Join(", ", desiredHeaderWidths), host.Children.Count);
+            Assert(desiredHeaderWidths.Count == 2 &&
+                middleHeader.ActualWidth - reservation.ActualWidth >= desiredHeaderWidths[0] + 8 + desiredHeaderWidths[1],
+                "Wide fixture must offer space for two whole groups: " + geometry);
+            Until(delegate { return host.Children.Count == 2; }, "two real groups in the free central area: " + geometry);
             w.UpdateLayout();
             Rect firstGroupBounds = ((Border)host.Children[0]).TransformToAncestor(Content(w)).TransformBounds(new Rect(((Border)host.Children[0]).RenderSize));
             Rect secondGroupBounds = ((Border)host.Children[1]).TransformToAncestor(Content(w)).TransformBounds(new Rect(((Border)host.Children[1]).RenderSize));
@@ -425,6 +436,7 @@ public static class BackgroundTests
             Assert(firstGroupBounds.Right <= secondGroupBounds.Left + 0.5 && secondGroupBounds.Right <= reservedSearchBounds.Left + 0.5,
                 "Two real header groups collide with each other or the search reservation");
             MainUiProof(Content(w), "main-top-center-group");
+            Content(w).LayoutTransform = Transform.Identity;
             w.Width = w.MinWidth;
             Until(delegate { return host.Children.Count == 0; }, "narrow window fallback to body");
             Assert(Controls<Button>(Content(w)).FindAll(b => b.Tag is AppItem).Count == 2,
@@ -433,6 +445,7 @@ public static class BackgroundTests
             Assert(stored.MainHeaderGroups != null && stored.MainHeaderGroups.Contains(name) && stored.CanvasPositions[key].X == 1 &&
                 stored.CanvasPositions[key].Y == 3 && stored.CanvasPositions[key].Width == 10,
                 "Narrow fallback changed explicit intent or persisted body coordinates");
+            Content(w).LayoutTransform = new ScaleTransform(0.75, 0.75);
             w.Width = 1350;
             Until(delegate { return host.Children.Count == 2; }, "wide window restores both upper groups");
             typeof(MainWindow).GetMethod("SetMainHeaderGroup", Private).Invoke(w, new object[] { name });
