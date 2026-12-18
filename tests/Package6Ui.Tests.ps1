@@ -89,6 +89,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.Serialization.Json;
 using System.Windows;
@@ -637,8 +638,8 @@ public static class Package6Tests
                 SelectMusic(w, "Музыка — строка"); SelectMusic(w, "Музыка — карточка");
                 Assert(reads == 0 && session.Reads == 1, "Text-only layouts opened artwork or refetched the track");
                 SelectMusic(w, "Музыка — с обложкой");
-                Assert(ws.CanvasCards().Count == 1 && ws.CaptureLayout()[0].Widgets.Count == 3 &&
-                    ws.CaptureLayout()[0].Widgets[2].Row >= 2, "Third music card did not grow the existing group");
+                Assert(ws.CanvasCards().Count == 2 && ws.CaptureLayout()[0].Widgets.Count == 2 &&
+                    ws.CaptureLayout()[1].Widgets.Count == 1, "Music cards lost their own slots");
                 Click(ButtonNamed(w, "+  Добавить"));
                 foreach (string id in CoreWidgetSource.MusicWidgets) {
                     MenuItem choice = Menu(Menu(AddMenu, "Встроенный виджет"), CoreWidgetSource.MusicName(id));
@@ -1034,7 +1035,7 @@ public static class Package6Tests
             StackPanel body = (StackPanel)group.Child;
             DockPanel header = (DockPanel)body.Children[0];
             Grid cells = (Grid)body.Children[1];
-            TextBlock heading = (TextBlock)header.Children[2];
+            TextBlock heading = header.Children.OfType<TextBlock>().Single();
             Button toggle = (Button)header.Children[0];
             Action<string, bool> expectTitle = delegate(string caption, bool visible) {
                 Assert(heading.Text == caption && Object.Equals(heading.ToolTip, caption) &&
@@ -1507,6 +1508,11 @@ public static class Package6Tests
         var snapshot=new PluginWidgetSnapshot { ProcessId=42,Widgets=descriptors.ToArray() };
         for(int i=0;i<32;i++) Assert(ws.Add(pid,"1.0.0",snapshot,"demo"+i),"Group failed to add widget "+i);
         Assert(!ws.Add(pid,"1.0.0",snapshot,"demo32"),"Global widget safety budget removed");
+        var defaultLayout=ws.CaptureLayout();
+        Assert(defaultLayout.Count==32 && defaultLayout.TrueForAll(g=>g.Widgets.Count==1),
+            "Global Add changed the default distribution of full widgets");
+        for(int i=1;i<32;i++) Assert(ws.MoveWidget(pid,"demo"+i,defaultLayout[0].Number,2*i,0,true),
+            "Could not grow an explicitly selected group with widget "+i);
         var layout=ws.CaptureLayout();
         Assert(layout.Count==1&&layout[0].Widgets.Count==32&&layout[0].Widgets[31].Row==62,
             "Full-span cards did not expand one group through the global existing budget");
@@ -1530,8 +1536,8 @@ public static class Package6Tests
         second.Widgets.RemoveRange(1,second.Widgets.Count-1);
         second.Widgets[0].Row=0;
         ws.RestoreLayout(new List<PluginWidgetGroupConfig> { first,second });
-        Assert(!ws.MoveWidget(pid,"demo0",first.Number,1,0,true),
-            "A span overlapping two parked widgets must not partially displace either");
+        Assert(!ws.MoveWidget(pid,"demo0",first.Number,1,0),
+            "A non-drag placement must still reject overlap");
         Assert(ws.MoveWidget(pid,"demo0",first.Number,6,0,true),
             "Could not reorder an occupied, compatible slot by the drag drop path");
         Assert(ws.MoveWidget(pid,"demo1",second.Number,0,0,true),
@@ -1550,6 +1556,61 @@ public static class Package6Tests
         Assert(persisted.Count==6&&persisted[0].WidgetId=="demo3"&&persisted[3].Row==6&&
             persisted[5].WidgetId=="demo1"&&persisted[5].Row==10&&persisted.TrueForAll(p=>p.Size=="full"),
             "A new workspace did not recover recorded order, sizes and positions from disk");
+    }
+
+    private static string WidgetLocations(PluginWidgetGroupConfig group)
+    {
+        return String.Join("|",group.Widgets.Select(w=>w.WidgetId+":"+w.Size+":"+w.Row+":"+w.Column));
+    }
+
+    private static void MixedWidgetReflow()
+    {
+        string pid="test.group";
+        var ws=GroupFixtureWorkspace();
+        var items=new[] {
+            new PluginWidgetPlacementConfig { PluginId=pid, Version="1.0.0", WidgetId="first", Title="First", Size="quarter", Row=0, Column=0 },
+            new PluginWidgetPlacementConfig { PluginId=pid, Version="1.0.0", WidgetId="anchor", Title="Anchor", Size="half-vertical", Row=0, Column=1 },
+            new PluginWidgetPlacementConfig { PluginId=pid, Version="1.0.0", WidgetId="suffix", Title="Suffix", Size="quarter", Row=1, Column=0 },
+            new PluginWidgetPlacementConfig { PluginId=pid, Version="1.0.0", WidgetId="mover", Title="Mover", Size="full", Row=6, Column=0 },
+            new PluginWidgetPlacementConfig { PluginId=pid, Version="1.0.0", WidgetId="incoming", Title="Incoming", Size="half-horizontal", Row=0, Column=0 },
+            new PluginWidgetPlacementConfig { PluginId=pid, Version="1.0.0", WidgetId="source-parked", Title="Parked", Size="quarter", Row=5, Column=1 },
+            new PluginWidgetPlacementConfig { PluginId=pid, Version="1.0.0", WidgetId="other", Title="Other", Size="quarter", Row=9, Column=1 }
+        };
+        var layout=new List<PluginWidgetGroupConfig> {
+            new PluginWidgetGroupConfig { Number=1, Title="Mixed", Zone="top-left", Widgets=items.Take(4).ToList() },
+            new PluginWidgetGroupConfig { Number=2, Title="Origin", Zone="top-right", Widgets=items.Skip(4).Take(2).ToList() },
+            new PluginWidgetGroupConfig { Number=3, Title="Untouched", Zone="middle-left", Widgets=items.Skip(6).ToList() }
+        };
+        ws.RestoreLayout(layout);
+        Assert(ws.MoveWidget(pid,"mover",1,1,0,true),"Same-group mixed occupied insertion failed");
+        var current=ws.CaptureLayout();
+        Assert(WidgetLocations(current[0])=="first:quarter:0:0|mover:full:1:0|anchor:half-vertical:3:0|suffix:quarter:3:1",
+            "Mixed insertion did not preserve prefix, spans or destination order: "+WidgetLocations(current[0]));
+        Assert(ws.MoveWidget(pid,"incoming",1,3,0,true),"Cross-group mixed occupied insertion failed");
+        current=ws.CaptureLayout();
+        Assert(WidgetLocations(current[0])=="first:quarter:0:0|mover:full:1:0|incoming:half-horizontal:3:0|anchor:half-vertical:4:0|suffix:quarter:4:1" &&
+            WidgetLocations(current[1])=="source-parked:quarter:5:1" &&
+            WidgetLocations(current[2])=="other:quarter:9:1","Cross-group reflow changed the source or an unrelated group");
+        PluginWidgetGroupConfig.Validate(current);
+        var fresh=GroupFixtureWorkspace();
+        ConfigStore.Save(new AppConfig { GroupingEnabled=true,WidgetGroups=current });
+        fresh.RestoreLayout(Load().WidgetGroups);
+        Assert(String.Join(";",fresh.CaptureLayout().Select(WidgetLocations))==String.Join(";",current.Select(WidgetLocations)),
+            "Mixed positions did not persist");
+
+        // A terminal occupied target at the row bound leaves no space for
+        // the suffix. Neither group may be mutated by the rejected plan.
+        layout[0].Widgets=items.Take(1).Concat(new[] {
+            new PluginWidgetPlacementConfig { PluginId=pid, Version="1.0.0", WidgetId="terminal", Title="Terminal", Size="full", Row=62, Column=0 }
+        }).ToList();
+        layout[1].Widgets=new List<PluginWidgetPlacementConfig> {
+            new PluginWidgetPlacementConfig { PluginId=pid, Version="1.0.0", WidgetId="rollback", Title="Rollback", Size="quarter", Row=5, Column=0 },
+            items[5]
+        };
+        ws.RestoreLayout(layout);
+        var before=String.Join(";",ws.CaptureLayout().Select(WidgetLocations));
+        Assert(!ws.MoveWidget(pid,"rollback",1,63,0,true) &&
+            String.Join(";",ws.CaptureLayout().Select(WidgetLocations))==before,"Rejected mixed drop partially mutated a group");
     }
 
     private static void MainGroupInteractionEvidence()
@@ -1580,6 +1641,15 @@ public static class Package6Tests
             var workspace=(PluginWidgetWorkspace)Get(w,"_pluginWidgets");
             foreach(string id in new[] { CoreWidgetSource.Weather,CoreWidgetSource.Pomodoro,CoreWidgetSource.Tabata,CoreWidgetSource.Reminders })
                 Assert(workspace.AddCore(id),"Missing real built-in group widget "+id);
+            var defaultGroups=workspace.CaptureLayout();
+            int target=defaultGroups[0].Number;
+            int nextRow=defaultGroups[0].Widgets.Max(p=>p.Row+((p.Size=="full"||p.Size=="half-vertical")?2:1));
+            foreach(var placement in defaultGroups.Skip(1).SelectMany(g=>g.Widgets))
+            {
+                Assert(workspace.MoveWidget(placement.SourceId,placement.WidgetId,target,nextRow,0,true),
+                    "Could not move real built-in into the selected group");
+                nextRow+=placement.Size=="full"||placement.Size=="half-vertical"?2:1;
+            }
             Drain(); w.UpdateLayout();
             var cards=workspace.CanvasCards();
             Assert(cards.Count==1&&workspace.CaptureLayout()[0].Widgets.Count==4,"Built-ins exceeded the old two-row group");
@@ -1681,6 +1751,7 @@ public static class Package6Tests
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"), "Isolation failed");
         Application app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown; FluentUi.Install(app);
         Case("main widget groups grow past two rows, swap safely and restore spatial order", WidgetGroupGrowthAndOrder);
+        Case("mixed widget drop insertion, geometry, persistence and atomic rejection", MixedWidgetReflow);
         Case("main group header, real collapse, hover-only resize overlay and narrow WPF", MainGroupInteractionEvidence);
         Case("widget groups use four nonoverlapping sizes and independent lifecycle", delegate {
             PluginRuntimeState running = new PluginRuntimeState { Status = "running", Version = "1.0.0", ProcessId = 42 };
@@ -1808,7 +1879,7 @@ public static class Package6Tests
             Assert(left.Children.Count == 2 && Object.ReferenceEquals(left.Children[0], ordinary), "Widget did not share app zone");
             Border group = (Border)left.Children[1];
             DockPanel header = (DockPanel)((StackPanel)group.Child).Children[0];
-            TextBlock heading = (TextBlock)header.Children[2];
+            TextBlock heading = header.Children.OfType<TextBlock>().Single();
             Button collapseButton = (Button)header.Children[0];
             Grid cells = (Grid)((StackPanel)group.Child).Children[1];
             StackPanel root = new StackPanel(); root.Children.Add(left); root.Children.Add(right);

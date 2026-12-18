@@ -2,6 +2,7 @@
 // This class has no storage, polling, process launch or placement responsibilities.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Globalization;
 using System.Threading.Tasks;
 using System.Windows;
@@ -841,26 +842,97 @@ namespace AppShelf
                 FindSpaceWithin(entry.Group, size, entry, rows, out row, out column);
         }
 
-        private bool PlanDrop(Placement mover, WidgetGroup destination, int row, int column, out Placement displaced)
+        private sealed class DropCell
         {
-            displaced = null;
+            internal Placement Placement;
+            internal WidgetGroup Group;
+            internal int Row, Column;
+        }
+
+        private static int CellOrder(int row, int column) { return row * GridColumns + column; }
+
+        private bool PlanDrop(Placement mover, WidgetGroup destination, int row, int column,
+            out List<DropCell> plan, Placement hit = null)
+        {
+            plan = null;
             if (mover == null || mover.Group == null || destination == null || row < 0 || column < 0 ||
-                row > MaxRows - Rows(mover.Size) || column > GridColumns - Columns(mover.Size) ||
-                (mover.Group == destination && mover.Row == row && mover.Column == column)) return false;
-            foreach (Placement other in entries)
+                row > MaxRows - Rows(mover.Size) || column > GridColumns - Columns(mover.Size)) return false;
+            if (mover.Group == destination && mover.Row == row && mover.Column == column && hit == null) return false;
+            List<Placement> collided = entries.FindAll(other => other != mover && other.Group == destination &&
+                Intersects(other, row, column, Rows(mover.Size), Columns(mover.Size)));
+            if (collided.Count == 0 && hit == null)
             {
-                if (other == mover || other.Group != destination ||
-                    !Intersects(other, row, column, Rows(mover.Size), Columns(mover.Size))) continue;
-                if (displaced != null) return false;
-                displaced = other;
+                plan = new List<DropCell> { new DropCell { Placement = mover, Group = destination, Row = row, Column = column } };
+                return true;
             }
-            if (displaced == null) return true;
-            // Exchange just one compatible occupant. Validate both placements
-            // before changing either one, including same-group final overlap.
-            if (!CanOccupy(mover.Group, displaced.Size, mover, mover.Row, mover.Column, displaced)) return false;
-            return mover.Group != destination ||
-                mover.Row + Rows(displaced.Size) <= row || row + Rows(mover.Size) <= mover.Row ||
-                mover.Column + Columns(displaced.Size) <= column || column + Columns(mover.Size) <= mover.Column;
+            if (collided.Count == 1 && (hit == null || hit == collided[0]))
+            {
+                Placement displaced = collided[0];
+                if (CanOccupy(mover.Group, displaced.Size, mover, mover.Row, mover.Column, displaced) &&
+                    (mover.Group != destination ||
+                        mover.Row + Rows(displaced.Size) <= row || row + Rows(mover.Size) <= mover.Row ||
+                        mover.Column + Columns(displaced.Size) <= column || column + Columns(mover.Size) <= mover.Column))
+                {
+                    plan = new List<DropCell> {
+                        new DropCell { Placement = mover, Group = destination, Row = row, Column = column },
+                        new DropCell { Placement = displaced, Group = mover.Group, Row = mover.Row, Column = mover.Column }
+                    };
+                    return true;
+                }
+            }
+            // Insert ahead of the card deliberately hit (or earliest overlapped
+            // card for a grid-cell target). Keep the destination prefix parked;
+            // reflow only its suffix in strict row-major order. The source group
+            // keeps its existing positions, except for the departed widget.
+            Placement anchor = hit ?? collided.OrderBy(p => CellOrder(p.Row, p.Column)).First();
+            List<Placement> ordered = entries.Where(p => p != mover && p.Group == destination)
+                .OrderBy(p => CellOrder(p.Row, p.Column)).ToList();
+            int before = ordered.IndexOf(anchor);
+            if (before < 0) return false;
+            int cursor = CellOrder(anchor.Row, anchor.Column);
+            // A right-column anchor leaves the left cell available for a full
+            // span only when no parked widget starts on this row.
+            if (Columns(mover.Size) == GridColumns && anchor.Column != 0 &&
+                (before == 0 || ordered[before - 1].Row < anchor.Row))
+                cursor = CellOrder(anchor.Row, 0);
+            bool[,] occupied = new bool[MaxRows, GridColumns];
+            for (int i = 0; i < before; i++)
+                MarkDropArea(occupied, ordered[i], ordered[i].Row, ordered[i].Column);
+            ordered.Insert(before, mover);
+            List<DropCell> reflow = new List<DropCell>();
+            for (int i = before; i < ordered.Count; i++)
+            {
+                Placement part = ordered[i];
+                int h = Rows(part.Size), w = Columns(part.Size);
+                bool placed = false;
+                for (; cursor < MaxRows * GridColumns; cursor++)
+                {
+                    int r = cursor / GridColumns, c = cursor % GridColumns;
+                    if (r > MaxRows - h || c > GridColumns - w) continue;
+                    bool free = true;
+                    for (int y = r; y < r + h; y++)
+                        for (int x = c; x < c + w; x++)
+                            free &= !occupied[y, x];
+                    if (!free) continue;
+                    MarkDropArea(occupied, part, r, c);
+                    if (part.Group != destination || part.Row != r || part.Column != c)
+                        reflow.Add(new DropCell { Placement = part, Group = destination, Row = r, Column = c });
+                    cursor++;
+                    placed = true;
+                    break;
+                }
+                if (!placed) return false;
+            }
+            if (reflow.Count == 0) return false;
+            plan = reflow;
+            return true;
+        }
+
+        private static void MarkDropArea(bool[,] occupied, Placement part, int row, int column)
+        {
+            for (int r = row; r < row + Rows(part.Size); r++)
+                for (int c = column; c < column + Columns(part.Size); c++)
+                    occupied[r, c] = true;
         }
 
         // Row heights can differ for a flexible built-in widget. Use the real
@@ -1019,9 +1091,9 @@ namespace AppShelf
                 data.GetDataPresent(WidgetDragFormat) && Object.Equals(data.GetData(WidgetDragFormat), DragKey(draggingWidget));
         }
 
-        private bool WidgetDropTarget(DragEventArgs e, out WidgetGroup group, out int row, out int column)
+        private bool WidgetDropTarget(DragEventArgs e, out WidgetGroup group, out int row, out int column, out List<DropCell> plan)
         {
-            group = null; row = column = 0;
+            group = null; row = column = 0; plan = null;
             if ((board == null && !canvasAttached) || !canEdit() || !IsWidgetDrag(e.Data)) return false;
             DependencyObject node = e.OriginalSource as DependencyObject;
             while (node != null)
@@ -1040,10 +1112,25 @@ namespace AppShelf
             if (point.X < 0 || point.Y < 0 || point.X > group.Cells.ActualWidth || point.Y > group.Cells.ActualHeight)
                 return false;
             int visible = DisplayRows(group);
-            row = Math.Min(visible - Rows(draggingWidget.Size), ActiveWidgetRow(group.Cells, point.Y));
-            column = Math.Min(GridColumns - Columns(draggingWidget.Size), point.X >= group.Cells.ActualWidth / 2 ? 1 : 0);
-            Placement displaced;
-            return PlanDrop(draggingWidget, group, row, column, out displaced);
+            int hitRow = ActiveWidgetRow(group.Cells, point.Y);
+            int hitColumn = point.X >= group.Cells.ActualWidth / 2 ? 1 : 0;
+            WidgetGroup target = group;
+            Placement hit = entries.Find(p => p != draggingWidget && p.Group == target &&
+                Intersects(p, hitRow, hitColumn, 1, 1));
+            row = Math.Min(visible - Rows(draggingWidget.Size), hitRow);
+            column = Math.Min(GridColumns - Columns(draggingWidget.Size), hitColumn);
+            if (!PlanDrop(draggingWidget, group, row, column, out plan, hit)) return false;
+            DropCell next = plan.Find(c => c.Placement == draggingWidget);
+            if (next == null) { row = draggingWidget.Row; column = draggingWidget.Column; }
+            else { row = next.Row; column = next.Column; }
+            // The insertion marker must stay in the measured board; for long
+            // suffixes the final displaced card may extend past the preview.
+            if (row + Rows(draggingWidget.Size) > visible)
+            {
+                row = Math.Min(visible - Rows(draggingWidget.Size), hitRow);
+                column = Math.Min(GridColumns - Columns(draggingWidget.Size), hitColumn);
+            }
+            return true;
         }
 
         internal void ClearWidgetDropPreview()
@@ -1056,7 +1143,8 @@ namespace AppShelf
         {
             WidgetGroup group;
             int row, column;
-            if (!WidgetDropTarget(e, out group, out row, out column))
+            List<DropCell> plan;
+            if (!WidgetDropTarget(e, out group, out row, out column, out plan))
             { ClearWidgetDropPreview(); return false; }
             if (widgetDropGrid != group.Cells || widgetDropPreview == null ||
                 Grid.GetRow(widgetDropPreview) != row || Grid.GetColumn(widgetDropPreview) != column)
@@ -1078,9 +1166,12 @@ namespace AppShelf
         {
             WidgetGroup group;
             int row, column;
-            bool accepted = WidgetDropTarget(e, out group, out row, out column);
+            List<DropCell> plan;
+            bool accepted = WidgetDropTarget(e, out group, out row, out column, out plan);
             ClearWidgetDropPreview();
-            return accepted && MoveWidget(draggingWidget.PluginId, draggingWidget.WidgetId, group.Number, row, column, true);
+            if (!accepted) return false;
+            ApplyDrop(plan);
+            return true;
         }
 
         internal bool MoveWidget(string pluginId, string widgetId, int groupNumber, int row, int column, bool allowSwap = false)
@@ -1089,21 +1180,32 @@ namespace AppShelf
             WidgetGroup group = groups.Find(delegate(WidgetGroup g) { return g.Number == groupNumber; });
             if (!canEdit() || entry == null || entry.Group == null || group == null) return false;
             if (entry.Group == group && entry.Row == row && entry.Column == column) return true;
-            Placement displaced = null;
-            if (allowSwap ? !PlanDrop(entry, group, row, column, out displaced) :
-                !CanOccupy(group, entry.Size, entry, row, column)) return false;
-            if (displaced == null) Position(entry, group, entry.Size, row, column);
+            if (allowSwap)
+            {
+                List<DropCell> plan;
+                if (!PlanDrop(entry, group, row, column, out plan)) return false;
+                ApplyDrop(plan);
+            }
             else
             {
-                WidgetGroup source = entry.Group;
-                int originalRow = entry.Row, originalColumn = entry.Column;
-                SetPosition(entry, group, entry.Size, row, column);
-                SetPosition(displaced, source, displaced.Size, originalRow, originalColumn);
-                UpdateGroupHeight(group); UpdateGroupHeader(group);
-                if (source != group) { UpdateGroupHeight(source); UpdateGroupHeader(source); }
+                if (!CanOccupy(group, entry.Size, entry, row, column)) return false;
+                Position(entry, group, entry.Size, row, column);
+                changed();
             }
-            changed();
             return true;
+        }
+
+        private void ApplyDrop(List<DropCell> plan)
+        {
+            HashSet<WidgetGroup> touched = new HashSet<WidgetGroup>();
+            foreach (DropCell cell in plan)
+            {
+                touched.Add(cell.Placement.Group);
+                touched.Add(cell.Group);
+                SetPosition(cell.Placement, cell.Group, cell.Placement.Size, cell.Row, cell.Column);
+            }
+            foreach (WidgetGroup group in touched) RemoveEmptyGroup(group);
+            changed();
         }
 
         private int DisplayRows(WidgetGroup group)
@@ -1144,8 +1246,8 @@ namespace AppShelf
                 for (int row = 0; row <= DisplayRows(group) - Rows(draggingWidget.Size); row++)
                     for (int col = 0; col <= GridColumns - Columns(draggingWidget.Size); col++)
                     {
-                        Placement displaced;
-                        if (!PlanDrop(draggingWidget, group, row, col, out displaced)) continue;
+                        List<DropCell> plan;
+                        if (!PlanDrop(draggingWidget, group, row, col, out plan)) continue;
                         Border hint = new Border { BorderBrush = FluentUi.Secondary, BorderThickness = new Thickness(1),
                             CornerRadius = new CornerRadius(8), Margin = new Thickness(4), IsHitTestVisible = false,
                             Opacity = 0.7 };
@@ -1404,14 +1506,11 @@ namespace AppShelf
             WidgetGroup destination = null;
             int targetRow = 0, targetColumn = 0;
             foreach (WidgetGroup group in groups)
-                if (group.Cells.Visibility == Visibility.Visible &&
+                if ((!entry.BuiltIn || group.Cells.Visibility == Visibility.Visible) &&
                     FindSpaceWithin(group, widget.PreferredSize, null, Math.Max(2, UsedRows(group)), out targetRow, out targetColumn))
                 { destination = group; break; }
-            if (destination == null)
-                foreach (WidgetGroup group in groups)
-                    if (group.Cells.Visibility == Visibility.Visible &&
-                        FindSpace(group, widget.PreferredSize, null, out targetRow, out targetColumn))
-                    { destination = group; break; }
+            // Global Add keeps the original default distribution. Explicit
+            // drag or "move to group" can grow any chosen group.
             if (destination == null)
             { destination = NewGroup(); targetRow = targetColumn = 0; }
             entries.Add(entry);
@@ -1544,7 +1643,8 @@ namespace AppShelf
             // The live layout wins. If the old position was reused, retain the
             // legacy card only if it still fits in the same group without overlap.
             if (!CanOccupy(groups[index], slot.Size, null, slot.Row, slot.Column) &&
-                !FindSpace(groups[index], slot.Size, null, out slot.Row, out slot.Column)) return;
+                !FindSpaceWithin(groups[index], slot.Size, null, Math.Max(2, UsedRows(groups[index])),
+                    out slot.Row, out slot.Column)) return;
             var cards = result[index].Widgets;
             cards.Insert(Math.Min(retiredSlotIndex, cards.Count), slot);
         }
