@@ -1680,6 +1680,15 @@ public static class Package6Tests
                 return Math.Abs(corner.X-cardRect.Right)<=1&&Math.Abs(corner.Y-cardRect.Bottom)<=1;
             });
             Assert(thumb!=null,"Resize overlay missing");
+            var viewport=Controls<ScrollViewer>(w).Find(x=>board.IsDescendantOf(x));
+            Assert(viewport!=null,"Group canvas scroll host missing");
+            // Put the shared group bottom-right corner inside the captured
+            // viewport rather than rendering identical above-the-fold images.
+            viewport.ScrollToVerticalOffset(Math.Max(0,cardRect.Bottom-viewport.ViewportHeight+12));
+            Drain(); w.UpdateLayout();
+            var visibleCorner=thumb.TranslatePoint(new Point(thumb.ActualWidth,thumb.ActualHeight),viewport);
+            Assert(visibleCorner.Y>=18&&visibleCorner.Y<=viewport.ViewportHeight+1,
+                "The evidence crop misses the group resize marker");
             MouseGroup(card,Mouse.MouseLeaveEvent); MouseGroup(thumb,Mouse.MouseLeaveEvent);
             var before=board.Capture()[cards[0].Key];
             var cellBounds=cells.TransformToAncestor(board).TransformBounds(new Rect(cells.RenderSize));
@@ -1712,6 +1721,7 @@ public static class Package6Tests
                 File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"),"main-group-idle.png"),
                     Path.Combine(dir,"main-group-idle.png"),true);
             }
+            viewport.ScrollToTop();
             w.Width=w.MinWidth;
             Drain(); w.UpdateLayout();
             Assert(VisibleGroupChildren(cells)==4&&workspace.CaptureLayout()[0].Widgets.Count==4,
