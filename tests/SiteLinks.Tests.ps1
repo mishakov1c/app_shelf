@@ -279,7 +279,7 @@ public static class SiteTests
                 Button add = ButtonNamed(w, "AddItemButton"); FrameworkElement contents = (FrameworkElement)add.Content; Point center = contents.TransformToAncestor(add).Transform(new Point(contents.ActualWidth / 2, contents.ActualHeight / 2));
                 Assert(Math.Abs(center.X - add.ActualWidth / 2) < 1 && Math.Abs(center.Y - add.ActualHeight / 2) < 1, "Add content is not centered");
                 Click(add);
-                Assert(AddMenu.IsOpen && AddMenu.Items.Count == 5 &&
+                Assert(AddMenu.IsOpen && AddMenu.Items.Count == 6 && AddMenu.Items[3] is Separator &&
                     Menu(AddMenu, "Приложение или ярлык…") != null &&
                     Menu(AddMenu, "Сайт по ссылке…") != null &&
                     Menu(AddMenu, "Папку…") != null && Menu(AddMenu, "Виджет плагина…") != null &&

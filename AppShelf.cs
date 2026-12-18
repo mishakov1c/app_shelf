@@ -4422,31 +4422,32 @@ namespace AppShelf
             add.Content = addContent;
             add.ToolTip = UiLanguage.T("Добавить приложение, сайт или виджет (Ctrl+O — выбрать файл)", "Add an app, website or widget (Ctrl+O — choose a file)");
             ContextMenu addMenu = new ContextMenu();
-            MenuItem addProgram = new MenuItem { Header = UiLanguage.T("Приложение или ярлык…", "Application or shortcut…") };
+            MenuItem addProgram = new MenuItem { Header = UiLanguage.T("Приложение или ярлык…", "Application or shortcut…"), Icon = FluentUi.MenuGlyph("app-window") };
             addProgram.Click += delegate { AddFromDialog(); };
             addMenu.Items.Add(addProgram);
-            MenuItem addWebsite = new MenuItem { Header = UiLanguage.T("Сайт по ссылке…", "Website URL…") };
+            MenuItem addWebsite = new MenuItem { Header = UiLanguage.T("Сайт по ссылке…", "Website URL…"), Icon = FluentUi.MenuGlyph("globe") };
             addWebsite.Click += delegate { ShowAddSiteDialog(null, ""); };
             addMenu.Items.Add(addWebsite);
-            MenuItem addFolder = new MenuItem { Header = UiLanguage.T("Папку…", "Folder…") };
+            MenuItem addFolder = new MenuItem { Header = UiLanguage.T("Папку…", "Folder…"), Icon = FluentUi.MenuGlyph("folder") };
             addFolder.Click += delegate { AddFolderFromDialog(); };
             addMenu.Items.Add(addFolder);
-            MenuItem addBuiltIn = new MenuItem { Header = UiLanguage.T("Встроенный виджет", "Built-in widget") };
-            MenuItem addWeather = new MenuItem { Header = UiLanguage.T("Погода", "Weather"), Icon = FluentUi.BottomCategoryIcon("weather") };
+            addMenu.Items.Add(new Separator());
+            MenuItem addBuiltIn = new MenuItem { Header = UiLanguage.T("Встроенный виджет", "Built-in widget"), Icon = FluentUi.MenuGlyph("layout-grid") };
+            MenuItem addWeather = new MenuItem { Header = UiLanguage.T("Погода", "Weather"), Icon = FluentUi.MenuGlyph("cloud-sun") };
             addWeather.Click += delegate { _pluginWidgets.AddCore(CoreWidgetSource.Weather); };
             addBuiltIn.Items.Add(addWeather);
             List<MenuItem> musicChoices = new List<MenuItem>();
             foreach (string layout in CoreWidgetSource.MusicWidgets)
             {
                 string id = layout;
-                MenuItem choice = new MenuItem { Header = CoreWidgetSource.MusicName(id), Tag = id };
+                MenuItem choice = new MenuItem { Header = CoreWidgetSource.MusicName(id), Tag = id, Icon = FluentUi.MenuGlyph(id == CoreWidgetSource.MusicRow ? "music" : id == CoreWidgetSource.MusicCover ? "disc-3" : "music-2") };
                 choice.Click += delegate { _pluginWidgets.AddCore(id); };
                 musicChoices.Add(choice);
                 addBuiltIn.Items.Add(choice);
             }
             AddTimerWidgetCommands(addMenu, addBuiltIn);
             MenuItem addReminders = new MenuItem { Header = UiLanguage.T("Напоминания", "Reminders"),
-                Icon = FluentUi.BottomCategoryIcon("reminders"), Tag = CoreWidgetSource.Reminders };
+                Icon = FluentUi.MenuGlyph("list-checks"), Tag = CoreWidgetSource.Reminders };
             addReminders.Click += delegate { _pluginWidgets.AddCore(CoreWidgetSource.Reminders); };
             addBuiltIn.Items.Add(addReminders);
             addMenu.Items.Add(addBuiltIn);
@@ -4544,12 +4545,13 @@ namespace AppShelf
 
             ContextMenu tools = new ContextMenu();
             AddFloatingViewCommands(tools);
-            MenuItem reminders = new MenuItem { Header = UiLanguage.T("Напоминания", "Reminders"), Icon = FluentUi.MenuGlyph("bell") };
+            tools.Items.Add(new Separator());
+            MenuItem reminders = new MenuItem { Header = UiLanguage.T("Напоминания", "Reminders"), Icon = FluentUi.MenuGlyph("list-checks") };
             reminders.Click += delegate { ShowRemindersWindow(); };
             tools.Items.Add(reminders);
             _collectionsMenuItem = new MenuItem
             {
-                Header = UiLanguage.T("Подборки", "Collections"), Icon = FluentUi.MenuGlyph("folder"),
+                Header = UiLanguage.T("Подборки", "Collections"), Icon = FluentUi.MenuGlyph("library"),
                 Visibility = _config.ShowCollections == false ? Visibility.Collapsed : Visibility.Visible
             };
             _collectionsMenuItem.Click += delegate { ShowCollectionsWindow(); };
@@ -4557,42 +4559,44 @@ namespace AppShelf
             _workoutMenuItem = new MenuItem
             {
                 Header = UiLanguage.T("Дневник тренировок", "Workout Journal"),
-                Icon = FluentUi.MenuGlyph("workout"),
+                Icon = FluentUi.MenuGlyph("dumbbell"),
                 Visibility = _config.ShowWorkoutJournal ? Visibility.Visible : Visibility.Collapsed
             };
             _workoutMenuItem.Click += delegate { ShowWorkoutJournal(); };
             tools.Items.Add(_workoutMenuItem);
             _shoppingMenuItem = new MenuItem {
-                Header = UiLanguage.T("Списки", "Lists"), Icon = FluentUi.MenuGlyph("folder"),
+                Header = UiLanguage.T("Списки", "Lists"), Icon = FluentUi.MenuGlyph("list"),
                 Visibility = _config.ShowShoppingLists ? Visibility.Visible : Visibility.Collapsed
             };
             _shoppingMenuItem.Click += delegate { ShowShoppingLists(); };
             tools.Items.Add(_shoppingMenuItem);
+            tools.Items.Add(new Separator());
             MenuItem pluginManager = new MenuItem { Header = UiLanguage.T("Менеджер плагинов", "Plugin manager"), Icon = FluentUi.MenuGlyph("puzzle") };
             pluginManager.Click += delegate { ShowPluginManager(this); };
             tools.Items.Add(pluginManager);
+            tools.Items.Add(new Separator());
             _newGroupMenuItem = new MenuItem
             {
-                Header = UiLanguage.T("Создать группу", "Create group"), Icon = FluentUi.MenuGlyph("folder"),
+                Header = UiLanguage.T("Создать группу", "Create group"), Icon = FluentUi.MenuGlyph("folder-plus"),
                 IsEnabled = _config.GroupingEnabled
             };
             _newGroupMenuItem.Click += delegate { CreateGroup(); };
             tools.Items.Add(_newGroupMenuItem);
             MenuItem gallery = new MenuItem
             {
-                Header = UiLanguage.T("Выбрать фон…", "Choose background…"), Icon = FluentUi.MenuGlyph("settings")
+                Header = UiLanguage.T("Выбрать фон…", "Choose background…"), Icon = FluentUi.MenuGlyph("image")
             };
             gallery.Click += delegate { ShowBackgroundGallery(); };
             tools.Items.Add(gallery);
             BuildBackgroundRotationMenu(tools);
             tools.Items.Add(new Separator());
 
-            MenuItem quick = new MenuItem { Header = UiLanguage.T("Быстрые настройки", "Quick settings"), Icon = FluentUi.MenuGlyph("sliders") };
+            MenuItem quick = new MenuItem { Header = UiLanguage.T("Быстрые настройки", "Quick settings"), Icon = FluentUi.MenuGlyph("sliders-horizontal") };
             _groupMenuItem = new MenuItem { Header = UiLanguage.T("Группировка приложений", "Group applications"),
-                IsCheckable = true, IsChecked = _config.GroupingEnabled };
+                IsCheckable = true, IsChecked = _config.GroupingEnabled, Icon = FluentUi.MenuGlyph("layout-grid") };
             _groupMenuItem.Click += delegate { SetGrouping(_groupMenuItem.IsChecked); };
             quick.Items.Add(_groupMenuItem);
-            MenuItem tileModes = new MenuItem { Header = UiLanguage.T("Режим плиток", "Tile mode") };
+            MenuItem tileModes = new MenuItem { Header = UiLanguage.T("Режим плиток", "Tile mode"), Icon = FluentUi.MenuGlyph("grid-2x2") };
             _tileModeCompactMenuItem = new MenuItem { Header = UiLanguage.T("Компактный", "Compact"), IsCheckable = true };
             _tileModeNormalMenuItem = new MenuItem { Header = UiLanguage.T("Обычный", "Normal"), IsCheckable = true };
             _tileModeLabeledMenuItem = new MenuItem { Header = UiLanguage.T("Обычный с подписями", "Normal with labels"), IsCheckable = true };
@@ -4604,10 +4608,10 @@ namespace AppShelf
             tileModes.Items.Add(_tileModeLabeledMenuItem);
             quick.Items.Add(tileModes);
             UpdateTileModeMenu();
-            MenuItem configureMonitor = new MenuItem { Header = UiLanguage.T("Настроить раскладку для этого экрана", "Configure layout for this display") };
+            MenuItem configureMonitor = new MenuItem { Header = UiLanguage.T("Настроить раскладку для этого экрана", "Configure layout for this display"), Icon = FluentUi.MenuGlyph("monitor-check") };
             configureMonitor.Click += delegate { ConfigureCanvasMonitor(); };
             quick.Items.Add(configureMonitor);
-            MenuItem resetCanvas = new MenuItem { Header = UiLanguage.T("Сбросить расположение групп", "Reset group layout") };
+            MenuItem resetCanvas = new MenuItem { Header = UiLanguage.T("Сбросить расположение групп", "Reset group layout"), Icon = FluentUi.MenuGlyph("rotate-ccw") };
             resetCanvas.Click += delegate
             {
                 if (!_canSave || _canvasBoard == null) return;
@@ -4627,7 +4631,7 @@ namespace AppShelf
                     ? UiLanguage.T("Индивидуальная раскладка этого экрана активна", "Individual layout is active for this display") : UiLanguage.T("Настроить раскладку для этого экрана", "Configure layout for this display");
             };
             _pinMenuItem = new MenuItem { Header = UiLanguage.T("Поверх остальных окон", "Always on top"),
-                IsCheckable = true, IsChecked = _config.AlwaysOnTop };
+                IsCheckable = true, IsChecked = _config.AlwaysOnTop, Icon = FluentUi.MenuGlyph("pin") };
             _pinMenuItem.Click += delegate
             {
                 if (!_canSave) { ShowSaveDisabled(); _pinMenuItem.IsChecked = _config.AlwaysOnTop; return; }
@@ -4647,17 +4651,18 @@ namespace AppShelf
                 _pinMenuItem.IsChecked = _config.AlwaysOnTop;
                 UpdateTileModeMenu();
                 sound.IsChecked = _config.SoundsEnabled != false;
+                sound.Icon = FluentUi.MenuGlyph(sound.IsChecked ? "volume-2" : "volume-x");
             };
             tools.Items.Add(quick);
 
-            MenuItem utilities = new MenuItem { Header = UiLanguage.T("Инструменты", "Tools"), Icon = FluentUi.MenuGlyph("tools") };
-            MenuItem start = new MenuItem { Header = UiLanguage.T("Открыть папку «Пуск»", "Open Start menu folder") };
+            MenuItem utilities = new MenuItem { Header = UiLanguage.T("Инструменты", "Tools"), Icon = FluentUi.MenuGlyph("wrench") };
+            MenuItem start = new MenuItem { Header = UiLanguage.T("Открыть папку «Пуск»", "Open Start menu folder"), Icon = FluentUi.MenuGlyph("folder-open") };
             start.Click += delegate { ShowStartMenuFolder(); };
             utilities.Items.Add(start);
-            MenuItem backup = new MenuItem { Header = UiLanguage.T("Экспорт / импорт данных…", "Export / import data…") };
+            MenuItem backup = new MenuItem { Header = UiLanguage.T("Экспорт / импорт данных…", "Export / import data…"), Icon = FluentUi.MenuGlyph("archive") };
             backup.Click += delegate { ShowBackupMenuWindow(); };
             utilities.Items.Add(backup);
-            MenuItem rdpTool = new MenuItem { Header = UiLanguage.T("RDP-антипростой", "Keep RDP active"), IsCheckable = true };
+            MenuItem rdpTool = new MenuItem { Header = UiLanguage.T("RDP-антипростой", "Keep RDP active"), IsCheckable = true, Icon = FluentUi.MenuGlyph("monitor-check") };
             rdpTool.Click += delegate { SetRdpKeepAwake(rdpTool.IsChecked); rdpTool.IsChecked = _config.RdpKeepAwake; };
             utilities.Items.Add(rdpTool);
             utilities.SubmenuOpened += delegate { rdpTool.IsChecked = _config.RdpKeepAwake; };
@@ -4668,7 +4673,7 @@ namespace AppShelf
             tools.Items.Add(settings);
             MenuItem about = new MenuItem { Header = UiLanguage.T("О программе", "About"), Icon = FluentUi.MenuGlyph("info") };
             about.Click += delegate { ShowAboutWindow(); };
-            MenuItem updateCenter = new MenuItem { Header = UiLanguage.T("Обновления…", "Updates…"), Icon = FluentUi.MenuGlyph("updates") };
+            MenuItem updateCenter = new MenuItem { Header = UiLanguage.T("Обновления…", "Updates…"), Icon = FluentUi.MenuGlyph("refresh-cw") };
             updateCenter.Click += delegate { ShowAutomaticUpdateWindow(this); };
             tools.Items.Add(updateCenter);
             tools.Items.Add(about);
@@ -8349,6 +8354,7 @@ namespace AppShelf
                         try { Launcher.ShowExecutableLocation(item); }
                         catch (Exception ex) { ShowError(UiLanguage.T("Не удалось открыть расположение файла.", "Could not open file location."), ex); }
                     });
+                openLocation.Icon = FluentUi.MenuGlyph("folder-open");
                 menu.Items.Add(openLocation);
             }
             if (folder)
