@@ -49,6 +49,14 @@ try {
             if ([regex]::Matches($text, $rdpConfirm, 'Singleline').Count -ne 2) { throw 'RDP confirmation boundaries missing.' }
             $text = [regex]::Replace($text, $rdpConfirm, '(Package6Tests.ConfirmRdp() == MessageBoxResult.Yes)', 'Singleline')
         }
+        if ($file -eq 'CollectionsWindow.cs') {
+            $coverPicker = 'if (picker.ShowDialog(dialog) != true) return;'
+            if ($text.Split(@($coverPicker), [StringSplitOptions]::None).Length -ne 2) { throw 'Collection cover picker boundary missing.' }
+            $text = $text.Replace($coverPicker, 'if (Package6Tests.CollectionCoverFixture == null) { if (picker.ShowDialog(dialog) != true) return; } else picker.FileName = Package6Tests.CollectionCoverFixture;')
+            $collectionEditor = '(?s)(private void EditEntry\(bool isNew\).*?)            dialog.ShowDialog\(\);'
+            if ([regex]::Matches($text, $collectionEditor).Count -ne 1) { throw 'Collection editor boundary missing.' }
+            $text = [regex]::Replace($text, $collectionEditor, '$1            Package6Tests.CollectionEditor(dialog);')
+        }
         if ($file -eq 'Reminders.cs') {
             foreach ($entry in @(
                 @('YandexOAuthAttempt.OpenBrowser, YandexOAuthAttempt.PostToken','Package6Tests.OpenYandexFixture, Package6Tests.PostYandexFixture'),
@@ -111,6 +119,22 @@ using AppShelf;
 public static class Package6Tests
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+    public static string CollectionCoverFixture;
+    private static Action<Window> inspectCollectionEditor;
+    public static void CollectionEditor(Window dialog)
+    {
+        if (inspectCollectionEditor == null) { dialog.ShowDialog(); return; }
+        Exception failure = null;
+        dialog.ShowInTaskbar = false;
+        dialog.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
+        {
+            try { inspectCollectionEditor(dialog); }
+            catch (Exception error) { failure = error; }
+            finally { dialog.Close(); }
+        }));
+        dialog.ShowDialog();
+        if (failure != null) throw failure;
+    }
     public static int Errors, AddDialogCalls, DisabledWarnings;
     public static ContextMenu ToolsMenu;
     public static ContextMenu AddMenu;
@@ -1802,6 +1826,69 @@ public static class Package6Tests
             Assert(Directory.Exists(CollectionStore.ImagesPath) == existed &&
                 (!existed || Directory.GetFiles(CollectionStore.ImagesPath).Length == imageCount),
                 "A preview wrote an image before the user saved");
+        });
+        Case("real collection editor previews and removes a chosen cover without saving", delegate {
+            string sandbox = Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA");
+            string source = Path.Combine(sandbox, "collection-editor-picture.png");
+            const int width = 110, height = 85;
+            byte[] pixels = new byte[width * height * 4];
+            for (int k = 0; k < pixels.Length; k += 4)
+            {
+                int x = k / 4 % width, y = k / 4 / width;
+                pixels[k] = (byte)(80 + x); pixels[k + 1] = (byte)(90 + y);
+                pixels[k + 2] = (byte)(((x / 22 + y / 17) % 2 == 0) ? 235 : 105); pixels[k + 3] = 255;
+            }
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32,
+                null, pixels, width * 4)));
+            using (FileStream output = File.Create(source)) png.Save(output);
+            Seed("normal", 0);
+            MainWindow owner = Open();
+            CollectionsWindow collections = null;
+            try {
+                collections = new CollectionsWindow(owner) { ShowInTaskbar = false };
+                var model = new CollectionDocument();
+                model.Collections.Add(CollectionTemplates.Create("books", "Cover preview fixture"));
+                typeof(CollectionsWindow).GetField("_document", Private).SetValue(collections, model);
+                typeof(CollectionsWindow).GetField("_canSave", Private).SetValue(collections, true);
+                typeof(CollectionsWindow).GetMethod("RefreshCollections", Private).Invoke(collections, new object[0]);
+                collections.Show(); Drain();
+                string oldDocument = File.Exists(CollectionStore.FilePath) ? File.ReadAllText(CollectionStore.FilePath) : null;
+                CollectionCoverFixture = source;
+                bool inspected = false;
+                inspectCollectionEditor = delegate(Window dialog) {
+                    inspected = true;
+                    Image preview = Controls<Image>(dialog).Find(x =>
+                        System.Windows.Automation.AutomationProperties.GetName(x) == UiLanguage.T("Предпросмотр обложки", "Cover preview"));
+                    Button choose = ButtonNamed(dialog, UiLanguage.T("Выбрать файл…", "Select file…"));
+                    Button remove = ButtonNamed(dialog, UiLanguage.T("Убрать обложку", "Remove cover"));
+                    Assert(preview != null && choose != null && remove != null && preview.Source == null &&
+                        remove.Visibility == Visibility.Collapsed, "Empty cover row was not initialized");
+                    Click(choose);
+                    Assert(preview.Source is BitmapSource && preview.Visibility == Visibility.Visible &&
+                        remove.Visibility == Visibility.Visible, "Chosen file did not reach the actual editor preview");
+                    preview.BringIntoView(); Drain();
+                    string evidence = Environment.GetEnvironmentVariable("APPSHELF_UI2_COLLECTION_SHOTS");
+                    if (!String.IsNullOrEmpty(evidence))
+                    {
+                        Directory.CreateDirectory(evidence);
+                        Picture(dialog, "collection-editor-selected-cover");
+                        File.Copy(Path.Combine(sandbox, "collection-editor-selected-cover.png"),
+                            Path.Combine(evidence, "collection-editor-selected-cover.png"), true);
+                    }
+                    Click(remove);
+                    Assert(preview.Source == null && preview.Visibility == Visibility.Collapsed &&
+                        remove.Visibility == Visibility.Collapsed, "Removing an unsaved file did not clear preview");
+                };
+                typeof(CollectionsWindow).GetMethod("EditEntry", Private).Invoke(collections, new object[] { true });
+                Assert(inspected && (File.Exists(CollectionStore.FilePath) ? File.ReadAllText(CollectionStore.FilePath) : null) == oldDocument,
+                    "Closing the editor saved changes or never ran the actual preview fixture");
+            }
+            finally {
+                CollectionCoverFixture = null; inspectCollectionEditor = null;
+                if (collections != null) collections.Close();
+                owner.Close(); Drain();
+            }
         });
         Case("main widget groups grow past two rows, swap safely and restore spatial order", WidgetGroupGrowthAndOrder);
         Case("mixed widget drop insertion, geometry, persistence and atomic rejection", MixedWidgetReflow);
