@@ -4318,6 +4318,168 @@ namespace AppShelf
             return ReminderSlotAction.Same(projected,action)?row:null;
         }
 
+        // Local advisory overlay only: the accepted CLOSED record and
+        // operational reminder row are never changed by these methods.
+        internal sealed class HistoryCancellationSelection
+        {
+            internal readonly string Space, Incarnation;
+            internal readonly long Revision;
+            internal readonly ReminderSyncEnvelope Head, Series;
+            internal readonly ReminderItem Row;
+            internal HistoryCancellationSelection(string space,string incarnation,long revision,
+                ReminderSyncEnvelope head,ReminderSyncEnvelope series,ReminderItem row)
+            {
+                Space=space; Incarnation=incarnation; Revision=revision; Head=head; Series=series; Row=row.Copy();
+            }
+        }
+
+        private static void EnsureHistoryCancellationSchema(ReminderSqlConnection db)
+        {
+            db.Exec("CREATE TABLE IF NOT EXISTS history_cancel_binding(id INTEGER PRIMARY KEY CHECK(id=1),"+
+                "space_id TEXT NOT NULL,incarnation TEXT NOT NULL);"+
+                "CREATE TABLE IF NOT EXISTS history_cancel_local(occ_id TEXT PRIMARY KEY,incarnation TEXT NOT NULL,"+
+                "device_id TEXT NOT NULL,counter INTEGER NOT NULL,payload TEXT NOT NULL);"+
+                "CREATE TRIGGER IF NOT EXISTS history_cancel_bound_delete AFTER DELETE ON sync_connection BEGIN "+
+                "DELETE FROM history_cancel_local; DELETE FROM history_cancel_binding; END;"+
+                "CREATE TRIGGER IF NOT EXISTS history_cancel_bound_insert AFTER INSERT ON sync_connection BEGIN "+
+                "DELETE FROM history_cancel_local; DELETE FROM history_cancel_binding; END;"+
+                "CREATE TRIGGER IF NOT EXISTS history_cancel_bound_update AFTER UPDATE ON sync_connection BEGIN "+
+                "DELETE FROM history_cancel_local; DELETE FROM history_cancel_binding; END;");
+        }
+
+        private static string ReadHistoryCancellationIncarnation(ReminderSqlConnection db,string space)
+        {
+            using(var read=db.Prepare("SELECT incarnation FROM history_cancel_binding WHERE id=1 AND space_id=?1"))
+            { read.Bind(1,space); return read.Next()?read.StringValue(0):null; }
+        }
+
+        private static HistoryCancellationSelection FindHistoryCancellation(ReminderSqlConnection db,
+            ReminderSqlSyncJournal journal,long revision,string incarnation,ReminderItem expected,DateTime now)
+        {
+            if(expected==null||String.IsNullOrEmpty(expected.ParentId)||!ReminderStore.IsTaskClosed(expected)) return null;
+            string space=journal.BoundSpaceId();
+            if(!ReminderStore.IsCanonicalAuditSpace(space)) return null;
+            DateTime original;
+            if(!ReminderStore.TryParse(expected.OriginalDueLocal,out original)) return null;
+            var entry=ReadAuditEntry(db,expected.Id);
+            var root=ReadAuditEntry(db,expected.ParentId);
+            if(entry==null||root==null||!entry.Item.SameState(expected)||root.Item.SyncLocalOnly||
+                !String.IsNullOrEmpty(root.Item.ParentId)||root.Item.Repeat=="once"||
+                journal.FindConflict(expected.Id)!=null||journal.FindSeriesConflict(expected.ParentId)!=null)
+                return null;
+            if(!String.Equals(ReminderStore.OccurrenceId(root.Item,original),expected.Id,StringComparison.Ordinal))
+                return null;
+            var head=journal.Current("reminder_occurrences",expected.Id);
+            var parent=journal.Current("reminders",expected.ParentId);
+            var action=ReminderSlotAction.Decode(head);
+            DateTime historical;
+            // Skips require real prior effective evidence; do not guess from their original slot.
+            if(action==null||parent==null||parent.Payload==null||
+                (action.State!="skipped"&&action.State!="completed")||
+                (action.State=="skipped"?!ReminderStore.TryGetKnownHistoricalSkippedTime(entry.Item,now,out historical):
+                    (!ReminderStore.TryParse(entry.Item.DueLocal,out historical)||historical.Date>=now.Date))||
+                !ReminderSlotAction.Scheduled(ReminderSyncPayload.DecodeSeries(parent).ToLocalCandidate(),original)||
+                !ReminderSlotAction.Same(ReminderSlotAction.Project(entry.Item,root.Item,original),action)) return null;
+            using(var read=db.Prepare("SELECT 1 FROM sync_outbox WHERE (collection='reminder_occurrences' "+
+                "AND record_id=?1) OR (collection='reminders' AND record_id=?2) LIMIT 1"))
+            { read.Bind(1,expected.Id); read.Bind(2,expected.ParentId); if(read.Next()) return null; }
+            return new HistoryCancellationSelection(space,incarnation,revision,head,parent,entry.Item);
+        }
+
+        internal HistoryCancellationSelection PrepareHistoryCancellation(ReminderItem expected,long expectedRevision,
+            DateTime now,Action requireProfile)
+        {
+            if(requireProfile==null) throw new ArgumentNullException("requireProfile");
+            requireProfile();
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                requireProfile();
+                db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                int ver; string start;
+                long actual=Metadata(db,out ver,out start);
+                if(expectedRevision!=actual||snapshot==null||revision!=actual||!SyncTablesExist(db)) return null;
+                var journal=new ReminderSqlSyncJournal(db,false);
+                var selected=FindHistoryCancellation(db,journal,actual,null,expected,now);
+                if(selected==null) return null;
+                EnsureHistoryCancellationSchema(db);
+                string nonce=ReadHistoryCancellationIncarnation(db,selected.Space);
+                if(nonce==null)
+                {
+                    nonce=Guid.NewGuid().ToString("D");
+                    using(var create=db.Prepare("INSERT INTO history_cancel_binding(id,space_id,incarnation) VALUES(1,?1,?2)"))
+                    { create.Bind(1,selected.Space); create.Bind(2,nonce); create.Run(); }
+                }
+                requireProfile();
+                db.Exec("COMMIT;");
+                return new HistoryCancellationSelection(selected.Space,nonce,actual,selected.Head,selected.Series,selected.Row);
+            }
+        }
+
+        internal bool CommitHistoryCancellation(HistoryCancellationSelection selected,DateTime now,Action requireProfile)
+        {
+            if(selected==null||requireProfile==null) return false;
+            requireProfile();
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                requireProfile();
+                db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                int ver; string start;
+                long actual=Metadata(db,out ver,out start);
+                if(selected.Revision!=actual||!SyncTablesExist(db)||!HistoryCancellationTableExists(db)) return false;
+                var journal=new ReminderSqlSyncJournal(db,false);
+                string nonce=ReadHistoryCancellationIncarnation(db,selected.Space);
+                if(nonce==null||nonce!=selected.Incarnation) return false;
+                var live=FindHistoryCancellation(db,journal,actual,nonce,selected.Row,now);
+                if(live==null||live.Space!=selected.Space||!live.Head.SameEnvelope(selected.Head)||
+                    !live.Series.SameEnvelope(selected.Series)) return false;
+                using(var write=db.Prepare("INSERT OR REPLACE INTO history_cancel_local(occ_id,incarnation,device_id,counter,payload) "+
+                    "VALUES(?1,?2,?3,?4,?5)"))
+                {
+                    write.Bind(1,live.Head.RecordId); write.Bind(2,nonce); write.Bind(3,live.Head.DeviceId);
+                    write.Bind(4,live.Head.Counter); write.Bind(5,live.Head.Payload); write.Run();
+                }
+                requireProfile();
+                db.Exec("COMMIT;");
+                return true;
+            }
+        }
+
+        private static bool HistoryCancellationTableExists(ReminderSqlConnection db)
+        {
+            using(var read=db.Prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='history_cancel_binding'"))
+                return read.Next();
+        }
+
+        internal bool IsHistoryCancellationPresent(ReminderItem expected,DateTime now,Action requireProfile)
+        {
+            if(expected==null||requireProfile==null) return false;
+            requireProfile();
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                requireProfile();
+                db.Exec("BEGIN;");
+                if(!SyncTablesExist(db)||!HistoryCancellationTableExists(db)) return false;
+                var journal=new ReminderSqlSyncJournal(db,false);
+                string nonce=ReadHistoryCancellationIncarnation(db,journal.BoundSpaceId());
+                if(nonce==null) return false;
+                var live=FindHistoryCancellation(db,journal,0,nonce,expected,now);
+                if(live==null) return false;
+                bool found;
+                using(var read=db.Prepare("SELECT device_id,counter,payload FROM history_cancel_local WHERE occ_id=?1 AND incarnation=?2"))
+                {
+                    read.Bind(1,live.Head.RecordId); read.Bind(2,nonce);
+                    found=read.Next()&&read.StringValue(0)==live.Head.DeviceId&&read.Number(1)==live.Head.Counter&&
+                        read.StringValue(2)==live.Head.Payload;
+                }
+                requireProfile();
+                db.Exec("COMMIT;");
+                return found;
+            }
+        }
+
         private const int MaxOccurrenceAuditReceipts=512;
         private const string ReceiptTable="sync_occurrence_audit_receipts";
 

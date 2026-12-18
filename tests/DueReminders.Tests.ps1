@@ -893,6 +893,82 @@ public static class DueReminderTests
         Console.WriteLine("PASS moved skip API snapshot, durable writeback and history restore");
     }
 
+    private static void HistoryCancellationOverlay(ReminderDocument original, ReminderItem row,
+        ReminderSyncEnvelope parent,ReminderSyncEnvelope skipped,DateTime now,string space)
+    {
+        string dbPath=Path.Combine(ConfigStore.DirectoryPath,"history-cancel-overlay.sqlite");
+        SqliteReminderStore.Create(dbPath,original);
+        var storage=new SqliteReminderStore(dbPath);
+        string warning; bool safe;
+        var loaded=storage.Load(out warning,out safe);
+        Assert(safe&&warning==null,"Cannot load synthetic overlay baseline");
+        Action profile=delegate { };
+        Assert(storage.PrepareHistoryCancellation(row,loaded.StoreRevision.Value,now,profile)==null,
+            "Unbound/legacy database created an overlay");
+        Action seed=delegate {
+            using(var db=new ReminderSqlConnection(dbPath,2))
+            {
+                db.Exec("BEGIN IMMEDIATE;");
+                var j=new ReminderSqlSyncJournal(db);
+                j.BindSpace(space);
+                j.ApplyRemote(parent,delegate { });
+                j.ApplyRemote(skipped,delegate { });
+                db.Exec("COMMIT;");
+            }
+        };
+        seed();
+        var pick=storage.PrepareHistoryCancellation(row,loaded.StoreRevision.Value,now,profile);
+        Assert(pick!=null&&!storage.IsHistoryCancellationPresent(row,now,profile),"Preview created a result row");
+        using(var db=new ReminderSqlConnection(dbPath,2))
+        {
+            db.Exec("BEGIN IMMEDIATE;");
+            new ReminderSqlSyncJournal(db).SaveConflict(new ReminderSqlSyncJournal.ReminderSyncConflictRow {
+                RecordId=row.Id,LocalPayload=skipped.Payload,LocalDevice=skipped.DeviceId,LocalCounter=skipped.Counter,
+                RemoteDevice="other",RemotePayload=skipped.Payload,RemoteCounter=12,Detected=1
+            });
+            db.Exec("COMMIT;");
+        }
+        Assert(!storage.CommitHistoryCancellation(pick,now,profile),"Conflicted closed row was cancelled");
+        using(var db=new ReminderSqlConnection(dbPath,2))
+        {
+            db.Exec("BEGIN IMMEDIATE;");
+            new ReminderSqlSyncJournal(db).DeleteConflict(row.Id);
+            db.Exec("COMMIT;");
+        }
+        int calls=0; bool leaseFailed=false;
+        try { storage.CommitHistoryCancellation(pick,now,delegate { if(++calls==3) throw new IOException("profile changed"); }); }
+        catch(IOException) { leaseFailed=true; }
+        Assert(leaseFailed&&!storage.IsHistoryCancellationPresent(row,now,profile),"Lost profile committed partial overlay");
+        Assert(storage.CommitHistoryCancellation(pick,now,profile),"Exact closed row could not be overlay-cancelled");
+        var reopened=new SqliteReminderStore(dbPath);
+        var after=reopened.Load(out warning,out safe);
+        var raw=after.Reminders.Find(x=>x.Id==row.Id);
+        Assert(safe&&raw.SameState(row)&&ReminderStore.IsTaskClosed(raw)&&!raw.Active&&!raw.PendingAlert&&
+            after.StoreRevision==loaded.StoreRevision&&reopened.ReadPendingChanges(10).Count==0&&
+            reopened.IsHistoryCancellationPresent(raw,now,profile),
+            "Overlay was not durable or changed authority/schedule");
+        storage.ApplyRemoteSeries(new[]{parent,skipped},space);
+        Assert(reopened.IsHistoryCancellationPresent(raw,now,profile),"Routine sync reset a valid overlay");
+        Assert(storage.DisconnectSync(space,profile),"Exact fixture could not disconnect");
+        seed();
+        Assert(!reopened.IsHistoryCancellationPresent(raw,now,profile)&&
+            !reopened.CommitHistoryCancellation(pick,now,profile),"Same UUID resurrected old overlay or selection");
+        var refreshed=reopened.Load(out warning,out safe);
+        var fresh=reopened.PrepareHistoryCancellation(raw,refreshed.StoreRevision.Value,now,profile);
+        Assert(fresh!=null&&fresh.Incarnation!=pick.Incarnation,"Same UUID reused an old durable binding nonce");
+        using(var db=new ReminderSqlConnection(dbPath,2))
+        {
+            db.Exec("BEGIN IMMEDIATE;");
+            new ReminderSqlSyncJournal(db).RecordLocal("reminder_occurrences",row.Id,skipped.Payload);
+            db.Exec("COMMIT;");
+        }
+        Assert(!reopened.CommitHistoryCancellation(fresh,now,profile)&&
+            reopened.PrepareHistoryCancellation(raw,refreshed.StoreRevision.Value,now,profile)==null&&
+            !reopened.IsHistoryCancellationPresent(raw,now,profile)&&reopened.ReadPendingChanges(10).Count==1,
+            "Pending authoritative write was replaced or reported cancelled");
+        Console.WriteLine("PASS local history cancellation overlay: durable, exact closed head, no rearm, conflict, rollback, routine sync and same UUID rebind.");
+    }
+
     private static void KnownHistoryCompletion()
     {
         DateTime now=DateTime.Today.AddHours(12);
@@ -937,6 +1013,7 @@ public static class DueReminderTests
         Assert(storage.PreviewHistoryCompletion(forged,loaded.StoreRevision,now)==null&&
             storage.PreviewHistoryCompletion(row,loaded.StoreRevision,previous.Date.AddHours(12))==null,
             "Stale selection or today's history correction was enabled");
+        HistoryCancellationOverlay(document,row,parentHead,skipped,now,space);
         var selection=storage.PreviewHistoryCompletion(row,loaded.StoreRevision,now);
         Assert(selection!=null,"A proven past skip was not eligible");
 
