@@ -234,6 +234,22 @@ public static class PluginPackageTests {
         CatalogInterrupted(root,3,true);
     }
 
+    public static void ReparseCheck(string root) {
+        string profile=Path.Combine(root,"profile"), id="example.reparse";
+        var store=new PluginPackageStore(profile);
+        Install(store,Package(root,ReleaseManifest("2.0.0",id),"bin/two.txt",true));
+        string older=Package(root,ReleaseManifest("1.0.0",id),"bin/one.txt",true);
+        bool confirmed=false, reserved=false;
+        Reject(delegate {
+            store.InstallOlderCatalog(older,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(older),
+                delegate { confirmed=true; return true; },
+                delegate { reserved=true; return new CatalogLease(null); });
+        },"linked plugin data");
+        Assert(!confirmed && !reserved && store.ReadInstalled(id).Version=="2.0.0" &&
+            File.ReadAllText(Path.Combine(root,"other","keep.txt"))=="outside fixture",
+            "linked data was touched or allowed process shutdown");
+    }
+
     static void CatalogInterrupted(string root,int step,bool corrupt=false) {
         string id="example.weartest", token=Guid.NewGuid().ToString("N");
         string profile=Path.Combine(root,"catalog-interrupted-"+step+(corrupt?"-corrupt":""));
@@ -469,5 +485,30 @@ public static class PluginPackageTests {
     }
     $result = $provider.CompileAssemblyFromSource($parameters, [string[]]@($source,$harness))
     if ($result.Errors.HasErrors) { throw ($result.Errors | Out-String) }
-    $result.CompiledAssembly.GetType('AppShelf.PluginPackageTests').GetMethod('Run').Invoke($null,@())
+    $type = $result.CompiledAssembly.GetType('AppShelf.PluginPackageTests')
+    $type.GetMethod('Run').Invoke($null,@())
+    $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+    $fixture = Join-Path $tempBase ('AppShelf-RollbackReparse-' + [Guid]::NewGuid().ToString('N'))
+    $resolved = [IO.Path]::GetFullPath($fixture)
+    if (!$resolved.StartsWith($tempBase, [StringComparison]::OrdinalIgnoreCase) -or
+        [IO.Path]::GetFileName($resolved) -notmatch '^AppShelf-RollbackReparse-[a-f0-9]{32}$') {
+        throw 'Refuse to create rollback junction outside isolated test directory.'
+    }
+    $other = Join-Path $resolved 'other'
+    $data = Join-Path $resolved 'profile\Plugins\Data'
+    $link = Join-Path $data 'example.reparse'
+    try {
+        [void][IO.Directory]::CreateDirectory($other)
+        [IO.File]::WriteAllText((Join-Path $other 'keep.txt'), 'outside fixture')
+        [void][IO.Directory]::CreateDirectory($data)
+        $null = New-Item -ItemType Junction -Path $link -Target $other -ErrorAction Stop
+        if (([IO.File]::GetAttributes($link) -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+            throw 'Rollback junction fixture is not a reparse point.'
+        }
+        $type.GetMethod('ReparseCheck').Invoke($null,@($resolved))
+    } finally {
+        # Unlink the checked isolated junction without traversing it.
+        if ([IO.Directory]::Exists($link)) { [IO.Directory]::Delete($link, $false) }
+        if ([IO.Directory]::Exists($resolved)) { [IO.Directory]::Delete($resolved, $true) }
+    }
 } finally { $provider.Dispose() }
