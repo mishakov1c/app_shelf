@@ -3803,11 +3803,21 @@ public static class Package6Tests
                 // Scale window and content together: emulate the same logical width, not actual OS DPI.
                 w.Width = w.MinWidth * s; w.Height = 580 * s; ((FrameworkElement)w.Content).LayoutTransform = new ScaleTransform(s, s); Drain();
                 DockPanel root = (DockPanel)w.Content; Border header = (Border)root.Children[0];
-                Inside(ButtonNamed(w, "+  Добавить"), header, "Add"); Inside(ToolsButton(w), header, "Menu"); Inside((TextBox)Get(w, "_search"), header, "Search");
-                TextBox search = (TextBox)Get(w, "_search"); search.Text = "Приложение App 3"; Drain(); Assert(Tiles(w).Count == 1, "Narrow-header search failed");
+                Inside(ButtonNamed(w, "+  Добавить"), header, "Add"); Inside(ToolsButton(w), header, "Menu");
+                Button toggle = (Button)Get(w, "_panelSearchButton");
+                TextBox search = (TextBox)Get(w, "_search");
+                Assert(!search.IsVisible, "Search editor was allocated while closed");
+                Inside(toggle, header, "Search toggle");
+                Click(toggle); Drain();
+                Inside(search, header, "Expanded search");
+                Assert(search.IsKeyboardFocusWithin, "Opening scaled header search did not give it keyboard focus");
+                search.Text = "Приложение App 3"; Drain(); Assert(Tiles(w).Count == 1, "Narrow-header search failed");
                 Rect addBounds = ButtonNamed(w, "+  Добавить").TransformToAncestor(header).TransformBounds(new Rect(ButtonNamed(w, "+  Добавить").RenderSize));
                 Rect searchBounds = search.TransformToAncestor(header).TransformBounds(new Rect(search.RenderSize));
-                Assert(search.ActualWidth > 45 && searchBounds.Left >= addBounds.Right, "Header controls overlap");
+                Rect toggleBounds = toggle.TransformToAncestor(header).TransformBounds(new Rect(toggle.RenderSize));
+                Rect menuBounds = ToolsButton(w).TransformToAncestor(header).TransformBounds(new Rect(ToolsButton(w).RenderSize));
+                Assert(search.ActualWidth > 45 && searchBounds.Left >= addBounds.Right &&
+                    searchBounds.Right <= toggleBounds.Left && toggleBounds.Right <= menuBounds.Left, "Header controls overlap");
                 Assert(header.ActualHeight < 65, "Header is not compact"); Picture(w, "header-" + s.ToString(CultureInfo.InvariantCulture));
             } finally { w.Close(); }
         }); }

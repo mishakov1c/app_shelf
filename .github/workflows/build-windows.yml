@@ -273,7 +273,7 @@ jobs:
 
       - name: Upload AppShelf main search and indicators WPF screenshots
         if: >-
-          ${{ github.ref_name == 'feature/main-window-search-indicators' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && github.ref_name == 'feature/main-window-search-indicators' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Main-Search-WPF-${{ github.sha }}
