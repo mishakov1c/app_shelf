@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0-beta.19",
+      "body": "- Обновлён интерфейс личных списков: компактные строки, количество, ручной порядок, отдельная группа выполненных.\r\n- Личные списки работают без интернета. Правки остаются в очереди, пока облако не подтвердит безопасную запись. Обмен через Облако Mail.ru предстоит проверить вручную.\r\n- Раздел «Общие» доступен для просмотра интерфейса. Межаккаунтный обмен и системные уведомления ещё не подключены.\r\n- Исправлен сбой при обработке закрытого HTTP-ответа погоды. При временной сетевой ошибке последний прогноз помечается устаревшим.\r\n- Для парной проверки обновите PocketHub до 0.50.0-beta.26.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2274304,
+          "digest": "sha256:f0620476d42cc02bdb8192f1bd0d8553f723cded188f445c86c991ea7176a003",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.19/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23681,
+          "digest": "sha256:278b456ea88038d2ac09f11e0f445e849bf932c3c638d84b1c5482f0c8c09a99",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.19/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21081,
+          "digest": "sha256:b74cb22a5f1204dc5ef16aa0af6b62b4e399abdca6d9710bad4f3c1a29a58dec",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0-beta.19/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.18",
       "body": "### Личные списки\r\n- Встроенный отключаемый модуль «Списки»: свободное назначение, количество текстом, ручной порядок, сворачиваемые выполненные и работа без интернета.\r\n- Личный обмен через уже подключённое облако включается отдельно. Приложение сохраняет очередь правок до подтверждения, проверяет безопасную запись без перезаписи и не переносит данные на неподтверждённую привязку.\r\n- Для проверки пары нужен PocketHub 0.50.0-beta.25. Общие списки ещё не добавлены. Табата и Acrylic из предыдущих бет сохранены.",
       "draft": false,
