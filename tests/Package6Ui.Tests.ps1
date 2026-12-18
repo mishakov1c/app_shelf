@@ -3572,13 +3572,13 @@ public static class Package6Tests
                 var installed = new InstalledPlugin { Id = entry.Id, Manifest = new PluginManifest {
                     Id = entry.Id, Version = "1.0.0", Update = new PluginUpdateSource {
                         Provider = "github", Repository = entry.Repository } } };
-                var releaseById = (Dictionary<string, AppUpdate.PluginCheckResult>)Get(manager, "catalogReleases");
+                var releaseById = (Dictionary<string, AppUpdate.PluginCheckResult>)typeof(PluginManagerWindow).GetField("catalogReleases", Private).GetValue(manager);
                 releaseById[entry.Id] = new AppUpdate.PluginCheckResult { Releases = new[] {
                     new AppUpdate.PluginRelease { Repository = entry.Repository, Version = "0.9.0" },
                     new AppUpdate.PluginRelease { Repository = entry.Repository, Version = "1.0.0" },
                     new AppUpdate.PluginRelease { Repository = entry.Repository, Version = "1.1.0" } } };
-                ((StackPanel)Get(manager, "catalogRows")).Children.Clear();
-                Call(manager, "AddCatalogRow", entry, "Network", "Fixture", installed);
+                ((StackPanel)typeof(PluginManagerWindow).GetField("catalogRows", Private).GetValue(manager)).Children.Clear();
+                typeof(PluginManagerWindow).GetMethod("AddCatalogRow", Private).Invoke(manager, new object[] { entry, "Network", "Fixture", installed });
                 Drain();
                 choices = Controls<ComboBox>(manager).Find(x => Object.Equals(x.Tag, "PluginCatalogVersion:appshelf.network"));
                 install = ButtonWithTag(manager, "PluginCatalogInstall:appshelf.network");
