@@ -1626,7 +1626,7 @@ namespace AppShelf
     [DataContract]
     internal sealed class ReminderOccurrenceAuditBundle
     {
-        private const int MaxBytes = 32768;
+        private const int MaxBytes = 8192;
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
 
         [DataContract]
@@ -1782,6 +1782,338 @@ namespace AppShelf
         void CreateIfAbsent(string name, string content);
     }
 
+    internal sealed class MailReminderAuditResponse
+    {
+        internal readonly int Status;
+        internal readonly byte[] Body;
+        internal MailReminderAuditResponse(int status,byte[] body)
+        { Status=status; Body=body??new byte[0]; }
+    }
+
+    internal delegate MailReminderAuditResponse MailReminderAuditRequest(string method,Uri url,string authorization,
+        IDictionary<string,string> headers,byte[] body,int maxBytes);
+
+    // Optional provider only. The ordinary reminder transport never constructs
+    // this adapter. Its caller must pin the existing profile generation as well
+    // as the expected space identity; changing accounts invalidates the lease.
+    internal sealed class MailReminderOccurrenceAuditStore : IReminderOccurrenceAuditObjectStore
+    {
+        private const int MaxBytes=8192;
+        private const int MaxMarkerBytes=1024;
+        private static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
+        private static readonly System.Text.RegularExpressions.Regex AuditName=
+            new System.Text.RegularExpressions.Regex(@"\Aaudit-[a-f0-9]{64}\.json\z",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        private readonly Uri root,audit,staging;
+        private readonly string authorization;
+        private readonly Action requireCurrentProfile;
+        private readonly MailReminderAuditRequest http;
+        private readonly object gate=new object();
+        private string boundSpace,writableSpace;
+
+        internal MailReminderOccurrenceAuditStore(string syncRoot,string username,string password,
+            Action requireCurrentProfile,MailReminderAuditRequest request=null)
+        {
+            root=ParseRoot(syncRoot);
+            if(String.IsNullOrWhiteSpace(username)||username.IndexOf(':')>=0||
+                username.IndexOfAny(new[] { '\r','\n','\0' })>=0||String.IsNullOrEmpty(password)||
+                password.IndexOfAny(new[] { '\r','\n','\0' })>=0||requireCurrentProfile==null)
+                throw new InvalidDataException("An existing Mail reminder profile and generation guard are required.");
+            authorization="Basic "+Convert.ToBase64String(Utf8.GetBytes(username+":"+password));
+            this.requireCurrentProfile=requireCurrentProfile;
+            http=request??SendHttp;
+            audit=At(root,ReminderOccurrenceAuditIdentity.FolderName+"/");
+            staging=At(audit,"audit-stage-v1/");
+        }
+
+        private static Uri ParseRoot(string value)
+        {
+            Uri parsed;
+            if(String.IsNullOrWhiteSpace(value)||value!=value.Trim()||value.IndexOfAny(new[] { '\\','?','#','\r','\n','\0' })>=0||
+                !Uri.TryCreate(value,UriKind.Absolute,out parsed)||parsed.Scheme!=Uri.UriSchemeHttps||
+                parsed.Host!="webdav.cloud.mail.ru"||parsed.Port!=443||!String.IsNullOrEmpty(parsed.UserInfo)||
+                !String.IsNullOrEmpty(parsed.Query)||!String.IsNullOrEmpty(parsed.Fragment)||parsed.AbsolutePath=="/")
+                throw new InvalidDataException("A named HTTPS Mail reminder folder is required.");
+            int authority=value.IndexOf("://",StringComparison.Ordinal)+3;
+            int firstSlash=value.IndexOf('/',authority);
+            if(firstSlash<0||value.Substring(authority,firstSlash-authority).IndexOf('@')>=0)
+                throw new InvalidDataException("Unsafe Mail reminder authority.");
+            string[] parts=value.Substring(firstSlash+1).TrimEnd('/').Split('/');
+            foreach(string part in parts)
+            {
+                string decoded=Uri.UnescapeDataString(part);
+                if(decoded.Length==0||decoded=="."||decoded==".."||
+                    decoded.IndexOfAny(new[] { '/','\\','%','\r','\n','\0' })>=0)
+                    throw new InvalidDataException("Unsafe Mail reminder folder path.");
+            }
+            return new Uri(parsed.GetLeftPart(UriPartial.Path).TrimEnd('/')+"/",UriKind.Absolute);
+        }
+
+        private static Uri At(Uri parent,string leaf) { return new Uri(parent,leaf); }
+
+        private Uri AuditObject(string name)
+        {
+            if(name==null||!AuditName.IsMatch(name)) throw new InvalidDataException("Invalid occurrence audit object name.");
+            return At(audit,name);
+        }
+
+        private static string MarkerSpace(byte[] bytes)
+        {
+            if(bytes.Length==0||bytes.Length>MaxMarkerBytes) throw new InvalidDataException("Invalid reminder space marker.");
+            // Match the existing v1 marker without accepting duplicated or coerced fields.
+            var doc=new System.Xml.XmlDocument { XmlResolver=null };
+            var quotas=new System.Xml.XmlDictionaryReaderQuotas {
+                MaxDepth=4,MaxStringContentLength=128,MaxArrayLength=4,MaxNameTableCharCount=512,MaxBytesPerRead=1024 };
+            using(var reader=JsonReaderWriterFactory.CreateJsonReader(bytes,quotas)) doc.Load(reader);
+            var rootNode=doc.DocumentElement;
+            if(rootNode==null||rootNode.GetAttribute("type")!="object"||rootNode.ChildNodes.Count!=2)
+                throw new InvalidDataException("Invalid reminder space marker.");
+            string id=null; bool versionSeen=false;
+            foreach(System.Xml.XmlNode node in rootNode.ChildNodes)
+            {
+                var field=node as System.Xml.XmlElement;
+                if(field!=null&&field.LocalName=="spaceId"&&field.GetAttribute("type")=="string"&&id==null)
+                    id=field.InnerText;
+                else if(field!=null&&field.LocalName=="schemaVersion"&&field.GetAttribute("type")=="number"&&
+                    field.InnerText=="1"&&!versionSeen) versionSeen=true;
+                else throw new InvalidDataException("Invalid reminder space marker field.");
+            }
+            if(!versionSeen||!ReminderStore.IsCanonicalAuditSpace(id)) throw new InvalidDataException("Invalid reminder space marker.");
+            return id;
+        }
+
+        private void VerifySpace(string space)
+        {
+            if(!ReminderStore.IsCanonicalAuditSpace(space)) throw new InvalidDataException("Invalid reminder space binding.");
+            try
+            {
+                var response=Request("GET",At(root,ReminderSyncSpace.ObjectName),null,null,MaxMarkerBytes);
+                if(response.Status!=200||MarkerSpace(response.Body)!=space)
+                    throw new IOException("Mail reminder space identity changed.");
+            }
+            catch
+            {
+                boundSpace=null; writableSpace=null;
+                throw;
+            }
+        }
+
+        public void RequireBound(string spaceId)
+        {
+            lock(gate)
+            {
+                if(boundSpace!=spaceId) writableSpace=null;
+                VerifySpace(spaceId);
+                boundSpace=spaceId;
+            }
+        }
+
+        private string RequireRetainedSpace()
+        {
+            string space=boundSpace;
+            VerifySpace(space);
+            return space;
+        }
+
+        public void RequireProtectedCreate()
+        {
+            lock(gate)
+            {
+                string space=RequireRetainedSpace();
+                if(writableSpace==space) return;
+                RequireStatus(Request("MKCOL",audit),201,405);
+                RequireStatus(Request("MKCOL",staging),201,405);
+                Uri target=At(audit,"probe-"+Guid.NewGuid().ToString("D")+".dat");
+                byte[] first=Utf8.GetBytes("audit-first-"+Guid.NewGuid().ToString("D"));
+                byte[] second=Utf8.GetBytes("audit-second-"+Guid.NewGuid().ToString("D"));
+                bool targetOwned=false;
+                try
+                {
+                    VerifySpace(space);
+                    if(ReadRaw(target,MaxBytes)!=null||!Move(first,target,space)||!Same(ReadRaw(target,MaxBytes),first))
+                        throw new IOException("Mail did not confirm audit create-only capability.");
+                    targetOwned=true;
+                    if(Move(second,target,space)||!Same(ReadRaw(target,MaxBytes),first))
+                        throw new IOException("Mail did not preserve the existing audit probe.");
+                    VerifySpace(space);
+                }
+                finally
+                {
+                    if(targetOwned) TryCleanupOwned(target,space,first,second);
+                }
+                VerifySpace(space);
+                boundSpace=space;
+                writableSpace=space;
+            }
+        }
+
+        public string ReadIfPresent(string name)
+        {
+            Uri target=AuditObject(name);
+            lock(gate)
+            {
+                string space=RequireRetainedSpace();
+                byte[] bytes=ReadRaw(target,MaxBytes);
+                VerifySpace(space);
+                return bytes==null?null:Utf8.GetString(bytes);
+            }
+        }
+
+        public void CreateIfAbsent(string name,string content)
+        {
+            Uri target=AuditObject(name);
+            if(String.IsNullOrEmpty(content)||content.Length>MaxBytes) throw new InvalidDataException("Audit document too large.");
+            byte[] body=Utf8.GetBytes(content);
+            if(body.Length>MaxBytes) throw new InvalidDataException("Audit document too large.");
+            lock(gate)
+            {
+                string space=RequireRetainedSpace();
+                if(writableSpace!=space) throw new IOException("Mail audit create-only capability is not proven for this space.");
+                byte[] existing=ReadRaw(target,MaxBytes);
+                if(existing!=null)
+                {
+                    if(!Same(existing,body)) throw new IOException("Mail audit object already exists with different bytes.");
+                    VerifySpace(space);
+                    return;
+                }
+                Move(body,target,space);
+                VerifySpace(space);
+                if(!Same(ReadRaw(target,MaxBytes),body)) throw new IOException("Mail audit readback does not match.");
+                VerifySpace(space);
+            }
+        }
+
+        private bool Move(byte[] contents,Uri target,string space)
+        {
+            Uri source=At(staging,"stage-"+Guid.NewGuid().ToString("D")+".dat");
+            VerifySpace(space);
+            // Even a provider that ignores If-None-Match can only touch this
+            // unpredictable disposable source, never an audit destination.
+            if(ReadRaw(source,MaxBytes)!=null) throw new IOException("Mail audit staging name is unexpectedly occupied.");
+            bool uploaded=false,moved=false;
+            try
+            {
+                RequireStatus(Request("PUT",source,new Dictionary<string,string> { { "If-None-Match","*" } },contents),201);
+                uploaded=true;
+                if(!Same(ReadRaw(source,MaxBytes),contents)) throw new IOException("Mail audit staging readback does not match.");
+                VerifySpace(space);
+                var headers=new Dictionary<string,string> { { "Destination",target.AbsoluteUri },{ "Overwrite","F" } };
+                var response=Request("MOVE",source,headers);
+                RequireStatus(response,201,412);
+                moved=response.Status==201;
+                return moved;
+            }
+            finally
+            {
+                if(uploaded&&!moved) TryCleanupOwned(source,space,contents);
+            }
+        }
+
+        private void TryCleanupOwned(Uri item,string space,params byte[][] expected)
+        {
+            try
+            {
+                VerifySpace(space);
+                byte[] found=ReadRaw(item,MaxBytes);
+                if(Array.Exists(expected,candidate=>Same(candidate,found)))
+                    RequireStatus(Request("DELETE",item),200,204,404);
+            }
+            catch(InvalidDataException) { }
+            catch(IOException) { }
+            catch(System.Xml.XmlException) { }
+            catch(WebException) { }
+            // A leftover random staging/probe filename cannot match any audit
+            // event. Never delete a real event or a name with unverified bytes.
+        }
+
+        private byte[] ReadRaw(Uri url,int limit)
+        {
+            MailReminderAuditResponse response=Request("GET",url,null,null,limit);
+            if(response.Status==404) return null;
+            RequireStatus(response,200);
+            return response.Body;
+        }
+
+        private static bool Same(byte[] a,byte[] b)
+        {
+            if(a==null||b==null||a.Length!=b.Length) return false;
+            for(int i=0;i<a.Length;i++) if(a[i]!=b[i]) return false;
+            return true;
+        }
+
+        private static void RequireStatus(MailReminderAuditResponse response,params int[] allowed)
+        {
+            if(Array.IndexOf(allowed,response.Status)<0) throw new IOException("Unexpected Mail audit response.");
+        }
+
+        private void CheckGeneration()
+        {
+            try { requireCurrentProfile(); }
+            catch(InvalidOperationException) { throw new IOException("The reminder profile lease expired."); }
+        }
+
+        private MailReminderAuditResponse Request(string method,Uri uri,IDictionary<string,string> headers=null,
+            byte[] body=null,int maxBytes=0)
+        {
+            if(uri.Scheme!=Uri.UriSchemeHttps||uri.Host!=root.Host||uri.Port!=root.Port||
+                !String.IsNullOrEmpty(uri.UserInfo)||!String.IsNullOrEmpty(uri.Query)||!String.IsNullOrEmpty(uri.Fragment)||
+                !uri.AbsolutePath.StartsWith(root.AbsolutePath,StringComparison.Ordinal))
+                throw new InvalidDataException("Mail audit request escaped the existing profile folder.");
+            CheckGeneration();
+            if(headers==null) headers=new Dictionary<string,string>(StringComparer.Ordinal);
+            headers.Add("Cache-Control","no-cache");
+            var response=http(method,uri,authorization,headers,body,maxBytes);
+            CheckGeneration();
+            if(response==null||(maxBytes>0&&response.Body.Length>maxBytes))
+                throw new InvalidDataException("Invalid Mail audit response size.");
+            return response;
+        }
+
+        private static MailReminderAuditResponse SendHttp(string method,Uri uri,string authorization,
+            IDictionary<string,string> headers,byte[] data,int maxBytes)
+        {
+            NetworkTls.Configure();
+            var request=(HttpWebRequest)WebRequest.Create(uri);
+            request.Method=method; request.AllowAutoRedirect=false;
+            request.Timeout=15000; request.ReadWriteTimeout=15000;
+            request.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+            request.Headers.Add("Authorization",authorization);
+            foreach(var header in headers) request.Headers.Add(header.Key,header.Value);
+            try
+            {
+                if(data!=null)
+                {
+                    request.ContentType="application/octet-stream"; request.ContentLength=data.Length;
+                    using(var stream=request.GetRequestStream()) stream.Write(data,0,data.Length);
+                }
+                using(var response=(HttpWebResponse)request.GetResponse())
+                {
+                    int status=(int)response.StatusCode;
+                    if(method!="GET"||status!=200) return new MailReminderAuditResponse(status,null);
+                    if(maxBytes<1||response.ContentLength>maxBytes) throw new InvalidDataException("Mail audit response too large.");
+                    using(var stream=response.GetResponseStream())
+                    using(var read=new MemoryStream())
+                    {
+                        var buffer=new byte[4096];
+                        int count;
+                        while((count=stream.Read(buffer,0,Math.Min(buffer.Length,maxBytes+1-(int)read.Length)))>0)
+                        {
+                            read.Write(buffer,0,count);
+                            if(read.Length>maxBytes) throw new InvalidDataException("Mail audit response too large.");
+                        }
+                        return new MailReminderAuditResponse(status,read.ToArray());
+                    }
+                }
+            }
+            catch(WebException failure)
+            {
+                var response=failure.Response as HttpWebResponse;
+                if(response==null) throw new IOException("Mail audit network request failed.");
+                using(response) return new MailReminderAuditResponse((int)response.StatusCode,null);
+            }
+        }
+    }
+
     internal enum ReminderAuditOutcome { Unavailable, Stale, Missing, Stored, Attached }
 
     internal sealed class ReminderOccurrenceAuditExchange
@@ -1829,6 +2161,7 @@ namespace AppShelf
             catch (System.Xml.XmlException) { return ReminderAuditOutcome.Unavailable; }
             catch (SerializationException) { return ReminderAuditOutcome.Unavailable; }
             catch (EncoderFallbackException) { return ReminderAuditOutcome.Unavailable; }
+            catch (DecoderFallbackException) { return ReminderAuditOutcome.Unavailable; }
             catch (WebException) { return ReminderAuditOutcome.Unavailable; }
         }
 
@@ -1854,6 +2187,7 @@ namespace AppShelf
             catch (System.Xml.XmlException) { return ReminderAuditOutcome.Unavailable; }
             catch (SerializationException) { return ReminderAuditOutcome.Unavailable; }
             catch (EncoderFallbackException) { return ReminderAuditOutcome.Unavailable; }
+            catch (DecoderFallbackException) { return ReminderAuditOutcome.Unavailable; }
             catch (WebException) { return ReminderAuditOutcome.Unavailable; }
         }
     }

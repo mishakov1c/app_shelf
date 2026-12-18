@@ -775,6 +775,176 @@ public static class IndependentAudit
         Assert(client.Synchronize().Uploaded == 0, "Repeat sync resent an unchanged schedule");
     }
 
+    private sealed class FakeMailReminderAudit
+    {
+        internal const string Root = "/qa-reminders/";
+        internal const string Audit = Root + "occurrence-audit-v1/";
+        internal const string Stage = Audit + "audit-stage-v1/";
+        internal readonly Dictionary<string,byte[]> Objects = new Dictionary<string,byte[]>(StringComparer.Ordinal);
+        internal readonly HashSet<string> Directories = new HashSet<string>(StringComparer.Ordinal);
+        internal readonly List<string> Requests = new List<string>();
+        internal bool IgnoreMoveProtection;
+        internal string Marker;
+        internal Action<string,string> After;
+        internal Action<string> BeforeMove;
+        internal bool TamperPut;
+
+        private MailReminderAuditResponse Result(string method,string path,int status,byte[] body=null)
+        {
+            if (After != null) After(method,path);
+            return new MailReminderAuditResponse(status,body);
+        }
+
+        internal MailReminderAuditResponse Send(string method,Uri url,string auth,IDictionary<string,string> headers,
+            byte[] body,int maxBytes)
+        {
+            Assert(url.Host=="webdav.cloud.mail.ru" && url.Scheme=="https" && url.Port==443 &&
+                auth=="Basic c3ludGhldGljOnRlc3Q=" && headers["Cache-Control"]=="no-cache",
+                "The optional adapter left its exact authenticated origin or caching policy");
+            string path=url.AbsolutePath;
+            Requests.Add(method+" "+path);
+            if(path==Root+"ph-space-v1.json")
+            {
+                Assert(method=="GET"&&maxBytes==1024,"The existing v1 marker may only be read, with a bound");
+                return Result(method,path,Marker==null?404:200,Marker==null?null:System.Text.Encoding.UTF8.GetBytes(Marker));
+            }
+            Assert(path.StartsWith(Audit,StringComparison.Ordinal),"Unexpected write or scan outside the optional namespace");
+            if(method=="GET")
+            {
+                Assert(maxBytes==8192,"Exact audit object reads must be bounded");
+                byte[] value;
+                return Objects.TryGetValue(path,out value)?Result(method,path,200,value):Result(method,path,404);
+            }
+            if(method=="MKCOL")
+            {
+                Assert(path==Audit||path==Stage,"Only the nested optional directories may be created");
+                return Result(method,path,Directories.Add(path)?201:405);
+            }
+            if(method=="PUT")
+            {
+                Assert(path.StartsWith(Stage+"stage-",StringComparison.Ordinal)&&headers["If-None-Match"]=="*",
+                    "Blob uploads must never address a production audit object");
+                Objects[path]=TamperPut?new byte[] { 255 }:body;
+                return Result(method,path,201);
+            }
+            if(method=="MOVE")
+            {
+                Uri destination=new Uri(headers["Destination"],UriKind.Absolute);
+                string target=destination.AbsolutePath;
+                Assert(destination.GetLeftPart(UriPartial.Authority)==url.GetLeftPart(UriPartial.Authority)&&headers["Overwrite"]=="F"&&
+                    path.StartsWith(Stage+"stage-",StringComparison.Ordinal)&&
+                    (target.StartsWith(Audit+"audit-",StringComparison.Ordinal)||target.StartsWith(Audit+"probe-",StringComparison.Ordinal)),
+                    "The create-only WebDAV MOVE must keep its same-origin destination and overwrite prohibition");
+                if(BeforeMove!=null) BeforeMove(target);
+                if(Objects.ContainsKey(target)&&!IgnoreMoveProtection) return Result(method,path,412);
+                Objects[target]=Objects[path]; Objects.Remove(path);
+                return Result(method,path,201);
+            }
+            if(method=="DELETE")
+            {
+                Assert(path.StartsWith(Stage+"stage-",StringComparison.Ordinal)||path.StartsWith(Audit+"probe-",StringComparison.Ordinal),
+                    "Only an owned probe or staging file may ever be removed");
+                return Result(method,path,Objects.Remove(path)?204:404);
+            }
+            throw new Exception("Inventory listing or unsupported method attempted: "+method);
+        }
+    }
+
+    private static void AuditRefused(Action operation,string message)
+    {
+        try { operation(); }
+        catch(InvalidDataException) { return; }
+        catch(IOException) { return; }
+        catch(System.Xml.XmlException) { return; }
+        catch(System.Text.DecoderFallbackException) { return; }
+        throw new Exception(message);
+    }
+
+    private static void MailReminderAuditTransport()
+    {
+        const string space="12345678-1234-4123-8123-123456789abc", other="abcdef12-1234-4123-8123-123456789abc";
+        const string endpoint="https://webdav.cloud.mail.ru/qa-reminders/";
+        string first="audit-"+new string('a',64)+".json", second="audit-"+new string('b',64)+".json";
+        string marker=new ReminderSyncSpace { SpaceId=space }.Encode();
+        var fake=new FakeMailReminderAudit { Marker=marker };
+        int generation=7;
+        Action guard=delegate { if(generation!=7) throw new InvalidOperationException("stale synthetic profile"); };
+        foreach(string invalid in new[] {
+            "http://webdav.cloud.mail.ru/qa-reminders/","https://webdav.cloud.mail.ru.evil.test/qa-reminders/",
+            "https://webdav.cloud.mail.ru:444/qa-reminders/","https://webdav.cloud.mail.ru/",
+            "https://synthetic@webdav.cloud.mail.ru/qa-reminders/","https://webdav.cloud.mail.ru/qa-reminders/?a=1",
+            "https://webdav.cloud.mail.ru/qa-reminders/%2foutside","https://webdav.cloud.mail.ru/qa-reminders/%2e%2e/elsewhere",
+            "https://webdav.cloud.mail.ru/qa-reminders/%252foutside"
+        })
+            AuditRefused(delegate { new MailReminderOccurrenceAuditStore(invalid,"synthetic","test",guard,fake.Send); },
+                "Unsafe endpoint was accepted: "+invalid);
+        var store=new MailReminderOccurrenceAuditStore(endpoint,"synthetic","test",guard,fake.Send);
+        store.RequireBound(space);
+        int readCount=fake.Requests.Count;
+        AuditRefused(delegate { store.ReadIfPresent("../ph-space-v1.json"); },"Traversal escaped exact-name lookup");
+        AuditRefused(delegate { store.ReadIfPresent(first+"\n"); },"A suffix escaped exact-name lookup");
+        Assert(fake.Requests.Count==readCount,"An invalid filename must not reach the request layer");
+        AuditRefused(delegate { store.CreateIfAbsent(first,"content"); },"Unproven create was allowed");
+        Assert(fake.Requests.All(x=>!x.StartsWith("PUT ",StringComparison.Ordinal)),"Unproven adapter staged a real audit");
+        store.RequireProtectedCreate();
+        Assert(fake.Requests.Count(x=>x.StartsWith("MOVE ",StringComparison.Ordinal))==2&&fake.Objects.Count==0,
+            "Qualification must attempt the collision in the real parent and clean its two owned names");
+        store.CreateIfAbsent(first,"content");
+        Assert(store.ReadIfPresent(first)=="content","Exact audit bytes did not survive staging/MOVE and readback");
+        int moves=fake.Requests.Count(x=>x.StartsWith("MOVE ",StringComparison.Ordinal));
+        store.CreateIfAbsent(first,"content");
+        AuditRefused(delegate { store.CreateIfAbsent(first,"different"); },"Existing audit overwritten");
+        Assert(fake.Requests.Count(x=>x.StartsWith("MOVE ",StringComparison.Ordinal))==moves,
+            "Same/conflicting existing objects must never be written again");
+
+        // Simulate the independent publisher winning between our last exact read
+        // and MOVE. The loser must not overwrite or remove the other's bytes.
+        fake.BeforeMove=delegate(string target) { if(target==FakeMailReminderAudit.Audit+second)
+            fake.Objects[target]=System.Text.Encoding.UTF8.GetBytes("winner"); };
+        AuditRefused(delegate { store.CreateIfAbsent(second,"loser"); },"Concurrent bytes were overwritten");
+        fake.BeforeMove=null;
+        Assert(store.ReadIfPresent(second)=="winner" && fake.Objects.Count==2,"Concurrent winner or disposable source cleanup is wrong");
+
+        fake.Objects[FakeMailReminderAudit.Audit+second]=new byte[8193];
+        AuditRefused(delegate { store.ReadIfPresent(second); },"Oversized audit was read");
+        fake.Objects[FakeMailReminderAudit.Audit+second]=new byte[] { 0xc0,0xaf };
+        AuditRefused(delegate { store.ReadIfPresent(second); },"Invalid UTF-8 audit was accepted");
+        fake.Marker=marker.Replace("\"schemaVersion\":1","\"schemaVersion\":1,\"schemaVersion\":1");
+        AuditRefused(delegate { store.RequireBound(space); },"Duplicate marker field was accepted");
+        fake.Marker=marker;
+        store.RequireBound(space);
+        store.RequireProtectedCreate();
+        string third="audit-"+new string('c',64)+".json";
+        fake.After=delegate(string method,string path) { if(method=="PUT") generation=8; };
+        int beforeSwitch=fake.Requests.Count(x=>x.StartsWith("MOVE ",StringComparison.Ordinal));
+        AuditRefused(delegate { store.CreateIfAbsent(third,"old-profile bytes"); },"Stale generation stayed writable");
+        Assert(fake.Requests.Count(x=>x.StartsWith("MOVE ",StringComparison.Ordinal))==beforeSwitch&&
+            !fake.Objects.ContainsKey(FakeMailReminderAudit.Audit+third),
+            "A switch during staging must never reach the immutable destination");
+
+        var poisoned=new FakeMailReminderAudit { Marker=marker,IgnoreMoveProtection=true };
+        var failClosed=new MailReminderOccurrenceAuditStore(endpoint,"synthetic","test",delegate { },poisoned.Send);
+        failClosed.RequireBound(space);
+        AuditRefused(delegate { failClosed.RequireProtectedCreate(); },"Provider ignoring Overwrite:F passed its proof");
+        AuditRefused(delegate { failClosed.CreateIfAbsent(first,"unsafe"); },"Failed provider capability was reused");
+        Assert(poisoned.Objects.Count==0,"Broken-provider proof may leave no real audit or preexisting object touched");
+        var changed=new FakeMailReminderAudit { Marker=marker };
+        var identityBound=new MailReminderOccurrenceAuditStore(endpoint,"synthetic","test",delegate { },changed.Send);
+        identityBound.RequireBound(space);
+        identityBound.RequireProtectedCreate();
+        changed.After=delegate(string method,string path) { if(method=="PUT")
+            changed.Marker=new ReminderSyncSpace { SpaceId=other }.Encode(); };
+        AuditRefused(delegate { identityBound.CreateIfAbsent(first,"old-space"); },"Switched marker stayed writable");
+        Assert(!changed.Objects.ContainsKey(FakeMailReminderAudit.Audit+first),
+            "Marker changed after staging but before the publish boundary");
+        var corrupted=new FakeMailReminderAudit { Marker=marker,TamperPut=true };
+        var unknown=new MailReminderOccurrenceAuditStore(endpoint,"synthetic","test",delegate { },corrupted.Send);
+        unknown.RequireBound(space);
+        AuditRefused(delegate { unknown.RequireProtectedCreate(); },"Wrong staged bytes passed readback");
+        Assert(corrupted.Requests.All(x=>!x.StartsWith("DELETE ",StringComparison.Ordinal)&&!x.StartsWith("MOVE ",StringComparison.Ordinal)),
+            "Unknown staging bytes must not be moved or removed");
+    }
+
     private sealed class FakeOccurrenceAuditStore : IReminderOccurrenceAuditObjectStore
     {
         internal readonly Dictionary<string, string> Objects;
@@ -3284,6 +3454,7 @@ public static class IndependentAudit
         Case("Week: reschedule, stable slot, v1 wire, atomic failure and stale protection (EN)", delegate { PlanMove(UiLanguage.English); });
         Case("Occurrence audit: canonical Android/Windows key and accepted-head-only matching", OccurrenceAuditCodec);
         Case("Occurrence audit: bidirectional protected exchange isolated from reminder v1", OccurrenceAuditExchange);
+        Case("Occurrence audit: Mail exact-path HTTPS, proven MOVE, bounded reads and stale lease protection", MailReminderAuditTransport);
         Case("Occurrence audit: SQLite CAS preserves schedules, heads and authored history", OccurrenceAuditSqliteCas);
         Case("Occurrence audit: durable capture ownership survives but does not cross cloud rebind", OccurrenceAuditRebind);
         Case("Occurrence sync: causal and concurrent same-deadline move vs snooze without schedule rewrite", OccurrenceSameDeadlineKind);
