@@ -118,6 +118,9 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-beta-integration')) {
             $env:APPSHELF_SHOPPING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-lists-stage-one'
           }
+          if ($env:GITHUB_REF_NAME -eq 'feature/reminder-occurrence-actions') {
+            $env:APPSHELF_REMINDER_MANAGEMENT_CI = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-management'
+          }
           $env:APPSHELF_DISPLAY_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-display-modes'
           $env:APPSHELF_DISPLAY_UPGRADE = '1'
           $env:APPSHELF_BACKDROP_EVIDENCE = '1'
@@ -215,6 +218,15 @@ jobs:
             }
           }
 
+          if ($env:APPSHELF_REMINDER_MANAGEMENT_CI) {
+            foreach ($name in 'today-wide', 'today-narrow', 'week-wide', 'week-narrow', 'active-wide', 'active-narrow', 'history-wide', 'history-narrow', 'active-menu') {
+              $file = Join-Path $env:APPSHELF_REMINDER_MANAGEMENT_CI "$name.png"
+              if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -lt 300) {
+                throw "Missing reminder management screenshot: $name"
+              }
+            }
+          }
+
           foreach ($name in @('main-preview', 'settings-ru', 'settings-en', 'plain-normal', 'plain-maximized')) {
             $png = Join-Path $env:APPSHELF_BACKGROUND_SHOTS "background-$name.png"
             if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing synthetic background rotation screenshot: $name" }
@@ -275,6 +287,16 @@ jobs:
         with:
           name: AppShelf-Lists-WPF-${{ github.sha }}
           path: ${{ runner.temp }}/appshelf-lists-stage-one/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload reminder management WPF screenshots
+        if: >-
+          ${{ !cancelled() && github.ref_name == 'feature/reminder-occurrence-actions' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Reminder-Management-WPF-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-reminder-management/*.png
           if-no-files-found: error
           retention-days: 14
 

@@ -1463,6 +1463,73 @@ public static class IndependentAudit
         }
         finally { w.Close(); }
     }
+
+    private static void ReminderManagementEvidence(string path)
+    {
+        DateTime previous = Now;
+        MainWindow w = null;
+        try
+        {
+            Directory.CreateDirectory(path);
+            Now = new DateTime(2026, 12, 18, 12, 0, 0);
+            w = Open();
+            var favorite = Item("favorite", true, "daily", Now.AddHours(3));
+            favorite.Title = "Проверить документы перед встречей";
+            favorite.Favorite = true;
+            var overdue = Item("overdue", false, "once", Now.AddHours(-2));
+            overdue.Title = "Забрать заказ";
+            var longTitle = Item("long-title", true, "once", Now.AddHours(5));
+            longTitle.Title = "Подготовить заметки и проверить особенно длинное название напоминания";
+            var completed = Item("completed", false, "once", Now.AddDays(-1).AddHours(-3));
+            completed.Title = "Подтвердить доставку";
+            completed.TaskCompleted = true;
+            var skipped = Item("skipped", false, "once", Now.AddDays(-2).AddHours(1));
+            skipped.Title = "Уточнить расписание";
+            skipped.TaskSkipped = true;
+            Live(w).Reminders.AddRange(new[] { favorite, overdue, longTitle, completed, skipped });
+            ReminderStore.Save(Live(w));
+
+            Call(w, "ShowRemindersWindow");
+            Window list = (Window)Get(w, "_remindersWindow");
+            var tabs = new[] { "Сегодня", "Неделя", "Активные", "История" };
+            var names = new[] { "today", "week", "active", "history" };
+            foreach (bool narrow in new[] { false, true })
+            {
+                list.Width = narrow ? list.MinWidth : 680;
+                for (int index = 0; index < tabs.Length; index++)
+                {
+                    Button tab = Button(list, tabs[index]);
+                    Click(tab);
+                    Assert(AutomationProperties.GetItemStatus(tab) == "Выбрано", "Wrong evidence view: " + tabs[index]);
+                    list.UpdateLayout(); Drain();
+                    FrameworkElement visual = (FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)list.Content);
+                    Picture(visual, list.Background, path, names[index] + (narrow ? "-narrow" : "-wide"));
+                    if (!narrow && names[index] == "active")
+                    {
+                        Button more = PlanControl<Button>(list, "active-more", favorite.Title);
+                        more.BringIntoView(); Drain();
+                        DependencyObject owner = LogicalTreeHelper.GetParent(more);
+                        while (owner != null && (!(owner is Border) || ((Border)owner).ContextMenu == null))
+                            owner = LogicalTreeHelper.GetParent(owner);
+                        Assert(owner is Border, "Active menu has no owning row");
+                        ContextMenu menu = ((Border)owner).ContextMenu;
+                        Click(more);
+                        try
+                        {
+                            menu.UpdateLayout(); Drain();
+                            Assert(menu.IsOpen && menu.ActualWidth > 50 && menu.ActualHeight > 50,
+                                "Real active-row popup did not lay out");
+                            Picture(menu, menu.Background ?? FluentUi.Background, path, "active-menu");
+                        }
+                        finally { menu.IsOpen = false; Drain(); }
+                    }
+                }
+            }
+            list.Close();
+        }
+        finally { if (w != null) w.Close(); Now = previous; }
+    }
+
     private static void CleanupScopes()
     {
         MainWindow w = Open();
@@ -2671,6 +2738,10 @@ public static class IndependentAudit
         Case("edit preserves occurrence parentId", EditOccurrence);
         Case("quick/custom intervals, validation, cancellation and save failure", Intervals);
         Case("history filters preserve all stored records", CleanupScopes);
+        string reminderEvidence = Environment.GetEnvironmentVariable("APPSHELF_REMINDER_MANAGEMENT_CI");
+        if (!String.IsNullOrEmpty(reminderEvidence))
+            Case("Reminder management: capture four real WPF views at wide and narrow sizes and the actual menu",
+                delegate { ReminderManagementEvidence(reminderEvidence); });
         Case("Active reminders sort fired unfinished due dates before upcoming, without changing favorites or identity", ReminderAttentionOrder);
         Case("My Day: projection, rollover, empty versus 0%, quiet time, moved slots and weekday masks", MyDayProjection);
         Case("My Day: Today/Week, completion, undo, isolation and narrow layout (RU)", delegate { MyDay(UiLanguage.Russian); });
