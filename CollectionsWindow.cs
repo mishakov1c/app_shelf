@@ -37,7 +37,7 @@ namespace AppShelf
         private Button _addEntry;
         private Button _editCollection;
         private Button _fieldsButton;
-        private Button _exportCollections;
+        private MenuItem _exportCollections;
         private Button _deleteCollection;
         private Button _editEntry;
         private Button _deleteEntry;
@@ -170,6 +170,55 @@ namespace AppShelf
                 }));
         }
 
+        private static string ColumnLayoutPath
+        {
+            get { return Path.Combine(CollectionStore.DirectoryPath, "columns-v1.txt"); }
+        }
+
+        private static void RestoreColumnLayout(Grid grid, double availableWidth)
+        {
+            try
+            {
+                if (!File.Exists(ColumnLayoutPath) || new FileInfo(ColumnLayoutPath).Length > 80) return;
+                string[] fields = File.ReadAllText(ColumnLayoutPath).Split(';');
+                double left, right;
+                if (fields.Length != 2 ||
+                    !Double.TryParse(fields[0], NumberStyles.Number, CultureInfo.InvariantCulture, out left) ||
+                    !Double.TryParse(fields[1], NumberStyles.Number, CultureInfo.InvariantCulture, out right) ||
+                    left < 155 || right < 235 || left > 600 || right > 600) return;
+                grid.ColumnDefinitions[0].Width = new GridLength(Math.Min(left, Math.Max(155, availableWidth - 479)));
+                grid.ColumnDefinitions[4].Width = new GridLength(Math.Min(right, Math.Max(235,
+                    availableWidth - grid.ColumnDefinitions[0].Width.Value - 244)));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        private static void SaveColumnLayout(Grid grid)
+        {
+            string temporary = null;
+            try
+            {
+                Directory.CreateDirectory(CollectionStore.DirectoryPath);
+                temporary = ColumnLayoutPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                double left = Math.Min(600, grid.ColumnDefinitions[0].ActualWidth);
+                double right = Math.Min(600, grid.ColumnDefinitions[4].ActualWidth);
+                File.WriteAllText(temporary, left.ToString("0.###", CultureInfo.InvariantCulture) +
+                    ";" + right.ToString("0.###", CultureInfo.InvariantCulture));
+                if (File.Exists(ColumnLayoutPath)) File.Replace(temporary, ColumnLayoutPath, null);
+                else File.Move(temporary, ColumnLayoutPath);
+            }
+            catch (IOException error) { ConfigStore.Log(error); }
+            catch (UnauthorizedAccessException error) { ConfigStore.Log(error); }
+            finally
+            {
+                if (temporary != null)
+                    try { if (File.Exists(temporary)) File.Delete(temporary); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+            }
+        }
+
         private void BuildLayout()
         {
             DockPanel root = new DockPanel { Margin = new Thickness(18) };
@@ -191,6 +240,7 @@ namespace AppShelf
             workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 230 });
             workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(7) });
             workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(310), MinWidth = 235 });
+            RestoreColumnLayout(workspace, Width - 56);
             root.Children.Add(workspace);
             foreach (int column in new int[] { 1, 3 })
             {
@@ -200,6 +250,7 @@ namespace AppShelf
                     ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext,
                     Background = FluentUi.Background, ShowsPreview = true, Cursor = Cursors.SizeWE
                 };
+                if (_canSave) splitter.DragCompleted += delegate { SaveColumnLayout(workspace); };
                 Grid.SetColumn(splitter, column);
                 workspace.Children.Add(splitter);
             }
@@ -220,15 +271,22 @@ namespace AppShelf
             createCollection.IsEnabled = _canSave;
             createCollection.Click += delegate { EditCollection(true); };
             sidebarHeader.Children.Add(createCollection);
-            WrapPanel exchange = new WrapPanel { Margin = new Thickness(0, 0, 0, 9) };
-            Button import = ActionButton(UiLanguage.T("Импорт JSON…", "Import JSON…"), false);
-            import.IsEnabled = _canSave;
+            var exchange = new ContextMenu();
+            var import = new MenuItem {
+                Header = UiLanguage.T("Импорт JSON…", "Import JSON…"), IsEnabled = _canSave };
             import.Click += delegate { ImportCollections(); };
-            exchange.Children.Add(import);
-            _exportCollections = ActionButton(UiLanguage.T("Экспорт JSON…", "Export JSON…"), false);
+            exchange.Items.Add(import);
+            _exportCollections = new MenuItem { Header = UiLanguage.T("Экспорт JSON…", "Export JSON…") };
             _exportCollections.Click += delegate { ExportSelectedCollection(); };
-            exchange.Children.Add(_exportCollections);
-            sidebarHeader.Children.Add(exchange);
+            exchange.Items.Add(_exportCollections);
+            var exchangeButton = ActionButton("⋮", false);
+            exchangeButton.ToolTip = UiLanguage.T("Импорт и экспорт JSON", "Import and export JSON");
+            System.Windows.Automation.AutomationProperties.SetName(exchangeButton, (string)exchangeButton.ToolTip);
+            exchangeButton.HorizontalAlignment = HorizontalAlignment.Left;
+            exchangeButton.ContextMenu = exchange;
+            exchangeButton.Click += delegate { exchange.PlacementTarget = exchangeButton; exchange.IsOpen = true; };
+            DockPanel.SetDock(exchangeButton, Dock.Bottom);
+            sidebar.Children.Add(exchangeButton);
             _collectionsList = new ListBox
             {
                 Background = FluentUi.Surface, Foreground = FluentUi.Foreground,
