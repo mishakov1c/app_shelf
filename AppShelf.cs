@@ -8129,15 +8129,15 @@ namespace AppShelf
                         int position = orderedGroups.FindIndex(delegate(string name)
                         { return String.Equals(name, selectedGroup, StringComparison.OrdinalIgnoreCase); });
                         ContextMenu groupMenu = new ContextMenu();
-                        MenuItem up = MenuAction(UiLanguage.T("Переместить выше", "Move up"), delegate { MoveGroup(selectedGroup, -1); });
+                        MenuItem up = ContextAction(UiLanguage.T("Переместить выше", "Move up"), "arrow-up", delegate { MoveGroup(selectedGroup, -1); });
                         up.IsEnabled = _canSave && position > 0;
-                        MenuItem down = MenuAction(UiLanguage.T("Переместить ниже", "Move down"), delegate { MoveGroup(selectedGroup, 1); });
+                        MenuItem down = ContextAction(UiLanguage.T("Переместить ниже", "Move down"), "arrow-down", delegate { MoveGroup(selectedGroup, 1); });
                         down.IsEnabled = _canSave && position >= 0 && position < orderedGroups.Count - 1;
                         groupMenu.Items.Add(up);
                         groupMenu.Items.Add(down);
                         groupMenu.Items.Add(new Separator());
-                        groupMenu.Items.Add(MenuAction(UiLanguage.T("Переименовать группу", "Rename group"), delegate { RenameGroup(selectedGroup); }));
-                        groupMenu.Items.Add(MenuAction(UiLanguage.T("Удалить группу", "Delete group"), delegate { DeleteGroup(selectedGroup); }));
+                        groupMenu.Items.Add(ContextAction(UiLanguage.T("Переименовать группу", "Rename group"), "pencil", delegate { RenameGroup(selectedGroup); }));
+                        groupMenu.Items.Add(ContextAction(UiLanguage.T("Удалить группу", "Delete group"), "trash-2", delegate { DeleteGroup(selectedGroup); }, true));
                         // Individual overrides are meaningful only for vertically
                         // stacked groups sized to their tiles, never in a compact grid.
                         if (NormalizeGroupLayoutMode(_config.GroupLayoutMode) == "vertical" &&
@@ -8388,11 +8388,25 @@ namespace AppShelf
             return item;
         }
 
+        private MenuItem ContextAction(string label, string icon, Action action, bool destructive = false)
+        {
+            MenuItem item = MenuAction(label, action);
+            item.Icon = FluentUi.MenuGlyph(icon);
+            if (destructive && !SystemParameters.HighContrast)
+            {
+                Brush danger = FluentUi.Brush("#F0A0A9");
+                item.Foreground = danger;
+                var path = item.Icon as System.Windows.Shapes.Path;
+                if (path != null) path.Stroke = danger;
+            }
+            return item;
+        }
+
         private ContextMenu MakeContextMenu(AppItem item)
         {
             ContextMenu menu = new ContextMenu();
             bool folder = String.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase);
-            menu.Items.Add(MenuAction(folder ? UiLanguage.T("Открыть папку", "Open folder") : UiLanguage.T("Запустить", "Launch"),
+            menu.Items.Add(ContextAction(folder ? UiLanguage.T("Открыть папку", "Open folder") : UiLanguage.T("Запустить", "Launch"), folder ? "folder-open" : "play",
                 delegate { LaunchItem(item, false); }));
             Uri website = folder ? null : SiteLinks.ReadShortcutUrl(item.Path);
             if (!folder && website == null && Launcher.ExecutableLocation(item) != null)
@@ -8408,7 +8422,7 @@ namespace AppShelf
             }
             if (folder)
             {
-                menu.Items.Add(MenuAction(UiLanguage.T("Копировать путь", "Copy path"), delegate
+                menu.Items.Add(ContextAction(UiLanguage.T("Копировать путь", "Copy path"), "clipboard", delegate
                 {
                     try { Clipboard.SetText(item.Path); }
                     catch (Exception ex) { ShowError(UiLanguage.T("Не удалось скопировать путь.", "Could not copy path."), ex); }
@@ -8416,10 +8430,10 @@ namespace AppShelf
             }
             else if (website == null)
             {
-                menu.Items.Add(MenuAction(UiLanguage.T("Запустить от администратора", "Run as administrator"), delegate { LaunchItem(item, true); }));
+                menu.Items.Add(ContextAction(UiLanguage.T("Запустить от администратора", "Run as administrator"), "shield", delegate { LaunchItem(item, true); }));
                 MenuItem admin = new MenuItem
                 {
-                    Header = UiLanguage.T("Всегда запускать от администратора", "Always run as administrator"), IsCheckable = true,
+                    Header = UiLanguage.T("Всегда запускать от администратора", "Always run as administrator"), Icon = FluentUi.MenuGlyph("shield-check"), IsCheckable = true,
                     IsChecked = item.RunAsAdmin, IsEnabled = _canSave
                 };
                 admin.Click += delegate
@@ -8436,19 +8450,19 @@ namespace AppShelf
             else
             {
                 Uri address = website;
-                menu.Items.Add(MenuAction(UiLanguage.T("Посмотреть адрес…", "View address…"), delegate { ShowSiteAddress(address); }));
-                menu.Items.Add(MenuAction(UiLanguage.T("Копировать адрес", "Copy address"), delegate
+                menu.Items.Add(ContextAction(UiLanguage.T("Посмотреть адрес…", "View address…"), "link", delegate { ShowSiteAddress(address); }));
+                menu.Items.Add(ContextAction(UiLanguage.T("Копировать адрес", "Copy address"), "clipboard", delegate
                 {
                     try { Clipboard.SetText(address.AbsoluteUri); }
                     catch (Exception ex) { ShowError(UiLanguage.T("Не удалось скопировать адрес.", "Could not copy address."), ex); }
                 }));
-                MenuItem editSite = MenuAction(UiLanguage.T("Изменить адрес…", "Edit address…"), delegate { EditSiteAddress(item); });
+                MenuItem editSite = ContextAction(UiLanguage.T("Изменить адрес…", "Edit address…"), "pencil", delegate { EditSiteAddress(item); });
                 editSite.IsEnabled = _canSave;
                 menu.Items.Add(editSite);
             }
             menu.Items.Add(new Separator());
-            menu.Items.Add(MenuAction(UiLanguage.T("Переименовать", "Rename"), delegate { RenameItem(item); }));
-            MenuItem groupsMenu = new MenuItem { Header = UiLanguage.T("Переместить в группу", "Move to group"), IsEnabled = _canSave };
+            menu.Items.Add(ContextAction(UiLanguage.T("Переименовать", "Rename"), "pencil", delegate { RenameItem(item); }));
+            MenuItem groupsMenu = new MenuItem { Header = UiLanguage.T("Переместить в группу", "Move to group"), Icon = FluentUi.MenuGlyph("folder-input"), IsEnabled = _canSave };
             MenuItem ungrouped = MenuAction(UiLanguage.T("Без группы", "Ungrouped"), delegate { SetItemGroup(item, ""); });
             ungrouped.IsCheckable = true;
             ungrouped.IsChecked = GroupOf(item).Length == 0;
@@ -8467,14 +8481,14 @@ namespace AppShelf
                 CreateGroup(item);
             }));
             menu.Items.Add(groupsMenu);
-            MenuItem left = MenuAction(UiLanguage.T("Переместить левее", "Move left"), delegate { MoveItem(item, -1); });
-            MenuItem right = MenuAction(UiLanguage.T("Переместить правее", "Move right"), delegate { MoveItem(item, 1); });
+            MenuItem left = ContextAction(UiLanguage.T("Переместить левее", "Move left"), "arrow-left", delegate { MoveItem(item, -1); });
+            MenuItem right = ContextAction(UiLanguage.T("Переместить правее", "Move right"), "arrow-right", delegate { MoveItem(item, 1); });
             left.IsEnabled = _canSave;
             right.IsEnabled = _canSave;
             menu.Items.Add(left);
             menu.Items.Add(right);
             menu.Items.Add(new Separator());
-            menu.Items.Add(MenuAction(UiLanguage.T("Убрать из AppShelf", "Remove from AppShelf"), delegate { RemoveItem(item); }));
+            menu.Items.Add(ContextAction(UiLanguage.T("Убрать из AppShelf", "Remove from AppShelf"), "trash-2", delegate { RemoveItem(item); }, true));
             return menu;
         }
 
