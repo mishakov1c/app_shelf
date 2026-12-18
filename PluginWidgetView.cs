@@ -1544,6 +1544,8 @@ namespace AppShelf
             return panel is AdaptiveFooterStrip ? MainWindow.BottomIndicatorMargin : new Thickness(0, 0, 8, 8);
         }
 
+        private static readonly object PluginIndicatorActionTag = new object();
+
         private void WireIndicator(Placement entry)
         {
             entry.Host = new ContentControl { Margin = IndicatorMargin(indicatorPanel), MaxWidth = 360,
@@ -1589,6 +1591,7 @@ namespace AppShelf
             remove.Click += delegate { Remove(entry); };
             MenuItem sizeMenu = new MenuItem { Header = UiLanguage.T("Размер", "Size"), Icon = LucideIcons.Icon("scaling", 16, null) };
             MenuItem moveMenu = new MenuItem { Header = UiLanguage.T("Переместить в группу", "Move to group"), Icon = LucideIcons.Icon("folder-input", 16, null) };
+            if (hasSourceMenu) menu.Items.Add(new Separator());
             menu.Items.Add(sizeMenu); menu.Items.Add(moveMenu);
             menu.Items.Add(new Separator()); menu.Items.Add(remove);
             menu.Opened += delegate
@@ -1815,20 +1818,25 @@ namespace AppShelf
                 entry.Host.Content = new IndicatorScrollViewer { Content = view,
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
                 ContextMenu menu = entry.Host.ContextMenu;
-                while (menu.Items.Count > 2) menu.Items.RemoveAt(menu.Items.Count - 1);
-                if (indicatorActions.Count > 0) menu.Items.Add(new Separator());
+                // Commands belong to this snapshot; leave refresh, separator
+                // and hide at the tail untouched across content/status updates.
+                while (menu.Items.Count > 0 && menu.Items[0] is MenuItem &&
+                    Object.ReferenceEquals(((MenuItem)menu.Items[0]).Tag, PluginIndicatorActionTag))
+                    menu.Items.RemoveAt(0);
+                int commandIndex = 0;
                 foreach (Button button in indicatorActions)
                 {
                     Button command = button;
                     MenuItem item = new MenuItem {
-                        Header = PluginUiActions.LiteralMenuText(command.ToolTip as string ?? AutomationProperties.GetName(command))
+                        Header = PluginUiActions.LiteralMenuText(command.ToolTip as string ?? AutomationProperties.GetName(command)),
+                        Tag = PluginIndicatorActionTag
                     };
                     item.SetBinding(MenuItem.IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = command });
                     item.Click += delegate
                     {
                         if (command.IsEnabled) command.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     };
-                    menu.Items.Add(item);
+                    menu.Items.Insert(commandIndex++, item);
                 }
                 return;
             }

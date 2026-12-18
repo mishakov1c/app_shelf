@@ -1842,7 +1842,7 @@ public static class Package6Tests
                     "Preview performed work or added weather commands to a package");
                 remaining.ContextMenu.PlacementTarget = remaining;
                 remaining.ContextMenu.IsOpen = true; Drain();
-                MenuItem move = (MenuItem)remaining.ContextMenu.Items[4];
+                MenuItem move = Menu(remaining.ContextMenu, "Переместить в группу");
                 MenuItem toNew = (MenuItem)move.Items[move.Items.Count - 1];
                 Assert(Convert.ToString(toNew.Header) == "В новую группу", "Move command missing");
                 Click(toNew); remaining.ContextMenu.IsOpen = false; Drain();
@@ -1873,9 +1873,9 @@ public static class Package6Tests
                 workspace.ApplyWorkspaceOpacity(100);
                 CheckWidgetPaint(group, host, 1, 1, 1);
                 Assert(!workspace.Add("test.other", "1.0.0", snapshot, "quotes"), "Stopped process accepted");
-                Click((MenuItem)host.ContextMenu.Items[1]);
+                Click(Menu(host.ContextMenu, "Убрать виджет"));
                 Assert(workspace.Surface.Children.Count == 1, "Empty group was not removed");
-                Click((MenuItem)remaining.ContextMenu.Items[1]);
+                Click(Menu(remaining.ContextMenu, "Убрать виджет"));
                 Assert(changes == 9 && !workspace.HasWidgets && workspace.Surface.Visibility == Visibility.Collapsed,
                     "Removing widgets did not collapse the surface");
             } finally { window.Close(); }
@@ -2388,18 +2388,28 @@ public static class Package6Tests
                 new PluginWidgetElement { Type = "progress", Label = "CPU", Percent = 24 },
                 new PluginWidgetElement { Type = "action", Label = "Open", CommandId = "open" } } }) == "CPU · CPU: 24%",
                 "Progress summary missing");
-            Click((MenuItem)item.ContextMenu.Items[item.ContextMenu.Items.Count - 1]); Drain();
+            ContextMenu pluginMenu = item.ContextMenu;
+            MenuItem details = Menu(pluginMenu, "Open details");
+            MenuItem refreshEntry = Menu(pluginMenu, "Обновить индикатор");
+            MenuItem hideEntry = Menu(pluginMenu, "Убрать из панели");
+            Assert(pluginMenu.Items[0] == details && pluginMenu.Items.IndexOf(refreshEntry) > 0 &&
+                pluginMenu.Items[pluginMenu.Items.Count - 1] == hideEntry &&
+                pluginMenu.Items[pluginMenu.Items.Count - 2] is Separator,
+                "Plugin commands must be first and remove-from-panel must be last");
+            Click(details); Drain();
             Assert(actions == 1, "Indicator menu did not invoke its API v1 action");
             running.Status = "stopped";
             workspace.InvalidateStopped();
             Drain();
-            Assert(item.ContextMenu.Items.Count == 2, "Unavailable plugin still offers stale actions");
+            Assert(item.ContextMenu.Items.Count == 3 &&
+                item.ContextMenu.Items[0] == refreshEntry && item.ContextMenu.Items[1] is Separator &&
+                item.ContextMenu.Items[2] == hideEntry, "Unavailable plugin offered stale actions or lost its host commands");
             Assert(((Border)((ScrollViewer)item.Content).Content).Background == indicatorSurface,
                 "An unavailable non-clickable indicator lost the shared backdrop");
 
             Assert(overflowLabel.Text.StartsWith("Страна выхода · ") && !overflowLabel.Text.Contains("Германия"),
                 "Overflow retained stale country after plugin stopped");
-            Click((MenuItem)item.ContextMenu.Items[1]);
+            Click(hideEntry);
             Assert(workspace.IndicatorHost.Visibility == Visibility.Collapsed && workspace.CaptureIndicators() == null &&
                 changes == 2, "Indicator removal did not collapse bottom strip");
         });
@@ -4237,7 +4247,7 @@ public static class Package6Tests
                 Assert(FooterCard(w,key)==indicator && FooterCards(w).Count==3,"Resize recreated indicator");
                 w.Width=1050;Drain();Call(w,"ApplyBottomPanelMode");Drain();
                 Assert(FooterCard(w,key)==indicator&&FooterCard(w,"reminders")==reminder&&workspace.CaptureIndicators().Count==1,"Refresh recreated cards");
-                Click((MenuItem)indicator.ContextMenu.Items[1]);
+                Click(Menu(indicator.ContextMenu, "Убрать из панели"));
                 Assert(workspace.IndicatorCount==0&&workspace.CaptureIndicators()==null&&FooterCard(w,"reminders")==reminder,"Plugin removal affected built-ins");
             } finally {w.Close();}
         });
