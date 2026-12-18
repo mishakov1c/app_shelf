@@ -159,13 +159,13 @@ public static class Package6Tests
     private static TaskCompletionSource<PluginWidgetSnapshot> widgetPickerReply;
     private static int widgetPickerFetches;
 
-    public static List<InstalledPlugin> WidgetPickerInstalled()
+    internal static List<InstalledPlugin> WidgetPickerInstalled()
     {
         if (widgetPickerPlugins == null) throw new InvalidOperationException("No isolated widget picker fixture");
         return widgetPickerPlugins;
     }
 
-    public static Task<PluginWidgetSnapshot> WidgetPickerRead(string id, string version, bool activate)
+    internal static Task<PluginWidgetSnapshot> WidgetPickerRead(string id, string version, bool activate)
     {
         Assert(id == "fixture.second" && version == "1.0.0" && activate && widgetPickerReply != null,
             "Wrong picker request or unexpected automatic activation");
