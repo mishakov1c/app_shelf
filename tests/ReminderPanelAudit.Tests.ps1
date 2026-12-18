@@ -1047,6 +1047,7 @@ public static class IndependentAudit
         var live = store.ReadSnapshot(out revision);
         once = live.Reminders.Find(x => x.Id == once.Id);
         once.DueLocal = ReminderStore.ToValue(due.AddHours(1));
+        once.SyncAnchorLocal = original;
         once.Snoozed = true; once.MovedByUser = true;
         once.RecordTimeChange("moved", original, due.AddDays(-1).AddMinutes(5));
         Assert(once.ExportableTimeChanges(spaceA).Length == 0,
@@ -1195,12 +1196,27 @@ public static class IndependentAudit
                 originLabels.TrueForAll(x => x.TextTrimming == TextTrimming.CharacterEllipsis &&
                     Object.Equals(x.ToolTip, x.Text)),
                 "Only verified origins should appear, one compact line with a complete tooltip");
+            string evidence = Environment.GetEnvironmentVariable("APPSHELF_REMINDER_PROVENANCE_CI");
+            if (!String.IsNullOrEmpty(evidence))
+            {
+                Directory.CreateDirectory(evidence);
+                foreach (bool narrow in new[] { false, true })
+                {
+                    list.Width = narrow ? list.MinWidth : 680;
+                    list.UpdateLayout(); Drain();
+                    FrameworkElement visual = (FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)list.Content);
+                    Picture(visual, list.Background, evidence, narrow ? "today-origin-narrow" : "today-origin-wide");
+                }
+                list.Width = 680;
+                list.UpdateLayout(); Drain();
+            }
             Border movedCard = Controls<Border>(list).Find(x => Object.Equals(x.Tag, moved.Id));
             Assert(movedCard != null, "The detached occurrence must retain its stable row identity");
             Button menu = PlanControl<Button>(movedCard, "more", series.Title);
             Click(menu);
             MenuItem details = PlanMenuItem(menu.ContextMenu, "details");
-            Assert(details != null && menu.ContextMenu.IsOpen, "Details unavailable from the actual plan menu");
+            Assert(details != null && menu.ContextMenu.IsOpen && Object.ReferenceEquals(movedCard.ContextMenu, menu.ContextMenu),
+                "Details must be reachable both from the ellipsis and the row context menu");
             modal = delegate(Window dialog)
             {
                 var lines = Controls<TextBlock>(dialog);
@@ -1208,6 +1224,12 @@ public static class IndependentAudit
                     lines.Exists(x => x.Text == "Текущее время срабатывания: 18 декабря 2026, 20:00") &&
                     lines.Exists(x => x.Text == "Полная история прошлых изменений недоступна."),
                     "Details must show real original/effective times without inventing prior actions");
+                if (!String.IsNullOrEmpty(evidence))
+                {
+                    dialog.UpdateLayout(); Drain();
+                    FrameworkElement visual = (FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)dialog.Content);
+                    Picture(visual, dialog.Background, evidence, "occurrence-details");
+                }
                 Click(Button(dialog, "Закрыть"));
             };
             menu.ContextMenu.IsOpen = false;
