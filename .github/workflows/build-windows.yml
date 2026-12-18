@@ -127,6 +127,9 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/reminder-provenance-windows', 'feature/reminders-integrated-20261218')) {
             $env:APPSHELF_REMINDER_PROVENANCE_CI = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-provenance'
           }
+          if ($env:GITHUB_REF_NAME -in @('fix/reminder-selected-day-skip', 'feature/reminders-integrated-20261218')) {
+            $env:APPSHELF_REMINDER_SELECTED_DAY_CI = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-selected-day'
+          }
           $env:APPSHELF_DISPLAY_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-display-modes'
           $env:APPSHELF_DISPLAY_UPGRADE = '1'
           $env:APPSHELF_BACKDROP_EVIDENCE = '1'
@@ -245,6 +248,15 @@ jobs:
             }
           }
 
+          if ($env:APPSHELF_REMINDER_SELECTED_DAY_CI) {
+            foreach ($name in 'today-with-actions-menu', 'today-snooze-menu', 'today-cloud-status-disconnected', 'week-selected-day-menu', 'selected-day-confirmation') {
+              $file = Join-Path $env:APPSHELF_REMINDER_SELECTED_DAY_CI "$name.png"
+              if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -lt 300) {
+                throw "Missing actual reminder popup or dialog screenshot: $name"
+              }
+            }
+          }
+
           foreach ($name in @('main-preview', 'settings-ru', 'settings-en', 'plain-normal', 'plain-maximized')) {
             $png = Join-Path $env:APPSHELF_BACKGROUND_SHOTS "background-$name.png"
             if (!(Test-Path -LiteralPath $png -PathType Leaf)) { throw "Missing synthetic background rotation screenshot: $name" }
@@ -345,6 +357,16 @@ jobs:
         with:
           name: AppShelf-Reminder-Provenance-WPF-${{ github.sha }}
           path: ${{ runner.temp }}/appshelf-reminder-provenance/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload actual reminder popup and selected-day confirmation screenshots
+        if: >-
+          ${{ !cancelled() && (github.ref_name == 'fix/reminder-selected-day-skip' || github.ref_name == 'feature/reminders-integrated-20261218') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Reminder-Selected-Day-WPF-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-reminder-selected-day/*.png
           if-no-files-found: error
           retention-days: 14
 
