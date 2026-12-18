@@ -430,9 +430,18 @@ public static class BackgroundTests
             pluginAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
             Assert(calls == 1 && plugin.CaptureIndicators().Count == 1, "Flattening lost plugin action or persistence");
             if (locale == UiLanguage.Russian) MainUiProof(Content(w), "main-footer-closed");
+            Grid reservation = (Grid)search.Parent;
+            Grid middle = (Grid)reservation.Parent;
+            double freeWidth = middle.ActualWidth - reservation.ActualWidth;
+            Assert(Math.Abs(reservation.ActualWidth - 290) < 0.5 && freeWidth > 80,
+                "Wide header did not retain a distinct search reservation and central free space");
+            double toggleLeft = toggle.TranslatePoint(new Point(), Content(w)).X;
 
             toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); WaitSearchMotion();
             Assert(search.IsVisible && input.IsKeyboardFocusWithin, "Opening search did not focus the input");
+            Assert(Math.Abs(toggle.TranslatePoint(new Point(), Content(w)).X - toggleLeft) < 0.5 &&
+                Math.Abs(middle.ActualWidth - reservation.ActualWidth - freeWidth) < 0.5,
+                "Opening search moved the controls or occupied the central free space");
             input.Text = "beta"; Drain();
             Assert(Controls<Button>(tiles).FindAll(b => b.Tag is AppItem).Count == 1, "Existing query did not filter tiles");
             if (locale == UiLanguage.Russian) MainUiProof(Content(w), "main-search-expanded");
@@ -448,6 +457,9 @@ public static class BackgroundTests
             Assert(search.IsVisible && input.IsKeyboardFocusWithin &&
                 search.TranslatePoint(new Point(search.ActualWidth, 0), Content(w)).X <= toggle.TranslatePoint(new Point(0, 0), Content(w)).X,
                 "Search overlaps its toggle at the supported minimum width");
+            Assert(reservation.ActualWidth <= middle.ActualWidth + 0.5 &&
+                Math.Abs(reservation.ActualWidth - Math.Min(290, middle.ActualWidth)) < 0.5,
+                "Search reservation did not shrink without overlapping left controls");
             if (locale == UiLanguage.English) MainUiProof(Content(w), "main-search-minimum-graphite");
             input.Text = "not present"; Drain();
             toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); WaitSearchMotion();

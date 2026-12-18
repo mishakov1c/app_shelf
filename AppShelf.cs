@@ -4453,10 +4453,22 @@ namespace AppShelf
             searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
             searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             searchCard.Child = searchGrid;
-            Grid searchClip = new Grid { ClipToBounds = true };
-            Grid.SetColumn(searchClip, 2);
-            commandRow.Children.Add(searchClip);
-            searchCard.SetBinding(FrameworkElement.WidthProperty,
+            // Give the entire middle cell a stable layout, but reserve only its
+            // rightmost 290 DIP for search, even with the editor collapsed.
+            // Blank space left of that reservation is not an input surface.
+            Grid middleHeader = new Grid { Name = "MainHeaderMiddle" };
+            Grid.SetColumn(middleHeader, 2);
+            commandRow.Children.Add(middleHeader);
+            Grid searchClip = new Grid
+            {
+                Name = "MainHeaderSearchReservation", MaxWidth = 290, Height = 35,
+                HorizontalAlignment = HorizontalAlignment.Right, ClipToBounds = true
+            };
+            searchClip.SetBinding(FrameworkElement.WidthProperty,
+                new System.Windows.Data.Binding("ActualWidth") { Source = middleHeader });
+            middleHeader.Children.Add(searchClip);
+            searchCard.Width = 280;
+            searchCard.SetBinding(FrameworkElement.MaxWidthProperty,
                 new System.Windows.Data.Binding("ActualWidth") { Source = searchClip });
             searchClip.Children.Add(searchCard);
             searchCard.RenderTransform = new TranslateTransform();
