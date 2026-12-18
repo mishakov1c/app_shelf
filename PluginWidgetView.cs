@@ -1142,7 +1142,7 @@ namespace AppShelf
         // their existing separate drag affordance and action hit targets.
         private static TextBlock WidgetDragGrip()
         {
-            return new TextBlock { Text = "⠿", FontSize = 19, Foreground = FluentUi.Secondary,
+            return new TextBlock { Text = "⋮⋮", FontSize = 19, Foreground = FluentUi.Secondary,
                 Margin = new Thickness(8, 0, 4, 0), Cursor = Cursors.SizeAll, VerticalAlignment = VerticalAlignment.Center };
         }
 

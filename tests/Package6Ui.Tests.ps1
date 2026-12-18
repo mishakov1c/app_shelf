@@ -1564,6 +1564,19 @@ public static class Package6Tests
         try
         {
             w.Width=840; w.Height=760; Drain();
+            var expander=Controls<Expander>(w).Find(x => x.Template==FluentUi.MainGroupExpanderTemplate());
+            Assert(expander!=null,"The app group no longer uses its own collapse template");
+            var groupToggle=(System.Windows.Controls.Primitives.ToggleButton)expander.Template.FindName("Collapse",expander);
+            Assert(groupToggle!=null&&groupToggle.ActualWidth>=28&&groupToggle.ActualHeight>=28&&groupToggle.Focusable&&
+                System.Windows.Automation.AutomationProperties.GetName(groupToggle).Length>0,
+                "The app group outline lost its accessible keyboard and hit target");
+            MethodInfo activateToggle=typeof(System.Windows.Controls.Primitives.ToggleButton).GetMethod("OnClick",Private);
+            activateToggle.Invoke(groupToggle,null); Drain();
+            Assert(!expander.IsExpanded&&((FrameworkElement)expander.Content).Visibility!=Visibility.Collapsed&&
+                !((FrameworkElement)expander.Content).IsVisible,"App group toggle disconnected from its body");
+            activateToggle.Invoke(groupToggle,null); Drain();
+            Assert(expander.IsExpanded&&((FrameworkElement)expander.Content).IsVisible,
+                "Opening the group did not restore its application tiles");
             var workspace=(PluginWidgetWorkspace)Get(w,"_pluginWidgets");
             foreach(string id in new[] { CoreWidgetSource.Weather,CoreWidgetSource.Pomodoro,CoreWidgetSource.Tabata,CoreWidgetSource.Reminders })
                 Assert(workspace.AddCore(id),"Missing real built-in group widget "+id);
@@ -1631,8 +1644,8 @@ public static class Package6Tests
             }
             w.Width=w.MinWidth;
             Drain(); w.UpdateLayout();
-            Assert(wsVisibleCount(cells)==4&&workspace.CaptureLayout()[0].Widgets.Count==4,
-                "Narrow canvas dropped a world row or changed persisted membership");
+            Assert(VisibleGroupChildren(cells)==4&&workspace.CaptureLayout()[0].Widgets.Count==4,
+                "Narrow canvas dropped a row or changed persisted membership");
             foreach(FrameworkElement host in cells.Children) Inside(host,cells,"narrow widget");
             if(!String.IsNullOrEmpty(dir))
             {
@@ -1640,11 +1653,23 @@ public static class Package6Tests
                 File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"),"main-group-narrow.png"),
                     Path.Combine(dir,"main-group-narrow.png"),true);
             }
+            var prior=workspace.CaptureLayout()[0].Widgets;
+            Call(w,"ToggleShelfFullscreen"); Drain(); w.UpdateLayout();
+            Assert(Get(w,"_fullscreenRestore")!=null&&cells.Children.Count==4&&VisibleGroupChildren(cells)==4,
+                "Entering F11 clipped or hid members of a grown group");
+            Call(w,"ToggleShelfFullscreen"); Drain(); w.UpdateLayout();
+            var roundTrip=workspace.CaptureLayout()[0].Widgets;
+            Assert(Get(w,"_fullscreenRestore")==null&&roundTrip.Count==prior.Count,
+                "Leaving F11 changed the persisted group membership");
+            for(int i=0;i<prior.Count;i++)
+                Assert(roundTrip[i].WidgetId==prior[i].WidgetId&&roundTrip[i].Size==prior[i].Size&&
+                    roundTrip[i].Row==prior[i].Row&&roundTrip[i].Column==prior[i].Column,
+                    "Fullscreen overwrote a widget placement");
         }
         finally { w.Close(); }
     }
 
-    private static int wsVisibleCount(Grid cells)
+    private static int VisibleGroupChildren(Grid cells)
     {
         int total=0;
         foreach(UIElement child in cells.Children) if(child.IsVisible) total++;
