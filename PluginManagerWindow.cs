@@ -590,15 +590,22 @@ namespace AppShelf
             border.Tag = "PluginRow:" + plugin.Id;
             rows.Children.Add(border);
             TextBlock name = Label(manifest == null ? plugin.Id : manifest.DisplayName, 17, FluentUi.Foreground);
-            name.FontWeight = FontWeights.SemiBold; body.Children.Add(name);
+            name.FontWeight = FontWeights.SemiBold;
+            DockPanel heading = new DockPanel();
+            FrameworkElement glyph = FluentUi.MenuGlyph("puzzle");
+            glyph.Margin = new Thickness(0, 0, 8, 0);
+            DockPanel.SetDock(glyph, Dock.Left); heading.Children.Add(glyph);
+            heading.Children.Add(name); body.Children.Add(heading);
+            if (manifest != null) body.Children.Add(Label(manifest.Version, 12, FluentUi.Secondary));
+            StackPanel technical = new StackPanel { Margin = new Thickness(0, 5, 0, 0) };
             string detail = plugin.Id;
             if (manifest != null) detail += " · " + manifest.Version + " · API " + manifest.ApiVersion;
-            body.Children.Add(Label(detail, 12, FluentUi.Secondary));
+            technical.Children.Add(Label(detail, 12, FluentUi.Secondary));
             if (manifest != null && !String.IsNullOrWhiteSpace(manifest.Publisher))
-                body.Children.Add(Label(UiLanguage.T("Издатель (указан автором): ", "Publisher (as declared by the author): ") + manifest.Publisher, 12, FluentUi.Secondary));
+                technical.Children.Add(Label(UiLanguage.T("Издатель (указан автором): ", "Publisher (as declared by the author): ") + manifest.Publisher, 12, FluentUi.Secondary));
             if (manifest != null && !String.IsNullOrWhiteSpace(manifest.Description))
                 body.Children.Add(Label(manifest.Description, 13, FluentUi.Foreground));
-            if (manifest != null) body.Children.Add(Label(UiLanguage.T("Возможности: ", "Capabilities: ") + CapabilityLabels(manifest.Capabilities), 12, FluentUi.Secondary));
+            if (manifest != null) technical.Children.Add(Label(UiLanguage.T("Возможности: ", "Capabilities: ") + CapabilityLabels(manifest.Capabilities), 12, FluentUi.Secondary));
             TextBlock liveState = Label("", 12, FluentUi.Secondary);
             liveState.Tag = "PluginState:" + plugin.Id;
             CheckBox enabled = new CheckBox { Style = PluginSwitchStyle(),
@@ -625,6 +632,7 @@ namespace AppShelf
             body.Children.Add(liveState);
             WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 9, 0, 0) };
             body.Children.Add(actions);
+            ContextMenu extra = new ContextMenu();
             Button start = ButtonFor(UiLanguage.T("Запустить", "Start"), false);
             start.Tag = "PluginStart:" + plugin.Id;
             start.Click += delegate
@@ -632,7 +640,7 @@ namespace AppShelf
                 bool restart = runtime.State(plugin.Id).Status != "idle";
                 RunAction(delegate { return runtime.StartAsync(plugin.Id, restart); }, UiLanguage.T("Плагин запущен.", "Plugin started."));
             };
-            actions.Children.Add(start);
+            AddPluginMenuAction(extra, start, "play");
             if (manifest != null && (Array.IndexOf(manifest.Capabilities, "command") >= 0 ||
                 Array.IndexOf(manifest.Capabilities, "window") >= 0))
             {
@@ -667,7 +675,7 @@ namespace AppShelf
                     place.Tag = (chosen ? "PluginAddIndicator:" : "PluginAddWidget:") + plugin.Id;
                     place.IsEnabled = plugin.Enabled && plugin.Error == null && (chosen || canPlaceWidget == null || canPlaceWidget());
                     place.Click += delegate { if (!busy && place.IsEnabled) placeWidget(this, chosen, plugin.Id); };
-                    actions.Children.Add(place);
+                    AddPluginMenuAction(extra, place, chosen ? "panel-bottom" : "layout-grid");
                 }
             }
             stateUpdates.Add(delegate
@@ -688,16 +696,16 @@ namespace AppShelf
             });
             if (manifest != null && manifest.Update != null)
             {
-                body.Children.Add(Label(UiLanguage.T("Источник обновлений: ", "Update source: ") + manifest.Update.Repository, 12, FluentUi.Secondary));
+                technical.Children.Add(Label(UiLanguage.T("Источник обновлений: ", "Update source: ") + manifest.Update.Repository, 12, FluentUi.Secondary));
                 Button online = ButtonFor(UiLanguage.T("Проверить обновления…", "Check for updates…"), false);
                 online.Tag = "PluginCheckUpdate:" + plugin.Id;
                 online.IsEnabled = plugin.Error == null;
                 online.Click += delegate { CheckOnlineUpdate(plugin); };
-                actions.Children.Add(online);
+                AddPluginMenuAction(extra, online, "updates");
             }
             Button update = ButtonFor(UiLanguage.T("Обновить из файла…", "Update from file…"), false);
             update.IsEnabled = plugin.Error == null; update.Click += delegate { ChoosePackage(plugin.Id); };
-            actions.Children.Add(update);
+            AddPluginMenuAction(extra, update, "file-up");
             Button remove = ButtonFor(UiLanguage.T("Удалить…", "Remove…"), false);
             remove.Click += delegate
             {
@@ -706,7 +714,22 @@ namespace AppShelf
                     MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 RunAction(delegate { return runtime.RemoveAsync(plugin.Id); }, UiLanguage.T("Плагин удалён. Данные сохранены.", "Plugin removed. Data retained."));
             };
-            actions.Children.Add(remove);
+            extra.Items.Add(new Separator());
+            AddPluginMenuAction(extra, remove, "trash-2");
+            Button more = ButtonFor("⋮", false);
+            string moreLabel = UiLanguage.T("Действия с плагином", "Plugin actions");
+            more.ToolTip = moreLabel;
+            System.Windows.Automation.AutomationProperties.SetName(more, moreLabel);
+            more.Tag = "PluginActions:" + plugin.Id;
+            more.ContextMenu = extra;
+            more.Click += delegate
+            {
+                if (busy) return;
+                extra.PlacementTarget = more;
+                extra.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                extra.IsOpen = true;
+            };
+            actions.Children.Add(more);
             if (manifest != null && plugin.Error == null && manifest.BackupFiles != null && manifest.BackupFiles.Length != 0)
             {
                 CheckBox backup = new CheckBox { Content = UiLanguage.T("Включать данные в резервные копии", "Include data in backups"),
@@ -724,8 +747,14 @@ namespace AppShelf
                     RunAction(delegate { return Task.Run(delegate { store.SetBackupDataEnabled(plugin.Id, enableBackup); }); },
                         UiLanguage.T("Настройка резервирования сохранена.", "Backup preference saved."));
                 };
-                body.Children.Add(backup);
+                technical.Children.Add(backup);
             }
+            Expander disclosure = new Expander
+            {
+                Header = UiLanguage.T("Подробнее", "Details"), Content = technical,
+                Foreground = FluentUi.Foreground, Margin = new Thickness(0, 6, 0, 0)
+            };
+            body.Children.Add(disclosure);
             PluginBackupItem saved = recovered.Find(delegate(PluginBackupItem item) { return item.Id == plugin.Id; });
             if (saved != null)
             {
@@ -839,6 +868,18 @@ namespace AppShelf
             dialog.ShowDialog();
             downloadOnly = saveOnly;
             return result;
+        }
+
+        private static void AddPluginMenuAction(ContextMenu menu, Button action, string icon)
+        {
+            MenuItem item = new MenuItem { Tag = action.Tag, Icon = FluentUi.MenuGlyph(icon) };
+            item.SetBinding(HeaderedItemsControl.HeaderProperty, new System.Windows.Data.Binding("Content") { Source = action });
+            item.SetBinding(UIElement.IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = action });
+            item.Click += delegate
+            {
+                if (action.IsEnabled) action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            };
+            menu.Items.Add(item);
         }
 
         private async void CheckOnlineUpdate(InstalledPlugin plugin)
