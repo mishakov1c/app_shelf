@@ -419,10 +419,10 @@ public static class BackgroundTests
             typeof(MainWindow).GetMethod("SetMainHeaderGroup", Private).Invoke(w, new object[] { second });
             Until(delegate { return host.Children.Count == 2; }, "two real groups in the free central area");
             w.UpdateLayout();
-            Rect a = ((Border)host.Children[0]).TransformToAncestor(Content(w)).TransformBounds(new Rect(((Border)host.Children[0]).RenderSize));
-            Rect b = ((Border)host.Children[1]).TransformToAncestor(Content(w)).TransformBounds(new Rect(((Border)host.Children[1]).RenderSize));
-            Rect row = reservation.TransformToAncestor(Content(w)).TransformBounds(new Rect(reservation.RenderSize));
-            Assert(a.Right <= b.Left + 0.5 && b.Right <= row.Left + 0.5,
+            Rect firstGroupBounds = ((Border)host.Children[0]).TransformToAncestor(Content(w)).TransformBounds(new Rect(((Border)host.Children[0]).RenderSize));
+            Rect secondGroupBounds = ((Border)host.Children[1]).TransformToAncestor(Content(w)).TransformBounds(new Rect(((Border)host.Children[1]).RenderSize));
+            Rect reservedSearchBounds = reservation.TransformToAncestor(Content(w)).TransformBounds(new Rect(reservation.RenderSize));
+            Assert(firstGroupBounds.Right <= secondGroupBounds.Left + 0.5 && secondGroupBounds.Right <= reservedSearchBounds.Left + 0.5,
                 "Two real header groups collide with each other or the search reservation");
             MainUiProof(Content(w), "main-top-center-group");
             w.Width = w.MinWidth;
