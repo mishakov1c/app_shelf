@@ -69,8 +69,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_bytes(401, extra={"WWW-Authenticate": 'Basic realm="synthetic-sync-lab"'})
                 return False
         if self.server.offline_flag is not None and self.server.offline_flag.is_file():
-            self.send_bytes(503)
-            return False
+            with self.server.offline_flag.open("rb") as outage:
+                write_only = outage.read(64).startswith(b"write:")
+            if not write_only or self.command in ("MKCOL", "PUT", "MOVE", "DELETE"):
+                self.send_bytes(503)
+                return False
         return True
 
     def log_message(self, *unused):

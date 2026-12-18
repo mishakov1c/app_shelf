@@ -34,37 +34,79 @@ public static class ReminderHttpsDavLab
         if (!ok) throw new InvalidDataException(label);
     }
 
-    // Controlled test-service outage only. The same fixture process, memory,
-    // certificate and reference binding survive both sides of the outage.
-    private static ReminderSyncEnvelope ExerciseFixtureOutage(string path,string flag,
-        ReminderSyncClient client,SqliteReminderStore store,string occurrence)
+    // Controlled synthetic service outage. The same HTTPS instance, memory,
+    // certificate and binding remain in place through all three phases.
+    private static ReminderSyncEnvelope ExerciseFixtureOutage(string path,string flag,string space,
+        ReminderSyncClient client,ReminderWebDavObjectStore dav,string occurrence)
     {
-        var before=store.ReadPendingChanges(2);
-        Check(before.Count==1&&before[0].Collection=="reminder_occurrences"&&
-            before[0].RecordId==occurrence,"Expected one durable occurrence before the outage.");
-        byte[] ownership=Encoding.ASCII.GetBytes(Guid.NewGuid().ToString("N"));
-        bool unavailable=false;
+        string ownership=Guid.NewGuid().ToString("N");
+        byte[] state=null;
         using(var file=new FileStream(flag,FileMode.CreateNew,FileAccess.Write,FileShare.Read))
         {
-            file.Write(ownership,0,ownership.Length);
-            file.Flush(true);
-            try { client.Synchronize(); }
-            catch(IOException e) { unavailable=String.Equals(e.Message,"WebDAV HTTP 503.",StringComparison.Ordinal); }
+            Action<string> flip=mode=>{
+                state=Encoding.ASCII.GetBytes(mode+":"+ownership);
+                file.Position=0; file.SetLength(0);
+                file.Write(state,0,state.Length); file.Flush(true);
+            };
+            try
+            {
+                // The v1 Windows writer persists the local row immediately but
+                // does not construct an occurrence envelope without inventory.
+                flip("all");
+                ExpectNoInventory(client);
+                long revision;
+                var isolated=new SqliteReminderStore(path);
+                var detached=isolated.ReadSnapshot(out revision).Reminders.Single(x=>x.Id==occurrence);
+                Check(isolated.ReadSyncBinding()==space&&detached.DueLocal==Snooze&&detached.Snoozed&&
+                    isolated.ReadPendingChanges(2).Count==0,
+                    "Full outage did not preserve the exact local occurrence before reconciliation.");
+
+                // Let production read the validated cloud inventory. Fail the
+                // write itself after reconciliation, before it can acknowledge.
+                flip("write");
+                bool refused=false;
+                try { new ReminderSyncClient(isolated,dav).Synchronize(); }
+                catch(Exception error)
+                {
+                    var web=error as WebException??error.InnerException as WebException;
+                    var response=web==null?null:web.Response as HttpWebResponse;
+                    if(response==null||response.StatusCode!=HttpStatusCode.ServiceUnavailable) throw;
+                    refused=true;
+                }
+                var before=isolated.ReadPendingChanges(2);
+                Check(refused&&before.Count==1&&before[0].Collection=="reminder_occurrences"&&
+                    before[0].RecordId==occurrence,"Write outage did not keep exactly one unacknowledged occurrence.");
+
+                flip("all");
+                var restarted=new SqliteReminderStore(path);
+                ExpectNoInventory(new ReminderSyncClient(restarted,dav));
+                var queued=restarted.ReadPendingChanges(2);
+                Check(queued.Count==1&&before[0].SameEnvelope(queued[0])&&before[0].Encode()==queued[0].Encode(),
+                    "Server outage discarded or changed the exact durable pending bytes.");
+                Console.WriteLine("PASS fixture read/write outage: local occurrence durable, rejected write leaves one exact pending envelope after reopen.");
+                return queued[0];
+            }
             finally
             {
                 file.Dispose();
                 var entry=new FileInfo(flag);
-                if (!entry.Exists||(entry.Attributes&FileAttributes.ReparsePoint)!=0||
-                    entry.Length!=ownership.Length||!File.ReadAllBytes(flag).SequenceEqual(ownership))
+                if (state==null||!entry.Exists||(entry.Attributes&FileAttributes.ReparsePoint)!=0||
+                    entry.Length!=state.Length||!File.ReadAllBytes(flag).SequenceEqual(state))
                     throw new InvalidDataException("Fixture outage marker lost its ownership.");
                 File.Delete(flag);
             }
         }
-        var queued=new SqliteReminderStore(path).ReadPendingChanges(2);
-        Check(unavailable&&queued.Count==1&&before[0].SameEnvelope(queued[0]),
-            "Server outage was not observed, discarded or changed the durable outbox.");
-        Console.WriteLine("PASS fixture service outage: protected HTTPS 503, same pending occurrence after reopening SQLite.");
-        return queued[0];
+    }
+
+    private static void ExpectNoInventory(ReminderSyncClient client)
+    {
+        try { client.Synchronize(); }
+        catch(IOException e)
+        {
+            if (String.Equals(e.Message,"WebDAV HTTP 503.",StringComparison.Ordinal)) return;
+            throw;
+        }
+        throw new InvalidDataException("Server outage was not observed.");
     }
 
     public static void Run(string testHome, string input, string certFile, string digest, bool paired,bool outage)
@@ -169,7 +211,7 @@ public static class ReminderHttpsDavLab
             if(outage)
             {
                 string flag=Path.Combine(Path.GetDirectoryName(certFile),"fixture-offline.flag");
-                pending=ExerciseFixtureOutage(db,flag,client,store,id);
+                pending=ExerciseFixtureOutage(db,flag,boundSpace,client,dav,id);
                 Check(dav.ListNames().Count==3&&map.Files.All(x=>dav.Read(x.Key)==Utf8.GetString(Convert.FromBase64String(x.Value))),
                     "Unavailable server changed immutable inputs before reconnect.");
                 store=new SqliteReminderStore(db);
