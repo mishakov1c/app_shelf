@@ -180,7 +180,7 @@ namespace AppShelf
                 frame.Child = null;
                 Button primary = new Button { Content = body, Style = FluentUi.BottomCategoryButtonStyle(),
                     Padding = new Thickness(8, 4, 8, 4), MinHeight = 26, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    IsEnabled = invoke != null, ToolTip = compact ? widget.Title + "\n" + (statusDetail ?? simpleText.Label) + "\n" + singleAction.Label : singleAction.Label, Tag = command };
+                    IsEnabled = invoke != null, ToolTip = compact ? widget.Title + "\n" + (statusDetail ?? simpleText.Label) + "\n" + singleAction.Label : singleAction.Label, Tag = command, CommandParameter = singleAction.Label };
                 AutomationProperties.SetName(primary, widget.Title + " — " + singleAction.Label);
                 primary.Click += async delegate
                 {
@@ -1828,7 +1828,7 @@ namespace AppShelf
                 {
                     Button command = button;
                     MenuItem item = new MenuItem {
-                        Header = PluginUiActions.LiteralMenuText(command.ToolTip as string ?? AutomationProperties.GetName(command)),
+                        Header = PluginUiActions.LiteralMenuText(command.CommandParameter as string ?? command.ToolTip as string ?? AutomationProperties.GetName(command)),
                         Tag = PluginIndicatorActionTag
                     };
                     item.SetBinding(MenuItem.IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = command });
