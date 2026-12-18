@@ -214,6 +214,16 @@ public static class PluginPackageTests {
             File.ReadAllText(Path.Combine(retained,"data","history.txt"))=="newer private fixture" &&
             File.ReadAllText(Path.Combine(points[0],"data","history.txt"))=="older private fixture","both coherent pairs retained");
 
+        Install(store,three); // Normal newer-version treatment stays in place.
+        File.WriteAllText(Path.Combine(data,"history.txt"),"third private fixture");
+        Assert(store.InstallOlderCatalog(two,id,"2.0.0",CatalogRepository,"3.0.0",HashFile(two),
+            delegate { return true; },reserve).Version=="2.0.0" &&
+            File.ReadAllText(Path.Combine(data,"history.txt"))=="newer private fixture",
+            "verified retained pair must be usable on a later, separate downgrade");
+        Assert(File.ReadAllText(Path.Combine(retained,"data","history.txt"))=="newer private fixture" &&
+            File.Exists(Path.Combine(retained,"package","bin","two.txt")) && reservations==releases,
+            "reuse must not consume the previous coherent pair");
+
         var other=new PluginPackageStore(Path.Combine(root,"catalog-empty"));
         Install(other,two);
         Assert(other.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
