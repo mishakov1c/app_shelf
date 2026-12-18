@@ -648,13 +648,18 @@ public static class IndependentAudit
                 modal = delegate(Window dialog) { SetMove(dialog, target); Assert(dialog.IsVisible, "Save error closed move"); };
                 PlanCommand(list, late.Title, "move", onceMove);
             }
-            Assert(Errors == errors + 1 && late.TaskSkipped && !late.Active && File.ReadAllText(ReminderStore.FilePath) == before,
-                "Failed move changed memory or storage");
+            Assert(Errors == errors + 1 && late.TaskSkipped && !late.Active && late.TimeChanges == null &&
+                File.ReadAllText(ReminderStore.FilePath) == before,
+                "Failed move changed memory, storage or its provenance");
             modal = delegate(Window dialog) { SetMove(dialog, target); };
             PlanCommand(list, late.Title, "move", onceMove);
             Assert(late.Active && !late.TaskSkipped && late.SkipReason == null && late.MovedByUser &&
                 late.OriginalDueLocal == ReminderStore.ToValue(initial) && late.DueLocal == ReminderStore.ToValue(target) &&
                 !HasTitle(list, late.Title), "One-off was not rearmed at the chosen date/time");
+            Assert(late.TimeChanges != null && late.TimeChanges.Length == 1 &&
+                late.TimeChanges[0].Kind == "moved" && late.TimeChanges[0].From == ReminderStore.ToValue(initial) &&
+                late.TimeChanges[0].To == ReminderStore.ToValue(target) &&
+                late.TimeChanges[0].Changed == ReminderStore.ToValue(Now), "Explicit move did not write its exact fact");
             Click(Button(list, UiLanguage.T("Неделя", "Week")));
             Click(PlanControl<Button>(list, "prev"));
             Click(PlanControl<Button>(list, "day-20261212"));
@@ -794,6 +799,7 @@ public static class IndependentAudit
             var snoozed = Item("snoozed", true, "once", day.AddHours(14).AddMinutes(5));
             snoozed.Snoozed = true;
             snoozed.OriginalDueLocal = ReminderStore.ToValue(day.AddHours(14));
+            snoozed.RecordTimeChange("snoozed", snoozed.OriginalDueLocal, Now);
             var doc = Live(w);
             doc.Reminders.Add(series);
             doc.Reminders.Add(moved);
@@ -839,6 +845,24 @@ public static class IndependentAudit
             Assert(moved.TaskSkipped && series.SameState(unchanged) && !snoozed.TaskSkipped &&
                 doc.Reminders.FindAll(x => x.Id == moved.Id).Count == 1,
                 "Skip must target only the selected moved slot, not its series or neighbors");
+            var snoozedSlot = MainWindow.BuildReminderPlan(doc, day, null, Now).Days[0].Slots
+                .Find(x => x.Expected.Id == snoozed.Id);
+            Assert((bool)Call(w, "ApplyReminderTaskActionsCore", new[] { snoozedSlot.Expected },
+                "reschedule", day.AddHours(14).AddMinutes(10), true, snoozedSlot, true),
+                "Second intentional postponement did not save");
+            Assert(snoozed.TimeChanges.Length == 2 &&
+                snoozed.TimeChanges[1].From == ReminderStore.ToValue(day.AddHours(14).AddMinutes(5)) &&
+                snoozed.TimeChanges[1].To == ReminderStore.ToValue(day.AddHours(14).AddMinutes(10)),
+                "Second postponement must come from the prior effective due, not the initial slot");
+            string warning; bool safe;
+            var reloaded = ReminderStore.Load(out warning, out safe).Reminders.Find(x => x.Id == snoozed.Id);
+            Assert(safe && reloaded != null && reloaded.SameState(snoozed),
+                "Optional time-change history did not survive serialization");
+            string db = Path.Combine(Path.GetDirectoryName(ReminderStore.FilePath), "time-change-probe.db");
+            SqliteReminderStore.CreateFromJson(ReminderStore.FilePath, db);
+            reloaded = new SqliteReminderStore(db).Load(out warning, out safe).Reminders.Find(x => x.Id == snoozed.Id);
+            Assert(safe && reloaded != null && reloaded.SameState(snoozed),
+                "Existing SQLite/JSON migration did not preserve time-change history");
         }
         finally
         {

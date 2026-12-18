@@ -376,6 +376,9 @@ namespace AppShelf
                     updated.ExcludedSlots=excluded.ToArray();
                 }
             }
+            // Incoming v1 state cannot prove that our local chain belongs to
+            // this revision. Never attribute the rejected branch to its winner.
+            row.TimeChanges=null;
             row.OriginalDueLocal=Original; row.DueLocal=Effective??Original;
             row.TaskCompleted=State=="completed"; row.TaskSkipped=State=="skipped";
             row.PendingAlert=false; row.CompletedLocal=null; row.RestoredLocal=null;

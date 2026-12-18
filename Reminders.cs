@@ -123,6 +123,34 @@ namespace AppShelf
         }
     }
 
+    // Private document facts, not fields in the v1 action wire schema.
+    [DataContract]
+    internal sealed class ReminderTimeChange
+    {
+        [DataMember(Name = "kind")] internal string Kind { get; private set; }
+        [DataMember(Name = "fromLocal")] internal string From { get; private set; }
+        [DataMember(Name = "toLocal")] internal string To { get; private set; }
+        [DataMember(Name = "changedLocal")] internal string Changed { get; private set; }
+
+        internal ReminderTimeChange(string kind, string from, string to, string changed)
+        {
+            Kind = kind; From = from; To = to; Changed = changed;
+        }
+
+        internal bool Same(ReminderTimeChange other)
+        {
+            return other != null && Kind == other.Kind && From == other.From && To == other.To &&
+                Changed == other.Changed;
+        }
+
+        internal bool IsValid()
+        {
+            DateTime from, to, changed;
+            return (Kind == "moved" || Kind == "snoozed") && ReminderStore.TryParse(From, out from) &&
+                ReminderStore.TryParse(To, out to) && from != to && ReminderStore.TryParse(Changed, out changed);
+        }
+    }
+
     [DataContract]
     public sealed class ReminderItem
     {
@@ -220,6 +248,33 @@ namespace AppShelf
         [DataMember(Name = "originalDueLocal", EmitDefaultValue = false)]
         public string OriginalDueLocal;
 
+        [DataMember(Name = "timeChanges", EmitDefaultValue = false)]
+        internal ReminderTimeChange[] TimeChanges;
+        internal const int MaxTimeChanges = 32;
+
+        internal void RecordTimeChange(string kind, string previousDue, DateTime now)
+        {
+            var change = new ReminderTimeChange(kind, previousDue, DueLocal, ReminderStore.ToValue(now));
+            if (!change.IsValid()) return;
+            var history = new List<ReminderTimeChange>();
+            if (TimeChanges != null && TimeChanges.Length > 0 &&
+                TimeChanges[TimeChanges.Length - 1].To == previousDue)
+            {
+                for (int i = Math.Max(0, TimeChanges.Length - MaxTimeChanges + 1); i < TimeChanges.Length; i++)
+                    history.Add(TimeChanges[i]);
+            }
+            history.Add(change);
+            TimeChanges = history.ToArray();
+        }
+
+        private static bool EqualTimeChanges(ReminderTimeChange[] left, ReminderTimeChange[] right)
+        {
+            if (ReferenceEquals(left, right)) return true;
+            if (left == null || right == null || left.Length != right.Length) return false;
+            for (int i = 0; i < left.Length; i++) if (!left[i].Same(right[i])) return false;
+            return true;
+        }
+
         // Preserve the actual postponed deadline when a skip is assigned to its original day.
         [DataMember(Name = "skippedScheduledDueLocal", EmitDefaultValue = false)]
         public string SkippedScheduledDueLocal;
@@ -261,6 +316,7 @@ namespace AppShelf
         {
             ReminderItem copy = (ReminderItem)MemberwiseClone();
             if (ExcludedSlots != null) copy.ExcludedSlots = (string[])ExcludedSlots.Clone();
+            if (TimeChanges != null) copy.TimeChanges = (ReminderTimeChange[])TimeChanges.Clone();
             return copy;
         }
 
@@ -279,7 +335,7 @@ namespace AppShelf
                 OriginalDueLocal == other.OriginalDueLocal && SkippedScheduledDueLocal == other.SkippedScheduledDueLocal && CompletedLocal == other.CompletedLocal &&
                 SkipReason == other.SkipReason && RestoredLocal == other.RestoredLocal && OccurrenceRepeat == other.OccurrenceRepeat &&
                 SyncLocalOnly == other.SyncLocalOnly &&
-                EqualSlots(ExcludedSlots, other.ExcludedSlots);
+                EqualSlots(ExcludedSlots, other.ExcludedSlots) && EqualTimeChanges(TimeChanges, other.TimeChanges);
         }
 
         internal void ApplyFrom(ReminderItem other)
@@ -297,6 +353,7 @@ namespace AppShelf
             SkipReason = other.SkipReason; RestoredLocal = other.RestoredLocal; OccurrenceRepeat = other.OccurrenceRepeat;
             SyncLocalOnly = other.SyncLocalOnly;
             ExcludedSlots = other.ExcludedSlots == null ? null : (string[])other.ExcludedSlots.Clone();
+            TimeChanges = other.TimeChanges == null ? null : (ReminderTimeChange[])other.TimeChanges.Clone();
         }
     }
 
@@ -649,6 +706,17 @@ namespace AppShelf
             if (item.TaskSkipped && (item.Active || item.Repeat != "once" || item.PendingAlert || item.TaskCompleted != false)) return false;
             DateTime metadataDate;
             if (item.OriginalDueLocal != null && (item.Repeat != "once" || !TryParse(item.OriginalDueLocal, out metadataDate))) return false;
+            if (item.TimeChanges != null)
+            {
+                if (item.Repeat != "once" || item.TimeChanges.Length == 0 ||
+                    item.TimeChanges.Length > ReminderItem.MaxTimeChanges) return false;
+                string previous = null;
+                foreach (ReminderTimeChange change in item.TimeChanges)
+                {
+                    if (change == null || !change.IsValid() || (previous != null && previous != change.From)) return false;
+                    previous = change.To;
+                }
+            }
             if (item.SkippedScheduledDueLocal != null && (!item.TaskSkipped || item.OriginalDueLocal != item.DueLocal ||
                 !TryParse(item.SkippedScheduledDueLocal, out metadataDate) || metadataDate.Date <= date.Date)) return false;
             if (item.CompletedLocal != null && (!IsTaskCompleted(item) || !TryParse(item.CompletedLocal, out metadataDate))) return false;
@@ -2164,6 +2232,8 @@ namespace AppShelf
                         if (action == "reschedule" && detached.DueLocal == ReminderStore.ToValue(selected.Due)) return true;
                         ApplyHistoryMetadata(detached, action, ReminderStore.ToValue(selected.Due), now);
                         detached.MovedByUser = action == "reschedule" && !planSnooze;
+                        if (action == "reschedule")
+                            detached.RecordTimeChange(planSnooze ? "snoozed" : "moved", ReminderStore.ToValue(selected.Due), now);
                         if (!ReminderStore.IsValid(detached)) return false;
                         pending.Reminders[index] = updated;
                         updates.Add(new KeyValuePair<ReminderItem, ReminderItem>(original, updated));
@@ -2222,6 +2292,9 @@ namespace AppShelf
                     }
                     ApplyHistoryMetadata(row, action, original.DueLocal, now);
                     row.MovedByUser = action == "reschedule" && selected != null && !planSnooze;
+                    if (action == "reschedule")
+                        row.RecordTimeChange(planSnooze ? "snoozed" : "moved",
+                            original.SkippedScheduledDueLocal ?? original.DueLocal, now);
                     if (!ReminderStore.IsValid(row)) return false;
                     if (recurring)
                     {
@@ -2301,7 +2374,7 @@ namespace AppShelf
                 if (item == null || item.Active || item.Repeat != "once" || ReminderStore.IsTaskClosed(item)) return false;
                 targets.Add(item.Copy());
             }
-            if (!ApplyReminderTaskActions(targets, "reschedule", when)) return false;
+            if (!ApplyReminderTaskActionsCore(targets, "reschedule", when, true, null, true)) return false;
             if (_config.SnoozeLastMinutes != minutes)
             {
                 AppConfig settings = _config.Copy();
@@ -2547,6 +2620,8 @@ namespace AppShelf
                     ReminderItem detached = DetachFutureSlot(pending.Reminders[index], slot, action, when, out updated);
                     if (detached == null || detached.Id != target.Id) return false;
                     ApplyHistoryMetadata(detached, action, target.DueLocal, now);
+                    if (action == "reschedule") detached.RecordTimeChange("moved", target.DueLocal, now);
+                    if (!ReminderStore.IsValid(detached)) return false;
                     pending.Reminders[index] = updated;
                     pending.Reminders.Add(detached);
                 }
@@ -2577,6 +2652,7 @@ namespace AppShelf
                         row.QuietEndHour = row.QuietHoursEnabled ? rule.QuietEndHour : null;
                     }
                     ApplyHistoryMetadata(row, action, original.DueLocal, now);
+                    if (action == "reschedule") row.RecordTimeChange("moved", original.DueLocal, now);
                     if (!ReminderStore.IsValid(row)) return false;
                     pending.Reminders[index] = row;
                 }
@@ -3951,17 +4027,31 @@ namespace AppShelf
 
         // The initial slot and latest deadline may survive an upgrade or sync
         // without the intermediate changes. Never present that interval as a log.
+        internal static ReminderTimeChange[] PlanTimeChanges(PlanSlot slot)
+        {
+            var facts = slot.Expected.TimeChanges;
+            string deadline = slot.Expected.SkippedScheduledDueLocal ?? ReminderStore.ToValue(slot.Due);
+            return facts != null && facts.Length > 0 && facts[facts.Length - 1].To == deadline
+                ? facts : new ReminderTimeChange[0];
+        }
+
         internal static string PlanOriginLabel(PlanSlot slot)
         {
             ReminderItem item = slot.Expected;
+            var facts = PlanTimeChanges(slot);
+            ReminderTimeChange latest = facts.Length == 0 ? null : facts[facts.Length - 1];
             DateTime original;
-            if (!ReminderStore.TryParse(item.OriginalDueLocal, out original) || original == slot.Due ||
-                (!item.MovedByUser && !item.Snoozed)) return null;
+            if (latest == null && !item.MovedByUser && !item.Snoozed) return null;
+            if (!ReminderStore.TryParse(latest == null ? item.OriginalDueLocal : latest.From, out original) ||
+                (latest == null && original == slot.Due)) return null;
+            bool moved = latest == null ? item.MovedByUser : latest.Kind == "moved";
             CultureInfo culture = CultureInfo.GetCultureInfo(UiLanguage.Current);
-            string from = original.ToString(!item.MovedByUser && original.Date == slot.Due.Date
+            string from = original.ToString(!moved && original.Date == slot.Due.Date
                 ? "HH:mm" : "d MMMM, HH:mm", culture);
-            return (item.MovedByUser ? UiLanguage.T("Перенесено с ", "Rescheduled from ")
-                : UiLanguage.T("Отложено с ", "Snoozed from ")) + from;
+            string prefix = moved ? UiLanguage.T("Перенесено с ", "Rescheduled from ") : latest != null
+                ? UiLanguage.T("Отложено с ", "Snoozed from ")
+                : UiLanguage.T("Изначально: ", "Originally: ");
+            return prefix + from;
         }
 
         internal static DateTime? PlanOriginalSlot(PlanSlot slot)
@@ -4003,8 +4093,21 @@ namespace AppShelf
                 UiLanguage.T("Текущее время срабатывания: ", "Current due time: ") + effective.ToString("d MMMM yyyy, HH:mm", culture),
                 UiLanguage.T("Переносы и откладывания", "Reschedule and snooze history")
             };
-            string originLabel = PlanOriginLabel(slot);
-            if (originLabel != null) lines.Add(originLabel);
+            var facts = PlanTimeChanges(slot);
+            foreach (ReminderTimeChange fact in facts)
+            {
+                DateTime from, to, changed;
+                if (!ReminderStore.TryParse(fact.From, out from) || !ReminderStore.TryParse(fact.To, out to) ||
+                    !ReminderStore.TryParse(fact.Changed, out changed)) continue;
+                lines.Add(changed.ToString("d MMMM yyyy, HH:mm", culture) + " · " +
+                    (fact.Kind == "moved" ? UiLanguage.T("Перенос", "Rescheduled") : UiLanguage.T("Откладывание", "Snoozed")) +
+                    ": " + from.ToString("d MMMM, HH:mm", culture) + " → " + to.ToString("d MMMM, HH:mm", culture));
+            }
+            if (facts.Length == 0)
+            {
+                string originLabel = PlanOriginLabel(slot);
+                if (originLabel != null) lines.Add(originLabel);
+            }
             lines.Add(UiLanguage.T("Полная история прошлых изменений недоступна.",
                 "Full history of earlier changes is unavailable."));
             for (int i = 0; i < lines.Count; i++)
