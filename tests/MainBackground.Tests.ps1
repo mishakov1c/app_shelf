@@ -369,6 +369,19 @@ public static class BackgroundTests
         }
     }
 
+    private static DragEventArgs DockedGroupDrag(FrameworkElement target, DataObject data, RoutedEvent route, Point point)
+    {
+        var constructor = typeof(DragEventArgs).GetConstructor(Private, null,
+            new[] { typeof(IDataObject), typeof(DragDropKeyStates), typeof(DragDropEffects), typeof(DependencyObject), typeof(Point) }, null);
+        Assert(constructor != null, "Hosted WPF DragEventArgs constructor unavailable");
+        var gesture = (DragEventArgs)constructor.Invoke(new object[] { data, DragDropKeyStates.LeftMouseButton,
+            DragDropEffects.Move, target, point });
+        gesture.RoutedEvent = route;
+        target.RaiseEvent(gesture);
+        Drain();
+        return gesture;
+    }
+
     private static void CheckOptInHeaderGroup()
     {
         Seed("graphite");
@@ -491,20 +504,49 @@ public static class BackgroundTests
             searchToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); WaitSearchMotion();
             Assert(!openSearchCard.IsVisible && input.Text.Length == 0, "Search did not close and clear beside docked groups");
 
-            var moveDocked = typeof(MainWindow).GetMethod("MoveMainHeaderGroup", Private);
             var originalFirstCard = (Border)host.Children[0];
             var originalSecondCard = (Border)host.Children[1];
-            Assert((bool)moveDocked.Invoke(w, new object[] { second, name, false }) &&
-                host.Children[0] == originalSecondCard && host.Children[1] == originalFirstCard &&
-                Load().MainHeaderGroups[0] == second, "Title-drop commit did not reorder the same docked cards");
-            Assert(!(bool)moveDocked.Invoke(w, new object[] { second, name, false }) &&
-                !(bool)moveDocked.Invoke(w, new object[] { second, "not a docked group", false }),
-                "No-op or invalid docked drops must not alter layout");
+            var genuineTopData = new DataObject("AppShelf.InternalMainHeaderGroup", second);
+            var forgedTopData = new DataObject("AppShelf.InternalMainHeaderGroup", name);
+            var bodyDragData = new DataObject("AppShelf.InternalGroupName", second);
+            Set(w, "_mainHeaderDragSource", second);
+            try
+            {
+                var leftTarget = new Point(8, 10);
+                var rightTarget = new Point(originalFirstCard.ActualWidth - 8, 10);
+                Assert(DockedGroupDrag(originalFirstCard, forgedTopData, DragDrop.DragOverEvent, leftTarget).Effects == DragDropEffects.None &&
+                    DockedGroupDrag(originalFirstCard, forgedTopData, DragDrop.DropEvent, leftTarget).Effects == DragDropEffects.None,
+                    "Private drag payload that does not match the live source was accepted");
+                DockedGroupDrag(originalFirstCard, bodyDragData, DragDrop.DragOverEvent, leftTarget);
+                DockedGroupDrag(originalFirstCard, bodyDragData, DragDrop.DropEvent, leftTarget);
+                Assert(host.Children[0] == originalFirstCard && Load().MainHeaderGroups[0] == name,
+                    "Ordinary canvas payload mutated the docked order");
+
+                Assert(DockedGroupDrag(originalFirstCard, genuineTopData, DragDrop.DragOverEvent, leftTarget).Effects == DragDropEffects.Move &&
+                    host.Children[0] == originalFirstCard, "Valid left-half DragOver failed or wrote before Drop");
+                Assert(DockedGroupDrag(originalFirstCard, genuineTopData, DragDrop.DropEvent, leftTarget).Effects == DragDropEffects.Move &&
+                    host.Children[0] == originalSecondCard && host.Children[1] == originalFirstCard &&
+                    Load().MainHeaderGroups[0] == second, "Routed left-half Drop did not reorder the same docked cards");
+                Assert(DockedGroupDrag(originalFirstCard, genuineTopData, DragDrop.DropEvent, leftTarget).Effects == DragDropEffects.None,
+                    "No-op docked Drop reported an accepted gesture");
+                Assert(DockedGroupDrag(originalFirstCard, genuineTopData, DragDrop.DropEvent, rightTarget).Effects == DragDropEffects.Move &&
+                    host.Children[0] == originalFirstCard && Load().MainHeaderGroups[1] == second,
+                    "Routed right-half Drop did not restore the other insertion side");
+                Assert(DockedGroupDrag(originalFirstCard, genuineTopData, DragDrop.DropEvent, leftTarget).Effects == DragDropEffects.Move &&
+                    host.Children[1] == originalFirstCard, "Second routed left-half Drop failed");
+            }
+            finally { Set(w, "_mainHeaderDragSource", null); }
             w.UpdateLayout(); Drain();
 
             var grip = Controls<System.Windows.Controls.Primitives.Thumb>(originalFirstCard).Find(control =>
                 Object.Equals(control.Tag, "MainHeaderGroupResize"));
             Assert(grip != null && grip.IsEnabled, "The real docked card has no resize handle");
+            var firstDockedHeader = (DockPanel)((Expander)originalFirstCard.Child).Header;
+            var titleInput = (TextBlock)firstDockedHeader.Children[firstDockedHeader.Children.Count - 1];
+            var firstCaptionGrip = Controls<System.Windows.Controls.Primitives.Thumb>(firstDockedHeader).Find(control => control == grip);
+            Assert(FluentUi.IsFreeGroupHeaderSource(firstDockedHeader, titleInput) && firstCaptionGrip != null &&
+                !FluentUi.IsFreeGroupHeaderSource(firstDockedHeader, searchToggle),
+                "Only the true docked title is available for title-source gestures");
             double originalWidth = originalFirstCard.Width;
             var resizeStart = new System.Windows.Controls.Primitives.DragStartedEventArgs(0, 0)
             { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragStartedEvent };
