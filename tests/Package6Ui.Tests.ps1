@@ -1689,9 +1689,10 @@ public static class Package6Tests
             if(!String.IsNullOrEmpty(dir))
             {
                 Directory.CreateDirectory(dir);
-                Picture(w,"main-group-hover");
-                File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"),"main-group-hover.png"),
-                    Path.Combine(dir,"main-group-hover.png"),true);
+                Picture(w,"main-group-wide");
+                File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"),"main-group-wide.png"),
+                    Path.Combine(dir,"main-group-wide.png"),true);
+                PictureGroupEvidence(board,cardRect,Path.Combine(dir,"main-group-hover.png"));
             }
             thumb.RaiseEvent(new System.Windows.Controls.Primitives.DragStartedEventArgs(0,0) {
                 RoutedEvent=System.Windows.Controls.Primitives.Thumb.DragStartedEvent });
@@ -1708,9 +1709,10 @@ public static class Package6Tests
                 Inside((FrameworkElement)cells.Children[i],cells,"widget "+i);
             if(!String.IsNullOrEmpty(dir))
             {
-                Picture(w,"main-group-idle");
-                File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"),"main-group-idle.png"),
-                    Path.Combine(dir,"main-group-idle.png"),true);
+                PictureGroupEvidence(board,cardRect,Path.Combine(dir,"main-group-idle.png"));
+                Assert(!File.ReadAllBytes(Path.Combine(dir,"main-group-idle.png")).SequenceEqual(
+                    File.ReadAllBytes(Path.Combine(dir,"main-group-hover.png"))),
+                    "The live board renders do not show the hover marker difference");
             }
             w.Width=w.MinWidth;
             Drain(); w.UpdateLayout();
@@ -1737,6 +1739,25 @@ public static class Package6Tests
                     "Fullscreen overwrote a widget placement");
         }
         finally { w.Close(); }
+    }
+
+    private static void PictureGroupEvidence(FreeCanvasBoard board, Rect card, string path)
+    {
+        // Capture the actual board subtree at the card bounds (including its
+        // sibling resize overlay), independent of ancestor scroll clipping.
+        Rect frame=new Rect(card.Size);
+        var visual=new DrawingVisual();
+        using(DrawingContext dc=visual.RenderOpen())
+        {
+            dc.DrawRectangle(FluentUi.Surface,null,frame);
+            dc.DrawRectangle(new VisualBrush(board) { ViewboxUnits=BrushMappingMode.Absolute, Viewbox=card },null,frame);
+        }
+        var bitmap=new RenderTargetBitmap((int)Math.Ceiling(frame.Width),(int)Math.Ceiling(frame.Height),
+            96,96,PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var encoder=new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using(var output=File.Create(path)) encoder.Save(output);
     }
 
     private static int VisibleGroupChildren(Grid cells)
