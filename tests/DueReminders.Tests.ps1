@@ -10,7 +10,7 @@ $env:APPSHELF_TEST_DATA = $testRoot
 $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
 try {
     $sources = @()
-    foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','SqliteReminderStore.cs','WeatherProviders.cs','BackupManager.cs','SiteLinks.cs','WindowsIntegration.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
+    foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','SqliteReminderStore.cs','ReminderHistoryCorrectionWireV1.cs','WeatherProviders.cs','BackupManager.cs','SiteLinks.cs','WindowsIntegration.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
         $source = [IO.File]::ReadAllText((Join-Path $root $file))
         if ($file -eq 'AppShelf.cs') {
             $original = 'Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppShelf"'
@@ -1052,6 +1052,61 @@ public static class DueReminderTests
         Console.WriteLine("PASS completed history overlay and logical restore: physical snapshot keeps metadata, logical restore drops it, stale lease and no rearm.");
     }
 
+    private static bool ImportedSkipShowsVerifiedCancellationInProjectionOnly(ReminderItem row,
+        string space,ReminderSyncEnvelope exactAcceptedHead,string receivedName,byte[] verifiedBytes)
+    {
+        // Test-only projection. "verifiedBytes" is the already scoped, verified
+        // result from the fixture sender; this is not a provider/ACL or nonce test.
+        if(row==null||!row.TaskSkipped||row.Active||row.PendingAlert) return false;
+        var wire=ReminderHistoryCorrectionWireV1.ForAcceptedHead(space,exactAcceptedHead);
+        return wire.Matches(receivedName,verifiedBytes);
+    }
+
+    private static void ImportedSkipMayDisplayButNotAuthor(ReminderDocument imported,ReminderItem unknown,
+        ReminderSyncEnvelope parent,ReminderSyncEnvelope peerSkip,DateTime now,string space)
+    {
+        string path=Path.Combine(ConfigStore.DirectoryPath,"history-imported-skip-cancel.sqlite");
+        SqliteReminderStore.Create(path,imported);
+        using(var db=new ReminderSqlConnection(path,2))
+        {
+            db.Exec("BEGIN IMMEDIATE;");
+            var journal=new ReminderSqlSyncJournal(db);
+            journal.BindSpace(space);
+            journal.ApplyRemote(parent,delegate { });
+            journal.ApplyRemote(peerSkip,delegate { });
+            Assert(peerSkip.SameEnvelope(journal.Current(peerSkip.Collection,peerSkip.RecordId)),
+                "Fixture does not contain exactly the accepted imported skip.");
+            db.Exec("COMMIT;");
+        }
+        var store=new SqliteReminderStore(path);
+        string warning; bool safe;
+        var loaded=store.Load(out warning,out safe);
+        var before=loaded.Reminders.Find(x=>x.Id==unknown.Id);
+        Assert(safe&&warning==null&&before!=null&&before.SameState(unknown)&&before.SkippedScheduledDueLocal==null,
+            "Fixture invented the imported skip's old effective time.");
+        Action profile=delegate { };
+        Assert(store.PrepareHistoryCancellation(before,loaded.StoreRevision.Value,now,profile)==null&&
+            store.ReadPendingChanges(10).Count==0,
+            "A v1-imported skip without old effective proof could author a new cancellation.");
+        using(var db=new ReminderSqlConnection(path,1))
+        using(var query=db.Prepare("SELECT 1 FROM sqlite_master WHERE name='history_cancel_binding'"))
+            Assert(!query.Next(),"The refused author action created a durable overlay lease.");
+        var peerCorrection=ReminderHistoryCorrectionWireV1.ForAcceptedHead(space,peerSkip);
+        byte[] exact=peerCorrection.ToBytes();
+        byte[] foreign=peerCorrection.ToBytes();
+        foreign[0]=(byte)'[';
+        Assert(ImportedSkipShowsVerifiedCancellationInProjectionOnly(before,space,peerSkip,peerCorrection.Name,exact)&&
+            !ImportedSkipShowsVerifiedCancellationInProjectionOnly(before,space,peerSkip,peerCorrection.Name,foreign),
+            "Projection must use exact verified bytes, not fabricated historical timing.");
+        long afterRevision;
+        var raw=store.ReadSnapshot(out afterRevision).Reminders.Find(x=>x.Id==unknown.Id);
+        Assert(raw!=null&&raw.SameState(before)&&raw.SkippedScheduledDueLocal==null&&
+            ReminderStore.IsTaskClosed(raw)&&!raw.Active&&!raw.PendingAlert&&afterRevision==loaded.StoreRevision&&
+            store.ReadPendingChanges(10).Count==0,
+            "Projection changed raw history, scheduled delivery or queued authoritative work.");
+        Console.WriteLine("PASS imported skip cannot author without effective proof; exact verified read projection preserves raw terminal row and unknown time.");
+    }
+
     private static void KnownHistoryCompletion()
     {
         DateTime now=DateTime.Today.AddHours(12);
@@ -1194,6 +1249,7 @@ public static class DueReminderTests
         Assert(unknown.DueLocal==unknown.OriginalDueLocal&&unknown.SkippedScheduledDueLocal==null&&
             !ReminderStore.TryGetKnownHistoricalSkippedTime(unknown,now,out time),
             "Imported v1 skip was treated as proof of the real scheduled time");
+        ImportedSkipMayDisplayButNotAuthor(importedDoc,unknown,parentHead,skipped,now,space);
         Console.WriteLine("PASS known history completion: exact v1 terminal, fresh peer, no replay, conflict/rebind, and atomic rollback");
     }
 
