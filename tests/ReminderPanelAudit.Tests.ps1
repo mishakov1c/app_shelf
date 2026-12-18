@@ -770,6 +770,84 @@ public static class IndependentAudit
         Assert(client.Synchronize().Uploaded == 0, "Repeat sync resent an unchanged schedule");
     }
 
+    private static void OccurrenceProvenance()
+    {
+        MainWindow w = null;
+        DateTime previous = Now;
+        DateTime day = new DateTime(2026, 12, 18);
+        Now = day.AddHours(8);
+        try
+        {
+            w = Open(UiLanguage.Russian);
+            var series = Item("book", true, "daily", day.AddHours(18));
+            series.Title = "Книга 10 мин";
+            DateTime original = day.AddDays(-1).AddHours(18);
+            var moved = Item(ReminderStore.OccurrenceId(series, original), true, "once", day.AddHours(20));
+            moved.Title = series.Title;
+            moved.ParentId = series.Id;
+            moved.OccurrenceRepeat = series.Repeat;
+            moved.OriginalDueLocal = ReminderStore.ToValue(original);
+            moved.Snoozed = true;
+            moved.MovedByUser = true;
+            var unknown = Item("unknown", true, "once", day.AddHours(22));
+            unknown.Snoozed = true; // Legacy without a trustworthy original.
+            var snoozed = Item("snoozed", true, "once", day.AddHours(14).AddMinutes(5));
+            snoozed.Snoozed = true;
+            snoozed.OriginalDueLocal = ReminderStore.ToValue(day.AddHours(14));
+            var doc = Live(w);
+            doc.Reminders.Add(series);
+            doc.Reminders.Add(moved);
+            doc.Reminders.Add(unknown);
+            doc.Reminders.Add(snoozed);
+            ReminderStore.Save(doc);
+            string unmodified = File.ReadAllText(ReminderStore.FilePath);
+            var slots = MainWindow.BuildReminderPlan(doc, day, null, Now).Days[0].Slots;
+            Assert(slots.Count == 4 && slots.FindAll(x => x.Expected.Title == series.Title).Count == 2,
+                "A displaced series slot and its independent plan must not be combined by name");
+            Assert(MainWindow.PlanOriginalSlot(slots.Find(x => x.Expected.Id == "unknown")) == null,
+                "Legacy snoozed record without an original must stay unknown");
+            Call(w, "ShowRemindersWindow"); Drain();
+            var list = (Window)Get(w, "_remindersWindow");
+            var originLabels = Controls<TextBlock>(list).FindAll(t =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(t) == "plan-origin");
+            Assert(originLabels.Count == 2 && originLabels.Exists(x => x.Text == "Перенесено с 17 декабря, 18:00") &&
+                originLabels.Exists(x => x.Text == "Отложено с 14:00") &&
+                originLabels.TrueForAll(x => x.TextTrimming == TextTrimming.CharacterEllipsis &&
+                    Object.Equals(x.ToolTip, x.Text)),
+                "Only verified origins should appear, one compact line with a complete tooltip");
+            Border movedCard = Controls<Border>(list).Find(x => Object.Equals(x.Tag, moved.Id));
+            Assert(movedCard != null, "The detached occurrence must retain its stable row identity");
+            Button menu = PlanControl<Button>(movedCard, "more", series.Title);
+            Click(menu);
+            MenuItem details = PlanMenuItem(menu.ContextMenu, "details");
+            Assert(details != null && menu.ContextMenu.IsOpen, "Details unavailable from the actual plan menu");
+            modal = delegate(Window dialog)
+            {
+                var lines = Controls<TextBlock>(dialog);
+                Assert(lines.Exists(x => x.Text == "Исходное время: 17 декабря 2026, 18:00") &&
+                    lines.Exists(x => x.Text == "Текущее время срабатывания: 18 декабря 2026, 20:00") &&
+                    lines.Exists(x => x.Text == "Полная история прошлых изменений недоступна."),
+                    "Details must show real original/effective times without inventing prior actions");
+                Click(Button(dialog, "Закрыть"));
+            };
+            menu.ContextMenu.IsOpen = false;
+            details.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Drain();
+            Assert(File.ReadAllText(ReminderStore.FilePath) == unmodified, "Opening details changed the store");
+            ReminderItem unchanged = series.Copy();
+            Click(PlanControl<Button>(movedCard, "skip-button"));
+            Assert(moved.TaskSkipped && series.SameState(unchanged) && !snoozed.TaskSkipped &&
+                doc.Reminders.FindAll(x => x.Id == moved.Id).Count == 1,
+                "Skip must target only the selected moved slot, not its series or neighbors");
+        }
+        finally
+        {
+            modal = null;
+            if (w != null) w.Close();
+            Now = previous;
+        }
+    }
+
     private static void WeekPlanning(string language)
     {
         DateTime previous = Now, day = new DateTime(2026, 12, 14);
@@ -2769,6 +2847,7 @@ public static class IndependentAudit
         Case("My Day: Today/Week, completion, undo, isolation and narrow layout (EN)", delegate { MyDay(UiLanguage.English); });
         Case("Week: reschedule, stable slot, v1 wire, atomic failure and stale protection (RU)", delegate { PlanMove(UiLanguage.Russian); });
         Case("Week: reschedule, stable slot, v1 wire, atomic failure and stale protection (EN)", delegate { PlanMove(UiLanguage.English); });
+        Case("Today: independent same-name slots, known provenance, unknown legacy and read-only details", OccurrenceProvenance);
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (RU)", delegate { WeekPlanning(UiLanguage.Russian); });
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (EN)", delegate { WeekPlanning(UiLanguage.English); });
         Case("Reminders widget: actual Add, all sizes, scroll, completion, editor, overdue, reload (RU)", delegate { WidgetDay(UiLanguage.Russian); });

@@ -3949,43 +3949,121 @@ namespace AppShelf
             menu.Items.Add(item);
         }
 
+        // The initial slot and latest deadline may survive an upgrade or sync
+        // without the intermediate changes. Never present that interval as a log.
+        internal static string PlanOriginLabel(PlanSlot slot)
+        {
+            ReminderItem item = slot.Expected;
+            DateTime original;
+            if (!ReminderStore.TryParse(item.OriginalDueLocal, out original) || original == slot.Due ||
+                (!item.MovedByUser && !item.Snoozed)) return null;
+            CultureInfo culture = CultureInfo.GetCultureInfo(UiLanguage.Current);
+            string from = original.ToString(!item.MovedByUser && original.Date == slot.Due.Date
+                ? "HH:mm" : "d MMMM, HH:mm", culture);
+            return (item.MovedByUser ? UiLanguage.T("Перенесено с ", "Rescheduled from ")
+                : UiLanguage.T("Отложено с ", "Snoozed from ")) + from;
+        }
+
+        internal static DateTime? PlanOriginalSlot(PlanSlot slot)
+        {
+            DateTime original;
+            if (ReminderStore.TryParse(slot.Expected.OriginalDueLocal, out original)) return original;
+            // An unmaterialized recurrence projection is the original slot.
+            // A legacy detached row without metadata is not.
+            if (slot.Expected.Repeat != "once") return slot.Due;
+            return null;
+        }
+
+        private void ShowPlanDetails(PlanSlot slot)
+        {
+            Window dialog = NewReminderWindow(UiLanguage.T("Сведения о напоминании", "Reminder details"), 440, 340);
+            dialog.Owner = _remindersWindow ?? (Window)this;
+            StackPanel panel = new StackPanel { Margin = new Thickness(20) };
+            ScrollViewer scroll = new ScrollViewer { Content = panel,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            FluentUi.StyleSettingsScroll(scroll);
+            dialog.Content = scroll;
+            CultureInfo culture = CultureInfo.GetCultureInfo(UiLanguage.Current);
+            DateTime? original = PlanOriginalSlot(slot);
+            ReminderItem item = slot.Expected;
+            string kind = String.IsNullOrEmpty(item.ParentId) ? ReminderStore.RepeatLabel(item) :
+                item.OccurrenceRepeat == null
+                    ? UiLanguage.T("Срабатывание серии — правило неизвестно", "Series occurrence — rule unknown")
+                    : item.OccurrenceRepeat == "custom_weekdays"
+                        ? UiLanguage.T("Срабатывание серии по выбранным дням", "Selected-weekdays series occurrence")
+                        : ReminderStore.RepeatLabel(new ReminderItem { Repeat = item.OccurrenceRepeat });
+            DateTime effective;
+            if (!ReminderStore.TryParse(item.SkippedScheduledDueLocal, out effective)) effective = slot.Due;
+            List<string> lines = new List<string> {
+                item.Title,
+                UiLanguage.T("Тип: ", "Type: ") + kind,
+                UiLanguage.T("Исходное время: ", "Original time: ") + (original.HasValue
+                    ? original.Value.ToString("d MMMM yyyy, HH:mm", culture) : UiLanguage.T("неизвестно", "unknown")),
+                UiLanguage.T("Текущее время срабатывания: ", "Current due time: ") + effective.ToString("d MMMM yyyy, HH:mm", culture),
+                UiLanguage.T("Переносы и откладывания", "Reschedule and snooze history")
+            };
+            string originLabel = PlanOriginLabel(slot);
+            if (originLabel != null) lines.Add(originLabel);
+            lines.Add(UiLanguage.T("Полная история прошлых изменений недоступна.",
+                "Full history of earlier changes is unavailable."));
+            for (int i = 0; i < lines.Count; i++)
+            {
+                TextBlock line = Text(lines[i], i == 0 ? 16 : 13, i == 0 || i == 4 ? WhiteBrush : MutedBrush);
+                line.TextWrapping = TextWrapping.Wrap;
+                line.Margin = new Thickness(0, 0, 0, i == 3 ? 12 : 6);
+                panel.Children.Add(line);
+            }
+            Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), true);
+            close.Margin = new Thickness(0, 6, 0, 0);
+            close.IsCancel = true;
+            close.Click += delegate { dialog.Close(); };
+            panel.Children.Add(close);
+            dialog.ShowDialog();
+        }
+
         private Button PlanMore(PlanSlot slot, string description)
         {
-            if (!_remindersCanSave) return null;
             DateTime now = DateTime.Now;
             bool recurring = slot.Expected.Repeat != "once" || !String.IsNullOrEmpty(slot.Expected.ParentId);
             ContextMenu menu = ReminderPlanMenu();
             Button more = ReminderPlanIcon("ellipsis", UiLanguage.T("Действия: ", "Actions: ") + description, "more");
-            if (!slot.Completed && !slot.Skipped)
-                AddPlanMenuItem(menu, "complete", UiLanguage.T("Выполнить дело", "Complete task"),
-                    delegate { ApplyPlanAction(slot, "complete"); });
-            if (CanMovePlanSlot(slot, now))
-                AddPlanMenuItem(menu, "snooze", UiLanguage.T("Отложить", "Snooze"),
-                    delegate { OpenPlanSnooze(slot, more); });
-            if (CanMovePlanSlot(slot, now))
-                AddPlanMenuItem(menu, "move", recurring
-                    ? UiLanguage.T("Перенести это срабатывание", "Reschedule this occurrence")
-                    : UiLanguage.T("Перенести напоминание", "Reschedule reminder"),
-                    delegate { ShowReminderMoveDialog(slot.Expected, slot); });
-            if (CanSkipPlanSlot(slot, now))
-                AddPlanMenuItem(menu, "skip", recurring
-                    ? UiLanguage.T("Пропустить это срабатывание", "Skip this occurrence")
-                    : UiLanguage.T("Пропустить напоминание", "Skip reminder"),
-                    delegate { ApplyPlanAction(slot, "skip"); });
-            if (slot.Skipped)
-                AddPlanMenuItem(menu, "restore", UiLanguage.T("Восстановить", "Restore"),
-                    delegate { ApplyPlanAction(slot, "restore"); });
-            ReminderItem edit = PlanEditTarget(slot);
-            if (edit != null)
+            AddPlanMenuItem(menu, "details", UiLanguage.T("Сведения о напоминании", "Reminder details"),
+                delegate { ShowPlanDetails(slot); });
+            if (_remindersCanSave)
             {
-                bool series = edit.Repeat != "once";
-                if (menu.Items.Count != 0 && series) menu.Items.Add(new Separator());
-                AddPlanMenuItem(menu, series ? "edit-series" : "edit",
-                    series ? UiLanguage.T("Редактировать серию", "Edit series") :
-                    UiLanguage.T("Редактировать напоминание", "Edit reminder"),
-                    delegate { EditFromPlan(slot); });
+                menu.Items.Add(new Separator());
+                if (!slot.Completed && !slot.Skipped)
+                    AddPlanMenuItem(menu, "complete", UiLanguage.T("Выполнить дело", "Complete task"),
+                        delegate { ApplyPlanAction(slot, "complete"); });
+                if (CanMovePlanSlot(slot, now))
+                    AddPlanMenuItem(menu, "snooze", UiLanguage.T("Отложить", "Snooze"),
+                        delegate { OpenPlanSnooze(slot, more); });
+                if (CanMovePlanSlot(slot, now))
+                    AddPlanMenuItem(menu, "move", recurring
+                        ? UiLanguage.T("Перенести это срабатывание", "Reschedule this occurrence")
+                        : UiLanguage.T("Перенести напоминание", "Reschedule reminder"),
+                        delegate { ShowReminderMoveDialog(slot.Expected, slot); });
+                if (CanSkipPlanSlot(slot, now))
+                    AddPlanMenuItem(menu, "skip", recurring
+                        ? UiLanguage.T("Пропустить это срабатывание", "Skip this occurrence")
+                        : UiLanguage.T("Пропустить напоминание", "Skip reminder"),
+                        delegate { ApplyPlanAction(slot, "skip"); });
+                if (slot.Skipped)
+                    AddPlanMenuItem(menu, "restore", UiLanguage.T("Восстановить", "Restore"),
+                        delegate { ApplyPlanAction(slot, "restore"); });
+                ReminderItem edit = PlanEditTarget(slot);
+                if (edit != null)
+                {
+                    bool series = edit.Repeat != "once";
+                    if (menu.Items.Count > 2 && series) menu.Items.Add(new Separator());
+                    AddPlanMenuItem(menu, series ? "edit-series" : "edit",
+                        series ? UiLanguage.T("Редактировать серию", "Edit series") :
+                        UiLanguage.T("Редактировать напоминание", "Edit reminder"),
+                        delegate { EditFromPlan(slot); });
+                }
+                if (menu.Items[menu.Items.Count - 1] is Separator) menu.Items.RemoveAt(menu.Items.Count - 1);
             }
-            if (menu.Items.Count == 0) return null;
             more.ContextMenu = menu;
             more.Click += delegate
             {
@@ -4038,6 +4116,15 @@ namespace AppShelf
             TextBlock title = Text(slot.Expected.Title, 14, slot.Completed || slot.Skipped ? MutedBrush : WhiteBrush);
             title.TextWrapping = TextWrapping.Wrap;
             words.Children.Add(title);
+            string origin = PlanOriginLabel(slot);
+            if (origin != null)
+            {
+                TextBlock provenance = Text(origin, 11, MutedBrush);
+                provenance.TextTrimming = TextTrimming.CharacterEllipsis;
+                provenance.ToolTip = origin;
+                System.Windows.Automation.AutomationProperties.SetAutomationId(provenance, "plan-origin");
+                words.Children.Add(provenance);
+            }
             if (_reminderView == ReminderView.Week && (slot.Completed || slot.Skipped))
                 words.Children.Add(Text(slot.Completed ? UiLanguage.T("Выполнено", "Completed") :
                     UiLanguage.T("Пропущено", "Skipped"), 11, MutedBrush));
