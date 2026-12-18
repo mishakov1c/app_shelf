@@ -369,6 +369,94 @@ public static class BackgroundTests
         }
     }
 
+    private static void CheckOptInHeaderGroup()
+    {
+        Seed("graphite");
+        AppConfig cfg = Load();
+        cfg.InterfaceLanguage = UiLanguage.English;
+        cfg.GroupLayoutMode = "canvas";
+        cfg.CanvasInitialized = true;
+        string name = cfg.Groups[0];
+        string key = "app:" + name;
+        string second = "Second header fixture";
+        cfg.Groups.Add(second);
+        string secondPath = Path.Combine(ConfigStore.DirectoryPath, "fixture-second.cmd");
+        File.WriteAllText(secondPath, "@echo off\r\n");
+        cfg.Items.Add(new AppItem { Name = "Other launcher", Path = secondPath, Group = second });
+        cfg.CanvasPositions = new Dictionary<string, FreeCanvasRect> {
+            { key, new FreeCanvasRect(1, 3, 10, 3) }
+        };
+        ConfigStore.Save(cfg);
+        MainWindow w = Open();
+        try
+        {
+            // CI runs on a 1024-wide synthetic desktop. Test a genuinely wide
+            // DIP layout independently of Win32's maximum tracked window size.
+            Content(w).LayoutTransform = new ScaleTransform(0.75, 0.75);
+            w.Width = 1350; w.Height = 650; w.UpdateLayout(); Drain();
+            StackPanel host = (StackPanel)Get(w, "_mainHeaderGroupHost");
+            Grid reservation = (Grid)Get(w, "_mainHeaderSearchReservation");
+            Assert(host.Children.Count == 0, "Existing saved group moved without explicit placement");
+            DockPanel groupHeader = Controls<DockPanel>(Content(w)).Find(p =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(p) == "main-app-group-header");
+            Assert(groupHeader != null && groupHeader.ContextMenu != null, "Group context menu unavailable");
+            MenuItem place = null;
+            foreach (object row in groupHeader.ContextMenu.Items)
+            {
+                var menu = row as MenuItem;
+                if (menu != null && Object.Equals(menu.Header, "Place in the upper area")) place = menu;
+            }
+            Assert(place != null && place.IsEnabled, "Explicit upper area action not offered");
+            place.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Until(delegate { return host.Children.Count > 0; }, "group mounted in actual upper area");
+            w.UpdateLayout();
+            Border realCard = (Border)host.Children[0];
+            Assert(realCard.Child is Expander &&
+                Controls<Button>(realCard).FindAll(b => b.Tag is AppItem).Count == 1 &&
+                Controls<Button>(Content(w)).FindAll(b => b.Tag is AppItem).Count == 2,
+                "Header placement duplicated or substituted the actual group or launcher");
+            var box = realCard.TransformToAncestor(Content(w)).TransformBounds(new Rect(realCard.RenderSize));
+            var searchBox = reservation.TransformToAncestor(Content(w)).TransformBounds(new Rect(reservation.RenderSize));
+            Assert(box.Right <= searchBox.Left + 0.5 && box.Top < searchBox.Bottom,
+                "Actual group sits below or overlaps the reserved upper search field");
+            typeof(MainWindow).GetMethod("SetMainHeaderGroup", Private).Invoke(w, new object[] { second });
+            w.UpdateLayout();
+            var desiredHeaderWidths = (List<double>)Get(w, "_mainHeaderRequestedWidths");
+            Grid middleHeader = (Grid)Get(w, "_mainHeaderMiddle");
+            string geometry = String.Format("central {0:0.0} DIP, reserve {1:0.0}, requested [{2}], mounted {3}",
+                middleHeader.ActualWidth, reservation.ActualWidth, String.Join(", ", desiredHeaderWidths), host.Children.Count);
+            Assert(desiredHeaderWidths.Count == 2 &&
+                middleHeader.ActualWidth - reservation.ActualWidth >= desiredHeaderWidths[0] + 8 + desiredHeaderWidths[1],
+                "Wide fixture must offer space for two whole groups: " + geometry);
+            Until(delegate { return host.Children.Count == 2; }, "two real groups in the free central area: " + geometry);
+            w.UpdateLayout();
+            Rect firstGroupBounds = ((Border)host.Children[0]).TransformToAncestor(Content(w)).TransformBounds(new Rect(((Border)host.Children[0]).RenderSize));
+            Rect secondGroupBounds = ((Border)host.Children[1]).TransformToAncestor(Content(w)).TransformBounds(new Rect(((Border)host.Children[1]).RenderSize));
+            Rect reservedSearchBounds = reservation.TransformToAncestor(Content(w)).TransformBounds(new Rect(reservation.RenderSize));
+            Assert(firstGroupBounds.Right <= secondGroupBounds.Left + 0.5 && secondGroupBounds.Right <= reservedSearchBounds.Left + 0.5,
+                "Two real header groups collide with each other or the search reservation");
+            MainUiProof(Content(w), "main-top-center-group");
+            Content(w).LayoutTransform = Transform.Identity;
+            w.Width = w.MinWidth;
+            Until(delegate { return host.Children.Count == 0; }, "narrow window fallback to body");
+            Assert(Controls<Button>(Content(w)).FindAll(b => b.Tag is AppItem).Count == 2,
+                "Narrow fallback lost or duplicated the launcher");
+            AppConfig stored = Load();
+            Assert(stored.MainHeaderGroups != null && stored.MainHeaderGroups.Contains(name) && stored.CanvasPositions[key].X == 1 &&
+                stored.CanvasPositions[key].Y == 3 && stored.CanvasPositions[key].Width == 10,
+                "Narrow fallback changed explicit intent or persisted body coordinates");
+            Content(w).LayoutTransform = new ScaleTransform(0.75, 0.75);
+            w.Width = 1350;
+            Until(delegate { return host.Children.Count == 2; }, "wide window restores both upper groups");
+            typeof(MainWindow).GetMethod("SetMainHeaderGroup", Private).Invoke(w, new object[] { name });
+            Until(delegate { return host.Children.Count == 1; }, "explicit return of only one group to canvas");
+            typeof(MainWindow).GetMethod("SetMainHeaderGroup", Private).Invoke(w, new object[] { second });
+            Until(delegate { return host.Children.Count == 0; }, "explicit return of second group to canvas");
+            Assert(Load().MainHeaderGroups == null, "Return did not clear explicit upper placement");
+        }
+        finally { w.Close(); }
+    }
+
     private static void CheckMainSearchAndFooter(string preset, string locale)
     {
         Seed(preset);
@@ -539,6 +627,7 @@ public static class BackgroundTests
             CheckMainSearchAndFooter("blue-arcs", UiLanguage.Russian);
             CheckMainSearchAndFooter("graphite", UiLanguage.English);
         });
+        Case("main group explicitly occupies the free upper area and falls back without changing saved coordinates", CheckOptInHeaderGroup);
         Case("main timer and weather widgets keep their content without inset outlines", delegate {
             Seed("blue-arcs");
             AppConfig cfg = Load();

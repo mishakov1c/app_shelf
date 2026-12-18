@@ -3674,13 +3674,19 @@ namespace AppShelf
             if (!ConfigStore.IsValidGeometry(state.Normal.Left, state.Normal.Top, state.Normal.Width, state.Normal.Height)) return;
             if (_windowPlacementSaveTimer != null) _windowPlacementSaveTimer.Stop();
             UpdateLayout();
-            _fullscreenCanvasSnapshot = _canvasBoard != null ? _canvasBoard.CaptureFullscreenLayout() : null;
-            if (_canvasBoard != null && _fullscreenCanvasSnapshot != null)
-                _canvasBoard.SetFullscreenLayout(_fullscreenCanvasSnapshot);
-            _fullscreenRestore = state;
             _fullscreenTransition = true;
             try
             {
+                _mainHeaderSuspended = true;
+                if (_mainHeaderGroupHost != null && _mainHeaderGroupHost.Children.Count > 0)
+                {
+                    RenderTiles();
+                    UpdateLayout();
+                }
+                _fullscreenCanvasSnapshot = _canvasBoard != null ? _canvasBoard.CaptureFullscreenLayout() : null;
+                if (_canvasBoard != null && _fullscreenCanvasSnapshot != null)
+                    _canvasBoard.SetFullscreenLayout(_fullscreenCanvasSnapshot);
+                _fullscreenRestore = state;
                 if (state.Maximized) WindowState = WindowState.Normal;
                 state.NormalPixels = ShelfDisplayNative.WindowBounds(handle);
                 state.NormalMonitor = ShelfDisplayNative.MonitorFor(handle);
@@ -3694,7 +3700,17 @@ namespace AppShelf
                     throw new InvalidOperationException("Could not position AppShelf on the selected display.");
                 ShelfDisplayNative.MarkFullscreen(handle, true);
             }
-            catch (Exception error) { ConfigStore.Log(error); ExitShelfFullscreen(); }
+            catch (Exception error)
+            {
+                ConfigStore.Log(error);
+                if (_fullscreenRestore != null) ExitShelfFullscreen();
+                else
+                {
+                    _mainHeaderSuspended = false;
+                    ClearFullscreenCanvasSnapshot();
+                    QueueMainHeaderGroupLayout();
+                }
+            }
             finally { _fullscreenTransition = false; }
             QueueFullscreenMonitorRefresh(); // Apply once after layout or a DPI transition.
         }
@@ -3761,6 +3777,8 @@ namespace AppShelf
             finally
             {
                 _fullscreenRestore = null;
+                _mainHeaderSuspended = false;
+                QueueMainHeaderGroupLayout();
                 _fullscreenTransition = false;
                 _lastNonMinimizedWasMaximized = state.Maximized;
                 ClearFullscreenCanvasSnapshot();
