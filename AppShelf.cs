@@ -6341,13 +6341,13 @@ namespace AppShelf
             if (key == "timers")
             {
                 MenuItem timer = MenuAction(UiLanguage.T("Обычный таймер", "Countdown"), delegate { ShowCountdownWindow(); });
-                timer.Icon = TimerIcon("Countdown", 17);
+                timer.Icon = LucideIcons.Icon("timer", 16, null);
                 timer.IsEnabled = _config.ShowCountdownTimer != false;
                 MenuItem pomodoro = MenuAction(UiLanguage.T("Помодоро", "Pomodoro"), delegate { ShowPomodoroWindow(); });
                 pomodoro.IsEnabled = _config.ShowPomodoro;
-                pomodoro.Icon = TimerIcon("Pomodoro", 17);
+                pomodoro.Icon = LucideIcons.Icon("clock", 16, null);
                 MenuItem tabata = MenuAction(UiLanguage.T("Табата", "Tabata"), ShowTabataWindow);
-                tabata.Icon = TimerIcon("Tabata", 17);
+                tabata.Icon = LucideIcons.Icon("dumbbell", 16, null);
                 menu.Items.Add(timer);
                 menu.Items.Add(pomodoro);
                 menu.Items.Add(tabata);
@@ -6355,8 +6355,14 @@ namespace AppShelf
             }
             else if (key == "music") AddMusicMenu(menu);
             else if (key != "weather")
-                menu.Items.Add(MenuAction(UiLanguage.T("Открыть: ", "Open: ") + BottomIndicatorName(key),
-                    delegate { ToggleBottomModuleWindow(key); }));
+            {
+                MenuItem open = MenuAction(UiLanguage.T("Открыть: ", "Open: ") + BottomIndicatorName(key),
+                    delegate { ToggleBottomModuleWindow(key); });
+                string icon = key == "reminders" ? "list-checks" : key == "rdp" ? "monitor-check" :
+                    key == "pomodoro" ? "clock" : key == "countdown" ? "timer" : null;
+                if (icon != null) open.Icon = LucideIcons.Icon(icon, 16, null);
+                menu.Items.Add(open);
+            }
             if (compact)
             {
                 MenuItem hide = MenuAction(UiLanguage.T("Убрать из панели", "Remove from panel"), delegate
@@ -6367,6 +6373,7 @@ namespace AppShelf
                     pending.BottomPanelFavorites.Remove(key);
                     if (SaveConfigChanges(pending)) ApplyBottomPanelMode();
                 });
+                hide.Icon = LucideIcons.Icon("eye-off", 16, null);
                 hide.IsEnabled = _canSave;
                 menu.Items.Add(new Separator());
                 menu.Items.Add(hide);
@@ -6394,16 +6401,20 @@ namespace AppShelf
             ContextMenu menu = new ContextMenu();
             MenuItem forecast = new MenuItem { Header = UiLanguage.T("Прогноз на неделю", "Weekly forecast") };
             forecast.Click += delegate { ShowForecastWindow(); };
+            forecast.Icon = LucideIcons.Icon("calendar-days", 16, null);
             menu.Items.Add(forecast);
             MenuItem refresh = new MenuItem { Header = UiLanguage.T("Обновить погоду", "Refresh weather") };
             refresh.Click += delegate { RefreshWeather(); };
-            menu.Items.Add(refresh);
+            refresh.Tag = "WidgetMenu:weather-refresh";
+            refresh.Icon = LucideIcons.Icon("refresh-cw", 16, null);
             menu.Items.Add(new Separator());
-            menu.Items.Add(new MenuItem { Header = UiLanguage.T("Источник погоды", "Weather source"), IsEnabled = false });
+            menu.Items.Add(new MenuItem { Header = UiLanguage.T("Источник погоды", "Weather source"), IsEnabled = false, Icon = LucideIcons.Icon("cloud", 16, null) });
             MenuItem met = new MenuItem { Header = "MET Norway", IsCheckable = true };
             MenuItem openMeteo = new MenuItem { Header = "Open-Meteo", IsCheckable = true };
             met.Click += delegate { SelectWeatherProvider("metno"); };
             openMeteo.Click += delegate { SelectWeatherProvider("openmeteo"); };
+            ShowContextCheckOnRight(met);
+            ShowContextCheckOnRight(openMeteo);
             menu.Items.Add(met);
             menu.Items.Add(openMeteo);
             menu.Opened += delegate
@@ -6415,8 +6426,28 @@ namespace AppShelf
             menu.Items.Add(new Separator());
             MenuItem city = new MenuItem { Header = UiLanguage.T("Изменить город", "Change city") };
             city.Click += delegate { ShowSettingsSection("weather"); };
+            city.Icon = LucideIcons.Icon("map-pin", 16, null);
             menu.Items.Add(city);
+            menu.Items.Add(refresh);
             return menu;
+        }
+
+        internal static void ShowContextCheckOnRight(MenuItem item)
+        {
+            item.Loaded += delegate
+            {
+                if (!item.ApplyTemplate() && item.Template == null) return;
+                if (item.Template == null) return;
+                FrameworkElement check = item.Template.FindName("Check", item) as FrameworkElement;
+                FrameworkElement icon = item.Template.FindName("Icon", item) as FrameworkElement;
+                FrameworkElement arrow = item.Template.FindName("Arrow", item) as FrameworkElement;
+                if (check == null || arrow == null) return;
+                Grid.SetColumn(check, Grid.GetColumn(arrow));
+                check.HorizontalAlignment = HorizontalAlignment.Right;
+                // The shared template hides icon on checked rows; these rows have
+                // distinct icon and check columns, so keep both when styled.
+                if (icon != null) icon.Visibility = Visibility.Visible;
+            };
         }
 
         private void SelectWeatherProvider(string provider)

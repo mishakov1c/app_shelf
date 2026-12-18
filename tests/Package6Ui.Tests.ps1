@@ -2077,6 +2077,24 @@ public static class Package6Tests
                         Menu(card, en ? "Size" : "Размер").Items.Count == 4 &&
                         Menu(card, en ? "Move to group" : "Переместить в группу").Items.Count > 1 &&
                         Menu(card, "MET Norway").IsChecked, "Missing weather or layout command");
+                    MenuItem sizes = Menu(card, en ? "Size" : "Размер");
+                    MenuItem move = Menu(card, en ? "Move to group" : "Переместить в группу");
+                    MenuItem remove = Menu(card, en ? "Remove widget" : "Убрать виджет");
+                    Assert(card.Items[card.Items.Count - 1] == remove && card.Items[card.Items.Count - 2] is Separator &&
+                        card.Items.IndexOf(sizes) < card.Items.IndexOf(move) && card.Items.IndexOf(move) < card.Items.IndexOf(remove),
+                        "Widget commands must place removal after size and move");
+                    string[] shapeKeys = { "full", "half-horizontal", "half-vertical", "quarter" };
+                    for (int i = 0; i < shapeKeys.Length; i++)
+                    {
+                        var shape = ((MenuItem)sizes.Items[i]).Icon as Grid;
+                        Assert(shape != null && Object.Equals(shape.Tag, "WidgetSize:" + shapeKeys[i]) &&
+                            shape.Children.Count == 2 &&
+                            ((FrameworkElement)shape.Children[1]).Width == (i < 2 ? 12 : 5) &&
+                            ((FrameworkElement)shape.Children[1]).Height == (i == 0 || i == 2 ? 12 : 5),
+                            "Size pictogram does not reflect occupancy");
+                    }
+                    Assert(((MenuItem)indicator.Items[indicator.Items.Count - 1]).Tag as string == "WidgetMenu:weather-refresh",
+                        "Weather indicator must place refresh after specific actions");
                     Click(Menu(card, "Open-Meteo")); card.IsOpen = false; Drain();
                     Assert(Load().WeatherProvider == "openmeteo" && !Load().ShowWeather, "Provider not saved or weather enabled");
                     indicator.IsOpen = true; Drain();
