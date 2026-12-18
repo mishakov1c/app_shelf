@@ -877,6 +877,81 @@ public static class IndependentAudit
             "A stale space binding or audit failure must leave v1 reminder payloads untouched");
     }
 
+    private static void OccurrenceAuditSqliteCas()
+    {
+        string db = Path.Combine(Artifacts, "occurrence-audit-cas.sqlite");
+        DateTime date = DateTime.Now.Date.AddDays(2).AddHours(8);
+        string original = ReminderStore.ToValue(date);
+        string effective = ReminderStore.ToValue(date.AddDays(1).AddHours(8));
+        string remoteCaptured = ReminderStore.ToValue(date.AddDays(-1));
+        string authored = ReminderStore.ToValue(date.AddDays(-1).AddMinutes(-3));
+        const string seriesId = "audit-cas-series";
+        var seed = new ReminderDocument();
+        seed.Reminders.Add(Item(seriesId, true, "daily", date));
+        SqliteReminderStore.Create(db, seed);
+        var store = new SqliteReminderStore(db);
+        var cloud = new PlanningCloud();
+        var client = new ReminderSyncClient(store, cloud);
+        client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(Artifacts, "occurrence-audit-cas-before.sqlite")));
+        client.Synchronize();
+        string space = store.ReadSyncBinding();
+        var action = new ReminderSlotAction {
+            Id = ReminderStore.OccurrenceId(seed.Reminders[0], date), Series = seriesId, Original = original,
+            State = "moved", Effective = effective, ChangedLocal = remoteCaptured
+        };
+        var accepted = new ReminderSyncEnvelope {
+            Collection = "reminder_occurrences", RecordId = action.Id, DeviceId = "peer-a",
+            Counter = 100, SchemaVersion = 1, Payload = action.Encode()
+        };
+        string authoredDue = ReminderStore.ToValue(date.AddDays(1).AddHours(8).AddSeconds(37));
+        var fact = new ReminderTimeChange("moved", original, authoredDue, authored);
+        var bundle = ReminderOccurrenceAuditBundle.Create(space, accepted, new[] { fact }, true);
+        Assert(!store.AttachOccurrenceAudit(space, accepted, bundle), "Do not attach provenance before the v1 action");
+        cloud.CreateIfAbsent(accepted.ObjectName(), accepted.Encode());
+        client.Synchronize();
+        long beforeRevision, afterRevision, repeatedRevision;
+        var before = store.ReadSnapshot(out beforeRevision).Reminders.Find(x => x.Id == action.Id);
+        Assert(before != null && before.TimeChanges == null && before.DueLocal == effective,
+            "Normal v1 synchronization did not create the expected moved row");
+        Assert(store.AttachOccurrenceAudit(space, accepted, bundle) && !store.HasPendingChanges(),
+            "Matching accepted audit could not attach or queued a v1 change");
+        var afterDoc = store.ReadSnapshot(out afterRevision);
+        var after = afterDoc.Reminders.Find(x => x.Id == action.Id);
+        Assert(afterRevision == beforeRevision + 1 && after.DueLocal == before.DueLocal && after.Active == before.Active &&
+            after.TimeChanges.Length == 1 && after.TimeChanges[0].Same(fact),
+            "Accepting audit changed the schedule or lost exact raw author facts");
+        Assert(MainWindow.PlanTimeChanges(new MainWindow.PlanSlot {
+            Expected = after, Due = date.AddDays(1).AddHours(8)
+        }).Length == 1, "The UI must show accepted advisory history despite v1 deadline precision");
+        Assert(store.AttachOccurrenceAudit(space, accepted, bundle), "Idempotent audit read must succeed");
+        store.ReadSnapshot(out repeatedRevision);
+        Assert(repeatedRevision == afterRevision && !store.HasPendingChanges(), "Retry rewrote the SQLite snapshot");
+
+        var next = new ReminderSyncEnvelope {
+            Collection = "reminder_occurrences", RecordId = action.Id, DeviceId = accepted.DeviceId,
+            Counter = 101, SchemaVersion = 1, Payload = accepted.Payload
+        };
+        cloud.CreateIfAbsent(next.ObjectName(), next.Encode());
+        client.Synchronize();
+        afterDoc = store.ReadSnapshot(out afterRevision);
+        after = afterDoc.Reminders.Find(x => x.Id == action.Id);
+        Assert(after.TimeChanges == null && after.TimeAuditKey == null &&
+            !store.AttachOccurrenceAudit(space, accepted, bundle),
+            "An equivalent effective state at a different accepted revision must not keep a stale cloud audit");
+        var nextBundle = ReminderOccurrenceAuditBundle.Create(space, next, new[] { fact }, true);
+        var local = new ReminderTimeChange("moved", original, effective, remoteCaptured);
+        after.TimeChanges = new[] { local };
+        store.Save(afterDoc);
+        Assert(!store.AttachOccurrenceAudit(space, next, nextBundle) &&
+            store.ReadSnapshot(out afterRevision).Reminders.Find(x => x.Id == action.Id).TimeChanges[0].Same(local) &&
+            !store.HasPendingChanges(), "Import must never overwrite a different authored chain");
+        afterDoc = store.ReadSnapshot(out afterRevision);
+        after = afterDoc.Reminders.Find(x => x.Id == action.Id);
+        after.DueLocal = ReminderStore.ToValue(date.AddDays(1).AddHours(9));
+        store.Save(afterDoc);
+        Assert(!store.AttachOccurrenceAudit(space, next, nextBundle), "A newer unsynced local edit must block the old audit");
+    }
+
     private static void OccurrenceAuditCodec()
     {
         const string space = "12345678-1234-4123-8123-123456789abc";
@@ -3044,6 +3119,7 @@ public static class IndependentAudit
         Case("Week: reschedule, stable slot, v1 wire, atomic failure and stale protection (EN)", delegate { PlanMove(UiLanguage.English); });
         Case("Occurrence audit: canonical Android/Windows key and accepted-head-only matching", OccurrenceAuditCodec);
         Case("Occurrence audit: bidirectional protected exchange isolated from reminder v1", OccurrenceAuditExchange);
+        Case("Occurrence audit: SQLite CAS preserves schedules, heads and authored history", OccurrenceAuditSqliteCas);
         Case("Today: independent same-name slots, known provenance, unknown legacy and read-only details", OccurrenceProvenance);
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (RU)", delegate { WeekPlanning(UiLanguage.Russian); });
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (EN)", delegate { WeekPlanning(UiLanguage.English); });

@@ -378,7 +378,7 @@ namespace AppShelf
             }
             // Incoming v1 state cannot prove that our local chain belongs to
             // this revision. Never attribute the rejected branch to its winner.
-            row.TimeChanges=null;
+            row.TimeChanges=null; row.TimeAuditKey=null;
             row.OriginalDueLocal=Original; row.DueLocal=Effective??Original;
             row.TaskCompleted=State=="completed"; row.TaskSkipped=State=="skipped";
             row.PendingAlert=false; row.CompletedLocal=null; row.RestoredLocal=null;
@@ -1652,7 +1652,7 @@ namespace AppShelf
             return ReminderStore.ToValue(local.AddSeconds(-local.Second));
         }
 
-        private void Validate(string boundSpace, ReminderSyncEnvelope accepted)
+        internal void Validate(string boundSpace, ReminderSyncEnvelope accepted)
         {
             ReminderOccurrenceAuditIdentity.Key(boundSpace, accepted);
             ReminderSlotAction latest = ReminderSlotAction.Decode(accepted);
@@ -3328,6 +3328,56 @@ namespace AppShelf
             }
         }
 
+        // Import only advisory history for the accepted current revision.
+        // Do not call Save/JournalLocalChanges from this path.
+        internal bool AttachOccurrenceAudit(string spaceId, ReminderSyncEnvelope expected, ReminderOccurrenceAuditBundle bundle)
+        {
+            if (expected == null || bundle == null) return false;
+            bundle.Validate(spaceId, expected);
+            ReminderSlotAction action = ReminderSlotAction.Decode(expected);
+            string key = ReminderOccurrenceAuditIdentity.Key(spaceId, expected);
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                if(!SyncTablesExist(db)) return false;
+                var journal=new ReminderSqlSyncJournal(db);
+                if(journal.BoundSpaceId()!=spaceId || !expected.SameEnvelope(journal.Current(expected.Collection,expected.RecordId)) ||
+                    journal.FindConflict(expected.RecordId)!=null) return false;
+                using(var pending=db.Prepare("SELECT 1 FROM sync_outbox WHERE collection=?1 AND record_id=?2 LIMIT 1"))
+                {
+                    pending.Bind(1,expected.Collection); pending.Bind(2,expected.RecordId);
+                    if(pending.Next()) return false;
+                }
+                long actualRevision;
+                ReminderDocument current=ReadDocument(db,out actualRevision);
+                ReminderItem row=current.Reminders.Find(x=>x.Id==action.Id && x.ParentId==action.Series);
+                if(row==null)
+                    row=current.Reminders.Find(x=>x.Id==action.Series && String.IsNullOrEmpty(x.ParentId) && x.Repeat=="once");
+                if(row==null || row.OriginalDueLocal!=action.Original) return false;
+                ReminderSlotAction projected=ProjectOccurrence(current,expected.RecordId,action.Series);
+                if(projected==null || projected.Id!=action.Id || projected.Series!=action.Series ||
+                    projected.Original!=action.Original || projected.State!=action.State || projected.Effective!=action.Effective)
+                    return false;
+                ReminderTimeChange[] facts=bundle.Facts;
+                if(row.TimeChanges!=null && row.TimeAuditKey==null)
+                    return ReminderItem.EqualTimeChanges(row.TimeChanges,facts);
+                if(row.TimeAuditKey==key)
+                    return ReminderItem.EqualTimeChanges(row.TimeChanges,facts);
+                var before=Capture(current,null);
+                row.TimeChanges=facts;
+                row.TimeAuditKey=key;
+                var after=Capture(current,before);
+                WriteChanges(db,before,after);
+                long nextRevision=checked(actualRevision+1);
+                using(var update=db.Prepare("UPDATE metadata SET revision=?1 WHERE id=1"))
+                { update.Bind(1,nextRevision); update.Run(); }
+                db.Exec("COMMIT;");
+                snapshot=after; revision=nextRevision; version=current.Version; boundary=current.HistoryStartedLocal;
+                return true;
+            }
+        }
+
         internal bool HasPendingChanges()
         {
             return ReadPendingChanges(1).Count!=0;
@@ -3621,6 +3671,7 @@ namespace AppShelf
                     }
                 }
                 MergeSlots(db,current,journal,groups,result);
+                PruneUnboundOccurrenceAudits(current,journal,result,spaceId);
                 foreach(var row in journal.Conflicts())
                     if(!result.Conflicts.Exists(delegate(ReminderSyncConflict c) { return c.RecordId==row.RecordId; }))
                         journal.DeleteConflict(row.RecordId);
@@ -3639,6 +3690,28 @@ namespace AppShelf
                 }
                 else db.Exec("COMMIT;");
                 return result;
+            }
+        }
+
+        private static void PruneUnboundOccurrenceAudits(ReminderDocument current,ReminderSqlSyncJournal journal,
+            ReminderSyncApplyResult result,string spaceId)
+        {
+            foreach(ReminderItem row in current.Reminders)
+            {
+                if(row.TimeAuditKey==null) continue;
+                DateTime original;
+                if(!ReminderStore.TryParse(row.OriginalDueLocal,out original)) continue;
+                string series=String.IsNullOrEmpty(row.ParentId)?row.Id:row.ParentId;
+                string occurrence=ReminderStore.OccurrenceId(new ReminderItem { Id=series },original);
+                var accepted=journal.Current("reminder_occurrences",occurrence);
+                string key=null;
+                try { if(accepted!=null && accepted.Payload!=null) key=ReminderOccurrenceAuditIdentity.Key(spaceId,accepted); }
+                catch(InvalidDataException) { }
+                catch(System.Xml.XmlException) { }
+                catch(EncoderFallbackException) { }
+                if(key==row.TimeAuditKey) continue;
+                row.TimeChanges=null; row.TimeAuditKey=null;
+                result.Applied++;
             }
         }
 

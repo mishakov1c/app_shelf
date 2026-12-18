@@ -250,6 +250,10 @@ namespace AppShelf
 
         [DataMember(Name = "timeChanges", EmitDefaultValue = false)]
         internal ReminderTimeChange[] TimeChanges;
+        // A downloaded chain is advisory and refers only to this exact accepted
+        // immutable head. It never becomes an authored local chain.
+        [DataMember(Name = "timeAuditKey", EmitDefaultValue = false)]
+        internal string TimeAuditKey;
         internal const int MaxTimeChanges = 32;
 
         internal void RecordTimeChange(string kind, string previousDue, DateTime now)
@@ -257,7 +261,7 @@ namespace AppShelf
             var change = new ReminderTimeChange(kind, previousDue, DueLocal, ReminderStore.ToValue(now));
             if (!change.IsValid()) return;
             var history = new List<ReminderTimeChange>();
-            if (TimeChanges != null && TimeChanges.Length > 0 &&
+            if (TimeAuditKey == null && TimeChanges != null && TimeChanges.Length > 0 &&
                 TimeChanges[TimeChanges.Length - 1].To == previousDue)
             {
                 for (int i = Math.Max(0, TimeChanges.Length - MaxTimeChanges + 1); i < TimeChanges.Length; i++)
@@ -265,9 +269,10 @@ namespace AppShelf
             }
             history.Add(change);
             TimeChanges = history.ToArray();
+            TimeAuditKey = null;
         }
 
-        private static bool EqualTimeChanges(ReminderTimeChange[] left, ReminderTimeChange[] right)
+        internal static bool EqualTimeChanges(ReminderTimeChange[] left, ReminderTimeChange[] right)
         {
             if (ReferenceEquals(left, right)) return true;
             if (left == null || right == null || left.Length != right.Length) return false;
@@ -335,7 +340,8 @@ namespace AppShelf
                 OriginalDueLocal == other.OriginalDueLocal && SkippedScheduledDueLocal == other.SkippedScheduledDueLocal && CompletedLocal == other.CompletedLocal &&
                 SkipReason == other.SkipReason && RestoredLocal == other.RestoredLocal && OccurrenceRepeat == other.OccurrenceRepeat &&
                 SyncLocalOnly == other.SyncLocalOnly &&
-                EqualSlots(ExcludedSlots, other.ExcludedSlots) && EqualTimeChanges(TimeChanges, other.TimeChanges);
+                EqualSlots(ExcludedSlots, other.ExcludedSlots) && TimeAuditKey == other.TimeAuditKey &&
+                EqualTimeChanges(TimeChanges, other.TimeChanges);
         }
 
         internal void ApplyFrom(ReminderItem other)
@@ -354,6 +360,7 @@ namespace AppShelf
             SyncLocalOnly = other.SyncLocalOnly;
             ExcludedSlots = other.ExcludedSlots == null ? null : (string[])other.ExcludedSlots.Clone();
             TimeChanges = other.TimeChanges == null ? null : (ReminderTimeChange[])other.TimeChanges.Clone();
+            TimeAuditKey = other.TimeAuditKey;
         }
     }
 
@@ -706,6 +713,12 @@ namespace AppShelf
             if (item.TaskSkipped && (item.Active || item.Repeat != "once" || item.PendingAlert || item.TaskCompleted != false)) return false;
             DateTime metadataDate;
             if (item.OriginalDueLocal != null && (item.Repeat != "once" || !TryParse(item.OriginalDueLocal, out metadataDate))) return false;
+            if (item.TimeAuditKey != null)
+            {
+                if (item.TimeChanges == null || item.TimeAuditKey.Length != 64) return false;
+                foreach (char c in item.TimeAuditKey)
+                    if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return false;
+            }
             if (item.TimeChanges != null)
             {
                 if (item.Repeat != "once" || item.TimeChanges.Length == 0 ||
@@ -4031,8 +4044,12 @@ namespace AppShelf
         {
             var facts = slot.Expected.TimeChanges;
             string deadline = slot.Expected.SkippedScheduledDueLocal ?? ReminderStore.ToValue(slot.Due);
-            return facts != null && facts.Length > 0 && facts[facts.Length - 1].To == deadline
-                ? facts : new ReminderTimeChange[0];
+            if (facts == null || facts.Length == 0) return new ReminderTimeChange[0];
+            string actual = facts[facts.Length - 1].To;
+            DateTime authorDue;
+            if (slot.Expected.TimeAuditKey != null && ReminderStore.TryParse(actual, out authorDue))
+                actual = ReminderStore.ToValue(authorDue.AddSeconds(-authorDue.Second));
+            return actual == deadline ? facts : new ReminderTimeChange[0];
         }
 
         internal static string PlanOriginLabel(PlanSlot slot)
