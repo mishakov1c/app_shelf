@@ -131,22 +131,32 @@ namespace AppShelf
         [DataMember(Name = "fromLocal")] internal string From { get; private set; }
         [DataMember(Name = "toLocal")] internal string To { get; private set; }
         [DataMember(Name = "changedLocal")] internal string Changed { get; private set; }
+        [DataMember(Name = "captureSpace", EmitDefaultValue = false)] internal string CaptureSpace { get; private set; }
+        internal bool IsNewCapture { get; private set; }
 
-        internal ReminderTimeChange(string kind, string from, string to, string changed)
+        internal ReminderTimeChange(string kind, string from, string to, string changed,
+            bool isNewCapture = false, string captureSpace = null)
         {
             Kind = kind; From = from; To = to; Changed = changed;
+            IsNewCapture = isNewCapture; CaptureSpace = captureSpace;
+        }
+
+        internal ReminderTimeChange SealCapture(string spaceId)
+        {
+            return new ReminderTimeChange(Kind, From, To, Changed, false, spaceId);
         }
 
         internal bool Same(ReminderTimeChange other)
         {
             return other != null && Kind == other.Kind && From == other.From && To == other.To &&
-                Changed == other.Changed;
+                Changed == other.Changed && CaptureSpace == other.CaptureSpace;
         }
 
         internal bool IsValid()
         {
             DateTime from, to, changed;
-            return (Kind == "moved" || Kind == "snoozed") && ReminderStore.TryParse(From, out from) &&
+            return (CaptureSpace == null || ReminderStore.IsCanonicalAuditSpace(CaptureSpace)) &&
+                (Kind == "moved" || Kind == "snoozed") && ReminderStore.TryParse(From, out from) &&
                 ReminderStore.TryParse(To, out to) && from != to && ReminderStore.TryParse(Changed, out changed);
         }
     }
@@ -254,11 +264,13 @@ namespace AppShelf
         // immutable head. It never becomes an authored local chain.
         [DataMember(Name = "timeAuditKey", EmitDefaultValue = false)]
         internal string TimeAuditKey;
+        [DataMember(Name = "timeAuditSpace", EmitDefaultValue = false)]
+        internal string TimeAuditSpace;
         internal const int MaxTimeChanges = 32;
 
         internal void RecordTimeChange(string kind, string previousDue, DateTime now)
         {
-            var change = new ReminderTimeChange(kind, previousDue, DueLocal, ReminderStore.ToValue(now));
+            var change = new ReminderTimeChange(kind, previousDue, DueLocal, ReminderStore.ToValue(now), true);
             if (!change.IsValid()) return;
             var history = new List<ReminderTimeChange>();
             if (TimeAuditKey == null && TimeChanges != null && TimeChanges.Length > 0 &&
@@ -270,6 +282,19 @@ namespace AppShelf
             history.Add(change);
             TimeChanges = history.ToArray();
             TimeAuditKey = null;
+            TimeAuditSpace = null;
+        }
+
+        internal ReminderTimeChange[] ExportableTimeChanges(string spaceId)
+        {
+            if (!ReminderStore.IsCanonicalAuditSpace(spaceId) || TimeAuditKey != null || TimeChanges == null)
+                return new ReminderTimeChange[0];
+            int first = TimeChanges.Length;
+            while (first > 0 && !TimeChanges[first - 1].IsNewCapture &&
+                TimeChanges[first - 1].CaptureSpace == spaceId) first--;
+            var facts = new ReminderTimeChange[TimeChanges.Length - first];
+            Array.Copy(TimeChanges, first, facts, 0, facts.Length);
+            return facts;
         }
 
         internal static bool EqualTimeChanges(ReminderTimeChange[] left, ReminderTimeChange[] right)
@@ -341,6 +366,7 @@ namespace AppShelf
                 SkipReason == other.SkipReason && RestoredLocal == other.RestoredLocal && OccurrenceRepeat == other.OccurrenceRepeat &&
                 SyncLocalOnly == other.SyncLocalOnly &&
                 EqualSlots(ExcludedSlots, other.ExcludedSlots) && TimeAuditKey == other.TimeAuditKey &&
+                TimeAuditSpace == other.TimeAuditSpace &&
                 EqualTimeChanges(TimeChanges, other.TimeChanges);
         }
 
@@ -360,7 +386,7 @@ namespace AppShelf
             SyncLocalOnly = other.SyncLocalOnly;
             ExcludedSlots = other.ExcludedSlots == null ? null : (string[])other.ExcludedSlots.Clone();
             TimeChanges = other.TimeChanges == null ? null : (ReminderTimeChange[])other.TimeChanges.Clone();
-            TimeAuditKey = other.TimeAuditKey;
+            TimeAuditKey = other.TimeAuditKey; TimeAuditSpace = other.TimeAuditSpace;
         }
     }
 
@@ -510,6 +536,26 @@ namespace AppShelf
         {
             StoreRevision = revision;
             if (stageOrigin != null) stageOrigin.StoreRevision = revision;
+        }
+
+        internal ReminderDocument SealTimeChangeCaptures(string spaceId,
+            out Dictionary<ReminderItem,ReminderTimeChange[]> accepted)
+        {
+            accepted = new Dictionary<ReminderItem,ReminderTimeChange[]>();
+            ReminderDocument result = null;
+            for (int i = 0; i < Reminders.Count; i++)
+            {
+                var item = Reminders[i];
+                if (item.TimeChanges == null || !Array.Exists(item.TimeChanges, x => x != null && x.IsNewCapture)) continue;
+                if (result == null) result = Stage();
+                var copy = item.Copy();
+                for (int j = 0; j < copy.TimeChanges.Length; j++)
+                    if (copy.TimeChanges[j] != null && copy.TimeChanges[j].IsNewCapture)
+                        copy.TimeChanges[j] = copy.TimeChanges[j].SealCapture(spaceId);
+                result.Reminders[i] = copy;
+                accepted.Add(item, copy.TimeChanges);
+            }
+            return result ?? this;
         }
 
         internal ReminderDocument Stage()
@@ -696,6 +742,12 @@ namespace AppShelf
             }
         }
 
+        internal static bool IsCanonicalAuditSpace(string value)
+        {
+            Guid parsed;
+            return Guid.TryParseExact(value, "D", out parsed) && parsed.ToString("D") == value;
+        }
+
         internal static bool IsValid(ReminderItem item)
         {
             DateTime date;
@@ -713,9 +765,11 @@ namespace AppShelf
             if (item.TaskSkipped && (item.Active || item.Repeat != "once" || item.PendingAlert || item.TaskCompleted != false)) return false;
             DateTime metadataDate;
             if (item.OriginalDueLocal != null && (item.Repeat != "once" || !TryParse(item.OriginalDueLocal, out metadataDate))) return false;
+            if ((item.TimeAuditKey == null) != (item.TimeAuditSpace == null)) return false;
             if (item.TimeAuditKey != null)
             {
-                if (item.TimeChanges == null || item.TimeAuditKey.Length != 64) return false;
+                if (item.TimeChanges == null || item.TimeAuditKey.Length != 64 ||
+                    !IsCanonicalAuditSpace(item.TimeAuditSpace)) return false;
                 foreach (char c in item.TimeAuditKey)
                     if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return false;
             }
@@ -1217,15 +1271,18 @@ namespace AppShelf
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
             string temp = FilePath + ".tmp";
+            Dictionary<ReminderItem,ReminderTimeChange[]> accepted;
+            ReminderDocument sealedDocument = document.SealTimeChangeCaptures(null, out accepted);
             try
             {
                 using (FileStream stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
-                    new DataContractJsonSerializer(typeof(ReminderDocument)).WriteObject(stream, document);
+                    new DataContractJsonSerializer(typeof(ReminderDocument)).WriteObject(stream, sealedDocument);
                     stream.Flush(true);
                 }
                 if (File.Exists(FilePath)) File.Replace(temp, FilePath, FilePath + ".bak", true);
                 else File.Move(temp, FilePath);
+                foreach (var pair in accepted) pair.Key.TimeChanges = pair.Value;
             }
             finally
             {

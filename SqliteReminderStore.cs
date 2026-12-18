@@ -380,7 +380,7 @@ namespace AppShelf
             }
             // Incoming v1 state cannot prove that our local chain belongs to
             // this revision. Never attribute the rejected branch to its winner.
-            row.TimeChanges=null; row.TimeAuditKey=null;
+            row.TimeChanges=null; row.TimeAuditKey=null; row.TimeAuditSpace=null;
             row.OriginalDueLocal=Original; row.DueLocal=Effective??Original;
             row.TaskCompleted=State=="completed"; row.TaskSkipped=State=="skipped";
             row.PendingAlert=false; row.CompletedLocal=null; row.RestoredLocal=null;
@@ -1612,8 +1612,7 @@ namespace AppShelf
 
         internal static string Key(string spaceId, ReminderSyncEnvelope accepted)
         {
-            Guid space;
-            if (!Guid.TryParseExact(spaceId, "D", out space) || space.ToString("D") != spaceId)
+            if (!ReminderStore.IsCanonicalAuditSpace(spaceId))
                 throw new InvalidDataException("Invalid reminder space identity.");
             string fingerprint = Fingerprint(accepted);
             return HashAtoms("pockethub-appshelf/occurrence-audit-key-v1", spaceId, accepted.RecordId,
@@ -1691,7 +1690,8 @@ namespace AppShelf
                 original = action.Original, head = new Revision {
                     Counter = accepted.Counter.ToString(CultureInfo.InvariantCulture),
                     Device = accepted.DeviceId, Fingerprint = fingerprint },
-                earlierUnknown = earlierUnknown, entries = facts == null ? null : (ReminderTimeChange[])facts.Clone()
+                earlierUnknown = earlierUnknown, entries = facts == null ? null :
+                    Array.ConvertAll(facts, fact => fact == null ? null : fact.SealCapture(null))
             };
             value.Validate(boundSpace, accepted);
             return value;
@@ -1803,7 +1803,9 @@ namespace AppShelf
                 return ReminderAuditOutcome.Stale;
             try
             {
-                if (!isAccepted(accepted)) return ReminderAuditOutcome.Stale;
+                if (!isAccepted(accepted) || facts == null || facts.Length == 0 ||
+                    Array.Exists(facts, fact => fact == null || fact.IsNewCapture || fact.CaptureSpace != spaceId))
+                    return ReminderAuditOutcome.Stale;
                 string name = ReminderOccurrenceAuditIdentity.ObjectName(spaceId, accepted);
                 var bundle = ReminderOccurrenceAuditBundle.Create(spaceId, accepted, facts, earlierUnknown);
                 string text = bundle.Encode();
@@ -3369,6 +3371,7 @@ namespace AppShelf
                 var before=Capture(current,null);
                 row.TimeChanges=facts;
                 row.TimeAuditKey=key;
+                row.TimeAuditSpace=spaceId;
                 var after=Capture(current,before);
                 WriteChanges(db,before,after);
                 long nextRevision=checked(actualRevision+1);
@@ -3711,8 +3714,8 @@ namespace AppShelf
                 catch(InvalidDataException) { }
                 catch(System.Xml.XmlException) { }
                 catch(EncoderFallbackException) { }
-                if(key==row.TimeAuditKey) continue;
-                row.TimeChanges=null; row.TimeAuditKey=null;
+                if(key==row.TimeAuditKey && row.TimeAuditSpace==spaceId) continue;
+                row.TimeChanges=null; row.TimeAuditKey=null; row.TimeAuditSpace=null;
                 result.Applied++;
             }
         }
@@ -4261,7 +4264,6 @@ namespace AppShelf
             lock(gate)
             {
                 if(snapshot==null) throw new InvalidOperationException("Load a valid reminder database before saving.");
-                var next=Capture(document,snapshot);
                 using(var db=new ReminderSqlConnection(path,2))
                 {
                     db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
@@ -4270,12 +4272,13 @@ namespace AppShelf
                     if(actualRevision!=revision||actualVersion!=version||actualBoundary!=boundary||
                         (document.StoreRevision.HasValue&&document.StoreRevision.Value!=actualRevision))
                         throw new IOException("Reminder database changed. Reload required.");
+                    var journal=SyncTablesExist(db)?new ReminderSqlSyncJournal(db):null;
+                    Dictionary<ReminderItem,ReminderTimeChange[]> accepted;
+                    ReminderDocument sealedDocument=document.SealTimeChangeCaptures(journal==null?null:journal.BoundSpaceId(),
+                        out accepted);
+                    var next=Capture(sealedDocument,snapshot);
                     WriteChanges(db,snapshot,next);
-                    if(SyncTablesExist(db))
-                    {
-                        var journal=new ReminderSqlSyncJournal(db);
-                        if(journal.HasHistory()) JournalLocalChanges(journal,snapshot,next);
-                    }
+                    if(journal!=null&&journal.HasHistory()) JournalLocalChanges(journal,snapshot,next);
                     long newRevision=checked(revision+1);
                     using(var write=db.Prepare("UPDATE metadata SET revision=?1,document_version=?2,history_started=?3 WHERE id=1"))
                     {
@@ -4283,6 +4286,7 @@ namespace AppShelf
                     }
                     db.Exec("COMMIT;");
                     snapshot=next; revision=newRevision; version=document.Version; boundary=document.HistoryStartedLocal;
+                    foreach(var pair in accepted) pair.Key.TimeChanges=pair.Value;
                     document.MarkPersisted(newRevision);
                 }
             }

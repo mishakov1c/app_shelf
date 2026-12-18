@@ -827,13 +827,15 @@ public static class IndependentAudit
         var b = new ReminderOccurrenceAuditExchange(bStore);
         var first = AuditFixture("a", 17, "2026-12-17", "moved");
         var second = AuditFixture("b", 18, "2026-12-18", "snoozed");
-        var move = new ReminderTimeChange("moved", "2026-12-17T08:00:00", "2026-12-18T16:11:00", "2026-12-17T09:08:00");
-        var snooze = new ReminderTimeChange("snoozed", "2026-12-18T08:00:00", "2026-12-18T16:11:00", "2026-12-18T08:01:00");
+        var move = new ReminderTimeChange("moved", "2026-12-17T08:00:00", "2026-12-18T16:11:00", "2026-12-17T09:08:00").SealCapture(space);
+        var snooze = new ReminderTimeChange("snoozed", "2026-12-18T08:00:00", "2026-12-18T16:11:00", "2026-12-18T08:01:00").SealCapture(space);
         string firstPayload = first.Payload, secondPayload = second.Payload;
         Assert(a.Publish(space, "a", first, new[] { move }, true, first.SameEnvelope) == ReminderAuditOutcome.Unavailable &&
             objects.Count == 0 && aStore.CreateCalls == 0, "Unqualified adapter wrote audit data");
         aStore.Qualified = true;
-        Assert(a.Publish(space, "b", first, new[] { move }, true, first.SameEnvelope) == ReminderAuditOutcome.Stale &&
+        Assert(a.Publish(space, "a", first, new[] { move.SealCapture(null) }, true, first.SameEnvelope) == ReminderAuditOutcome.Stale &&
+            a.Publish(space, "a", first, new[] { move.SealCapture("abcdef12-1234-4123-8123-123456789abc") }, true, first.SameEnvelope) == ReminderAuditOutcome.Stale &&
+            a.Publish(space, "b", first, new[] { move }, true, first.SameEnvelope) == ReminderAuditOutcome.Stale &&
             a.Publish(space, "a", first, new[] { move }, true, first.SameEnvelope) == ReminderAuditOutcome.Stored &&
             a.Publish(space, "a", first, new[] { move }, true, first.SameEnvelope) == ReminderAuditOutcome.Stored &&
             aStore.CreateCalls == 1, "Only the author may publish, and an identical retry must be read-only");
@@ -845,7 +847,8 @@ public static class IndependentAudit
             bFacts = bundle.Facts;
             return true;
         };
-        Assert(b.Pull(space, first, bAttach) == ReminderAuditOutcome.Attached && bFacts.Length == 1 && bFacts[0].Same(move),
+        Assert(b.Pull(space, first, bAttach) == ReminderAuditOutcome.Attached && bFacts.Length == 1 &&
+            bFacts[0].Same(move.SealCapture(null)),
             "B did not receive the accepted A move audit");
         bFacts = null;
         bStore.OnRead = delegate { acceptedB = second; };
@@ -861,7 +864,8 @@ public static class IndependentAudit
             aFacts = bundle.Facts;
             return true;
         };
-        Assert(a.Pull(space, second, aAttach) == ReminderAuditOutcome.Attached && aFacts.Length == 1 && aFacts[0].Same(snooze) &&
+        Assert(a.Pull(space, second, aAttach) == ReminderAuditOutcome.Attached && aFacts.Length == 1 &&
+            aFacts[0].Same(snooze.SealCapture(null)) &&
             objects.Count == 2 && first.RecordId != second.RecordId, "Same effective time merged distinct original occurrences");
         string secondName = ReminderOccurrenceAuditIdentity.ObjectName(space, second);
         string intact = objects[secondName];
@@ -986,7 +990,8 @@ public static class IndependentAudit
         var afterDoc = store.ReadSnapshot(out afterRevision);
         var after = afterDoc.Reminders.Find(x => x.Id == action.Id);
         Assert(afterRevision == beforeRevision + 1 && after.DueLocal == before.DueLocal && after.Active == before.Active &&
-            after.TimeChanges.Length == 1 && after.TimeChanges[0].Same(fact),
+            after.TimeChanges.Length == 1 && after.TimeChanges[0].Same(fact) && after.TimeAuditSpace == space &&
+            after.ExportableTimeChanges(space).Length == 0,
             "Accepting audit changed the schedule or lost exact raw author facts");
         Assert(MainWindow.PlanTimeChanges(new MainWindow.PlanSlot {
             Expected = after, Due = date.AddDays(1).AddHours(8)
@@ -1018,6 +1023,50 @@ public static class IndependentAudit
         after.DueLocal = ReminderStore.ToValue(date.AddDays(1).AddHours(9));
         store.Save(afterDoc);
         Assert(!store.AttachOccurrenceAudit(space, next, nextBundle), "A newer unsynced local edit must block the old audit");
+    }
+
+    private static void OccurrenceAuditRebind()
+    {
+        string db = Path.Combine(Artifacts, "occurrence-audit-rebind.sqlite");
+        DateTime due = DateTime.Now.Date.AddDays(3).AddHours(8);
+        string original = ReminderStore.ToValue(due);
+        var seed = new ReminderDocument();
+        var once = Item("occurrence-audit-rebind-once", true, "once", due);
+        once.OriginalDueLocal = original;
+        once.TimeChanges = new[] { new ReminderTimeChange("moved", ReminderStore.ToValue(due.AddHours(-1)),
+            original, ReminderStore.ToValue(due.AddDays(-1))) };
+        seed.Reminders.Add(once);
+        SqliteReminderStore.Create(db, seed);
+        var store = new SqliteReminderStore(db);
+        var cloudA = new PlanningCloud();
+        var connectionA = new ReminderSyncClient(store, cloudA);
+        connectionA.ConfirmFirstSync(connectionA.PrepareFirstSync(Path.Combine(Artifacts, "occurrence-audit-rebind-a.sqlite")));
+        connectionA.Synchronize();
+        string spaceA = store.ReadSyncBinding();
+        long revision;
+        var live = store.ReadSnapshot(out revision);
+        once = live.Reminders.Find(x => x.Id == once.Id);
+        once.DueLocal = ReminderStore.ToValue(due.AddHours(1));
+        once.Snoozed = true; once.MovedByUser = true;
+        once.RecordTimeChange("moved", original, due.AddDays(-1).AddMinutes(5));
+        Assert(once.ExportableTimeChanges(spaceA).Length == 0,
+            "A space must not publish a time-change draft before it is saved");
+        store.Save(live);
+        Assert(once.TimeChanges.Length == 2 && once.TimeChanges[0].CaptureSpace == null &&
+            once.TimeChanges[1].CaptureSpace == spaceA && once.ExportableTimeChanges(spaceA).Length == 1,
+            "Commit must seal only the new fact against its current space; legacy stays local");
+        connectionA.Synchronize();
+        Assert(store.DisconnectSync(spaceA, delegate { }), "Test disconnect should preserve rows after v1 upload");
+        var cloudB = new PlanningCloud();
+        var connectionB = new ReminderSyncClient(store, cloudB);
+        connectionB.ConfirmFirstSync(connectionB.PrepareFirstSync(Path.Combine(Artifacts, "occurrence-audit-rebind-b.sqlite")));
+        string spaceB = store.ReadSyncBinding();
+        Assert(spaceA != spaceB, "The test must bind to a distinct reminder space");
+        live = store.ReadSnapshot(out revision);
+        var retained = live.Reminders.Find(x => x.Id == once.Id);
+        Assert(retained != null && retained.TimeChanges.Length == 2 &&
+            retained.ExportableTimeChanges(spaceB).Length == 0 && retained.ExportableTimeChanges(spaceA).Length == 1,
+            "Rebinding must not delete local history or authorize its export into a different space");
     }
 
     private static void OccurrenceAuditCodec()
@@ -3188,6 +3237,7 @@ public static class IndependentAudit
         Case("Occurrence audit: canonical Android/Windows key and accepted-head-only matching", OccurrenceAuditCodec);
         Case("Occurrence audit: bidirectional protected exchange isolated from reminder v1", OccurrenceAuditExchange);
         Case("Occurrence audit: SQLite CAS preserves schedules, heads and authored history", OccurrenceAuditSqliteCas);
+        Case("Occurrence audit: durable capture ownership survives but does not cross cloud rebind", OccurrenceAuditRebind);
         Case("Occurrence sync: causal and concurrent same-deadline move vs snooze without schedule rewrite", OccurrenceSameDeadlineKind);
         Case("Today: independent same-name slots, known provenance, unknown legacy and read-only details", OccurrenceProvenance);
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (RU)", delegate { WeekPlanning(UiLanguage.Russian); });
