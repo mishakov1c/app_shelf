@@ -1043,8 +1043,9 @@ namespace AppShelf
                     if (older == null) return UiLanguage.T("Установка старой версии отменена.", "Older version installation canceled.");
                     if (installed != null) installed(older);
                     return UiLanguage.T("Установлена старая версия ", "Installed older version ") + older.DisplayName + " " + older.Version +
-                        UiLanguage.T(". Плагин выключен. Прежний пакет и данные сохранены локально.",
-                            ". The plugin is disabled. The previous package and data are retained locally.");
+                        UiLanguage.T(". Плагин выключен. Прежняя пара пакета и данных сохранена в профиле: ",
+                            ". The plugin is disabled. The previous package and data pair is retained in the profile: ") +
+                        Path.Combine("Plugins", "CatalogRollback-v2", expectedId);
                 }
                 PluginManifest manifest = await InstallPackageAsync(owner, store, runtime, backupRoot, backupBeforeUpdate, path, expectedId, chosen);
                 if (manifest == null) return UiLanguage.T("Установка отменена.", "Installation canceled.");

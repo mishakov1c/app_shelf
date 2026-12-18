@@ -729,6 +729,7 @@ namespace AppShelf
             [DataMember(Name = "source", IsRequired = true)] public string Source { get; set; }
             [DataMember(Name = "code", IsRequired = true)] public string Code { get; set; }
             [DataMember(Name = "data", IsRequired = true)] public string Data { get; set; }
+            [DataMember(Name = "archive", EmitDefaultValue = false)] public string Archive { get; set; }
         }
 
         private static bool SameCatalogSource(PluginManifest manifest, string repository)
@@ -778,18 +779,46 @@ namespace AppShelf
                         var point = new CatalogRollbackPoint
                         {
                             Id = current.Id, Version = current.Version, Source = current.Update.Repository,
-                            Code = code, Data = data
+                            Code = code, Data = data, Archive = RollbackArchiveFingerprint(archive)
                         };
-                        using (FileStream output = new FileStream(Child(stage, "point.json"), FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                        {
-                            new DataContractJsonSerializer(typeof(CatalogRollbackPoint)).WriteObject(output, point);
-                            output.Flush(true);
-                        }
+                        PublishCatalogRollbackPoint(stage, point);
                         Directory.Move(stage, Child(home, "point-" + token));
                     }
                     finally { TryRemoveStage(stage); } // Remove only our temporary copies on failure.
                 }
             }
+        }
+
+        private static string RollbackArchiveFingerprint(string path)
+        {
+            if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return null;
+            using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (SHA256 hash = SHA256.Create())
+                return input.Length < 1 || input.Length > MaxArchiveBytes ? null : DigestHex(hash.ComputeHash(input));
+        }
+
+        private static void PublishCatalogRollbackPoint(string folder, CatalogRollbackPoint point)
+        {
+            string path = Child(folder, "point.json");
+            if (File.Exists(path))
+            {
+                CatalogRollbackPoint saved = ReadCatalogRollbackPoint(folder);
+                if (saved == null || saved.Id != point.Id || saved.Source != point.Source || saved.Version != point.Version ||
+                    saved.Code != point.Code || saved.Data != point.Data || saved.Archive != point.Archive)
+                    Reject(LocalizeText("Сохранённая пара отката не совпадает с журналом.", "The retained rollback pair does not match the journal."));
+                return;
+            }
+            string temporary = Child(folder, "point-" + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                using (FileStream output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    new DataContractJsonSerializer(typeof(CatalogRollbackPoint)).WriteObject(output, point);
+                    output.Flush(true);
+                }
+                File.Move(temporary, path);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
 
         private static CatalogRollbackPoint ReadCatalogRollbackPoint(string folder)
@@ -810,17 +839,28 @@ namespace AppShelf
             if (!Directory.Exists(home)) return null;
             string match = null, matchDigest = null;
             int checkedCount = 0;
-            foreach (string folder in Directory.EnumerateDirectories(home, "point-*"))
+            foreach (string folder in Directory.EnumerateDirectories(home))
             {
                 if (++checkedCount > 16) break;
                 string leaf = Path.GetFileName(folder);
-                if (leaf.Length != 38 || !RollbackToken.IsMatch(leaf.Substring(6))) continue;
+                bool retained = leaf.StartsWith("retained-", StringComparison.Ordinal);
+                string prefix = retained ? "retained-" : "point-";
+                if (!leaf.StartsWith(prefix, StringComparison.Ordinal) ||
+                    leaf.Length != prefix.Length + 32 || !RollbackToken.IsMatch(leaf.Substring(prefix.Length))) continue;
                 try
                 {
                     CatalogRollbackPoint point = ReadCatalogRollbackPoint(folder);
                     if (point == null || point.Id != older.Id || point.Version != older.Version ||
                         !String.Equals(point.Source, repository, StringComparison.OrdinalIgnoreCase) ||
                         point.Code != code || !IsTreeDigest(point.Data, true)) continue;
+                    if (retained)
+                    {
+                        string package = Child(folder, "package");
+                        if (!Directory.Exists(package) || point.Archive != null || CodeFingerprint(package) != point.Code) continue;
+                        if (!SameCatalogSource(CheckedVersion(package, older.Id, older.Version, true), repository)) continue;
+                    }
+                    else if (!IsTreeDigest(point.Archive, false) ||
+                        RollbackArchiveFingerprint(Child(folder, "package.asplugin")) != point.Archive) continue;
                     string data = Child(folder, "data");
                     if (DataFingerprint(data) != point.Data) continue;
                     // More than one equally valid but different data snapshot is ambiguous.
@@ -974,8 +1014,15 @@ namespace AppShelf
                         candidateDataHash != "-" || RollbackDirectoryPresent(stage) ||
                         File.Exists(Path.Combine(target, "enabled.flag")))
                         Reject(LocalizeText("Нельзя подтвердить завершение отката; файлы сохранены.", "Cannot verify completed rollback; files retained."));
-                    CheckedVersion(previous, journal.Id, journal.OldVersion, true);
-                    // The retained paired directories remain available to recovery/support.
+                    PluginManifest retained = CheckedVersion(previous, journal.Id, journal.OldVersion, true);
+                    if (retained.Update == null || retained.Update.Provider != "github")
+                        Reject(LocalizeText("Источник оставленного пакета не подтверждён.", "The retained package source was not verified."));
+                    PublishCatalogRollbackPoint(tx, new CatalogRollbackPoint
+                    {
+                        Id = retained.Id, Version = retained.Version, Source = retained.Update.Repository,
+                        Code = journal.OldCode, Data = journal.OldData
+                    });
+                    // Expose only complete, verified retained pairs after replay is closed.
                     File.Delete(marker);
                     return;
                 }

@@ -183,6 +183,20 @@ public static class PluginPackageTests {
         string altered=Package(root,ReleaseManifest("1.0.0",id),"bin/alternate.txt",true);
         Reject(delegate { store.InstallOlderCatalog(altered,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(altered),
             delegate { confirmations++; return true; },reserve); },"same version but different bytes");
+        string checkpointData=Path.Combine(points[0],"data","history.txt");
+        File.WriteAllText(checkpointData,"synthetic tampering");
+        Reject(delegate { store.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
+            delegate { confirmations++; return true; },reserve); },"corrupt paired data");
+        File.WriteAllText(checkpointData,"older private fixture");
+        bool locked=false;
+        using (var userLock=new FileStream(Path.Combine(data,"history.txt"),FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+        {
+            try { store.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
+                delegate { confirmations++; return true; },reserve); }
+            catch (IOException) { locked=true; }
+        }
+        Assert(locked && File.ReadAllText(Path.Combine(data,"history.txt"))=="newer private fixture",
+            "externally open data must block without modification");
         Assert(confirmations==0 && reservations==1 && store.IsEnabled(id),"invalid candidates changed confirmation/enable");
         Assert(store.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
             delegate { confirmations++; return false; },reserve)==null && reservations==1 && store.IsEnabled(id),
@@ -195,7 +209,8 @@ public static class PluginPackageTests {
             File.ReadAllText(Path.Combine(data,"sub","unlisted.txt"))=="older nested fixture",
             "matched private data did not restore byte-for-byte");
         string retained=Directory.GetDirectories(home,"retained-*")[0];
-        Assert(File.Exists(Path.Combine(retained,"package","bin","two.txt")) &&
+        Assert(File.Exists(Path.Combine(retained,"point.json")) &&
+            File.Exists(Path.Combine(retained,"package","bin","two.txt")) &&
             File.ReadAllText(Path.Combine(retained,"data","history.txt"))=="newer private fixture" &&
             File.ReadAllText(Path.Combine(points[0],"data","history.txt"))=="older private fixture","both coherent pairs retained");
 
@@ -216,11 +231,12 @@ public static class PluginPackageTests {
         Assert(confirmations==before && File.ReadAllText(Path.Combine(staleData,"keep.txt"))=="preserve unpaired" &&
             stale.ReadInstalled(id).Version=="3.0.0","unpaired case modified data or called confirmation");
         for(int step=0;step<=4;step++) CatalogInterrupted(root,step);
+        CatalogInterrupted(root,3,true);
     }
 
-    static void CatalogInterrupted(string root,int step) {
+    static void CatalogInterrupted(string root,int step,bool corrupt=false) {
         string id="example.weartest", token=Guid.NewGuid().ToString("N");
-        string profile=Path.Combine(root,"catalog-interrupted-"+step);
+        string profile=Path.Combine(root,"catalog-interrupted-"+step+(corrupt?"-corrupt":""));
         var store=new PluginPackageStore(profile);
         var other=new PluginPackageStore(Path.Combine(profile,"fixture"));
         Install(store,Package(root,ReleaseManifest("2.0.0",id),"bin/two.txt",true));
@@ -249,8 +265,18 @@ public static class PluginPackageTests {
         if(step>=4)Directory.Move(stage,target);
         Reject(delegate { new LegacyBeta21(installed).Read(id); },"exact beta21 reader must reject pending format 2 at "+step);
         Assert(File.Exists(marker),"legacy reader touched pending update");
+        if(corrupt) File.WriteAllText(Path.Combine(activeData,"history.txt"), "unrecognized current data");
         var recovered=new PluginPackageStore(profile);
         var row=recovered.List()[0];
+        if(corrupt) {
+            Assert(row.Error!=null && !row.Enabled && File.Exists(marker) &&
+                File.Exists(Path.Combine(retainedPackage,"bin","two.txt")) &&
+                File.ReadAllText(Path.Combine(retainedData,"history.txt"))=="before-"+step &&
+                File.ReadAllText(Path.Combine(activeData,"history.txt"))=="unrecognized current data",
+                "ambiguous recovery must preserve all files and remain unavailable");
+            Reject(delegate { string executable; recovered.ReadEnabled(id,out executable); },"unknown crash state executable");
+            return;
+        }
         Assert(row.Error==null && row.Enabled==(step<4) && row.Manifest.Version==(step<4?"2.0.0":"1.0.0"),
             "recovery selected wrong package at "+step);
         Assert(File.ReadAllText(Path.Combine(activeData,"history.txt"))==(step<4?"before-":"candidate-")+step,
