@@ -2345,6 +2345,47 @@ namespace AppShelf
             }
         }
 
+        internal static string ExecutableLocation(AppItem item)
+        {
+            if (item == null || String.Equals(item.Kind, "folder", StringComparison.OrdinalIgnoreCase) ||
+                String.IsNullOrWhiteSpace(item.Path)) return null;
+            try
+            {
+                string target = item.Path;
+                if (Extension(target) == ".lnk")
+                {
+                    if (!File.Exists(target)) return null;
+                    target = ResolveShortcut(target).Path;
+                }
+                if (String.IsNullOrWhiteSpace(target) || Extension(target) != ".exe" ||
+                    target.IndexOf('"') >= 0 || !System.IO.Path.IsPathRooted(target)) return null;
+                string full = System.IO.Path.GetFullPath(target);
+                return String.Equals(full, target, StringComparison.OrdinalIgnoreCase) ? full : null;
+            }
+            catch (Exception ex)
+            {
+                if (ex is ArgumentException || ex is IOException || ex is UnauthorizedAccessException ||
+                    ex is NotSupportedException || ex is COMException || ex is TargetInvocationException)
+                    return null;
+                throw;
+            }
+        }
+
+        internal static void ShowExecutableLocation(AppItem item)
+        {
+            string target = ExecutableLocation(item);
+            if (target == null || !File.Exists(target))
+                throw new FileNotFoundException(UiLanguage.T("Исполняемый файл не найден.", "Executable not found."), target);
+
+            // Select the file in Explorer; never launch the target or pass shortcut arguments.
+            using (Process.Start(new ProcessStartInfo
+            {
+                FileName = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+                Arguments = "/select,\"" + target + "\"",
+                UseShellExecute = false
+            })) { }
+        }
+
         public static void Start(AppItem item, bool elevated)
         {
             string path = item.Path;
@@ -8300,6 +8341,16 @@ namespace AppShelf
             menu.Items.Add(MenuAction(folder ? UiLanguage.T("Открыть папку", "Open folder") : UiLanguage.T("Запустить", "Launch"),
                 delegate { LaunchItem(item, false); }));
             Uri website = folder ? null : SiteLinks.ReadShortcutUrl(item.Path);
+            if (!folder && website == null && Launcher.ExecutableLocation(item) != null)
+            {
+                MenuItem openLocation = MenuAction(
+                    UiLanguage.T("Открыть расположение файла", "Open file location"), delegate
+                    {
+                        try { Launcher.ShowExecutableLocation(item); }
+                        catch (Exception ex) { ShowError(UiLanguage.T("Не удалось открыть расположение файла.", "Could not open file location."), ex); }
+                    });
+                menu.Items.Add(openLocation);
+            }
             if (folder)
             {
                 menu.Items.Add(MenuAction(UiLanguage.T("Копировать путь", "Copy path"), delegate
