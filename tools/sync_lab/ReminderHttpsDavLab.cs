@@ -37,7 +37,7 @@ public static class ReminderHttpsDavLab
     // Controlled synthetic service outage. The same HTTPS instance, memory,
     // certificate and binding remain in place through all three phases.
     private static ReminderSyncEnvelope ExerciseFixtureOutage(string path,string flag,string space,
-        ReminderSyncClient client,ReminderWebDavObjectStore dav,string occurrence)
+        ReminderSyncClient client,ReminderWebDavObjectStore dav,string occurrence,string markerBytes)
     {
         string ownership=Guid.NewGuid().ToString("N");
         byte[] state=null;
@@ -68,11 +68,13 @@ public static class ReminderHttpsDavLab
                 try { new ReminderSyncClient(isolated,dav).Synchronize(); }
                 catch(Exception error)
                 {
+                    // The production create-only adapter disposes its response
+                    // before wrapping WebException; don't inspect it again.
                     var web=error as WebException??error.InnerException as WebException;
-                    var response=web==null?null:web.Response as HttpWebResponse;
-                    if(response==null||response.StatusCode!=HttpStatusCode.ServiceUnavailable) throw;
+                    if(web==null||web.Status!=WebExceptionStatus.ProtocolError) throw;
                     refused=true;
                 }
+                VerifyWriteGateStatus(markerBytes);
                 var before=isolated.ReadPendingChanges(2);
                 Check(refused&&before.Count==1&&before[0].Collection=="reminder_occurrences"&&
                     before[0].RecordId==occurrence,"Write outage did not keep exactly one unacknowledged occurrence.");
@@ -96,6 +98,34 @@ public static class ReminderHttpsDavLab
                 File.Delete(flag);
             }
         }
+    }
+
+    private static void VerifyWriteGateStatus(string markerBytes)
+    {
+        // Probe only the already-confirmed fixture marker, with exact same
+        // bytes and a create-only header. Never replace even if the gate is off.
+        var request=(HttpWebRequest)WebRequest.Create("https://127.0.0.1:8443/sync-lab/ph-space-v1.json");
+        request.Method="PUT";
+        request.AllowAutoRedirect=false;
+        request.Timeout=5000;
+        request.ReadWriteTimeout=5000;
+        request.Headers.Add("Authorization","Basic "+Convert.ToBase64String(Encoding.ASCII.GetBytes("sync-lab:synthetic-fixture-only")));
+        request.Headers.Add("If-None-Match","*");
+        request.ContentType="application/json";
+        byte[] data=Utf8.GetBytes(markerBytes);
+        request.ContentLength=data.Length;
+        try
+        {
+            using(var stream=request.GetRequestStream()) stream.Write(data,0,data.Length);
+            using(var response=request.GetResponse()) { }
+        }
+        catch(WebException error)
+        {
+            using(var response=error.Response as HttpWebResponse)
+                if(response!=null&&response.StatusCode==HttpStatusCode.ServiceUnavailable) return;
+            throw;
+        }
+        throw new InvalidDataException("Fixture write gate did not return 503.");
     }
 
     private static void ExpectNoInventory(ReminderSyncClient client)
@@ -211,7 +241,7 @@ public static class ReminderHttpsDavLab
             if(outage)
             {
                 string flag=Path.Combine(Path.GetDirectoryName(certFile),"fixture-offline.flag");
-                pending=ExerciseFixtureOutage(db,flag,boundSpace,client,dav,id);
+                pending=ExerciseFixtureOutage(db,flag,boundSpace,client,dav,id,Utf8.GetString(Convert.FromBase64String(map.Files[Marker])));
                 Check(dav.ListNames().Count==3&&map.Files.All(x=>dav.Read(x.Key)==Utf8.GetString(Convert.FromBase64String(x.Value))),
                     "Unavailable server changed immutable inputs before reconnect.");
                 store=new SqliteReminderStore(db);
