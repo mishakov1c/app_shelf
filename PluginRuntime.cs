@@ -1761,6 +1761,30 @@ namespace AppShelf
             catch { reservation.Dispose(); throw; }
         }
 
+        // An explicit downgrade never requests automatic start of the old binary.
+        internal IDisposable BeforeCatalogDowngrade(string id)
+        {
+            bool ignored;
+            return BeforeCatalogDowngrade(id, out ignored);
+        }
+
+        internal IDisposable BeforeCatalogDowngrade(string id, out bool wasRunning)
+        {
+            wasRunning = false;
+            operations.Wait(lifetime.Token);
+            Reservation reservation = new Reservation(operations);
+            try
+            {
+                CheckOpen();
+                Slot slot = GetSlot(id);
+                lock (sync) wasRunning = slot.Status == "running" && slot.Child != null && !slot.Child.HasExited;
+                StopSlot(slot);
+                lock (sync) slot.RestartPending = false;
+                return reservation;
+            }
+            catch { reservation.Dispose(); throw; }
+        }
+
         // After a successful update, restore the user's pre-update enable state.
         // Mirrors startup scanning: only background-capable plugins are started
         // automatically, a failed start is reported once and is never retried

@@ -327,16 +327,32 @@ namespace AppShelf
                 AppUpdate.PluginRelease picked = selected();
                 download.IsEnabled = !busy && entry.Compatible && picked != null;
                 int order = CatalogVersionOrder(local, entry, picked);
-                add.Visibility = local == null || order > 0 ? Visibility.Visible : Visibility.Collapsed;
-                add.IsEnabled = download.IsEnabled && (local == null || order > 0);
+                bool canRequestOlder = order < 0 && CatalogSourceMatches(local, entry);
+                bool showInstall = local == null || order > 0 || canRequestOlder;
+                add.Visibility = showInstall ? Visibility.Visible : Visibility.Collapsed;
+                add.IsEnabled = download.IsEnabled && showInstall;
+                if (local != null)
+                    SetCatalogActionContent(add,
+                        canRequestOlder ? UiLanguage.T("Установить старую версию…", "Install older version…") : UiLanguage.T("Обновить", "Update"),
+                        canRequestOlder ? "rotate-ccw" : "refresh-cw");
                 downgrade.Visibility = order < 0 ? Visibility.Visible : Visibility.Collapsed;
-                downgrade.Text = UiLanguage.T("Выбрана более старая версия. Её можно скачать без установки.", "An older version is selected. You can download it without installing.");
+                downgrade.Text = canRequestOlder
+                    ? UiLanguage.T("Установка возможна без данных или с проверенной копией данных этой версии. Иначе доступно только скачивание.",
+                        "Installation requires no existing data or a verified data snapshot of this version. Otherwise you can only download it.")
+                    : UiLanguage.T("Старую версию из другого источника можно только скачать.", "An older version from a different source can only be downloaded.");
             };
             versions.SelectionChanged += delegate { update(); };
             download.Click += delegate { AcquireCatalog(entry, selected(), true); };
             add.Click += delegate { AcquireCatalog(entry, selected(), false); };
             versions.SelectedIndex = versions.Items.Count == 0 ? -1 : 0;
             update();
+        }
+
+        private static bool CatalogSourceMatches(InstalledPlugin installed, AppUpdate.CatalogEntry entry)
+        {
+            var source = installed == null || installed.Manifest == null ? null : installed.Manifest.Update;
+            return source != null && source.Provider == "github" &&
+                String.Equals(source.Repository, entry.Repository, StringComparison.OrdinalIgnoreCase);
         }
 
         private static int CatalogVersionOrder(InstalledPlugin installed, AppUpdate.CatalogEntry entry, AppUpdate.PluginRelease release)
@@ -346,26 +362,29 @@ namespace AppShelf
             string current = installed.Manifest.Version;
             if (AppUpdate.CanInstallPlugin(current, release.Version) &&
                 !AppUpdate.CanInstallPlugin(release.Version, current)) return -1;
-            var source = installed.Manifest.Update;
-            return source != null && source.Provider == "github" &&
-                String.Equals(source.Repository, entry.Repository, StringComparison.OrdinalIgnoreCase) &&
-                AppUpdate.CanInstallPlugin(release.Version, current) &&
+            return CatalogSourceMatches(installed, entry) && AppUpdate.CanInstallPlugin(release.Version, current) &&
                 !AppUpdate.CanInstallPlugin(current, release.Version) ? 1 : 0;
         }
 
         private async void AcquireCatalog(AppUpdate.CatalogEntry entry, AppUpdate.PluginRelease release, bool downloadOnly)
         {
             if (busy || closed || release == null || !entry.Compatible || release.Repository != entry.Repository) return;
+            string olderCurrentVersion = null;
             if (!downloadOnly)
             {
                 InstalledPlugin installed = store.List().Find(delegate(InstalledPlugin p) { return String.Equals(p.Id, entry.Id, StringComparison.OrdinalIgnoreCase); });
-                if (installed != null && CatalogVersionOrder(installed, entry, release) <= 0) { RenderCatalog(); return; }
+                if (installed != null)
+                {
+                    int order = CatalogVersionOrder(installed, entry, release);
+                    if (order == 0 || (order < 0 && !CatalogSourceMatches(installed, entry))) { RenderCatalog(); return; }
+                    if (order < 0) olderCurrentVersion = installed.Manifest.Version;
+                }
             }
             busy = true; install.IsEnabled = false; rows.IsEnabled = false; catalogHeader.IsEnabled = false; catalogRows.IsEnabled = false;
             try
             {
                 status.Text = await AcquireRelease(this, store, runtime, backupRoot, backupBeforeUpdate, entry.Id, release, downloadOnly,
-                    delegate(string message) { status.Text = message; }, null, restartNotifier);
+                    delegate(string message) { status.Text = message; }, null, restartNotifier, olderCurrentVersion);
             }
             catch (Exception error) { status.Text = UiLanguage.T("Не удалось получить плагин: ", "Could not acquire plugin: ") + error.Message; }
             finally
@@ -417,6 +436,12 @@ namespace AppShelf
             Button button = ButtonFor(text, primary);
             button.Height = 32; button.MinHeight = 0; button.Margin = new Thickness(0);
             button.FontSize = 12.5; button.Padding = new Thickness(8, 3, 8, 3);
+            SetCatalogActionContent(button, text, glyph);
+            return button;
+        }
+
+        private static void SetCatalogActionContent(Button button, string text, string glyph)
+        {
             StackPanel content = new StackPanel { Orientation = Orientation.Horizontal };
             FrameworkElement icon = CatalogGlyph(glyph, button.Foreground);
             icon.Margin = new Thickness(0, 0, 6, 0); icon.VerticalAlignment = VerticalAlignment.Center;
@@ -424,7 +449,6 @@ namespace AppShelf
             content.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
             button.Content = content;
             System.Windows.Automation.AutomationProperties.SetName(button, text);
-            return button;
         }
 
         private static TextBlock Label(string text, double size, Brush brush)
@@ -700,6 +724,20 @@ namespace AppShelf
                 online.IsEnabled = plugin.Error == null;
                 online.Click += delegate { CheckOnlineUpdate(plugin); };
                 AddPluginMenuAction(extra, online, "refresh-cw");
+                Button checkpoint = ButtonFor(UiLanguage.T("Создать точку возврата…", "Create rollback point…"), false);
+                checkpoint.Tag = "PluginRollbackPoint:" + plugin.Id;
+                checkpoint.IsEnabled = plugin.Error == null;
+                checkpoint.Click += delegate
+                {
+                    if (busy || AppDialog.Show(this,
+                        UiLanguage.T("Сохранить проверенную локальную копию пакета и всех файлов данных этого плагина? Копия не отправляется в облако и не шифруется. На время копирования плагин будет остановлен. Может потребоваться до 400 МиБ свободного места.",
+                            "Save a verified local copy of the plugin package and all its data? The copy is not uploaded or encrypted. The plugin will stop during copying. Up to 400 MiB of free space may be required."),
+                        UiLanguage.T("AppShelf — Точка возврата", "AppShelf — Rollback point"),
+                        MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+                    RunAction(delegate { return CaptureRollbackPointAsync(plugin); },
+                        UiLanguage.T("Локальная точка возврата проверена и сохранена.", "Local rollback point verified and saved."));
+                };
+                AddPluginMenuAction(extra, checkpoint, "archive");
             }
             Button update = ButtonFor(UiLanguage.T("Обновить из файла…", "Update from file…"), false);
             update.IsEnabled = plugin.Error == null; update.Click += delegate { ChoosePackage(plugin.Id); };
@@ -881,6 +919,25 @@ namespace AppShelf
             return item;
         }
 
+        private async Task CaptureRollbackPointAsync(InstalledPlugin plugin)
+        {
+            bool wasRunning = false;
+            try
+            {
+                await Task.Run(delegate
+                {
+                    store.CreateCatalogRollbackPoint(plugin.Id, plugin.Manifest.Version,
+                        delegate(string id) { return runtime.BeforeCatalogDowngrade(id, out wasRunning); });
+                });
+            }
+            finally
+            {
+                if (wasRunning)
+                    try { await runtime.StartAsync(plugin.Id, false); }
+                    catch (Exception error) { status.Text = UiLanguage.T("Плагин не перезапустился: ", "The plugin did not restart: ") + error.Message; }
+            }
+        }
+
         private async void CheckOnlineUpdate(InstalledPlugin plugin)
         {
             if (busy || plugin.Manifest == null || plugin.Manifest.Update == null) return;
@@ -888,7 +945,7 @@ namespace AppShelf
             try
             {
                 status.Text = await RunOnlineUpdate(this, store, runtime, backupRoot, backupBeforeUpdate, plugin,
-                    delegate(string message) { status.Text = message; }, null, restartNotifier);
+                    delegate(string message) { status.Text = message; }, null, restartNotifier, olderCurrentVersion);
             }
             finally { busy = false; install.IsEnabled = true; rows.IsEnabled = true; catalogHeader.IsEnabled = true; catalogRows.IsEnabled = true; Refresh(); RenderCatalog(); }
         }
@@ -923,7 +980,8 @@ namespace AppShelf
 
         private static async Task<string> AcquireRelease(Window owner, PluginPackageStore store, PluginRuntime runtime,
             string backupRoot, bool backupBeforeUpdate, string expectedId, AppUpdate.PluginRelease chosen, bool downloadOnly,
-            Action<string> report, Action<PluginManifest> installed = null, Action<string, Exception> restarted = null)
+            Action<string> report, Action<PluginManifest> installed = null, Action<string, Exception> restarted = null,
+            string olderCurrentVersion = null)
         {
             string folder = null;
             try
@@ -952,6 +1010,35 @@ namespace AppShelf
                         AppUpdate.SaveVerifiedFile(path, chosen.Sha256, destination);
                     });
                     return UiLanguage.T("Пакет скачан и проверен, без установки: ", "Package downloaded and verified, without installation: ") + destination;
+                }
+                if (olderCurrentVersion != null)
+                {
+                    PluginManifest older = await Task.Run(delegate
+                    {
+                        return store.InstallOlderCatalog(path, expectedId, chosen.Version, chosen.Repository, olderCurrentVersion, chosen.Sha256,
+                            delegate(PluginManifest candidate)
+                            {
+                                ValidateReleaseManifest(candidate, chosen);
+                                return owner.Dispatcher.Invoke(new Func<bool>(delegate
+                                {
+                                    return AppDialog.Show(owner, candidate.DisplayName + " " + olderCurrentVersion + " → " + candidate.Version +
+                                        "\nID: " + candidate.Id + "\nGitHub: " + chosen.Repository +
+                                        UiLanguage.T("\nИздатель не проверен: ", "\nUnverified publisher: ") + (candidate.Publisher ?? "—") +
+                                        UiLanguage.T("\nВозможности: ", "\nCapabilities: ") + CapabilityLabels(candidate.Capabilities) +
+                                        UiLanguage.T("\n\nБудут использованы данные этой версии, если проверенная копия найдена. Текущий пакет и данные сохранятся отдельно на этом компьютере. Старая версия останется выключенной.",
+                                            "\n\nA verified data snapshot for this version will be used if required. The current package and its data stay in a separate local copy. The older plugin stays disabled.") +
+                                        UiLanguage.T("\n\nПлагин — сторонняя программа с правами вашей учётной записи. Установить именно эту старую версию?",
+                                            "\n\nA plugin is third-party software running with your account permissions. Install this specific older version?"),
+                                        UiLanguage.T("AppShelf — Установка старой версии", "AppShelf — Install older version"),
+                                        MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+                                }));
+                            }, runtime.BeforeCatalogDowngrade);
+                    });
+                    if (older == null) return UiLanguage.T("Установка старой версии отменена.", "Older version installation canceled.");
+                    if (installed != null) installed(older);
+                    return UiLanguage.T("Установлена старая версия ", "Installed older version ") + older.DisplayName + " " + older.Version +
+                        UiLanguage.T(". Плагин выключен. Прежний пакет и данные сохранены локально.",
+                            ". The plugin is disabled. The previous package and data are retained locally.");
                 }
                 PluginManifest manifest = await InstallPackageAsync(owner, store, runtime, backupRoot, backupBeforeUpdate, path, expectedId, chosen);
                 if (manifest == null) return UiLanguage.T("Установка отменена.", "Installation canceled.");

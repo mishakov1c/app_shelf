@@ -252,6 +252,20 @@ public static class PluginRuntimeTests {
             try { runtime.GetWidgetsAsync(fg,"1.0.0").GetAwaiter().GetResult(); throw new Exception("idle widget read accepted"); }
             catch(InvalidOperationException) { count++; }
             Assert(!File.Exists(Path.Combine(fgData,"pid")),"widget refresh did not start foreground");
+            System.Threading.Tasks.Task queuedDisable;
+            using (runtime.BeforeCatalogDowngrade(fg))
+            {
+                var gate=(SemaphoreSlim)typeof(PluginRuntime).GetField("operations",
+                    System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(runtime);
+                queuedDisable=runtime.SetEnabledAsync(fg,false);
+                Assert(gate.CurrentCount==0 && !queuedDisable.IsCompleted && store.IsEnabled(fg) &&
+                    !runtime.State(fg).RestartPending,
+                    "downgrade reservation did not block concurrent write or scheduled a restart");
+            }
+            queuedDisable.GetAwaiter().GetResult();
+            Assert(!store.IsEnabled(fg) && !File.Exists(Path.Combine(fgData,"pid")),
+                "queued management action did not wait for downgrade reservation");
+            store.SetEnabled(fg,true);
             try { runtime.GetWidgetsAsync(bg,"1.0.0").GetAwaiter().GetResult(); throw new Exception("legacy plugin widgets accepted"); }
             catch(InvalidOperationException) { count++; }
             int first=Pid(data);

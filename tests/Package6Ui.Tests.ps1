@@ -3685,9 +3685,10 @@ public static class Package6Tests
                 source = ButtonWithTag(manager, "PluginCatalogSource:appshelf.network");
                 var warning = Controls<TextBlock>(manager).Find(x => Object.Equals(x.Tag, "PluginCatalogDowngrade:appshelf.network"));
                 Assert(choices.Items.Count == 3 && choices.SelectedIndex == 0 && download.IsEnabled &&
-                    install.Visibility == Visibility.Collapsed && !install.IsEnabled &&
-                    warning.Visibility == Visibility.Visible && warning.Text.Contains("без установки"),
-                    "Older plugin must warn and remain download-only");
+                    install.Visibility == Visibility.Visible && install.IsEnabled &&
+                    System.Windows.Automation.AutomationProperties.GetName(install) == "Установить старую версию…" &&
+                    warning.Visibility == Visibility.Visible && warning.Text.Contains("проверенной копией"),
+                    "Older same-source plugin must explain and offer protected downgrade");
                 choices.SelectedIndex = 1; Drain();
                 Assert(download.IsEnabled && install.Visibility == Visibility.Collapsed && !install.IsEnabled &&
                     warning.Visibility == Visibility.Collapsed, "Equal plugin must remain download-only without warning");
@@ -3700,6 +3701,16 @@ public static class Package6Tests
                 Assert(Object.Equals(((FrameworkElement)((StackPanel)source.Content).Children[0]).Tag, "LucideIcon:github") &&
                     Object.Equals(((FrameworkElement)((StackPanel)refresh.Content).Children[0]).Tag, "LucideIcon:refresh-cw"),
                     "Catalog GitHub or refresh glyph is not canonical");
+                installed.Manifest.Update.Repository = "unrelated/fixture";
+                ((StackPanel)typeof(PluginManagerWindow).GetField("catalogRows", Private).GetValue(manager)).Children.Clear();
+                typeof(PluginManagerWindow).GetMethod("AddCatalogRow", Private).Invoke(manager, new object[] { entry, "Network", "Fixture", installed });
+                Drain();
+                install = ButtonWithTag(manager, "PluginCatalogInstall:appshelf.network");
+                download = ButtonWithTag(manager, "PluginCatalogDownload:appshelf.network");
+                warning = Controls<TextBlock>(manager).Find(x => Object.Equals(x.Tag, "PluginCatalogDowngrade:appshelf.network"));
+                Assert(download.IsEnabled && !install.IsEnabled && install.Visibility == Visibility.Collapsed &&
+                    warning.Visibility == Visibility.Visible && warning.Text.Contains("другого источника"),
+                    "Foreign-source older version must remain download-only");
                 Click(ButtonWithTag(manager, "PluginTabInstalled"));
                 Assert(reads == 1 && store.List().Count == 0, "Browsing installed or executed a plugin");
             } finally { manager.Close(); w.Close(); }
