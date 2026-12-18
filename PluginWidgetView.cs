@@ -3085,8 +3085,9 @@ namespace AppShelf
                 DockPanel.SetDock(buttons, Dock.Bottom); layout.Children.Add(buttons);
                 Button add = ActionButton(UiLanguage.T("Добавить", "Add"), true); add.IsEnabled = false;
                 Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), false);
+                close.IsCancel = true;
                 close.Click += delegate { dialog.Close(); };
-                buttons.Children.Add(add); buttons.Children.Add(close);
+                buttons.Children.Add(close); buttons.Children.Add(add);
                 ListBox widgets = new ListBox { Margin = new Thickness(0, 0, 0, 10) };
                 layout.Children.Add(widgets);
                 PluginWidgetSnapshot snapshot = null;
@@ -3097,6 +3098,7 @@ namespace AppShelf
                 {
                     snapshot = null; selected = null; widgets.Items.Clear(); add.IsEnabled = false;
                     load.IsEnabled = !busy && packages.SelectedItem != null;
+                    if (load.IsEnabled) status.Text = UiLanguage.T("Загрузка виджетов может запустить выбранный плагин.", "Loading widgets may start the selected plugin.");
                 };
                 widgets.SelectionChanged += delegate { add.IsEnabled = !busy && snapshot != null && widgets.SelectedItem != null; };
                 dialog.Loaded += async delegate
@@ -3142,7 +3144,7 @@ namespace AppShelf
                             indicator ? UiLanguage.T("Выберите индикатор для нижней панели.", "Select an indicator for the bottom panel.") : UiLanguage.T("Выберите виджет для рабочего пространства.", "Select a widget for the workspace.");
                         if (widgets.Items.Count > 0) widgets.SelectedIndex = 0;
                     }
-                    catch (Exception error) { ConfigStore.Log(error); if (!closed) status.Text = UiLanguage.T("Не удалось загрузить виджеты.", "Could not load widgets."); }
+                    catch (Exception error) { ConfigStore.Log(error); if (!closed) status.Text = UiLanguage.T("Не удалось загрузить виджеты. Проверьте состояние плагина и повторите попытку.", "Could not load widgets. Check the plugin status and retry."); }
                     finally
                     {
                         busy = false;
