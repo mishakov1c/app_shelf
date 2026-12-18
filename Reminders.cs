@@ -132,30 +132,37 @@ namespace AppShelf
         [DataMember(Name = "toLocal")] internal string To { get; private set; }
         [DataMember(Name = "changedLocal")] internal string Changed { get; private set; }
         [DataMember(Name = "captureSpace", EmitDefaultValue = false)] internal string CaptureSpace { get; private set; }
+        // Local nonce per actual edit, even when time and semantic v1 action repeat.
+        // Cleared when projecting into an advisory wire bundle.
+        [DataMember(Name = "captureToken", EmitDefaultValue = false)] internal string CaptureToken { get; private set; }
         internal bool IsNewCapture { get; private set; }
 
         internal ReminderTimeChange(string kind, string from, string to, string changed,
-            bool isNewCapture = false, string captureSpace = null)
+            bool isNewCapture = false, string captureSpace = null, string captureToken = null)
         {
             Kind = kind; From = from; To = to; Changed = changed;
             IsNewCapture = isNewCapture; CaptureSpace = captureSpace;
+            CaptureToken = isNewCapture ? Guid.NewGuid().ToString("D") : captureToken;
         }
 
         internal ReminderTimeChange SealCapture(string spaceId)
         {
-            return new ReminderTimeChange(Kind, From, To, Changed, false, spaceId);
+            return new ReminderTimeChange(Kind, From, To, Changed, false, spaceId,
+                spaceId == null ? null : CaptureToken);
         }
 
         internal bool Same(ReminderTimeChange other)
         {
             return other != null && Kind == other.Kind && From == other.From && To == other.To &&
-                Changed == other.Changed && CaptureSpace == other.CaptureSpace;
+                Changed == other.Changed && CaptureSpace == other.CaptureSpace && CaptureToken == other.CaptureToken;
         }
 
         internal bool IsValid()
         {
             DateTime from, to, changed;
             return (CaptureSpace == null || ReminderStore.IsCanonicalAuditSpace(CaptureSpace)) &&
+                (CaptureToken == null || (IsNewCapture || CaptureSpace != null) &&
+                    ReminderStore.IsCanonicalAuditSpace(CaptureToken)) &&
                 (Kind == "moved" || Kind == "snoozed") && ReminderStore.TryParse(From, out from) &&
                 ReminderStore.TryParse(To, out to) && from != to && ReminderStore.TryParse(Changed, out changed);
         }

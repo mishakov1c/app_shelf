@@ -2239,7 +2239,7 @@ namespace AppShelf
             Func<string,Action,ReminderOccurrenceAuditPage> readPage,
             Func<ReminderSyncEnvelope,Action,bool> isAccepted,
             Func<ReminderSyncEnvelope,ReminderOccurrenceAuditBundle,Action,bool> attach,
-            IDictionary<string,ReminderOccurrenceAuditCandidate> confirmedAuthored)
+            Func<ReminderOccurrenceAuditCandidate,Action,bool> canPublishReceipt)
         {
             if(lifetime.IsCancellationRequested||Interlocked.CompareExchange(ref running,1,0)!=0) return;
             CancellationTokenSource deadline=null;
@@ -2272,18 +2272,15 @@ namespace AppShelf
                             check();
                             var candidate=page.Items[i];
                             if(!isAccepted(candidate.Head,check)) continue;
-                            ReminderOccurrenceAuditCandidate confirmed=null;
-                            bool canPublish=confirmedAuthored!=null&&confirmedAuthored.TryGetValue(candidate.Head.RecordId,out confirmed)&&
-                                candidate.Head.SameEnvelope(confirmed.Head)&&candidate.Head.DeviceId==candidate.LocalDevice&&
-                                candidate.Authored!=null&&candidate.Authored.Length>0&&
-                                ReminderItem.EqualTimeChanges(candidate.Authored,confirmed.Authored);
+                            bool canPublish=candidate.Authored!=null&&candidate.Authored.Length>0&&
+                                canPublishReceipt(candidate,check);
                             for(int attempt=0;attempt<2;attempt++)
                             {
                                 check();
                                 ReminderAuditOutcome outcome;
                                 if(canPublish)
                                     outcome=exchange.Publish(space,candidate.LocalDevice,candidate.Head,candidate.Authored,
-                                        candidate.EarlierUnknown,head=>isAccepted(head,check));
+                                        candidate.EarlierUnknown,head=>isAccepted(head,check)&&canPublishReceipt(candidate,check));
                                 else
                                     outcome=exchange.Pull(space,candidate.Head,(head,bundle)=>attach(head,bundle,check));
                                 if(outcome!=ReminderAuditOutcome.Unavailable) break;
@@ -2456,7 +2453,7 @@ namespace AppShelf
     {
         internal int Applied, Added, Updated, Deleted, SkippedOccurrences;
         internal readonly List<ReminderSyncConflict> Conflicts = new List<ReminderSyncConflict>();
-        internal IDictionary<string,ReminderOccurrenceAuditCandidate> AuditCaptures;
+        internal bool CaptureAudit;
         internal bool Changed { get { return Applied > 0; } }
     }
 
@@ -2467,7 +2464,6 @@ namespace AppShelf
         internal bool MorePending;
         internal int SkippedOccurrences;
         internal string AuditSpace;
-        internal IDictionary<string,ReminderOccurrenceAuditCandidate> ConfirmedAuthored;
         internal int ConflictCount { get { return Conflicts.Count; } }
         internal readonly List<ReminderSyncConflict> Conflicts = new List<ReminderSyncConflict>();
     }
@@ -2568,7 +2564,7 @@ namespace AppShelf
                 auditCoordinator.Queue(space,(cursor,check)=>Local(active=>active.ReadOccurrenceAuditPage(space,cursor,check)),
                     (head,check)=>Local(active=>active.IsAcceptedOccurrenceAuditHead(space,head,check)),
                     (head,bundle,check)=>Local(active=>active.AttachOccurrenceAudit(space,head,bundle,check)),
-                    pass.ConfirmedAuthored);
+                    (candidate,check)=>Local(active=>active.CanPublishOccurrenceAudit(space,candidate,check)));
             }
             return pass;
         }
@@ -2596,15 +2592,10 @@ namespace AppShelf
                 uploadable = batch;
             }
             int uploaded = 0;
-            var authored=applied.AuditCaptures==null?null:
-                new Dictionary<string,ReminderOccurrenceAuditCandidate>(StringComparer.Ordinal);
             foreach (var envelope in uploadable)
             {
                 transport.PutImmutable(envelope);
-                Local<object>(delegate(SqliteReminderStore active) { active.AcknowledgePending(envelope); return null; });
-                ReminderOccurrenceAuditCandidate capture;
-                if(authored!=null&&applied.AuditCaptures.TryGetValue(envelope.RecordId,out capture)&&
-                    envelope.SameEnvelope(capture.Head)) authored[envelope.RecordId]=capture;
+                Local<object>(delegate(SqliteReminderStore active) { active.AcknowledgePending(envelope,spaceId); return null; });
                 uploaded++;
             }
             var pass = new ReminderSyncPassResult
@@ -2613,7 +2604,6 @@ namespace AppShelf
                 Uploaded = uploaded,
                 PublishedSpace = uploaded > 0 ? spaceId : null,
                 AuditSpace = spaceId,
-                ConfirmedAuthored = authored,
                 MorePending = morePending,
                 SkippedOccurrences = applied.SkippedOccurrences
             };
@@ -3259,7 +3249,7 @@ namespace AppShelf
 
         // Only acknowledge the exact persisted envelope after successful
         // provider read-back. A lost response leaves the row durable.
-        internal void Acknowledge(ReminderSyncEnvelope receipt)
+        internal bool Acknowledge(ReminderSyncEnvelope receipt)
         {
             db.RequireTransaction(); receipt.ObjectName();
             ReminderSyncEnvelope stored;
@@ -3268,10 +3258,11 @@ namespace AppShelf
                 read.Bind(1,receipt.DeviceId); read.Bind(2,receipt.Counter);
                 stored=read.Next()?Read(read):null;
             }
-            if(stored==null) return;
+            if(stored==null) return false;
             if(!stored.SameEnvelope(receipt)) throw new InvalidDataException("Receipt does not match outbox.");
             using(var delete=db.Prepare("DELETE FROM sync_outbox WHERE device_id=?1 AND counter=?2"))
             { delete.Bind(1,receipt.DeviceId); delete.Bind(2,receipt.Counter); delete.Run(); }
+            return true;
         }
     }
 
@@ -3799,7 +3790,8 @@ namespace AppShelf
                 if(journal.Pending(1).Count!=0||HasUnsharedSlot(ReadDocument(db,out currentRevision),journal))
                 { db.Exec("ROLLBACK;"); return false; }
                 db.Exec("DELETE FROM sync_connection; DELETE FROM sync_records; DELETE FROM sync_clock; "+
-                    "DROP TABLE IF EXISTS sync_slot_base; DELETE FROM sync_conflicts; DELETE FROM sync_series_conflicts;");
+                    "DROP TABLE IF EXISTS sync_slot_base; DELETE FROM sync_conflicts; DELETE FROM sync_series_conflicts; "+
+                    "DROP TABLE IF EXISTS sync_occurrence_audit_receipts;");
                 clearCredentials();
                 db.Exec("COMMIT;");
                 return true;
@@ -3862,6 +3854,130 @@ namespace AppShelf
             return ReminderSlotAction.Same(projected,action)?row:null;
         }
 
+        private const int MaxOccurrenceAuditReceipts=512;
+        private const string ReceiptTable="sync_occurrence_audit_receipts";
+
+        private static bool AuditReceiptTableExists(ReminderSqlConnection db)
+        {
+            using(var read=db.Prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_occurrence_audit_receipts'"))
+                return read.Next();
+        }
+
+        // Keep optional SQL failures inside a savepoint. If SQLite itself has
+        // lost the enclosing transaction, the normal COMMIT must still fail.
+        private static void OptionalAuditWrite(ReminderSqlConnection db,Action write)
+        {
+            db.Exec("SAVEPOINT optional_audit_receipt;");
+            try { write(); }
+            catch(Exception)
+            {
+                db.Exec("ROLLBACK TO optional_audit_receipt;");
+            }
+            db.Exec("RELEASE optional_audit_receipt;");
+        }
+
+        private static void StageOccurrenceAuditReceipt(ReminderSqlConnection db,string space,
+            ReminderSyncEnvelope head,ReminderItem row)
+        {
+            var facts=row.ExportableTimeChanges(space);
+            if(facts.Length==0||facts[facts.Length-1].CaptureToken==null) return;
+            OptionalAuditWrite(db,delegate {
+                var action=ReminderSlotAction.Decode(head);
+                string fingerprint=ReminderOccurrenceAuditIdentity.Fingerprint(head);
+                string bundle=ReminderOccurrenceAuditBundle.Create(space,head,facts,true).Encode();
+                db.Exec("CREATE TABLE IF NOT EXISTS "+ReceiptTable+"("+
+                    "record_id TEXT PRIMARY KEY,space_id TEXT NOT NULL,device_id TEXT NOT NULL,counter INTEGER NOT NULL CHECK(counter>0),"+
+                    "original_slot TEXT NOT NULL,fingerprint TEXT NOT NULL,capture_token TEXT NOT NULL,bundle TEXT NOT NULL,"+
+                    "ready INTEGER NOT NULL CHECK(ready IN(0,1)));");
+                using(var write=db.Prepare("INSERT OR REPLACE INTO "+ReceiptTable+
+                    "(record_id,space_id,device_id,counter,original_slot,fingerprint,capture_token,bundle,ready) "+
+                    "VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0)"))
+                {
+                    write.Bind(1,head.RecordId); write.Bind(2,space); write.Bind(3,head.DeviceId); write.Bind(4,head.Counter);
+                    write.Bind(5,action.Original); write.Bind(6,fingerprint); write.Bind(7,facts[facts.Length-1].CaptureToken);
+                    write.Bind(8,bundle); write.Run();
+                }
+                using(var trim=db.Prepare("DELETE FROM "+ReceiptTable+" WHERE record_id IN "+
+                    "(SELECT record_id FROM "+ReceiptTable+" ORDER BY counter DESC,record_id LIMIT -1 OFFSET ?1)"))
+                { trim.Bind(1,MaxOccurrenceAuditReceipts); trim.Run(); }
+            });
+        }
+
+        private static void PromoteOccurrenceAuditReceipt(ReminderSqlConnection db,ReminderSqlSyncJournal journal,
+            string space,ReminderSyncEnvelope acknowledged)
+        {
+            if(acknowledged.Collection!="reminder_occurrences"||acknowledged.Payload==null||
+                journal.BoundSpaceId()!=space||!acknowledged.SameEnvelope(journal.Current(acknowledged.Collection,acknowledged.RecordId))||
+                !AuditReceiptTableExists(db)) return;
+            OptionalAuditWrite(db,delegate {
+                var action=ReminderSlotAction.Decode(acknowledged);
+                if(action==null) return;
+                string fingerprint=ReminderOccurrenceAuditIdentity.Fingerprint(acknowledged);
+                using(var update=db.Prepare("UPDATE "+ReceiptTable+" SET ready=1 WHERE ready=0 "+
+                    "AND record_id=?1 AND space_id=?2 AND device_id=?3 AND counter=?4 AND original_slot=?5 AND fingerprint=?6"))
+                {
+                    update.Bind(1,acknowledged.RecordId); update.Bind(2,space); update.Bind(3,acknowledged.DeviceId);
+                    update.Bind(4,acknowledged.Counter); update.Bind(5,action.Original); update.Bind(6,fingerprint); update.Run();
+                }
+            });
+        }
+
+        private static ReminderTimeChange[] ReadReadyOccurrenceAuditReceipt(ReminderSqlConnection db,string space,
+            ReminderSyncEnvelope head,ReminderItem row)
+        {
+            try
+            {
+                if(!AuditReceiptTableExists(db)) return null;
+                var action=ReminderSlotAction.Decode(head);
+                var facts=row.ExportableTimeChanges(space);
+                if(action==null||facts.Length==0||facts[facts.Length-1].CaptureToken==null) return null;
+                using(var read=db.Prepare("SELECT bundle FROM "+ReceiptTable+" WHERE ready=1 "+
+                    "AND record_id=?1 AND space_id=?2 AND device_id=?3 AND counter=?4 AND original_slot=?5 AND fingerprint=?6 AND capture_token=?7"))
+                {
+                    read.Bind(1,head.RecordId); read.Bind(2,space); read.Bind(3,head.DeviceId); read.Bind(4,head.Counter);
+                    read.Bind(5,action.Original); read.Bind(6,ReminderOccurrenceAuditIdentity.Fingerprint(head));
+                    read.Bind(7,facts[facts.Length-1].CaptureToken);
+                    if(!read.Next()) return null;
+                    string current=ReminderOccurrenceAuditBundle.Create(space,head,facts,true).Encode();
+                    return String.Equals(read.StringValue(0),current,StringComparison.Ordinal)?facts:null;
+                }
+            }
+            catch(Exception) { return null; } // Optional data can only remove write permission.
+        }
+
+        private static void PruneOccurrenceAuditReceipts(ReminderSqlConnection db,string space)
+        {
+            if(!AuditReceiptTableExists(db)) return;
+            OptionalAuditWrite(db,delegate {
+                using(var delete=db.Prepare("DELETE FROM "+ReceiptTable+" WHERE space_id<>?1 OR "+
+                    "NOT EXISTS(SELECT 1 FROM sync_records AS head WHERE head.collection='reminder_occurrences' "+
+                    "AND head.record_id="+ReceiptTable+".record_id AND head.device_id="+ReceiptTable+".device_id "+
+                    "AND head.counter="+ReceiptTable+".counter AND head.payload IS NOT NULL)"))
+                { delete.Bind(1,space); delete.Run(); }
+            });
+        }
+
+        internal bool CanPublishOccurrenceAudit(string space,ReminderOccurrenceAuditCandidate candidate,Action check)
+        {
+            check();
+            if(candidate==null||candidate.Head==null||candidate.Authored==null) return false;
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                check();
+                db.Exec("BEGIN;");
+                if(!SyncTablesExist(db)) return false;
+                var journal=new ReminderSqlSyncJournal(db,false);
+                var entry=FindAcceptedAuditEntry(db,journal,space,candidate.Head);
+                if(entry==null) return false;
+                var facts=ReadReadyOccurrenceAuditReceipt(db,space,candidate.Head,entry.Item);
+                bool exact=facts!=null&&ReminderItem.EqualTimeChanges(facts,candidate.Authored);
+                check();
+                db.Exec("COMMIT;");
+                return exact;
+            }
+        }
+
         internal ReminderOccurrenceAuditPage ReadOccurrenceAuditPage(string spaceId,string after,Action check)
         {
             check();
@@ -3894,7 +4010,8 @@ namespace AppShelf
                         Entry row=FindAcceptedAuditEntry(db,journal,spaceId,head);
                         if(row==null) continue;
                         page.Items.Add(new ReminderOccurrenceAuditCandidate { Head=head,LocalDevice=device,
-                            Authored=row.Item.ExportableTimeChanges(spaceId),EarlierUnknown=true });
+                            Authored=head.DeviceId==device?ReadReadyOccurrenceAuditReceipt(db,spaceId,head,row.Item):null,
+                            EarlierUnknown=true });
                     }
                 }
                 page.NextCursor=null;
@@ -3973,14 +4090,15 @@ namespace AppShelf
             return ReadPendingChanges(1).Count!=0;
         }
 
-        internal void AcknowledgePending(ReminderSyncEnvelope receipt)
+        internal void AcknowledgePending(ReminderSyncEnvelope receipt,string verifiedSpace=null)
         {
             lock(gate)
             using(var db=new ReminderSqlConnection(path,2))
             {
                 db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
                 var journal=new ReminderSqlSyncJournal(db);
-                journal.Acknowledge(receipt);
+                bool removed=journal.Acknowledge(receipt);
+                if(removed&&verifiedSpace!=null) PromoteOccurrenceAuditReceipt(db,journal,verifiedSpace,receipt);
                 db.Exec("COMMIT;");
             }
         }
@@ -4097,15 +4215,11 @@ namespace AppShelf
                 {
                     ours=journal.RecordLocal(collection,id,
                         local.WithOrigin(baseline,ReminderStore.ToValue(DateTime.Now)).Encode());
-                    if(result.AuditCaptures!=null&&row!=null&&(local.State=="moved"||local.State=="snoozed"))
-                    {
-                        // Snapshot actual facts at the transaction creating the
-                        // v1 head. A later equivalent action cannot claim this
-                        // revision, even if its deadline and kind are the same.
-                        var facts=row.ExportableTimeChanges(journal.BoundSpaceId());
-                        if(facts.Length>0) result.AuditCaptures[id]=new ReminderOccurrenceAuditCandidate {
-                            Head=ours,LocalDevice=ours.DeviceId,Authored=facts,EarlierUnknown=true };
-                    }
+                    // Stage only when this transaction creates the exact v1
+                    // revision. Equivalent projected heads from old versions
+                    // and a later A -> B -> A are never retroactively authored.
+                    if(result.CaptureAudit&&row!=null&&(local.State=="moved"||local.State=="snoozed"))
+                        StageOccurrenceAuditReceipt(db,journal.BoundSpaceId(),ours,row);
                 }
                 if(ambiguous.Contains(id)||roots.ContainsKey(id))
                 {
@@ -4238,7 +4352,7 @@ namespace AppShelf
                     group.Add(entry);
                 }
                 var result=new ReminderSyncApplyResult();
-                if(captureAudit) result.AuditCaptures=new Dictionary<string,ReminderOccurrenceAuditCandidate>(StringComparer.Ordinal);
+                result.CaptureAudit=captureAudit;
                 var before=Capture(current,null);
                 foreach(var group in groups.Values)
                 {
@@ -4274,6 +4388,7 @@ namespace AppShelf
                     }
                 }
                 MergeSlots(db,current,journal,groups,result);
+                PruneOccurrenceAuditReceipts(db,spaceId);
                 PruneUnboundOccurrenceAudits(current,journal,result,spaceId);
                 foreach(var row in journal.Conflicts())
                     if(!result.Conflicts.Exists(delegate(ReminderSyncConflict c) { return c.RecordId==row.RecordId; }))

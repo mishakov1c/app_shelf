@@ -717,6 +717,7 @@ public static class IndependentAudit
     private sealed class PlanningCloud : IReminderSyncObjectStore
     {
         private readonly Dictionary<string, string> records = new Dictionary<string, string>(StringComparer.Ordinal);
+        internal bool LoseNextOccurrenceReceipt;
         public IList<string> ListNames()
         {
             List<string> names = new List<string>(records.Keys);
@@ -732,6 +733,12 @@ public static class IndependentAudit
                 if (content != value) throw new IOException("Already exists");
             }
             else records.Add(name, content);
+            if(LoseNextOccurrenceReceipt&&name.StartsWith("ph1-",StringComparison.Ordinal)&&
+                ReminderSyncEnvelope.Decode(name,content).Collection=="reminder_occurrences")
+            {
+                LoseNextOccurrenceReceipt=false;
+                throw new IOException("Synthetic crash after authoritative create; response lost");
+            }
         }
     }
 
@@ -1419,6 +1426,131 @@ public static class IndependentAudit
         Assert(second.Uploaded==0&&second.ConflictCount==0&&fake.CreateCalls==1&&fake.Objects.Count==0&&
             detached.TimeChanges.Length==3&&detached.TimeChanges[1].To==intermediate&&detached.TimeChanges[2].To==firstDue,
             "A→B→A must stay locally recorded, not attach to an older semantically identical v1 head");
+    }
+
+    private static void OccurrenceAuditDurableReceipt()
+    {
+        string db=Path.Combine(Artifacts,"occurrence-audit-durable.sqlite");
+        var cloud=new PlanningCloud();
+        var seed=new ReminderDocument();
+        DateTime date=DateTime.Now.Date.AddDays(3).AddHours(8);
+        seed.Reminders.Add(Item("audit-durable-series",true,"daily",date));
+        SqliteReminderStore.Create(db,seed);
+        var store=new SqliteReminderStore(db);
+        var setup=new ReminderSyncClient(store,cloud);
+        setup.ConfirmFirstSync(setup.PrepareFirstSync(Path.Combine(Artifacts,"occurrence-audit-durable-before.sqlite")));
+        setup.Synchronize();
+        string space=store.ReadSyncBinding();
+        long revision;
+        var live=store.ReadSnapshot(out revision);
+        for(int i=0;i<6;i++)
+        {
+            ReminderItem parent;
+            var detached=MainWindow.DetachFutureSlot(live.Reminders[0],date.AddDays(i+1),
+                "reschedule",date.AddDays(i+9),out parent);
+            Assert(detached!=null&&parent!=null,"Could not stage durable fixture slot "+i);
+            detached.MovedByUser=true;
+            detached.RecordTimeChange("moved",detached.OriginalDueLocal,date.AddDays(-1));
+            live.Reminders[0]=parent;
+            live.Reminders.Add(detached);
+        }
+        store.Save(live);
+        var fake=new FakeOccurrenceAuditStore(new Dictionary<string,string>(StringComparer.Ordinal),space);
+        var first=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>fake,delegate { },
+            default(System.Threading.CancellationToken),3000);
+        cloud.LoseNextOccurrenceReceipt=true;
+        bool lost=false;
+        try { new ReminderSyncClient(store,cloud,null,first).Synchronize(); }
+        catch(IOException ex) { lost=ex.Message.IndexOf("Synthetic crash",StringComparison.Ordinal)>=0; }
+        Assert(lost&&first.LastAttempt==null&&store.ReadPendingChanges(32).Count==6&&fake.CreateCalls==0,
+            "A lost authoritative receipt incorrectly acknowledged/published optional history");
+
+        // A separate store/client replays the exact v1 object. No optional
+        // worker exists, so success cannot be held only in the old pass.
+        store=new SqliteReminderStore(db);
+        var pass=new ReminderSyncClient(store,cloud).Synchronize();
+        Assert(pass.Uploaded==6&&!store.HasPendingChanges()&&fake.CreateCalls==0,
+            "Restart must retry exact immutable v1 upload and acknowledge it normally");
+
+        store=new SqliteReminderStore(db);
+        var worker=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>fake,delegate { },
+            default(System.Threading.CancellationToken),3000);
+        var restart=new ReminderSyncClient(store,cloud,null,worker);
+        var next=restart.Synchronize(); WaitAudit(worker);
+        Assert(next.Uploaded==0&&next.Applied==0&&fake.CreateCalls==4&&fake.Objects.Count==4,
+            "Restart lost acknowledged receipts or exceeded one audit page");
+        next=restart.Synchronize(); WaitAudit(worker);
+        Assert(next.Uploaded==0&&next.Applied==0&&fake.CreateCalls==6&&fake.Objects.Count==6&&!store.HasPendingChanges(),
+            "Receipts beyond the first page did not resume without touching normal counters");
+        foreach(string text in fake.Objects.Values)
+            Assert(text.IndexOf("captureToken",StringComparison.Ordinal)<0&&text.IndexOf("captureSpace",StringComparison.Ordinal)<0,
+                "Private capture metadata leaked into the optional wire bundle");
+
+        Assert(store.DisconnectSync(space,delegate { }),"Could not disconnect the test space after v1 acknowledgement");
+        using(var sql=new ReminderSqlConnection(db,1))
+        using(var query=sql.Prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_occurrence_audit_receipts'"))
+            Assert(!query.Next(),"Disconnect retained upload receipts for an old space");
+        Assert(store.ReadSnapshot(out revision).Reminders.Count(x=>x.TimeChanges!=null)==6,
+            "Receipt cleanup must preserve authored local history");
+    }
+
+    private static void OccurrenceAuditIdenticalHistoryCannotClaimOldReceipt()
+    {
+        string db=Path.Combine(Artifacts,"occurrence-audit-identical.sqlite");
+        var cloud=new PlanningCloud();
+        var seed=new ReminderDocument();
+        DateTime date=DateTime.Now.Date.AddDays(3).AddHours(8);
+        seed.Reminders.Add(Item("audit-identical-series",true,"daily",date));
+        SqliteReminderStore.Create(db,seed);
+        var store=new SqliteReminderStore(db);
+        var setup=new ReminderSyncClient(store,cloud);
+        setup.ConfirmFirstSync(setup.PrepareFirstSync(Path.Combine(Artifacts,"occurrence-audit-identical-before.sqlite")));
+        setup.Synchronize();
+        string space=store.ReadSyncBinding();
+        long revision;
+        var live=store.ReadSnapshot(out revision);
+        ReminderItem parent;
+        var item=MainWindow.DetachFutureSlot(live.Reminders[0],date.AddDays(1),"reschedule",date.AddDays(5),out parent);
+        Assert(item!=null&&parent!=null,"Cannot detach the colliding authored fixture");
+        item.MovedByUser=true;
+        string id=item.Id, due=item.DueLocal, alternate=ReminderStore.ToValue(date.AddDays(5).AddHours(1));
+        DateTime authorTime=date.AddDays(-1);
+        Action<ReminderItem> cycle=delegate(ReminderItem row) {
+            for(int i=0;i<ReminderItem.MaxTimeChanges;i++)
+            {
+                string from=row.DueLocal;
+                row.DueLocal=(i%2==0)?alternate:due;
+                row.RecordTimeChange("moved",from,authorTime);
+            }
+        };
+        cycle(item);
+        live.Reminders[0]=parent; live.Reminders.Add(item);
+        store.Save(live);
+        var sidecar=new FakeOccurrenceAuditStore(new Dictionary<string,string>(StringComparer.Ordinal),space)
+            { Qualified=false };
+        var worker=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>sidecar,delegate { },
+            default(System.Threading.CancellationToken),3000);
+        var client=new ReminderSyncClient(store,cloud,null,worker);
+        Assert(client.Synchronize().Uploaded==1,"Fresh authored revision did not receive an authoritative ack");
+        WaitAudit(worker);
+        Assert(sidecar.CreateCalls==0,"Unqualified audit provider wrote a sidecar");
+        live=store.ReadSnapshot(out revision);
+        item=live.Reminders.Find(x=>x.Id==id);
+        var head=store.ReadOccurrenceAuditPage(space,null,delegate { }).Items.Single().Head;
+        var original=item.ExportableTimeChanges(space);
+        string before=ReminderOccurrenceAuditBundle.Create(space,head,original,true).Encode();
+        cycle(item); store.Save(live);
+        item=store.ReadSnapshot(out revision).Reminders.Find(x=>x.Id==id);
+        var current=item.ExportableTimeChanges(space);
+        Assert(before==ReminderOccurrenceAuditBundle.Create(space,head,current,true).Encode()&&
+            original.Last().CaptureToken!=current.Last().CaptureToken,
+            "Fixture did not produce byte-identical advisory histories separated by a new real edit");
+        sidecar.Qualified=true;
+        Assert(client.Synchronize().Uploaded==0,"Equivalent local A/B/A produced an unexpected new v1 action");
+        WaitAudit(worker);
+        Assert(sidecar.CreateCalls==0&&sidecar.Objects.Count==0&&
+            store.ReadSnapshot(out revision).Reminders.Find(x=>x.Id==id).TimeChanges.Length==ReminderItem.MaxTimeChanges,
+            "An old ack must not authorize a byte-identical newer authored history");
     }
 
     private static void OccurrenceAuditCodec()
@@ -3650,6 +3782,8 @@ public static class IndependentAudit
         Case("Occurrence audit: SQLite CAS preserves schedules, heads and authored history", OccurrenceAuditSqliteCas);
         Case("Occurrence audit: optional round-robin 4, bounded retry/deadline and v1 isolation", OccurrenceAuditCoordinator);
         Case("Occurrence audit: only fresh acknowledged receipts can publish authored facts", OccurrenceAuditAuthoredReceipt);
+        Case("Occurrence audit: exact ack, restart, paging and disconnection preserve durable receipts safely", OccurrenceAuditDurableReceipt);
+        Case("Occurrence audit: byte-identical authored histories cannot reuse an earlier acknowledgement", OccurrenceAuditIdenticalHistoryCannotClaimOldReceipt);
         Case("Occurrence audit: durable capture ownership survives but does not cross cloud rebind", OccurrenceAuditRebind);
         Case("Occurrence sync: causal and concurrent same-deadline move vs snooze without schedule rewrite", OccurrenceSameDeadlineKind);
         Case("Today: independent same-name slots, known provenance, unknown legacy and read-only details", OccurrenceProvenance);
