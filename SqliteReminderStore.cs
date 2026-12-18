@@ -323,8 +323,10 @@ namespace AppShelf
         internal static bool Same(ReminderSlotAction a,ReminderSlotAction b)
         {
             if(a==null||b==null) return a==b;
-            return a.Id==b.Id&&a.Effective==b.Effective&&(a.State==b.State||
-                ((a.State=="snoozed"||a.State=="moved")&&(b.State=="snoozed"||b.State=="moved")));
+            // Action identity differs from notification grouping: two intents
+            // can share the exact same deadline without being the same edit.
+            return a.Id==b.Id&&a.Series==b.Series&&a.Original==b.Original&&
+                a.Effective==b.Effective&&a.State==b.State;
         }
 
         internal static ReminderSlotAction Project(ReminderItem row,ReminderItem root,DateTime slot)
@@ -376,6 +378,9 @@ namespace AppShelf
                     updated.ExcludedSlots=excluded.ToArray();
                 }
             }
+            // Incoming v1 state cannot prove that our local chain belongs to
+            // this revision. Never attribute the rejected branch to its winner.
+            row.TimeChanges=null; row.TimeAuditKey=null; row.TimeAuditSpace=null;
             row.OriginalDueLocal=Original; row.DueLocal=Effective??Original;
             row.TaskCompleted=State=="completed"; row.TaskSkipped=State=="skipped";
             row.PendingAlert=false; row.CompletedLocal=null; row.RestoredLocal=null;
@@ -1090,7 +1095,19 @@ namespace AppShelf
         {
             if (!IsConfigured) throw new InvalidDataException("Cloud synchronization is not configured.");
             if (Provider == "webdav")
-                return new ReminderWebDavObjectStore(FolderUrl, Username, Password);
+                {
+                string profile=ConfigStore.DirectoryPath, url=FolderUrl, user=Username, secret=ProtectedPassword;
+                return new ReminderWebDavObjectStore(url,user,Password,delegate {
+                    lock(ConnectionGate)
+                    {
+                        var saved=Load();
+                        if(profile!=ConfigStore.DirectoryPath||saved==null||saved.Provider!="webdav"||
+                            saved.FolderUrl!=url||saved.Username!=user||saved.ProtectedPassword!=secret)
+                            throw new IOException("The saved Mail reminder connection changed.");
+                        return ConnectionEpoch;
+                    }
+                },null,profile);
+            }
             if (Provider == "yandex")
                 return new ReminderYandexDiskObjectStore(FolderUrl, Password);
             throw new InvalidDataException("Unsupported cloud provider.");
@@ -1160,14 +1177,28 @@ namespace AppShelf
         void CreateIfAbsent(string name, string content);
     }
 
+    internal sealed class ReminderMailReadOnlyRootException : IOException
+    {
+        internal ReminderMailReadOnlyRootException() : base("This Mail reminder folder is readable, but sending is unavailable.") { }
+    }
+
     internal sealed class ReminderWebDavObjectStore : IReminderSyncObjectStore
     {
         private const int MaxInventoryBytes = 8 * 1024 * 1024;
         private const int MaxObjectBytes = 1024 * 1024;
         private readonly Uri folder;
         private readonly string authorization;
+        private readonly bool mail;
+        private readonly bool mailWritableRoot;
+        private readonly Func<long> requirePersisted;
+        private readonly MailReminderAuditRequest mailHttp;
+        private readonly string mailProfileCacheKey;
+        private ProtectedMailReminderWriter mailWriter;
+        private string expectedSpace;
+        private readonly object mailGate=new object();
 
-        internal ReminderWebDavObjectStore(string folderUrl, string username, string password)
+        internal ReminderWebDavObjectStore(string folderUrl, string username, string password,
+            Func<long> requirePersisted=null,MailReminderAuditRequest mailHttp=null,string mailProfileCacheKey=null)
         {
             Uri parsed;
             if (!Uri.TryCreate(folderUrl == null ? null : folderUrl.Trim(), UriKind.Absolute, out parsed) ||
@@ -1177,28 +1208,66 @@ namespace AppShelf
             string text = parsed.AbsoluteUri;
             if (!text.EndsWith("/", StringComparison.Ordinal)) text += "/";
             folder = new Uri(text, UriKind.Absolute);
+            mail=String.Equals(parsed.IdnHost.TrimEnd('.'),"webdav.cloud.mail.ru",StringComparison.OrdinalIgnoreCase);
+            mailWritableRoot=!mail||CanonicalMailWriteRoot(folderUrl,folder);
+            this.requirePersisted=requirePersisted;
+            this.mailHttp=mailHttp;
+            this.mailProfileCacheKey=mailProfileCacheKey;
             if (String.IsNullOrWhiteSpace(username) || username.IndexOf(':') >= 0 || String.IsNullOrEmpty(password))
                 throw new InvalidDataException("A WebDAV login and app password are required.");
             authorization = "Basic " + Convert.ToBase64String(new UTF8Encoding(false, true).GetBytes(username + ":" + password));
             NetworkTls.Configure();
         }
 
+        internal bool CanWriteReminderObjects { get { return mailWritableRoot; } }
+
+        private static bool CanonicalMailWriteRoot(string raw,Uri exactReadRoot)
+        {
+            if(String.IsNullOrWhiteSpace(raw)||raw!=raw.Trim()||exactReadRoot.Host!="webdav.cloud.mail.ru"||
+                exactReadRoot.Port!=443||exactReadRoot.AbsolutePath=="/") return false;
+            int authority=raw.IndexOf("://",StringComparison.Ordinal);
+            int slash=authority<0?-1:raw.IndexOf('/',authority+3);
+            if(slash<0) return false;
+            string path=raw.Substring(slash);
+            if(!path.EndsWith("/",StringComparison.Ordinal)) path+="/";
+            if(path!=exactReadRoot.AbsolutePath) return false;
+            foreach(string segment in path.Substring(1,path.Length-2).Split('/'))
+            {
+                string decoded=Uri.UnescapeDataString(segment);
+                // A canonical literal '%' is safe when it cannot be decoded
+                // again as an escape. Never write via an encoded slash alias.
+                if(String.IsNullOrWhiteSpace(decoded)||decoded.Trim()=="."||decoded.Trim()==".."||
+                    decoded.IndexOfAny(new[] { '/', '\\', ':', '<', '>', '"', '*', '|' })>=0||
+                    System.Text.RegularExpressions.Regex.IsMatch(decoded,@"%[0-9A-Fa-f]{2}")||
+                    Uri.EscapeDataString(decoded)!=segment) return false;
+                foreach(char c in decoded) if(Char.IsControl(c)) return false;
+            }
+            return true;
+        }
+
         public IList<string> ListNames()
         {
-            var request = (HttpWebRequest)WebRequest.Create(folder);
-            request.Method = "PROPFIND";
-            request.Headers.Add("Depth", "1");
-            request.ContentType = "application/xml";
-            request.Accept = "application/xml";
-            request.Headers.Add("Authorization", authorization);
-            request.Timeout = 30000;
-            request.ReadWriteTimeout = 30000;
-            request.AllowAutoRedirect = false;
-            byte[] body = new UTF8Encoding(false).GetBytes(
-                "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/></d:prop></d:propfind>");
-            request.ContentLength = body.Length;
-            using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
-            string xml = ReadResponse(request, MaxInventoryBytes, new[] { 207 });
+            string xml;
+            if(mail&&mailHttp!=null)
+                xml=ReadInjectedMail("PROPFIND",folder,207,MaxInventoryBytes,
+                    new Dictionary<string,string> { { "Depth","1" } });
+            else
+            {
+                var request = (HttpWebRequest)WebRequest.Create(folder);
+                request.Method = "PROPFIND";
+                request.Headers.Add("Depth", "1");
+                request.ContentType = "application/xml";
+                request.Accept = "application/xml";
+                request.Headers.Add("Authorization", authorization);
+                request.Timeout = 30000;
+                request.ReadWriteTimeout = 30000;
+                request.AllowAutoRedirect = false;
+                byte[] body = new UTF8Encoding(false).GetBytes(
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/></d:prop></d:propfind>");
+                request.ContentLength = body.Length;
+                using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
+                xml = ReadResponse(request, MaxInventoryBytes, new[] { 207 });
+            }
             var document = new System.Xml.XmlDocument { XmlResolver = null };
             var settings = new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null };
             using (var reader = System.Xml.XmlReader.Create(new StringReader(xml), settings))
@@ -1256,7 +1325,9 @@ namespace AppShelf
 
         public string Read(string name)
         {
-            var request = (HttpWebRequest)WebRequest.Create(ObjectUrl(name));
+            Uri url=ObjectUrl(name);
+            if(mail&&mailHttp!=null) return ReadInjectedMail("GET",url,200,MaxObjectBytes,null);
+            var request = (HttpWebRequest)WebRequest.Create(url);
             request.Method = "GET";
             request.Headers.Add("Authorization", authorization);
             request.Timeout = 30000;
@@ -1265,8 +1336,38 @@ namespace AppShelf
             return ReadResponse(request, MaxObjectBytes, new[] { 200 });
         }
 
+        // In-process provider seam for the same inventory parser and sync
+        // state machine. Saved settings never inject this transport.
+        private string ReadInjectedMail(string method,Uri target,int expected,int cap,
+            IDictionary<string,string> headers)
+        {
+            if(headers==null) headers=new Dictionary<string,string>();
+            headers.Add("Cache-Control","no-cache");
+            var response=mailHttp(method,target,authorization,headers,null,cap);
+            if(response==null||response.Status!=expected||response.Body.Length>cap)
+                throw new IOException("Invalid Mail reminder response.");
+            return new UTF8Encoding(false,true).GetString(response.Body);
+        }
+
+        internal void PinAuthoritativeSpace(string space)
+        {
+            if(!mail) return;
+            lock(mailGate) { expectedSpace=space; }
+        }
+
         public void CreateIfAbsent(string name, string content)
         {
+            if(mail)
+            {
+                lock(mailGate)
+                {
+                    if(!mailWritableRoot) throw new ReminderMailReadOnlyRootException();
+                    if(mailWriter==null)
+                        mailWriter=new ProtectedMailReminderWriter(folder,authorization,requirePersisted,mailHttp,mailProfileCacheKey);
+                    mailWriter.Create(name,content,expectedSpace);
+                }
+                return;
+            }
             byte[] body = new UTF8Encoding(false, true).GetBytes(content);
             if (body.Length > MaxObjectBytes) throw new InvalidDataException("Sync object is too large.");
             var request = (HttpWebRequest)WebRequest.Create(ObjectUrl(name));
@@ -1561,6 +1662,970 @@ namespace AppShelf
         internal static bool IsChangeName(string name) { return name != null && Format.IsMatch(name); }
     }
 
+    // The future provenance bundle binds to the accepted v1 revision and its
+    // semantic payload, independently of JSON property order or escaping.
+    // No new field/object is added to the existing reminder transport.
+    internal static class ReminderOccurrenceAuditIdentity
+    {
+        internal const string FolderName = "occurrence-audit-v1";
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
+
+        private static string HashAtoms(params string[] atoms)
+        {
+            using (var input = new MemoryStream())
+            using (var hash = System.Security.Cryptography.SHA256.Create())
+            {
+                foreach (string atom in atoms)
+                {
+                    byte[] bytes = atom == null ? null : Utf8.GetBytes(atom);
+                    byte[] prefix = Encoding.ASCII.GetBytes(
+                        (bytes == null ? "-1" : bytes.Length.ToString(CultureInfo.InvariantCulture)) + ":");
+                    input.Write(prefix, 0, prefix.Length);
+                    if (bytes != null) input.Write(bytes, 0, bytes.Length);
+                }
+                input.Position = 0;
+                var hex = new StringBuilder(64);
+                foreach (byte value in hash.ComputeHash(input)) hex.Append(value.ToString("x2", CultureInfo.InvariantCulture));
+                return hex.ToString();
+            }
+        }
+
+        internal static string Fingerprint(ReminderSyncEnvelope accepted)
+        {
+            if (accepted == null || accepted.Collection != "reminder_occurrences" ||
+                accepted.SchemaVersion != 1 || accepted.Counter < 1 ||
+                String.IsNullOrWhiteSpace(accepted.DeviceId)) throw new InvalidDataException("Invalid occurrence revision.");
+            ReminderSlotAction action = ReminderSlotAction.Decode(accepted);
+            if (action == null) throw new InvalidDataException("Invalid occurrence action.");
+            return HashAtoms("pockethub-appshelf/occurrence-payload-v1", action.Id, action.Series,
+                action.Original, action.State, action.Effective, action.BaseCounter, action.BaseDevice, action.ChangedLocal);
+        }
+
+        internal static string ObjectName(string spaceId, ReminderSyncEnvelope accepted)
+        {
+            return "audit-" + Key(spaceId, accepted) + ".json";
+        }
+
+        internal static string Key(string spaceId, ReminderSyncEnvelope accepted)
+        {
+            if (!ReminderStore.IsCanonicalAuditSpace(spaceId))
+                throw new InvalidDataException("Invalid reminder space identity.");
+            string fingerprint = Fingerprint(accepted);
+            return HashAtoms("pockethub-appshelf/occurrence-audit-key-v1", spaceId, accepted.RecordId,
+                accepted.Counter.ToString(CultureInfo.InvariantCulture), accepted.DeviceId, fingerprint);
+        }
+    }
+
+    // Read/write representation for an immutable advisory history bundle. The
+    // caller must already hold the exact accepted action and a matching space
+    // binding. Untrusted audit text may never change a schedule or a winner.
+    [DataContract]
+    internal sealed class ReminderOccurrenceAuditBundle
+    {
+        private const int MaxBytes = 8192;
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
+
+        [DataContract]
+        private sealed class Revision
+        {
+            [DataMember(Name = "counter", Order = 1)] public string Counter;
+            [DataMember(Name = "device", Order = 2)] public string Device;
+            [DataMember(Name = "payloadSha256", Order = 3)] public string Fingerprint;
+        }
+
+        [DataMember(Name = "schema", Order = 1)] private int schema;
+        [DataMember(Name = "spaceId", Order = 2)] private string space;
+        [DataMember(Name = "seriesId", Order = 3)] private string series;
+        [DataMember(Name = "occurrenceId", Order = 4)] private string occurrence;
+        [DataMember(Name = "originalSlot", Order = 5)] private string original;
+        [DataMember(Name = "head", Order = 6)] private Revision head;
+        [DataMember(Name = "earlierUnknown", Order = 7)] private bool earlierUnknown;
+        [DataMember(Name = "entries", Order = 8)] private ReminderTimeChange[] entries;
+
+        private static string Minute(string value)
+        {
+            DateTime local;
+            if (!ReminderStore.TryParse(value, out local)) throw new InvalidDataException("Invalid audit deadline.");
+            return ReminderStore.ToValue(local.AddSeconds(-local.Second));
+        }
+
+        internal void Validate(string boundSpace, ReminderSyncEnvelope accepted)
+        {
+            ReminderOccurrenceAuditIdentity.Key(boundSpace, accepted);
+            ReminderSlotAction latest = ReminderSlotAction.Decode(accepted);
+            if (schema != 1 || space != boundSpace || series != latest.Series || occurrence != latest.Id ||
+                original != latest.Original || head == null || head.Device != accepted.DeviceId ||
+                head.Counter != accepted.Counter.ToString(CultureInfo.InvariantCulture) ||
+                head.Fingerprint != ReminderOccurrenceAuditIdentity.Fingerprint(accepted) ||
+                entries == null || entries.Length == 0 || entries.Length > ReminderItem.MaxTimeChanges)
+                throw new InvalidDataException("Audit does not match the accepted occurrence.");
+            string previous = null;
+            foreach (ReminderTimeChange entry in entries)
+            {
+                if (entry == null || !entry.IsValid() || (previous != null && previous != entry.From))
+                    throw new InvalidDataException("Invalid audit fact chain.");
+                previous = entry.To;
+            }
+            if (!earlierUnknown && entries[0].From != original)
+                throw new InvalidDataException("Missing initial audit fact.");
+            // v1 has minute precision for the wire deadline. Preserve author
+            // seconds in the fact, and never derive the reminder from the fact.
+            ReminderTimeChange tail = entries[entries.Length - 1];
+            if ((latest.State != "snoozed" && latest.State != "moved") ||
+                Minute(previous) != latest.Effective || tail.Kind != latest.State)
+                throw new InvalidDataException("The audit does not match the accepted move or snooze head.");
+        }
+
+        internal static ReminderOccurrenceAuditBundle Create(string boundSpace, ReminderSyncEnvelope accepted,
+            ReminderTimeChange[] facts, bool earlierUnknown)
+        {
+            string fingerprint = ReminderOccurrenceAuditIdentity.Fingerprint(accepted);
+            ReminderSlotAction action = ReminderSlotAction.Decode(accepted);
+            var value = new ReminderOccurrenceAuditBundle {
+                schema = 1, space = boundSpace, series = action.Series, occurrence = action.Id,
+                original = action.Original, head = new Revision {
+                    Counter = accepted.Counter.ToString(CultureInfo.InvariantCulture),
+                    Device = accepted.DeviceId, Fingerprint = fingerprint },
+                earlierUnknown = earlierUnknown, entries = facts == null ? null :
+                    Array.ConvertAll(facts, fact => fact == null ? null : fact.SealCapture(null))
+            };
+            value.Validate(boundSpace, accepted);
+            return value;
+        }
+
+        internal string Encode()
+        {
+            using (var output = new MemoryStream())
+            {
+                new DataContractJsonSerializer(typeof(ReminderOccurrenceAuditBundle)).WriteObject(output, this);
+                if (output.Length > MaxBytes) throw new InvalidDataException("Audit object too large.");
+                return Utf8.GetString(output.ToArray());
+            }
+        }
+
+        internal ReminderTimeChange[] Facts { get { return (ReminderTimeChange[])entries.Clone(); } }
+        internal bool EarlierUnknown { get { return earlierUnknown; } }
+
+        private static Dictionary<string,System.Xml.XmlElement> Fields(System.Xml.XmlElement node, params string[] names)
+        {
+            if (node == null || node.GetAttribute("type") != "object")
+                throw new InvalidDataException("Unexpected audit object type.");
+            var fields = new Dictionary<string,System.Xml.XmlElement>(StringComparer.Ordinal);
+            foreach (System.Xml.XmlNode child in node.ChildNodes)
+            {
+                var field = child as System.Xml.XmlElement;
+                if (field == null || Array.IndexOf(names, field.LocalName) < 0 || fields.ContainsKey(field.LocalName))
+                    throw new InvalidDataException("Unexpected or duplicate audit field.");
+                fields.Add(field.LocalName, field);
+            }
+            if (fields.Count != names.Length) throw new InvalidDataException("Missing audit field.");
+            return fields;
+        }
+
+        private static string Primitive(System.Xml.XmlElement field, string type)
+        {
+            if (field.GetAttribute("type") != type) throw new InvalidDataException("Unexpected audit field type.");
+            return field.InnerText;
+        }
+
+        internal static ReminderOccurrenceAuditBundle Decode(string json, string boundSpace, ReminderSyncEnvelope accepted)
+        {
+            if (String.IsNullOrWhiteSpace(json) || json.Length > MaxBytes)
+                throw new InvalidDataException("Invalid audit object size.");
+            byte[] bytes = Utf8.GetBytes(json);
+            if (bytes.Length > MaxBytes) throw new InvalidDataException("Invalid audit object size.");
+            var doc = new System.Xml.XmlDocument { XmlResolver = null };
+            var quotas = new System.Xml.XmlDictionaryReaderQuotas {
+                MaxDepth = 8, MaxStringContentLength = 2048, MaxArrayLength = ReminderItem.MaxTimeChanges,
+                MaxNameTableCharCount = 1024, MaxBytesPerRead = 4096 };
+            using (var reader = JsonReaderWriterFactory.CreateJsonReader(bytes, quotas)) doc.Load(reader);
+            var root = Fields(doc.DocumentElement, "schema", "spaceId", "seriesId", "occurrenceId", "originalSlot",
+                "head", "earlierUnknown", "entries");
+            var revision = Fields(root["head"], "counter", "device", "payloadSha256");
+            if (Primitive(root["schema"], "number") != "1" || root["entries"].GetAttribute("type") != "array" ||
+                root["entries"].ChildNodes.Count > ReminderItem.MaxTimeChanges)
+                throw new InvalidDataException("Unsupported reminder audit schema.");
+            string prefix = Primitive(root["earlierUnknown"], "boolean");
+            if (prefix != "true" && prefix != "false") throw new InvalidDataException("Invalid audit prefix flag.");
+            var facts = new List<ReminderTimeChange>();
+            foreach (System.Xml.XmlNode child in root["entries"].ChildNodes)
+            {
+                var fact = Fields(child as System.Xml.XmlElement, "kind", "fromLocal", "toLocal", "changedLocal");
+                facts.Add(new ReminderTimeChange(Primitive(fact["kind"], "string"),
+                    Primitive(fact["fromLocal"], "string"), Primitive(fact["toLocal"], "string"),
+                    Primitive(fact["changedLocal"], "string")));
+            }
+            var value = new ReminderOccurrenceAuditBundle {
+                schema = 1, space = Primitive(root["spaceId"], "string"), series = Primitive(root["seriesId"], "string"),
+                occurrence = Primitive(root["occurrenceId"], "string"), original = Primitive(root["originalSlot"], "string"),
+                head = new Revision { Counter = Primitive(revision["counter"], "string"),
+                    Device = Primitive(revision["device"], "string"), Fingerprint = Primitive(revision["payloadSha256"], "string") },
+                earlierUnknown = prefix == "true", entries = facts.ToArray()
+            };
+            value.Validate(boundSpace, accepted);
+            return value;
+        }
+    }
+
+    // A protected adapter is scoped to the audit child of the existing reminder
+    // space. It must independently verify that provider create cannot overwrite.
+    // Never satisfy this contract with an unqualified WebDAV conditional PUT.
+    internal interface IReminderOccurrenceAuditObjectStore
+    {
+        void RequireBound(string spaceId);
+        void RequireProtectedCreate();
+        string ReadIfPresent(string name);
+        void CreateIfAbsent(string name, string content);
+    }
+
+    internal sealed class MailReminderAuditResponse
+    {
+        internal readonly int Status;
+        internal readonly byte[] Body;
+        internal MailReminderAuditResponse(int status,byte[] body)
+        { Status=status; Body=body??new byte[0]; }
+    }
+
+    internal delegate MailReminderAuditResponse MailReminderAuditRequest(string method,Uri url,string authorization,
+        IDictionary<string,string> headers,byte[] body,int maxBytes);
+
+    // Optional provider only. The ordinary reminder transport never constructs
+    // this adapter. Its caller must pin the existing profile generation as well
+    // as the expected space identity; changing accounts invalidates the lease.
+    internal sealed class MailReminderOccurrenceAuditStore : IReminderOccurrenceAuditObjectStore
+    {
+        private const int MaxBytes=8192;
+        private const int MaxMarkerBytes=1024;
+        private static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
+        private static readonly System.Text.RegularExpressions.Regex AuditName=
+            new System.Text.RegularExpressions.Regex(@"\Aaudit-[a-f0-9]{64}\.json\z",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        private readonly Uri root,audit,staging;
+        private readonly string authorization;
+        private readonly Action requireCurrentProfile;
+        private readonly MailReminderAuditRequest http;
+        private readonly CancellationToken cancellation;
+        private readonly object gate=new object();
+        private string boundSpace,writableSpace;
+
+        internal MailReminderOccurrenceAuditStore(string syncRoot,string username,string password,
+            Action requireCurrentProfile,MailReminderAuditRequest request=null,CancellationToken cancellation=default(CancellationToken))
+        {
+            root=ParseRoot(syncRoot);
+            if(String.IsNullOrWhiteSpace(username)||username.IndexOf(':')>=0||
+                username.IndexOfAny(new[] { '\r','\n','\0' })>=0||String.IsNullOrEmpty(password)||
+                password.IndexOfAny(new[] { '\r','\n','\0' })>=0||requireCurrentProfile==null)
+                throw new InvalidDataException("An existing Mail reminder profile and generation guard are required.");
+            authorization="Basic "+Convert.ToBase64String(Utf8.GetBytes(username+":"+password));
+            this.requireCurrentProfile=requireCurrentProfile;
+            this.cancellation=cancellation;
+            http=request??SendHttp;
+            audit=At(root,ReminderOccurrenceAuditIdentity.FolderName+"/");
+            staging=At(audit,"audit-stage-v1/");
+        }
+
+        internal static Uri ParseRoot(string value)
+        {
+            Uri parsed;
+            if(String.IsNullOrWhiteSpace(value)||value!=value.Trim()||value.IndexOfAny(new[] { '\\','?','#','\r','\n','\0' })>=0||
+                !Uri.TryCreate(value,UriKind.Absolute,out parsed)||parsed.Scheme!=Uri.UriSchemeHttps||
+                parsed.Host!="webdav.cloud.mail.ru"||parsed.Port!=443||!String.IsNullOrEmpty(parsed.UserInfo)||
+                !String.IsNullOrEmpty(parsed.Query)||!String.IsNullOrEmpty(parsed.Fragment)||parsed.AbsolutePath=="/")
+                throw new InvalidDataException("A named HTTPS Mail reminder folder is required.");
+            int authority=value.IndexOf("://",StringComparison.Ordinal)+3;
+            int firstSlash=value.IndexOf('/',authority);
+            if(firstSlash<0||value.Substring(authority,firstSlash-authority).IndexOf('@')>=0)
+                throw new InvalidDataException("Unsafe Mail reminder authority.");
+            string[] parts=value.Substring(firstSlash+1).TrimEnd('/').Split('/');
+            foreach(string part in parts)
+            {
+                string decoded=Uri.UnescapeDataString(part);
+                if(decoded.Length==0||decoded=="."||decoded==".."||
+                    decoded.IndexOfAny(new[] { '/','\\','%','\r','\n','\0' })>=0)
+                    throw new InvalidDataException("Unsafe Mail reminder folder path.");
+            }
+            return new Uri(parsed.GetLeftPart(UriPartial.Path).TrimEnd('/')+"/",UriKind.Absolute);
+        }
+
+        private static Uri At(Uri parent,string leaf) { return new Uri(parent,leaf); }
+
+        private Uri AuditObject(string name)
+        {
+            if(name==null||!AuditName.IsMatch(name)) throw new InvalidDataException("Invalid occurrence audit object name.");
+            return At(audit,name);
+        }
+
+        internal static string MarkerSpace(byte[] bytes)
+        {
+            if(bytes.Length==0||bytes.Length>MaxMarkerBytes) throw new InvalidDataException("Invalid reminder space marker.");
+            // Match the existing v1 marker without accepting duplicated or coerced fields.
+            var doc=new System.Xml.XmlDocument { XmlResolver=null };
+            var quotas=new System.Xml.XmlDictionaryReaderQuotas {
+                MaxDepth=4,MaxStringContentLength=128,MaxArrayLength=4,MaxNameTableCharCount=512,MaxBytesPerRead=1024 };
+            using(var reader=JsonReaderWriterFactory.CreateJsonReader(bytes,quotas)) doc.Load(reader);
+            var rootNode=doc.DocumentElement;
+            if(rootNode==null||rootNode.GetAttribute("type")!="object"||rootNode.ChildNodes.Count!=2)
+                throw new InvalidDataException("Invalid reminder space marker.");
+            string id=null; bool versionSeen=false;
+            foreach(System.Xml.XmlNode node in rootNode.ChildNodes)
+            {
+                var field=node as System.Xml.XmlElement;
+                if(field!=null&&field.LocalName=="spaceId"&&field.GetAttribute("type")=="string"&&id==null)
+                    id=field.InnerText;
+                else if(field!=null&&field.LocalName=="schemaVersion"&&field.GetAttribute("type")=="number"&&
+                    field.InnerText=="1"&&!versionSeen) versionSeen=true;
+                else throw new InvalidDataException("Invalid reminder space marker field.");
+            }
+            if(!versionSeen||!ReminderStore.IsCanonicalAuditSpace(id)) throw new InvalidDataException("Invalid reminder space marker.");
+            return id;
+        }
+
+        private void VerifySpace(string space)
+        {
+            if(!ReminderStore.IsCanonicalAuditSpace(space)) throw new InvalidDataException("Invalid reminder space binding.");
+            try
+            {
+                var response=Request("GET",At(root,ReminderSyncSpace.ObjectName),null,null,MaxMarkerBytes);
+                if(response.Status!=200||MarkerSpace(response.Body)!=space)
+                    throw new IOException("Mail reminder space identity changed.");
+            }
+            catch
+            {
+                boundSpace=null; writableSpace=null;
+                throw;
+            }
+        }
+
+        public void RequireBound(string spaceId)
+        {
+            lock(gate)
+            {
+                if(boundSpace!=spaceId) writableSpace=null;
+                VerifySpace(spaceId);
+                boundSpace=spaceId;
+            }
+        }
+
+        private string RequireRetainedSpace()
+        {
+            string space=boundSpace;
+            VerifySpace(space);
+            return space;
+        }
+
+        public void RequireProtectedCreate()
+        {
+            lock(gate)
+            {
+                string space=RequireRetainedSpace();
+                if(writableSpace==space) return;
+                RequireStatus(Request("MKCOL",audit),201,405);
+                RequireStatus(Request("MKCOL",staging),201,405);
+                Uri target=At(audit,"probe-"+Guid.NewGuid().ToString("D")+".dat");
+                byte[] first=Utf8.GetBytes("audit-first-"+Guid.NewGuid().ToString("D"));
+                byte[] second=Utf8.GetBytes("audit-second-"+Guid.NewGuid().ToString("D"));
+                bool targetOwned=false;
+                try
+                {
+                    VerifySpace(space);
+                    if(ReadRaw(target,MaxBytes)!=null||!Move(first,target,space)||!Same(ReadRaw(target,MaxBytes),first))
+                        throw new IOException("Mail did not confirm audit create-only capability.");
+                    targetOwned=true;
+                    if(Move(second,target,space)||!Same(ReadRaw(target,MaxBytes),first))
+                        throw new IOException("Mail did not preserve the existing audit probe.");
+                    VerifySpace(space);
+                }
+                finally
+                {
+                    if(targetOwned) TryCleanupOwned(target,space,first,second);
+                }
+                VerifySpace(space);
+                boundSpace=space;
+                writableSpace=space;
+            }
+        }
+
+        public string ReadIfPresent(string name)
+        {
+            Uri target=AuditObject(name);
+            lock(gate)
+            {
+                string space=RequireRetainedSpace();
+                byte[] bytes=ReadRaw(target,MaxBytes);
+                VerifySpace(space);
+                return bytes==null?null:Utf8.GetString(bytes);
+            }
+        }
+
+        public void CreateIfAbsent(string name,string content)
+        {
+            Uri target=AuditObject(name);
+            if(String.IsNullOrEmpty(content)||content.Length>MaxBytes) throw new InvalidDataException("Audit document too large.");
+            byte[] body=Utf8.GetBytes(content);
+            if(body.Length>MaxBytes) throw new InvalidDataException("Audit document too large.");
+            lock(gate)
+            {
+                string space=RequireRetainedSpace();
+                if(writableSpace!=space) throw new IOException("Mail audit create-only capability is not proven for this space.");
+                byte[] existing=ReadRaw(target,MaxBytes);
+                if(existing!=null)
+                {
+                    if(!Same(existing,body)) throw new IOException("Mail audit object already exists with different bytes.");
+                    VerifySpace(space);
+                    return;
+                }
+                Move(body,target,space);
+                VerifySpace(space);
+                if(!Same(ReadRaw(target,MaxBytes),body)) throw new IOException("Mail audit readback does not match.");
+                VerifySpace(space);
+            }
+        }
+
+        private bool Move(byte[] contents,Uri target,string space)
+        {
+            Uri source=At(staging,"stage-"+Guid.NewGuid().ToString("D")+".dat");
+            VerifySpace(space);
+            // Even a provider that ignores If-None-Match can only touch this
+            // unpredictable disposable source, never an audit destination.
+            if(ReadRaw(source,MaxBytes)!=null) throw new IOException("Mail audit staging name is unexpectedly occupied.");
+            bool uploaded=false,moved=false;
+            try
+            {
+                RequireStatus(Request("PUT",source,new Dictionary<string,string> { { "If-None-Match","*" } },contents),201);
+                uploaded=true;
+                if(!Same(ReadRaw(source,MaxBytes),contents)) throw new IOException("Mail audit staging readback does not match.");
+                VerifySpace(space);
+                var headers=new Dictionary<string,string> { { "Destination",target.AbsoluteUri },{ "Overwrite","F" } };
+                var response=Request("MOVE",source,headers);
+                RequireStatus(response,201,412);
+                moved=response.Status==201;
+                return moved;
+            }
+            finally
+            {
+                if(uploaded&&!moved) TryCleanupOwned(source,space,contents);
+            }
+        }
+
+        private void TryCleanupOwned(Uri item,string space,params byte[][] expected)
+        {
+            try
+            {
+                VerifySpace(space);
+                byte[] found=ReadRaw(item,MaxBytes);
+                if(Array.Exists(expected,candidate=>Same(candidate,found)))
+                    RequireStatus(Request("DELETE",item),200,204,404);
+            }
+            catch(InvalidDataException) { }
+            catch(IOException) { }
+            catch(System.Xml.XmlException) { }
+            catch(WebException) { }
+            // A leftover random staging/probe filename cannot match any audit
+            // event. Never delete a real event or a name with unverified bytes.
+        }
+
+        private byte[] ReadRaw(Uri url,int limit)
+        {
+            MailReminderAuditResponse response=Request("GET",url,null,null,limit);
+            if(response.Status==404) return null;
+            RequireStatus(response,200);
+            return response.Body;
+        }
+
+        private static bool Same(byte[] a,byte[] b)
+        {
+            if(a==null||b==null||a.Length!=b.Length) return false;
+            for(int i=0;i<a.Length;i++) if(a[i]!=b[i]) return false;
+            return true;
+        }
+
+        private static void RequireStatus(MailReminderAuditResponse response,params int[] allowed)
+        {
+            if(Array.IndexOf(allowed,response.Status)<0) throw new IOException("Unexpected Mail audit response.");
+        }
+
+        private void CheckGeneration()
+        {
+            cancellation.ThrowIfCancellationRequested();
+            try { requireCurrentProfile(); }
+            catch(InvalidOperationException) { throw new IOException("The reminder profile lease expired."); }
+        }
+
+        private MailReminderAuditResponse Request(string method,Uri uri,IDictionary<string,string> headers=null,
+            byte[] body=null,int maxBytes=0)
+        {
+            if(uri.Scheme!=Uri.UriSchemeHttps||uri.Host!=root.Host||uri.Port!=root.Port||
+                !String.IsNullOrEmpty(uri.UserInfo)||!String.IsNullOrEmpty(uri.Query)||!String.IsNullOrEmpty(uri.Fragment)||
+                !uri.AbsolutePath.StartsWith(root.AbsolutePath,StringComparison.Ordinal))
+                throw new InvalidDataException("Mail audit request escaped the existing profile folder.");
+            CheckGeneration();
+            if(headers==null) headers=new Dictionary<string,string>(StringComparer.Ordinal);
+            headers.Add("Cache-Control","no-cache");
+            var response=http(method,uri,authorization,headers,body,maxBytes);
+            CheckGeneration();
+            if(response==null||(maxBytes>0&&response.Body.Length>maxBytes))
+                throw new InvalidDataException("Invalid Mail audit response size.");
+            return response;
+        }
+
+        private MailReminderAuditResponse SendHttp(string method,Uri uri,string authorization,
+            IDictionary<string,string> headers,byte[] data,int maxBytes)
+        {
+            return SendProtectedHttp(method,uri,authorization,headers,data,maxBytes,cancellation);
+        }
+
+        internal static MailReminderAuditResponse SendProtectedHttp(string method,Uri uri,string authorization,
+            IDictionary<string,string> headers,byte[] data,int maxBytes,CancellationToken cancellation)
+        {
+            NetworkTls.Configure();
+            var request=(HttpWebRequest)WebRequest.Create(uri);
+            request.Method=method; request.AllowAutoRedirect=false;
+            request.Timeout=15000; request.ReadWriteTimeout=15000;
+            request.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+            request.Headers.Add("Authorization",authorization);
+            foreach(var header in headers) request.Headers.Add(header.Key,header.Value);
+            // Abort a real blocked HTTP operation when the optional pass ends;
+            // a synthetic adapter is still post-checked before using its result.
+            using(cancellation.Register(delegate { request.Abort(); }))
+            try
+            {
+                if(data!=null)
+                {
+                    request.ContentType="application/octet-stream"; request.ContentLength=data.Length;
+                    using(var stream=request.GetRequestStream()) stream.Write(data,0,data.Length);
+                }
+                using(var response=(HttpWebResponse)request.GetResponse())
+                {
+                    int status=(int)response.StatusCode;
+                    if(method!="GET"||status!=200) return new MailReminderAuditResponse(status,null);
+                    if(maxBytes<1||response.ContentLength>maxBytes) throw new InvalidDataException("Mail protected response too large.");
+                    using(var stream=response.GetResponseStream())
+                    using(var read=new MemoryStream())
+                    {
+                        var buffer=new byte[4096];
+                        int count;
+                        while((count=stream.Read(buffer,0,Math.Min(buffer.Length,maxBytes+1-(int)read.Length)))>0)
+                        {
+                            read.Write(buffer,0,count);
+                            if(read.Length>maxBytes) throw new InvalidDataException("Mail protected response too large.");
+                        }
+                        return new MailReminderAuditResponse(status,read.ToArray());
+                    }
+                }
+            }
+            catch(WebException failure)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var response=failure.Response as HttpWebResponse;
+                if(response==null) throw new IOException("Mail protected network request failed.");
+                using(response) return new MailReminderAuditResponse((int)response.StatusCode,null);
+            }
+        }
+    }
+
+    // Authoritative Mail.ru WebDAV only. A fresh sacrificial same-root MOVE
+    // collision proves create-only semantics; only disposable sources get PUT.
+    // Keep v1 visible objects and legacy inventory exactly as before.
+    internal sealed class ProtectedMailReminderWriter
+    {
+        private const int Limit=1024*1024;
+        private const int MarkerLimit=1024;
+        private static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
+        private readonly Uri root,stage,marker;
+        private readonly string auth;
+        private readonly Func<long> requirePersisted;
+        private readonly MailReminderAuditRequest http;
+        // The app has one saved reminder connection. Keep one bounded,
+        // credential-free qualification; rebuilding a client for a routine
+        // sync must not repeatedly create remote probe files.
+        private static readonly object QualificationGate=new object();
+        private static string lastScope,lastSpace;
+        private static long lastEpoch;
+        private static bool lastRejected;
+        private readonly string scope;
+        private bool proven;
+        private string provenSpace;
+        private long provenEpoch;
+
+        internal ProtectedMailReminderWriter(Uri exactReadRoot,string auth,Func<long> check,
+            MailReminderAuditRequest request,string profile)
+        {
+            root=exactReadRoot;
+            stage=new Uri(root,"reminder-stage-v1/");
+            marker=new Uri(root,ReminderSyncSpace.ObjectName);
+            this.auth=auth;
+            scope=profile==null?null:profile+"\n"+root.AbsoluteUri;
+            if(check==null) throw new IOException("A saved Mail reminder connection is required for writes.");
+            requirePersisted=check;
+            http=request??delegate(string method,Uri uri,string token,IDictionary<string,string> headers,byte[] bytes,int cap) {
+                return MailReminderOccurrenceAuditStore.SendProtectedHttp(method,uri,token,headers,bytes,cap,
+                    default(CancellationToken));
+            };
+        }
+
+        internal void Create(string name,string content,string expected)
+        {
+            bool isMarker=name==ReminderSyncSpace.ObjectName;
+            if(!isMarker&&!ReminderSyncWire.IsChangeName(name)) throw new InvalidDataException("Invalid sync object name.");
+            if(!isMarker&&expected==null) throw new IOException("An exact Mail reminder space must be confirmed before writing.");
+            byte[] body=Utf8.GetBytes(content);
+            int cap=isMarker?MarkerLimit:Limit;
+            if(body.Length==0||body.Length>cap) throw new InvalidDataException("Sync object is too large.");
+            string proposed=isMarker?MailReminderOccurrenceAuditStore.MarkerSpace(body):expected;
+            if(isMarker&&expected!=null&&expected!=proposed) throw new IOException("The Mail reminder space cannot be replaced.");
+            long epoch=requirePersisted();
+            Uri target=isMarker?marker:new Uri(root,Uri.EscapeDataString(name));
+
+            byte[] existing=Read(target,cap,epoch);
+            if(existing!=null)
+            {
+                if(!Equal(body,existing)) throw new IOException("The immutable Mail reminder object already differs.");
+                RequireMarker(proposed,epoch);
+                return;
+            }
+            string before=isMarker?null:expected;
+            RequireMarker(before,epoch);
+            EnsureProtection(before,epoch);
+            RequireMarker(before,epoch);
+            MoveExact(body,target,cap,before,epoch,false,false);
+            RequireMarker(proposed,epoch);
+        }
+
+        private void RequireMarker(string expected,long epoch)
+        {
+            byte[] bytes=Read(marker,MarkerLimit,epoch);
+            if((bytes==null?null:MailReminderOccurrenceAuditStore.MarkerSpace(bytes))!=expected)
+                throw new IOException("The Mail reminder space changed or is missing.");
+        }
+
+        private void EnsureProtection(string space,long epoch)
+        {
+            if(proven&&provenEpoch==epoch&&provenSpace==space) return;
+            if(scope!=null)
+            {
+                lock(QualificationGate)
+                {
+                    if(lastScope==scope&&lastEpoch==epoch&&lastSpace==space)
+                    {
+                        if(lastRejected) throw new IOException("Mail did not preserve the previous reminder probe.");
+                        provenEpoch=epoch; provenSpace=space; proven=true;
+                        return;
+                    }
+                }
+            }
+            try { Prove(space,epoch); }
+            catch(ReminderMailOverwriteNotProtectedException)
+            {
+                Remember(space,epoch,true);
+                throw;
+            }
+            Remember(space,epoch,false);
+        }
+
+        private sealed class ReminderMailOverwriteNotProtectedException : IOException
+        {
+            internal ReminderMailOverwriteNotProtectedException() : base("Mail did not preserve the existing reminder probe.") { }
+        }
+
+        private void Remember(string space,long epoch,bool rejected)
+        {
+            if(scope==null) return;
+            lock(QualificationGate)
+            {
+                lastScope=scope; lastSpace=space; lastEpoch=epoch; lastRejected=rejected;
+            }
+        }
+
+        private void Prove(string space,long epoch)
+        {
+            proven=false;
+            RequireStatus(Request("MKCOL",stage,epoch),201,405);
+            Uri target=new Uri(root,"reminder-probe-"+Guid.NewGuid().ToString("N")+".dat");
+            byte[] first=Utf8.GetBytes(Guid.NewGuid().ToString("D")),second=Utf8.GetBytes(Guid.NewGuid().ToString("D"));
+            if(Read(target,MarkerLimit,epoch)!=null) throw new IOException("The Mail reminder probe is occupied.");
+            MoveExact(first,target,MarkerLimit,space,epoch,true,false);
+            MoveExact(second,target,MarkerLimit,space,epoch,true,true,first);
+            RequireMarker(space,epoch);
+            provenEpoch=epoch; provenSpace=space; proven=true;
+            // Testing DELETE against an unqualified provider would itself risk
+            // deleting a replacement after readback. Leave random proof scratch;
+            // it is never a valid authoritative name or enumerated as a record.
+        }
+
+        private void MoveExact(byte[] body,Uri target,int cap,string space,long epoch,bool probe,bool collision,
+            byte[] retained=null)
+        {
+            Uri source=new Uri(stage,"stage-"+Guid.NewGuid().ToString("N")+".dat");
+            if(Read(source,cap,epoch)!=null) throw new IOException("The Mail reminder staging name is occupied.");
+            RequireStatus(Request("PUT",source,epoch,
+                new Dictionary<string,string> { { "If-None-Match","*" } },body),201);
+            if(!Equal(body,Read(source,cap,epoch))) throw new IOException("The Mail reminder staging readback differs.");
+            RequireMarker(space,epoch);
+            MailReminderAuditResponse moved;
+            try
+            {
+                moved=Request("MOVE",source,epoch,new Dictionary<string,string> {
+                    { "Destination",target.AbsoluteUri }, { "Overwrite","F" }
+                });
+            }
+            catch(IOException)
+            {
+                // A timeout may occur after the server committed. Never
+                // retry by direct PUT or treat uncertain probe as proven.
+                if(probe||!Equal(body,Read(target,cap,epoch))) throw;
+                return;
+            }
+            if(collision)
+            {
+                byte[] readback=Read(target,cap,epoch);
+                if(moved.Status!=412||!Equal(retained,readback))
+                {
+                    if(moved.Status==200||moved.Status==201||moved.Status==204||
+                        (readback!=null&&!Equal(retained,readback)))
+                        throw new ReminderMailOverwriteNotProtectedException();
+                    throw new IOException("Mail did not confirm the reminder probe collision.");
+                }
+            }
+            else
+            {
+                RequireStatus(moved,probe?new[] { 201 }:new[] { 201,412 });
+                if(!Equal(body,Read(target,cap,epoch)))
+                    throw new IOException("The Mail reminder destination readback differs.");
+            }
+        }
+
+        private byte[] Read(Uri target,int cap,long epoch)
+        {
+            var result=Request("GET",target,epoch,null,null,cap);
+            if(result.Status==404) return null;
+            RequireStatus(result,200);
+            return result.Body;
+        }
+
+        private MailReminderAuditResponse Request(string method,Uri target,long epoch,
+            IDictionary<string,string> headers=null,byte[] body=null,int cap=0)
+        {
+            if(requirePersisted()!=epoch) throw new IOException("The saved Mail reminder connection changed.");
+            if(target.Scheme!=Uri.UriSchemeHttps||target.Host!=root.Host||target.Port!=443||
+                !target.AbsolutePath.StartsWith(root.AbsolutePath,StringComparison.Ordinal))
+                throw new InvalidDataException("Invalid Mail reminder target.");
+            if(headers==null) headers=new Dictionary<string,string>();
+            headers.Add("Cache-Control","no-cache");
+            var result=http(method,target,auth,headers,body,cap);
+            if(requirePersisted()!=epoch) throw new IOException("The saved Mail reminder connection changed.");
+            if(result==null||(cap>0&&result.Body.Length>cap)) throw new InvalidDataException("Invalid Mail reminder response size.");
+            return result;
+        }
+
+        private static void RequireStatus(MailReminderAuditResponse result,params int[] statuses)
+        {
+            if(Array.IndexOf(statuses,result.Status)<0)
+                throw new IOException("Mail did not confirm protected reminder writing (HTTP "+result.Status+").");
+        }
+
+        private static bool Equal(byte[] left,byte[] right)
+        {
+            if(left==null||right==null||left.Length!=right.Length) return false;
+            for(int i=0;i<left.Length;i++) if(left[i]!=right[i]) return false;
+            return true;
+        }
+    }
+
+    internal enum ReminderAuditOutcome { Unavailable, Stale, Missing, Stored, Attached }
+
+    internal sealed class ReminderOccurrenceAuditExchange
+    {
+        private readonly IReminderOccurrenceAuditObjectStore objects;
+
+        internal ReminderOccurrenceAuditExchange(IReminderOccurrenceAuditObjectStore objects)
+        {
+            if (objects == null) throw new ArgumentNullException("objects");
+            this.objects = objects;
+        }
+
+        // isAccepted must check the exact still-current v1 envelope in the
+        // confirmed local profile and its cloud receipt (not a pending edit).
+        internal ReminderAuditOutcome Publish(string spaceId, string localDeviceId, ReminderSyncEnvelope accepted,
+            ReminderTimeChange[] facts, bool earlierUnknown, Func<ReminderSyncEnvelope,bool> isAccepted)
+        {
+            if (accepted == null || accepted.DeviceId != localDeviceId || isAccepted == null)
+                return ReminderAuditOutcome.Stale;
+            try
+            {
+                if (!isAccepted(accepted) || facts == null || facts.Length == 0 ||
+                    Array.Exists(facts, fact => fact == null || fact.IsNewCapture || fact.CaptureSpace != spaceId))
+                    return ReminderAuditOutcome.Stale;
+                string name = ReminderOccurrenceAuditIdentity.ObjectName(spaceId, accepted);
+                var bundle = ReminderOccurrenceAuditBundle.Create(spaceId, accepted, facts, earlierUnknown);
+                string text = bundle.Encode();
+                objects.RequireBound(spaceId);
+                string previous = objects.ReadIfPresent(name);
+                if (previous == null)
+                {
+                    objects.RequireProtectedCreate();
+                    objects.RequireBound(spaceId);
+                    if (!isAccepted(accepted)) return ReminderAuditOutcome.Stale;
+                    objects.CreateIfAbsent(name, text);
+                }
+                objects.RequireBound(spaceId);
+                string receipt = objects.ReadIfPresent(name);
+                if (!String.Equals(receipt, text, StringComparison.Ordinal)) return ReminderAuditOutcome.Unavailable;
+                objects.RequireBound(spaceId);
+                return isAccepted(accepted) ? ReminderAuditOutcome.Stored : ReminderAuditOutcome.Stale;
+            }
+            catch (InvalidDataException) { return ReminderAuditOutcome.Unavailable; }
+            catch (IOException) { return ReminderAuditOutcome.Unavailable; }
+            catch (System.Xml.XmlException) { return ReminderAuditOutcome.Unavailable; }
+            catch (SerializationException) { return ReminderAuditOutcome.Unavailable; }
+            catch (EncoderFallbackException) { return ReminderAuditOutcome.Unavailable; }
+            catch (DecoderFallbackException) { return ReminderAuditOutcome.Unavailable; }
+            catch (WebException) { return ReminderAuditOutcome.Unavailable; }
+        }
+
+        // attachAccepted is a single local CAS. It must recheck the space, exact
+        // current accepted envelope, same occurrence and no newer local action;
+        // it may persist only the advisory facts, never touch the scheduler.
+        internal ReminderAuditOutcome Pull(string spaceId, ReminderSyncEnvelope accepted,
+            Func<ReminderSyncEnvelope,ReminderOccurrenceAuditBundle,bool> attachAccepted)
+        {
+            if (accepted == null || attachAccepted == null) return ReminderAuditOutcome.Stale;
+            try
+            {
+                string name = ReminderOccurrenceAuditIdentity.ObjectName(spaceId, accepted);
+                objects.RequireBound(spaceId);
+                string text = objects.ReadIfPresent(name);
+                if (text == null) return ReminderAuditOutcome.Missing;
+                var bundle = ReminderOccurrenceAuditBundle.Decode(text, spaceId, accepted);
+                objects.RequireBound(spaceId);
+                return attachAccepted(accepted, bundle) ? ReminderAuditOutcome.Attached : ReminderAuditOutcome.Stale;
+            }
+            catch (InvalidDataException) { return ReminderAuditOutcome.Unavailable; }
+            catch (IOException) { return ReminderAuditOutcome.Unavailable; }
+            catch (System.Xml.XmlException) { return ReminderAuditOutcome.Unavailable; }
+            catch (SerializationException) { return ReminderAuditOutcome.Unavailable; }
+            catch (EncoderFallbackException) { return ReminderAuditOutcome.Unavailable; }
+            catch (DecoderFallbackException) { return ReminderAuditOutcome.Unavailable; }
+            catch (WebException) { return ReminderAuditOutcome.Unavailable; }
+        }
+    }
+
+    internal sealed class ReminderOccurrenceAuditCandidate
+    {
+        internal ReminderSyncEnvelope Head;
+        internal string LocalDevice;
+        internal ReminderTimeChange[] Authored;
+        internal bool EarlierUnknown;
+    }
+
+    internal sealed class ReminderOccurrenceAuditPage
+    {
+        internal readonly List<ReminderOccurrenceAuditCandidate> Items=new List<ReminderOccurrenceAuditCandidate>();
+        internal string NextCursor;
+    }
+
+    // A future host can inject one per authenticated profile generation. Nothing
+    // is constructed by default and no sidecar outcome is part of the v1 result.
+    internal sealed class ReminderOccurrenceAuditCoordinator
+    {
+        internal const int MaxEligible=4, MaxScanned=32;
+        private readonly Func<string,Action,CancellationToken,IReminderOccurrenceAuditObjectStore> factory;
+        private readonly Action requireProfile;
+        private readonly CancellationToken lifetime;
+        private readonly int budgetMs;
+        private int running;
+        private string cursorSpace,cursor;
+        internal System.Threading.Tasks.Task LastAttempt { get; private set; }
+
+        internal ReminderOccurrenceAuditCoordinator(
+            Func<string,Action,CancellationToken,IReminderOccurrenceAuditObjectStore> factory,
+            Action requireProfile,CancellationToken lifetime=default(CancellationToken),int budgetMs=2000)
+        {
+            if(factory==null||requireProfile==null) throw new ArgumentNullException();
+            if(budgetMs<1||budgetMs>3000) throw new ArgumentOutOfRangeException("budgetMs");
+            this.factory=factory; this.requireProfile=requireProfile; this.lifetime=lifetime; this.budgetMs=budgetMs;
+        }
+
+        internal void Queue(string space,
+            Func<string,Action,ReminderOccurrenceAuditPage> readPage,
+            Func<ReminderSyncEnvelope,Action,bool> isAccepted,
+            Func<ReminderSyncEnvelope,ReminderOccurrenceAuditBundle,Action,bool> attach,
+            Func<ReminderOccurrenceAuditCandidate,Action,bool> canPublishReceipt)
+        {
+            if(lifetime.IsCancellationRequested||Interlocked.CompareExchange(ref running,1,0)!=0) return;
+            CancellationTokenSource deadline=null;
+            try
+            {
+                deadline=CancellationTokenSource.CreateLinkedTokenSource(lifetime,CancellationToken.None);
+                deadline.CancelAfter(budgetMs);
+                var owned=deadline;
+                LastAttempt=System.Threading.Tasks.Task.Factory.StartNew(delegate {
+                    try
+                    {
+                        Action check=delegate {
+                            owned.Token.ThrowIfCancellationRequested();
+                            requireProfile();
+                            owned.Token.ThrowIfCancellationRequested();
+                        };
+                        check();
+                        if(cursorSpace!=space) { cursorSpace=space; cursor=null; }
+                        var page=readPage(cursor,check);
+                        check();
+                        if(page==null) return;
+                        cursor=page.NextCursor;
+                        if(page.Items.Count==0) return;
+                        var objects=factory(space,check,owned.Token);
+                        check();
+                        if(objects==null) return;
+                        var exchange=new ReminderOccurrenceAuditExchange(new GuardedObjects(objects,check));
+                        for(int i=0;i<Math.Min(MaxEligible,page.Items.Count);i++)
+                        {
+                            check();
+                            var candidate=page.Items[i];
+                            if(!isAccepted(candidate.Head,check)) continue;
+                            bool canPublish=candidate.Authored!=null&&candidate.Authored.Length>0&&
+                                canPublishReceipt(candidate,check);
+                            for(int attempt=0;attempt<2;attempt++)
+                            {
+                                check();
+                                ReminderAuditOutcome outcome;
+                                if(canPublish)
+                                    outcome=exchange.Publish(space,candidate.LocalDevice,candidate.Head,candidate.Authored,
+                                        candidate.EarlierUnknown,head=>isAccepted(head,check)&&canPublishReceipt(candidate,check));
+                                else
+                                    outcome=exchange.Pull(space,candidate.Head,(head,bundle)=>attach(head,bundle,check));
+                                if(outcome!=ReminderAuditOutcome.Unavailable) break;
+                            }
+                        }
+                    }
+                    catch(Exception)
+                    {
+                        // Optional work cannot fail an authoritative pass or
+                        // change its outbox/status, even if a factory misbehaves.
+                    }
+                    finally { owned.Dispose(); Interlocked.Exchange(ref running,0); }
+                },CancellationToken.None,System.Threading.Tasks.TaskCreationOptions.DenyChildAttach,
+                    System.Threading.Tasks.TaskScheduler.Default);
+            }
+            catch(Exception)
+            {
+                if(deadline!=null) deadline.Dispose();
+                Interlocked.Exchange(ref running,0);
+            }
+        }
+
+        private sealed class GuardedObjects : IReminderOccurrenceAuditObjectStore
+        {
+            private readonly IReminderOccurrenceAuditObjectStore inner;
+            private readonly Action check;
+            internal GuardedObjects(IReminderOccurrenceAuditObjectStore inner,Action check)
+            { this.inner=inner; this.check=check; }
+            public void RequireBound(string space) { check(); inner.RequireBound(space); check(); }
+            public void RequireProtectedCreate() { check(); inner.RequireProtectedCreate(); check(); }
+            public string ReadIfPresent(string name) { check(); string text=inner.ReadIfPresent(name); check(); return text; }
+            public void CreateIfAbsent(string name,string content) { check(); inner.CreateIfAbsent(name,content); check(); }
+        }
+    }
+
     internal sealed class ReminderImmutableSyncTransport
     {
         private readonly IReminderSyncObjectStore store;
@@ -1630,6 +2695,20 @@ namespace AppShelf
         private readonly IReminderSyncObjectStore store;
         internal ReminderSyncSpaceStore(IReminderSyncObjectStore store) { this.store = store; }
 
+        internal bool CanWrite
+        {
+            get
+            {
+                var webdav=store as ReminderWebDavObjectStore;
+                return webdav==null||webdav.CanWriteReminderObjects;
+            }
+        }
+
+        internal void RequireWritableFolder()
+        {
+            if(!CanWrite) throw new ReminderMailReadOnlyRootException();
+        }
+
         internal ReminderSyncSpace Inspect()
         {
             var names = store.ListNames();
@@ -1639,13 +2718,19 @@ namespace AppShelf
 
         internal ReminderSyncSpace Confirm(ReminderSyncSpace expected)
         {
+            RequireWritableFolder();
             var current = Inspect();
             if (!Same(current, expected)) throw new IOException("Cloud space changed; preview again.");
-            if (current != null) return current;
+            if (current != null)
+            {
+                Pin(current.SpaceId);
+                return current;
+            }
             var proposed = new ReminderSyncSpace { SpaceId = Guid.NewGuid().ToString("D") };
             store.CreateIfAbsent(ReminderSyncSpace.ObjectName, proposed.Encode());
             var confirmed = ReminderSyncSpace.Decode(store.Read(ReminderSyncSpace.ObjectName));
             if (!Same(confirmed, proposed)) throw new IOException("Cloud space was connected elsewhere; preview again.");
+            Pin(confirmed.SpaceId);
             return confirmed;
         }
 
@@ -1654,6 +2739,13 @@ namespace AppShelf
             var current = Inspect();
             if (current == null || !String.Equals(current.SpaceId, spaceId, StringComparison.Ordinal))
                 throw new IOException("Cloud space identity changed or is missing.");
+            Pin(spaceId);
+        }
+
+        private void Pin(string spaceId)
+        {
+            var webdav=store as ReminderWebDavObjectStore;
+            if(webdav!=null) webdav.PinAuthoritativeSpace(spaceId);
         }
 
         private static bool Same(ReminderSyncSpace left, ReminderSyncSpace right)
@@ -1674,11 +2766,13 @@ namespace AppShelf
         internal int RemoteDeletions;
         internal int RemoteOccurrences;
         internal IList<string> Conflicts { get { return Plan.Preview.Conflicts; } }
-        internal bool CanProceed { get { return Plan.Preview.CanProceed; } }
+        internal readonly bool ReadOnlyFolder;
+        internal bool CanProceed { get { return !ReadOnlyFolder&&Plan.Preview.CanProceed; } }
 
-        internal ReminderSyncFirstPreview(ReminderInitialSeriesSync plan, ReminderSyncSpace observed, string backup)
+        internal ReminderSyncFirstPreview(ReminderInitialSeriesSync plan,ReminderSyncSpace observed,string backup,
+            bool readOnlyFolder=false)
         {
-            Plan = plan; ObservedSpace = observed; BackupPath = backup;
+            Plan=plan; ObservedSpace=observed; BackupPath=backup; ReadOnlyFolder=readOnlyFolder;
         }
     }
 
@@ -1698,6 +2792,7 @@ namespace AppShelf
     {
         internal int Applied, Added, Updated, Deleted, SkippedOccurrences;
         internal readonly List<ReminderSyncConflict> Conflicts = new List<ReminderSyncConflict>();
+        internal bool CaptureAudit;
         internal bool Changed { get { return Applied > 0; } }
     }
 
@@ -1707,6 +2802,7 @@ namespace AppShelf
         internal string PublishedSpace;
         internal bool MorePending;
         internal int SkippedOccurrences;
+        internal string AuditSpace;
         internal int ConflictCount { get { return Conflicts.Count; } }
         internal readonly List<ReminderSyncConflict> Conflicts = new List<ReminderSyncConflict>();
     }
@@ -1727,13 +2823,16 @@ namespace AppShelf
         private readonly ReminderSyncSpaceStore spaces;
         private static readonly object SyncGate = new object();
         private readonly Func<Func<SqliteReminderStore,object>,object> localOperation;
+        private readonly ReminderOccurrenceAuditCoordinator auditCoordinator;
 
         internal ReminderSyncClient(SqliteReminderStore store, IReminderSyncObjectStore objects,
-            Func<Func<SqliteReminderStore,object>,object> localOperation = null)
+            Func<Func<SqliteReminderStore,object>,object> localOperation = null,
+            ReminderOccurrenceAuditCoordinator auditCoordinator = null)
         {
             if (store == null || objects == null) throw new ArgumentNullException();
             this.store = store;
             this.localOperation = localOperation;
+            this.auditCoordinator = auditCoordinator;
             transport = new ReminderImmutableSyncTransport(objects);
             spaces = new ReminderSyncSpaceStore(objects);
         }
@@ -1773,7 +2872,7 @@ namespace AppShelf
                 if (entry.Collection == "reminder_occurrences") occurrences++;
                 else if (entry.Payload == null) deletions++;
             }
-            var preview = new ReminderSyncFirstPreview(plan, observed, Path.GetFullPath(backupPath));
+            var preview = new ReminderSyncFirstPreview(plan, observed, Path.GetFullPath(backupPath),!spaces.CanWrite);
             preview.RemoteOccurrences = occurrences;
             preview.RemoteDeletions = deletions;
             return preview;
@@ -1788,6 +2887,8 @@ namespace AppShelf
         {
             if (preview == null || !Object.ReferenceEquals(preview.Plan.Store, store))
                 throw new InvalidOperationException("The preview belongs to another database.");
+            spaces.RequireWritableFolder();
+            if(preview.ReadOnlyFolder) throw new ReminderMailReadOnlyRootException();
             if (!preview.CanProceed) throw new InvalidOperationException("Resolve preview conflicts first.");
             var identity = spaces.Confirm(preview.ObservedSpace);
             var inventory = transport.ReadAll();
@@ -1796,16 +2897,29 @@ namespace AppShelf
 
         internal ReminderSyncPassResult Synchronize()
         {
-            lock (SyncGate) { return SynchronizeLocked(); }
+            ReminderSyncPassResult pass;
+            lock(SyncGate) pass=SynchronizeLocked();
+            if(auditCoordinator!=null&&!pass.MorePending)
+            {
+                string space=pass.AuditSpace;
+                auditCoordinator.Queue(space,(cursor,check)=>Local(active=>active.ReadOccurrenceAuditPage(space,cursor,check)),
+                    (head,check)=>Local(active=>active.IsAcceptedOccurrenceAuditHead(space,head,check)),
+                    (head,bundle,check)=>Local(active=>active.AttachOccurrenceAudit(space,head,bundle,check)),
+                    (candidate,check)=>Local(active=>active.CanPublishOccurrenceAudit(space,candidate,check)));
+            }
+            return pass;
         }
 
         private ReminderSyncPassResult SynchronizeLocked()
         {
             string spaceId = Local(delegate(SqliteReminderStore active) { return active.ReadSyncBinding(); });
             if (String.IsNullOrEmpty(spaceId)) throw new InvalidOperationException("Confirm first sync before exchange.");
+            spaces.RequireWritableFolder();
             spaces.RequireBound(spaceId);
             var inventory = transport.ReadAll();
-            var applied = Local(delegate(SqliteReminderStore active) { return active.ApplyRemoteSeries(inventory, spaceId); });
+            var applied = Local(delegate(SqliteReminderStore active) {
+                return active.ApplyRemoteSeries(inventory,spaceId,auditCoordinator!=null);
+            });
             // Conflicting rows must not consume the upload quota: read the whole
             // queue only when needed, then take the first 100 uploadable rows.
             var pending = Local(delegate(SqliteReminderStore active) {
@@ -1823,7 +2937,7 @@ namespace AppShelf
             foreach (var envelope in uploadable)
             {
                 transport.PutImmutable(envelope);
-                Local<object>(delegate(SqliteReminderStore active) { active.AcknowledgePending(envelope); return null; });
+                Local<object>(delegate(SqliteReminderStore active) { active.AcknowledgePending(envelope,spaceId); return null; });
                 uploaded++;
             }
             var pass = new ReminderSyncPassResult
@@ -1831,6 +2945,7 @@ namespace AppShelf
                 Applied = applied.Applied,
                 Uploaded = uploaded,
                 PublishedSpace = uploaded > 0 ? spaceId : null,
+                AuditSpace = spaceId,
                 MorePending = morePending,
                 SkippedOccurrences = applied.SkippedOccurrences
             };
@@ -1846,6 +2961,7 @@ namespace AppShelf
             {
                 string spaceId = Local(delegate(SqliteReminderStore active) { return active.ReadSyncBinding(); });
                 if (String.IsNullOrEmpty(spaceId)) throw new InvalidOperationException("Confirm first sync before exchange.");
+                spaces.RequireWritableFolder();
                 spaces.RequireBound(spaceId);
                 var inventory = transport.ReadAll();
                 string status = Local(delegate(SqliteReminderStore active) {
@@ -1863,6 +2979,7 @@ namespace AppShelf
             {
                 string spaceId = Local(delegate(SqliteReminderStore active) { return active.ReadSyncBinding(); });
                 if (String.IsNullOrEmpty(spaceId)) throw new InvalidOperationException("Confirm first sync before exchange.");
+                spaces.RequireWritableFolder();
                 spaces.RequireBound(spaceId);
                 var inventory = transport.ReadAll();
                 string status = Local(delegate(SqliteReminderStore active) {
@@ -2182,10 +3299,11 @@ namespace AppShelf
     internal sealed class ReminderSqlSyncJournal
     {
         private readonly ReminderSqlConnection db;
-        internal ReminderSqlSyncJournal(ReminderSqlConnection db)
+        internal ReminderSqlSyncJournal(ReminderSqlConnection db,bool ensureSchema=true)
         {
             this.db=db;
             db.RequireTransaction();
+            if(!ensureSchema) return;
             db.Exec("CREATE TABLE IF NOT EXISTS sync_clock(id INTEGER PRIMARY KEY CHECK(id=1),device_id TEXT NOT NULL,counter INTEGER NOT NULL CHECK(counter>=0));"+
                 "CREATE TABLE IF NOT EXISTS sync_records(collection TEXT NOT NULL,record_id TEXT NOT NULL,device_id TEXT NOT NULL,counter INTEGER NOT NULL,schema_version INTEGER NOT NULL,payload TEXT,PRIMARY KEY(collection,record_id));"+
                 "CREATE TABLE IF NOT EXISTS sync_outbox(device_id TEXT NOT NULL,counter INTEGER NOT NULL,collection TEXT NOT NULL,record_id TEXT NOT NULL,schema_version INTEGER NOT NULL,payload TEXT,PRIMARY KEY(device_id,counter));"+
@@ -2475,7 +3593,7 @@ namespace AppShelf
 
         // Only acknowledge the exact persisted envelope after successful
         // provider read-back. A lost response leaves the row durable.
-        internal void Acknowledge(ReminderSyncEnvelope receipt)
+        internal bool Acknowledge(ReminderSyncEnvelope receipt)
         {
             db.RequireTransaction(); receipt.ObjectName();
             ReminderSyncEnvelope stored;
@@ -2484,10 +3602,11 @@ namespace AppShelf
                 read.Bind(1,receipt.DeviceId); read.Bind(2,receipt.Counter);
                 stored=read.Next()?Read(read):null;
             }
-            if(stored==null) return;
+            if(stored==null) return false;
             if(!stored.SameEnvelope(receipt)) throw new InvalidDataException("Receipt does not match outbox.");
             using(var delete=db.Prepare("DELETE FROM sync_outbox WHERE device_id=?1 AND counter=?2"))
             { delete.Bind(1,receipt.DeviceId); delete.Bind(2,receipt.Counter); delete.Run(); }
+            return true;
         }
     }
 
@@ -3015,7 +4134,8 @@ namespace AppShelf
                 if(journal.Pending(1).Count!=0||HasUnsharedSlot(ReadDocument(db,out currentRevision),journal))
                 { db.Exec("ROLLBACK;"); return false; }
                 db.Exec("DELETE FROM sync_connection; DELETE FROM sync_records; DELETE FROM sync_clock; "+
-                    "DROP TABLE IF EXISTS sync_slot_base; DELETE FROM sync_conflicts; DELETE FROM sync_series_conflicts;");
+                    "DROP TABLE IF EXISTS sync_slot_base; DELETE FROM sync_conflicts; DELETE FROM sync_series_conflicts; "+
+                    "DROP TABLE IF EXISTS sync_occurrence_audit_receipts;");
                 clearCredentials();
                 db.Exec("COMMIT;");
                 return true;
@@ -3035,19 +4155,294 @@ namespace AppShelf
             }
         }
 
+        private static Entry ReadAuditEntry(ReminderSqlConnection db,string id)
+        {
+            using(var read=db.Prepare("SELECT ordinal,due,status,series,payload FROM reminders WHERE id=?1"))
+            {
+                read.Bind(1,id);
+                if(!read.Next()) return null;
+                var item=Deserialize(read.Blob(4),new DataContractJsonSerializer(typeof(ReminderItem)));
+                if(!ReminderStore.IsValid(item)||item.Id!=id||item.DueLocal!=read.StringValue(1)||
+                    Status(item)!=read.Number(2)||Series(item)!=read.StringValue(3))
+                    throw new InvalidDataException("Invalid indexed occurrence audit row.");
+                return new Entry(item,checked((int)read.Number(0)));
+            }
+        }
+
+        private static Entry FindAcceptedAuditEntry(ReminderSqlConnection db,ReminderSqlSyncJournal journal,
+            string spaceId,ReminderSyncEnvelope expected)
+        {
+            if(expected==null||expected.Collection!="reminder_occurrences"||expected.SchemaVersion!=1||
+                journal.BoundSpaceId()!=spaceId||!expected.SameEnvelope(journal.Current(expected.Collection,expected.RecordId))||
+                journal.FindConflict(expected.RecordId)!=null) return null;
+            ReminderSlotAction action=ReminderSlotAction.Decode(expected);
+            if(action==null||(action.State!="moved"&&action.State!="snoozed")||
+                journal.FindSeriesConflict(action.Series)!=null) return null;
+            using(var pending=db.Prepare("SELECT 1 FROM sync_outbox WHERE (collection=?1 AND record_id=?2) OR "+
+                "(collection='reminders' AND record_id=?3) LIMIT 1"))
+            {
+                pending.Bind(1,expected.Collection); pending.Bind(2,expected.RecordId); pending.Bind(3,action.Series);
+                if(pending.Next()) return null;
+            }
+            var root=ReadAuditEntry(db,action.Series);
+            var parentHead=journal.Current("reminders",action.Series);
+            if(root==null||root.Item.SyncLocalOnly||!String.IsNullOrEmpty(root.Item.ParentId)||
+                parentHead==null||parentHead.Payload==null) return null;
+            var row=ReadAuditEntry(db,action.Id);
+            if(row==null&&root.Item.Repeat=="once") row=root;
+            if(row==null||row.Item.Repeat!="once"||row.Item.OriginalDueLocal!=action.Original||
+                (row!=root&&row.Item.ParentId!=action.Series)) return null;
+            DateTime slot;
+            if(!ReminderStore.TryParse(action.Original,out slot)) return null;
+            ReminderSlotAction projected=ReminderSlotAction.Project(row.Item,root.Item,slot);
+            return ReminderSlotAction.Same(projected,action)?row:null;
+        }
+
+        private const int MaxOccurrenceAuditReceipts=512;
+        private const string ReceiptTable="sync_occurrence_audit_receipts";
+
+        private static bool AuditReceiptTableExists(ReminderSqlConnection db)
+        {
+            using(var read=db.Prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_occurrence_audit_receipts'"))
+                return read.Next();
+        }
+
+        // Keep optional SQL failures inside a savepoint. If SQLite itself has
+        // lost the enclosing transaction, the normal COMMIT must still fail.
+        private static void OptionalAuditWrite(ReminderSqlConnection db,Action write)
+        {
+            db.Exec("SAVEPOINT optional_audit_receipt;");
+            try { write(); }
+            catch(Exception)
+            {
+                db.Exec("ROLLBACK TO optional_audit_receipt;");
+            }
+            db.Exec("RELEASE optional_audit_receipt;");
+        }
+
+        private static void StageOccurrenceAuditReceipt(ReminderSqlConnection db,string space,
+            ReminderSyncEnvelope head,ReminderItem row)
+        {
+            var facts=row.ExportableTimeChanges(space);
+            if(facts.Length==0||facts[facts.Length-1].CaptureToken==null) return;
+            OptionalAuditWrite(db,delegate {
+                var action=ReminderSlotAction.Decode(head);
+                string fingerprint=ReminderOccurrenceAuditIdentity.Fingerprint(head);
+                string bundle=ReminderOccurrenceAuditBundle.Create(space,head,facts,true).Encode();
+                db.Exec("CREATE TABLE IF NOT EXISTS "+ReceiptTable+"("+
+                    "record_id TEXT PRIMARY KEY,space_id TEXT NOT NULL,device_id TEXT NOT NULL,counter INTEGER NOT NULL CHECK(counter>0),"+
+                    "original_slot TEXT NOT NULL,fingerprint TEXT NOT NULL,capture_token TEXT NOT NULL,bundle TEXT NOT NULL,"+
+                    "ready INTEGER NOT NULL CHECK(ready IN(0,1)));");
+                using(var write=db.Prepare("INSERT OR REPLACE INTO "+ReceiptTable+
+                    "(record_id,space_id,device_id,counter,original_slot,fingerprint,capture_token,bundle,ready) "+
+                    "VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0)"))
+                {
+                    write.Bind(1,head.RecordId); write.Bind(2,space); write.Bind(3,head.DeviceId); write.Bind(4,head.Counter);
+                    write.Bind(5,action.Original); write.Bind(6,fingerprint); write.Bind(7,facts[facts.Length-1].CaptureToken);
+                    write.Bind(8,bundle); write.Run();
+                }
+                using(var trim=db.Prepare("DELETE FROM "+ReceiptTable+" WHERE record_id IN "+
+                    "(SELECT record_id FROM "+ReceiptTable+" ORDER BY counter DESC,record_id LIMIT -1 OFFSET ?1)"))
+                { trim.Bind(1,MaxOccurrenceAuditReceipts); trim.Run(); }
+            });
+        }
+
+        private static void PromoteOccurrenceAuditReceipt(ReminderSqlConnection db,ReminderSqlSyncJournal journal,
+            string space,ReminderSyncEnvelope acknowledged)
+        {
+            if(acknowledged.Collection!="reminder_occurrences"||acknowledged.Payload==null||
+                journal.BoundSpaceId()!=space||!acknowledged.SameEnvelope(journal.Current(acknowledged.Collection,acknowledged.RecordId))||
+                !AuditReceiptTableExists(db)) return;
+            OptionalAuditWrite(db,delegate {
+                var action=ReminderSlotAction.Decode(acknowledged);
+                if(action==null) return;
+                string fingerprint=ReminderOccurrenceAuditIdentity.Fingerprint(acknowledged);
+                using(var update=db.Prepare("UPDATE "+ReceiptTable+" SET ready=1 WHERE ready=0 "+
+                    "AND record_id=?1 AND space_id=?2 AND device_id=?3 AND counter=?4 AND original_slot=?5 AND fingerprint=?6"))
+                {
+                    update.Bind(1,acknowledged.RecordId); update.Bind(2,space); update.Bind(3,acknowledged.DeviceId);
+                    update.Bind(4,acknowledged.Counter); update.Bind(5,action.Original); update.Bind(6,fingerprint); update.Run();
+                }
+            });
+        }
+
+        private static ReminderTimeChange[] ReadReadyOccurrenceAuditReceipt(ReminderSqlConnection db,string space,
+            ReminderSyncEnvelope head,ReminderItem row)
+        {
+            try
+            {
+                if(!AuditReceiptTableExists(db)) return null;
+                var action=ReminderSlotAction.Decode(head);
+                var facts=row.ExportableTimeChanges(space);
+                if(action==null||facts.Length==0||facts[facts.Length-1].CaptureToken==null) return null;
+                using(var read=db.Prepare("SELECT bundle FROM "+ReceiptTable+" WHERE ready=1 "+
+                    "AND record_id=?1 AND space_id=?2 AND device_id=?3 AND counter=?4 AND original_slot=?5 AND fingerprint=?6 AND capture_token=?7"))
+                {
+                    read.Bind(1,head.RecordId); read.Bind(2,space); read.Bind(3,head.DeviceId); read.Bind(4,head.Counter);
+                    read.Bind(5,action.Original); read.Bind(6,ReminderOccurrenceAuditIdentity.Fingerprint(head));
+                    read.Bind(7,facts[facts.Length-1].CaptureToken);
+                    if(!read.Next()) return null;
+                    string current=ReminderOccurrenceAuditBundle.Create(space,head,facts,true).Encode();
+                    return String.Equals(read.StringValue(0),current,StringComparison.Ordinal)?facts:null;
+                }
+            }
+            catch(Exception) { return null; } // Optional data can only remove write permission.
+        }
+
+        private static void PruneOccurrenceAuditReceipts(ReminderSqlConnection db,string space)
+        {
+            if(!AuditReceiptTableExists(db)) return;
+            OptionalAuditWrite(db,delegate {
+                using(var delete=db.Prepare("DELETE FROM "+ReceiptTable+" WHERE space_id<>?1 OR "+
+                    "NOT EXISTS(SELECT 1 FROM sync_records AS head WHERE head.collection='reminder_occurrences' "+
+                    "AND head.record_id="+ReceiptTable+".record_id AND head.device_id="+ReceiptTable+".device_id "+
+                    "AND head.counter="+ReceiptTable+".counter AND head.payload IS NOT NULL)"))
+                { delete.Bind(1,space); delete.Run(); }
+            });
+        }
+
+        internal bool CanPublishOccurrenceAudit(string space,ReminderOccurrenceAuditCandidate candidate,Action check)
+        {
+            check();
+            if(candidate==null||candidate.Head==null||candidate.Authored==null) return false;
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                check();
+                db.Exec("BEGIN;");
+                if(!SyncTablesExist(db)) return false;
+                var journal=new ReminderSqlSyncJournal(db,false);
+                var entry=FindAcceptedAuditEntry(db,journal,space,candidate.Head);
+                if(entry==null) return false;
+                var facts=ReadReadyOccurrenceAuditReceipt(db,space,candidate.Head,entry.Item);
+                bool exact=facts!=null&&ReminderItem.EqualTimeChanges(facts,candidate.Authored);
+                check();
+                db.Exec("COMMIT;");
+                return exact;
+            }
+        }
+
+        internal ReminderOccurrenceAuditPage ReadOccurrenceAuditPage(string spaceId,string after,Action check)
+        {
+            check();
+            var page=new ReminderOccurrenceAuditPage();
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                check();
+                db.Exec("BEGIN;");
+                if(!SyncTablesExist(db)) return page;
+                var journal=new ReminderSqlSyncJournal(db,false);
+                if(journal.BoundSpaceId()!=spaceId) return page;
+                string device=null;
+                using(var read=db.Prepare("SELECT device_id FROM sync_clock WHERE id=1"))
+                    if(read.Next()) device=read.StringValue(0);
+                using(var read=db.Prepare("SELECT record_id,device_id,counter,schema_version,payload FROM sync_records "+
+                    "WHERE collection='reminder_occurrences' AND record_id>?1 AND payload IS NOT NULL "+
+                    "ORDER BY record_id LIMIT ?2"))
+                {
+                    read.Bind(1,after??""); read.Bind(2,ReminderOccurrenceAuditCoordinator.MaxScanned+1);
+                    for(int count=0;read.Next();count++)
+                    {
+                        check();
+                        if(count==ReminderOccurrenceAuditCoordinator.MaxScanned||
+                            page.Items.Count==ReminderOccurrenceAuditCoordinator.MaxEligible) return page;
+                        var head=new ReminderSyncEnvelope { Collection="reminder_occurrences",
+                            RecordId=read.StringValue(0),DeviceId=read.StringValue(1),Counter=read.Number(2),
+                            SchemaVersion=(int)read.Number(3),Payload=read.StringValue(4) };
+                        page.NextCursor=head.RecordId;
+                        Entry row=FindAcceptedAuditEntry(db,journal,spaceId,head);
+                        if(row==null) continue;
+                        page.Items.Add(new ReminderOccurrenceAuditCandidate { Head=head,LocalDevice=device,
+                            Authored=head.DeviceId==device?ReadReadyOccurrenceAuditReceipt(db,spaceId,head,row.Item):null,
+                            EarlierUnknown=true });
+                    }
+                }
+                page.NextCursor=null;
+                check();
+                db.Exec("COMMIT;");
+                return page;
+            }
+        }
+
+        internal bool IsAcceptedOccurrenceAuditHead(string spaceId,ReminderSyncEnvelope expected,Action check)
+        {
+            check();
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                check();
+                db.Exec("BEGIN;");
+                if(!SyncTablesExist(db)) return false;
+                var journal=new ReminderSqlSyncJournal(db,false);
+                bool accepted=FindAcceptedAuditEntry(db,journal,spaceId,expected)!=null;
+                check();
+                db.Exec("COMMIT;");
+                return accepted;
+            }
+        }
+
+        // Import only advisory history for the accepted current revision. The
+        // profile guard is checked inside the same transaction, after the SQL
+        // writes and before COMMIT. Never touch the schedule, outbox or status.
+        internal bool AttachOccurrenceAudit(string spaceId,ReminderSyncEnvelope expected,
+            ReminderOccurrenceAuditBundle bundle,Action requireCurrentProfile=null)
+        {
+            if(expected==null||bundle==null) return false;
+            Action check=requireCurrentProfile??delegate { };
+            check();
+            bundle.Validate(spaceId,expected);
+            string key=ReminderOccurrenceAuditIdentity.Key(spaceId,expected);
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                check();
+                db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                if(!SyncTablesExist(db)) return false;
+                var journal=new ReminderSqlSyncJournal(db,false);
+                var entry=FindAcceptedAuditEntry(db,journal,spaceId,expected);
+                if(entry==null) return false;
+                check();
+                ReminderItem row=entry.Item;
+                ReminderTimeChange[] facts=bundle.Facts;
+                if(row.TimeChanges!=null&&row.TimeAuditKey==null)
+                    return ReminderItem.EqualTimeChanges(row.TimeChanges,facts);
+                if(row.TimeAuditKey==key)
+                    return ReminderItem.EqualTimeChanges(row.TimeChanges,facts);
+                int actualVersion;
+                string actualBoundary;
+                long actualRevision=Metadata(db,out actualVersion,out actualBoundary);
+                row.TimeChanges=facts; row.TimeAuditKey=key; row.TimeAuditSpace=spaceId;
+                if(!ReminderStore.IsValid(row)) throw new InvalidDataException("Invalid staged reminder audit facts.");
+                using(var write=db.Prepare("UPDATE reminders SET payload=?1 WHERE id=?2"))
+                { write.Bind(1,Serialize(row,new DataContractJsonSerializer(typeof(ReminderItem)))); write.Bind(2,row.Id); write.Run(); }
+                long nextRevision=checked(actualRevision+1);
+                using(var update=db.Prepare("UPDATE metadata SET revision=?1 WHERE id=1"))
+                { update.Bind(1,nextRevision); update.Run(); }
+                check();
+                db.Exec("COMMIT;");
+                if(snapshot!=null&&revision==actualRevision&&snapshot.ContainsKey(row.Id))
+                    snapshot[row.Id]=new Entry(row,entry.Ordinal);
+                else snapshot=null;
+                revision=nextRevision; version=actualVersion; boundary=actualBoundary;
+                return true;
+            }
+        }
+
         internal bool HasPendingChanges()
         {
             return ReadPendingChanges(1).Count!=0;
         }
 
-        internal void AcknowledgePending(ReminderSyncEnvelope receipt)
+        internal void AcknowledgePending(ReminderSyncEnvelope receipt,string verifiedSpace=null)
         {
             lock(gate)
             using(var db=new ReminderSqlConnection(path,2))
             {
                 db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
                 var journal=new ReminderSqlSyncJournal(db);
-                journal.Acknowledge(receipt);
+                bool removed=journal.Acknowledge(receipt);
+                if(removed&&verifiedSpace!=null) PromoteOccurrenceAuditReceipt(db,journal,verifiedSpace,receipt);
                 db.Exec("COMMIT;");
             }
         }
@@ -3161,8 +4556,15 @@ namespace AppShelf
                 bool edited=local!=null&&!ReminderSlotAction.Same(local,prior);
                 ReminderSyncEnvelope ours=baseline;
                 if(edited)
+                {
                     ours=journal.RecordLocal(collection,id,
                         local.WithOrigin(baseline,ReminderStore.ToValue(DateTime.Now)).Encode());
+                    // Stage only when this transaction creates the exact v1
+                    // revision. Equivalent projected heads from old versions
+                    // and a later A -> B -> A are never retroactively authored.
+                    if(result.CaptureAudit&&row!=null&&(local.State=="moved"||local.State=="snoozed"))
+                        StageOccurrenceAuditReceipt(db,journal.BoundSpaceId(),ours,row);
+                }
                 if(ambiguous.Contains(id)||roots.ContainsKey(id))
                 {
                     AddSlotConflict(journal,result,id,"Concurrent occurrence actions.",local,remote,ours);
@@ -3270,7 +4672,8 @@ namespace AppShelf
             });
         }
 
-        internal ReminderSyncApplyResult ApplyRemoteSeries(IEnumerable<ReminderSyncEnvelope> records,string spaceId)
+        internal ReminderSyncApplyResult ApplyRemoteSeries(IEnumerable<ReminderSyncEnvelope> records,string spaceId,
+            bool captureAudit=false)
         {
             var all=ValidateInventory(records);
             lock(gate)
@@ -3293,6 +4696,7 @@ namespace AppShelf
                     group.Add(entry);
                 }
                 var result=new ReminderSyncApplyResult();
+                result.CaptureAudit=captureAudit;
                 var before=Capture(current,null);
                 foreach(var group in groups.Values)
                 {
@@ -3328,6 +4732,8 @@ namespace AppShelf
                     }
                 }
                 MergeSlots(db,current,journal,groups,result);
+                PruneOccurrenceAuditReceipts(db,spaceId);
+                PruneUnboundOccurrenceAudits(current,journal,result,spaceId);
                 foreach(var row in journal.Conflicts())
                     if(!result.Conflicts.Exists(delegate(ReminderSyncConflict c) { return c.RecordId==row.RecordId; }))
                         journal.DeleteConflict(row.RecordId);
@@ -3346,6 +4752,28 @@ namespace AppShelf
                 }
                 else db.Exec("COMMIT;");
                 return result;
+            }
+        }
+
+        private static void PruneUnboundOccurrenceAudits(ReminderDocument current,ReminderSqlSyncJournal journal,
+            ReminderSyncApplyResult result,string spaceId)
+        {
+            foreach(ReminderItem row in current.Reminders)
+            {
+                if(row.TimeAuditKey==null) continue;
+                DateTime original;
+                if(!ReminderStore.TryParse(row.OriginalDueLocal,out original)) continue;
+                string series=String.IsNullOrEmpty(row.ParentId)?row.Id:row.ParentId;
+                string occurrence=ReminderStore.OccurrenceId(new ReminderItem { Id=series },original);
+                var accepted=journal.Current("reminder_occurrences",occurrence);
+                string key=null;
+                try { if(accepted!=null && accepted.Payload!=null) key=ReminderOccurrenceAuditIdentity.Key(spaceId,accepted); }
+                catch(InvalidDataException) { }
+                catch(System.Xml.XmlException) { }
+                catch(EncoderFallbackException) { }
+                if(key==row.TimeAuditKey && row.TimeAuditSpace==spaceId) continue;
+                row.TimeChanges=null; row.TimeAuditKey=null; row.TimeAuditSpace=null;
+                result.Applied++;
             }
         }
 
@@ -3893,7 +5321,6 @@ namespace AppShelf
             lock(gate)
             {
                 if(snapshot==null) throw new InvalidOperationException("Load a valid reminder database before saving.");
-                var next=Capture(document,snapshot);
                 using(var db=new ReminderSqlConnection(path,2))
                 {
                     db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
@@ -3902,12 +5329,13 @@ namespace AppShelf
                     if(actualRevision!=revision||actualVersion!=version||actualBoundary!=boundary||
                         (document.StoreRevision.HasValue&&document.StoreRevision.Value!=actualRevision))
                         throw new IOException("Reminder database changed. Reload required.");
+                    var journal=SyncTablesExist(db)?new ReminderSqlSyncJournal(db):null;
+                    Dictionary<ReminderItem,ReminderTimeChange[]> accepted;
+                    ReminderDocument sealedDocument=document.SealTimeChangeCaptures(journal==null?null:journal.BoundSpaceId(),
+                        out accepted);
+                    var next=Capture(sealedDocument,snapshot);
                     WriteChanges(db,snapshot,next);
-                    if(SyncTablesExist(db))
-                    {
-                        var journal=new ReminderSqlSyncJournal(db);
-                        if(journal.HasHistory()) JournalLocalChanges(journal,snapshot,next);
-                    }
+                    if(journal!=null&&journal.HasHistory()) JournalLocalChanges(journal,snapshot,next);
                     long newRevision=checked(revision+1);
                     using(var write=db.Prepare("UPDATE metadata SET revision=?1,document_version=?2,history_started=?3 WHERE id=1"))
                     {
@@ -3915,6 +5343,7 @@ namespace AppShelf
                     }
                     db.Exec("COMMIT;");
                     snapshot=next; revision=newRevision; version=document.Version; boundary=document.HistoryStartedLocal;
+                    foreach(var pair in accepted) pair.Key.TimeChanges=pair.Value;
                     document.MarkPersisted(newRevision);
                 }
             }

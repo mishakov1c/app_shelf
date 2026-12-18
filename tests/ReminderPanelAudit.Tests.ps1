@@ -253,14 +253,21 @@ public static class IndependentAudit
                         (string)icon.ToolTip == expected && peer != null && peer.GetName() == expected,
                         "Repeat icon missing or inaccessible: " + item.Id);
                     TextBlock summary = labels.Find(t => t.Text.Contains(" · " + rule));
-                    Assert(summary != null && summary.TextWrapping == TextWrapping.Wrap, "Missing visible schedule");
+                    Assert(summary != null && summary.TextWrapping == TextWrapping.NoWrap &&
+                        summary.TextTrimming == TextTrimming.CharacterEllipsis &&
+                        Convert.ToString(card.ToolTip) == summary.Text &&
+                        summary.Text.Contains(item.DueLocal.Substring(11, 5)),
+                        "Compact schedule did not preserve visible text, time and full details");
                     Rect marker = icon.TransformToAncestor(card).TransformBounds(new Rect(icon.RenderSize));
                     Rect text = summary.TransformToAncestor(card).TransformBounds(new Rect(summary.RenderSize));
                     Assert(marker.Right <= text.Left && text.Right <= card.ActualWidth && text.Bottom <= card.ActualHeight,
                         "Repeat icon or label overlapped/clipped");
                     if (item.Repeat == "hourly" && scale > 1)
-                        Assert(title.ActualHeight > title.FontSize * 2 && title.TextTrimming == TextTrimming.None,
-                            "Long title did not wrap");
+                        Assert(title.ActualHeight > 0 && title.ActualHeight <= title.FontSize * 2 &&
+                            title.TextWrapping == TextWrapping.NoWrap &&
+                            title.TextTrimming == TextTrimming.CharacterEllipsis &&
+                            Convert.ToString(title.ToolTip).StartsWith(item.Title + Environment.NewLine, StringComparison.Ordinal),
+                            "Compact long title clipped without an accessible full tooltip");
                     foreach (Button b in Controls<Button>(card))
                         Assert(b.TranslatePoint(new Point(), card).X >= text.Right - 0.5, "Schedule overlaps an action");
                 }
@@ -569,11 +576,11 @@ public static class IndependentAudit
             Assert(daily.DueLocal == ReminderStore.ToValue(day.AddDays(2).AddHours(9)) && child.Active && daily.Active &&
                 PlanControl<TextBlock>(list, "progress").Text == "1 / 2 · 50%", "Series advanced past the wrong occurrence");
             Assert(!(bool)Call(w, "ApplyReminderTaskActionsCore", new[] { snapshot.Expected }, "complete", DateTime.MinValue,
-                true, snapshot), "Stale click completed the next slot");
+                true, snapshot, false), "Stale click completed the next slot");
             var oldDay = MainWindow.BuildReminderPlan(Live(w), day, null).Days[0].Slots.Find(s => s.Expected.Id == once.Id);
             Now = Now.AddDays(1);
             Assert(!(bool)Call(w, "ApplyReminderTaskActionsCore", new[] { oldDay.Expected }, "complete", DateTime.MinValue,
-                true, oldDay) && once.Active, "Click from yesterday was accepted");
+                true, oldDay, false) && once.Active, "Click from yesterday was accepted");
             Now = Now.AddDays(-1);
             Mark(PlanControl<CheckBox>(list, "check", once.Title));
             Assert(PlanControl<TextBlock>(list, "progress").Text == "2 / 2 · 100%", "Completion total wrong");
@@ -641,13 +648,18 @@ public static class IndependentAudit
                 modal = delegate(Window dialog) { SetMove(dialog, target); Assert(dialog.IsVisible, "Save error closed move"); };
                 PlanCommand(list, late.Title, "move", onceMove);
             }
-            Assert(Errors == errors + 1 && late.TaskSkipped && !late.Active && File.ReadAllText(ReminderStore.FilePath) == before,
-                "Failed move changed memory or storage");
+            Assert(Errors == errors + 1 && late.TaskSkipped && !late.Active && late.TimeChanges == null &&
+                File.ReadAllText(ReminderStore.FilePath) == before,
+                "Failed move changed memory, storage or its provenance");
             modal = delegate(Window dialog) { SetMove(dialog, target); };
             PlanCommand(list, late.Title, "move", onceMove);
             Assert(late.Active && !late.TaskSkipped && late.SkipReason == null && late.MovedByUser &&
                 late.OriginalDueLocal == ReminderStore.ToValue(initial) && late.DueLocal == ReminderStore.ToValue(target) &&
                 !HasTitle(list, late.Title), "One-off was not rearmed at the chosen date/time");
+            Assert(late.TimeChanges != null && late.TimeChanges.Length == 1 &&
+                late.TimeChanges[0].Kind == "moved" && late.TimeChanges[0].From == ReminderStore.ToValue(initial) &&
+                late.TimeChanges[0].To == ReminderStore.ToValue(target) &&
+                late.TimeChanges[0].Changed == ReminderStore.ToValue(Now), "Explicit move did not write its exact fact");
             Click(Button(list, UiLanguage.T("Неделя", "Week")));
             Click(PlanControl<Button>(list, "prev"));
             Click(PlanControl<Button>(list, "day-20261212"));
@@ -664,7 +676,7 @@ public static class IndependentAudit
                 missed.Id == ReminderStore.OccurrenceId(series, initial) && series.SameState(original) &&
                 manual.SameState(preserved) && Live(w).Reminders.Count == 4, "Changed another slot or the series");
             Assert(!(bool)Call(w, "ApplyReminderTaskActionsCore", new[] { slot.Expected }, "reschedule", target.AddMinutes(1),
-                true, slot) && missed.DueLocal == ReminderStore.ToValue(target), "Stale move succeeded");
+                true, slot, false) && missed.DueLocal == ReminderStore.ToValue(target), "Stale move succeeded");
             var action = ReminderSlotAction.Project(missed, series, initial);
             string wire = action.Encode();
             var decoded = ReminderSlotAction.Decode(new ReminderSyncEnvelope { RecordId = missed.Id, Payload = wire });
@@ -705,6 +717,7 @@ public static class IndependentAudit
     private sealed class PlanningCloud : IReminderSyncObjectStore
     {
         private readonly Dictionary<string, string> records = new Dictionary<string, string>(StringComparer.Ordinal);
+        internal bool LoseNextOccurrenceReceipt;
         public IList<string> ListNames()
         {
             List<string> names = new List<string>(records.Keys);
@@ -720,6 +733,12 @@ public static class IndependentAudit
                 if (content != value) throw new IOException("Already exists");
             }
             else records.Add(name, content);
+            if(LoseNextOccurrenceReceipt&&name.StartsWith("ph1-",StringComparison.Ordinal)&&
+                ReminderSyncEnvelope.Decode(name,content).Collection=="reminder_occurrences")
+            {
+                LoseNextOccurrenceReceipt=false;
+                throw new IOException("Synthetic crash after authoritative create; response lost");
+            }
         }
     }
 
@@ -761,6 +780,1312 @@ public static class IndependentAudit
             actions[skipped.Id].State == "skipped" && actions[skipped.Id].Effective == null &&
             actions[skipped.Id].Original == skipped.OriginalDueLocal, "Published slot IDs, anchors or states changed");
         Assert(client.Synchronize().Uploaded == 0, "Repeat sync resent an unchanged schedule");
+    }
+
+    private sealed class FakeMailReminderAudit
+    {
+        internal const string Root = "/qa-reminders/";
+        internal const string Audit = Root + "occurrence-audit-v1/";
+        internal const string Stage = Audit + "audit-stage-v1/";
+        internal readonly Dictionary<string,byte[]> Objects = new Dictionary<string,byte[]>(StringComparer.Ordinal);
+        internal readonly HashSet<string> Directories = new HashSet<string>(StringComparer.Ordinal);
+        internal readonly List<string> Requests = new List<string>();
+        internal bool IgnoreMoveProtection;
+        internal string Marker;
+        internal Action<string,string> After;
+        internal Action<string> BeforeMove;
+        internal bool TamperPut;
+
+        private MailReminderAuditResponse Result(string method,string path,int status,byte[] body=null)
+        {
+            if (After != null) After(method,path);
+            return new MailReminderAuditResponse(status,body);
+        }
+
+        internal MailReminderAuditResponse Send(string method,Uri url,string auth,IDictionary<string,string> headers,
+            byte[] body,int maxBytes)
+        {
+            Assert(url.Host=="webdav.cloud.mail.ru" && url.Scheme=="https" && url.Port==443 &&
+                auth=="Basic c3ludGhldGljOnRlc3Q=" && headers["Cache-Control"]=="no-cache",
+                "The optional adapter left its exact authenticated origin or caching policy");
+            string path=url.AbsolutePath;
+            Requests.Add(method+" "+path);
+            if(path==Root+"ph-space-v1.json")
+            {
+                Assert(method=="GET"&&maxBytes==1024,"The existing v1 marker may only be read, with a bound");
+                return Result(method,path,Marker==null?404:200,Marker==null?null:System.Text.Encoding.UTF8.GetBytes(Marker));
+            }
+            Assert(path.StartsWith(Audit,StringComparison.Ordinal),"Unexpected write or scan outside the optional namespace");
+            if(method=="GET")
+            {
+                Assert(maxBytes==8192,"Exact audit object reads must be bounded");
+                byte[] value;
+                return Objects.TryGetValue(path,out value)?Result(method,path,200,value):Result(method,path,404);
+            }
+            if(method=="MKCOL")
+            {
+                Assert(path==Audit||path==Stage,"Only the nested optional directories may be created");
+                return Result(method,path,Directories.Add(path)?201:405);
+            }
+            if(method=="PUT")
+            {
+                Assert(path.StartsWith(Stage+"stage-",StringComparison.Ordinal)&&headers["If-None-Match"]=="*",
+                    "Blob uploads must never address a production audit object");
+                Objects[path]=TamperPut?new byte[] { 255 }:body;
+                return Result(method,path,201);
+            }
+            if(method=="MOVE")
+            {
+                Uri destination=new Uri(headers["Destination"],UriKind.Absolute);
+                string target=destination.AbsolutePath;
+                Assert(destination.GetLeftPart(UriPartial.Authority)==url.GetLeftPart(UriPartial.Authority)&&headers["Overwrite"]=="F"&&
+                    path.StartsWith(Stage+"stage-",StringComparison.Ordinal)&&
+                    (target.StartsWith(Audit+"audit-",StringComparison.Ordinal)||target.StartsWith(Audit+"probe-",StringComparison.Ordinal)),
+                    "The create-only WebDAV MOVE must keep its same-origin destination and overwrite prohibition");
+                if(BeforeMove!=null) BeforeMove(target);
+                if(Objects.ContainsKey(target)&&!IgnoreMoveProtection) return Result(method,path,412);
+                Objects[target]=Objects[path]; Objects.Remove(path);
+                return Result(method,path,201);
+            }
+            if(method=="DELETE")
+            {
+                Assert(path.StartsWith(Stage+"stage-",StringComparison.Ordinal)||path.StartsWith(Audit+"probe-",StringComparison.Ordinal),
+                    "Only an owned probe or staging file may ever be removed");
+                return Result(method,path,Objects.Remove(path)?204:404);
+            }
+            throw new Exception("Inventory listing or unsupported method attempted: "+method);
+        }
+    }
+
+    private static void AuditRefused(Action operation,string message)
+    {
+        try { operation(); }
+        catch(InvalidDataException) { return; }
+        catch(IOException) { return; }
+        catch(System.Xml.XmlException) { return; }
+        catch(System.Text.DecoderFallbackException) { return; }
+        throw new Exception(message);
+    }
+
+    private static void MailReminderAuditTransport()
+    {
+        const string space="12345678-1234-4123-8123-123456789abc", other="abcdef12-1234-4123-8123-123456789abc";
+        const string endpoint="https://webdav.cloud.mail.ru/qa-reminders/";
+        string first="audit-"+new string('a',64)+".json", second="audit-"+new string('b',64)+".json";
+        string marker=new ReminderSyncSpace { SpaceId=space }.Encode();
+        var fake=new FakeMailReminderAudit { Marker=marker };
+        int generation=7;
+        Action guard=delegate { if(generation!=7) throw new InvalidOperationException("stale synthetic profile"); };
+        foreach(string invalid in new[] {
+            "http://webdav.cloud.mail.ru/qa-reminders/","https://webdav.cloud.mail.ru.evil.test/qa-reminders/",
+            "https://webdav.cloud.mail.ru:444/qa-reminders/","https://webdav.cloud.mail.ru/",
+            "https://synthetic@webdav.cloud.mail.ru/qa-reminders/","https://webdav.cloud.mail.ru/qa-reminders/?a=1",
+            "https://webdav.cloud.mail.ru/qa-reminders/%2foutside","https://webdav.cloud.mail.ru/qa-reminders/%2e%2e/elsewhere",
+            "https://webdav.cloud.mail.ru/qa-reminders/%252foutside"
+        })
+            AuditRefused(delegate { new MailReminderOccurrenceAuditStore(invalid,"synthetic","test",guard,fake.Send); },
+                "Unsafe endpoint was accepted: "+invalid);
+        var store=new MailReminderOccurrenceAuditStore(endpoint,"synthetic","test",guard,fake.Send);
+        store.RequireBound(space);
+        int readCount=fake.Requests.Count;
+        AuditRefused(delegate { store.ReadIfPresent("../ph-space-v1.json"); },"Traversal escaped exact-name lookup");
+        AuditRefused(delegate { store.ReadIfPresent(first+"\n"); },"A suffix escaped exact-name lookup");
+        Assert(fake.Requests.Count==readCount,"An invalid filename must not reach the request layer");
+        AuditRefused(delegate { store.CreateIfAbsent(first,"content"); },"Unproven create was allowed");
+        Assert(fake.Requests.All(x=>!x.StartsWith("PUT ",StringComparison.Ordinal)),"Unproven adapter staged a real audit");
+        store.RequireProtectedCreate();
+        Assert(fake.Requests.Count(x=>x.StartsWith("MOVE ",StringComparison.Ordinal))==2&&fake.Objects.Count==0,
+            "Qualification must attempt the collision in the real parent and clean its two owned names");
+        store.CreateIfAbsent(first,"content");
+        Assert(store.ReadIfPresent(first)=="content","Exact audit bytes did not survive staging/MOVE and readback");
+        int moves=fake.Requests.Count(x=>x.StartsWith("MOVE ",StringComparison.Ordinal));
+        store.CreateIfAbsent(first,"content");
+        AuditRefused(delegate { store.CreateIfAbsent(first,"different"); },"Existing audit overwritten");
+        Assert(fake.Requests.Count(x=>x.StartsWith("MOVE ",StringComparison.Ordinal))==moves,
+            "Same/conflicting existing objects must never be written again");
+
+        // Simulate the independent publisher winning between our last exact read
+        // and MOVE. The loser must not overwrite or remove the other's bytes.
+        fake.BeforeMove=delegate(string target) { if(target==FakeMailReminderAudit.Audit+second)
+            fake.Objects[target]=System.Text.Encoding.UTF8.GetBytes("winner"); };
+        AuditRefused(delegate { store.CreateIfAbsent(second,"loser"); },"Concurrent bytes were overwritten");
+        fake.BeforeMove=null;
+        Assert(store.ReadIfPresent(second)=="winner" && fake.Objects.Count==2,"Concurrent winner or disposable source cleanup is wrong");
+
+        fake.Objects[FakeMailReminderAudit.Audit+second]=new byte[8193];
+        AuditRefused(delegate { store.ReadIfPresent(second); },"Oversized audit was read");
+        fake.Objects[FakeMailReminderAudit.Audit+second]=new byte[] { 0xc0,0xaf };
+        AuditRefused(delegate { store.ReadIfPresent(second); },"Invalid UTF-8 audit was accepted");
+        fake.Marker=marker.Replace("\"schemaVersion\":1","\"schemaVersion\":1,\"schemaVersion\":1");
+        AuditRefused(delegate { store.RequireBound(space); },"Duplicate marker field was accepted");
+        fake.Marker=marker;
+        store.RequireBound(space);
+        store.RequireProtectedCreate();
+        string third="audit-"+new string('c',64)+".json";
+        fake.After=delegate(string method,string path) { if(method=="PUT") generation=8; };
+        int beforeSwitch=fake.Requests.Count(x=>x.StartsWith("MOVE ",StringComparison.Ordinal));
+        AuditRefused(delegate { store.CreateIfAbsent(third,"old-profile bytes"); },"Stale generation stayed writable");
+        Assert(fake.Requests.Count(x=>x.StartsWith("MOVE ",StringComparison.Ordinal))==beforeSwitch&&
+            !fake.Objects.ContainsKey(FakeMailReminderAudit.Audit+third),
+            "A switch during staging must never reach the immutable destination");
+
+        var poisoned=new FakeMailReminderAudit { Marker=marker,IgnoreMoveProtection=true };
+        var failClosed=new MailReminderOccurrenceAuditStore(endpoint,"synthetic","test",delegate { },poisoned.Send);
+        failClosed.RequireBound(space);
+        AuditRefused(delegate { failClosed.RequireProtectedCreate(); },"Provider ignoring Overwrite:F passed its proof");
+        AuditRefused(delegate { failClosed.CreateIfAbsent(first,"unsafe"); },"Failed provider capability was reused");
+        Assert(poisoned.Objects.Count==0,"Broken-provider proof may leave no real audit or preexisting object touched");
+        var changed=new FakeMailReminderAudit { Marker=marker };
+        var identityBound=new MailReminderOccurrenceAuditStore(endpoint,"synthetic","test",delegate { },changed.Send);
+        identityBound.RequireBound(space);
+        identityBound.RequireProtectedCreate();
+        changed.After=delegate(string method,string path) { if(method=="PUT")
+            changed.Marker=new ReminderSyncSpace { SpaceId=other }.Encode(); };
+        AuditRefused(delegate { identityBound.CreateIfAbsent(first,"old-space"); },"Switched marker stayed writable");
+        Assert(!changed.Objects.ContainsKey(FakeMailReminderAudit.Audit+first),
+            "Marker changed after staging but before the publish boundary");
+        var corrupted=new FakeMailReminderAudit { Marker=marker,TamperPut=true };
+        var unknown=new MailReminderOccurrenceAuditStore(endpoint,"synthetic","test",delegate { },corrupted.Send);
+        unknown.RequireBound(space);
+        AuditRefused(delegate { unknown.RequireProtectedCreate(); },"Wrong staged bytes passed readback");
+        Assert(corrupted.Requests.All(x=>!x.StartsWith("DELETE ",StringComparison.Ordinal)&&!x.StartsWith("MOVE ",StringComparison.Ordinal)),
+            "Unknown staging bytes must not be moved or removed");
+    }
+
+    private sealed class FakeOccurrenceAuditStore : IReminderOccurrenceAuditObjectStore
+    {
+        internal readonly Dictionary<string, string> Objects;
+        internal string BoundSpace;
+        internal bool Qualified = true;
+        internal int CreateCalls;
+        internal Action OnRead;
+        internal readonly Dictionary<string,int> ReadAttempts=new Dictionary<string,int>(StringComparer.Ordinal);
+        internal Func<string,Exception> FailRead;
+
+        internal FakeOccurrenceAuditStore(Dictionary<string, string> objects, string space)
+        { Objects = objects; BoundSpace = space; }
+
+        public void RequireBound(string space) { if (space != BoundSpace) throw new IOException("space changed"); }
+        public void RequireProtectedCreate() { if (!Qualified) throw new IOException("create not protected"); }
+        public string ReadIfPresent(string name)
+        {
+            int attempts;
+            ReadAttempts.TryGetValue(name,out attempts);
+            ReadAttempts[name]=attempts+1;
+            Exception fault=FailRead==null?null:FailRead(name);
+            if(fault!=null) throw fault;
+            string text;
+            Objects.TryGetValue(name, out text);
+            if (OnRead != null) OnRead();
+            return text;
+        }
+        public void CreateIfAbsent(string name, string content)
+        {
+            CreateCalls++;
+            if (!Objects.ContainsKey(name)) Objects.Add(name, content);
+        }
+    }
+
+    private static ReminderSyncEnvelope AuditFixture(string device, long counter, string day, string kind)
+    {
+        string original = day + "T08:00:00";
+        const string series = "series-7";
+        DateTime slot;
+        Assert(ReminderStore.TryParse(original, out slot), "Invalid test slot");
+        var action = new ReminderSlotAction {
+            Id = ReminderStore.OccurrenceId(new ReminderItem { Id = series }, slot),
+            Original = original, Series = series, State = kind, Effective = "2026-12-18T16:11:00",
+            ChangedLocal = "2026-12-17T09:10:00"
+        };
+        return new ReminderSyncEnvelope { Collection = "reminder_occurrences", SchemaVersion = 1,
+            Counter = counter, DeviceId = device, RecordId = action.Id, Payload = action.Encode() };
+    }
+
+    private static void OccurrenceAuditExchange()
+    {
+        const string space = "12345678-1234-4123-8123-123456789abc";
+        var objects = new Dictionary<string,string>(StringComparer.Ordinal);
+        var aStore = new FakeOccurrenceAuditStore(objects, space) { Qualified = false };
+        var bStore = new FakeOccurrenceAuditStore(objects, space);
+        var a = new ReminderOccurrenceAuditExchange(aStore);
+        var b = new ReminderOccurrenceAuditExchange(bStore);
+        var first = AuditFixture("a", 17, "2026-12-17", "moved");
+        var second = AuditFixture("b", 18, "2026-12-18", "snoozed");
+        var move = new ReminderTimeChange("moved", "2026-12-17T08:00:00", "2026-12-18T16:11:00", "2026-12-17T09:08:00").SealCapture(space);
+        var snooze = new ReminderTimeChange("snoozed", "2026-12-18T08:00:00", "2026-12-18T16:11:00", "2026-12-18T08:01:00").SealCapture(space);
+        string firstPayload = first.Payload, secondPayload = second.Payload;
+        Assert(a.Publish(space, "a", first, new[] { move }, true, first.SameEnvelope) == ReminderAuditOutcome.Unavailable &&
+            objects.Count == 0 && aStore.CreateCalls == 0, "Unqualified adapter wrote audit data");
+        aStore.Qualified = true;
+        Assert(a.Publish(space, "a", first, new[] { move.SealCapture(null) }, true, first.SameEnvelope) == ReminderAuditOutcome.Stale &&
+            a.Publish(space, "a", first, new[] { move.SealCapture("abcdef12-1234-4123-8123-123456789abc") }, true, first.SameEnvelope) == ReminderAuditOutcome.Stale &&
+            a.Publish(space, "b", first, new[] { move }, true, first.SameEnvelope) == ReminderAuditOutcome.Stale &&
+            a.Publish(space, "a", first, new[] { move }, true, first.SameEnvelope) == ReminderAuditOutcome.Stored &&
+            a.Publish(space, "a", first, new[] { move }, true, first.SameEnvelope) == ReminderAuditOutcome.Stored &&
+            aStore.CreateCalls == 1, "Only the author may publish, and an identical retry must be read-only");
+        var acceptedB = first;
+        ReminderTimeChange[] bFacts = null;
+        Func<ReminderSyncEnvelope,ReminderOccurrenceAuditBundle,bool> bAttach = delegate(ReminderSyncEnvelope expected,
+            ReminderOccurrenceAuditBundle bundle) {
+            if (!acceptedB.SameEnvelope(expected)) return false;
+            bFacts = bundle.Facts;
+            return true;
+        };
+        Assert(b.Pull(space, first, bAttach) == ReminderAuditOutcome.Attached && bFacts.Length == 1 &&
+            bFacts[0].Same(move.SealCapture(null)),
+            "B did not receive the accepted A move audit");
+        bFacts = null;
+        bStore.OnRead = delegate { acceptedB = second; };
+        Assert(b.Pull(space, first, bAttach) == ReminderAuditOutcome.Stale && bFacts == null,
+            "A newer accepted head during the read must prevent local attachment");
+        bStore.OnRead = null;
+        Assert(b.Publish(space, "b", second, new[] { snooze }, true, second.SameEnvelope) == ReminderAuditOutcome.Stored,
+            "B could not publish its separate occurrence");
+        ReminderTimeChange[] aFacts = null;
+        Func<ReminderSyncEnvelope,ReminderOccurrenceAuditBundle,bool> aAttach = delegate(ReminderSyncEnvelope expected,
+            ReminderOccurrenceAuditBundle bundle) {
+            if (!second.SameEnvelope(expected)) return false;
+            aFacts = bundle.Facts;
+            return true;
+        };
+        Assert(a.Pull(space, second, aAttach) == ReminderAuditOutcome.Attached && aFacts.Length == 1 &&
+            aFacts[0].Same(snooze.SealCapture(null)) &&
+            objects.Count == 2 && first.RecordId != second.RecordId, "Same effective time merged distinct original occurrences");
+        string secondName = ReminderOccurrenceAuditIdentity.ObjectName(space, second);
+        string intact = objects[secondName];
+        objects[secondName] = objects[ReminderOccurrenceAuditIdentity.ObjectName(space, first)];
+        aFacts = null;
+        Assert(a.Pull(space, second, aAttach) == ReminderAuditOutcome.Unavailable && aFacts == null &&
+            b.Publish(space, "b", second, new[] { snooze }, true, second.SameEnvelope) == ReminderAuditOutcome.Unavailable &&
+            objects[secondName] != intact && bStore.CreateCalls == 1,
+            "A substituted object must not attach or be overwritten");
+        bStore.OnRead = delegate { bStore.BoundSpace = "other-space"; };
+        Assert(b.Pull(space, first, bAttach) == ReminderAuditOutcome.Unavailable &&
+            first.Payload == firstPayload && second.Payload == secondPayload,
+            "A stale space binding or audit failure must leave v1 reminder payloads untouched");
+    }
+
+    private static ReminderSyncEnvelope SlotRevision(ReminderSlotAction action, string author, long counter,
+        ReminderSyncEnvelope previous, string at)
+    {
+        return new ReminderSyncEnvelope { Collection = "reminder_occurrences", RecordId = action.Id,
+            DeviceId = author, Counter = counter, SchemaVersion = 1, Payload = action.WithOrigin(previous, at).Encode() };
+    }
+
+    private static void OccurrenceSameDeadlineKind()
+    {
+        DateTime date = DateTime.Now.Date.AddDays(2).AddHours(8);
+        string origin = ReminderStore.ToValue(date), at = ReminderStore.ToValue(date.AddDays(-2));
+        string effective = ReminderStore.ToValue(date.AddDays(1).AddHours(2));
+        const string seriesId = "same-deadline-kind-series";
+        var seed = new ReminderDocument();
+        seed.Reminders.Add(Item(seriesId, true, "daily", date));
+        string db = Path.Combine(Artifacts, "same-deadline-kind.sqlite");
+        SqliteReminderStore.Create(db, seed);
+        var store = new SqliteReminderStore(db);
+        var cloud = new PlanningCloud();
+        var client = new ReminderSyncClient(store, cloud);
+        client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(Artifacts, "same-deadline-kind-before.sqlite")));
+        client.Synchronize();
+
+        string id = ReminderStore.OccurrenceId(seed.Reminders[0], date);
+        var move = new ReminderSlotAction { Id = id, Series = seriesId, Original = origin,
+            State = "moved", Effective = effective };
+        var snooze = new ReminderSlotAction { Id = id, Series = seriesId, Original = origin,
+            State = "snoozed", Effective = effective };
+        Assert(!ReminderSlotAction.Same(move,snooze), "Equal effective times must not collapse different intents");
+        var first = SlotRevision(move,"peer-a",100,null,at);
+        cloud.CreateIfAbsent(first.ObjectName(),first.Encode());
+        Assert(client.Synchronize().ConflictCount == 0, "Initial move failed");
+        long revision;
+        var before = store.ReadSnapshot(out revision);
+        var root = before.Reminders.Find(x => x.Id == seriesId);
+        Assert(before.Reminders.Find(x => x.Id == id).MovedByUser, "Initial move was not materialized as a move");
+
+        var later = SlotRevision(snooze,"peer-b",101,first,at);
+        cloud.CreateIfAbsent(later.ObjectName(),later.Encode());
+        Assert(client.Synchronize().ConflictCount == 0, "Causally later snooze at the same time must not conflict");
+        var after = store.ReadSnapshot(out revision);
+        var row = after.Reminders.Find(x => x.Id == id);
+        Assert(row != null && !row.MovedByUser && row.Snoozed && row.DueLocal == effective &&
+            !row.PendingAlert && after.Reminders.Count == 2 && root.SameState(after.Reminders.Find(x => x.Id == seriesId)),
+            "Causal kind update changed the deadline, pending delivery, parent schedule or occurrence count");
+
+        var sibling = SlotRevision(move,"peer-c",102,first,at);
+        cloud.CreateIfAbsent(sibling.ObjectName(),sibling.Encode());
+        Assert(client.Synchronize().ConflictCount == 1 &&
+            !store.ReadSnapshot(out revision).Reminders.Find(x => x.Id == id).MovedByUser,
+            "Independent same-time different intents must be offered as a genuine conflict");
+        var keep = client.ResolveConflict(id,true,sibling.ObjectName());
+        Assert(keep.Status == "resolved" && keep.Pass.ConflictCount == 0 &&
+            !store.ReadSnapshot(out revision).Reminders.Find(x => x.Id == id).MovedByUser,
+            "Keep local lost the chosen intent, or failed to converge");
+        var another = SlotRevision(move,"peer-c",1000,sibling,at);
+        cloud.CreateIfAbsent(another.ObjectName(),another.Encode());
+        Assert(client.Synchronize().ConflictCount == 1, "A fresh independent fork must not silently overwrite local choice");
+        var useCloud = client.ResolveConflict(id,false,another.ObjectName());
+        after = store.ReadSnapshot(out revision);
+        row = after.Reminders.Find(x => x.Id == id);
+        Assert(useCloud.Status == "resolved" && useCloud.Pass.ConflictCount == 0 && row.MovedByUser &&
+            row.DueLocal == effective && !row.PendingAlert && after.Reminders.Count == 2 &&
+            root.SameState(after.Reminders.Find(x => x.Id == seriesId)) &&
+            !store.HasPendingChanges() && client.Synchronize().ConflictCount == 0,
+            "Use cloud changed another slot or left a duplicate/uncleared conflict");
+    }
+
+    private static void OccurrenceAuditSqliteCas()
+    {
+        string db = Path.Combine(Artifacts, "occurrence-audit-cas.sqlite");
+        DateTime date = DateTime.Now.Date.AddDays(2).AddHours(8);
+        string original = ReminderStore.ToValue(date);
+        string effective = ReminderStore.ToValue(date.AddDays(1).AddHours(8));
+        string remoteCaptured = ReminderStore.ToValue(date.AddDays(-1));
+        string authored = ReminderStore.ToValue(date.AddDays(-1).AddMinutes(-3));
+        const string seriesId = "audit-cas-series";
+        var seed = new ReminderDocument();
+        seed.Reminders.Add(Item(seriesId, true, "daily", date));
+        SqliteReminderStore.Create(db, seed);
+        var store = new SqliteReminderStore(db);
+        var cloud = new PlanningCloud();
+        var client = new ReminderSyncClient(store, cloud);
+        client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(Artifacts, "occurrence-audit-cas-before.sqlite")));
+        client.Synchronize();
+        string space = store.ReadSyncBinding();
+        var action = new ReminderSlotAction {
+            Id = ReminderStore.OccurrenceId(seed.Reminders[0], date), Series = seriesId, Original = original,
+            State = "moved", Effective = effective, ChangedLocal = remoteCaptured
+        };
+        var accepted = new ReminderSyncEnvelope {
+            Collection = "reminder_occurrences", RecordId = action.Id, DeviceId = "peer-a",
+            Counter = 100, SchemaVersion = 1, Payload = action.Encode()
+        };
+        string authoredDue = ReminderStore.ToValue(date.AddDays(1).AddHours(8).AddSeconds(37));
+        var fact = new ReminderTimeChange("moved", original, authoredDue, authored);
+        var bundle = ReminderOccurrenceAuditBundle.Create(space, accepted, new[] { fact }, true);
+        Assert(!store.AttachOccurrenceAudit(space, accepted, bundle), "Do not attach provenance before the v1 action");
+        cloud.CreateIfAbsent(accepted.ObjectName(), accepted.Encode());
+        client.Synchronize();
+        long beforeRevision, afterRevision, repeatedRevision;
+        var before = store.ReadSnapshot(out beforeRevision).Reminders.Find(x => x.Id == action.Id);
+        Assert(before != null && before.TimeChanges == null && before.DueLocal == effective,
+            "Normal v1 synchronization did not create the expected moved row");
+        int guards=0;
+        bool afterWriteCancelled=false;
+        try
+        {
+            store.AttachOccurrenceAudit(space,accepted,bundle,delegate {
+                if(++guards==4) throw new OperationCanceledException("Synthetic generation changed after advisory SQL writes");
+            });
+        }
+        catch(OperationCanceledException) { afterWriteCancelled=true; }
+        var unchangedAfterCancel=store.ReadSnapshot(out afterRevision).Reminders.Find(x=>x.Id==action.Id);
+        Assert(afterWriteCancelled && afterRevision==beforeRevision && unchangedAfterCancel.SameState(before) &&
+            !store.HasPendingChanges(),"Generation failure before COMMIT did not roll back advisory row and revision");
+        Assert(store.AttachOccurrenceAudit(space, accepted, bundle) && !store.HasPendingChanges(),
+            "Matching accepted audit could not attach or queued a v1 change");
+        var afterDoc = store.ReadSnapshot(out afterRevision);
+        var after = afterDoc.Reminders.Find(x => x.Id == action.Id);
+        Assert(afterRevision == beforeRevision + 1 && after.DueLocal == before.DueLocal && after.Active == before.Active &&
+            after.TimeChanges.Length == 1 && after.TimeChanges[0].Same(fact) && after.TimeAuditSpace == space &&
+            after.ExportableTimeChanges(space).Length == 0,
+            "Accepting audit changed the schedule or lost exact raw author facts");
+        Assert(MainWindow.PlanTimeChanges(new MainWindow.PlanSlot {
+            Expected = after, Due = date.AddDays(1).AddHours(8)
+        }).Length == 1, "The UI must show accepted advisory history despite v1 deadline precision");
+        Assert(store.AttachOccurrenceAudit(space, accepted, bundle), "Idempotent audit read must succeed");
+        store.ReadSnapshot(out repeatedRevision);
+        Assert(repeatedRevision == afterRevision && !store.HasPendingChanges(), "Retry rewrote the SQLite snapshot");
+
+        var next = new ReminderSyncEnvelope {
+            Collection = "reminder_occurrences", RecordId = action.Id, DeviceId = accepted.DeviceId,
+            Counter = 101, SchemaVersion = 1, Payload = accepted.Payload
+        };
+        cloud.CreateIfAbsent(next.ObjectName(), next.Encode());
+        client.Synchronize();
+        afterDoc = store.ReadSnapshot(out afterRevision);
+        after = afterDoc.Reminders.Find(x => x.Id == action.Id);
+        Assert(after.TimeChanges == null && after.TimeAuditKey == null &&
+            !store.AttachOccurrenceAudit(space, accepted, bundle),
+            "An equivalent effective state at a different accepted revision must not keep a stale cloud audit");
+        var nextBundle = ReminderOccurrenceAuditBundle.Create(space, next, new[] { fact }, true);
+        var local = new ReminderTimeChange("moved", original, effective, remoteCaptured);
+        after.TimeChanges = new[] { local };
+        store.Save(afterDoc);
+        Assert(!store.AttachOccurrenceAudit(space, next, nextBundle) &&
+            store.ReadSnapshot(out afterRevision).Reminders.Find(x => x.Id == action.Id).TimeChanges[0].Same(local) &&
+            !store.HasPendingChanges(), "Import must never overwrite a different authored chain");
+        afterDoc = store.ReadSnapshot(out afterRevision);
+        after = afterDoc.Reminders.Find(x => x.Id == action.Id);
+        after.DueLocal = ReminderStore.ToValue(date.AddDays(1).AddHours(9));
+        store.Save(afterDoc);
+        Assert(!store.AttachOccurrenceAudit(space, next, nextBundle), "A newer unsynced local edit must block the old audit");
+    }
+
+    private static void OccurrenceAuditRebind()
+    {
+        string db = Path.Combine(Artifacts, "occurrence-audit-rebind.sqlite");
+        DateTime due = DateTime.Now.Date.AddDays(3).AddHours(8);
+        string original = ReminderStore.ToValue(due);
+        var seed = new ReminderDocument();
+        var once = Item("occurrence-audit-rebind-once", true, "once", due);
+        once.OriginalDueLocal = original;
+        once.TimeChanges = new[] { new ReminderTimeChange("moved", ReminderStore.ToValue(due.AddHours(-1)),
+            original, ReminderStore.ToValue(due.AddDays(-1))) };
+        seed.Reminders.Add(once);
+        SqliteReminderStore.Create(db, seed);
+        var store = new SqliteReminderStore(db);
+        var cloudA = new PlanningCloud();
+        var connectionA = new ReminderSyncClient(store, cloudA);
+        connectionA.ConfirmFirstSync(connectionA.PrepareFirstSync(Path.Combine(Artifacts, "occurrence-audit-rebind-a.sqlite")));
+        connectionA.Synchronize();
+        string spaceA = store.ReadSyncBinding();
+        long revision;
+        var live = store.ReadSnapshot(out revision);
+        once = live.Reminders.Find(x => x.Id == once.Id);
+        once.DueLocal = ReminderStore.ToValue(due.AddHours(1));
+        once.SyncAnchorLocal = original;
+        once.Snoozed = true; once.MovedByUser = true;
+        once.RecordTimeChange("moved", original, due.AddDays(-1).AddMinutes(5));
+        Assert(once.ExportableTimeChanges(spaceA).Length == 0,
+            "A space must not publish a time-change draft before it is saved");
+        store.Save(live);
+        Assert(once.TimeChanges.Length == 2 && once.TimeChanges[0].CaptureSpace == null &&
+            once.TimeChanges[1].CaptureSpace == spaceA && once.ExportableTimeChanges(spaceA).Length == 1,
+            "Commit must seal only the new fact against its current space; legacy stays local");
+        connectionA.Synchronize();
+        Assert(store.DisconnectSync(spaceA, delegate { }), "Test disconnect should preserve rows after v1 upload");
+        var cloudB = new PlanningCloud();
+        var connectionB = new ReminderSyncClient(store, cloudB);
+        connectionB.ConfirmFirstSync(connectionB.PrepareFirstSync(Path.Combine(Artifacts, "occurrence-audit-rebind-b.sqlite")));
+        string spaceB = store.ReadSyncBinding();
+        Assert(spaceA != spaceB, "The test must bind to a distinct reminder space");
+        live = store.ReadSnapshot(out revision);
+        var retained = live.Reminders.Find(x => x.Id == once.Id);
+        Assert(retained != null && retained.TimeChanges.Length == 2 &&
+            retained.ExportableTimeChanges(spaceB).Length == 0 && retained.ExportableTimeChanges(spaceA).Length == 1,
+            "Rebinding must not delete local history or authorize its export into a different space");
+    }
+
+    private static void WaitAudit(ReminderOccurrenceAuditCoordinator coordinator)
+    {
+        var attempt=coordinator.LastAttempt;
+        Assert(attempt!=null&&attempt.Wait(7000),"Optional audit test did not reach an idle boundary");
+    }
+
+    private static void OccurrenceAuditCoordinator()
+    {
+        string db=Path.Combine(Artifacts,"occurrence-audit-coordinator.sqlite");
+        var cloud=new PlanningCloud();
+        var seed=new ReminderDocument();
+        DateTime date=DateTime.Now.Date.AddDays(3).AddHours(8);
+        var series=Item("audit-coordinator-series",true,"daily",date);
+        seed.Reminders.Add(series);
+        SqliteReminderStore.Create(db,seed);
+        var store=new SqliteReminderStore(db);
+        var ordinary=new ReminderSyncClient(store,cloud);
+        ordinary.ConfirmFirstSync(ordinary.PrepareFirstSync(Path.Combine(Artifacts,"occurrence-audit-coordinator-before.sqlite")));
+        ordinary.Synchronize();
+        string space=store.ReadSyncBinding();
+        var objects=new Dictionary<string,string>(StringComparer.Ordinal);
+        var names=new List<string>();
+        for(int i=0;i<6;i++)
+        {
+            DateTime slot=date.AddDays(i);
+            string original=ReminderStore.ToValue(slot),due=ReminderStore.ToValue(date.AddDays(8).AddMinutes(i));
+            var action=new ReminderSlotAction { Id=ReminderStore.OccurrenceId(series,slot),Series=series.Id,
+                Original=original,State="moved",Effective=due };
+            var head=SlotRevision(action,"fixture-author",100+i,null,ReminderStore.ToValue(date.AddDays(-1)));
+            cloud.CreateIfAbsent(head.ObjectName(),head.Encode());
+            var fact=new ReminderTimeChange("moved",original,due,ReminderStore.ToValue(date.AddDays(-1).AddMinutes(-1)));
+            string name=ReminderOccurrenceAuditIdentity.ObjectName(space,head);
+            objects.Add(name,ReminderOccurrenceAuditBundle.Create(space,head,new[] { fact },true).Encode());
+            names.Add(name);
+        }
+        Assert(ordinary.Synchronize().Applied==6,"Default client must apply six authoritative moves normally");
+        long revision;
+        Assert(store.ReadSnapshot(out revision).Reminders.All(x=>x.TimeChanges==null),
+            "Default client activated an optional metadata provider");
+        var fake=new FakeOccurrenceAuditStore(objects,space);
+        fake.FailRead=delegate(string name) { return name==names[0]&&fake.ReadAttempts[name]==1
+            ? new IOException("transient synthetic storage") : null; };
+        int factories=0;
+        var coordinator=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>{
+            Assert(bound==space,"Wrong optional factory binding");
+            check(); factories++; return fake;
+        },delegate { },default(System.Threading.CancellationToken),3000);
+        var client=new ReminderSyncClient(store,cloud,null,coordinator);
+        var pass=client.Synchronize();
+        WaitAudit(coordinator);
+        Assert(pass.Applied==0&&pass.Uploaded==0&&pass.ConflictCount==0&&factories==1&&
+            fake.ReadAttempts.Count==4&&fake.ReadAttempts.Values.All(n=>n<=2)&&fake.CreateCalls==0&&
+            store.ReadSnapshot(out revision).Reminders.Count(x=>x.TimeAuditKey!=null)==4,
+            "One optional pass must touch at most four accepted heads and leave v1 counts unchanged");
+        pass=client.Synchronize();
+        WaitAudit(coordinator);
+        Assert(fake.ReadAttempts.Count==6&&fake.ReadAttempts[names[0]]==2&&factories==2&&
+            store.ReadSnapshot(out revision).Reminders.Count(x=>x.TimeAuditKey!=null)==6&&
+            pass.Applied==0&&pass.Uploaded==0&&!store.HasPendingChanges(),
+            "Cursor did not reach remaining heads or transient retry exceeded once");
+        var refusing=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>{
+            throw new InvalidOperationException("Synthetic optional factory failure");
+        },delegate { });
+        var failure=new ReminderSyncClient(store,cloud,null,refusing).Synchronize();
+        WaitAudit(refusing);
+        Assert(failure.Applied==0&&failure.Uploaded==0&&failure.ConflictCount==0&&!store.HasPendingChanges(),
+            "Optional factory failure escaped into the authoritative result or queue");
+
+        bool profileCurrent=true;
+        int staleReads=0;
+        var staleFake=new FakeOccurrenceAuditStore(objects,space);
+        staleFake.OnRead=delegate { staleReads++; };
+        var stale=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>{
+            profileCurrent=false;
+            return staleFake;
+        },delegate { if(!profileCurrent) throw new InvalidOperationException("Rebound synthetic profile"); });
+        new ReminderSyncClient(store,cloud,null,stale).Synchronize();
+        WaitAudit(stale);
+        Assert(staleReads==0&&!store.HasPendingChanges(),"A generation swap during construction reached a provider");
+
+        using(var entered=new System.Threading.ManualResetEventSlim(false))
+        using(var letReturn=new System.Threading.ManualResetEventSlim(false))
+        {
+            var waiting=new FakeOccurrenceAuditStore(objects,space);
+            System.Threading.CancellationToken observed=default(System.Threading.CancellationToken);
+            waiting.OnRead=delegate { entered.Set(); letReturn.Wait(6000); observed.ThrowIfCancellationRequested(); };
+            var bounded=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>{
+                observed=token; return waiting;
+            },delegate { },default(System.Threading.CancellationToken),1000);
+            var withBlockedAudit=new ReminderSyncClient(store,cloud,null,bounded);
+            withBlockedAudit.Synchronize();
+            try
+            {
+                Assert(entered.Wait(4000),"Optional provider never entered its isolated read");
+                var mainAgain=System.Threading.Tasks.Task.Factory.StartNew(()=>withBlockedAudit.Synchronize());
+                Assert(mainAgain.Wait(3500)&&mainAgain.Result.ConflictCount==0,
+                    "A blocked optional provider held the authoritative sync lock");
+                Assert(observed.WaitHandle.WaitOne(3500),"Optional operation did not receive its real deadline token");
+            }
+            finally { letReturn.Set(); }
+            WaitAudit(bounded);
+            Assert(waiting.ReadAttempts.Values.Sum()==1&&!store.HasPendingChanges(),
+                "Cancellation must stop retry/attach without affecting ordinary changes");
+        }
+    }
+
+    private static void OccurrenceAuditAuthoredReceipt()
+    {
+        string db=Path.Combine(Artifacts,"occurrence-audit-receipt.sqlite");
+        var cloud=new PlanningCloud();
+        var seed=new ReminderDocument();
+        DateTime date=DateTime.Now.Date.AddDays(3).AddHours(8);
+        var series=Item("audit-receipt-series",true,"daily",date);
+        seed.Reminders.Add(series);
+        SqliteReminderStore.Create(db,seed);
+        var store=new SqliteReminderStore(db);
+        var setup=new ReminderSyncClient(store,cloud);
+        setup.ConfirmFirstSync(setup.PrepareFirstSync(Path.Combine(Artifacts,"occurrence-audit-receipt-before.sqlite")));
+        setup.Synchronize();
+        string space=store.ReadSyncBinding();
+        var fake=new FakeOccurrenceAuditStore(new Dictionary<string,string>(StringComparer.Ordinal),space);
+        var coordinator=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>fake,delegate { },
+            default(System.Threading.CancellationToken),3000);
+        var client=new ReminderSyncClient(store,cloud,null,coordinator);
+
+        long revision;
+        var local=store.ReadSnapshot(out revision);
+        ReminderItem updated;
+        var detached=MainWindow.DetachFutureSlot(local.Reminders[0],date.AddDays(1),"reschedule",date.AddDays(5),out updated);
+        Assert(detached!=null&&updated!=null,"Could not stage the authored fixture occurrence");
+        detached.MovedByUser=true;
+        DateTime authorship=date.AddDays(-1);
+        string firstDue=detached.DueLocal;
+        detached.RecordTimeChange("moved",detached.OriginalDueLocal,authorship);
+        local.Reminders[0]=updated;
+        local.Reminders.Add(detached);
+        store.Save(local);
+        var first=client.Synchronize();
+        WaitAudit(coordinator);
+        Assert(first.Uploaded==1&&first.ConflictCount==0&&fake.CreateCalls==1&&fake.Objects.Count==1&&
+            !store.HasPendingChanges(),"An authored chain was not sent alongside its exact fresh acknowledged v1 receipt");
+
+        // Simulate no sidecar ever having reached a recipient. Two further
+        // local edits get back to the same v1 semantic action before syncing.
+        fake.Objects.Clear();
+        local=store.ReadSnapshot(out revision);
+        detached=local.Reminders.Find(x=>x.Id==detached.Id);
+        detached.DueLocal=ReminderStore.ToValue(date.AddDays(5).AddHours(1));
+        detached.RecordTimeChange("moved",firstDue,authorship.AddMinutes(1));
+        store.Save(local);
+        string intermediate=detached.DueLocal;
+        detached.DueLocal=firstDue;
+        detached.RecordTimeChange("moved",intermediate,authorship.AddMinutes(2));
+        store.Save(local);
+        var second=client.Synchronize();
+        WaitAudit(coordinator);
+        detached=store.ReadSnapshot(out revision).Reminders.Find(x=>x.Id==detached.Id);
+        Assert(second.Uploaded==0&&second.ConflictCount==0&&fake.CreateCalls==1&&fake.Objects.Count==0&&
+            detached.TimeChanges.Length==3&&detached.TimeChanges[1].To==intermediate&&detached.TimeChanges[2].To==firstDue,
+            "A→B→A must stay locally recorded, not attach to an older semantically identical v1 head");
+    }
+
+    private static void OccurrenceAuditDurableReceipt()
+    {
+        string db=Path.Combine(Artifacts,"occurrence-audit-durable.sqlite");
+        var cloud=new PlanningCloud();
+        var seed=new ReminderDocument();
+        DateTime date=DateTime.Now.Date.AddDays(3).AddHours(8);
+        seed.Reminders.Add(Item("audit-durable-series",true,"daily",date));
+        SqliteReminderStore.Create(db,seed);
+        var store=new SqliteReminderStore(db);
+        var setup=new ReminderSyncClient(store,cloud);
+        setup.ConfirmFirstSync(setup.PrepareFirstSync(Path.Combine(Artifacts,"occurrence-audit-durable-before.sqlite")));
+        setup.Synchronize();
+        string space=store.ReadSyncBinding();
+        long revision;
+        var live=store.ReadSnapshot(out revision);
+        for(int i=0;i<6;i++)
+        {
+            ReminderItem parent;
+            var detached=MainWindow.DetachFutureSlot(live.Reminders[0],date.AddDays(i+1),
+                "reschedule",date.AddDays(i+9),out parent);
+            Assert(detached!=null&&parent!=null,"Could not stage durable fixture slot "+i);
+            detached.MovedByUser=true;
+            detached.RecordTimeChange("moved",detached.OriginalDueLocal,date.AddDays(-1));
+            live.Reminders[0]=parent;
+            live.Reminders.Add(detached);
+        }
+        store.Save(live);
+        var fake=new FakeOccurrenceAuditStore(new Dictionary<string,string>(StringComparer.Ordinal),space);
+        var first=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>fake,delegate { },
+            default(System.Threading.CancellationToken),3000);
+        cloud.LoseNextOccurrenceReceipt=true;
+        bool lost=false;
+        try { new ReminderSyncClient(store,cloud,null,first).Synchronize(); }
+        catch(IOException ex) { lost=ex.Message.IndexOf("Synthetic crash",StringComparison.Ordinal)>=0; }
+        Assert(lost&&first.LastAttempt==null&&store.ReadPendingChanges(32).Count==6&&fake.CreateCalls==0,
+            "A lost authoritative receipt incorrectly acknowledged/published optional history");
+
+        // A separate store/client replays the exact v1 object. No optional
+        // worker exists, so success cannot be held only in the old pass.
+        store=new SqliteReminderStore(db);
+        var pass=new ReminderSyncClient(store,cloud).Synchronize();
+        Assert(pass.Uploaded==6&&!store.HasPendingChanges()&&fake.CreateCalls==0,
+            "Restart must retry exact immutable v1 upload and acknowledge it normally");
+
+        store=new SqliteReminderStore(db);
+        var worker=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>fake,delegate { },
+            default(System.Threading.CancellationToken),3000);
+        var restart=new ReminderSyncClient(store,cloud,null,worker);
+        var next=restart.Synchronize(); WaitAudit(worker);
+        Assert(next.Uploaded==0&&next.Applied==0&&fake.CreateCalls==4&&fake.Objects.Count==4,
+            "Restart lost acknowledged receipts or exceeded one audit page");
+        next=restart.Synchronize(); WaitAudit(worker);
+        Assert(next.Uploaded==0&&next.Applied==0&&fake.CreateCalls==6&&fake.Objects.Count==6&&!store.HasPendingChanges(),
+            "Receipts beyond the first page did not resume without touching normal counters");
+        foreach(string text in fake.Objects.Values)
+            Assert(text.IndexOf("captureToken",StringComparison.Ordinal)<0&&text.IndexOf("captureSpace",StringComparison.Ordinal)<0,
+                "Private capture metadata leaked into the optional wire bundle");
+
+        Assert(store.DisconnectSync(space,delegate { }),"Could not disconnect the test space after v1 acknowledgement");
+        using(var sql=new ReminderSqlConnection(db,1))
+        using(var query=sql.Prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_occurrence_audit_receipts'"))
+            Assert(!query.Next(),"Disconnect retained upload receipts for an old space");
+        Assert(store.ReadSnapshot(out revision).Reminders.Count(x=>x.TimeChanges!=null)==6,
+            "Receipt cleanup must preserve authored local history");
+    }
+
+    private static void OccurrenceAuditIdenticalHistoryCannotClaimOldReceipt()
+    {
+        string db=Path.Combine(Artifacts,"occurrence-audit-identical.sqlite");
+        var cloud=new PlanningCloud();
+        var seed=new ReminderDocument();
+        DateTime date=DateTime.Now.Date.AddDays(3).AddHours(8);
+        seed.Reminders.Add(Item("audit-identical-series",true,"daily",date));
+        SqliteReminderStore.Create(db,seed);
+        var store=new SqliteReminderStore(db);
+        var setup=new ReminderSyncClient(store,cloud);
+        setup.ConfirmFirstSync(setup.PrepareFirstSync(Path.Combine(Artifacts,"occurrence-audit-identical-before.sqlite")));
+        setup.Synchronize();
+        string space=store.ReadSyncBinding();
+        long revision;
+        var live=store.ReadSnapshot(out revision);
+        ReminderItem parent;
+        var item=MainWindow.DetachFutureSlot(live.Reminders[0],date.AddDays(1),"reschedule",date.AddDays(5),out parent);
+        Assert(item!=null&&parent!=null,"Cannot detach the colliding authored fixture");
+        item.MovedByUser=true;
+        string id=item.Id, due=item.DueLocal, alternate=ReminderStore.ToValue(date.AddDays(5).AddHours(1));
+        DateTime authorTime=date.AddDays(-1);
+        Action<ReminderItem> cycle=delegate(ReminderItem row) {
+            for(int i=0;i<ReminderItem.MaxTimeChanges;i++)
+            {
+                string from=row.DueLocal;
+                row.DueLocal=(i%2==0)?alternate:due;
+                row.RecordTimeChange("moved",from,authorTime);
+            }
+        };
+        cycle(item);
+        live.Reminders[0]=parent; live.Reminders.Add(item);
+        store.Save(live);
+        var sidecar=new FakeOccurrenceAuditStore(new Dictionary<string,string>(StringComparer.Ordinal),space)
+            { Qualified=false };
+        var worker=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>sidecar,delegate { },
+            default(System.Threading.CancellationToken),3000);
+        var client=new ReminderSyncClient(store,cloud,null,worker);
+        Assert(client.Synchronize().Uploaded==1,"Fresh authored revision did not receive an authoritative ack");
+        WaitAudit(worker);
+        Assert(sidecar.CreateCalls==0,"Unqualified audit provider wrote a sidecar");
+        live=store.ReadSnapshot(out revision);
+        item=live.Reminders.Find(x=>x.Id==id);
+        var head=store.ReadOccurrenceAuditPage(space,null,delegate { }).Items.Single().Head;
+        var original=item.ExportableTimeChanges(space);
+        string before=ReminderOccurrenceAuditBundle.Create(space,head,original,true).Encode();
+        cycle(item); store.Save(live);
+        item=store.ReadSnapshot(out revision).Reminders.Find(x=>x.Id==id);
+        var current=item.ExportableTimeChanges(space);
+        Assert(before==ReminderOccurrenceAuditBundle.Create(space,head,current,true).Encode()&&
+            original.Last().CaptureToken!=current.Last().CaptureToken,
+            "Fixture did not produce byte-identical advisory histories separated by a new real edit");
+        sidecar.Qualified=true;
+        Assert(client.Synchronize().Uploaded==0,"Equivalent local A/B/A produced an unexpected new v1 action");
+        WaitAudit(worker);
+        Assert(sidecar.CreateCalls==0&&sidecar.Objects.Count==0&&
+            store.ReadSnapshot(out revision).Reminders.Find(x=>x.Id==id).TimeChanges.Length==ReminderItem.MaxTimeChanges,
+            "An old ack must not authorize a byte-identical newer authored history");
+    }
+
+    private static void OccurrenceAuditSyntheticAnchorWouldForkPeer()
+    {
+        var cloud=new PlanningCloud();
+        DateTime date=DateTime.Now.Date.AddDays(4).AddHours(8);
+        var seed=new ReminderDocument();
+        var series=Item("audit-anchor-peer-series",true,"daily",date);
+        seed.Reminders.Add(series);
+        string pathA=Path.Combine(Artifacts,"occurrence-audit-anchor-a.sqlite");
+        SqliteReminderStore.Create(pathA,seed);
+        var first=new ReminderSyncClient(new SqliteReminderStore(pathA),cloud);
+        first.ConfirmFirstSync(first.PrepareFirstSync(Path.Combine(Artifacts,"occurrence-audit-anchor-a-before.sqlite")));
+        first.Synchronize();
+
+        string pathB=Path.Combine(Artifacts,"occurrence-audit-anchor-b.sqlite");
+        SqliteReminderStore.Create(pathB,new ReminderDocument());
+        var secondStore=new SqliteReminderStore(pathB);
+        var second=new ReminderSyncClient(secondStore,cloud);
+        second.ConfirmFirstSync(second.PrepareFirstSync(Path.Combine(Artifacts,"occurrence-audit-anchor-b-before.sqlite")));
+        second.Synchronize();
+
+        DateTime slot=date.AddDays(1);
+        string id=ReminderStore.OccurrenceId(series,slot);
+        var moved=new ReminderSlotAction { Id=id,Series=series.Id,Original=ReminderStore.ToValue(slot),
+            State="moved",Effective=ReminderStore.ToValue(date.AddDays(3)) };
+        var head=SlotRevision(moved,"fixture-author-a",100,null,ReminderStore.ToValue(date.AddDays(-2)));
+        cloud.CreateIfAbsent(head.ObjectName(),head.Encode());
+        Assert(first.Synchronize().Applied==1&&second.Synchronize().Applied==1,
+            "Both actual clients must start at the same acknowledged A");
+        long revision;
+        var local=secondStore.ReadSnapshot(out revision);
+        var row=local.Reminders.Single(x=>x.Id==id);
+        string peerDue=ReminderStore.ToValue(date.AddDays(4));
+        row.DueLocal=peerDue;
+        row.MovedByUser=true;
+        row.RecordTimeChange("moved",moved.Effective,date.AddDays(-1));
+        secondStore.Save(local);
+
+        // Proposed but deliberately NOT produced by either real client: a
+        // live A' based on A with identical delivery semantics just to anchor
+        // optional facts. Its publication races B's real offline action.
+        var synthetic=SlotRevision(moved,"fixture-author-a",101,head,ReminderStore.ToValue(date.AddDays(-1)));
+        Assert(ReminderSlotAction.Same(ReminderSlotAction.Decode(head),ReminderSlotAction.Decode(synthetic)),
+            "Fixture anchor must project byte-independent identical delivery semantics");
+        cloud.CreateIfAbsent(synthetic.ObjectName(),synthetic.Encode());
+        Assert(first.Synchronize().ConflictCount==0,"Author sees no conflict with its unchanged action");
+        var peer=second.Synchronize();
+        Assert(peer.ConflictCount==1&&peer.Uploaded==0&&secondStore.HasPendingChanges()&&
+            secondStore.ReadSnapshot(out revision).Reminders.Single(x=>x.Id==id).DueLocal==peerDue,
+            "Synthetic A prime manufactured a fork against B's real offline edit");
+    }
+
+    private sealed class ProtectedMailReminderFake
+    {
+        internal readonly Dictionary<string,byte[]> Data=new Dictionary<string,byte[]>(StringComparer.Ordinal);
+        internal readonly List<string> Methods=new List<string>();
+        internal long Epoch=1;
+        internal bool UnsafeMove, LostRealMove, LoseBeforeMove, BadStageRead, ChangeOnStageRead, RaceMarker;
+        internal bool ForeignStage, NoOpRealMove, ForeignOnNoOp;
+        internal string TestPath="/Reminders/";
+        internal int RealMoves, Probes;
+        internal const string Root="https://webdav.cloud.mail.ru/Reminders/";
+        internal const string Marker="/Reminders/"+ReminderSyncSpace.ObjectName;
+
+        internal MailReminderAuditResponse Send(string method,Uri url,string authorization,
+            IDictionary<string,string> headers,byte[] body,int limit)
+        {
+            Assert(url.Host=="webdav.cloud.mail.ru"&&url.Port==443&&url.Scheme=="https"&&
+                url.AbsolutePath.StartsWith(TestPath,StringComparison.Ordinal)&&
+                authorization.StartsWith("Basic ",StringComparison.Ordinal)&&headers["Cache-Control"]=="no-cache",
+                "Protected requests must be same-origin with fresh reads");
+            string path=url.AbsolutePath;
+            string stage=TestPath+"reminder-stage-v1/";
+            Methods.Add(method+" "+path);
+            byte[] value;
+            switch(method)
+            {
+                case "PROPFIND":
+                    Assert(path==TestPath&&headers["Depth"]=="1"&&limit>=1,"Invalid authoritative read-only inventory");
+                    string records=Reply(path,true);
+                    foreach(string key in Data.Keys)
+                        if(key.StartsWith(path,StringComparison.Ordinal)&&!key.Substring(path.Length).Contains("/"))
+                            records+=Reply(key,false);
+                    return new MailReminderAuditResponse(207,Utf8("<d:multistatus xmlns:d='DAV:'>"+records+"</d:multistatus>"));
+                case "GET":
+                    Assert(limit>=1,"Missing byte bound on protected GET");
+                    if(!Data.TryGetValue(path,out value)) return new MailReminderAuditResponse(404,null);
+                    if(path.StartsWith(stage,StringComparison.Ordinal)&&ChangeOnStageRead) Epoch++;
+                    if(path.StartsWith(stage,StringComparison.Ordinal)&&BadStageRead) value=new byte[] { 0 };
+                    return new MailReminderAuditResponse(200,value);
+                case "MKCOL":
+                    Assert(path==stage,"Incorrect staging directory");
+                    return new MailReminderAuditResponse(201,null);
+                case "PUT":
+                    Assert(path.StartsWith(stage,StringComparison.Ordinal)&&headers["If-None-Match"]=="*",
+                        "Direct PUT to immutable reminder object");
+                    Data[path]=ForeignStage?Utf8("foreign-stage-object"):body;
+                    return new MailReminderAuditResponse(201,null);
+                case "MOVE":
+                    string goal=new Uri(headers["Destination"]).AbsolutePath;
+                    Assert(path.StartsWith(stage,StringComparison.Ordinal)&&headers["Overwrite"]=="F",
+                        "Missing protected MOVE semantics");
+                    bool probe=goal.StartsWith(TestPath+"reminder-probe-",StringComparison.Ordinal);
+                    if(probe) Probes++;
+                    else
+                    {
+                        RealMoves++;
+                        if(NoOpRealMove)
+                        {
+                            if(ForeignOnNoOp)
+                                Data[goal]=goal==Marker?Utf8(new ReminderSyncSpace {
+                                    SpaceId="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }.Encode()):Utf8("foreign orphan bytes");
+                            return new MailReminderAuditResponse(201,null);
+                        }
+                        if(LoseBeforeMove) { LoseBeforeMove=false; throw new IOException("Fake loss before commit"); }
+                        if(goal==Marker&&RaceMarker)
+                        {
+                            RaceMarker=false;
+                            Data[goal]=Utf8(new ReminderSyncSpace { SpaceId="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }.Encode());
+                        }
+                    }
+                    if(Data.ContainsKey(goal))
+                    {
+                        if(!UnsafeMove) return new MailReminderAuditResponse(412,null);
+                        Data[goal]=Data[path]; Data.Remove(path);
+                        return new MailReminderAuditResponse(201,null);
+                    }
+                    Data[goal]=Data[path]; Data.Remove(path);
+                    if(!probe&&LostRealMove) { LostRealMove=false; throw new IOException("Fake response lost after commit"); }
+                    return new MailReminderAuditResponse(201,null);
+                case "DELETE": throw new InvalidOperationException("Deletion is never qualified for authoritative reminders.");
+                default: throw new InvalidOperationException("Unexpected protected HTTP method.");
+            }
+        }
+
+        private static string Reply(string path,bool folder)
+        {
+            return "<d:response><d:href>"+System.Security.SecurityElement.Escape(path)+
+                "</d:href><d:propstat><d:prop><d:resourcetype>"+(folder?"<d:collection/>":"")+
+                "</d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>";
+        }
+
+        internal ReminderWebDavObjectStore Store(string root=Root,string profile=null)
+        {
+            return new ReminderWebDavObjectStore(root,"fixture","disposable",()=>Epoch,Send,profile);
+        }
+
+        internal static byte[] Utf8(string text) { return System.Text.Encoding.UTF8.GetBytes(text); }
+        internal void SetMarker(string space) { Data[Marker]=Utf8(new ReminderSyncSpace { SpaceId=space }.Encode()); }
+    }
+
+    private static void MailReminderAuthoritativeWrites()
+    {
+        const string space="12345678-1234-4123-8123-123456789abc";
+        string marker=new ReminderSyncSpace { SpaceId=space }.Encode();
+        var change=new ReminderSyncEnvelope { Collection="reminders",RecordId="mail-protection-fixture",
+            Counter=1,DeviceId="test-device",SchemaVersion=1,Payload=null };
+        string name=change.ObjectName(), body=change.Encode();
+        string path="/Reminders/"+name;
+
+        var setup=new ProtectedMailReminderFake { LostRealMove=true };
+        var connected=setup.Store();
+        Assert(setup.Methods.Count==0,"Constructing a saved/draft connection must be read-only");
+        connected.CreateIfAbsent(ReminderSyncSpace.ObjectName,marker);
+        Assert(setup.Probes==2&&setup.RealMoves==1&&setup.Data.ContainsKey(ProtectedMailReminderFake.Marker),
+            "First marker did not verify protection and recover an exact lost response");
+        connected.PinAuthoritativeSpace(space);
+        connected.CreateIfAbsent(name,body);
+        Assert(setup.Probes==4&&setup.RealMoves==2&&setup.Data.ContainsKey(path),
+            "Bound write did not requalify for the exact newly created space");
+        connected.CreateIfAbsent(name,body);
+        Assert(setup.RealMoves==2&&setup.Probes==4,"Exact replay must not transmit another real MOVE or fresh proof");
+
+        var unsafeServer=new ProtectedMailReminderFake { UnsafeMove=true };
+        unsafeServer.SetMarker(space);
+        var refused=unsafeServer.Store();
+        refused.PinAuthoritativeSpace(space);
+        bool rejected=false;
+        try { refused.CreateIfAbsent(name,body); } catch(IOException) { rejected=true; }
+        Assert(rejected&&unsafeServer.Probes==2&&unsafeServer.RealMoves==0&&!unsafeServer.Data.ContainsKey(path),
+            "Server that overwrites a protected probe must not receive an authoritative write");
+
+        foreach(var disturbed in new[] {
+            new ProtectedMailReminderFake { BadStageRead=true },
+            new ProtectedMailReminderFake { ChangeOnStageRead=true },
+            new ProtectedMailReminderFake { LoseBeforeMove=true }
+        })
+        {
+            disturbed.SetMarker(space);
+            var client=disturbed.Store();
+            client.PinAuthoritativeSpace(space);
+            rejected=false;
+            try { client.CreateIfAbsent(name,body); } catch(IOException) { rejected=true; }
+            Assert(rejected&&!disturbed.Data.ContainsKey(path),
+                "Corrupt staging, profile switch or lost precommit MOVE must fail closed");
+        }
+
+        var racer=new ProtectedMailReminderFake { RaceMarker=true };
+        rejected=false;
+        try { racer.Store().CreateIfAbsent(ReminderSyncSpace.ObjectName,marker); }
+        catch(IOException) { rejected=true; }
+        Assert(rejected&&racer.RealMoves==1&&ReminderSyncSpace.Decode(System.Text.Encoding.UTF8.GetString(
+            racer.Data[ProtectedMailReminderFake.Marker])).SpaceId!=space,"Never replace a concurrent first marker");
+
+        var stale=new ProtectedMailReminderFake();
+        stale.SetMarker("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+        var staleClient=stale.Store();
+        staleClient.PinAuthoritativeSpace(space);
+        rejected=false;
+        try { staleClient.CreateIfAbsent(name,body); } catch(IOException) { rejected=true; }
+        Assert(rejected&&stale.RealMoves==0&&stale.Probes==0,"Wrong persisted marker must fail before staging");
+
+        foreach(string root in new[] { "https://webdav.cloud.mail.ru/", "https://webdav.cloud.mail.ru:8443/Reminders/",
+            "https://webdav.cloud.mail.ru/Reminders/%2Fescape/","https://webdav.cloud.mail.ru/Reminders/%252F/",
+            "https://webdav.cloud.mail.ru/Reminders//" })
+        {
+            rejected=false;
+            var alias=stale.Store(root);
+            stale.Data["/Reminders//"+ReminderSyncSpace.ObjectName]=stale.Data[ProtectedMailReminderFake.Marker];
+            try { alias.CreateIfAbsent(ReminderSyncSpace.ObjectName,marker); }
+            catch(ReminderMailReadOnlyRootException) { rejected=true; }
+            Assert(rejected&&!alias.CanWriteReminderObjects&&stale.Probes==0,
+                "Even identical markers cannot authorize a write through an ambiguous named root");
+        }
+
+        var nested=new ProtectedMailReminderFake();
+        nested.TestPath="/"+Uri.EscapeDataString("Папка 1")+"/"+Uri.EscapeDataString("100% done")+"/";
+        var nestedClient=nested.Store("https://webdav.cloud.mail.ru:443"+nested.TestPath);
+        Assert(nestedClient.CanWriteReminderObjects,"An exact nested Cyrillic, space and literal percent root must remain writable");
+        nestedClient.CreateIfAbsent(ReminderSyncSpace.ObjectName,marker);
+        Assert(nested.Data.ContainsKey(nested.TestPath+ReminderSyncSpace.ObjectName)&&nested.RealMoves==1,
+            "Protected marker must use the exact same escaped nested root as legacy inventory");
+        var other=new ReminderWebDavObjectStore("https://example.invalid/","fixture","disposable");
+        Assert(other.CanWriteReminderObjects,"The Mail path policy must not restrict ordinary WebDAV");
+
+        var foreign=new ProtectedMailReminderFake { ForeignStage=true };
+        foreign.SetMarker(space);
+        var foreignClient=foreign.Store();
+        foreignClient.PinAuthoritativeSpace(space);
+        rejected=false;
+        try { foreignClient.CreateIfAbsent(name,body); } catch(IOException) { rejected=true; }
+        Assert(rejected&&foreign.RealMoves==0&&foreign.Data.Values.Any(x=>
+            System.Text.Encoding.UTF8.GetString(x)=="foreign-stage-object")&&
+            !foreign.Methods.Any(x=>x.StartsWith("DELETE ",StringComparison.Ordinal)),
+            "A 201 without owned bytes must neither be ACKed nor delete the unknown staging object");
+
+        var repeated=new ProtectedMailReminderFake();
+        repeated.SetMarker(space);
+        string profile="synthetic-"+Guid.NewGuid().ToString("N");
+        for(int i=0;i<3;i++)
+        {
+            var onePass=repeated.Store(ProtectedMailReminderFake.Root,profile);
+            onePass.PinAuthoritativeSpace(space);
+            change.Counter=10+i;
+            onePass.CreateIfAbsent(change.ObjectName(),change.Encode());
+        }
+        Assert(repeated.Probes==2&&repeated.RealMoves==3&&
+            !repeated.Methods.Any(x=>x.StartsWith("DELETE ",StringComparison.Ordinal)),
+            "Routine client recreation must reuse one persisted-generation proof without DELETE");
+    }
+
+    private static void MailReminderNoOpNeverAcknowledgesAuthoritativeState()
+    {
+        foreach(bool foreign in new[] { false,true })
+        {
+            string markerDb=Path.Combine(Artifacts,"protected-mail-noop-marker-"+foreign+".sqlite");
+            SqliteReminderStore.Create(markerDb,new ReminderDocument());
+            var markerStore=new SqliteReminderStore(markerDb);
+            var noMarker=new ProtectedMailReminderFake { NoOpRealMove=true,ForeignOnNoOp=foreign };
+            var connecting=new ReminderSyncClient(markerStore,noMarker.Store());
+            var markerPlan=connecting.PrepareFirstSync(markerDb+".before");
+            Assert(markerPlan.CanProceed&&noMarker.RealMoves==0&&noMarker.Probes==0,
+                "A first-sync preview must not attempt marker creation or probe writing");
+            bool rejected=false;
+            try { connecting.ConfirmFirstSync(markerPlan); } catch(IOException) { rejected=true; }
+            Assert(rejected&&noMarker.RealMoves==1&&!markerStore.HasSyncBinding()&&
+                noMarker.Data.ContainsKey(ProtectedMailReminderFake.Marker)==foreign,
+                "A false 201 cannot bind an absent or foreign first marker");
+
+            string eventDb=Path.Combine(Artifacts,"protected-mail-noop-event-"+foreign+".sqlite");
+            var seed=new ReminderDocument();
+            seed.Reminders.Add(Item("mail-noop-authoritative",true,"daily",DateTime.Now.Date.AddDays(4).AddHours(8)));
+            SqliteReminderStore.Create(eventDb,seed);
+            var eventStore=new SqliteReminderStore(eventDb);
+            var noEvent=new ProtectedMailReminderFake();
+            var sync=new ReminderSyncClient(eventStore,noEvent.Store());
+            sync.ConfirmFirstSync(sync.PrepareFirstSync(eventDb+".before"));
+            var pending=eventStore.ReadPendingChanges(10).Single();
+            string objectPath=noEvent.TestPath+pending.ObjectName();
+            Assert(eventStore.HasSyncBinding()&&noEvent.RealMoves==1&&!noEvent.Data.ContainsKey(objectPath),
+                "A confirmed marker must not implicitly acknowledge the queued change");
+            noEvent.NoOpRealMove=true; noEvent.ForeignOnNoOp=foreign;
+            rejected=false;
+            try { sync.Synchronize(); } catch(IOException) { rejected=true; }
+            Assert(rejected&&eventStore.HasPendingChanges()&&
+                pending.SameEnvelope(eventStore.ReadPendingChanges(10).Single())&&
+                noEvent.Data.ContainsKey(objectPath)==foreign,
+                "A false 201 cannot acknowledge an absent or foreign authoritative object");
+            if(foreign)
+                Assert(System.Text.Encoding.UTF8.GetString(noEvent.Data[objectPath])=="foreign orphan bytes"&&
+                    !noEvent.Methods.Any(x=>x.StartsWith("DELETE ",StringComparison.Ordinal)),
+                    "Foreign bytes in the same name must never be deleted or accepted");
+            else
+            {
+                noEvent.NoOpRealMove=false;
+                var verified=sync.Synchronize();
+                Assert(verified.Uploaded==1&&!eventStore.HasPendingChanges()&&
+                    ReminderSyncEnvelope.Decode(pending.ObjectName(),System.Text.Encoding.UTF8.GetString(
+                        noEvent.Data[objectPath])).SameEnvelope(pending),
+                    "A subsequent exact successful retry must acknowledge only the original pending envelope");
+            }
+        }
+    }
+
+    private static void OccurrenceAuditCodec()
+    {
+        const string space = "12345678-1234-4123-8123-123456789abc";
+        var envelope = new ReminderSyncEnvelope {
+            Collection = "reminder_occurrences", SchemaVersion = 1, Counter = 17, DeviceId = "device-a",
+            RecordId = "occ-5b433dd5d8ba6418a460d8ddafcb9486801bfd585662b16f8e1591c58356b4b6"
+        };
+        const string from = "2026-12-17T08:00:00", to = "2026-12-18T16:11:00", changed = "2026-12-17T09:10:00";
+        var action = new ReminderSlotAction { Id = envelope.RecordId, Series = "series-7", Original = from,
+            State = "moved", Effective = to, ChangedLocal = changed };
+        envelope.Payload = action.Encode();
+        Assert(ReminderOccurrenceAuditIdentity.Fingerprint(envelope) ==
+            "d7fb7ae1f8447edbac101460b4c065f73e0857efca15e456ecaf08ae5115c003" &&
+            ReminderOccurrenceAuditIdentity.ObjectName(space, envelope) ==
+            "audit-c8337933a87da14c1deabe04fee141ecba84f068c6034df310762db562855316.json",
+            "The Android/Windows SHA-256 semantic identity vector must match exactly");
+        string payload = envelope.Payload;
+        envelope.Payload = "{\"changedLocal\":\"" + changed + "\",\"effectiveLocal\":\"" + to +
+            "\",\"state\":\"moved\",\"originalSlot\":\"" + from + "\",\"seriesId\":\"series-7\",\"id\":\"" +
+            action.Id + "\"}";
+        Assert(ReminderOccurrenceAuditIdentity.ObjectName(space, envelope) ==
+            "audit-c8337933a87da14c1deabe04fee141ecba84f068c6034df310762db562855316.json",
+            "Property order must not change an occurrence fingerprint");
+        // v1 may capture this revision on the next exchange, not at the moment
+        // the user moved it. Preserve the separate, actual author timestamp.
+        var fact = new ReminderTimeChange("moved", from, "2026-12-18T16:11:42", "2026-12-17T09:09:00");
+        string encoded = ReminderOccurrenceAuditBundle.Create(space, envelope, new[] { fact }, true).Encode();
+        var parsed = ReminderOccurrenceAuditBundle.Decode(encoded, space, envelope);
+        Assert(parsed.EarlierUnknown && parsed.Facts.Length == 1 && parsed.Facts[0].Same(fact),
+            "Codec must retain the exact author deadline behind the minute-normalized head");
+        foreach (string invalid in new[] {
+            encoded.Replace("\"schema\":1", "\"schema\":1,\"schema\":1"),
+            encoded.Replace("\"schema\":1", "\"schema\":\"1\""),
+            encoded.Replace("\"counter\":\"17\"", "\"counter\":\"18\""),
+            encoded.Replace(fact.To, "2026-12-18T16:12:00"),
+            encoded.Replace(fact.Changed, "2026-12-17T09:99:00"),
+            encoded.Replace("\"kind\":\"moved\"", "\"kind\":\"snoozed\"")
+        })
+        {
+            bool rejected = false;
+            try { ReminderOccurrenceAuditBundle.Decode(invalid, space, envelope); }
+            catch (InvalidDataException) { rejected = true; }
+            Assert(rejected, "Malformed, mismatched or stale audit object was accepted");
+        }
+        action.State = "skipped"; action.Effective = null;
+        envelope.Payload = action.Encode();
+        bool skippedRejected = false;
+        try { ReminderOccurrenceAuditBundle.Create(space, envelope, new[] { fact }, true); }
+        catch (InvalidDataException) { skippedRejected = true; }
+        Assert(skippedRejected, "A skipped v1 head must not claim an unattested prior chain");
+        envelope.Payload = payload;
+    }
+
+    private static void OccurrenceTwoMovedSlots()
+    {
+        var today = new DateTime(2026, 12, 18);
+        var previousSlot = today.AddDays(-1).AddHours(8);
+        var nextSlot = today.AddHours(8);
+        var series = Item("two-moved-series", true, "daily", nextSlot);
+        series.Title = "Книга 10 мин";
+        var earlier = Item(ReminderStore.OccurrenceId(series, previousSlot), true, "once", today.AddHours(16).AddMinutes(11));
+        var current = Item(ReminderStore.OccurrenceId(series, nextSlot), true, "once", today.AddHours(14).AddMinutes(41));
+        foreach(var occurrence in new[] { earlier, current })
+        {
+            occurrence.Title=series.Title; occurrence.ParentId=series.Id; occurrence.OccurrenceRepeat="daily";
+            occurrence.Snoozed=true; occurrence.MovedByUser=true;
+        }
+        earlier.OriginalDueLocal=ReminderStore.ToValue(previousSlot);
+        current.OriginalDueLocal=ReminderStore.ToValue(nextSlot);
+        var doc = new ReminderDocument();
+        doc.Reminders.AddRange(new[] { series, earlier, current });
+        var plan = MainWindow.BuildReminderPlan(doc,today,null,today.AddHours(11));
+        Assert(plan.Days[0].Slots.Count==2 && plan.Days[0].Slots[0].Expected.Id==current.Id &&
+            plan.Days[0].Slots[1].Expected.Id==earlier.Id &&
+            MainWindow.PlanOriginalSlot(plan.Days[0].Slots[0])==nextSlot &&
+            MainWindow.PlanOriginalSlot(plan.Days[0].Slots[1])==previousSlot,
+            "Two moved dates from one series must remain separate while suppressing a third projected same-slot row");
+    }
+
+    private static void OccurrenceProvenance()
+    {
+        MainWindow w = null;
+        DateTime previous = Now;
+        DateTime day = new DateTime(2026, 12, 18);
+        Now = day.AddHours(8);
+        try
+        {
+            w = Open(UiLanguage.Russian);
+            var series = Item("book", true, "daily", day.AddHours(18));
+            series.Title = "Книга 10 мин";
+            DateTime original = day.AddDays(-1).AddHours(18);
+            var moved = Item(ReminderStore.OccurrenceId(series, original), true, "once", day.AddHours(20));
+            moved.Title = series.Title;
+            moved.ParentId = series.Id;
+            moved.OccurrenceRepeat = series.Repeat;
+            moved.OriginalDueLocal = ReminderStore.ToValue(original);
+            moved.Snoozed = true;
+            moved.MovedByUser = true;
+            moved.RecordTimeChange("moved", moved.OriginalDueLocal, Now);
+            var unknown = Item("unknown", true, "once", day.AddHours(22));
+            unknown.Snoozed = true; // Legacy without a trustworthy original.
+            var snoozed = Item("snoozed", true, "once", day.AddHours(14).AddMinutes(5));
+            snoozed.Snoozed = true;
+            snoozed.OriginalDueLocal = ReminderStore.ToValue(day.AddHours(14));
+            snoozed.RecordTimeChange("snoozed", snoozed.OriginalDueLocal, Now);
+            var doc = Live(w);
+            doc.Reminders.Add(series);
+            doc.Reminders.Add(moved);
+            doc.Reminders.Add(unknown);
+            doc.Reminders.Add(snoozed);
+            ReminderStore.Save(doc);
+            string unmodified = File.ReadAllText(ReminderStore.FilePath);
+            var slots = MainWindow.BuildReminderPlan(doc, day, null, Now).Days[0].Slots;
+            Assert(slots.Count == 4 && slots.FindAll(x => x.Expected.Title == series.Title).Count == 2,
+                "A displaced series slot and its independent plan must not be combined by name");
+            Assert(MainWindow.PlanOriginalSlot(slots.Find(x => x.Expected.Id == "unknown")) == null,
+                "Legacy snoozed record without an original must stay unknown");
+            Call(w, "ShowRemindersWindow"); Drain();
+            var list = (Window)Get(w, "_remindersWindow");
+            list.Width = 680; list.UpdateLayout(); Drain();
+            var originLabels = Controls<TextBlock>(list).FindAll(t =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(t) == "plan-origin");
+            Assert(originLabels.Count == 2 && originLabels.Exists(x => x.Text == "Перенесено с 17 декабря, 18:00") &&
+                originLabels.Exists(x => x.Text == "Отложено с 14:00") &&
+                originLabels.TrueForAll(x => x.TextTrimming == TextTrimming.CharacterEllipsis &&
+                    Object.Equals(x.ToolTip, x.Text)),
+                "Only verified origins should appear, one compact line with a complete tooltip");
+            string evidence = Environment.GetEnvironmentVariable("APPSHELF_REMINDER_PROVENANCE_CI");
+            if (!String.IsNullOrEmpty(evidence)) Directory.CreateDirectory(evidence);
+            TextBlock movedOrigin = originLabels.Find(x => x.Text.StartsWith("Перенесено",StringComparison.Ordinal));
+            foreach (bool narrow in new[] { false, true })
+            {
+                list.Width = narrow ? list.MinWidth : 680;
+                list.UpdateLayout(); Drain();
+                string full = "Перенесено с 17 декабря, 18:00";
+                Assert(movedOrigin.Text == (narrow ? "Перенесено с 17.12, 18:00" : full) &&
+                    Object.Equals(movedOrigin.ToolTip,full) && AutomationProperties.GetName(movedOrigin)==full,
+                    "Narrow date must include both day and time; full date stays in tooltip and accessibility text");
+                var formatted = new FormattedText(movedOrigin.Text,System.Globalization.CultureInfo.GetCultureInfo("ru-RU"),
+                    movedOrigin.FlowDirection,new Typeface(movedOrigin.FontFamily,movedOrigin.FontStyle,
+                    movedOrigin.FontWeight,movedOrigin.FontStretch),movedOrigin.FontSize,movedOrigin.Foreground,
+                    VisualTreeHelper.GetDpi(movedOrigin).PixelsPerDip);
+                Assert(formatted.WidthIncludingTrailingWhitespace<=movedOrigin.ActualWidth+0.5,
+                    "The compact source date is still ellipsized");
+                if (!String.IsNullOrEmpty(evidence))
+                {
+                    FrameworkElement visual = (FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)list.Content);
+                    Picture(visual, list.Background, evidence, narrow ? "today-origin-narrow" : "today-origin-wide");
+                }
+            }
+            list.Width = 680; list.UpdateLayout(); Drain();
+            Border movedCard = Controls<Border>(list).Find(x => Object.Equals(x.Tag, moved.Id));
+            Assert(movedCard != null, "The detached occurrence must retain its stable row identity");
+            Button menu = PlanControl<Button>(movedCard, "more", series.Title);
+            Click(menu);
+            MenuItem details = PlanMenuItem(menu.ContextMenu, "details");
+            Assert(details != null && menu.ContextMenu.IsOpen && Object.ReferenceEquals(movedCard.ContextMenu, menu.ContextMenu),
+                "Details must be reachable both from the ellipsis and the row context menu");
+            modal = delegate(Window dialog)
+            {
+                var lines = Controls<TextBlock>(dialog);
+                Assert(lines.Exists(x => x.Text == "Исходное время: 17 декабря 2026, 18:00") &&
+                    lines.Exists(x => x.Text == "Текущее время срабатывания: 18 декабря 2026, 20:00") &&
+                    lines.Exists(x => x.Text == "Полная история прошлых изменений недоступна."),
+                    "Details must show real original/effective times without inventing prior actions");
+                if (!String.IsNullOrEmpty(evidence))
+                {
+                    dialog.UpdateLayout(); Drain();
+                    FrameworkElement visual = (FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)dialog.Content);
+                    Picture(visual, dialog.Background, evidence, "occurrence-details");
+                }
+                Click(Button(dialog, "Закрыть"));
+            };
+            menu.ContextMenu.IsOpen = false;
+            details.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Drain();
+            Assert(File.ReadAllText(ReminderStore.FilePath) == unmodified, "Opening details changed the store");
+            ReminderItem unchanged = series.Copy();
+            Click(PlanControl<Button>(movedCard, "skip-button"));
+            Assert(moved.TaskSkipped && series.SameState(unchanged) && !snoozed.TaskSkipped &&
+                doc.Reminders.FindAll(x => x.Id == moved.Id).Count == 1,
+                "Skip must target only the selected moved slot, not its series or neighbors");
+            Click(Button(list, "История"));
+            var historyRow = Controls<Border>(list).Find(x => x.ContextMenu != null &&
+                System.Windows.Automation.AutomationProperties.GetName(x) == moved.Title &&
+                PlanMenuItem(x.ContextMenu, "details") != null);
+            Assert(historyRow != null, "The skipped occurrence must retain a details action in History");
+            modal = delegate(Window dialog)
+            {
+                Assert(Controls<TextBlock>(dialog).Exists(x => x.Text.Contains("Перенос: 17 декабря, 18:00 → 18 декабря, 20:00")),
+                    "Skipping erased the locally committed move fact");
+                Click(Button(dialog, "Закрыть"));
+            };
+            PlanMenuItem(historyRow.ContextMenu, "details").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Drain();
+            var snoozedSlot = MainWindow.BuildReminderPlan(doc, day, null, Now).Days[0].Slots
+                .Find(x => x.Expected.Id == snoozed.Id);
+            Assert((bool)Call(w, "ApplyReminderTaskActionsCore", new[] { snoozedSlot.Expected },
+                "reschedule", day.AddHours(14).AddMinutes(10), true, snoozedSlot, true),
+                "Second intentional postponement did not save");
+            Assert(snoozed.TimeChanges.Length == 2 &&
+                snoozed.TimeChanges[1].From == ReminderStore.ToValue(day.AddHours(14).AddMinutes(5)) &&
+                snoozed.TimeChanges[1].To == ReminderStore.ToValue(day.AddHours(14).AddMinutes(10)),
+                "Second postponement must come from the prior effective due, not the initial slot");
+            string warning; bool safe;
+            var reloaded = ReminderStore.Load(out warning, out safe).Reminders.Find(x => x.Id == snoozed.Id);
+            Assert(safe && reloaded != null && reloaded.SameState(snoozed),
+                "Optional time-change history did not survive serialization");
+            string db = Path.Combine(Path.GetDirectoryName(ReminderStore.FilePath), "time-change-probe.db");
+            SqliteReminderStore.CreateFromJson(ReminderStore.FilePath, db);
+            reloaded = new SqliteReminderStore(db).Load(out warning, out safe).Reminders.Find(x => x.Id == snoozed.Id);
+            Assert(safe && reloaded != null && reloaded.SameState(snoozed),
+                "Existing SQLite/JSON migration did not preserve time-change history");
+        }
+        finally
+        {
+            modal = null;
+            if (w != null) w.Close();
+            Now = previous;
+        }
     }
 
     private static void WeekPlanning(string language)
@@ -1456,6 +2781,87 @@ public static class IndependentAudit
         }
         finally { w.Close(); }
     }
+
+    private static void ReminderManagementEvidence(string path)
+    {
+        DateTime previous = Now;
+        MainWindow w = null;
+        try
+        {
+            Directory.CreateDirectory(path);
+            Now = new DateTime(2026, 12, 18, 12, 0, 0);
+            w = Open();
+            var favorite = Item("favorite", true, "daily", Now.AddHours(3));
+            favorite.Title = "Проверить документы перед встречей";
+            favorite.Favorite = true;
+            var overdue = Item("overdue", false, "once", Now.AddHours(-2));
+            overdue.Title = "Забрать заказ";
+            var longTitle = Item("long-title", true, "once", Now.AddHours(5));
+            longTitle.Title = "Подготовить заметки и проверить особенно длинное название напоминания";
+            var completed = Item("completed", false, "once", Now.AddDays(-1).AddHours(-3));
+            completed.Title = "Подтвердить доставку";
+            completed.TaskCompleted = true;
+            var skipped = Item("skipped", false, "once", Now.AddDays(-2).AddHours(1));
+            skipped.Title = "Уточнить расписание";
+            skipped.TaskSkipped = true;
+            Live(w).Reminders.AddRange(new[] { favorite, overdue, longTitle, completed, skipped });
+            ReminderStore.Save(Live(w));
+
+            Call(w, "ShowRemindersWindow");
+            Window list = (Window)Get(w, "_remindersWindow");
+            var tabs = new[] { "Сегодня", "Неделя", "Активные", "История" };
+            var names = new[] { "today", "week", "active", "history" };
+            foreach (bool narrow in new[] { false, true })
+            {
+                list.Width = narrow ? list.MinWidth : 680;
+                for (int index = 0; index < tabs.Length; index++)
+                {
+                    Button tab = Button(list, tabs[index]);
+                    Click(tab);
+                    Assert(AutomationProperties.GetItemStatus(tab) == "Выбрано", "Wrong evidence view: " + tabs[index]);
+                    list.UpdateLayout(); Drain();
+                    if (names[index] == "week")
+                    {
+                        var title = Controls<TextBlock>(list).Single(x => x.Text == favorite.Title);
+                        var check = PlanControl<CheckBox>(list, "check", favorite.Title);
+                        var viewport = (ScrollViewer)Get(w, "_reminderScroll");
+                        var titleBounds = title.TransformToAncestor(viewport).TransformBounds(new Rect(title.RenderSize));
+                        var checkBounds = check.TransformToAncestor(viewport).TransformBounds(new Rect(check.RenderSize));
+                        Assert(titleBounds.Width >= 96 && titleBounds.Top >= -0.5 &&
+                            titleBounds.Bottom <= viewport.ActualHeight + 0.5 &&
+                            checkBounds.Top >= -0.5 && checkBounds.Bottom <= viewport.ActualHeight + 0.5,
+                            "Week evidence clipped the first title or its completion button");
+                        Assert(Grid.GetRow(check) == (narrow ? 1 : 0),
+                            "Week action layout did not follow the actual row width");
+                    }
+                    FrameworkElement visual = (FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)list.Content);
+                    Picture(visual, list.Background, path, names[index] + (narrow ? "-narrow" : "-wide"));
+                    if (!narrow && names[index] == "active")
+                    {
+                        Button more = PlanControl<Button>(list, "active-more", favorite.Title);
+                        more.BringIntoView(); Drain();
+                        DependencyObject owner = LogicalTreeHelper.GetParent(more);
+                        while (owner != null && (!(owner is Border) || ((Border)owner).ContextMenu == null))
+                            owner = LogicalTreeHelper.GetParent(owner);
+                        Assert(owner is Border, "Active menu has no owning row");
+                        ContextMenu menu = ((Border)owner).ContextMenu;
+                        Click(more);
+                        try
+                        {
+                            menu.UpdateLayout(); Drain();
+                            Assert(menu.IsOpen && menu.ActualWidth > 50 && menu.ActualHeight > 50,
+                                "Real active-row popup did not lay out");
+                            Picture(menu, menu.Background ?? FluentUi.Background, path, "active-menu");
+                        }
+                        finally { menu.IsOpen = false; Drain(); }
+                    }
+                }
+            }
+            list.Close();
+        }
+        finally { if (w != null) w.Close(); Now = previous; }
+    }
+
     private static void CleanupScopes()
     {
         MainWindow w = Open();
@@ -1478,13 +2884,19 @@ public static class IndependentAudit
                 System.Windows.Automation.AutomationProperties.GetItemStatus(activeNav)=="Выбрано" &&
                 System.Windows.Automation.AutomationProperties.GetItemStatus(historyNav)==String.Empty &&
                 activeNav.BorderBrush!=historyNav.BorderBrush,"Active navigation styling");
-            Button refresh = Controls<Button>(list).Find(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Обновить");
-            Assert(refresh!=null && refresh.Content is System.Windows.Shapes.Path,"Compact refresh action missing");
+            Button refresh = Controls<Button>(list).Find(b=>Object.Equals(b.Tag, "ReminderSyncSettingsLink"));
+            Assert(refresh!=null && refresh.Content is System.Windows.Shapes.Path &&
+                ((System.Windows.Shapes.Path)refresh.Content).Stroke == FluentUi.Secondary &&
+                System.Windows.Automation.AutomationProperties.GetItemStatus(refresh)=="Облако не подключено" &&
+                refresh.ContextMenu.Items.OfType<MenuItem>().Any(x=>Object.Equals(x.Tag,"ReminderHeaderSyncNow") && !x.IsEnabled),
+                "Compact cloud action unavailable or claiming a disconnected profile is synchronized");
             list.Width=680; list.UpdateLayout(); Drain();
             WrapPanel actions = (WrapPanel)LogicalTreeHelper.GetParent(refresh);
             Assert(Grid.GetRow(actions)==0,"Wide toolbar should share a row");
             Assert(HasTitle(list, "Audit future") && HasTitle(list, "Audit parent") &&
                 !HasTitle(list, "Audit old") && !HasTitle(list, "Audit skipped"), "Active filter incorrect");
+            Assert(Controls<TextBlock>(list).Single(x => x.Text == "Audit future").Foreground == FluentUi.Foreground,
+                "Active row text must use the foreground of the reminder window, even with a light OS theme");
             Click(Button(list, "История"));
             Assert(activeNav.IsEnabled && historyNav.IsEnabled &&
                 System.Windows.Automation.AutomationProperties.GetItemStatus(historyNav)=="Выбрано" &&
@@ -1492,12 +2904,36 @@ public static class IndependentAudit
                 historyNav.BorderBrush!=activeNav.BorderBrush,"History navigation styling");
             Assert(Button(list,"+  Добавить").Visibility==Visibility.Collapsed,"History exposed add");
             list.Width=list.MinWidth; list.UpdateLayout(); Drain();
-            Assert(Grid.GetRow(actions)==1,"Narrow history toolbar must wrap");
             ButtonsInside(list);
+            ComboBox toolbarFilter = Controls<ComboBox>(list)[0];
+            double filterWidth = toolbarFilter.MinWidth;
+            toolbarFilter.MinWidth = 230;
+            list.UpdateLayout(); Drain();
+            Assert(Grid.GetRow(actions)==1,"Narrow history toolbar must wrap when controls need more room");
+            ButtonsInside(list);
+            toolbarFilter.MinWidth = filterWidth;
             list.Width=680;list.UpdateLayout();Drain();
             Assert(Grid.GetRow(actions)==0,"Toolbar did not return to wide layout");
             Assert(HasTitle(list, "Audit old") && HasTitle(list, "Audit skipped") &&
                 !HasTitle(list, "Audit future"), "History filter incorrect");
+            var historyDays = Controls<TextBlock>(list).Where(x =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(x).StartsWith("reminder-history-day-")).ToArray();
+            Assert(historyDays.Length == 2 &&
+                System.Windows.Automation.AutomationProperties.GetAutomationId(historyDays[0]).EndsWith(Now.AddDays(-8).ToString("yyyyMMdd", CultureInfo.InvariantCulture)) &&
+                System.Windows.Automation.AutomationProperties.GetAutomationId(historyDays[1]).EndsWith(Now.AddDays(-40).ToString("yyyyMMdd", CultureInfo.InvariantCulture)),
+                "History did not preserve separate date groups and newest-first display");
+            Assert(historyDays[0].Foreground == FluentUi.Secondary &&
+                historyDays[0].Text == Now.AddDays(-8).ToString("d MMMM yyyy, dddd", CultureInfo.GetCultureInfo("ru-RU")) &&
+                Controls<TextBlock>(list).Single(x => x.Text == "Audit old").Foreground == FluentUi.Foreground,
+                "History must match the reminder window palette and app language");
+            var historyRows = Controls<Border>(list).Where(x =>
+                System.Windows.Automation.AutomationProperties.GetName(x) == "Audit skipped" ||
+                System.Windows.Automation.AutomationProperties.GetName(x) == "Audit old").ToArray();
+            Assert(historyRows.Length == 2 && historyRows.All(x=>x.ContextMenu != null &&
+                x.ContextMenu.Items.OfType<MenuItem>().Count() == 2 &&
+                PlanMenuItem(x.ContextMenu, "details") != null) &&
+                Controls<Button>(list).Count(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x) == "plan-history-more") == 2,
+                "Compact history rows lost reversible actions or exposed unrelated commands");
             Assert(!Controls<Button>(list).Exists(delegate(Button b) { return Convert.ToString(b.Content) == "×" ||
                 Convert.ToString(b.Content).StartsWith("Очистить") || Convert.ToString(b.Content).StartsWith("Удалить"); }),
                 "History exposes deletion");
@@ -2624,18 +4060,50 @@ public static class IndependentAudit
         Case("Interaction: Add contrast and tooltip close, reminder row, keyboard focus and light floating themes", InteractionStates);
         Case("Unified icons: original Lucide vectors, uniform sizes, hit targets, states, themes and no text glyphs", UnifiedIcons);
         Assert(ConfigStore.DirectoryPath == Path.Combine(Artifacts, "AppShelf"), "Isolation failed");
+        Case("Plan snooze uses effective future time and respects boundaries", delegate {
+            DateTime day = new DateTime(2026, 12, 18);
+            DateTime due = day.AddHours(9), now = day.AddHours(8).AddMinutes(30), target;
+            Assert(MainWindow.TryReminderSnoozeTime(due, 10, now, null,
+                due.AddMinutes(40), out target) && target == due.AddMinutes(10),
+                "Future snooze was not relative to the selected effective time");
+            Assert(!MainWindow.TryReminderSnoozeTime(due, 10, now, null,
+                due.AddMinutes(30), out target), "Snooze crossed a following occurrence guard");
+            Assert(!MainWindow.TryReminderSnoozeTime(day.AddHours(23).AddMinutes(40), 5, now,
+                null, null, out target), "Snooze bypassed the day boundary guard");
+            Assert(MainWindow.TryReminderSnoozeTime(now.AddHours(-1), 5, now, null, null, out target) &&
+                target == now.AddMinutes(5), "An elapsed occurrence was not postponed relative to now");
+        });
         Case("three snooze/redelivery cycles preserve identity and monthly anchor", RepeatedDelivery);
         Case("restored history returns to active list", SelectionReactivation);
         Case("history preserves occurrences awaiting alert acknowledgement", CleanupOpenAlert);
         Case("edit preserves occurrence parentId", EditOccurrence);
         Case("quick/custom intervals, validation, cancellation and save failure", Intervals);
         Case("history filters preserve all stored records", CleanupScopes);
+        string reminderEvidence = Environment.GetEnvironmentVariable("APPSHELF_REMINDER_MANAGEMENT_CI");
+        if (!String.IsNullOrEmpty(reminderEvidence))
+            Case("Reminder management: capture four real WPF views at wide and narrow sizes and the actual menu",
+                delegate { ReminderManagementEvidence(reminderEvidence); });
         Case("Active reminders sort fired unfinished due dates before upcoming, without changing favorites or identity", ReminderAttentionOrder);
         Case("My Day: projection, rollover, empty versus 0%, quiet time, moved slots and weekday masks", MyDayProjection);
         Case("My Day: Today/Week, completion, undo, isolation and narrow layout (RU)", delegate { MyDay(UiLanguage.Russian); });
         Case("My Day: Today/Week, completion, undo, isolation and narrow layout (EN)", delegate { MyDay(UiLanguage.English); });
         Case("Week: reschedule, stable slot, v1 wire, atomic failure and stale protection (RU)", delegate { PlanMove(UiLanguage.Russian); });
         Case("Week: reschedule, stable slot, v1 wire, atomic failure and stale protection (EN)", delegate { PlanMove(UiLanguage.English); });
+        Case("Occurrence audit: canonical Android/Windows key and accepted-head-only matching", OccurrenceAuditCodec);
+        Case("Occurrence audit: bidirectional protected exchange isolated from reminder v1", OccurrenceAuditExchange);
+        Case("Occurrence audit: Mail exact-path HTTPS, proven MOVE, bounded reads and stale lease protection", MailReminderAuditTransport);
+        Case("Occurrence audit: SQLite CAS preserves schedules, heads and authored history", OccurrenceAuditSqliteCas);
+        Case("Occurrence audit: optional round-robin 4, bounded retry/deadline and v1 isolation", OccurrenceAuditCoordinator);
+        Case("Occurrence audit: only fresh acknowledged receipts can publish authored facts", OccurrenceAuditAuthoredReceipt);
+        Case("Occurrence audit: exact ack, restart, paging and disconnection preserve durable receipts safely", OccurrenceAuditDurableReceipt);
+        Case("Occurrence audit: byte-identical authored histories cannot reuse an earlier acknowledgement", OccurrenceAuditIdenticalHistoryCannotClaimOldReceipt);
+        Case("Occurrence audit: a synthetic same-action v1 anchor would fork a real offline peer edit", OccurrenceAuditSyntheticAnchorWouldForkPeer);
+        Case("Reminder cloud: authoritative Mail writes require staged protected MOVE, exact lease and readback", MailReminderAuthoritativeWrites);
+        Case("Reminder cloud: a no-op Mail 201 never binds a marker or acknowledges the authoritative outbox", MailReminderNoOpNeverAcknowledgesAuthoritativeState);
+        Case("Occurrence audit: durable capture ownership survives but does not cross cloud rebind", OccurrenceAuditRebind);
+        Case("Occurrence sync: causal and concurrent same-deadline move vs snooze without schedule rewrite", OccurrenceSameDeadlineKind);
+        Case("Today: independent same-name slots, known provenance, unknown legacy and read-only details", OccurrenceProvenance);
+        Case("Today: two moved occurrences plus stale series cursor do not create a third slot", OccurrenceTwoMovedSlots);
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (RU)", delegate { WeekPlanning(UiLanguage.Russian); });
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (EN)", delegate { WeekPlanning(UiLanguage.English); });
         Case("Reminders widget: actual Add, all sizes, scroll, completion, editor, overdue, reload (RU)", delegate { WidgetDay(UiLanguage.Russian); });
