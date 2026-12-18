@@ -574,6 +574,25 @@ namespace AppShelf
             _details.Children.Add(text);
         }
 
+        private Button CollectionLinkButton(string address)
+        {
+            var button = ActionButton(UiLanguage.T("Открыть ссылку", "Open link"), false);
+            button.HorizontalAlignment = HorizontalAlignment.Left;
+            button.ToolTip = address;
+            button.Click += delegate
+            {
+                if (!IsValidWebAddress(address)) return;
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(address) { UseShellExecute = true }); }
+                catch (Exception error)
+                {
+                    ConfigStore.Log(error);
+                    MessageBox.Show(this, UiLanguage.T("Не удалось открыть ссылку: ", "Could not open link: ") + error.Message,
+                        "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            };
+            return button;
+        }
+
         private void RefreshDetails()
         {
             if (_details == null) return;
@@ -636,37 +655,31 @@ namespace AppShelf
                     DetailText(entry.Description, 12, FluentUi.Foreground,
                         new Thickness(0, 12, 0, 3));
                 if (!String.IsNullOrWhiteSpace(entry.SourceUrl))
-                {
-                    Button openProduct = ActionButton(UiLanguage.T("Открыть ссылку на товар", "Open product link"), false);
-                    openProduct.HorizontalAlignment = HorizontalAlignment.Left;
-                    openProduct.ToolTip = entry.SourceUrl;
-                    string productAddress = entry.SourceUrl;
-                    openProduct.Click += delegate
-                    {
-                        try
-                        {
-                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
-                                productAddress) { UseShellExecute = true });
-                        }
-                        catch (Exception error)
-                        {
-                            ConfigStore.Log(error);
-                            MessageBox.Show(this, UiLanguage.T("Не удалось открыть ссылку: ", "Could not open link: ") + error.Message,
-                                "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
-                        }
-                    };
-                    _details.Children.Add(openProduct);
-                }
+                    _details.Children.Add(CollectionLinkButton(entry.SourceUrl));
                 if (entry.Tags.Count > 0)
-                    DetailText(UiLanguage.T("Теги: ", "Tags: ") + String.Join(", ", entry.Tags.ToArray()), 11,
-                        FluentUi.Secondary, new Thickness(0, 11, 0, 8));
+                {
+                    var badges = new WrapPanel { Margin = new Thickness(0, 10, 0, 5) };
+                    foreach (string tag in entry.Tags)
+                    {
+                        badges.Children.Add(new Border
+                        {
+                            Background = FluentUi.SurfaceRaised, CornerRadius = new CornerRadius(8),
+                            Margin = new Thickness(0, 0, 5, 5), Padding = new Thickness(8, 2, 8, 2),
+                            Child = Label(tag, 11, FluentUi.Secondary)
+                        });
+                    }
+                    _details.Children.Add(badges);
+                }
                 foreach (CollectionField field in collection.Fields)
                 {
                     CollectionValue value = entry.Values.Find(delegate(CollectionValue fieldValue)
                     { return fieldValue.Key == field.Key; });
                     if (value == null || String.IsNullOrWhiteSpace(value.Value)) continue;
                     DetailText(field.Name, 11, FluentUi.Secondary, new Thickness(0, 12, 0, 3));
-                    DetailText(value.Value, 12, FluentUi.Foreground, new Thickness(0));
+                    if (field.Type == "url" && IsValidWebAddress(value.Value))
+                        _details.Children.Add(CollectionLinkButton(value.Value));
+                    else
+                        DetailText(value.Value, 12, FluentUi.Foreground, new Thickness(0));
                 }
                 if (entry.History.Count > 0)
                 {
@@ -1433,7 +1446,7 @@ namespace AppShelf
                 StackPanel pasteForm = new StackPanel();
                 pasteScroll.Content = pasteForm;
                 TextBlock howTo = Label(
-                    UiLanguage.T("1. Открой товар в браузере и выдели название, цену и описание. ", "1. Open the product in your browser and select its name, price and description. ") +
+                    UiLanguage.T("1. Открой страницу в браузере и выдели нужный текст. ", "1. Open the page in your browser and select the relevant text. ") +
                     UiLanguage.T("2. Скопируй выделение (Ctrl+C). 3. Вставь сюда и нажми «Распознать». ", "2. Copy the selection (Ctrl+C). 3. Paste it here and click Recognize. ") +
                     UiLanguage.T("4. Исправь предложенные данные и нажми «Применить».", "4. Correct the suggested values and click Apply."), 12, FluentUi.Secondary);
                 howTo.Margin = new Thickness(0, 0, 0, 10);
