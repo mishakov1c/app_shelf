@@ -369,6 +369,66 @@ public static class BackgroundTests
         }
     }
 
+    private static void CheckOptInHeaderGroup()
+    {
+        Seed("graphite");
+        AppConfig cfg = Load();
+        cfg.InterfaceLanguage = UiLanguage.English;
+        cfg.GroupLayoutMode = "canvas";
+        cfg.CanvasInitialized = true;
+        string name = cfg.Groups[0];
+        string key = "app:" + name;
+        cfg.CanvasPositions = new Dictionary<string, FreeCanvasRect> {
+            { key, new FreeCanvasRect(1, 3, 10, 3) }
+        };
+        ConfigStore.Save(cfg);
+        MainWindow w = Open();
+        try
+        {
+            w.Width = 1350; w.Height = 650; w.UpdateLayout(); Drain();
+            Border host = (Border)Get(w, "_mainHeaderGroupHost");
+            Grid reservation = (Grid)Get(w, "_mainHeaderSearchReservation");
+            Assert(host.Child == null, "Existing saved group moved without explicit placement");
+            DockPanel groupHeader = Controls<DockPanel>(Content(w)).Find(p =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(p) == "main-app-group-header");
+            Assert(groupHeader != null && groupHeader.ContextMenu != null, "Group context menu unavailable");
+            MenuItem place = null;
+            foreach (object row in groupHeader.ContextMenu.Items)
+            {
+                var menu = row as MenuItem;
+                if (menu != null && Object.Equals(menu.Header, "Place in the upper area")) place = menu;
+            }
+            Assert(place != null && place.IsEnabled, "Explicit upper area action not offered");
+            place.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Until(delegate { return host.Child != null; }, "group mounted in actual upper area");
+            w.UpdateLayout();
+            Border realCard = (Border)host.Child;
+            Assert(realCard.Child is Expander &&
+                Controls<Button>(realCard).FindAll(b => b.Tag is AppItem).Count == 1 &&
+                Controls<Button>(Content(w)).FindAll(b => b.Tag is AppItem).Count == 1,
+                "Header placement duplicated or substituted the actual group or launcher");
+            var box = realCard.TransformToAncestor(Content(w)).TransformBounds(new Rect(realCard.RenderSize));
+            var searchBox = reservation.TransformToAncestor(Content(w)).TransformBounds(new Rect(reservation.RenderSize));
+            Assert(box.Right <= searchBox.Left + 0.5 && box.Top < searchBox.Bottom,
+                "Actual group sits below or overlaps the reserved upper search field");
+            MainUiProof(Content(w), "main-top-center-group");
+            w.Width = w.MinWidth;
+            Until(delegate { return host.Child == null; }, "narrow window fallback to body");
+            Assert(Controls<Button>(Content(w)).FindAll(b => b.Tag is AppItem).Count == 1,
+                "Narrow fallback lost or duplicated the launcher");
+            AppConfig stored = Load();
+            Assert(stored.MainHeaderGroup == name && stored.CanvasPositions[key].X == 1 &&
+                stored.CanvasPositions[key].Y == 3 && stored.CanvasPositions[key].Width == 10,
+                "Narrow fallback changed explicit intent or persisted body coordinates");
+            w.Width = 1350;
+            Until(delegate { return host.Child != null; }, "wide window restores upper group");
+            typeof(MainWindow).GetMethod("SetMainHeaderGroup", Private).Invoke(w, new object[] { name });
+            Until(delegate { return host.Child == null; }, "explicit return to canvas");
+            Assert(Load().MainHeaderGroup == null, "Return did not clear explicit upper placement");
+        }
+        finally { w.Close(); }
+    }
+
     private static void CheckMainSearchAndFooter(string preset, string locale)
     {
         Seed(preset);
@@ -539,6 +599,7 @@ public static class BackgroundTests
             CheckMainSearchAndFooter("blue-arcs", UiLanguage.Russian);
             CheckMainSearchAndFooter("graphite", UiLanguage.English);
         });
+        Case("main group explicitly occupies the free upper area and falls back without changing saved coordinates", CheckOptInHeaderGroup);
         Case("main timer and weather widgets keep their content without inset outlines", delegate {
             Seed("blue-arcs");
             AppConfig cfg = Load();

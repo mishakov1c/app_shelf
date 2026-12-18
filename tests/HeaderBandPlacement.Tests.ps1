@@ -1,5 +1,8 @@
 $ErrorActionPreference = 'Stop'
-$source = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\HeaderBandPlacement.cs')
+$main = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\AppShelf.cs'))
+$geometry = [regex]::Match($main, '(?s)// BEGIN HEADER BAND GEOMETRY\s*(.*?)\s*// END HEADER BAND GEOMETRY')
+if (!$geometry.Success) { throw 'Production header geometry markers not found.' }
+$source = 'using System; using System.Collections.Generic; namespace AppShelf {' + $geometry.Groups[1].Value + '}'
 $probe = @"
 namespace AppShelf {
 public static class HeaderBandPlacementProbe

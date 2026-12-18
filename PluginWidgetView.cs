@@ -3644,6 +3644,12 @@ namespace AppShelf
             if (!ConfigStore.IsValidGeometry(state.Normal.Left, state.Normal.Top, state.Normal.Width, state.Normal.Height)) return;
             if (_windowPlacementSaveTimer != null) _windowPlacementSaveTimer.Stop();
             UpdateLayout();
+            _mainHeaderSuspended = true;
+            if (_mainHeaderGroupHost != null && _mainHeaderGroupHost.Child != null)
+            {
+                RenderTiles();
+                UpdateLayout();
+            }
             _fullscreenCanvasSnapshot = _canvasBoard != null ? _canvasBoard.CaptureFullscreenLayout() : null;
             if (_canvasBoard != null && _fullscreenCanvasSnapshot != null)
                 _canvasBoard.SetFullscreenLayout(_fullscreenCanvasSnapshot);
@@ -3731,6 +3737,8 @@ namespace AppShelf
             finally
             {
                 _fullscreenRestore = null;
+                _mainHeaderSuspended = false;
+                QueueMainHeaderGroupLayout();
                 _fullscreenTransition = false;
                 _lastNonMinimizedWasMaximized = state.Maximized;
                 ClearFullscreenCanvasSnapshot();
