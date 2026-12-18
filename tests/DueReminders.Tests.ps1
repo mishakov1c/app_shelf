@@ -969,6 +969,89 @@ public static class DueReminderTests
         Console.WriteLine("PASS local history cancellation overlay: durable, exact closed head, no rearm, conflict, rollback, routine sync and same UUID rebind.");
     }
 
+    private static void HistoryCompletedOverlayAndLogicalRestore(ReminderDocument baseline,ReminderItem knownSkip,
+        ReminderSyncEnvelope parentHead,DateTime original,DateTime effective,DateTime now,string space)
+    {
+        var document=baseline.Stage();
+        int index=document.Reminders.FindIndex(x=>x.Id==knownSkip.Id);
+        var parent=document.Reminders.Find(x=>x.Id==knownSkip.ParentId);
+        var completed=knownSkip.Copy();
+        completed.DueLocal=ReminderStore.ToValue(effective);
+        completed.SkippedScheduledDueLocal=null;
+        completed.TaskSkipped=false; completed.TaskCompleted=true;
+        completed.SkipReason=null; completed.CompletedLocal=ReminderStore.ToValue(effective.AddMinutes(5));
+        completed.Active=false; completed.PendingAlert=false;
+        document.Reminders[index]=completed;
+        var terminal=ReminderSlotAction.Project(completed,parent,original);
+        Assert(ReminderStore.IsValid(completed)&&terminal!=null&&terminal.State=="completed",
+            "Invalid synthetic completed fixture");
+        var head=new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=completed.Id,DeviceId="fixture-a",
+            Counter=11,SchemaVersion=1,Payload=terminal.Encode() };
+        string sourcePath=Path.Combine(ConfigStore.DirectoryPath,"history-completed-overlay.sqlite");
+        string savedPath=Path.Combine(ConfigStore.DirectoryPath,"history-physical-snapshot.sqlite");
+        string destPath=Path.Combine(ConfigStore.DirectoryPath,"history-logical-restored.sqlite");
+        SqliteReminderStore.Create(sourcePath,document);
+        SqliteReminderStore.Create(destPath,new ReminderDocument());
+        Action<string> seed=delegate(string path) {
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("BEGIN IMMEDIATE;");
+                var journal=new ReminderSqlSyncJournal(db);
+                journal.BindSpace(space);
+                journal.ApplyRemote(parentHead,delegate { });
+                journal.ApplyRemote(head,delegate { });
+                db.Exec("COMMIT;");
+            }
+        };
+        Action lease=delegate { };
+        seed(sourcePath);
+        var source=new SqliteReminderStore(sourcePath);
+        string warning; bool safe;
+        var loaded=source.Load(out warning,out safe);
+        Assert(safe&&warning==null,"Could not load completed baseline");
+        var selection=source.PrepareHistoryCancellation(completed,loaded.StoreRevision.Value,now,lease);
+        Assert(selection!=null&&source.CommitHistoryCancellation(selection,now,lease)&&
+            source.ReadPendingChanges(10).Count==0&&source.ReadRevision()==loaded.StoreRevision,
+            "Completed overlay touched authoritative queue or domain revision");
+        Assert(source.CreateSnapshot(savedPath)==loaded.StoreRevision&&
+            new SqliteReminderStore(savedPath).IsHistoryCancellationPresent(completed,now,lease),
+            "Physical snapshot did not preserve the verified local overlay");
+        bool protectedConnected=false;
+        try { source.RestoreSnapshot(savedPath); } catch(IOException) { protectedConnected=true; }
+        Assert(protectedConnected&&source.IsHistoryCancellationPresent(completed,now,lease),
+            "Connected logical restore ran or replaced closed overlay");
+        var dest=new SqliteReminderStore(destPath);
+        dest.Load(out warning,out safe);
+        Assert(safe,"Could not load empty restore target");
+        dest.RestoreSnapshot(savedPath);
+        var restored=dest.Load(out warning,out safe);
+        var raw=restored.Reminders.Find(x=>x.Id==completed.Id);
+        Assert(safe&&warning==null&&raw!=null&&raw.SameState(completed)&&
+            ReminderStore.IsTaskClosed(raw)&&!raw.Active&&!raw.PendingAlert&&
+            !dest.HasSyncBinding()&&!dest.IsHistoryCancellationPresent(raw,now,lease),
+            "Logical restore copied binding/overlay or rearmed the closed occurrence");
+        seed(destPath);
+        Assert(!dest.CommitHistoryCancellation(selection,now,lease)&&
+            !dest.IsHistoryCancellationPresent(raw,now,lease)&&dest.ReadPendingChanges(10).Count==0,
+            "Logical restore then same UUID rebind accepted an old selection or restored its overlay");
+        var current=dest.PrepareHistoryCancellation(raw,restored.StoreRevision.Value,now,lease);
+        Assert(current!=null&&current.Incarnation!=selection.Incarnation,
+            "Restored target must issue a fresh lease for the same accepted closed head");
+        using(var db=new ReminderSqlConnection(destPath,2))
+        {
+            db.Exec("BEGIN IMMEDIATE;");
+            new ReminderSqlSyncJournal(db).ApplyRemote(new ReminderSyncEnvelope {
+                Collection=head.Collection,RecordId=head.RecordId,DeviceId=head.DeviceId,
+                Counter=head.Counter+1,SchemaVersion=head.SchemaVersion,Payload=head.Payload
+            },delegate { });
+            db.Exec("COMMIT;");
+        }
+        Assert(!dest.CommitHistoryCancellation(current,now,lease)&&
+            !dest.IsHistoryCancellationPresent(raw,now,lease)&&dest.ReadPendingChanges(10).Count==0,
+            "Equal content under a newer accepted revision revived a stale exact selection");
+        Console.WriteLine("PASS completed history overlay and logical restore: physical snapshot keeps metadata, logical restore drops it, stale lease and no rearm.");
+    }
+
     private static void KnownHistoryCompletion()
     {
         DateTime now=DateTime.Today.AddHours(12);
@@ -1014,6 +1097,7 @@ public static class DueReminderTests
             storage.PreviewHistoryCompletion(row,loaded.StoreRevision,previous.Date.AddHours(12))==null,
             "Stale selection or today's history correction was enabled");
         HistoryCancellationOverlay(document,row,parentHead,skipped,now,space);
+        HistoryCompletedOverlayAndLogicalRestore(document,row,parentHead,original,previous,now,space);
         var selection=storage.PreviewHistoryCompletion(row,loaded.StoreRevision,now);
         Assert(selection!=null,"A proven past skip was not eligible");
 
