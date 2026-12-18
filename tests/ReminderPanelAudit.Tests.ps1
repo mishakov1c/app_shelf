@@ -3198,14 +3198,14 @@ public static class IndependentAudit
                 ContextMenu menu = historyRow.ContextMenu;
                 var items = menu.Items.OfType<MenuItem>().ToArray();
                 MenuItem details = PlanMenuItem(menu, "details");
-                bool skipped = System.Windows.Automation.AutomationProperties.GetName(historyRow) == "Audit skipped";
-                Assert(items.Length == (skipped ? 3 : 2) && details != null &&
+                bool isSkippedHistoryRow = System.Windows.Automation.AutomationProperties.GetName(historyRow) == "Audit skipped";
+                Assert(items.Length == (isSkippedHistoryRow ? 3 : 2) && details != null &&
                     items[1] == details && details.IsEnabled &&
                     Object.Equals(items[0].Header, "Восстановить дело") && items[0].IsEnabled,
                     "Compact history rows lost reversible actions or exposed unrelated commands");
                 Assert(PlanMenuItem(menu, "history-complete-known") == null,
                     "Unproven or completed history row exposed the terminal completion command");
-                if (skipped)
+                if (isSkippedHistoryRow)
                     Assert(!items[2].IsEnabled && Object.Equals(items[2].Header,
                         "Нельзя отметить выполненным: время не подтверждено или дата не прошла"),
                         "An unproven skip must only explain unavailability, not provide another command");
