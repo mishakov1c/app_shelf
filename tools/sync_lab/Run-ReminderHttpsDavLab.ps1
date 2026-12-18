@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory=$true)][string]$LabDigest,
     [switch]$Paired,
     [string]$LabRoot,
-    [switch]$CiReplay
+    [switch]$CiReplay,
+    [switch]$Lists
 )
 $ErrorActionPreference='Stop'
 if ($PSVersionTable.PSEdition -eq 'Core' -or
@@ -51,6 +52,10 @@ try {
         $source
     }
     $sources+= [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReminderHttpsDavLab.cs'))
+    foreach($product in @('Shopping/PersonalLists.cs','Shopping/CloudFolder.cs','Shopping/CreateOnlyExchange.cs','Shopping/DurableJournal.cs','Shopping/EventGraph.cs','Shopping/EventWire.cs','Workouts/Storage.cs','Workouts/Journal.cs','Workouts/StandardExercise.cs')) {
+        $sources += [IO.File]::ReadAllText((Join-Path $root $product))
+    }
+    $sources += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ShoppingHttpsDavLab.cs'))
     $options=New-Object CodeDom.Compiler.CompilerParameters
     $options.GenerateInMemory=$true
     $options.TreatWarningsAsErrors=$true
@@ -61,8 +66,8 @@ try {
     $result=$provider.CompileAssemblyFromSource($options,[string[]]$sources)
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }
     $inputPath=Join-Path $root 'tests/fixtures/reminder-pair/android-to-windows.json'
-    $run=[Delegate]::CreateDelegate([Action[string,string,string,string,bool]],$result.CompiledAssembly.GetType('ReminderHttpsDavLab').GetMethod('Run'))
-    $run.Invoke([string]$testHome,[string]$inputPath,[string]$cert,[string]$LabDigest,[bool]($Paired -or $CiReplay))
+    $run=[Delegate]::CreateDelegate([Action[string,string,string,string,bool,bool]],$result.CompiledAssembly.GetType('ReminderHttpsDavLab').GetMethod('Run'))
+    $run.Invoke([string]$testHome,[string]$inputPath,[string]$cert,[string]$LabDigest,[bool]($Paired -or $CiReplay),[bool]$Lists)
 } finally {
     $provider.Dispose()
     $env:APPSHELF_TEST_DATA=$previous

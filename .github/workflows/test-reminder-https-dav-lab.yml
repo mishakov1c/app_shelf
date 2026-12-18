@@ -1,7 +1,7 @@
 name: Windows isolated reminder HTTPS lab
 on:
   push:
-    branches: [test/reminder-https-paired-lab-20261218]
+    branches: [test/shopping-https-paired-lab-20261218]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [static-fixture, live-consume-contract]
+        scenario: [shopping-offline-reconnect]
     steps:
       - uses: actions/checkout@v5
       - name: Synthetic fixture conformance and actual Windows sync
@@ -53,6 +53,7 @@ jobs:
               if ($LASTEXITCODE) { throw 'Controlled replay seed failed.' }
               $runArgs+= '-CiReplay'
             }
+            $runArgs+= '-Lists'
             powershell.exe @runArgs
             if ($LASTEXITCODE) { throw 'AppShelf isolated HTTPS/SQLite test failed.' }
           } finally {

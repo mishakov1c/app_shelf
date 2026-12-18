@@ -34,7 +34,7 @@ public static class ReminderHttpsDavLab
         if (!ok) throw new InvalidDataException(label);
     }
 
-    public static void Run(string testHome, string input, string certFile, string digest, bool paired)
+    public static void Run(string testHome, string input, string certFile, string digest, bool paired, bool lists)
     {
         Check(ConfigStore.DirectoryPath == Path.Combine(testHome, "AppShelf"), "Unexpected data root.");
         const string endpoint = "https://127.0.0.1:8443/sync-lab/";
@@ -68,6 +68,12 @@ public static class ReminderHttpsDavLab
                 System.Threading.Interlocked.Increment(ref pinnedRequests);
                 return true;
             };
+            if (lists)
+            {
+                ShoppingHttpsDavLab.Run(testHome,endpoint,paired);
+                Check(pinnedRequests > 0, "No fixture TLS pin was exercised");
+                return;
+            }
             var dav = new ReminderWebDavObjectStore(endpoint, "sync-lab", "synthetic-fixture-only");
             Map map;
             if (paired)
