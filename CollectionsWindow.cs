@@ -829,6 +829,17 @@ namespace AppShelf
             return dialog.ShowDialog() == true;
         }
 
+        private static UIElement FieldRowTitle(CollectionField field, string kind)
+        {
+            var panel = new StackPanel();
+            panel.Children.Add(CollectionIconLabel(field.Type == "url" ? "link" :
+                field.Type == "multiline" ? "align-left" : "type", field.Name));
+            var typeLabel = Label(kind, 11, FluentUi.Secondary);
+            typeLabel.Margin = new Thickness(22, 2, 0, 0);
+            panel.Children.Add(typeLabel);
+            return panel;
+        }
+
         private void ManageFields()
         {
             CollectionDefinition original = CurrentCollection();
@@ -867,7 +878,7 @@ namespace AppShelf
                         field.Type == "multiline" ? UiLanguage.T("Многострочный текст", "Multiline text") : UiLanguage.T("Текст", "Text");
                     ListBoxItem row = new ListBoxItem
                     {
-                        Content = field.Name + " · " + kind, Tag = field.Key,
+                        Content = FieldRowTitle(field, kind), Tag = field.Key,
                         Padding = new Thickness(8, 9, 8, 9)
                     };
                     list.Items.Add(row);
@@ -909,6 +920,14 @@ namespace AppShelf
                 refresh(field.Key);
             };
             fieldActions.Children.Add(edit);
+            list.MouseDoubleClick += delegate(object sender, MouseButtonEventArgs e)
+            {
+                var row = ItemsControl.ContainerFromElement(list, e.OriginalSource as DependencyObject) as ListBoxItem;
+                if (row == null || e.ChangedButton != MouseButton.Left) return;
+                list.SelectedItem = row;
+                edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                e.Handled = true;
+            };
             Button remove = ActionButton(UiLanguage.T("Удалить", "Delete"), false);
             remove.Click += delegate
             {
@@ -1265,12 +1284,19 @@ namespace AppShelf
             FormRow(fields, UiLanguage.T("Название", "Name"), title);
             TextBox productUrl = Input(existing == null ? "" : existing.SourceUrl, false);
             productUrl.MaxLength = 2048;
-            FormRow(fields, UiLanguage.T("Ссылка (необязательно)", "Product link (optional)"), productUrl);
+            FormRow(fields, UiLanguage.T("Ссылка (необязательно)", "Link (optional)"), productUrl);
             TextBox description = Input(existing == null ? "" : existing.Description, true);
             description.MaxLength = 5000;
             FormRow(fields, UiLanguage.T("Описание (необязательно)", "Description (optional)"), description);
             TextBox tags = Input(existing == null ? "" : String.Join(", ", existing.Tags.ToArray()), false);
             FormRow(fields, UiLanguage.T("Теги (через запятую)", "Tags (comma-separated)"), tags);
+            if (collection.Fields.Count > 0)
+            {
+                var extraHeading = Label(UiLanguage.T("Поля подборки", "Collection fields"), 14, FluentUi.Foreground);
+                extraHeading.Margin = new Thickness(0, 13, 0, 0);
+                extraHeading.FontWeight = FontWeights.SemiBold;
+                fields.Children.Add(extraHeading);
+            }
             Dictionary<string, TextBox> values = new Dictionary<string, TextBox>(StringComparer.Ordinal);
             foreach (CollectionField field in collection.Fields)
             {
@@ -1348,6 +1374,8 @@ namespace AppShelf
                 coverChoice = "remove"; coverSource = null;
                 coverStatus.Text = UiLanguage.T("Обложка будет удалена из записи после сохранения.", "The cover will be removed from the entry after saving.");
             };
+            clearCover.Visibility = existing != null && !String.IsNullOrEmpty(existing.CoverFile)
+                ? Visibility.Visible : Visibility.Collapsed;
             coverButtons.Children.Add(clearCover);
 
             Button pasteProduct = ActionButton(UiLanguage.T("Заполнить из скопированного текста…", "From copied text…"), false);
@@ -1355,6 +1383,7 @@ namespace AppShelf
                 UiLanguage.T("нажми Ctrl+C и открой импорт. Сайт из приложения не запрашивается.", "press Ctrl+C and open import. The app does not request the website."), 11,
                 FluentUi.Secondary);
             fillStatus.Margin = new Thickness(0, 5, 0, 10);
+            pasteProduct.Content = CollectionIconLabel("clipboard-paste", UiLanguage.T("Заполнить из скопированного текста…", "Fill from copied text…"));
             fields.Children.Insert(0, pasteProduct);
             fields.Children.Insert(1, fillStatus);
             pasteProduct.Click += delegate
