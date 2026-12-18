@@ -273,7 +273,9 @@ namespace AppShelf
             var change = new ReminderTimeChange(kind, previousDue, DueLocal, ReminderStore.ToValue(now), true);
             if (!change.IsValid()) return;
             var history = new List<ReminderTimeChange>();
-            if (TimeAuditKey == null && TimeChanges != null && TimeChanges.Length > 0 &&
+            // Exact contiguous imported facts may remain visible as earlier
+            // local history, but lack CaptureSpace and cannot be re-exported.
+            if (TimeChanges != null && TimeChanges.Length > 0 &&
                 TimeChanges[TimeChanges.Length - 1].To == previousDue)
             {
                 for (int i = Math.Max(0, TimeChanges.Length - MaxTimeChanges + 1); i < TimeChanges.Length; i++)
@@ -4164,7 +4166,9 @@ namespace AppShelf
                     ? UiLanguage.T("Срабатывание серии — правило неизвестно", "Series occurrence — rule unknown")
                     : item.OccurrenceRepeat == "custom_weekdays"
                         ? UiLanguage.T("Срабатывание серии по выбранным дням", "Selected-weekdays series occurrence")
-                        : ReminderStore.RepeatLabel(new ReminderItem { Repeat = item.OccurrenceRepeat });
+                        : item.OccurrenceRepeat == "hourly"
+                            ? UiLanguage.T("Срабатывание почасовой серии", "Hourly series occurrence")
+                            : ReminderStore.RepeatLabel(new ReminderItem { Repeat = item.OccurrenceRepeat });
             DateTime effective;
             if (!ReminderStore.TryParse(item.SkippedScheduledDueLocal, out effective)) effective = slot.Due;
             List<string> lines = new List<string> {
@@ -4255,6 +4259,11 @@ namespace AppShelf
                 menu.PlacementTarget = more;
                 menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
                 menu.IsOpen = true;
+            };
+            menu.Closed += delegate
+            {
+                menu.ClearValue(ContextMenu.PlacementTargetProperty);
+                menu.ClearValue(ContextMenu.PlacementProperty);
             };
             return more;
         }
@@ -4353,6 +4362,7 @@ namespace AppShelf
             {
                 Grid.SetColumn(more, 5);
                 row.Children.Add(more);
+                card.ContextMenu = more.ContextMenu;
             }
             // At the minimum Week width the day rail and fixed hit targets
             // otherwise leave almost no column for even a short title.
@@ -4852,6 +4862,13 @@ namespace AppShelf
                     MenuItem move = new MenuItem { Header = UiLanguage.T("Перенести срабатывание…", "Reschedule occurrence…"), IsEnabled = _remindersCanSave };
                     move.Click += delegate { ShowReminderTaskReschedule(expected); };
                     taskMenu.Items.Add(move);
+                }
+                if (!_showReminderHistory && hasDue)
+                {
+                    PlanSlot detail = new PlanSlot { Expected = expected, Due = due, ShownOn = DateTime.Now.Date };
+                    if (taskMenu.Items.Count > 0) taskMenu.Items.Add(new Separator());
+                    AddPlanMenuItem(taskMenu, "details", UiLanguage.T("Сведения о напоминании", "Reminder details"),
+                        delegate { ShowPlanDetails(detail); });
                 }
                 card.ContextMenu = taskMenu;
                 DockPanel body = new DockPanel { LastChildFill = true };

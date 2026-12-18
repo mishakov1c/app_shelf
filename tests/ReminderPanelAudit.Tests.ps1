@@ -1122,6 +1122,32 @@ public static class IndependentAudit
         envelope.Payload = payload;
     }
 
+    private static void OccurrenceTwoMovedSlots()
+    {
+        var today = new DateTime(2026, 12, 18);
+        var previousSlot = today.AddDays(-1).AddHours(8);
+        var nextSlot = today.AddHours(8);
+        var series = Item("two-moved-series", true, "daily", nextSlot);
+        series.Title = "Книга 10 мин";
+        var earlier = Item(ReminderStore.OccurrenceId(series, previousSlot), true, "once", today.AddHours(16).AddMinutes(11));
+        var current = Item(ReminderStore.OccurrenceId(series, nextSlot), true, "once", today.AddHours(14).AddMinutes(41));
+        foreach(var occurrence in new[] { earlier, current })
+        {
+            occurrence.Title=series.Title; occurrence.ParentId=series.Id; occurrence.OccurrenceRepeat="daily";
+            occurrence.Snoozed=true; occurrence.MovedByUser=true;
+        }
+        earlier.OriginalDueLocal=ReminderStore.ToValue(previousSlot);
+        current.OriginalDueLocal=ReminderStore.ToValue(nextSlot);
+        var doc = new ReminderDocument();
+        doc.Reminders.AddRange(new[] { series, earlier, current });
+        var plan = MainWindow.BuildReminderPlan(doc,today,null,today.AddHours(11));
+        Assert(plan.Days[0].Slots.Count==2 && plan.Days[0].Slots[0].Expected.Id==current.Id &&
+            plan.Days[0].Slots[1].Expected.Id==earlier.Id &&
+            MainWindow.PlanOriginalSlot(plan.Days[0].Slots[0])==nextSlot &&
+            MainWindow.PlanOriginalSlot(plan.Days[0].Slots[1])==previousSlot,
+            "Two moved dates from one series must remain separate while suppressing a third projected same-slot row");
+    }
+
     private static void OccurrenceProvenance()
     {
         MainWindow w = null;
@@ -3240,6 +3266,7 @@ public static class IndependentAudit
         Case("Occurrence audit: durable capture ownership survives but does not cross cloud rebind", OccurrenceAuditRebind);
         Case("Occurrence sync: causal and concurrent same-deadline move vs snooze without schedule rewrite", OccurrenceSameDeadlineKind);
         Case("Today: independent same-name slots, known provenance, unknown legacy and read-only details", OccurrenceProvenance);
+        Case("Today: two moved occurrences plus stale series cursor do not create a third slot", OccurrenceTwoMovedSlots);
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (RU)", delegate { WeekPlanning(UiLanguage.Russian); });
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (EN)", delegate { WeekPlanning(UiLanguage.English); });
         Case("Reminders widget: actual Add, all sizes, scroll, completion, editor, overdue, reload (RU)", delegate { WidgetDay(UiLanguage.Russian); });
