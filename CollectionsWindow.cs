@@ -44,6 +44,37 @@ namespace AppShelf
         private Button _choose;
         private Button _confirm;
 
+        private static string TemplateIcon(string key)
+        {
+            switch (key)
+            {
+                case "recipes": return "utensils";
+                case "movies": return "film";
+                case "games": return "gamepad-2";
+                case "places": return "map-pin";
+                case "books": return "book-open";
+                case "activities": return "lightbulb";
+                case "shopping": return "shopping-cart";
+                case "wishlist": return "gift";
+                default: return "folder";
+            }
+        }
+
+        private static UIElement CollectionIconLabel(string icon, string title)
+        {
+            DockPanel row = new DockPanel();
+            UIElement vector;
+            try { vector = LucideIcons.Icon(icon, 15, FluentUi.Secondary); }
+            catch (ArgumentException) { vector = LucideIcons.Icon("folder-plus", 15, FluentUi.Secondary); }
+            DockPanel.SetDock(vector, Dock.Left);
+            row.Children.Add(vector);
+            var caption = Label(title, 12, FluentUi.Foreground);
+            caption.Margin = new Thickness(7, 0, 0, 0);
+            row.Children.Add(caption);
+            System.Windows.Automation.AutomationProperties.SetName(row, title);
+            return row;
+        }
+
         private static TextBlock Label(string text, double size, Brush color)
         {
             return new TextBlock
@@ -336,7 +367,7 @@ namespace AppShelf
                 {
                     ListBoxItem row = new ListBoxItem
                     {
-                        Content = collection.Name, Tag = collection.Id,
+                        Content = CollectionIconLabel(TemplateIcon(collection.Template), collection.Name), Tag = collection.Id,
                         Padding = new Thickness(7, 9, 7, 9)
                     };
                     _collectionsList.Items.Add(row);
@@ -564,29 +595,28 @@ namespace AppShelf
             TextBox name = Input(existing == null ? "" : existing.Name, false);
             name.MaxLength = 120;
             FormRow(body, UiLanguage.T("Название подборки", "Collection name"), name);
-            ComboBox template = new ComboBox { MinHeight = 35 };
-            foreach (CollectionTemplate option in CollectionTemplates.All)
-                template.Items.Add(new ComboBoxItem { Content = option.Title, Tag = option.Key });
-            template.SelectedIndex = 0;
-            if (existing != null)
-            {
-                for (int i = 0; i < template.Items.Count; i++)
-                    if ((string)((ComboBoxItem)template.Items[i]).Tag == existing.Template)
-                        template.SelectedIndex = i;
-                template.IsEnabled = false; // Changing a template must not discard user fields/values.
-            }
-            FormRow(body, UiLanguage.T("Шаблон (создаёт поля, но не записи)", "Template (creates fields, not entries)"), template);
+            string templateKey = existing == null ? CollectionTemplates.All[0].Key : existing.Template;
             TextBox confirmation = Input(existing == null
                 ? CollectionTemplates.All[0].Confirmation : existing.ConfirmationLabel, false);
             confirmation.MaxLength = 60;
-            FormRow(body, UiLanguage.T("Название действия подтверждения", "Confirmation action name"), confirmation);
             if (isNew)
-                template.SelectionChanged += delegate
+            {
+                var templates = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
+                foreach (CollectionTemplate option in CollectionTemplates.All)
                 {
-                    ComboBoxItem option = template.SelectedItem as ComboBoxItem;
-                    if (option != null) confirmation.Text =
-                        CollectionTemplates.Find((string)option.Tag).Confirmation;
-                };
+                    var radio = new RadioButton
+                    {
+                        Content = CollectionIconLabel(TemplateIcon(option.Key), option.Title),
+                        GroupName = "CollectionTemplate", MinHeight = 46, Margin = new Thickness(3),
+                        Padding = new Thickness(7), IsChecked = option.Key == templateKey,
+                        ToolTip = option.Title
+                    };
+                    radio.Checked += delegate { templateKey = option.Key; confirmation.Text = option.Confirmation; };
+                    templates.Children.Add(radio);
+                }
+                FormRow(body, UiLanguage.T("Шаблон", "Template"), templates);
+            }
+            FormRow(body, UiLanguage.T("Название действия подтверждения", "Confirmation action name"), confirmation);
             TextBlock error = Label("", 11, FluentUi.Amber);
             error.Margin = new Thickness(0, 9, 0, 0);
             body.Children.Add(error);
@@ -603,7 +633,7 @@ namespace AppShelf
                 CollectionDefinition target;
                 if (isNew)
                 {
-                    string key = (string)((ComboBoxItem)template.SelectedItem).Tag;
+                    string key = templateKey;
                     target = CollectionTemplates.Create(key, name.Text.Trim());
                     pending.Collections.Add(target);
                 }
@@ -1116,7 +1146,7 @@ namespace AppShelf
             FormRow(fields, UiLanguage.T("Название", "Name"), title);
             TextBox productUrl = Input(existing == null ? "" : existing.SourceUrl, false);
             productUrl.MaxLength = 2048;
-            FormRow(fields, UiLanguage.T("Ссылка на товар (необязательно)", "Product link (optional)"), productUrl);
+            FormRow(fields, UiLanguage.T("Ссылка (необязательно)", "Product link (optional)"), productUrl);
             TextBox description = Input(existing == null ? "" : existing.Description, true);
             description.MaxLength = 5000;
             FormRow(fields, UiLanguage.T("Описание (необязательно)", "Description (optional)"), description);
@@ -1201,13 +1231,13 @@ namespace AppShelf
             };
             coverButtons.Children.Add(clearCover);
 
-            Button pasteProduct = ActionButton(UiLanguage.T("Из скопированного текста…", "From copied text…"), false);
-            TextBlock fillStatus = Label(UiLanguage.T("Выдели на странице товара название, цену и описание, ", "Select the product name, price and description on the webpage, ") +
+            Button pasteProduct = ActionButton(UiLanguage.T("Заполнить из скопированного текста…", "From copied text…"), false);
+            TextBlock fillStatus = Label(UiLanguage.T("Выдели на странице нужное название и описание, ", "Select the relevant name and description on the webpage, ") +
                 UiLanguage.T("нажми Ctrl+C и открой импорт. Сайт из приложения не запрашивается.", "press Ctrl+C and open import. The app does not request the website."), 11,
                 FluentUi.Secondary);
             fillStatus.Margin = new Thickness(0, 5, 0, 10);
-            fields.Children.Add(pasteProduct);
-            fields.Children.Add(fillStatus);
+            fields.Children.Insert(0, pasteProduct);
+            fields.Children.Insert(1, fillStatus);
             pasteProduct.Click += delegate
             {
                 Window pasted = Dialog(dialog, UiLanguage.T("Импорт из текста страницы", "Import from page text"), 620, 660);
@@ -1413,7 +1443,7 @@ namespace AppShelf
                     (productUrl.Text.Trim().Length > 2048 ||
                      !IsValidWebAddress(productUrl.Text.Trim())))
                 {
-                    error.Text = UiLanguage.T("Ссылка на товар должна быть полным адресом HTTP(S).", "The product link must be a complete HTTP(S) address.");
+                    error.Text = UiLanguage.T("Ссылка должна быть полным адресом HTTP(S).", "The link must be a complete HTTP(S) address.");
                     return;
                 }
                 List<string> uniqueTags = new List<string>();
