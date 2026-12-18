@@ -34,7 +34,7 @@ public static class ReminderHttpsDavLab
         if (!ok) throw new InvalidDataException(label);
     }
 
-    public static void Run(string testHome, string input, string certFile, string digest)
+    public static void Run(string testHome, string input, string certFile, string digest, bool paired)
     {
         Check(ConfigStore.DirectoryPath == Path.Combine(testHome, "AppShelf"), "Unexpected data root.");
         const string endpoint = "https://127.0.0.1:8443/sync-lab/";
@@ -69,19 +69,45 @@ public static class ReminderHttpsDavLab
                 return true;
             };
             var dav = new ReminderWebDavObjectStore(endpoint, "sync-lab", "synthetic-fixture-only");
-            Check(dav.ListNames().Count == 0, "Fixture is not empty");
             Map map;
-            using (var f=File.OpenRead(input))
-                map=(Map)new DataContractJsonSerializer(typeof(Map),
-                    new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true }).ReadObject(f);
-            Check(map.Schema == 1 && map.Files.Count == 3 && map.Files.ContainsKey(Marker), "Wrong synthetic map.");
-            foreach (var kv in map.Files)
+            if (paired)
             {
-                Check(kv.Key == Marker || ReminderSyncWire.IsChangeName(kv.Key), "Unexpected fixture leaf");
-                string payload = Utf8.GetString(Convert.FromBase64String(kv.Value));
-                dav.CreateIfAbsent(kv.Key, payload);
-                Check(dav.Read(kv.Key) == payload, "Fixture seed readback changed");
+                var seeded = dav.ListNames();
+                Check(seeded.Count == 3 && seeded.Contains(Marker) &&
+                    seeded.All(n => n == Marker || ReminderSyncWire.IsChangeName(n)),
+                    "The live Android phase must leave exactly its marker, series and occurrence.");
+                map = new Map { Schema = 1, Files = new Dictionary<string,string>(StringComparer.Ordinal) };
+                foreach (var name in seeded) map.Files.Add(name, Convert.ToBase64String(Utf8.GetBytes(dav.Read(name))));
             }
+            else
+            {
+                Check(dav.ListNames().Count == 0, "Fixture is not empty");
+                using (var f=File.OpenRead(input))
+                    map=(Map)new DataContractJsonSerializer(typeof(Map),
+                        new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true }).ReadObject(f);
+                Check(map != null && map.Files != null, "Unreadable Android fixture map");
+                foreach (var kv in map.Files)
+                {
+                    Check(kv.Key == Marker || ReminderSyncWire.IsChangeName(kv.Key), "Unexpected fixture leaf");
+                    string payload = Utf8.GetString(Convert.FromBase64String(kv.Value));
+                    dav.CreateIfAbsent(kv.Key, payload);
+                    Check(dav.Read(kv.Key) == payload, "Fixture seed readback changed");
+                }
+            }
+            Check(map.Schema == 1 && map.Files.Count == 3 && map.Files.ContainsKey(Marker), "Wrong synthetic map.");
+            string boundSpace = ReminderSyncSpace.Decode(Utf8.GetString(Convert.FromBase64String(map.Files[Marker]))).SpaceId;
+            Check(paired || boundSpace == Space, "Unexpected static fixture binding");
+            var inbound = map.Files.Where(x=>x.Key!=Marker).Select(x=>
+                ReminderSyncEnvelope.Decode(x.Key,Utf8.GetString(Convert.FromBase64String(x.Value)))).ToArray();
+            var seriesEnvelope = inbound.Single(x=>x.Collection=="reminders");
+            var movedEnvelope = inbound.Single(x=>x.Collection=="reminder_occurrences");
+            var moved = ReminderSlotAction.Decode(movedEnvelope);
+            var expectedId = ReminderStore.OccurrenceId(new ReminderItem { Id = Series }, Slot);
+            Check(seriesEnvelope.RecordId == Series && ReminderSyncPayload.DecodeSeries(seriesEnvelope).Repeat == "daily" &&
+                moved != null && moved.Id == expectedId && moved.Series == Series &&
+                moved.Original == ReminderStore.ToValue(Slot) && moved.State == "moved" && moved.Effective == Move &&
+                movedEnvelope.DeviceId == seriesEnvelope.DeviceId && movedEnvelope.Counter > seriesEnvelope.Counter,
+                "Unexpected live synthetic series or Android move");
             string db = Path.Combine(testHome, "windows.sqlite");
             SqliteReminderStore.Create(db, new ReminderDocument());
             var store = new SqliteReminderStore(db);
@@ -89,7 +115,7 @@ public static class ReminderHttpsDavLab
             var preview = client.PrepareFirstSync(Path.Combine(testHome, "before.sqlite"));
             Check(preview.CanProceed && !store.HasSyncBinding() && dav.ListNames().Count == 3, "Preview changed binding or cloud");
             client.ConfirmFirstSync(preview);
-            Check(store.ReadSyncBinding() == Space, "Unexpected binding");
+            Check(store.ReadSyncBinding() == boundSpace, "Unexpected binding");
             var pass = client.Synchronize();
             Check(pass.Uploaded == 0 && pass.ConflictCount == 0, "Unexpected read-side write");
             long revision;
@@ -113,7 +139,9 @@ public static class ReminderHttpsDavLab
                 "Existing objects changed");
             var answerName = names.Single(n => !map.Files.ContainsKey(n));
             var answer = ReminderSlotAction.Decode(ReminderSyncEnvelope.Decode(answerName, dav.Read(answerName)));
-            Check(answer != null && answer.Id == id && answer.State == "snoozed" && answer.Effective == Snooze, "Wrong actual reply");
+            Check(answer != null && answer.Id == id && answer.State == "snoozed" && answer.Effective == Snooze &&
+                answer.BaseDevice == movedEnvelope.DeviceId && answer.BaseCounter == movedEnvelope.Counter.ToString(CultureInfo.InvariantCulture),
+                "Wrong actual causal reply");
             var reopened = new SqliteReminderStore(db);
             var replay = new ReminderSyncClient(reopened, dav).Synchronize();
             var final = reopened.ReadSnapshot(out revision);

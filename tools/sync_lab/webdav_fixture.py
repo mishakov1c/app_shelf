@@ -77,6 +77,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", media)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.close_connection = True
         for key, value in (extra or {}).items():
             self.send_header(key, value)
         self.end_headers()

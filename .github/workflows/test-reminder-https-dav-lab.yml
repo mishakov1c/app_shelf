@@ -1,17 +1,23 @@
 name: Windows isolated reminder HTTPS lab
 on:
   push:
-    branches: [test/reminder-https-dav-lab-20261218]
+    branches: [test/reminder-https-paired-lab-20261218]
 permissions:
   contents: read
 jobs:
   windows-generic-dav:
     runs-on: windows-2025
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [static-fixture, live-consume-contract]
     steps:
       - uses: actions/checkout@v5
       - name: Synthetic fixture conformance and actual Windows sync
         shell: pwsh
+        env:
+          LAB_SCENARIO: ${{ matrix.scenario }}
         run: |
           $ErrorActionPreference='Stop'
           $tool=Join-Path $PWD 'tools/sync_lab'
@@ -41,7 +47,13 @@ jobs:
               try { $probe.Connect('127.0.0.1',8443); $ready=$true; break } catch { Start-Sleep -Milliseconds 100 } finally { $probe.Dispose() }
             }
             if (!$ready) { throw 'Synthetic HTTPS server did not start.' }
-            powershell.exe -NoProfile -NonInteractive -STA -File (Join-Path $tool 'Run-ReminderHttpsDavLab.ps1') -LabDer $der -LabDigest $digest
+            $runArgs=@('-NoProfile','-NonInteractive','-STA','-File',(Join-Path $tool 'Run-ReminderHttpsDavLab.ps1'),'-LabDer',$der,'-LabDigest',$digest)
+            if ($env:LAB_SCENARIO -eq 'live-consume-contract') {
+              python -B (Join-Path $tool 'seed_pair_replay.py') (Join-Path $PWD 'tests/fixtures/reminder-pair/android-to-windows.json') (Join-Path $tls 'lab-ca.pem')
+              if ($LASTEXITCODE) { throw 'Controlled replay seed failed.' }
+              $runArgs+= '-CiReplay'
+            }
+            powershell.exe @runArgs
             if ($LASTEXITCODE) { throw 'AppShelf isolated HTTPS/SQLite test failed.' }
           } finally {
             $job.Refresh()

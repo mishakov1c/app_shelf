@@ -1,14 +1,41 @@
-param([Parameter(Mandatory=$true)][string]$LabDer,[Parameter(Mandatory=$true)][string]$LabDigest)
+param(
+    [Parameter(Mandatory=$true)][string]$LabDer,
+    [Parameter(Mandatory=$true)][string]$LabDigest,
+    [switch]$Paired,
+    [string]$LabRoot,
+    [switch]$CiReplay
+)
 $ErrorActionPreference='Stop'
-if (!$env:GITHUB_ACTIONS -or !$env:RUNNER_TEMP -or $PSVersionTable.PSEdition -eq 'Core' -or
-    [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'Use the isolated Windows CI job only.' }
+if ($PSVersionTable.PSEdition -eq 'Core' -or
+    [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'Use a fresh Windows PowerShell 5.1 STA process.' }
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $cert=[IO.Path]::GetFullPath($LabDer)
-$runner=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
-if (!$cert.StartsWith($runner,[StringComparison]::OrdinalIgnoreCase) -or $LabDigest -notmatch '\A[0-9a-fA-F]{64}\z') {
-    throw 'Certificate must be generated for this isolated CI run.'
+function Refuse-Reparse([string]$Path) {
+    $item=Get-Item -LiteralPath $Path -Force
+    for($node=$item;$null -ne $node;$node=if($node.PSIsContainer){$node.Parent}else{$node.Directory}) {
+        if($node.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Lab path includes a reparse point.' }
+    }
 }
+if ($Paired) {
+    if ($CiReplay -or [string]::IsNullOrWhiteSpace($LabRoot)) { throw 'A paired run needs its explicit lab run directory.' }
+    $run=[IO.Path]::GetFullPath($LabRoot).TrimEnd('\')
+    if ($run -cnotmatch '\AE:\\AgentWorkspace\\SyncLab\\runs\\run-[0-9a-f]{32}\z' -or
+        !($cert -ieq (Join-Path $run 'tls\lab-server.der'))) {
+        throw 'Use a fresh run directory under E:\AgentWorkspace\SyncLab\runs and its own TLS certificate.'
+    }
+    Refuse-Reparse $run
+    Refuse-Reparse $cert
+    $runner=$run
+} else {
+    if ($LabRoot -or !$env:GITHUB_ACTIONS -or !$env:RUNNER_TEMP) { throw 'Static fixtures run only in isolated Windows CI.' }
+    $runner=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
+    if (!$cert.StartsWith($runner+'\',[StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Certificate must be generated for this isolated CI run.'
+    }
+}
+if ($LabDigest -notmatch '\A[0-9a-fA-F]{64}\z') { throw 'Pass the exact freshly issued DER SHA-256.' }
 $testHome=Join-Path $runner ('reminder-https-client-'+[Guid]::NewGuid().ToString('N'))
+if (Test-Path -LiteralPath $testHome) { throw 'Refusing to reuse a Windows test profile.' }
 [void][IO.Directory]::CreateDirectory($testHome)
 $previous=$env:APPSHELF_TEST_DATA
 $env:APPSHELF_TEST_DATA=$testHome
@@ -34,8 +61,8 @@ try {
     $result=$provider.CompileAssemblyFromSource($options,[string[]]$sources)
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }
     $inputPath=Join-Path $root 'tests/fixtures/reminder-pair/android-to-windows.json'
-    $run=[Delegate]::CreateDelegate([Action[string,string,string,string]],$result.CompiledAssembly.GetType('ReminderHttpsDavLab').GetMethod('Run'))
-    $run.Invoke([string]$testHome,[string]$inputPath,[string]$cert,[string]$LabDigest)
+    $run=[Delegate]::CreateDelegate([Action[string,string,string,string,bool]],$result.CompiledAssembly.GetType('ReminderHttpsDavLab').GetMethod('Run'))
+    $run.Invoke([string]$testHome,[string]$inputPath,[string]$cert,[string]$LabDigest,[bool]($Paired -or $CiReplay))
 } finally {
     $provider.Dispose()
     $env:APPSHELF_TEST_DATA=$previous
