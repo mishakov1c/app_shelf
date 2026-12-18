@@ -4514,33 +4514,41 @@ namespace AppShelf
                 none.Margin = new Thickness(6, 16, 0, 0);
                 _remindersList.Children.Add(none);
             }
-            string previousMonth = null;
+            DateTime? previousHistoryDay = null;
+            bool previousUnknownDay = false;
+            var rowPalette = new CloudPalette(CloudDarkTheme());
             int visibleCount = 0;
             foreach (ReminderItem item in reminders)
             {
                 if (_showReminderHistory && visibleCount >= _reminderHistoryLimit) break;
                 visibleCount++;
-                DateTime historyDate;
-                if (_showReminderHistory && ReminderStore.TryParse(item.DueLocal, out historyDate))
+                DateTime due;
+                bool hasDue = ReminderStore.TryParse(item.DueLocal, out due);
+                if (_showReminderHistory && (hasDue ? previousHistoryDay != due.Date : !previousUnknownDay))
                 {
-                    string month = historyDate.ToString("yyyy-MM", CultureInfo.InvariantCulture);
-                    if (month != previousMonth)
-                    {
-                        TextBlock group = Text(historyDate.ToString("MMMM yyyy", CultureInfo.CurrentCulture), 13, MutedBrush);
-                        group.Margin = new Thickness(0, 6, 0, 8);
-                        _remindersList.Children.Add(group);
-                        previousMonth = month;
-                    }
+                    TextBlock group = Text(hasDue ? due.ToString("d MMMM yyyy, dddd", CultureInfo.CurrentCulture) :
+                        UiLanguage.T("Дата неизвестна", "Unknown date"), 13, rowPalette.Secondary);
+                    group.FontWeight = FontWeights.SemiBold;
+                    group.Margin = new Thickness(4, 8, 0, 4);
+                    System.Windows.Automation.AutomationProperties.SetAutomationId(group, hasDue ?
+                        "reminder-history-day-" + due.ToString("yyyyMMdd", CultureInfo.InvariantCulture) :
+                        "reminder-history-day-unknown");
+                    _remindersList.Children.Add(group);
+                    previousHistoryDay = hasDue ? (DateTime?)due.Date : null;
+                    previousUnknownDay = !hasDue;
                 }
                 Border card = new Border
                 {
-                    Background = TileBrush, CornerRadius = new CornerRadius(11),
-                    BorderBrush = StrokeBrush, BorderThickness = new Thickness(1),
-                    Padding = new Thickness(13), Margin = new Thickness(0, 0, 0, 9)
+                    Background = Brushes.Transparent,
+                    BorderBrush = rowPalette.Line, BorderThickness = new Thickness(0, 0, 0, 1),
+                    Padding = new Thickness(4, 4, 4, 4), Margin = new Thickness(0, 0, 0, 0),
+                    MinHeight = _showReminderHistory ? 32 : 46
                 };
+                card.MouseEnter += delegate { card.Background = rowPalette.Hover; };
+                card.MouseLeave += delegate { card.Background = Brushes.Transparent; };
                 _remindersList.Children.Add(card);
                 ReminderItem expected = item.Copy();
-                ContextMenu taskMenu = new ContextMenu();
+                ContextMenu taskMenu = ReminderPlanMenu();
                 bool isDone = ReminderStore.IsTaskClosed(item);
                 MenuItem taskAction = new MenuItem { Header = isDone
                     ? UiLanguage.T("Восстановить дело", "Restore task")
@@ -4633,30 +4641,39 @@ namespace AppShelf
                 }
                 commands.Children.Add(remove);
                 }
-                StackPanel info = new StackPanel();
-                body.Children.Add(info);
-                TextBlock title = Text(item.Title, 14, ReminderStore.IsTaskClosed(item) ? MutedBrush : WhiteBrush);
-                title.FontWeight = FontWeights.SemiBold;
-                title.TextWrapping = TextWrapping.Wrap;
-                info.Children.Add(title);
-                DateTime due;
-                ReminderStore.TryParse(item.DueLocal, out due);
                 string repeat = ReminderStore.RepeatLabel(item);
-                string status = item.ExplicitlyActive == false && !isDone ? UiLanguage.T(" · выключено", " · disabled") : item.Active ? "" : item.TaskSkipped ? UiLanguage.T(" · пропущено", " · skipped") : ReminderStore.IsTaskCompleted(item)
-                    ? UiLanguage.T(" · выполнено", " · completed")
-                    : UiLanguage.T(" · сработало, не выполнено", " · fired, not completed");
-                TextBlock summary = Text(due.ToString("dd.MM.yyyy HH:mm", CultureInfo.CurrentCulture) +
-                    " · " + repeat + status, 11.5, MutedBrush);
-                summary.TextWrapping = TextWrapping.Wrap;
-                // A detached one-off can retain OccurrenceRepeat for history;
-                // only the rule on this row actually schedules another occurrence.
-                if (item.Repeat == "once") info.Children.Add(summary);
+                string state = item.TaskSkipped ? UiLanguage.T("Пропущено", "Skipped") :
+                    ReminderStore.IsTaskCompleted(item) ? UiLanguage.T("Выполнено", "Completed") :
+                    item.ExplicitlyActive == false ? UiLanguage.T("Выключено", "Disabled") :
+                    !item.Active ? UiLanguage.T("Сработало, не выполнено", "Fired, not completed") : String.Empty;
+                string dateText = hasDue ? due.ToString("dd.MM.yyyy HH:mm", CultureInfo.CurrentCulture) :
+                    UiLanguage.T("Дата неизвестна", "Unknown date");
+                string details = dateText + " · " + repeat + (state.Length == 0 ? String.Empty : " · " + state);
+                card.ToolTip = details;
+                TextBlock title = Text(item.Title, 14, rowPalette.Text);
+                title.FontWeight = FontWeights.SemiBold;
+                title.TextTrimming = TextTrimming.CharacterEllipsis;
+                title.VerticalAlignment = VerticalAlignment.Center;
+                title.ToolTip = item.Title + Environment.NewLine + details;
+                if (_showReminderHistory)
+                {
+                    BuildCompactReminderHistoryRow(card, body, commands, taskMenu, title, hasDue, due, item, state, rowPalette);
+                }
                 else
                 {
-                    DockPanel schedule = new DockPanel();
-                    schedule.Children.Add(ReminderRepeatIcon(repeat));
-                    schedule.Children.Add(summary);
-                    info.Children.Add(schedule);
+                    StackPanel info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                    body.Children.Add(info);
+                    info.Children.Add(title);
+                    TextBlock summary = Text(details, 11.5, rowPalette.Secondary);
+                    summary.TextTrimming = TextTrimming.CharacterEllipsis;
+                    if (item.Repeat == "once") info.Children.Add(summary);
+                    else
+                    {
+                        DockPanel schedule = new DockPanel();
+                        schedule.Children.Add(ReminderRepeatIcon(repeat));
+                        schedule.Children.Add(summary);
+                        info.Children.Add(schedule);
+                    }
                 }
             }
             if (_showReminderHistory && visibleCount < reminders.Count)
@@ -4669,6 +4686,45 @@ namespace AppShelf
                 };
                 _remindersList.Children.Add(more);
             }
+        }
+
+        private void BuildCompactReminderHistoryRow(Border row, DockPanel body, StackPanel commands,
+            ContextMenu menu, TextBlock title, bool hasDue, DateTime due, ReminderItem item,
+            string state, CloudPalette palette)
+        {
+            Button more = ReminderPlanIcon("ellipsis", UiLanguage.T("Действия для ", "Actions for ") + item.Title,
+                "history-more");
+            more.Click += delegate
+            {
+                menu.PlacementTarget = more;
+                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                menu.IsOpen = true;
+            };
+            commands.Children.Add(more);
+            TextBlock time = Text(hasDue ? due.ToString("HH:mm", CultureInfo.CurrentCulture) : "—", 12, palette.Secondary);
+            time.MinWidth = 42;
+            time.VerticalAlignment = VerticalAlignment.Center;
+            time.Margin = new Thickness(0, 0, 5, 0);
+            DockPanel.SetDock(time, Dock.Left);
+            body.Children.Add(time);
+            var status = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(5, 0, 4, 0) };
+            var marker = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse(item.TaskSkipped ? "M4,4 L12,12 M12,4 L4,12" : "M2,8 L6,12 14,4"),
+                Stroke = palette.Secondary, StrokeThickness = 1.7, StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round, Width = 13, Height = 13, Stretch = Stretch.Uniform,
+                Margin = new Thickness(0, 0, 5, 0)
+            };
+            status.Children.Add(marker);
+            TextBlock label = Text(state, 11.5, palette.Secondary);
+            label.VerticalAlignment = VerticalAlignment.Center;
+            status.Children.Add(label);
+            DockPanel.SetDock(status, Dock.Right);
+            body.Children.Add(status);
+            body.Children.Add(title);
+            System.Windows.Automation.AutomationProperties.SetName(row, item.Title);
+            System.Windows.Automation.AutomationProperties.SetItemStatus(row, state);
         }
 
         private void ShowReminderTaskReschedule(ReminderItem expected)

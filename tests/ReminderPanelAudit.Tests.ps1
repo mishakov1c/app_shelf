@@ -1507,6 +1507,18 @@ public static class IndependentAudit
             Assert(Grid.GetRow(actions)==0,"Toolbar did not return to wide layout");
             Assert(HasTitle(list, "Audit old") && HasTitle(list, "Audit skipped") &&
                 !HasTitle(list, "Audit future"), "History filter incorrect");
+            var historyDays = Controls<TextBlock>(list).Where(x =>
+                System.Windows.Automation.AutomationProperties.GetAutomationId(x).StartsWith("reminder-history-day-")).ToArray();
+            Assert(historyDays.Length == 2 &&
+                System.Windows.Automation.AutomationProperties.GetAutomationId(historyDays[0]).EndsWith(Now.AddDays(-8).ToString("yyyyMMdd", CultureInfo.InvariantCulture)) &&
+                System.Windows.Automation.AutomationProperties.GetAutomationId(historyDays[1]).EndsWith(Now.AddDays(-40).ToString("yyyyMMdd", CultureInfo.InvariantCulture)),
+                "History did not preserve separate date groups and newest-first display");
+            var historyRows = Controls<Border>(list).Where(x =>
+                System.Windows.Automation.AutomationProperties.GetName(x) == "Audit skipped" ||
+                System.Windows.Automation.AutomationProperties.GetName(x) == "Audit old").ToArray();
+            Assert(historyRows.Length == 2 && historyRows.All(x=>x.ContextMenu != null && x.ContextMenu.Items.Count == 1) &&
+                Controls<Button>(list).Count(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x) == "plan-history-more") == 2,
+                "Compact history rows lost reversible actions or exposed unrelated commands");
             Assert(!Controls<Button>(list).Exists(delegate(Button b) { return Convert.ToString(b.Content) == "×" ||
                 Convert.ToString(b.Content).StartsWith("Очистить") || Convert.ToString(b.Content).StartsWith("Удалить"); }),
                 "History exposes deletion");
