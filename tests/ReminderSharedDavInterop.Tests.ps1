@@ -25,6 +25,9 @@ try {
             $anchor = 'local.WithOrigin(baseline,ReminderStore.ToValue(DateTime.Now))'
             if ($source.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Fixture reconciliation clock anchor missing.' }
             $source = $source.Replace($anchor, 'local.WithOrigin(baseline,ReminderStore.ToValue(ReminderPairTest.AuthorTime))')
+            $anchor = 'deviceId=Guid.NewGuid().ToString("D");'
+            if ($source.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Fixture device identity anchor missing.' }
+            $source = $source.Replace($anchor, 'deviceId=ReminderPairTest.Device;')
         }
         $source
     }
@@ -44,7 +47,7 @@ public static class ReminderPairTest
 {
     private const string Space = "12345678-1234-4123-8123-123456789abc";
     private const string Series = "series-7";
-    private const string Device = "windows-fake-pair";
+    internal const string Device = "windows-fake-pair";
     private const string Prefix = "/isolated/";
     private const string Root = "https://webdav.cloud.mail.ru/isolated/";
     private const string Marker = "ph-space-v1.json";
@@ -215,12 +218,6 @@ public static class ReminderPairTest
 
         string db=Path.Combine(home,"windows.sqlite");
         SqliteReminderStore.Create(db,new ReminderDocument());
-        using (var conn=new ReminderSqlConnection(db,2))
-        {
-            conn.Exec("BEGIN IMMEDIATE;");
-            new ReminderSqlSyncJournal(conn);
-            conn.Exec("INSERT INTO sync_clock(id,device_id,counter) VALUES(1,'windows-fake-pair',0); COMMIT;");
-        }
         var dav=new Dav(fixture);
         var store=new SqliteReminderStore(db);
         var client=Client(store,dav);
