@@ -1138,6 +1138,14 @@ namespace AppShelf
             }
         }
 
+        // The user's group handle is gone; individual widget cards retain
+        // their existing separate drag affordance and action hit targets.
+        private static TextBlock WidgetDragGrip()
+        {
+            return new TextBlock { Text = "⠿", FontSize = 19, Foreground = FluentUi.Secondary,
+                Margin = new Thickness(8, 0, 4, 0), Cursor = Cursors.SizeAll, VerticalAlignment = VerticalAlignment.Center };
+        }
+
         private void WireWidgetDrag(Placement entry, Border view)
         {
             if (zones == null) return;
@@ -1146,7 +1154,7 @@ namespace AppShelf
             PluginWidgetView.MusicPanel music = view.Child as PluginWidgetView.MusicPanel;
             MainWindow.ReminderWidgetCard reminders = view as MainWindow.ReminderWidgetCard;
             if (heading == null && music == null && reminders == null) return;
-            TextBlock grip = DragGrip();
+            TextBlock grip = WidgetDragGrip();
             grip.ToolTip = UiLanguage.T("Перетащите виджет в свободные ячейки.", "Drag the widget into free cells.");
             if (reminders != null) reminders.AttachGrip(grip);
             else if (music != null) music.AttachGrip(grip);
