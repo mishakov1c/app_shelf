@@ -1478,8 +1478,11 @@ public static class IndependentAudit
                 System.Windows.Automation.AutomationProperties.GetItemStatus(activeNav)=="Выбрано" &&
                 System.Windows.Automation.AutomationProperties.GetItemStatus(historyNav)==String.Empty &&
                 activeNav.BorderBrush!=historyNav.BorderBrush,"Active navigation styling");
-            Button refresh = Controls<Button>(list).Find(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Обновить");
-            Assert(refresh!=null && refresh.Content is System.Windows.Shapes.Path,"Compact refresh action missing");
+            Button refresh = Controls<Button>(list).Find(b=>Object.Equals(b.Tag, "ReminderSyncSettingsLink"));
+            Assert(refresh!=null && refresh.Content is System.Windows.Shapes.Path &&
+                System.Windows.Automation.AutomationProperties.GetItemStatus(refresh)=="Облако не подключено" &&
+                refresh.ContextMenu.Items.OfType<MenuItem>().Any(x=>Object.Equals(x.Tag,"ReminderHeaderSyncNow") && !x.IsEnabled),
+                "Compact cloud action unavailable or claiming a disconnected profile is synchronized");
             list.Width=680; list.UpdateLayout(); Drain();
             WrapPanel actions = (WrapPanel)LogicalTreeHelper.GetParent(refresh);
             Assert(Grid.GetRow(actions)==0,"Wide toolbar should share a row");
@@ -1492,8 +1495,14 @@ public static class IndependentAudit
                 historyNav.BorderBrush!=activeNav.BorderBrush,"History navigation styling");
             Assert(Button(list,"+  Добавить").Visibility==Visibility.Collapsed,"History exposed add");
             list.Width=list.MinWidth; list.UpdateLayout(); Drain();
-            Assert(Grid.GetRow(actions)==1,"Narrow history toolbar must wrap");
             ButtonsInside(list);
+            ComboBox toolbarFilter = Controls<ComboBox>(list)[0];
+            double filterWidth = toolbarFilter.MinWidth;
+            toolbarFilter.MinWidth = 230;
+            list.UpdateLayout(); Drain();
+            Assert(Grid.GetRow(actions)==1,"Narrow history toolbar must wrap when controls need more room");
+            ButtonsInside(list);
+            toolbarFilter.MinWidth = filterWidth;
             list.Width=680;list.UpdateLayout();Drain();
             Assert(Grid.GetRow(actions)==0,"Toolbar did not return to wide layout");
             Assert(HasTitle(list, "Audit old") && HasTitle(list, "Audit skipped") &&

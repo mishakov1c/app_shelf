@@ -1734,6 +1734,11 @@ public static class DueReminderTests
         ReminderSyncHealth.Record(pass,null);
         state=ReminderSyncHealth.Read();
         Assert(!state.Paused&&state.Incomplete&&state.LastSuccessUtc==success,"Incomplete pass marked as full success");
+        pass.MorePending=false;
+        pass.SkippedOccurrences=1;
+        ReminderSyncHealth.Record(pass,null);
+        state=ReminderSyncHealth.Read();
+        Assert(state.Incomplete&&state.LastSuccessUtc==success,"Unmatched occurrences were marked as full success");
         Console.WriteLine("PASS: profile sync pause, bounded safe errors and successful exchange timestamp");
     }
 

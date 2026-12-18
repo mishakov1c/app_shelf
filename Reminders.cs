@@ -95,7 +95,7 @@ namespace AppShelf
                     state.LastFailed = error != null;
                     if (error == null)
                     {
-                        state.Incomplete = pass.MorePending || pass.ConflictCount != 0;
+                        state.Incomplete = pass.MorePending || pass.ConflictCount != 0 || pass.SkippedOccurrences != 0;
                         if (!state.Incomplete) state.LastSuccessUtc = DateTime.UtcNow.Ticks;
                         return;
                     }
@@ -3430,9 +3430,6 @@ namespace AppShelf
             TextBlock title = Text(UiLanguage.T("Напоминания", "Reminders"), 23, WhiteBrush);
             title.FontWeight = FontWeights.Bold;
             header.Children.Add(title);
-            TextBlock help = Text(UiLanguage.T("Локальные уведомления. AppShelf должен быть запущен, в том числе в трее.", "Local notifications. AppShelf must be running, including in the tray."), 12, MutedBrush);
-            help.TextWrapping = TextWrapping.Wrap;
-            header.Children.Add(help);
             _reminderView = ReminderView.Today;
             _reminderHistoryFilter = 0;
             _reminderHistoryLimit = 100;
@@ -3471,23 +3468,114 @@ namespace AppShelf
             historyFilter.Items.Add(UiLanguage.T("Пропущенные", "Skipped"));
             historyFilter.SelectedIndex = 0;
             actions.Children.Add(historyFilter);
-            Button refresh = ActionButton(String.Empty, false);
-            refresh.Margin = new Thickness(0);
-            refresh.Padding = new Thickness(7, 6, 7, 6);
-            refresh.Width = 34;
-            refresh.ToolTip = UiLanguage.T("Обновить", "Refresh");
-            System.Windows.Automation.AutomationProperties.SetName(refresh, Convert.ToString(refresh.ToolTip));
-            refresh.Content = new System.Windows.Shapes.Path { Data = Geometry.Parse("M14,6 A6,6 0 1 0 14,13 M14,2 L14,7 9,7"),
-                Stroke = WhiteBrush, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
-                Width = 16, Height = 16, Stretch = Stretch.Uniform };
-            refresh.Click += delegate { UpdateReminderList(); };
-            actions.Children.Add(refresh);
-            Button sync = ActionButton(UiLanguage.T("Синхронизация…", "Sync…"), false);
-            sync.Margin = new Thickness(6, 0, 0, 0);
+            var syncPalette = new CloudPalette(CloudDarkTheme());
+            Button sync = ActionButton(String.Empty, false);
+            sync.Padding = new Thickness(7, 6, 7, 6);
+            sync.Width = 36;
+            sync.Margin = new Thickness(0);
             sync.Tag = "ReminderSyncSettingsLink";
-            sync.ToolTip = UiLanguage.T("Настройки → Синхронизация", "Settings → Synchronization");
-            sync.Click += delegate { ShowSettingsSection("sync"); };
+            string syncName = UiLanguage.T("Состояние обмена напоминаний", "Reminder sync status");
+            System.Windows.Automation.AutomationProperties.SetName(sync, syncName);
+            ToolTipService.SetShowsToolTipOnKeyboardFocus(sync, true);
+            var syncMenu = new ContextMenu { PlacementTarget = sync, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            FluentUi.ApplyMenuTheme(syncMenu, syncPalette.Surface, syncPalette.Text, syncPalette.Line,
+                syncPalette.Secondary, syncPalette.Accent, syncPalette.Hover);
+            var syncStatus = new MenuItem { IsEnabled = false };
+            var syncLast = new MenuItem { IsEnabled = false, Visibility = Visibility.Collapsed };
+            var syncNow = new MenuItem { Header = UiLanguage.T("Синхронизировать сейчас", "Sync now"),
+                Tag = "ReminderHeaderSyncNow", IsEnabled = false };
+            var syncSettings = new MenuItem { Header = UiLanguage.T("Настройки облака…", "Cloud settings…"),
+                Tag = "ReminderHeaderSyncSettings" };
+            syncSettings.Click += delegate { syncMenu.IsOpen = false; ShowSettingsSection("sync"); };
+            syncNow.Click += delegate
+            {
+                syncMenu.IsOpen = false;
+                if (syncNow.IsEnabled) SyncRemindersNow();
+            };
+            foreach (MenuItem item in new[] { syncStatus, syncLast, syncNow, syncSettings }) syncMenu.Items.Add(item);
+            sync.ContextMenu = syncMenu;
+            Action<string, string, bool, long, Brush> renderSync =
+                delegate(string label, string geometry, bool manual, long lastSuccess, Brush stroke)
+            {
+                sync.Content = new System.Windows.Shapes.Path { Data = Geometry.Parse(geometry),
+                    Stroke = stroke, StrokeThickness = 1.7, StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
+                    Width = 18, Height = 18, Stretch = Stretch.Uniform };
+                sync.ToolTip = syncName + ": " + label;
+                System.Windows.Automation.AutomationProperties.SetItemStatus(sync, label);
+                syncStatus.Header = label;
+                syncNow.IsEnabled = manual;
+                syncLast.Visibility = lastSuccess > 0 ? Visibility.Visible : Visibility.Collapsed;
+                if (lastSuccess > 0)
+                    syncLast.Header = UiLanguage.T("Последний успешный обмен: ", "Last successful sync: ") +
+                        new DateTime(lastSuccess, DateTimeKind.Utc).ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
+            };
+            const string cloud = "M6,18 H18 A4,4 0 0 0 18,10 H16 A6,6 0 1 0 6,18";
+            const string disconnected = "M6,18 H18 A4,4 0 0 0 18,10 H16 A6,6 0 1 0 6,18 M3,3 L21,21";
+            string noConnection = UiLanguage.T("Облако не подключено", "No cloud connected");
+            renderSync(noConnection, disconnected, false, 0, syncPalette.Secondary);
+            bool syncReading = false;
+            Action readSync = delegate
+            {
+                if (syncReading || !ReferenceEquals(_remindersWindow, dialog)) return;
+                syncReading = true;
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    bool bound = false, pending = false, unreadable = false;
+                    ReminderSyncHealth state = new ReminderSyncHealth();
+                    try
+                    {
+                        var config = ReminderSyncSettings.Load();
+                        if (config != null && config.IsConfigured &&
+                            (config.Provider == "webdav" || config.Provider == "yandex"))
+                        {
+                            ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
+                            {
+                                bound = store.HasSyncBinding();
+                                pending = bound && store.HasPendingChanges();
+                                return true;
+                            });
+                            if (bound) state = ReminderSyncHealth.Read();
+                        }
+                    }
+                    catch (Exception) { unreadable = true; }
+                    if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        syncReading = false;
+                        if (!ReferenceEquals(_remindersWindow, dialog)) return;
+                        bool busy = Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) != 0;
+                        long last = bound ? state.LastSuccessUtc : 0;
+                        if (busy)
+                            renderSync(UiLanguage.T("Выполняется обмен…", "Synchronizing…"),
+                                "M19,8 A8,8 0 1 0 20,14 M19,3 V9 H13", false, last, syncPalette.Accent);
+                        else if (unreadable || (bound && state.LastFailed))
+                            renderSync(unreadable ? UiLanguage.T("Синхронизация недоступна", "Sync unavailable") :
+                                UiLanguage.T("Ошибка синхронизации", "Sync failed"),
+                                cloud + " M11,9 V13 M11,15 V15.3", bound && !unreadable, last, syncPalette.Wrong);
+                        else if (!bound)
+                            renderSync(noConnection, disconnected, false, 0, syncPalette.Secondary);
+                        else if (state.Paused)
+                            renderSync(UiLanguage.T("Автообмен на паузе", "Automatic sync paused"),
+                                cloud + " M10,9 V14 M13,9 V14", true, last, syncPalette.Secondary);
+                        else if (state.Incomplete || pending)
+                            renderSync(UiLanguage.T("Есть несинхронизированные изменения", "Changes pending"),
+                                cloud + " M10,14 H14 M12,12 V16", true, last, syncPalette.Accent);
+                        else if (last > 0)
+                            renderSync(UiLanguage.T("Синхронизировано", "Synchronized"),
+                                cloud + " M9,12 L11,14 15,10", true, last, syncPalette.Accent);
+                        else
+                            renderSync(UiLanguage.T("Подключено; обмен ещё не выполнен", "Connected; not yet synchronized"),
+                                cloud, true, 0, syncPalette.Secondary);
+                    }));
+                });
+            };
+            sync.Click += delegate { syncMenu.IsOpen = true; readSync(); };
+            var syncTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+                { Interval = TimeSpan.FromSeconds(3) };
+            syncTimer.Tick += delegate { readSync(); };
+            dialog.Loaded += delegate { readSync(); syncTimer.Start(); };
+            dialog.Closed += delegate { syncTimer.Stop(); syncMenu.IsOpen = false; };
             actions.Children.Add(sync);
             // Measure the two groups at their natural widths. Move the actions
             // as a group to row two when the available width is insufficient.
