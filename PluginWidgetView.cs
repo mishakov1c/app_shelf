@@ -1186,7 +1186,7 @@ namespace AppShelf
                 touched.Add(cell.Group);
                 SetPosition(cell.Placement, cell.Group, cell.Placement.Size, cell.Row, cell.Column);
             }
-            foreach (WidgetGroup group in touched) { UpdateGroupHeight(group); UpdateGroupHeader(group); }
+            foreach (WidgetGroup group in touched) RemoveEmptyGroup(group);
             changed();
         }
 
