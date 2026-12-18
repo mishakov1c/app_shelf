@@ -296,7 +296,7 @@ namespace AppShelf
                 catch (Exception error) { status.Text = error.Message; }
             };
             actions.Children.Add(download);
-            if (local == null) actions.Children.Add(add);
+            actions.Children.Add(add);
             actions.Children.Add(source);
             Action arrange = delegate {
                 // Preserve readable version text and all actions at the minimum window width.
@@ -316,8 +316,20 @@ namespace AppShelf
                 ComboBoxItem item = versions.SelectedItem as ComboBoxItem;
                 return item == null ? null : item.Tag as AppUpdate.PluginRelease;
             };
-            Action update = delegate { download.IsEnabled = !busy && entry.Compatible && selected() != null;
-                add.IsEnabled = download.IsEnabled && local == null; };
+            TextBlock downgrade = Label("", 12, FluentUi.Amber);
+            downgrade.Visibility = Visibility.Collapsed;
+            body.Children.Add(downgrade);
+            Action update = delegate
+            {
+                AppUpdate.PluginRelease picked = selected();
+                download.IsEnabled = !busy && entry.Compatible && picked != null;
+                int order = CatalogVersionOrder(local, entry, picked);
+                add.Visibility = local == null || order > 0 ? Visibility.Visible : Visibility.Collapsed;
+                add.IsEnabled = download.IsEnabled && (local == null || order > 0);
+                if (local != null) add.Content = UiLanguage.T("Обновить", "Update");
+                downgrade.Visibility = order < 0 ? Visibility.Visible : Visibility.Collapsed;
+                downgrade.Text = UiLanguage.T("Выбрана более старая версия. Её можно скачать без установки.", "An older version is selected. You can download it without installing.");
+            };
             versions.SelectionChanged += delegate { update(); };
             download.Click += delegate { AcquireCatalog(entry, selected(), true); };
             add.Click += delegate { AcquireCatalog(entry, selected(), false); };
@@ -325,11 +337,28 @@ namespace AppShelf
             update();
         }
 
+        private static int CatalogVersionOrder(InstalledPlugin installed, AppUpdate.CatalogEntry entry, AppUpdate.PluginRelease release)
+        {
+            if (installed == null || installed.Error != null || installed.Manifest == null ||
+                release == null || release.Repository != entry.Repository) return 0;
+            string current = installed.Manifest.Version;
+            if (AppUpdate.CanInstallPlugin(current, release.Version) &&
+                !AppUpdate.CanInstallPlugin(release.Version, current)) return -1;
+            var source = installed.Manifest.Update;
+            return source != null && source.Provider == "github" &&
+                String.Equals(source.Repository, entry.Repository, StringComparison.OrdinalIgnoreCase) &&
+                AppUpdate.CanInstallPlugin(release.Version, current) &&
+                !AppUpdate.CanInstallPlugin(current, release.Version) ? 1 : 0;
+        }
+
         private async void AcquireCatalog(AppUpdate.CatalogEntry entry, AppUpdate.PluginRelease release, bool downloadOnly)
         {
             if (busy || closed || release == null || !entry.Compatible || release.Repository != entry.Repository) return;
-            if (!downloadOnly && store.List().Exists(delegate(InstalledPlugin p) { return String.Equals(p.Id, entry.Id, StringComparison.OrdinalIgnoreCase); }))
-            { RenderCatalog(); return; }
+            if (!downloadOnly)
+            {
+                InstalledPlugin installed = store.List().Find(delegate(InstalledPlugin p) { return String.Equals(p.Id, entry.Id, StringComparison.OrdinalIgnoreCase); });
+                if (installed != null && CatalogVersionOrder(installed, entry, release) <= 0) { RenderCatalog(); return; }
+            }
             busy = true; install.IsEnabled = false; rows.IsEnabled = false; catalogHeader.IsEnabled = false; catalogRows.IsEnabled = false;
             try
             {
