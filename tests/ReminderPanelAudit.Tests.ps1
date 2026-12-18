@@ -952,6 +952,8 @@ public static class IndependentAudit
         internal bool Qualified = true;
         internal int CreateCalls;
         internal Action OnRead;
+        internal readonly Dictionary<string,int> ReadAttempts=new Dictionary<string,int>(StringComparer.Ordinal);
+        internal Func<string,Exception> FailRead;
 
         internal FakeOccurrenceAuditStore(Dictionary<string, string> objects, string space)
         { Objects = objects; BoundSpace = space; }
@@ -960,6 +962,11 @@ public static class IndependentAudit
         public void RequireProtectedCreate() { if (!Qualified) throw new IOException("create not protected"); }
         public string ReadIfPresent(string name)
         {
+            int attempts;
+            ReadAttempts.TryGetValue(name,out attempts);
+            ReadAttempts[name]=attempts+1;
+            Exception fault=FailRead==null?null:FailRead(name);
+            if(fault!=null) throw fault;
             string text;
             Objects.TryGetValue(name, out text);
             if (OnRead != null) OnRead();
@@ -1155,6 +1162,18 @@ public static class IndependentAudit
         var before = store.ReadSnapshot(out beforeRevision).Reminders.Find(x => x.Id == action.Id);
         Assert(before != null && before.TimeChanges == null && before.DueLocal == effective,
             "Normal v1 synchronization did not create the expected moved row");
+        int guards=0;
+        bool afterWriteCancelled=false;
+        try
+        {
+            store.AttachOccurrenceAudit(space,accepted,bundle,delegate {
+                if(++guards==4) throw new OperationCanceledException("Synthetic generation changed after advisory SQL writes");
+            });
+        }
+        catch(OperationCanceledException) { afterWriteCancelled=true; }
+        var unchangedAfterCancel=store.ReadSnapshot(out afterRevision).Reminders.Find(x=>x.Id==action.Id);
+        Assert(afterWriteCancelled && afterRevision==beforeRevision && unchangedAfterCancel.SameState(before) &&
+            !store.HasPendingChanges(),"Generation failure before COMMIT did not roll back advisory row and revision");
         Assert(store.AttachOccurrenceAudit(space, accepted, bundle) && !store.HasPendingChanges(),
             "Matching accepted audit could not attach or queued a v1 change");
         var afterDoc = store.ReadSnapshot(out afterRevision);
@@ -1238,6 +1257,168 @@ public static class IndependentAudit
         Assert(retained != null && retained.TimeChanges.Length == 2 &&
             retained.ExportableTimeChanges(spaceB).Length == 0 && retained.ExportableTimeChanges(spaceA).Length == 1,
             "Rebinding must not delete local history or authorize its export into a different space");
+    }
+
+    private static void WaitAudit(ReminderOccurrenceAuditCoordinator coordinator)
+    {
+        var attempt=coordinator.LastAttempt;
+        Assert(attempt!=null&&attempt.Wait(7000),"Optional audit test did not reach an idle boundary");
+    }
+
+    private static void OccurrenceAuditCoordinator()
+    {
+        string db=Path.Combine(Artifacts,"occurrence-audit-coordinator.sqlite");
+        var cloud=new PlanningCloud();
+        var seed=new ReminderDocument();
+        DateTime date=DateTime.Now.Date.AddDays(3).AddHours(8);
+        var series=Item("audit-coordinator-series",true,"daily",date);
+        seed.Reminders.Add(series);
+        SqliteReminderStore.Create(db,seed);
+        var store=new SqliteReminderStore(db);
+        var ordinary=new ReminderSyncClient(store,cloud);
+        ordinary.ConfirmFirstSync(ordinary.PrepareFirstSync(Path.Combine(Artifacts,"occurrence-audit-coordinator-before.sqlite")));
+        ordinary.Synchronize();
+        string space=store.ReadSyncBinding();
+        var objects=new Dictionary<string,string>(StringComparer.Ordinal);
+        var names=new List<string>();
+        for(int i=0;i<6;i++)
+        {
+            DateTime slot=date.AddDays(i);
+            string original=ReminderStore.ToValue(slot),due=ReminderStore.ToValue(date.AddDays(8).AddMinutes(i));
+            var action=new ReminderSlotAction { Id=ReminderStore.OccurrenceId(series,slot),Series=series.Id,
+                Original=original,State="moved",Effective=due };
+            var head=SlotRevision(action,"fixture-author",100+i,null,ReminderStore.ToValue(date.AddDays(-1)));
+            cloud.CreateIfAbsent(head.ObjectName(),head.Encode());
+            var fact=new ReminderTimeChange("moved",original,due,ReminderStore.ToValue(date.AddDays(-1).AddMinutes(-1)));
+            string name=ReminderOccurrenceAuditIdentity.ObjectName(space,head);
+            objects.Add(name,ReminderOccurrenceAuditBundle.Create(space,head,new[] { fact },true).Encode());
+            names.Add(name);
+        }
+        Assert(ordinary.Synchronize().Applied==6,"Default client must apply six authoritative moves normally");
+        long revision;
+        Assert(store.ReadSnapshot(out revision).Reminders.All(x=>x.TimeChanges==null),
+            "Default client activated an optional metadata provider");
+        var fake=new FakeOccurrenceAuditStore(objects,space);
+        fake.FailRead=delegate(string name) { return name==names[0]&&fake.ReadAttempts[name]==1
+            ? new IOException("transient synthetic storage") : null; };
+        int factories=0;
+        var coordinator=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>{
+            Assert(bound==space,"Wrong optional factory binding");
+            check(); factories++; return fake;
+        },delegate { },default(System.Threading.CancellationToken),3000);
+        var client=new ReminderSyncClient(store,cloud,null,coordinator);
+        var pass=client.Synchronize();
+        WaitAudit(coordinator);
+        Assert(pass.Applied==0&&pass.Uploaded==0&&pass.ConflictCount==0&&factories==1&&
+            fake.ReadAttempts.Count==4&&fake.ReadAttempts.Values.All(n=>n<=2)&&fake.CreateCalls==0&&
+            store.ReadSnapshot(out revision).Reminders.Count(x=>x.TimeAuditKey!=null)==4,
+            "One optional pass must touch at most four accepted heads and leave v1 counts unchanged");
+        pass=client.Synchronize();
+        WaitAudit(coordinator);
+        Assert(fake.ReadAttempts.Count==6&&fake.ReadAttempts[names[0]]==2&&factories==2&&
+            store.ReadSnapshot(out revision).Reminders.Count(x=>x.TimeAuditKey!=null)==6&&
+            pass.Applied==0&&pass.Uploaded==0&&!store.HasPendingChanges(),
+            "Cursor did not reach remaining heads or transient retry exceeded once");
+        var refusing=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>{
+            throw new InvalidOperationException("Synthetic optional factory failure");
+        },delegate { });
+        var failure=new ReminderSyncClient(store,cloud,null,refusing).Synchronize();
+        WaitAudit(refusing);
+        Assert(failure.Applied==0&&failure.Uploaded==0&&failure.ConflictCount==0&&!store.HasPendingChanges(),
+            "Optional factory failure escaped into the authoritative result or queue");
+
+        bool profileCurrent=true;
+        int staleReads=0;
+        var staleFake=new FakeOccurrenceAuditStore(objects,space);
+        staleFake.OnRead=delegate { staleReads++; };
+        var stale=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>{
+            profileCurrent=false;
+            return staleFake;
+        },delegate { if(!profileCurrent) throw new InvalidOperationException("Rebound synthetic profile"); });
+        new ReminderSyncClient(store,cloud,null,stale).Synchronize();
+        WaitAudit(stale);
+        Assert(staleReads==0&&!store.HasPendingChanges(),"A generation swap during construction reached a provider");
+
+        using(var entered=new System.Threading.ManualResetEventSlim(false))
+        using(var letReturn=new System.Threading.ManualResetEventSlim(false))
+        {
+            var waiting=new FakeOccurrenceAuditStore(objects,space);
+            System.Threading.CancellationToken observed=default(System.Threading.CancellationToken);
+            waiting.OnRead=delegate { entered.Set(); letReturn.Wait(6000); observed.ThrowIfCancellationRequested(); };
+            var bounded=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>{
+                observed=token; return waiting;
+            },delegate { },default(System.Threading.CancellationToken),1000);
+            var withBlockedAudit=new ReminderSyncClient(store,cloud,null,bounded);
+            withBlockedAudit.Synchronize();
+            try
+            {
+                Assert(entered.Wait(4000),"Optional provider never entered its isolated read");
+                var mainAgain=System.Threading.Tasks.Task.Factory.StartNew(()=>withBlockedAudit.Synchronize());
+                Assert(mainAgain.Wait(3500)&&mainAgain.Result.ConflictCount==0,
+                    "A blocked optional provider held the authoritative sync lock");
+                Assert(observed.WaitHandle.WaitOne(3500),"Optional operation did not receive its real deadline token");
+            }
+            finally { letReturn.Set(); }
+            WaitAudit(bounded);
+            Assert(waiting.ReadAttempts.Values.Sum()==1&&!store.HasPendingChanges(),
+                "Cancellation must stop retry/attach without affecting ordinary changes");
+        }
+    }
+
+    private static void OccurrenceAuditAuthoredReceipt()
+    {
+        string db=Path.Combine(Artifacts,"occurrence-audit-receipt.sqlite");
+        var cloud=new PlanningCloud();
+        var seed=new ReminderDocument();
+        DateTime date=DateTime.Now.Date.AddDays(3).AddHours(8);
+        var series=Item("audit-receipt-series",true,"daily",date);
+        seed.Reminders.Add(series);
+        SqliteReminderStore.Create(db,seed);
+        var store=new SqliteReminderStore(db);
+        var setup=new ReminderSyncClient(store,cloud);
+        setup.ConfirmFirstSync(setup.PrepareFirstSync(Path.Combine(Artifacts,"occurrence-audit-receipt-before.sqlite")));
+        setup.Synchronize();
+        string space=store.ReadSyncBinding();
+        var fake=new FakeOccurrenceAuditStore(new Dictionary<string,string>(StringComparer.Ordinal),space);
+        var coordinator=new ReminderOccurrenceAuditCoordinator((bound,check,token)=>fake,delegate { },
+            default(System.Threading.CancellationToken),3000);
+        var client=new ReminderSyncClient(store,cloud,null,coordinator);
+
+        long revision;
+        var local=store.ReadSnapshot(out revision);
+        ReminderItem updated;
+        var detached=MainWindow.DetachFutureSlot(local.Reminders[0],date.AddDays(1),"reschedule",date.AddDays(5),out updated);
+        Assert(detached!=null&&updated!=null,"Could not stage the authored fixture occurrence");
+        detached.MovedByUser=true;
+        DateTime authorship=date.AddDays(-1);
+        string firstDue=detached.DueLocal;
+        detached.RecordTimeChange("moved",detached.OriginalDueLocal,authorship);
+        local.Reminders[0]=updated;
+        local.Reminders.Add(detached);
+        store.Save(local);
+        var first=client.Synchronize();
+        WaitAudit(coordinator);
+        Assert(first.Uploaded==1&&first.ConflictCount==0&&fake.CreateCalls==1&&fake.Objects.Count==1&&
+            !store.HasPendingChanges(),"An authored chain was not sent alongside its exact fresh acknowledged v1 receipt");
+
+        // Simulate no sidecar ever having reached a recipient. Two further
+        // local edits get back to the same v1 semantic action before syncing.
+        fake.Objects.Clear();
+        local=store.ReadSnapshot(out revision);
+        detached=local.Reminders.Find(x=>x.Id==detached.Id);
+        detached.DueLocal=ReminderStore.ToValue(date.AddDays(5).AddHours(1));
+        detached.RecordTimeChange("moved",firstDue,authorship.AddMinutes(1));
+        store.Save(local);
+        string intermediate=detached.DueLocal;
+        detached.DueLocal=firstDue;
+        detached.RecordTimeChange("moved",intermediate,authorship.AddMinutes(2));
+        store.Save(local);
+        var second=client.Synchronize();
+        WaitAudit(coordinator);
+        detached=store.ReadSnapshot(out revision).Reminders.Find(x=>x.Id==detached.Id);
+        Assert(second.Uploaded==0&&second.ConflictCount==0&&fake.CreateCalls==1&&fake.Objects.Count==0&&
+            detached.TimeChanges.Length==3&&detached.TimeChanges[1].To==intermediate&&detached.TimeChanges[2].To==firstDue,
+            "A→B→A must stay locally recorded, not attach to an older semantically identical v1 head");
     }
 
     private static void OccurrenceAuditCodec()
@@ -3456,6 +3637,8 @@ public static class IndependentAudit
         Case("Occurrence audit: bidirectional protected exchange isolated from reminder v1", OccurrenceAuditExchange);
         Case("Occurrence audit: Mail exact-path HTTPS, proven MOVE, bounded reads and stale lease protection", MailReminderAuditTransport);
         Case("Occurrence audit: SQLite CAS preserves schedules, heads and authored history", OccurrenceAuditSqliteCas);
+        Case("Occurrence audit: optional round-robin 4, bounded retry/deadline and v1 isolation", OccurrenceAuditCoordinator);
+        Case("Occurrence audit: only fresh acknowledged receipts can publish authored facts", OccurrenceAuditAuthoredReceipt);
         Case("Occurrence audit: durable capture ownership survives but does not cross cloud rebind", OccurrenceAuditRebind);
         Case("Occurrence sync: causal and concurrent same-deadline move vs snooze without schedule rewrite", OccurrenceSameDeadlineKind);
         Case("Today: independent same-name slots, known provenance, unknown legacy and read-only details", OccurrenceProvenance);
