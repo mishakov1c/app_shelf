@@ -922,6 +922,7 @@ namespace AppShelf
         private async Task CaptureRollbackPointAsync(InstalledPlugin plugin)
         {
             bool wasRunning = false;
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo captureFailure = null;
             try
             {
                 await Task.Run(delegate
@@ -930,12 +931,17 @@ namespace AppShelf
                         delegate(string id) { return runtime.BeforeCatalogDowngrade(id, out wasRunning); });
                 });
             }
-            finally
+            catch (Exception error) { captureFailure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error); }
+            if (wasRunning)
             {
-                if (wasRunning)
-                    try { await runtime.StartAsync(plugin.Id, false); }
-                    catch (Exception error) { status.Text = UiLanguage.T("Плагин не перезапустился: ", "The plugin did not restart: ") + error.Message; }
+                try { await runtime.StartAsync(plugin.Id, false); }
+                catch (Exception error)
+                {
+                    if (captureFailure == null)
+                        throw new InvalidOperationException(UiLanguage.T("Копия сохранена, но плагин не перезапустился.", "Snapshot saved, but the plugin did not restart."), error);
+                }
             }
+            if (captureFailure != null) captureFailure.Throw();
         }
 
         private async void CheckOnlineUpdate(InstalledPlugin plugin)
@@ -945,7 +951,7 @@ namespace AppShelf
             try
             {
                 status.Text = await RunOnlineUpdate(this, store, runtime, backupRoot, backupBeforeUpdate, plugin,
-                    delegate(string message) { status.Text = message; }, null, restartNotifier, olderCurrentVersion);
+                    delegate(string message) { status.Text = message; }, null, restartNotifier);
             }
             finally { busy = false; install.IsEnabled = true; rows.IsEnabled = true; catalogHeader.IsEnabled = true; catalogRows.IsEnabled = true; Refresh(); RenderCatalog(); }
         }
