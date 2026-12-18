@@ -1,0 +1,49 @@
+name: Windows isolated reminder HTTPS lab
+on:
+  push:
+    branches: [test/reminder-https-dav-lab-20261218]
+permissions:
+  contents: read
+jobs:
+  windows-generic-dav:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Synthetic fixture conformance and actual Windows sync
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $tool=Join-Path $PWD 'tools/sync_lab'
+          $env:PYTHONDONTWRITEBYTECODE='1'
+          $tls=Join-Path $env:RUNNER_TEMP ('https-ca-'+[Guid]::NewGuid().ToString('N'))
+          $openssl=(Get-Command openssl.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+          if (!$openssl) { $openssl=Join-Path $env:ProgramFiles 'Git/usr/bin/openssl.exe' }
+          if (!(Test-Path -LiteralPath $openssl)) { throw 'OpenSSL missing from the isolated runner.' }
+          python -B (Join-Path $tool 'issue_lab_tls.py') $tls --openssl $openssl
+          if ($LASTEXITCODE) { throw 'Fixture certificate issuance failed.' }
+          $pem=Join-Path $tls 'lab-server.pem'
+          $key=Join-Path $tls 'lab-server-key.pem'
+          $der=Join-Path $tls 'lab-server.der'
+          & $openssl x509 -in $pem -outform DER -out $der
+          if ($LASTEXITCODE) { throw 'Fixture DER conversion failed.' }
+          $digest=(Get-FileHash -Algorithm SHA256 -LiteralPath $der).Hash
+          # Generated paths remain under the controlled runner temp directory.
+          $script=Join-Path $tool 'webdav_fixture.py'
+          $job=Start-Process -PassThru -WindowStyle Hidden python.exe -ArgumentList @('-B', ('"'+$script+'"'), '--port', '8443',
+            '--cert', ('"'+$pem+'"'), '--key', ('"'+$key+'"'))
+          try {
+            $ready=$false
+            foreach($attempt in 1..40) {
+              $job.Refresh()
+              if ($job.HasExited) { throw 'Synthetic HTTPS server exited.' }
+              $probe=[Net.Sockets.TcpClient]::new()
+              try { $probe.Connect('127.0.0.1',8443); $ready=$true; break } catch { Start-Sleep -Milliseconds 100 } finally { $probe.Dispose() }
+            }
+            if (!$ready) { throw 'Synthetic HTTPS server did not start.' }
+            powershell.exe -NoProfile -NonInteractive -STA -File (Join-Path $tool 'Run-ReminderHttpsDavLab.ps1') -LabDer $der -LabDigest $digest
+            if ($LASTEXITCODE) { throw 'AppShelf isolated HTTPS/SQLite test failed.' }
+          } finally {
+            $job.Refresh()
+            if (!$job.HasExited) { Stop-Process -Id $job.Id }
+          }
