@@ -1095,7 +1095,19 @@ namespace AppShelf
         {
             if (!IsConfigured) throw new InvalidDataException("Cloud synchronization is not configured.");
             if (Provider == "webdav")
-                return new ReminderWebDavObjectStore(FolderUrl, Username, Password);
+                {
+                string profile=ConfigStore.DirectoryPath, url=FolderUrl, user=Username, secret=ProtectedPassword;
+                return new ReminderWebDavObjectStore(url,user,Password,delegate {
+                    lock(ConnectionGate)
+                    {
+                        var saved=Load();
+                        if(profile!=ConfigStore.DirectoryPath||saved==null||saved.Provider!="webdav"||
+                            saved.FolderUrl!=url||saved.Username!=user||saved.ProtectedPassword!=secret)
+                            throw new IOException("The saved Mail reminder connection changed.");
+                        return ConnectionEpoch;
+                    }
+                });
+            }
             if (Provider == "yandex")
                 return new ReminderYandexDiskObjectStore(FolderUrl, Password);
             throw new InvalidDataException("Unsupported cloud provider.");
@@ -1171,8 +1183,16 @@ namespace AppShelf
         private const int MaxObjectBytes = 1024 * 1024;
         private readonly Uri folder;
         private readonly string authorization;
+        private readonly bool mail;
+        private readonly string savedUrl;
+        private readonly Func<long> requirePersisted;
+        private readonly MailReminderAuditRequest mailHttp;
+        private ProtectedMailReminderWriter mailWriter;
+        private string expectedSpace;
+        private readonly object mailGate=new object();
 
-        internal ReminderWebDavObjectStore(string folderUrl, string username, string password)
+        internal ReminderWebDavObjectStore(string folderUrl, string username, string password,
+            Func<long> requirePersisted=null,MailReminderAuditRequest mailHttp=null)
         {
             Uri parsed;
             if (!Uri.TryCreate(folderUrl == null ? null : folderUrl.Trim(), UriKind.Absolute, out parsed) ||
@@ -1182,6 +1202,10 @@ namespace AppShelf
             string text = parsed.AbsoluteUri;
             if (!text.EndsWith("/", StringComparison.Ordinal)) text += "/";
             folder = new Uri(text, UriKind.Absolute);
+            mail=String.Equals(parsed.IdnHost.TrimEnd('.'),"webdav.cloud.mail.ru",StringComparison.OrdinalIgnoreCase);
+            savedUrl=folderUrl;
+            this.requirePersisted=requirePersisted;
+            this.mailHttp=mailHttp;
             if (String.IsNullOrWhiteSpace(username) || username.IndexOf(':') >= 0 || String.IsNullOrEmpty(password))
                 throw new InvalidDataException("A WebDAV login and app password are required.");
             authorization = "Basic " + Convert.ToBase64String(new UTF8Encoding(false, true).GetBytes(username + ":" + password));
@@ -1270,8 +1294,24 @@ namespace AppShelf
             return ReadResponse(request, MaxObjectBytes, new[] { 200 });
         }
 
+        internal void PinAuthoritativeSpace(string space)
+        {
+            if(!mail) return;
+            lock(mailGate) { expectedSpace=space; }
+        }
+
         public void CreateIfAbsent(string name, string content)
         {
+            if(mail)
+            {
+                lock(mailGate)
+                {
+                    if(mailWriter==null)
+                        mailWriter=new ProtectedMailReminderWriter(savedUrl,authorization,requirePersisted,mailHttp);
+                    mailWriter.Create(name,content,expectedSpace);
+                }
+                return;
+            }
             byte[] body = new UTF8Encoding(false, true).GetBytes(content);
             if (body.Length > MaxObjectBytes) throw new InvalidDataException("Sync object is too large.");
             var request = (HttpWebRequest)WebRequest.Create(ObjectUrl(name));
@@ -1828,7 +1868,7 @@ namespace AppShelf
             staging=At(audit,"audit-stage-v1/");
         }
 
-        private static Uri ParseRoot(string value)
+        internal static Uri ParseRoot(string value)
         {
             Uri parsed;
             if(String.IsNullOrWhiteSpace(value)||value!=value.Trim()||value.IndexOfAny(new[] { '\\','?','#','\r','\n','\0' })>=0||
@@ -1859,7 +1899,7 @@ namespace AppShelf
             return At(audit,name);
         }
 
-        private static string MarkerSpace(byte[] bytes)
+        internal static string MarkerSpace(byte[] bytes)
         {
             if(bytes.Length==0||bytes.Length>MaxMarkerBytes) throw new InvalidDataException("Invalid reminder space marker.");
             // Match the existing v1 marker without accepting duplicated or coerced fields.
@@ -2075,6 +2115,12 @@ namespace AppShelf
         private MailReminderAuditResponse SendHttp(string method,Uri uri,string authorization,
             IDictionary<string,string> headers,byte[] data,int maxBytes)
         {
+            return SendProtectedHttp(method,uri,authorization,headers,data,maxBytes,cancellation);
+        }
+
+        internal static MailReminderAuditResponse SendProtectedHttp(string method,Uri uri,string authorization,
+            IDictionary<string,string> headers,byte[] data,int maxBytes,CancellationToken cancellation)
+        {
             NetworkTls.Configure();
             var request=(HttpWebRequest)WebRequest.Create(uri);
             request.Method=method; request.AllowAutoRedirect=false;
@@ -2096,7 +2142,7 @@ namespace AppShelf
                 {
                     int status=(int)response.StatusCode;
                     if(method!="GET"||status!=200) return new MailReminderAuditResponse(status,null);
-                    if(maxBytes<1||response.ContentLength>maxBytes) throw new InvalidDataException("Mail audit response too large.");
+                    if(maxBytes<1||response.ContentLength>maxBytes) throw new InvalidDataException("Mail protected response too large.");
                     using(var stream=response.GetResponseStream())
                     using(var read=new MemoryStream())
                     {
@@ -2105,7 +2151,7 @@ namespace AppShelf
                         while((count=stream.Read(buffer,0,Math.Min(buffer.Length,maxBytes+1-(int)read.Length)))>0)
                         {
                             read.Write(buffer,0,count);
-                            if(read.Length>maxBytes) throw new InvalidDataException("Mail audit response too large.");
+                            if(read.Length>maxBytes) throw new InvalidDataException("Mail protected response too large.");
                         }
                         return new MailReminderAuditResponse(status,read.ToArray());
                     }
@@ -2115,9 +2161,174 @@ namespace AppShelf
             {
                 cancellation.ThrowIfCancellationRequested();
                 var response=failure.Response as HttpWebResponse;
-                if(response==null) throw new IOException("Mail audit network request failed.");
+                if(response==null) throw new IOException("Mail protected network request failed.");
                 using(response) return new MailReminderAuditResponse((int)response.StatusCode,null);
             }
+        }
+    }
+
+    // Authoritative Mail.ru WebDAV only. A fresh sacrificial same-root MOVE
+    // collision proves create-only semantics; only disposable sources get PUT.
+    // Keep v1 visible objects and legacy inventory exactly as before.
+    internal sealed class ProtectedMailReminderWriter
+    {
+        private const int Limit=1024*1024;
+        private const int MarkerLimit=1024;
+        private static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
+        private readonly Uri root,stage,marker;
+        private readonly string auth;
+        private readonly Func<long> requirePersisted;
+        private readonly MailReminderAuditRequest http;
+        private bool proven;
+        private string provenSpace;
+        private long provenEpoch;
+
+        internal ProtectedMailReminderWriter(string url,string auth,Func<long> check,MailReminderAuditRequest request)
+        {
+            root=MailReminderOccurrenceAuditStore.ParseRoot(url);
+            stage=new Uri(root,"reminder-stage-v1/");
+            marker=new Uri(root,ReminderSyncSpace.ObjectName);
+            this.auth=auth;
+            requirePersisted=check??throw new IOException("A saved Mail reminder connection is required for writes.");
+            http=request??delegate(string method,Uri uri,string token,IDictionary<string,string> headers,byte[] bytes,int cap) {
+                return MailReminderOccurrenceAuditStore.SendProtectedHttp(method,uri,token,headers,bytes,cap,
+                    default(CancellationToken));
+            };
+        }
+
+        internal void Create(string name,string content,string expected)
+        {
+            bool isMarker=name==ReminderSyncSpace.ObjectName;
+            if(!isMarker&&!ReminderSyncWire.IsChangeName(name)) throw new InvalidDataException("Invalid sync object name.");
+            if(!isMarker&&expected==null) throw new IOException("An exact Mail reminder space must be confirmed before writing.");
+            byte[] body=Utf8.GetBytes(content);
+            int cap=isMarker?MarkerLimit:Limit;
+            if(body.Length==0||body.Length>cap) throw new InvalidDataException("Sync object is too large.");
+            string proposed=isMarker?MailReminderOccurrenceAuditStore.MarkerSpace(body):expected;
+            if(isMarker&&expected!=null&&expected!=proposed) throw new IOException("The Mail reminder space cannot be replaced.");
+            long epoch=requirePersisted();
+            Uri target=isMarker?marker:new Uri(root,Uri.EscapeDataString(name));
+
+            byte[] existing=Read(target,cap,epoch);
+            if(existing!=null)
+            {
+                if(!Equal(body,existing)) throw new IOException("The immutable Mail reminder object already differs.");
+                RequireMarker(proposed,epoch);
+                return;
+            }
+            string before=isMarker?null:expected;
+            RequireMarker(before,epoch);
+            if(!proven||provenEpoch!=epoch||provenSpace!=before) Prove(before,epoch);
+            RequireMarker(before,epoch);
+            MoveExact(body,target,cap,before,epoch,false,false);
+            RequireMarker(proposed,epoch);
+        }
+
+        private void RequireMarker(string expected,long epoch)
+        {
+            byte[] bytes=Read(marker,MarkerLimit,epoch);
+            if((bytes==null?null:MailReminderOccurrenceAuditStore.MarkerSpace(bytes))!=expected)
+                throw new IOException("The Mail reminder space changed or is missing.");
+        }
+
+        private void Prove(string space,long epoch)
+        {
+            proven=false;
+            RequireStatus(Request("MKCOL",stage,epoch),201,405);
+            Uri target=new Uri(root,"reminder-probe-"+Guid.NewGuid().ToString("N")+".dat");
+            byte[] first=Utf8.GetBytes(Guid.NewGuid().ToString("D")),second=Utf8.GetBytes(Guid.NewGuid().ToString("D"));
+            if(Read(target,MarkerLimit,epoch)!=null) throw new IOException("The Mail reminder probe is occupied.");
+            try
+            {
+                MoveExact(first,target,MarkerLimit,space,epoch,true,false);
+                MoveExact(second,target,MarkerLimit,space,epoch,true,true,first);
+                RequireMarker(space,epoch);
+                provenEpoch=epoch; provenSpace=space; proven=true;
+            }
+            finally { CleanupOwned(target,MarkerLimit,epoch,first,second); }
+        }
+
+        private void MoveExact(byte[] body,Uri target,int cap,string space,long epoch,bool probe,bool collision,byte[] retained=null)
+        {
+            Uri source=new Uri(stage,"stage-"+Guid.NewGuid().ToString("N")+".dat");
+            if(Read(source,cap,epoch)!=null) throw new IOException("The Mail reminder staging name is occupied.");
+            try
+            {
+                RequireStatus(Request("PUT",source,epoch,
+                    new Dictionary<string,string> { { "If-None-Match","*" } },body),201);
+                if(!Equal(body,Read(source,cap,epoch))) throw new IOException("The Mail reminder staging readback differs.");
+                RequireMarker(space,epoch);
+                MailReminderAuditResponse moved;
+                try
+                {
+                    moved=Request("MOVE",source,epoch,new Dictionary<string,string> {
+                        { "Destination",target.AbsoluteUri }, { "Overwrite","F" }
+                    });
+                }
+                catch(IOException)
+                {
+                    // A timeout may occur after the server committed. Never
+                    // retry by direct PUT or treat uncertain probe as proven.
+                    if(probe||
+                        !Equal(body,Read(target,cap,epoch))) throw;
+                    return;
+                }
+                RequireStatus(moved,collision?new[] { 412 }:new[] { 201,412 });
+                if(!Equal(collision?retained:body,Read(target,cap,epoch)))
+                    throw new IOException("The Mail reminder destination readback differs.");
+                if(probe&&!collision&&moved.Status!=201)
+                    throw new IOException("The Mail reminder creation proof was not confirmed.");
+            }
+            finally { CleanupOwned(source,cap,epoch,body); }
+        }
+
+        private void CleanupOwned(Uri target,int cap,long epoch,params byte[][] expected)
+        {
+            try
+            {
+                byte[] bytes=Read(target,cap,epoch);
+                if(Array.Exists(expected,value=>Equal(value,bytes)))
+                    RequireStatus(Request("DELETE",target,epoch),200,204,404);
+            }
+            catch(IOException) { }
+            catch(InvalidDataException) { }
+            // Only private random probe and staging paths reach this helper.
+        }
+
+        private byte[] Read(Uri target,int cap,long epoch)
+        {
+            var result=Request("GET",target,epoch,null,null,cap);
+            if(result.Status==404) return null;
+            RequireStatus(result,200);
+            return result.Body;
+        }
+
+        private MailReminderAuditResponse Request(string method,Uri target,long epoch,
+            IDictionary<string,string> headers=null,byte[] body=null,int cap=0)
+        {
+            if(requirePersisted()!=epoch) throw new IOException("The saved Mail reminder connection changed.");
+            if(target.Scheme!=Uri.UriSchemeHttps||target.Host!=root.Host||target.Port!=443||
+                !target.AbsolutePath.StartsWith(root.AbsolutePath,StringComparison.Ordinal))
+                throw new InvalidDataException("Invalid Mail reminder target.");
+            if(headers==null) headers=new Dictionary<string,string>();
+            headers.Add("Cache-Control","no-cache");
+            var result=http(method,target,auth,headers,body,cap);
+            if(requirePersisted()!=epoch) throw new IOException("The saved Mail reminder connection changed.");
+            if(result==null||(cap>0&&result.Body.Length>cap)) throw new InvalidDataException("Invalid Mail reminder response size.");
+            return result;
+        }
+
+        private static void RequireStatus(MailReminderAuditResponse result,params int[] statuses)
+        {
+            if(Array.IndexOf(statuses,result.Status)<0)
+                throw new IOException("Mail did not confirm protected reminder writing (HTTP "+result.Status+").");
+        }
+
+        private static bool Equal(byte[] left,byte[] right)
+        {
+            if(left==null||right==null||left.Length!=right.Length) return false;
+            for(int i=0;i<left.Length;i++) if(left[i]!=right[i]) return false;
+            return true;
         }
     }
 
@@ -2396,11 +2607,16 @@ namespace AppShelf
         {
             var current = Inspect();
             if (!Same(current, expected)) throw new IOException("Cloud space changed; preview again.");
-            if (current != null) return current;
+            if (current != null)
+            {
+                Pin(current.SpaceId);
+                return current;
+            }
             var proposed = new ReminderSyncSpace { SpaceId = Guid.NewGuid().ToString("D") };
             store.CreateIfAbsent(ReminderSyncSpace.ObjectName, proposed.Encode());
             var confirmed = ReminderSyncSpace.Decode(store.Read(ReminderSyncSpace.ObjectName));
             if (!Same(confirmed, proposed)) throw new IOException("Cloud space was connected elsewhere; preview again.");
+            Pin(confirmed.SpaceId);
             return confirmed;
         }
 
@@ -2409,6 +2625,13 @@ namespace AppShelf
             var current = Inspect();
             if (current == null || !String.Equals(current.SpaceId, spaceId, StringComparison.Ordinal))
                 throw new IOException("Cloud space identity changed or is missing.");
+            Pin(spaceId);
+        }
+
+        private void Pin(string spaceId)
+        {
+            var webdav=store as ReminderWebDavObjectStore;
+            if(webdav!=null) webdav.PinAuthoritativeSpace(spaceId);
         }
 
         private static bool Same(ReminderSyncSpace left, ReminderSyncSpace right)
