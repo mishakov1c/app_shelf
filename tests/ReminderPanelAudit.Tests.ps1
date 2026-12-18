@@ -1540,6 +1540,7 @@ public static class IndependentAudit
                 "Legacy snoozed record without an original must stay unknown");
             Call(w, "ShowRemindersWindow"); Drain();
             var list = (Window)Get(w, "_remindersWindow");
+            list.Width = 680; list.UpdateLayout(); Drain();
             var originLabels = Controls<TextBlock>(list).FindAll(t =>
                 System.Windows.Automation.AutomationProperties.GetAutomationId(t) == "plan-origin");
             Assert(originLabels.Count == 2 && originLabels.Exists(x => x.Text == "Перенесено с 17 декабря, 18:00") &&
@@ -1548,19 +1549,29 @@ public static class IndependentAudit
                     Object.Equals(x.ToolTip, x.Text)),
                 "Only verified origins should appear, one compact line with a complete tooltip");
             string evidence = Environment.GetEnvironmentVariable("APPSHELF_REMINDER_PROVENANCE_CI");
-            if (!String.IsNullOrEmpty(evidence))
+            if (!String.IsNullOrEmpty(evidence)) Directory.CreateDirectory(evidence);
+            TextBlock movedOrigin = originLabels.Find(x => x.Text.StartsWith("Перенесено",StringComparison.Ordinal));
+            foreach (bool narrow in new[] { false, true })
             {
-                Directory.CreateDirectory(evidence);
-                foreach (bool narrow in new[] { false, true })
+                list.Width = narrow ? list.MinWidth : 680;
+                list.UpdateLayout(); Drain();
+                string full = "Перенесено с 17 декабря, 18:00";
+                Assert(movedOrigin.Text == (narrow ? "Перенесено с 17.12, 18:00" : full) &&
+                    Object.Equals(movedOrigin.ToolTip,full) && AutomationProperties.GetName(movedOrigin)==full,
+                    "Narrow date must include both day and time; full date stays in tooltip and accessibility text");
+                var formatted = new FormattedText(movedOrigin.Text,System.Globalization.CultureInfo.GetCultureInfo("ru-RU"),
+                    movedOrigin.FlowDirection,new Typeface(movedOrigin.FontFamily,movedOrigin.FontStyle,
+                    movedOrigin.FontWeight,movedOrigin.FontStretch),movedOrigin.FontSize,movedOrigin.Foreground,
+                    VisualTreeHelper.GetDpi(movedOrigin).PixelsPerDip);
+                Assert(formatted.WidthIncludingTrailingWhitespace<=movedOrigin.ActualWidth+0.5,
+                    "The compact source date is still ellipsized");
+                if (!String.IsNullOrEmpty(evidence))
                 {
-                    list.Width = narrow ? list.MinWidth : 680;
-                    list.UpdateLayout(); Drain();
                     FrameworkElement visual = (FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)list.Content);
                     Picture(visual, list.Background, evidence, narrow ? "today-origin-narrow" : "today-origin-wide");
                 }
-                list.Width = 680;
-                list.UpdateLayout(); Drain();
             }
+            list.Width = 680; list.UpdateLayout(); Drain();
             Border movedCard = Controls<Border>(list).Find(x => Object.Equals(x.Tag, moved.Id));
             Assert(movedCard != null, "The detached occurrence must retain its stable row identity");
             Button menu = PlanControl<Button>(movedCard, "more", series.Title);

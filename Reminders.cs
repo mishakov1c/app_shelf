@@ -4119,7 +4119,7 @@ namespace AppShelf
             return actual == deadline ? facts : new ReminderTimeChange[0];
         }
 
-        internal static string PlanOriginLabel(PlanSlot slot)
+        internal static string PlanOriginLabel(PlanSlot slot,bool compactDate=false)
         {
             ReminderItem item = slot.Expected;
             var facts = PlanTimeChanges(slot);
@@ -4131,7 +4131,7 @@ namespace AppShelf
             bool moved = latest == null ? item.MovedByUser : latest.Kind == "moved";
             CultureInfo culture = CultureInfo.GetCultureInfo(UiLanguage.Current);
             string from = original.ToString(!moved && original.Date == slot.Due.Date
-                ? "HH:mm" : "d MMMM, HH:mm", culture);
+                ? "HH:mm" : compactDate ? "dd.MM, HH:mm" : "d MMMM, HH:mm", culture);
             string prefix = moved ? UiLanguage.T("Перенесено с ", "Rescheduled from ") : latest != null
                 ? UiLanguage.T("Отложено с ", "Snoozed from ")
                 : UiLanguage.T("Изначально: ", "Originally: ");
@@ -4317,6 +4317,18 @@ namespace AppShelf
                 provenance.TextTrimming = TextTrimming.CharacterEllipsis;
                 provenance.ToolTip = origin;
                 System.Windows.Automation.AutomationProperties.SetAutomationId(provenance, "plan-origin");
+                System.Windows.Automation.AutomationProperties.SetName(provenance, origin);
+                string numericOrigin = PlanOriginLabel(slot,true);
+                if (numericOrigin != origin)
+                    words.SizeChanged += delegate
+                    {
+                        var measure = new FormattedText(origin,CultureInfo.GetCultureInfo(UiLanguage.Current),
+                            provenance.FlowDirection,new Typeface(provenance.FontFamily,provenance.FontStyle,
+                            provenance.FontWeight,provenance.FontStretch),provenance.FontSize,provenance.Foreground,
+                            VisualTreeHelper.GetDpi(provenance).PixelsPerDip);
+                        string next = measure.WidthIncludingTrailingWhitespace > words.ActualWidth ? numericOrigin : origin;
+                        if (provenance.Text != next) provenance.Text = next;
+                    };
                 words.Children.Add(provenance);
             }
             if (_reminderView == ReminderView.Week && (slot.Completed || slot.Skipped))
