@@ -320,22 +320,40 @@ public static class BackgroundTests
         PngBitmapEncoder png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
         using (FileStream stream = File.Create(Path.Combine(folder, name + ".png"))) png.Save(stream);
     }
-    private static void MainUiProof(FrameworkElement visual, string name)
+    private static RenderTargetBitmap RenderMainUi(FrameworkElement visual)
     {
-        string folder = Environment.GetEnvironmentVariable("APPSHELF_MAIN_SEARCH_SHOTS");
-        if (String.IsNullOrEmpty(folder)) return;
-        Directory.CreateDirectory(folder);
         visual.UpdateLayout();
         int width = (int)Math.Ceiling(visual.ActualWidth), height = (int)Math.Ceiling(visual.ActualHeight);
-        Assert(width > 0 && height > 0, "Could not render " + name);
+        Assert(width > 0 && height > 0, "Could not render main UI");
         RenderTargetBitmap bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
         var drawing = new DrawingVisual();
         using (DrawingContext dc = drawing.RenderOpen())
             dc.DrawRectangle(new VisualBrush(visual), null, new Rect(0, 0, width, height));
         bitmap.Render(drawing);
-        PngBitmapEncoder png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
+        return bitmap;
+    }
+
+    private static void MainUiProof(FrameworkElement visual, string name)
+    {
+        string folder = Environment.GetEnvironmentVariable("APPSHELF_MAIN_SEARCH_SHOTS");
+        if (String.IsNullOrEmpty(folder)) return;
+        Directory.CreateDirectory(folder);
+        PngBitmapEncoder png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(RenderMainUi(visual)));
         using (FileStream stream = File.Create(Path.Combine(folder, name + ".png"))) png.Save(stream);
     }
+
+    private static double LinearSrgb(byte x)
+    {
+        double channel = x / 255.0;
+        return channel <= .04045 ? channel / 12.92 : Math.Pow((channel + .055) / 1.055, 2.4);
+    }
+
+    private static double Luminance(Color color)
+    {
+        return .2126 * LinearSrgb(color.R) + .7152 * LinearSrgb(color.G) + .0722 * LinearSrgb(color.B);
+    }
+
 
     private static void CheckMainSearchAndFooter(string preset, string locale)
     {
@@ -523,6 +541,44 @@ public static class BackgroundTests
                     weather.BorderThickness == new Thickness(0) && timer.Background != null && weather.Background != null &&
                     Controls<Button>(timer).Count >= 2, "Workspace lost timer controls, widget fills or outline removal");
                 MainUiProof(Content(w), "main-weather-timer-widgets");
+            } finally { w.Close(); }
+        });
+        Case("very bright custom wallpaper preserves a saved five-percent footer alpha", delegate {
+            Seed("graphite");
+            AppConfig cfg = Load();
+            cfg.ShowPomodoro = true;
+            cfg.BottomPanelOpacity = 5;
+            cfg.BottomPanelMode = "compact";
+            cfg.BottomPanelFavorites = new List<string> { "timers" };
+            ConfigStore.Save(cfg);
+            MainWindow w = Open();
+            try {
+                w.Width = 900; w.Height = 550;
+                var graphic = new DrawingImage(new GeometryDrawing(Brushes.White, null,
+                    new RectangleGeometry(new Rect(0, 0, 100, 80))));
+                var image = new ImageBrush(graphic) { Stretch = Stretch.UniformToFill };
+                typeof(MainWindow).GetMethod("SetMainWallpaper", Private).Invoke(w, new object[] { image });
+                Drain();
+                DockPanel visual = Content(w);
+                Border footer = (Border)Get(w, "_footerBorder");
+                AdaptiveFooterStrip strip = (AdaptiveFooterStrip)Get(w, "_bottomCompactItems");
+                Button timers = null;
+                foreach (UIElement child in strip.Children)
+                    if (MainWindow.GetBottomOrderKey(child) == "timers") timers = (Button)child;
+                Assert(timers != null && timers.IsVisible, "No real timer text to measure");
+                RenderTargetBitmap rendered = RenderMainUi(visual);
+                Point blank = footer.TranslatePoint(new Point(footer.ActualWidth * .8, 2), visual);
+                byte[] bg = new byte[4];
+                rendered.CopyPixels(new Int32Rect((int)blank.X, (int)blank.Y, 1, 1), bg, 4, 0);
+                Assert(bg[0] >= 230 && bg[1] >= 230 && bg[2] >= 230 &&
+                    Math.Abs(footer.Background.Opacity - .05) < .0001 && Load().BottomPanelOpacity == 5,
+                    "Bright artwork or a stored near-zero background alpha was overridden");
+                Color foreground = ((SolidColorBrush)((TextBlock)timers.Content).Foreground).Color;
+                double f = Luminance(foreground), b = Luminance(Color.FromRgb(bg[2], bg[1], bg[0]));
+                double contrast = (Math.Max(f,b)+.05) / (Math.Min(f,b)+.05);
+                Console.WriteLine("Main footer nominal foreground contrast over bright wallpaper at five-percent alpha: " +
+                    contrast.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+                MainUiProof(visual, "main-footer-bright-five-percent");
             } finally { w.Close(); }
         });
         Case("ordinary wallpaper remains sharp and appearance has only the existing controls", delegate {
