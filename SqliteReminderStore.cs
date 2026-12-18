@@ -2189,7 +2189,8 @@ namespace AppShelf
             stage=new Uri(root,"reminder-stage-v1/");
             marker=new Uri(root,ReminderSyncSpace.ObjectName);
             this.auth=auth;
-            requirePersisted=check??throw new IOException("A saved Mail reminder connection is required for writes.");
+            if(check==null) throw new IOException("A saved Mail reminder connection is required for writes.");
+            requirePersisted=check;
             http=request??delegate(string method,Uri uri,string token,IDictionary<string,string> headers,byte[] bytes,int cap) {
                 return MailReminderOccurrenceAuditStore.SendProtectedHttp(method,uri,token,headers,bytes,cap,
                     default(CancellationToken));
