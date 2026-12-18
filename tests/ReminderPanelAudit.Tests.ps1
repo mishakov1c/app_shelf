@@ -1553,6 +1553,57 @@ public static class IndependentAudit
             "An old ack must not authorize a byte-identical newer authored history");
     }
 
+    private static void OccurrenceAuditSyntheticAnchorWouldForkPeer()
+    {
+        var cloud=new PlanningCloud();
+        DateTime date=DateTime.Now.Date.AddDays(4).AddHours(8);
+        var seed=new ReminderDocument();
+        var series=Item("audit-anchor-peer-series",true,"daily",date);
+        seed.Reminders.Add(series);
+        string pathA=Path.Combine(Artifacts,"occurrence-audit-anchor-a.sqlite");
+        SqliteReminderStore.Create(pathA,seed);
+        var first=new ReminderSyncClient(new SqliteReminderStore(pathA),cloud);
+        first.ConfirmFirstSync(first.PrepareFirstSync(Path.Combine(Artifacts,"occurrence-audit-anchor-a-before.sqlite")));
+        first.Synchronize();
+
+        string pathB=Path.Combine(Artifacts,"occurrence-audit-anchor-b.sqlite");
+        SqliteReminderStore.Create(pathB,new ReminderDocument());
+        var secondStore=new SqliteReminderStore(pathB);
+        var second=new ReminderSyncClient(secondStore,cloud);
+        second.ConfirmFirstSync(second.PrepareFirstSync(Path.Combine(Artifacts,"occurrence-audit-anchor-b-before.sqlite")));
+        second.Synchronize();
+
+        DateTime slot=date.AddDays(1);
+        string id=ReminderStore.OccurrenceId(series,slot);
+        var moved=new ReminderSlotAction { Id=id,Series=series.Id,Original=ReminderStore.ToValue(slot),
+            State="moved",Effective=ReminderStore.ToValue(date.AddDays(3)) };
+        var head=SlotRevision(moved,"fixture-author-a",100,null,ReminderStore.ToValue(date.AddDays(-2)));
+        cloud.CreateIfAbsent(head.ObjectName(),head.Encode());
+        Assert(first.Synchronize().Applied==1&&second.Synchronize().Applied==1,
+            "Both actual clients must start at the same acknowledged A");
+        long revision;
+        var local=secondStore.ReadSnapshot(out revision);
+        var row=local.Reminders.Single(x=>x.Id==id);
+        string peerDue=ReminderStore.ToValue(date.AddDays(4));
+        row.DueLocal=peerDue;
+        row.MovedByUser=true;
+        row.RecordTimeChange("moved",moved.Effective,date.AddDays(-1));
+        secondStore.Save(local);
+
+        // Proposed but deliberately NOT produced by either real client: a
+        // live A' based on A with identical delivery semantics just to anchor
+        // optional facts. Its publication races B's real offline action.
+        var synthetic=SlotRevision(moved,"fixture-author-a",101,head,ReminderStore.ToValue(date.AddDays(-1)));
+        Assert(ReminderSlotAction.Same(ReminderSlotAction.Decode(head),ReminderSlotAction.Decode(synthetic)),
+            "Fixture anchor must project byte-independent identical delivery semantics");
+        cloud.CreateIfAbsent(synthetic.ObjectName(),synthetic.Encode());
+        Assert(first.Synchronize().ConflictCount==0,"Author sees no conflict with its unchanged action");
+        var peer=second.Synchronize();
+        Assert(peer.ConflictCount==1&&peer.Uploaded==0&&secondStore.HasPendingChanges()&&
+            secondStore.ReadSnapshot(out revision).Reminders.Single(x=>x.Id==id).DueLocal==peerDue,
+            "Synthetic A prime manufactured a fork against B's real offline edit");
+    }
+
     private static void OccurrenceAuditCodec()
     {
         const string space = "12345678-1234-4123-8123-123456789abc";
@@ -3784,6 +3835,7 @@ public static class IndependentAudit
         Case("Occurrence audit: only fresh acknowledged receipts can publish authored facts", OccurrenceAuditAuthoredReceipt);
         Case("Occurrence audit: exact ack, restart, paging and disconnection preserve durable receipts safely", OccurrenceAuditDurableReceipt);
         Case("Occurrence audit: byte-identical authored histories cannot reuse an earlier acknowledgement", OccurrenceAuditIdenticalHistoryCannotClaimOldReceipt);
+        Case("Occurrence audit: a synthetic same-action v1 anchor would fork a real offline peer edit", OccurrenceAuditSyntheticAnchorWouldForkPeer);
         Case("Occurrence audit: durable capture ownership survives but does not cross cloud rebind", OccurrenceAuditRebind);
         Case("Occurrence sync: causal and concurrent same-deadline move vs snooze without schedule rewrite", OccurrenceSameDeadlineKind);
         Case("Today: independent same-name slots, known provenance, unknown legacy and read-only details", OccurrenceProvenance);
