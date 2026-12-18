@@ -25,8 +25,8 @@ public static class ReminderHttpsDavLab
     [DataContract]
     private sealed class Map
     {
-        [DataMember(Name="schema")] public int Schema;
-        [DataMember(Name="files")] public Dictionary<string,string> Files;
+        [DataMember(Name="schema")] public int Schema { get; set; }
+        [DataMember(Name="files")] public Dictionary<string,string> Files { get; set; }
     }
 
     private static void Check(bool ok, string label)
