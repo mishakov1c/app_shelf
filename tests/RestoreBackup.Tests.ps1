@@ -28,6 +28,9 @@ try {
             $anchor = 'if (picker.ShowDialog(dialog) != true) return;'
             if ($source.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Wallpaper picker boundary missing.' }
             $source = $source.Replace($anchor, 'if (!RestoreBackupTests.PickFile(picker)) return;')
+            $anchor = 'if (galleryPicker.ShowDialog(dialog) != true) return;'
+            if ($source.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Gallery import picker boundary missing.' }
+            $source = $source.Replace($anchor, 'if (!RestoreBackupTests.PickFile(galleryPicker)) return;')
         }
         if ($file -eq 'BackupManager.cs') {
             $anchor = '            dialog.ShowDialog();'

@@ -11241,17 +11241,51 @@ namespace AppShelf
             StackPanel header = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
             DockPanel.SetDock(header, Dock.Top);
             root.Children.Add(header);
-            TextBlock heading = Text(UiLanguage.T("Выбрать фон AppShelf", "Choose an AppShelf background"), 23, WhiteBrush);
+            StackPanel title = new StackPanel { Orientation = Orientation.Horizontal };
+            var imageIcon = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 2,2 H 18 V 18 H 2 Z M 2,14 L 7,9 L 11,13 L 14,10 L 18,14 M 8,6 H 9"),
+                Width = 20, Height = 20, Stroke = AccentBrush, StrokeThickness = 1.5, Stretch = Stretch.Uniform,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 9, 0)
+            };
+            title.Children.Add(imageIcon);
+            TextBlock heading = Text(UiLanguage.T("Галерея фонов", "Background gallery"), 23, WhiteBrush);
             heading.FontWeight = FontWeights.Bold;
-            header.Children.Add(heading);
+            title.Children.Add(heading);
+            header.Children.Add(title);
             TextBlock explanation = Text(
                 BackgroundRotationSettings.Active(_config.BackgroundRotation) ?
                     UiLanguage.T("Выбор изображения переключит оформление в статический режим. Правый клик — удалить пользовательский фон.", "Choosing an image switches to static mode. Right-click to delete a custom background.") :
-                    UiLanguage.T("Нажми на изображение, чтобы сразу применить его. Правый клик — удалить пользовательский фон. Добавление — в настройках.", "Click an image to apply it immediately. Right-click a custom background to delete it. Add backgrounds in Settings."),
+                    UiLanguage.T("Нажми на изображение, чтобы сразу применить его. Правый клик — удалить пользовательский фон.", "Click an image to apply it immediately. Right-click a custom background to delete it."),
                 12, MutedBrush);
             explanation.TextWrapping = TextWrapping.Wrap;
             explanation.Margin = new Thickness(0, 5, 0, 0);
             header.Children.Add(explanation);
+            WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 9, 0, 0) };
+            header.Children.Add(actions);
+            var galleryFilters = new List<Button>();
+            string[] filterNames = { UiLanguage.T("Все", "All"), UiLanguage.T("Встроенные", "Built-in"), UiLanguage.T("Мои фоны", "My backgrounds") };
+            for (int i = 0; i < filterNames.Length; i++)
+            {
+                Button filter = ActionButton(filterNames[i], i == 0);
+                filter.Tag = "BackgroundGalleryFilter:" + i;
+                filter.Margin = new Thickness(0, 0, 6, 4);
+                galleryFilters.Add(filter); actions.Children.Add(filter);
+            }
+            Button import = ActionButton("", true);
+            import.Tag = "BackgroundGalleryImport";
+            StackPanel importLabel = new StackPanel { Orientation = Orientation.Horizontal };
+            importLabel.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 1,6 H 11 M 6,1 V 11"), Width = 12, Height = 12,
+                Stroke = FluentUi.Foreground, StrokeThickness = 1.5, Stretch = Stretch.Uniform,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0)
+            });
+            string addName = UiLanguage.T("Добавить", "Add");
+            importLabel.Children.Add(Text(addName, 12, FluentUi.Foreground));
+            import.Content = importLabel;
+            System.Windows.Automation.AutomationProperties.SetName(import, addName);
+            actions.Children.Add(import);
             TextBlock loading = Text(UiLanguage.T("Загрузка пользовательских фонов…", "Loading custom backgrounds…"), 12, MutedBrush);
             loading.Tag = "BackgroundGalleryLoading";
             loading.Margin = new Thickness(0, 5, 0, 0);
@@ -11276,10 +11310,31 @@ namespace AppShelf
             Dictionary<string, Button> choices =
                 new Dictionary<string, Button>(StringComparer.Ordinal);
 
+            int currentFilter = 0;
+            Dictionary<string, FrameworkElement> checks = new Dictionary<string, FrameworkElement>(StringComparer.Ordinal);
             Action refreshSelection = delegate
             {
                 foreach (KeyValuePair<string, Button> item in choices)
-                    item.Value.BorderBrush = item.Key == _config.MainBackgroundPreset ? AccentBrush : StrokeBrush;
+                {
+                    bool active = item.Key == _config.MainBackgroundPreset;
+                    bool custom = CustomBackgroundStore.IsCustomPreset(item.Key);
+                    item.Value.BorderBrush = active ? AccentBrush : StrokeBrush;
+                    item.Value.Visibility = currentFilter == 0 || custom == (currentFilter == 2) ? Visibility.Visible : Visibility.Collapsed;
+                    checks[item.Key].Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+                }
+                for (int n = 0; n < galleryFilters.Count; n++)
+                    galleryFilters[n].BorderBrush = n == currentFilter ? AccentBrush : StrokeBrush;
+            };
+            for (int n = 0; n < galleryFilters.Count; n++)
+            {
+                int index = n;
+                galleryFilters[n].Click += delegate { currentFilter = index; refreshSelection(); };
+            }
+            scroll.SizeChanged += delegate
+            {
+                double width = Math.Max(128, scroll.ViewportWidth);
+                int columns = Math.Max(1, (int)(width / 170));
+                tiles.ItemWidth = Math.Floor(width / columns);
             };
             Func<string, bool> select = delegate(string selectedPreset)
             {
@@ -11304,31 +11359,44 @@ namespace AppShelf
                     preset == "graphite" ? UiLanguage.T("Графит", "Graphite") :
                     CustomBackgroundStore.DisplayName(preset);
                 Button choice = ActionButton("", false);
-                choice.Width = 210;
-                choice.Height = 153;
-                choice.Padding = new Thickness(6);
-                choice.Margin = new Thickness(0, 0, 12, 12);
+                choice.Height = 118;
+                choice.Padding = new Thickness(3);
+                choice.Margin = new Thickness(0, 0, 8, 8);
+                choice.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                choice.VerticalContentAlignment = VerticalAlignment.Stretch;
+                System.Windows.Automation.AutomationProperties.SetName(choice, label);
                 choice.ToolTip = label;
                 choice.Tag = preset;
                 choice.IsEnabled = thumbnail != null;
-                StackPanel content = new StackPanel();
+                Grid content = new Grid();
                 Border picture = new Border
                 {
-                    Width = 190, Height = 108,
                     Background = thumbnail ?? FluentUi.MainWindowBackground("graphite"),
                     CornerRadius = new CornerRadius(6)
                 };
                 content.Children.Add(picture);
-                TextBlock caption = Text(thumbnail == null ? label + UiLanguage.T(" (не удалось прочитать)", " (could not read image)") : label,
-                    12, WhiteBrush);
-                caption.TextTrimming = TextTrimming.CharacterEllipsis;
-                caption.MaxWidth = 190;
-                caption.Margin = new Thickness(2, 6, 2, 0);
-                content.Children.Add(caption);
+                var checkMark = new System.Windows.Shapes.Path
+                {
+                    Data = Geometry.Parse("M 2,7 L 6,11 L 12,3"), Width = 14, Height = 14,
+                    Stroke = Brushes.White, StrokeThickness = 2, Stretch = Stretch.Uniform
+                };
+                Border check = new Border
+                {
+                    Child = checkMark, CornerRadius = new CornerRadius(11), Padding = new Thickness(4),
+                    Background = AccentBrush, Margin = new Thickness(4),
+                    HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top
+                };
+                content.Children.Add(check); checks.Add(preset, check);
+                TextBlock unavailable = Text(UiLanguage.T("Не удалось прочитать", "Could not read image"), 12, FluentUi.Foreground);
+                unavailable.VerticalAlignment = VerticalAlignment.Center;
+                unavailable.HorizontalAlignment = HorizontalAlignment.Center;
+                unavailable.TextWrapping = TextWrapping.Wrap;
+                unavailable.Visibility = thumbnail == null ? Visibility.Visible : Visibility.Collapsed;
+                content.Children.Add(unavailable);
                 choice.Content = content;
                 choices.Add(preset, choice);
                 tiles.Children.Add(choice);
-                choice.BorderBrush = selectedPreset == _config.MainBackgroundPreset ? AccentBrush : StrokeBrush;
+                refreshSelection();
                 choice.Click += delegate
                 {
                     if (!choice.IsEnabled || !choices.ContainsKey(selectedPreset)) return;
@@ -11336,7 +11404,7 @@ namespace AppShelf
                         !File.Exists(CustomBackgroundStore.FilePath(selectedPreset)))
                     {
                         choice.IsEnabled = false;
-                        caption.Text = label + UiLanguage.T(" (не удалось прочитать)", " (could not read image)");
+                        unavailable.Visibility = Visibility.Visible;
                         return;
                     }
                     select(selectedPreset);
@@ -11357,7 +11425,7 @@ namespace AppShelf
                             ApplyRestingBackground();
                             return true;
                         })) return;
-                        choices.Remove(selectedPreset);
+                        choices.Remove(selectedPreset); checks.Remove(selectedPreset);
                         tiles.Children.Remove(choice);
                         refreshSelection();
                     }));
@@ -11373,8 +11441,38 @@ namespace AppShelf
 
             CancellationTokenSource cancellation = new CancellationTokenSource();
             CancellationToken token = cancellation.Token;
-            bool started = false, finished = false;
-            dialog.Closed += delegate { cancellation.Cancel(); if (!started || finished) cancellation.Dispose(); };
+            bool started = false, finished = false, closed = false;
+            import.Click += async delegate
+            {
+                OpenFileDialog galleryPicker = new OpenFileDialog
+                {
+                    Title = UiLanguage.T("Добавить собственный фон AppShelf", "Add custom AppShelf background"),
+                    Filter = UiLanguage.T("Изображения (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png", "Images (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png"),
+                    CheckFileExists = true, Multiselect = false
+                };
+                if (galleryPicker.ShowDialog(dialog) != true) return;
+                import.IsEnabled = false;
+                try
+                {
+                    string preset = await Task.Run(delegate { return CustomBackgroundStore.Import(galleryPicker.FileName); });
+                    if (closed) return;
+                    Brush preview;
+                    await BackgroundGalleryDecodeGate.WaitAsync();
+                    try { preview = await Task.Run(delegate { return BackgroundGalleryThumbnail(preset); }); }
+                    finally { BackgroundGalleryDecodeGate.Release(); }
+                    if (closed) return;
+                    if (!choices.ContainsKey(preset)) addChoice(preset, preview);
+                    currentFilter = 2;
+                    refreshSelection();
+                }
+                catch (Exception ex)
+                {
+                    if (!closed) ShowError(UiLanguage.T("Не удалось добавить фон.", "Could not add background."), ex);
+                    else ConfigStore.Log(ex);
+                }
+                finally { if (!closed) import.IsEnabled = true; }
+            };
+            dialog.Closed += delegate { closed = true; cancellation.Cancel(); if (!started || finished) cancellation.Dispose(); };
             dialog.ContentRendered += async delegate
             {
                 if (started || token.IsCancellationRequested) return;
@@ -11393,7 +11491,7 @@ namespace AppShelf
                         }
                         finally { BackgroundGalleryDecodeGate.Release(); }
                         token.ThrowIfCancellationRequested();
-                        addChoice(preset, thumbnail);
+                        if (!choices.ContainsKey(preset)) addChoice(preset, thumbnail);
                         // Let input and rendering run between tiles even if a task
                         // completed synchronously before the dispatcher resumed.
                         await dialog.Dispatcher.InvokeAsync(new Action(delegate { }), DispatcherPriority.Background);
