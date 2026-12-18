@@ -1601,7 +1601,6 @@ namespace AppShelf
                     MenuItem item = new MenuItem { Header = SizeLabel(size), Icon = PlacementSizeGlyph(size), IsCheckable = true,
                         IsChecked = size == entry.Size, IsEnabled = canEdit() && entry.Snapshot.SupportsSize(size) &&
                         FindResizeSpace(entry, size, out row, out column) };
-                    MainWindow.ShowContextCheckOnRight(item);
                     item.Click += delegate { ChangeSize(entry, targetSize); };
                     sizeMenu.Items.Add(item);
                 }

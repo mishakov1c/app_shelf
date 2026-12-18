@@ -6413,8 +6413,6 @@ namespace AppShelf
             MenuItem openMeteo = new MenuItem { Header = "Open-Meteo", IsCheckable = true };
             met.Click += delegate { SelectWeatherProvider("metno"); };
             openMeteo.Click += delegate { SelectWeatherProvider("openmeteo"); };
-            ShowContextCheckOnRight(met);
-            ShowContextCheckOnRight(openMeteo);
             menu.Items.Add(met);
             menu.Items.Add(openMeteo);
             menu.Opened += delegate
@@ -6430,24 +6428,6 @@ namespace AppShelf
             menu.Items.Add(city);
             menu.Items.Add(refresh);
             return menu;
-        }
-
-        internal static void ShowContextCheckOnRight(MenuItem item)
-        {
-            item.Loaded += delegate
-            {
-                if (!item.ApplyTemplate() && item.Template == null) return;
-                if (item.Template == null) return;
-                FrameworkElement check = item.Template.FindName("Check", item) as FrameworkElement;
-                FrameworkElement icon = item.Template.FindName("Icon", item) as FrameworkElement;
-                FrameworkElement arrow = item.Template.FindName("Arrow", item) as FrameworkElement;
-                if (check == null || arrow == null) return;
-                Grid.SetColumn(check, Grid.GetColumn(arrow));
-                check.HorizontalAlignment = HorizontalAlignment.Right;
-                // The shared template hides icon on checked rows; these rows have
-                // distinct icon and check columns, so keep both when styled.
-                if (icon != null) icon.Visibility = Visibility.Visible;
-            };
         }
 
         private void SelectWeatherProvider(string provider)
