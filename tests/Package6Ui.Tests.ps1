@@ -49,6 +49,20 @@ try {
             if ([regex]::Matches($text, $rdpConfirm, 'Singleline').Count -ne 2) { throw 'RDP confirmation boundaries missing.' }
             $text = [regex]::Replace($text, $rdpConfirm, '(Package6Tests.ConfirmRdp() == MessageBoxResult.Yes)', 'Singleline')
         }
+        if ($file -eq 'PluginWidgetView.cs') {
+            foreach ($pair in @(
+                @('return store.HasInstalledDirectory ? store.List() : new List<InstalledPlugin>();',
+                  'return Package6Tests.WidgetPickerInstalled();'),
+                @('GetPluginRuntime().ReadWidgetSnapshotAsync(selected.Id, selected.Manifest.Version, true)',
+                  'Package6Tests.WidgetPickerRead(selected.Id, selected.Manifest.Version, true)')
+            )) {
+                if ($text.Split(@($pair[0]), [StringSplitOptions]::None).Length -ne 2) { throw 'Plugin widget picker isolation boundary missing.' }
+                $text = $text.Replace($pair[0], $pair[1])
+            }
+            $picker = '(?s)(private void ShowPluginWidgetPickerFor\(.*?\).*?)            dialog.ShowDialog\(\);'
+            if ([regex]::Matches($text, $picker).Count -ne 1) { throw 'Plugin widget picker modal boundary missing.' }
+            $text = [regex]::Replace($text, $picker, '$1            Package6Tests.WidgetPickerDialog(dialog);')
+        }
         if ($file -eq 'CollectionsWindow.cs') {
             $coverPicker = 'if (picker.ShowDialog(dialog) != true) return;'
             if ($text.Split(@($coverPicker), [StringSplitOptions]::None).Length -ne 2) { throw 'Collection cover picker boundary missing.' }
@@ -140,6 +154,46 @@ public static class Package6Tests
     public static ContextMenu AddMenu;
     private static int passed, failed;
     private static Action<Window> about;
+    private static Action<Window> widgetPickerInspect;
+    private static List<InstalledPlugin> widgetPickerPlugins;
+    private static TaskCompletionSource<PluginWidgetSnapshot> widgetPickerReply;
+    private static int widgetPickerFetches;
+
+    public static List<InstalledPlugin> WidgetPickerInstalled()
+    {
+        if (widgetPickerPlugins == null) throw new InvalidOperationException("No isolated widget picker fixture");
+        return widgetPickerPlugins;
+    }
+
+    public static Task<PluginWidgetSnapshot> WidgetPickerRead(string id, string version, bool activate)
+    {
+        Assert(id == "fixture.second" && version == "1.0.0" && activate && widgetPickerReply != null,
+            "Wrong picker request or unexpected automatic activation");
+        widgetPickerFetches++;
+        return widgetPickerReply.Task;
+    }
+
+    public static void WidgetPickerDialog(Window dialog)
+    {
+        Assert(widgetPickerInspect != null, "No isolated widget picker dialog fixture");
+        dialog.ShowInTaskbar = false;
+        dialog.Show();
+        try { widgetPickerInspect(dialog); }
+        finally { dialog.Close(); }
+    }
+
+    private static void WaitWidgetPickerState(Window dialog, string value)
+    {
+        Stopwatch limit = Stopwatch.StartNew();
+        string tag = "PluginWidgetStatus:" + value;
+        do
+        {
+            Drain();
+            if (Controls<TextBlock>(dialog).Exists(t => Object.Equals(t.Tag, tag) && !String.IsNullOrWhiteSpace(t.Text))) return;
+            System.Threading.Thread.Sleep(8);
+        } while (limit.ElapsedMilliseconds < 4000);
+        throw new Exception("Picker did not reach state: " + value);
+    }
     private static Action<Window> settings;
     private static Action<Window> backup, automaticUpdates;
     private static int onlineUpdateOutcome;
@@ -3503,6 +3557,51 @@ public static class Package6Tests
             Assert(AppUpdate.IsCatalogRepository("mishakov1c/app_shelf_workout") &&
                 !AppUpdate.IsCatalogRepository("other/app_shelf_workout") &&
                 !AppUpdate.IsCatalogRepository("mishakov1c/app_shelf_../escape"), "Future official repository boundary");
+        });
+        Case("plugin widget picker uses compact controls and requires explicit loading", delegate {
+            Seed("normal", 1); MainWindow w = Open();
+            widgetPickerFetches = 0;
+            widgetPickerPlugins = new List<InstalledPlugin> {
+                new InstalledPlugin { Id = "fixture.first", Enabled = true, Manifest = new PluginManifest {
+                    Id = "fixture.first", Name = "First test plugin", Version = "1.0.0", Capabilities = new[] { "widget" } } },
+                new InstalledPlugin { Id = "fixture.second", Enabled = true, Manifest = new PluginManifest {
+                    Id = "fixture.second", Name = "Second test plugin", Version = "1.0.0", Capabilities = new[] { "widget" } } },
+                new InstalledPlugin { Id = "fixture.disabled", Enabled = false, Manifest = new PluginManifest {
+                    Id = "fixture.disabled", Name = "Disabled test plugin", Version = "1.0.0", Capabilities = new[] { "widget" } } }
+            };
+            try {
+                widgetPickerInspect = delegate(Window dialog) {
+                    WaitWidgetPickerState(dialog, "awaiting-load");
+                    var combo = Controls<ComboBox>(dialog).Find(x => Object.Equals(x.Tag, "PluginWidgetPackages"));
+                    var list = Controls<ListBox>(dialog).Find(x => Object.Equals(x.Tag, "PluginWidgetResults"));
+                    Button load = ButtonWithTag(dialog, "PluginWidgetLoad");
+                    Assert(combo != null && combo.Items.Count == 2 && combo.SelectedIndex == 0 &&
+                        list != null && list.Style != null && load.IsEnabled &&
+                        Controls<FrameworkElement>(dialog).Exists(x => Object.Equals(x.Tag, "LucideIcon:panel-bottom")),
+                        "Compact picker theme or eligible plugin filtering lost");
+                    combo.SelectedIndex = 1; Drain();
+                    Assert(widgetPickerFetches == 0, "Opening or choosing a package started a plugin");
+                    widgetPickerReply = new TaskCompletionSource<PluginWidgetSnapshot>();
+                    Click(load);
+                    WaitWidgetPickerState(dialog, "loading");
+                    Assert(widgetPickerFetches == 1 && !load.IsEnabled && !combo.IsEnabled &&
+                        !ButtonNamed(dialog, "Добавить").IsEnabled, "Unexpected double fetch or enabled mutation while loading");
+                    widgetPickerReply.SetResult(new PluginWidgetSnapshot { Version = "1.0.0", Widgets = new PluginWidget[0] });
+                    WaitWidgetPickerState(dialog, "empty");
+                    Assert(list.Items.Count == 0 && load.IsEnabled && !ButtonNamed(dialog, "Добавить").IsEnabled,
+                        "Empty results offered placement");
+                    widgetPickerReply = new TaskCompletionSource<PluginWidgetSnapshot>();
+                    Click(load); WaitWidgetPickerState(dialog, "loading");
+                    widgetPickerReply.SetException(new IOException("fixture failure"));
+                    WaitWidgetPickerState(dialog, "error");
+                    Assert(widgetPickerFetches == 2 && load.IsEnabled && !ButtonNamed(dialog, "Добавить").IsEnabled,
+                        "Failed widget request cannot be retried or allows invalid placement");
+                };
+                Call(w, "ShowPluginWidgetPickerFor", w, true, null);
+                Assert(widgetPickerFetches == 2, "Picker did not exercise explicit requests");
+            } finally {
+                widgetPickerInspect = null; widgetPickerPlugins = null; widgetPickerReply = null; w.Close();
+            }
         });
         Case("plugin catalog lazy loading, localized search and release actions", delegate {
             Seed("normal", 1); MainWindow w = Open();
