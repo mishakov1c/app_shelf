@@ -4917,6 +4917,13 @@ namespace AppShelf
             ContextMenu menu, TextBlock title, bool hasDue, DateTime due, ReminderItem item,
             string state, CloudPalette palette)
         {
+            if (hasDue)
+            {
+                PlanSlot detail = new PlanSlot { Expected = item.Copy(), Due = due, ShownOn = DateTime.Now.Date };
+                if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+                AddPlanMenuItem(menu, "details", UiLanguage.T("Сведения о напоминании", "Reminder details"),
+                    delegate { ShowPlanDetails(detail); });
+            }
             Button more = ReminderPlanIcon("ellipsis", UiLanguage.T("Действия для ", "Actions for ") + item.Title,
                 "history-more");
             more.Click += delegate

@@ -798,7 +798,9 @@ public static class IndependentAudit
         Assert(ReminderOccurrenceAuditIdentity.ObjectName(space, envelope) ==
             "audit-c8337933a87da14c1deabe04fee141ecba84f068c6034df310762db562855316.json",
             "Property order must not change an occurrence fingerprint");
-        var fact = new ReminderTimeChange("moved", from, "2026-12-18T16:11:42", changed);
+        // v1 may capture this revision on the next exchange, not at the moment
+        // the user moved it. Preserve the separate, actual author timestamp.
+        var fact = new ReminderTimeChange("moved", from, "2026-12-18T16:11:42", "2026-12-17T09:09:00");
         string encoded = ReminderOccurrenceAuditBundle.Create(space, envelope, new[] { fact }, true).Encode();
         var parsed = ReminderOccurrenceAuditBundle.Decode(encoded, space, envelope);
         Assert(parsed.EarlierUnknown && parsed.Facts.Length == 1 && parsed.Facts[0].Same(fact),
@@ -808,7 +810,7 @@ public static class IndependentAudit
             encoded.Replace("\"schema\":1", "\"schema\":\"1\""),
             encoded.Replace("\"counter\":\"17\"", "\"counter\":\"18\""),
             encoded.Replace(fact.To, "2026-12-18T16:12:00"),
-            encoded.Replace(changed, "2026-12-17T09:11:00"),
+            encoded.Replace(fact.Changed, "2026-12-17T09:99:00"),
             encoded.Replace("\"kind\":\"moved\"", "\"kind\":\"snoozed\"")
         })
         {
@@ -845,6 +847,7 @@ public static class IndependentAudit
             moved.OriginalDueLocal = ReminderStore.ToValue(original);
             moved.Snoozed = true;
             moved.MovedByUser = true;
+            moved.RecordTimeChange("moved", moved.OriginalDueLocal, Now);
             var unknown = Item("unknown", true, "once", day.AddHours(22));
             unknown.Snoozed = true; // Legacy without a trustworthy original.
             var snoozed = Item("snoozed", true, "once", day.AddHours(14).AddMinutes(5));
@@ -896,6 +899,19 @@ public static class IndependentAudit
             Assert(moved.TaskSkipped && series.SameState(unchanged) && !snoozed.TaskSkipped &&
                 doc.Reminders.FindAll(x => x.Id == moved.Id).Count == 1,
                 "Skip must target only the selected moved slot, not its series or neighbors");
+            Click(Button(list, "История"));
+            var historyRow = Controls<Border>(list).Find(x => x.ContextMenu != null &&
+                System.Windows.Automation.AutomationProperties.GetName(x) == moved.Title &&
+                PlanMenuItem(x.ContextMenu, "details") != null);
+            Assert(historyRow != null, "The skipped occurrence must retain a details action in History");
+            modal = delegate(Window dialog)
+            {
+                Assert(Controls<TextBlock>(dialog).Exists(x => x.Text.Contains("Перенос: 17 декабря, 18:00 → 18 декабря, 20:00")),
+                    "Skipping erased the locally committed move fact");
+                Click(Button(dialog, "Закрыть"));
+            };
+            PlanMenuItem(historyRow.ContextMenu, "details").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Drain();
             var snoozedSlot = MainWindow.BuildReminderPlan(doc, day, null, Now).Days[0].Slots
                 .Find(x => x.Expected.Id == snoozed.Id);
             Assert((bool)Call(w, "ApplyReminderTaskActionsCore", new[] { snoozedSlot.Expected },
@@ -1764,7 +1780,9 @@ public static class IndependentAudit
             var historyRows = Controls<Border>(list).Where(x =>
                 System.Windows.Automation.AutomationProperties.GetName(x) == "Audit skipped" ||
                 System.Windows.Automation.AutomationProperties.GetName(x) == "Audit old").ToArray();
-            Assert(historyRows.Length == 2 && historyRows.All(x=>x.ContextMenu != null && x.ContextMenu.Items.Count == 1) &&
+            Assert(historyRows.Length == 2 && historyRows.All(x=>x.ContextMenu != null &&
+                x.ContextMenu.Items.OfType<MenuItem>().Count() == 2 &&
+                PlanMenuItem(x.ContextMenu, "details") != null) &&
                 Controls<Button>(list).Count(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x) == "plan-history-more") == 2,
                 "Compact history rows lost reversible actions or exposed unrelated commands");
             Assert(!Controls<Button>(list).Exists(delegate(Button b) { return Convert.ToString(b.Content) == "×" ||

@@ -1675,8 +1675,7 @@ namespace AppShelf
             // seconds in the fact, and never derive the reminder from the fact.
             ReminderTimeChange tail = entries[entries.Length - 1];
             if ((latest.State != "snoozed" && latest.State != "moved") ||
-                Minute(previous) != latest.Effective || tail.Kind != latest.State ||
-                tail.Changed != latest.ChangedLocal)
+                Minute(previous) != latest.Effective || tail.Kind != latest.State)
                 throw new InvalidDataException("The audit does not match the accepted move or snooze head.");
         }
 
