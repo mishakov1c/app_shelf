@@ -775,6 +775,57 @@ public static class IndependentAudit
         Assert(client.Synchronize().Uploaded == 0, "Repeat sync resent an unchanged schedule");
     }
 
+    private static void OccurrenceAuditCodec()
+    {
+        const string space = "12345678-1234-4123-8123-123456789abc";
+        var envelope = new ReminderSyncEnvelope {
+            Collection = "reminder_occurrences", SchemaVersion = 1, Counter = 17, DeviceId = "device-a",
+            RecordId = "occ-5b433dd5d8ba6418a460d8ddafcb9486801bfd585662b16f8e1591c58356b4b6"
+        };
+        const string from = "2026-12-17T08:00:00", to = "2026-12-18T16:11:00", changed = "2026-12-17T09:10:00";
+        var action = new ReminderSlotAction { Id = envelope.RecordId, Series = "series-7", Original = from,
+            State = "moved", Effective = to, ChangedLocal = changed };
+        envelope.Payload = action.Encode();
+        Assert(ReminderOccurrenceAuditIdentity.Fingerprint(envelope) ==
+            "d7fb7ae1f8447edbac101460b4c065f73e0857efca15e456ecaf08ae5115c003" &&
+            ReminderOccurrenceAuditIdentity.ObjectName(space, envelope) ==
+            "audit-c8337933a87da14c1deabe04fee141ecba84f068c6034df310762db562855316.json",
+            "The Android/Windows SHA-256 semantic identity vector must match exactly");
+        string payload = envelope.Payload;
+        envelope.Payload = "{\"changedLocal\":\"" + changed + "\",\"effectiveLocal\":\"" + to +
+            "\",\"state\":\"moved\",\"originalSlot\":\"" + from + "\",\"seriesId\":\"series-7\",\"id\":\"" +
+            action.Id + "\"}";
+        Assert(ReminderOccurrenceAuditIdentity.ObjectName(space, envelope) ==
+            "audit-c8337933a87da14c1deabe04fee141ecba84f068c6034df310762db562855316.json",
+            "Property order must not change an occurrence fingerprint");
+        var fact = new ReminderTimeChange("moved", from, "2026-12-18T16:11:42", changed);
+        string encoded = ReminderOccurrenceAuditBundle.Create(space, envelope, new[] { fact }, true).Encode();
+        var parsed = ReminderOccurrenceAuditBundle.Decode(encoded, space, envelope);
+        Assert(parsed.EarlierUnknown && parsed.Facts.Length == 1 && parsed.Facts[0].Same(fact),
+            "Codec must retain the exact author deadline behind the minute-normalized head");
+        foreach (string invalid in new[] {
+            encoded.Replace("\"schema\":1", "\"schema\":1,\"schema\":1"),
+            encoded.Replace("\"schema\":1", "\"schema\":\"1\""),
+            encoded.Replace("\"counter\":\"17\"", "\"counter\":\"18\""),
+            encoded.Replace(fact.To, "2026-12-18T16:12:00"),
+            encoded.Replace(changed, "2026-12-17T09:11:00"),
+            encoded.Replace("\"kind\":\"moved\"", "\"kind\":\"snoozed\"")
+        })
+        {
+            bool rejected = false;
+            try { ReminderOccurrenceAuditBundle.Decode(invalid, space, envelope); }
+            catch (InvalidDataException) { rejected = true; }
+            Assert(rejected, "Malformed, mismatched or stale audit object was accepted");
+        }
+        action.State = "skipped"; action.Effective = null;
+        envelope.Payload = action.Encode();
+        bool skippedRejected = false;
+        try { ReminderOccurrenceAuditBundle.Create(space, envelope, new[] { fact }, true); }
+        catch (InvalidDataException) { skippedRejected = true; }
+        Assert(skippedRejected, "A skipped v1 head must not claim an unattested prior chain");
+        envelope.Payload = payload;
+    }
+
     private static void OccurrenceProvenance()
     {
         MainWindow w = null;
@@ -2871,6 +2922,7 @@ public static class IndependentAudit
         Case("My Day: Today/Week, completion, undo, isolation and narrow layout (EN)", delegate { MyDay(UiLanguage.English); });
         Case("Week: reschedule, stable slot, v1 wire, atomic failure and stale protection (RU)", delegate { PlanMove(UiLanguage.Russian); });
         Case("Week: reschedule, stable slot, v1 wire, atomic failure and stale protection (EN)", delegate { PlanMove(UiLanguage.English); });
+        Case("Occurrence audit: canonical Android/Windows key and accepted-head-only matching", OccurrenceAuditCodec);
         Case("Today: independent same-name slots, known provenance, unknown legacy and read-only details", OccurrenceProvenance);
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (RU)", delegate { WeekPlanning(UiLanguage.Russian); });
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (EN)", delegate { WeekPlanning(UiLanguage.English); });

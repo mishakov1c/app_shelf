@@ -1564,6 +1564,212 @@ namespace AppShelf
         internal static bool IsChangeName(string name) { return name != null && Format.IsMatch(name); }
     }
 
+    // The future provenance bundle binds to the accepted v1 revision and its
+    // semantic payload, independently of JSON property order or escaping.
+    // No new field/object is added to the existing reminder transport.
+    internal static class ReminderOccurrenceAuditIdentity
+    {
+        internal const string FolderName = "occurrence-audit-v1";
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
+
+        private static string HashAtoms(params string[] atoms)
+        {
+            using (var input = new MemoryStream())
+            using (var hash = System.Security.Cryptography.SHA256.Create())
+            {
+                foreach (string atom in atoms)
+                {
+                    byte[] bytes = atom == null ? null : Utf8.GetBytes(atom);
+                    byte[] prefix = Encoding.ASCII.GetBytes(
+                        (bytes == null ? "-1" : bytes.Length.ToString(CultureInfo.InvariantCulture)) + ":");
+                    input.Write(prefix, 0, prefix.Length);
+                    if (bytes != null) input.Write(bytes, 0, bytes.Length);
+                }
+                input.Position = 0;
+                var hex = new StringBuilder(64);
+                foreach (byte value in hash.ComputeHash(input)) hex.Append(value.ToString("x2", CultureInfo.InvariantCulture));
+                return hex.ToString();
+            }
+        }
+
+        internal static string Fingerprint(ReminderSyncEnvelope accepted)
+        {
+            if (accepted == null || accepted.Collection != "reminder_occurrences" ||
+                accepted.SchemaVersion != 1 || accepted.Counter < 1 ||
+                String.IsNullOrWhiteSpace(accepted.DeviceId)) throw new InvalidDataException("Invalid occurrence revision.");
+            ReminderSlotAction action = ReminderSlotAction.Decode(accepted);
+            if (action == null) throw new InvalidDataException("Invalid occurrence action.");
+            return HashAtoms("pockethub-appshelf/occurrence-payload-v1", action.Id, action.Series,
+                action.Original, action.State, action.Effective, action.BaseCounter, action.BaseDevice, action.ChangedLocal);
+        }
+
+        internal static string ObjectName(string spaceId, ReminderSyncEnvelope accepted)
+        {
+            return "audit-" + Key(spaceId, accepted) + ".json";
+        }
+
+        internal static string Key(string spaceId, ReminderSyncEnvelope accepted)
+        {
+            Guid space;
+            if (!Guid.TryParseExact(spaceId, "D", out space) || space.ToString("D") != spaceId)
+                throw new InvalidDataException("Invalid reminder space identity.");
+            string fingerprint = Fingerprint(accepted);
+            return HashAtoms("pockethub-appshelf/occurrence-audit-key-v1", spaceId, accepted.RecordId,
+                accepted.Counter.ToString(CultureInfo.InvariantCulture), accepted.DeviceId, fingerprint);
+        }
+    }
+
+    // Read/write representation for an immutable advisory history bundle. The
+    // caller must already hold the exact accepted action and a matching space
+    // binding. Untrusted audit text may never change a schedule or a winner.
+    [DataContract]
+    internal sealed class ReminderOccurrenceAuditBundle
+    {
+        private const int MaxBytes = 32768;
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
+
+        [DataContract]
+        private sealed class Revision
+        {
+            [DataMember(Name = "counter", Order = 1)] public string Counter;
+            [DataMember(Name = "device", Order = 2)] public string Device;
+            [DataMember(Name = "payloadSha256", Order = 3)] public string Fingerprint;
+        }
+
+        [DataMember(Name = "schema", Order = 1)] private int schema;
+        [DataMember(Name = "spaceId", Order = 2)] private string space;
+        [DataMember(Name = "seriesId", Order = 3)] private string series;
+        [DataMember(Name = "occurrenceId", Order = 4)] private string occurrence;
+        [DataMember(Name = "originalSlot", Order = 5)] private string original;
+        [DataMember(Name = "head", Order = 6)] private Revision head;
+        [DataMember(Name = "earlierUnknown", Order = 7)] private bool earlierUnknown;
+        [DataMember(Name = "entries", Order = 8)] private ReminderTimeChange[] entries;
+
+        private static string Minute(string value)
+        {
+            DateTime local;
+            if (!ReminderStore.TryParse(value, out local)) throw new InvalidDataException("Invalid audit deadline.");
+            return ReminderStore.ToValue(local.AddSeconds(-local.Second));
+        }
+
+        private void Validate(string boundSpace, ReminderSyncEnvelope accepted)
+        {
+            ReminderOccurrenceAuditIdentity.Key(boundSpace, accepted);
+            ReminderSlotAction latest = ReminderSlotAction.Decode(accepted);
+            if (schema != 1 || space != boundSpace || series != latest.Series || occurrence != latest.Id ||
+                original != latest.Original || head == null || head.Device != accepted.DeviceId ||
+                head.Counter != accepted.Counter.ToString(CultureInfo.InvariantCulture) ||
+                head.Fingerprint != ReminderOccurrenceAuditIdentity.Fingerprint(accepted) ||
+                entries == null || entries.Length == 0 || entries.Length > ReminderItem.MaxTimeChanges)
+                throw new InvalidDataException("Audit does not match the accepted occurrence.");
+            string previous = null;
+            foreach (ReminderTimeChange entry in entries)
+            {
+                if (entry == null || !entry.IsValid() || (previous != null && previous != entry.From))
+                    throw new InvalidDataException("Invalid audit fact chain.");
+                previous = entry.To;
+            }
+            if (!earlierUnknown && entries[0].From != original)
+                throw new InvalidDataException("Missing initial audit fact.");
+            // v1 has minute precision for the wire deadline. Preserve author
+            // seconds in the fact, and never derive the reminder from the fact.
+            ReminderTimeChange tail = entries[entries.Length - 1];
+            if ((latest.State != "snoozed" && latest.State != "moved") ||
+                Minute(previous) != latest.Effective || tail.Kind != latest.State ||
+                tail.Changed != latest.ChangedLocal)
+                throw new InvalidDataException("The audit does not match the accepted move or snooze head.");
+        }
+
+        internal static ReminderOccurrenceAuditBundle Create(string boundSpace, ReminderSyncEnvelope accepted,
+            ReminderTimeChange[] facts, bool earlierUnknown)
+        {
+            string fingerprint = ReminderOccurrenceAuditIdentity.Fingerprint(accepted);
+            ReminderSlotAction action = ReminderSlotAction.Decode(accepted);
+            var value = new ReminderOccurrenceAuditBundle {
+                schema = 1, space = boundSpace, series = action.Series, occurrence = action.Id,
+                original = action.Original, head = new Revision {
+                    Counter = accepted.Counter.ToString(CultureInfo.InvariantCulture),
+                    Device = accepted.DeviceId, Fingerprint = fingerprint },
+                earlierUnknown = earlierUnknown, entries = facts == null ? null : (ReminderTimeChange[])facts.Clone()
+            };
+            value.Validate(boundSpace, accepted);
+            return value;
+        }
+
+        internal string Encode()
+        {
+            using (var output = new MemoryStream())
+            {
+                new DataContractJsonSerializer(typeof(ReminderOccurrenceAuditBundle)).WriteObject(output, this);
+                if (output.Length > MaxBytes) throw new InvalidDataException("Audit object too large.");
+                return Utf8.GetString(output.ToArray());
+            }
+        }
+
+        internal ReminderTimeChange[] Facts { get { return (ReminderTimeChange[])entries.Clone(); } }
+        internal bool EarlierUnknown { get { return earlierUnknown; } }
+
+        private static Dictionary<string,System.Xml.XmlElement> Fields(System.Xml.XmlElement node, params string[] names)
+        {
+            if (node == null || node.GetAttribute("type") != "object")
+                throw new InvalidDataException("Unexpected audit object type.");
+            var fields = new Dictionary<string,System.Xml.XmlElement>(StringComparer.Ordinal);
+            foreach (System.Xml.XmlNode child in node.ChildNodes)
+            {
+                var field = child as System.Xml.XmlElement;
+                if (field == null || Array.IndexOf(names, field.LocalName) < 0 || fields.ContainsKey(field.LocalName))
+                    throw new InvalidDataException("Unexpected or duplicate audit field.");
+                fields.Add(field.LocalName, field);
+            }
+            if (fields.Count != names.Length) throw new InvalidDataException("Missing audit field.");
+            return fields;
+        }
+
+        private static string Primitive(System.Xml.XmlElement field, string type)
+        {
+            if (field.GetAttribute("type") != type) throw new InvalidDataException("Unexpected audit field type.");
+            return field.InnerText;
+        }
+
+        internal static ReminderOccurrenceAuditBundle Decode(string json, string boundSpace, ReminderSyncEnvelope accepted)
+        {
+            if (String.IsNullOrWhiteSpace(json) || json.Length > MaxBytes)
+                throw new InvalidDataException("Invalid audit object size.");
+            byte[] bytes = Utf8.GetBytes(json);
+            if (bytes.Length > MaxBytes) throw new InvalidDataException("Invalid audit object size.");
+            var doc = new System.Xml.XmlDocument { XmlResolver = null };
+            var quotas = new System.Xml.XmlDictionaryReaderQuotas {
+                MaxDepth = 8, MaxStringContentLength = 2048, MaxArrayLength = ReminderItem.MaxTimeChanges,
+                MaxNameTableCharCount = 1024, MaxBytesPerRead = 4096 };
+            using (var reader = JsonReaderWriterFactory.CreateJsonReader(bytes, quotas)) doc.Load(reader);
+            var root = Fields(doc.DocumentElement, "schema", "spaceId", "seriesId", "occurrenceId", "originalSlot",
+                "head", "earlierUnknown", "entries");
+            var revision = Fields(root["head"], "counter", "device", "payloadSha256");
+            if (Primitive(root["schema"], "number") != "1" || root["entries"].GetAttribute("type") != "array" ||
+                root["entries"].ChildNodes.Count > ReminderItem.MaxTimeChanges)
+                throw new InvalidDataException("Unsupported reminder audit schema.");
+            string prefix = Primitive(root["earlierUnknown"], "boolean");
+            if (prefix != "true" && prefix != "false") throw new InvalidDataException("Invalid audit prefix flag.");
+            var facts = new List<ReminderTimeChange>();
+            foreach (System.Xml.XmlNode child in root["entries"].ChildNodes)
+            {
+                var fact = Fields(child as System.Xml.XmlElement, "kind", "fromLocal", "toLocal", "changedLocal");
+                facts.Add(new ReminderTimeChange(Primitive(fact["kind"], "string"),
+                    Primitive(fact["fromLocal"], "string"), Primitive(fact["toLocal"], "string"),
+                    Primitive(fact["changedLocal"], "string")));
+            }
+            var value = new ReminderOccurrenceAuditBundle {
+                schema = 1, space = Primitive(root["spaceId"], "string"), series = Primitive(root["seriesId"], "string"),
+                occurrence = Primitive(root["occurrenceId"], "string"), original = Primitive(root["originalSlot"], "string"),
+                head = new Revision { Counter = Primitive(revision["counter"], "string"),
+                    Device = Primitive(revision["device"], "string"), Fingerprint = Primitive(revision["payloadSha256"], "string") },
+                earlierUnknown = prefix == "true", entries = facts.ToArray()
+            };
+            value.Validate(boundSpace, accepted);
+            return value;
+        }
+    }
+
     internal sealed class ReminderImmutableSyncTransport
     {
         private readonly IReminderSyncObjectStore store;
