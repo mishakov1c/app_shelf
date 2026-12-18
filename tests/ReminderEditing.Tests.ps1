@@ -312,33 +312,39 @@ public static class ReminderEditingTests
             Set(window, "_remindersList", new StackPanel());
             Call(window, "UpdateReminderList");
             StackPanel list = (StackPanel)Get(window, "_remindersList");
-            StackPanel commands = (StackPanel)((DockPanel)((Border)list.Children[0]).Child).Children[0];
-            Button remove = null;
-            foreach (UIElement child in commands.Children)
+            Border row = (Border)list.Children[0];
+            StackPanel commands = (StackPanel)((DockPanel)row.Child).Children[0];
+            Button more = commands.Children[commands.Children.Count-1] as Button;
+            Assert(more != null && System.Windows.Automation.AutomationProperties.GetAutomationId(more) ==
+                "plan-active-more" && more.Width == more.Height,
+                "Active row is missing the compact square More button");
+            Assert(commands.Children.Count <= 2 && !Controls<Button>(row).Exists(delegate(Button button) {
+                return System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "reminder-delete";
+            }), "Active row still exposes inline destructive controls");
+            MenuItem remove = null;
+            foreach (object child in row.ContextMenu.Items)
             {
-                Button button = child as Button;
-                if (button != null && System.Windows.Automation.AutomationProperties.GetAutomationId(button) ==
-                    "reminder-delete") remove = button;
+                MenuItem item = child as MenuItem;
+                if (item != null && System.Windows.Automation.AutomationProperties.GetAutomationId(item) ==
+                    "reminder-delete") remove = item;
             }
             Assert(remove != null, "Delete action missing stable automation ID");
             Assert(System.Windows.Automation.AutomationProperties.GetName(remove) ==
                 UiLanguage.T("\u0423\u0434\u0430\u043b\u0438\u0442\u044c", "Delete"),
                 "Delete action missing localized accessible name");
-            Assert(commands.Children.IndexOf(remove) == commands.Children.Count-1,
-                "Delete action is not the last control");
-            Assert(remove.Content is System.Windows.Shapes.Path && remove.Width == remove.Height,
-                "Delete control must be a square icon button");
+            Assert(row.ContextMenu.Items.IndexOf(remove) == row.ContextMenu.Items.Count-1,
+                "Delete action is not the last menu action");
             string before = Snapshot(window);
             string diskBefore = File.ReadAllText(ReminderStore.FilePath);
             using (FileStream locked = LockFile())
             {
                 int errorsBefore = saveErrors;
-                Click(remove);
+                remove.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Assert(saveErrors == errorsBefore + 1, "Expected a failed deletion write");
                 Assert(Snapshot(window) == before, "Failed deletion changed live collection");
                 Assert(File.ReadAllText(ReminderStore.FilePath) == diskBefore, "Failed deletion changed file");
             }
-            Click(remove);
+            remove.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Assert(Live(window).Reminders.Count == 1, "Successful deletion failed");
             AssertReload(window);
         }

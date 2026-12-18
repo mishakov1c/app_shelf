@@ -4574,72 +4574,9 @@ namespace AppShelf
                     VerticalAlignment = VerticalAlignment.Center };
                 DockPanel.SetDock(commands, Dock.Right);
                 body.Children.Add(commands);
-                if (!item.Active && item.ExplicitlyActive != false && item.Repeat == "once" && !ReminderStore.IsTaskClosed(item) &&
-                    !_openReminderAlertIds.Contains(item.Id) && !_pendingReminderIds.Contains(item.Id))
-                {
-                    Button finish = ActionButton(UiLanguage.T("Выполнить", "Complete"), false);
-                    finish.IsEnabled = _remindersCanSave;
-                    finish.Click += delegate { CompleteReminderTask(item.Id); };
-                    commands.Children.Add(finish);
-                }
                 if (!isDone)
                 {
-                Button edit = ReminderActionIcon(UiLanguage.T("Изменить", "Edit"), "M3,13 L3,17 7,17 17,7 13,3 Z M11,5 L15,9");
-                System.Windows.Automation.AutomationProperties.SetAutomationId(edit, "reminder-edit");
-                edit.IsEnabled = _remindersCanSave;
-                edit.Margin = new Thickness(4, 0, 0, 0);
-                edit.Click += delegate { EditReminder(item); };
-                if (String.IsNullOrEmpty(item.ParentId))
-                {
-                    Button star = ReminderActionIcon(item.Favorite ? UiLanguage.T("Убрать из избранного", "Unfavorite") :
-                        UiLanguage.T("В избранное", "Favorite"), "M10,1 L13,7 19,8 14.5,12.5 15.5,19 10,16 4.5,19 5.5,12.5 1,8 7,7 Z");
-                    System.Windows.Automation.AutomationProperties.SetAutomationId(star, "reminder-favorite");
-                    star.IsEnabled = _remindersCanSave;
-                    if (item.Favorite) star.Background = new SolidColorBrush(Color.FromRgb(154,108,19));
-                    star.Click += delegate {
-                        if (!_remindersCanSave || _reminderDocument == null) return;
-                        int index = _reminderDocument.Reminders.IndexOf(item);
-                        if (index < 0 || !item.SameState(expected)) return;
-                        var changed = item.Copy();
-                        changed.Favorite = !item.Favorite;
-                        var staged = _reminderDocument.Stage();
-                        staged.Reminders[index] = changed;
-                        if (!SaveReminders(staged)) return;
-                        item.ApplyFrom(changed);
-                        RefreshReminderViewsAfterMutation();
-                    };
-                    commands.Children.Add(star);
-                }
-                commands.Children.Add(edit);
-                Button remove = ReminderActionIcon(UiLanguage.T("Удалить", "Delete"), "M3,5 L17,5 M7,5 L7,2 13,2 13,5 M5,5 L6,18 14,18 15,5 M9,8 L9,15 M12,8 L12,15");
-                System.Windows.Automation.AutomationProperties.SetAutomationId(remove, "reminder-delete");
-                remove.IsEnabled = _remindersCanSave;
-                remove.Margin = new Thickness(4, 0, 0, 0);
-                remove.ToolTip = UiLanguage.T("Удалить напоминание", "Delete reminder");
-                remove.Click += delegate
-                {
-                    if (!ConfirmReminderAction(_remindersWindow,
-                        UiLanguage.T("Удалить напоминание «", "Delete reminder «") + item.Title + "»?", UiLanguage.T("Удалить", "Delete"))) return;
-                    // A modal confirmation may outlive a task completion. Never delete history.
-                    if (ReminderStore.IsTaskClosed(item)) return;
-                    ReminderDocument pending = _reminderDocument.Stage();
-                    if (!pending.Reminders.Remove(item) || !SaveReminders(pending)) return;
-                    _reminderDocument.Reminders.Remove(item);
-                    _dismissedReminderAlertIds.Remove(item.Id);
-                    RefreshReminderViewsAfterMutation();
-                };
-                if (ReminderStore.CanChangeReminderEnabled(item))
-                {
-                    bool enabled = ReminderStore.IsReminderEnabled(item);
-                    Button toggle = ReminderActionIcon(enabled ? UiLanguage.T("Выключить", "Disable") : UiLanguage.T("Включить", "Enable"),
-                        enabled ? "M3,14 L5,11 5,7 A5,5 0 0 1 15,7 L15,11 17,14 Z M8,17 L12,17" :
-                        "M3,14 L5,11 5,7 A5,5 0 0 1 15,7 L15,11 17,14 Z M8,17 L12,17 M2,2 L18,18");
-                    System.Windows.Automation.AutomationProperties.SetAutomationId(toggle, "reminder-toggle");
-                    toggle.IsEnabled = _remindersCanSave;
-                    toggle.Click += delegate { ChangeReminderEnabled(expected, !enabled); };
-                    commands.Children.Add(toggle);
-                }
-                commands.Children.Add(remove);
+                    AddActiveReminderActions(commands, taskMenu, item, expected);
                 }
                 string repeat = ReminderStore.RepeatLabel(item);
                 string state = item.TaskSkipped ? UiLanguage.T("Пропущено", "Skipped") :
@@ -4661,7 +4598,13 @@ namespace AppShelf
                 }
                 else
                 {
-                    StackPanel info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                    StackPanel info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent };
+                    info.MouseLeftButtonDown += delegate(object sender, System.Windows.Input.MouseButtonEventArgs e)
+                    {
+                        if (e.ClickCount != 2 || !IsActiveReminderSnapshotCurrent(item, expected)) return;
+                        e.Handled = true;
+                        EditReminder(item);
+                    };
                     body.Children.Add(info);
                     info.Children.Add(title);
                     TextBlock summary = Text(details, 11.5, rowPalette.Secondary);
@@ -4686,6 +4629,84 @@ namespace AppShelf
                 };
                 _remindersList.Children.Add(more);
             }
+        }
+
+        private bool IsActiveReminderSnapshotCurrent(ReminderItem item, ReminderItem expected)
+        {
+            return _remindersCanSave && _reminderDocument != null &&
+                _reminderDocument.Reminders.IndexOf(item) >= 0 &&
+                !ReminderStore.IsTaskClosed(item) && item.SameState(expected);
+        }
+
+        private MenuItem ActiveReminderMenuItem(string id, string text, Action action)
+        {
+            MenuItem item = new MenuItem { Header = text, IsEnabled = _remindersCanSave };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(item, id);
+            System.Windows.Automation.AutomationProperties.SetName(item, text);
+            item.Click += delegate { action(); };
+            return item;
+        }
+
+        private void AddActiveReminderActions(StackPanel commands, ContextMenu menu, ReminderItem item, ReminderItem expected)
+        {
+            menu.Items.Insert(0, ActiveReminderMenuItem("reminder-edit", UiLanguage.T("Изменить", "Edit"), delegate
+            {
+                if (IsActiveReminderSnapshotCurrent(item, expected)) EditReminder(item);
+            }));
+            if (ReminderStore.CanChangeReminderEnabled(item))
+            {
+                bool enabled = ReminderStore.IsReminderEnabled(item);
+                menu.Items.Insert(1, ActiveReminderMenuItem("reminder-toggle",
+                    enabled ? UiLanguage.T("Выключить", "Disable") : UiLanguage.T("Включить", "Enable"),
+                    delegate { ChangeReminderEnabled(expected, !enabled); }));
+            }
+            if (String.IsNullOrEmpty(item.ParentId))
+            {
+                Button star = ReminderActionIcon(item.Favorite ? UiLanguage.T("Убрать из избранного", "Unfavorite") :
+                    UiLanguage.T("В избранное", "Favorite"), "M10,1 L13,7 19,8 14.5,12.5 15.5,19 10,16 4.5,19 5.5,12.5 1,8 7,7 Z");
+                System.Windows.Automation.AutomationProperties.SetAutomationId(star, "reminder-favorite");
+                star.IsEnabled = _remindersCanSave;
+                if (item.Favorite) star.Background = new SolidColorBrush(Color.FromRgb(154,108,19));
+                star.Click += delegate {
+                    if (!IsActiveReminderSnapshotCurrent(item, expected)) return;
+                    int index = _reminderDocument.Reminders.IndexOf(item);
+                    var changed = item.Copy();
+                    changed.Favorite = !item.Favorite;
+                    var staged = _reminderDocument.Stage();
+                    staged.Reminders[index] = changed;
+                    if (!SaveReminders(staged)) return;
+                    item.ApplyFrom(changed);
+                    RefreshReminderViewsAfterMutation();
+                };
+                commands.Children.Add(star);
+            }
+            menu.Items.Add(new Separator());
+            menu.Items.Add(ActiveReminderMenuItem("reminder-delete", UiLanguage.T("Удалить", "Delete"), delegate
+            {
+                if (!IsActiveReminderSnapshotCurrent(item, expected)) return;
+                if (!ConfirmReminderAction(_remindersWindow,
+                    UiLanguage.T("Удалить напоминание «", "Delete reminder «") + item.Title + "»?", UiLanguage.T("Удалить", "Delete")) ||
+                    !IsActiveReminderSnapshotCurrent(item, expected)) return;
+                ReminderDocument pending = _reminderDocument.Stage();
+                if (!pending.Reminders.Remove(item) || !SaveReminders(pending)) return;
+                _reminderDocument.Reminders.Remove(item);
+                _dismissedReminderAlertIds.Remove(item.Id);
+                RefreshReminderViewsAfterMutation();
+            }));
+            Button more = ReminderPlanIcon("ellipsis", UiLanguage.T("Действия для ", "Actions for ") + item.Title,
+                "active-more");
+            more.Click += delegate
+            {
+                menu.PlacementTarget = more;
+                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                menu.IsOpen = true;
+            };
+            menu.Closed += delegate
+            {
+                menu.ClearValue(ContextMenu.PlacementTargetProperty);
+                menu.ClearValue(ContextMenu.PlacementProperty);
+            };
+            commands.Children.Add(more);
         }
 
         private void BuildCompactReminderHistoryRow(Border row, DockPanel body, StackPanel commands,
