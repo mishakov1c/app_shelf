@@ -35,14 +35,45 @@ namespace AppShelf
         private TextBlock _entryHeading;
         private TextBlock _hint;
         private Button _addEntry;
-        private Button _editCollection;
-        private Button _fieldsButton;
-        private Button _exportCollections;
-        private Button _deleteCollection;
-        private Button _editEntry;
-        private Button _deleteEntry;
+
+
+        private MenuItem _exportCollections;
+
+        private MenuItem _editEntry;
+        private MenuItem _deleteEntry;
         private Button _choose;
         private Button _confirm;
+
+        private static string TemplateIcon(string key)
+        {
+            switch (key)
+            {
+                case "recipes": return "utensils";
+                case "movies": return "film";
+                case "games": return "gamepad-2";
+                case "places": return "map-pin";
+                case "books": return "book-open";
+                case "activities": return "lightbulb";
+                case "shopping": return "shopping-cart";
+                case "wishlist": return "gift";
+                default: return "folder";
+            }
+        }
+
+        private static UIElement CollectionIconLabel(string icon, string title)
+        {
+            DockPanel row = new DockPanel();
+            UIElement vector;
+            try { vector = LucideIcons.Icon(icon, 15, FluentUi.Secondary); }
+            catch (ArgumentException) { vector = LucideIcons.Icon("folder-plus", 15, FluentUi.Secondary); }
+            DockPanel.SetDock(vector, Dock.Left);
+            row.Children.Add(vector);
+            var caption = Label(title, 12, FluentUi.Foreground);
+            caption.Margin = new Thickness(7, 0, 0, 0);
+            row.Children.Add(caption);
+            System.Windows.Automation.AutomationProperties.SetName(row, title);
+            return row;
+        }
 
         private static TextBlock Label(string text, double size, Brush color)
         {
@@ -139,6 +170,55 @@ namespace AppShelf
                 }));
         }
 
+        private static string ColumnLayoutPath
+        {
+            get { return Path.Combine(CollectionStore.DirectoryPath, "columns-v1.txt"); }
+        }
+
+        private static void RestoreColumnLayout(Grid grid, double availableWidth)
+        {
+            try
+            {
+                if (!File.Exists(ColumnLayoutPath) || new FileInfo(ColumnLayoutPath).Length > 80) return;
+                string[] fields = File.ReadAllText(ColumnLayoutPath).Split(';');
+                double left, right;
+                if (fields.Length != 2 ||
+                    !Double.TryParse(fields[0], NumberStyles.Number, CultureInfo.InvariantCulture, out left) ||
+                    !Double.TryParse(fields[1], NumberStyles.Number, CultureInfo.InvariantCulture, out right) ||
+                    left < 155 || right < 235 || left > 600 || right > 600) return;
+                grid.ColumnDefinitions[0].Width = new GridLength(Math.Min(left, Math.Max(155, availableWidth - 479)));
+                grid.ColumnDefinitions[4].Width = new GridLength(Math.Min(right, Math.Max(235,
+                    availableWidth - grid.ColumnDefinitions[0].Width.Value - 244)));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        private static void SaveColumnLayout(Grid grid)
+        {
+            string temporary = null;
+            try
+            {
+                Directory.CreateDirectory(CollectionStore.DirectoryPath);
+                temporary = ColumnLayoutPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                double left = Math.Min(600, grid.ColumnDefinitions[0].ActualWidth);
+                double right = Math.Min(600, grid.ColumnDefinitions[4].ActualWidth);
+                File.WriteAllText(temporary, left.ToString("0.###", CultureInfo.InvariantCulture) +
+                    ";" + right.ToString("0.###", CultureInfo.InvariantCulture));
+                if (File.Exists(ColumnLayoutPath)) File.Replace(temporary, ColumnLayoutPath, null);
+                else File.Move(temporary, ColumnLayoutPath);
+            }
+            catch (IOException error) { ConfigStore.Log(error); }
+            catch (UnauthorizedAccessException error) { ConfigStore.Log(error); }
+            finally
+            {
+                if (temporary != null)
+                    try { if (File.Exists(temporary)) File.Delete(temporary); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+            }
+        }
+
         private void BuildLayout()
         {
             DockPanel root = new DockPanel { Margin = new Thickness(18) };
@@ -155,14 +235,29 @@ namespace AppShelf
             heading.Children.Add(_hint);
 
             Grid workspace = new Grid();
-            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
-            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
-            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(310) });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220), MinWidth = 155 });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(7) });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 230 });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(7) });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(310), MinWidth = 235 });
+            RestoreColumnLayout(workspace, Width - 56);
             root.Children.Add(workspace);
+            foreach (int column in new int[] { 1, 3 })
+            {
+                var splitter = new GridSplitter
+                {
+                    Width = 7, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
+                    ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+                    Background = FluentUi.Background, ShowsPreview = true, Cursor = Cursors.SizeWE
+                };
+                if (_canSave) splitter.DragCompleted += delegate { SaveColumnLayout(workspace); };
+                Grid.SetColumn(splitter, column);
+                workspace.Children.Add(splitter);
+            }
 
             DockPanel sidebar = new DockPanel();
             Border left = Card(sidebar);
-            left.Margin = new Thickness(0, 0, 10, 0);
+
             Grid.SetColumn(left, 0);
             workspace.Children.Add(left);
             StackPanel sidebarHeader = new StackPanel();
@@ -176,15 +271,22 @@ namespace AppShelf
             createCollection.IsEnabled = _canSave;
             createCollection.Click += delegate { EditCollection(true); };
             sidebarHeader.Children.Add(createCollection);
-            WrapPanel exchange = new WrapPanel { Margin = new Thickness(0, 0, 0, 9) };
-            Button import = ActionButton(UiLanguage.T("Импорт JSON…", "Import JSON…"), false);
-            import.IsEnabled = _canSave;
+            var exchange = new ContextMenu();
+            var import = new MenuItem {
+                Header = UiLanguage.T("Импорт JSON…", "Import JSON…"), IsEnabled = _canSave };
             import.Click += delegate { ImportCollections(); };
-            exchange.Children.Add(import);
-            _exportCollections = ActionButton(UiLanguage.T("Экспорт JSON…", "Export JSON…"), false);
+            exchange.Items.Add(import);
+            _exportCollections = new MenuItem { Header = UiLanguage.T("Экспорт JSON…", "Export JSON…") };
             _exportCollections.Click += delegate { ExportSelectedCollection(); };
-            exchange.Children.Add(_exportCollections);
-            sidebarHeader.Children.Add(exchange);
+            exchange.Items.Add(_exportCollections);
+            var exchangeButton = ActionButton("⋮", false);
+            exchangeButton.ToolTip = UiLanguage.T("Импорт и экспорт JSON", "Import and export JSON");
+            System.Windows.Automation.AutomationProperties.SetName(exchangeButton, (string)exchangeButton.ToolTip);
+            exchangeButton.HorizontalAlignment = HorizontalAlignment.Left;
+            exchangeButton.ContextMenu = exchange;
+            exchangeButton.Click += delegate { exchange.PlacementTarget = exchangeButton; exchange.IsOpen = true; };
+            DockPanel.SetDock(exchangeButton, Dock.Bottom);
+            sidebar.Children.Add(exchangeButton);
             _collectionsList = new ListBox
             {
                 Background = FluentUi.Surface, Foreground = FluentUi.Foreground,
@@ -199,24 +301,12 @@ namespace AppShelf
                 _lastRandomEntryId = null;
                 RefreshEntries();
             };
-            WrapPanel collectionActions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-            _editCollection = ActionButton(UiLanguage.T("Изменить", "Edit"), false);
-            _editCollection.Click += delegate { EditCollection(false); };
-            collectionActions.Children.Add(_editCollection);
-            _fieldsButton = ActionButton(UiLanguage.T("Поля", "Fields"), false);
-            _fieldsButton.Click += delegate { ManageFields(); };
-            collectionActions.Children.Add(_fieldsButton);
-            _deleteCollection = ActionButton(UiLanguage.T("Удалить", "Delete"), false);
-            _deleteCollection.Click += delegate { DeleteCollection(); };
-            collectionActions.Children.Add(_deleteCollection);
-            DockPanel.SetDock(collectionActions, Dock.Bottom);
-            sidebar.Children.Add(collectionActions);
             sidebar.Children.Add(_collectionsList);
 
             DockPanel middle = new DockPanel();
             Border center = Card(middle);
-            center.Margin = new Thickness(0, 0, 10, 0);
-            Grid.SetColumn(center, 1);
+
+            Grid.SetColumn(center, 2);
             workspace.Children.Add(center);
             StackPanel filters = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
             DockPanel.SetDock(filters, Dock.Top);
@@ -265,7 +355,7 @@ namespace AppShelf
 
             DockPanel rightPanel = new DockPanel();
             Border right = Card(rightPanel);
-            Grid.SetColumn(right, 2);
+            Grid.SetColumn(right, 4);
             workspace.Children.Add(right);
             TextBlock detailsTitle = Label(UiLanguage.T("ВЫБРАННАЯ ЗАПИСЬ", "SELECTED ENTRY"), 12, FluentUi.Accent);
             detailsTitle.FontWeight = FontWeights.SemiBold;
@@ -275,12 +365,19 @@ namespace AppShelf
             WrapPanel itemActions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
             DockPanel.SetDock(itemActions, Dock.Bottom);
             rightPanel.Children.Add(itemActions);
-            _editEntry = ActionButton(UiLanguage.T("Изменить", "Edit"), false);
+            var detailMenu = new ContextMenu();
+            _editEntry = new MenuItem { Header = UiLanguage.T("Изменить", "Edit") };
             _editEntry.Click += delegate { EditEntry(false); };
-            itemActions.Children.Add(_editEntry);
-            _deleteEntry = ActionButton(UiLanguage.T("Удалить", "Delete"), false);
+            detailMenu.Items.Add(_editEntry);
+            _deleteEntry = new MenuItem { Header = UiLanguage.T("Удалить", "Delete") };
             _deleteEntry.Click += delegate { DeleteEntry(); };
-            itemActions.Children.Add(_deleteEntry);
+            detailMenu.Items.Add(_deleteEntry);
+            var detailOverflow = ActionButton("⋮", false);
+            detailOverflow.ToolTip = UiLanguage.T("Действия записи", "Entry actions");
+            System.Windows.Automation.AutomationProperties.SetName(detailOverflow, (string)detailOverflow.ToolTip);
+            detailOverflow.ContextMenu = detailMenu;
+            detailOverflow.Click += delegate { detailMenu.PlacementTarget = detailOverflow; detailMenu.IsOpen = true; };
+            itemActions.Children.Add(detailOverflow);
             _confirm = ActionButton(UiLanguage.T("Подтвердить", "Confirm"), true);
             _confirm.Click += delegate { ConfirmEntry(); };
             itemActions.Children.Add(_confirm);
@@ -326,6 +423,44 @@ namespace AppShelf
             }
         }
 
+        private static void AddCollectionAction(ContextMenu menu, string title, Action handler)
+        {
+            var item = new MenuItem { Header = title };
+            item.Click += delegate { handler(); };
+            menu.Items.Add(item);
+        }
+
+        private UIElement EntryListContent(CollectionEntry entry, string title)
+        {
+            var row = new DockPanel();
+            BitmapImage cover = null;
+            if (!String.IsNullOrEmpty(entry.CoverFile))
+            {
+                try
+                {
+                    using (FileStream input = File.OpenRead(CollectionStore.CoverPath(entry.CoverFile)))
+                    {
+                        cover = new BitmapImage();
+                        cover.BeginInit();
+                        cover.CacheOption = BitmapCacheOption.OnLoad;
+                        cover.DecodePixelWidth = 64;
+                        cover.StreamSource = input;
+                        cover.EndInit();
+                        cover.Freeze();
+                    }
+                }
+                catch (Exception) { cover = null; } // Missing or corrupt cover must not hide the entry.
+            }
+            if (cover == null) return CollectionIconLabel("image", title);
+            var thumb = new Image { Source = cover, Width = 34, Height = 34,
+                Margin = new Thickness(0, 0, 8, 0), Stretch = Stretch.UniformToFill };
+            DockPanel.SetDock(thumb, Dock.Left);
+            row.Children.Add(thumb);
+            row.Children.Add(Label(title, 12, FluentUi.Foreground));
+            System.Windows.Automation.AutomationProperties.SetName(row, title);
+            return row;
+        }
+
         private void RefreshCollections()
         {
             _refreshing = true;
@@ -336,9 +471,17 @@ namespace AppShelf
                 {
                     ListBoxItem row = new ListBoxItem
                     {
-                        Content = collection.Name, Tag = collection.Id,
+                        Content = CollectionIconLabel(TemplateIcon(collection.Template), collection.Name), Tag = collection.Id,
                         Padding = new Thickness(7, 9, 7, 9)
                     };
+                    if (_canSave)
+                    {
+                        var menu = new ContextMenu();
+                        AddCollectionAction(menu, UiLanguage.T("Изменить", "Edit"), delegate { _collectionsList.SelectedItem = row; EditCollection(false); });
+                        AddCollectionAction(menu, UiLanguage.T("Поля", "Fields"), delegate { _collectionsList.SelectedItem = row; ManageFields(); });
+                        AddCollectionAction(menu, UiLanguage.T("Удалить", "Delete"), delegate { _collectionsList.SelectedItem = row; DeleteCollection(); });
+                        row.ContextMenu = menu;
+                    }
                     _collectionsList.Items.Add(row);
                     if (collection.Id == _selectedCollectionId) _collectionsList.SelectedItem = row;
                 }
@@ -394,8 +537,15 @@ namespace AppShelf
                     string text = entry.Completed ? "✓ " + entry.Title : entry.Title;
                     ListBoxItem row = new ListBoxItem
                     {
-                        Content = text, Tag = entry.Id, Padding = new Thickness(8, 9, 8, 9)
+                        Content = EntryListContent(entry, text), Tag = entry.Id, Padding = new Thickness(8, 9, 8, 9)
                     };
+                    if (_canSave)
+                    {
+                        var menu = new ContextMenu();
+                        AddCollectionAction(menu, UiLanguage.T("Изменить", "Edit"), delegate { _entriesList.SelectedItem = row; EditEntry(false); });
+                        AddCollectionAction(menu, UiLanguage.T("Удалить", "Delete"), delegate { _entriesList.SelectedItem = row; DeleteEntry(); });
+                        row.ContextMenu = menu;
+                    }
                     _entriesList.Items.Add(row);
                     if (entry.Id == _selectedEntryId) _entriesList.SelectedItem = row;
                 }
@@ -407,9 +557,9 @@ namespace AppShelf
             finally { _refreshing = false; }
             _entryHeading.Text = collection == null ? UiLanguage.T("Записи", "Entries") : collection.Name + " · " + entries.Count;
             bool canEditGroup = _canSave && collection != null;
-            _editCollection.IsEnabled = canEditGroup;
-            _fieldsButton.IsEnabled = canEditGroup;
-            _deleteCollection.IsEnabled = canEditGroup;
+
+
+
             _exportCollections.IsEnabled = collection != null;
             _addEntry.IsEnabled = canEditGroup;
             _choose.IsEnabled = entries.Count > 0;
@@ -422,6 +572,25 @@ namespace AppShelf
             TextBlock text = Label(value, size, foreground);
             text.Margin = margin;
             _details.Children.Add(text);
+        }
+
+        private Button CollectionLinkButton(string address)
+        {
+            var button = ActionButton(UiLanguage.T("Открыть ссылку", "Open link"), false);
+            button.HorizontalAlignment = HorizontalAlignment.Left;
+            button.ToolTip = address;
+            button.Click += delegate
+            {
+                if (!IsValidWebAddress(address)) return;
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(address) { UseShellExecute = true }); }
+                catch (Exception error)
+                {
+                    ConfigStore.Log(error);
+                    MessageBox.Show(this, UiLanguage.T("Не удалось открыть ссылку: ", "Could not open link: ") + error.Message,
+                        "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            };
+            return button;
         }
 
         private void RefreshDetails()
@@ -486,37 +655,31 @@ namespace AppShelf
                     DetailText(entry.Description, 12, FluentUi.Foreground,
                         new Thickness(0, 12, 0, 3));
                 if (!String.IsNullOrWhiteSpace(entry.SourceUrl))
-                {
-                    Button openProduct = ActionButton(UiLanguage.T("Открыть ссылку на товар", "Open product link"), false);
-                    openProduct.HorizontalAlignment = HorizontalAlignment.Left;
-                    openProduct.ToolTip = entry.SourceUrl;
-                    string productAddress = entry.SourceUrl;
-                    openProduct.Click += delegate
-                    {
-                        try
-                        {
-                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
-                                productAddress) { UseShellExecute = true });
-                        }
-                        catch (Exception error)
-                        {
-                            ConfigStore.Log(error);
-                            MessageBox.Show(this, UiLanguage.T("Не удалось открыть ссылку: ", "Could not open link: ") + error.Message,
-                                "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
-                        }
-                    };
-                    _details.Children.Add(openProduct);
-                }
+                    _details.Children.Add(CollectionLinkButton(entry.SourceUrl));
                 if (entry.Tags.Count > 0)
-                    DetailText(UiLanguage.T("Теги: ", "Tags: ") + String.Join(", ", entry.Tags.ToArray()), 11,
-                        FluentUi.Secondary, new Thickness(0, 11, 0, 8));
+                {
+                    var badges = new WrapPanel { Margin = new Thickness(0, 10, 0, 5) };
+                    foreach (string tag in entry.Tags)
+                    {
+                        badges.Children.Add(new Border
+                        {
+                            Background = FluentUi.SurfaceRaised, CornerRadius = new CornerRadius(8),
+                            Margin = new Thickness(0, 0, 5, 5), Padding = new Thickness(8, 2, 8, 2),
+                            Child = Label(tag, 11, FluentUi.Secondary)
+                        });
+                    }
+                    _details.Children.Add(badges);
+                }
                 foreach (CollectionField field in collection.Fields)
                 {
                     CollectionValue value = entry.Values.Find(delegate(CollectionValue fieldValue)
                     { return fieldValue.Key == field.Key; });
                     if (value == null || String.IsNullOrWhiteSpace(value.Value)) continue;
                     DetailText(field.Name, 11, FluentUi.Secondary, new Thickness(0, 12, 0, 3));
-                    DetailText(value.Value, 12, FluentUi.Foreground, new Thickness(0));
+                    if (field.Type == "url" && IsValidWebAddress(value.Value))
+                        _details.Children.Add(CollectionLinkButton(value.Value));
+                    else
+                        DetailText(value.Value, 12, FluentUi.Foreground, new Thickness(0));
                 }
                 if (entry.History.Count > 0)
                 {
@@ -564,29 +727,28 @@ namespace AppShelf
             TextBox name = Input(existing == null ? "" : existing.Name, false);
             name.MaxLength = 120;
             FormRow(body, UiLanguage.T("Название подборки", "Collection name"), name);
-            ComboBox template = new ComboBox { MinHeight = 35 };
-            foreach (CollectionTemplate option in CollectionTemplates.All)
-                template.Items.Add(new ComboBoxItem { Content = option.Title, Tag = option.Key });
-            template.SelectedIndex = 0;
-            if (existing != null)
-            {
-                for (int i = 0; i < template.Items.Count; i++)
-                    if ((string)((ComboBoxItem)template.Items[i]).Tag == existing.Template)
-                        template.SelectedIndex = i;
-                template.IsEnabled = false; // Changing a template must not discard user fields/values.
-            }
-            FormRow(body, UiLanguage.T("Шаблон (создаёт поля, но не записи)", "Template (creates fields, not entries)"), template);
+            string templateKey = existing == null ? CollectionTemplates.All[0].Key : existing.Template;
             TextBox confirmation = Input(existing == null
                 ? CollectionTemplates.All[0].Confirmation : existing.ConfirmationLabel, false);
             confirmation.MaxLength = 60;
-            FormRow(body, UiLanguage.T("Название действия подтверждения", "Confirmation action name"), confirmation);
             if (isNew)
-                template.SelectionChanged += delegate
+            {
+                var templates = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
+                foreach (CollectionTemplate option in CollectionTemplates.All)
                 {
-                    ComboBoxItem option = template.SelectedItem as ComboBoxItem;
-                    if (option != null) confirmation.Text =
-                        CollectionTemplates.Find((string)option.Tag).Confirmation;
-                };
+                    var radio = new RadioButton
+                    {
+                        Content = CollectionIconLabel(TemplateIcon(option.Key), option.Title),
+                        GroupName = "CollectionTemplate", MinHeight = 46, Margin = new Thickness(3),
+                        Padding = new Thickness(7), IsChecked = option.Key == templateKey,
+                        ToolTip = option.Title
+                    };
+                    radio.Checked += delegate { templateKey = option.Key; confirmation.Text = option.Confirmation; };
+                    templates.Children.Add(radio);
+                }
+                FormRow(body, UiLanguage.T("Шаблон", "Template"), templates);
+            }
+            FormRow(body, UiLanguage.T("Название действия подтверждения", "Confirmation action name"), confirmation);
             TextBlock error = Label("", 11, FluentUi.Amber);
             error.Margin = new Thickness(0, 9, 0, 0);
             body.Children.Add(error);
@@ -603,7 +765,7 @@ namespace AppShelf
                 CollectionDefinition target;
                 if (isNew)
                 {
-                    string key = (string)((ComboBoxItem)template.SelectedItem).Tag;
+                    string key = templateKey;
                     target = CollectionTemplates.Create(key, name.Text.Trim());
                     pending.Collections.Add(target);
                 }
@@ -680,6 +842,17 @@ namespace AppShelf
             return dialog.ShowDialog() == true;
         }
 
+        private static UIElement FieldRowTitle(CollectionField field, string kind)
+        {
+            var panel = new StackPanel();
+            panel.Children.Add(CollectionIconLabel(field.Type == "url" ? "link" :
+                field.Type == "multiline" ? "align-left" : "type", field.Name));
+            var typeLabel = Label(kind, 11, FluentUi.Secondary);
+            typeLabel.Margin = new Thickness(22, 2, 0, 0);
+            panel.Children.Add(typeLabel);
+            return panel;
+        }
+
         private void ManageFields()
         {
             CollectionDefinition original = CurrentCollection();
@@ -718,7 +891,7 @@ namespace AppShelf
                         field.Type == "multiline" ? UiLanguage.T("Многострочный текст", "Multiline text") : UiLanguage.T("Текст", "Text");
                     ListBoxItem row = new ListBoxItem
                     {
-                        Content = field.Name + " · " + kind, Tag = field.Key,
+                        Content = FieldRowTitle(field, kind), Tag = field.Key,
                         Padding = new Thickness(8, 9, 8, 9)
                     };
                     list.Items.Add(row);
@@ -760,6 +933,14 @@ namespace AppShelf
                 refresh(field.Key);
             };
             fieldActions.Children.Add(edit);
+            list.MouseDoubleClick += delegate(object sender, MouseButtonEventArgs e)
+            {
+                var row = ItemsControl.ContainerFromElement(list, e.OriginalSource as DependencyObject) as ListBoxItem;
+                if (row == null || e.ChangedButton != MouseButton.Left) return;
+                list.SelectedItem = row;
+                edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                e.Handled = true;
+            };
             Button remove = ActionButton(UiLanguage.T("Удалить", "Delete"), false);
             remove.Click += delegate
             {
@@ -1116,12 +1297,44 @@ namespace AppShelf
             FormRow(fields, UiLanguage.T("Название", "Name"), title);
             TextBox productUrl = Input(existing == null ? "" : existing.SourceUrl, false);
             productUrl.MaxLength = 2048;
-            FormRow(fields, UiLanguage.T("Ссылка на товар (необязательно)", "Product link (optional)"), productUrl);
+
             TextBox description = Input(existing == null ? "" : existing.Description, true);
             description.MaxLength = 5000;
             FormRow(fields, UiLanguage.T("Описание (необязательно)", "Description (optional)"), description);
             TextBox tags = Input(existing == null ? "" : String.Join(", ", existing.Tags.ToArray()), false);
-            FormRow(fields, UiLanguage.T("Теги (через запятую)", "Tags (comma-separated)"), tags);
+            var shortFields = new Grid();
+            shortFields.ColumnDefinitions.Add(new ColumnDefinition());
+            shortFields.ColumnDefinitions.Add(new ColumnDefinition());
+            var linkForm = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
+            var tagForm = new StackPanel { Margin = new Thickness(6, 0, 0, 0) };
+            FormRow(linkForm, UiLanguage.T("Ссылка (необязательно)", "Link (optional)"), productUrl);
+            FormRow(tagForm, UiLanguage.T("Теги (через запятую)", "Tags (comma-separated)"), tags);
+            Grid.SetColumn(tagForm, 1);
+            shortFields.Children.Add(linkForm);
+            shortFields.Children.Add(tagForm);
+            fields.Children.Add(shortFields);
+            shortFields.SizeChanged += delegate
+            {
+                bool compact = shortFields.ActualWidth < 410;
+                if (shortFields.RowDefinitions.Count == 0)
+                {
+                    shortFields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    shortFields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                }
+                Grid.SetColumn(tagForm, compact ? 0 : 1);
+                Grid.SetRow(tagForm, compact ? 1 : 0);
+                Grid.SetColumnSpan(linkForm, compact ? 2 : 1);
+                Grid.SetColumnSpan(tagForm, compact ? 2 : 1);
+                linkForm.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 6, 0);
+                tagForm.Margin = compact ? new Thickness(0) : new Thickness(6, 0, 0, 0);
+            };
+            if (collection.Fields.Count > 0)
+            {
+                var extraHeading = Label(UiLanguage.T("Поля подборки", "Collection fields"), 14, FluentUi.Foreground);
+                extraHeading.Margin = new Thickness(0, 13, 0, 0);
+                extraHeading.FontWeight = FontWeights.SemiBold;
+                fields.Children.Add(extraHeading);
+            }
             Dictionary<string, TextBox> values = new Dictionary<string, TextBox>(StringComparer.Ordinal);
             foreach (CollectionField field in collection.Fields)
             {
@@ -1140,7 +1353,11 @@ namespace AppShelf
                 ? UiLanguage.T("Сейчас используется сохранённая обложка.", "Currently using the saved cover.")
                 : UiLanguage.T("Обложка не выбрана.", "No cover selected."), 11, FluentUi.Secondary);
             coverStatus.Margin = new Thickness(0, 6, 0, 10);
-            FormRow(fields, UiLanguage.T("Обложка записи (необязательно)", "Entry cover (optional)"), coverStatus);
+            var coverDisplay = new StackPanel();
+            coverDisplay.Children.Add(EntryListContent(existing ?? new CollectionEntry(),
+                UiLanguage.T("Предпросмотр обложки", "Cover preview")));
+            coverDisplay.Children.Add(coverStatus);
+            FormRow(fields, UiLanguage.T("Обложка записи (необязательно)", "Entry cover (optional)"), coverDisplay);
             WrapPanel coverButtons = new WrapPanel();
             fields.Children.Add(coverButtons);
             Button coverFile = ActionButton(UiLanguage.T("Выбрать файл…", "Select file…"), false);
@@ -1156,7 +1373,7 @@ namespace AppShelf
                 coverStatus.Text = UiLanguage.T("Новая обложка из файла: ", "New cover from file: ") + Path.GetFileName(picker.FileName);
             };
             coverButtons.Children.Add(coverFile);
-            Button coverUrl = ActionButton(UiLanguage.T("По ссылке…", "From link…"), false);
+            Button coverUrl = ActionButton(UiLanguage.T("Загрузить по ссылке…", "Load from link…"), false);
             coverUrl.Click += delegate
             {
                 Window addressDialog = Dialog(dialog, UiLanguage.T("Обложка по ссылке", "Cover from link"), 470, 300);
@@ -1199,15 +1416,18 @@ namespace AppShelf
                 coverChoice = "remove"; coverSource = null;
                 coverStatus.Text = UiLanguage.T("Обложка будет удалена из записи после сохранения.", "The cover will be removed from the entry after saving.");
             };
+            clearCover.Visibility = existing != null && !String.IsNullOrEmpty(existing.CoverFile)
+                ? Visibility.Visible : Visibility.Collapsed;
             coverButtons.Children.Add(clearCover);
 
-            Button pasteProduct = ActionButton(UiLanguage.T("Из скопированного текста…", "From copied text…"), false);
-            TextBlock fillStatus = Label(UiLanguage.T("Выдели на странице товара название, цену и описание, ", "Select the product name, price and description on the webpage, ") +
+            Button pasteProduct = ActionButton(UiLanguage.T("Заполнить из скопированного текста…", "From copied text…"), false);
+            TextBlock fillStatus = Label(UiLanguage.T("Выдели на странице нужное название и описание, ", "Select the relevant name and description on the webpage, ") +
                 UiLanguage.T("нажми Ctrl+C и открой импорт. Сайт из приложения не запрашивается.", "press Ctrl+C and open import. The app does not request the website."), 11,
                 FluentUi.Secondary);
             fillStatus.Margin = new Thickness(0, 5, 0, 10);
-            fields.Children.Add(pasteProduct);
-            fields.Children.Add(fillStatus);
+            pasteProduct.Content = CollectionIconLabel("clipboard-paste", UiLanguage.T("Заполнить из скопированного текста…", "Fill from copied text…"));
+            fields.Children.Insert(0, pasteProduct);
+            fields.Children.Insert(1, fillStatus);
             pasteProduct.Click += delegate
             {
                 Window pasted = Dialog(dialog, UiLanguage.T("Импорт из текста страницы", "Import from page text"), 620, 660);
@@ -1226,7 +1446,7 @@ namespace AppShelf
                 StackPanel pasteForm = new StackPanel();
                 pasteScroll.Content = pasteForm;
                 TextBlock howTo = Label(
-                    UiLanguage.T("1. Открой товар в браузере и выдели название, цену и описание. ", "1. Open the product in your browser and select its name, price and description. ") +
+                    UiLanguage.T("1. Открой страницу в браузере и выдели нужный текст. ", "1. Open the page in your browser and select the relevant text. ") +
                     UiLanguage.T("2. Скопируй выделение (Ctrl+C). 3. Вставь сюда и нажми «Распознать». ", "2. Copy the selection (Ctrl+C). 3. Paste it here and click Recognize. ") +
                     UiLanguage.T("4. Исправь предложенные данные и нажми «Применить».", "4. Correct the suggested values and click Apply."), 12, FluentUi.Secondary);
                 howTo.Margin = new Thickness(0, 0, 0, 10);
@@ -1413,7 +1633,7 @@ namespace AppShelf
                     (productUrl.Text.Trim().Length > 2048 ||
                      !IsValidWebAddress(productUrl.Text.Trim())))
                 {
-                    error.Text = UiLanguage.T("Ссылка на товар должна быть полным адресом HTTP(S).", "The product link must be a complete HTTP(S) address.");
+                    error.Text = UiLanguage.T("Ссылка должна быть полным адресом HTTP(S).", "The link must be a complete HTTP(S) address.");
                     return;
                 }
                 List<string> uniqueTags = new List<string>();

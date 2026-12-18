@@ -4302,6 +4302,7 @@ namespace AppShelf
             if (_panelAddButton != null)
                 _panelAddButton.Background = PanelBackdrop(AccentBrush, 84 + opacity * 0.16);
             if (_panelMoreButton != null) _panelMoreButton.Background = _panelButtonBackdrop;
+            if (_footerMuteButton != null) _footerMuteButton.Background = _panelButtonBackdrop;
             if (_panelSearchButton != null) _panelSearchButton.Background = _panelButtonBackdrop;
             // Individual plates do not paint over the shared footer background.
             // Keep text legible at low contrast without overriding that background.
@@ -4482,7 +4483,7 @@ namespace AppShelf
             // from the input and menu actions.
             Border searchCard = new Border
             {
-                MinWidth = 80, Height = 35,
+                MaxWidth = 280, Height = 35, HorizontalAlignment = HorizontalAlignment.Right,
                 Visibility = Visibility.Collapsed, Background = TileBrush,
                 BorderBrush = StrokeBrush,
                 BorderThickness = new Thickness(1),
@@ -4494,8 +4495,25 @@ namespace AppShelf
             searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
             searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             searchCard.Child = searchGrid;
-            Grid.SetColumn(searchCard, 2);
-            commandRow.Children.Add(searchCard);
+            // Give the entire middle cell a stable layout, but reserve only its
+            // rightmost 290 DIP for search, even with the editor collapsed.
+            // Blank space left of that reservation is not an input surface.
+            Grid middleHeader = new Grid { Name = "MainHeaderMiddle" };
+            Grid.SetColumn(middleHeader, 2);
+            commandRow.Children.Add(middleHeader);
+            Grid searchClip = new Grid
+            {
+                Name = "MainHeaderSearchReservation", MaxWidth = 290, Height = 35,
+                HorizontalAlignment = HorizontalAlignment.Right, ClipToBounds = true
+            };
+            searchClip.SetBinding(FrameworkElement.WidthProperty,
+                new System.Windows.Data.Binding("ActualWidth") { Source = middleHeader });
+            middleHeader.Children.Add(searchClip);
+            searchCard.Width = 280;
+            searchCard.SetBinding(FrameworkElement.MaxWidthProperty,
+                new System.Windows.Data.Binding("ActualWidth") { Source = searchClip });
+            searchClip.Children.Add(searchCard);
+            searchCard.RenderTransform = new TranslateTransform();
             FrameworkElement searchIcon = FluentUi.MenuGlyph("search");
             searchIcon.HorizontalAlignment = HorizontalAlignment.Center;
             searchIcon.VerticalAlignment = VerticalAlignment.Center;
@@ -4536,9 +4554,20 @@ namespace AppShelf
             _panelSearchButton.Height = 35;
             _panelSearchButton.Padding = new Thickness(0);
             _panelSearchButton.Margin = new Thickness(0, 0, 8, 0);
-            _panelSearchButton.Click += delegate { SetMainSearchOpen(_panelSearchCard.Visibility != Visibility.Visible); };
+            _panelSearchButton.Click += delegate { SetMainSearchOpen(!_mainSearchOpen); };
             UpdateMainSearchButton(false);
             rightCommands.Children.Add(_panelSearchButton);
+            _footerMuteButton = ActionButton("", false);
+            _footerMuteButton.Tag = "NotificationMute";
+            _footerMuteButton.Width = 34;
+            _footerMuteButton.MinHeight = 35;
+            _footerMuteButton.Height = 35;
+            _footerMuteButton.Padding = new Thickness(5, 4, 5, 4);
+            _footerMuteButton.Margin = new Thickness(0, 0, 8, 0);
+            _footerMuteButton.VerticalAlignment = VerticalAlignment.Top;
+            _footerMuteButton.Click += delegate { SetNotificationsMuted(!_notificationsMuted); };
+            RefreshNotificationMuteControls();
+            rightCommands.Children.Add(_footerMuteButton);
             rightCommands.Children.Add(more);
             Grid.SetColumn(rightCommands, 3);
             commandRow.Children.Add(rightCommands);
@@ -4851,21 +4880,57 @@ namespace AppShelf
             System.Windows.Automation.AutomationProperties.SetName(_panelSearchButton, name);
         }
 
+        private bool _mainSearchOpen;
+        private int _mainSearchAnimationGeneration;
         private void SetMainSearchOpen(bool open)
         {
             if (_search == null || _panelSearchCard == null || _panelSearchButton == null) return;
-            _panelSearchCard.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            UpdateMainSearchButton(open);
+            if (_mainSearchOpen == open)
+            {
+                if (open) _search.Focus();
+                return;
+            }
+            _mainSearchOpen = open;
+            int generation = ++_mainSearchAnimationGeneration;
+            TranslateTransform slide = (TranslateTransform)_panelSearchCard.RenderTransform;
+            double offset = slide.X;
+            bool openingFromHidden = open && _panelSearchCard.Visibility != Visibility.Visible;
             if (open)
             {
+                _panelSearchCard.Visibility = Visibility.Visible;
+                _panelSearchCard.IsHitTestVisible = true;
+                _panelSearchCard.UpdateLayout();
                 _search.Focus();
                 _search.SelectAll();
             }
             else
             {
+                _panelSearchCard.IsHitTestVisible = false;
                 _search.Clear();
                 _panelSearchButton.Focus();
             }
+            UpdateMainSearchButton(open);
+            double travel = _panelSearchCard.ActualWidth + _panelSearchCard.Margin.Right;
+            double target = open ? 0 : travel;
+            slide.BeginAnimation(TranslateTransform.XProperty, null);
+            slide.X = target;
+            if (!SystemParameters.ClientAreaAnimation || travel <= 10)
+            {
+                if (!open) _panelSearchCard.Visibility = Visibility.Collapsed;
+                return;
+            }
+            var animation = new System.Windows.Media.Animation.DoubleAnimation(openingFromHidden ? travel : offset,
+                target, TimeSpan.FromMilliseconds(185))
+            {
+                EasingFunction = new System.Windows.Media.Animation.CubicEase
+                { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut },
+                FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop
+            };
+            if (!open) animation.Completed += delegate
+            {
+                if (generation == _mainSearchAnimationGeneration) _panelSearchCard.Visibility = Visibility.Collapsed;
+            };
+            slide.BeginAnimation(TranslateTransform.XProperty, animation);
         }
 
         private void OnKeyDown(object sender, KeyEventArgs e)
@@ -4876,7 +4941,7 @@ namespace AppShelf
                 if (!e.IsRepeat) ToggleShelfFullscreen();
                 return;
             }
-            if (e.Key == Key.Escape && _panelSearchCard != null && _panelSearchCard.Visibility == Visibility.Visible)
+            if (e.Key == Key.Escape && _mainSearchOpen)
             {
                 SetMainSearchOpen(false);
                 e.Handled = true;
@@ -6034,25 +6099,9 @@ namespace AppShelf
                 overflowMenu.IsOpen = true;
             };
             _bottomCompactItems = adaptive;
-            // The mute command is not a configurable indicator. Reserve its
-            // compact slot before measuring the adaptive strip, so it stays
-            // accessible when other indicators overflow.
             DockPanel footerRow = new DockPanel { LastChildFill = true };
             _bottomIndicatorRow = footerRow;
             FluentUi.ApplyMainFooterReadability(footerRow, NormalizeBottomPanelOpacity(_config.BottomPanelOpacity) < 65);
-            _footerMuteButton = ActionButton("", false);
-            FluentUi.ApplyMainFooterButton(_footerMuteButton);
-            _footerMuteButton.Tag = "NotificationMute";
-            _footerMuteButton.Width = 34;
-            _footerMuteButton.MinHeight = BottomIndicatorHeight;
-            _footerMuteButton.Height = BottomIndicatorHeight;
-            _footerMuteButton.Padding = new Thickness(5, 4, 5, 4);
-            _footerMuteButton.Margin = new Thickness(8, 0, 0, 0);
-            _footerMuteButton.VerticalAlignment = VerticalAlignment.Top;
-            _footerMuteButton.Click += delegate { SetNotificationsMuted(!_notificationsMuted); };
-            RefreshNotificationMuteControls();
-            DockPanel.SetDock(_footerMuteButton, Dock.Right);
-            footerRow.Children.Add(_footerMuteButton);
             footerRow.Children.Add(adaptive);
             _bottomPanelLayout.Children.Add(footerRow);
 

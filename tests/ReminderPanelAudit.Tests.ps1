@@ -1692,12 +1692,22 @@ public static class IndependentAudit
             Assert(strip.ActualHeight <= 40.5, "Adaptive footer wrapped");
             Button mute = (Button)Get(w, "_footerMuteButton");
             Assert(mute != null && mute.IsVisible && mute.IsEnabled, "Mute must remain accessible at all widths");
-            Rect muteBounds = mute.TransformToAncestor(border).TransformBounds(new Rect(mute.RenderSize));
-            Rect stripBounds = strip.TransformToAncestor(border).TransformBounds(new Rect(strip.RenderSize));
-            Assert(muteBounds.Left >= -0.5 && muteBounds.Right <= border.ActualWidth + 0.5 &&
-                muteBounds.Top >= -0.5 && muteBounds.Bottom <= border.ActualHeight + 0.5 &&
-                stripBounds.Right <= muteBounds.Left + 0.5 && border.ActualHeight <= 42.5,
-                "Mute clipped, overlapping indicators or expanding footer");
+            Border header = (Border)Get(w, "_headerBorder");
+            Rect muteBounds = mute.TransformToAncestor(content).TransformBounds(new Rect(mute.RenderSize));
+            Rect topBounds = header.TransformToAncestor(content).TransformBounds(new Rect(header.RenderSize));
+            Rect stripBounds = strip.TransformToAncestor(content).TransformBounds(new Rect(strip.RenderSize));
+            Button searchToggle = (Button)Get(w, "_panelSearchButton");
+            Button moreButton = (Button)Get(w, "_panelMoreButton");
+            Rect searchBounds = searchToggle.TransformToAncestor(content).TransformBounds(new Rect(searchToggle.RenderSize));
+            Rect moreBounds = moreButton.TransformToAncestor(content).TransformBounds(new Rect(moreButton.RenderSize));
+            Assert(muteBounds.Left >= topBounds.Left - 0.5 && muteBounds.Right <= topBounds.Right + 0.5 &&
+                muteBounds.Top >= topBounds.Top - 0.5 && muteBounds.Bottom <= topBounds.Bottom + 0.5 &&
+                searchBounds.Right <= muteBounds.Left + 0.5 && muteBounds.Right <= moreBounds.Left + 0.5 &&
+                muteBounds.Bottom <= stripBounds.Top + 0.5,
+                "Mute clipped or overlapping header actions or footer indicators");
+            Assert(Math.Abs(stripBounds.Left - r.Left) <= 0.5 &&
+                Math.Abs(stripBounds.Right - r.Right) <= 0.5 && border.ActualHeight <= 42.5,
+                "Adaptive indicators must use the full available footer without expanding its height");
             List<FrameworkElement> cards = FooterCards(w);
             string expectedKeys = mode == "compact" ? "reminders,timers,weather" :
                 mode == "categories" ? "weather,timers,reminders" : "weather,timers,rdp,reminders";

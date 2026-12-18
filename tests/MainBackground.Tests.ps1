@@ -184,7 +184,7 @@ public static class BackgroundTests
             input.Background == Brushes.Transparent && search.Opacity == 1 &&
             Math.Abs(search.Background.Opacity - (0.72 + percent * 0.0028)) < 0.0001,
             "The search background must fade without fading text or caret");
-        foreach (string field in new string[] { "_panelAddButton", "_panelMoreButton", "_panelSearchButton" })
+        foreach (string field in new string[] { "_panelAddButton", "_panelMoreButton", "_panelSearchButton", "_footerMuteButton" })
         {
             Button button = (Button)Get(w, field);
             double expected = field == "_panelAddButton" ? (0.84 + percent * 0.0016) : (0.80 + percent * 0.002);
@@ -194,12 +194,13 @@ public static class BackgroundTests
         Panel strip = (Panel)Get(w, "_bottomCompactItems");
         Button mute = (Button)Get(w, "_footerMuteButton");
         w.UpdateLayout();
-        Point muteTop = mute.TranslatePoint(new Point(0, 0), bottom);
-        double muteBottom = bottom.ActualHeight - muteTop.Y - mute.ActualHeight;
-        Assert(Math.Abs(muteTop.Y - 5) < 0.1 && Math.Abs(muteBottom - 5) < 0.1 &&
-            Math.Abs(mute.ActualHeight - 32) < 0.1 &&
-            ((Border)Get(w, "_monitorBorder")).Padding.Bottom == 0,
-            "Footer must have equal five-DIP insets and preserve indicator height");
+        Button searchButton = (Button)Get(w, "_panelSearchButton");
+        Button moreButton = (Button)Get(w, "_panelMoreButton");
+        Assert(Object.ReferenceEquals(mute.Parent, searchButton.Parent) &&
+            Object.ReferenceEquals(mute.Parent, moreButton.Parent) &&
+            ((Panel)Get(w, "_bottomIndicatorRow")).Children.Count == 1 &&
+            ((Panel)Get(w, "_bottomIndicatorRow")).Children[0] == strip,
+            "Mute must share the upper command row and consume no footer space");
         foreach (UIElement element in strip.Children)
         {
             Button button = element as Button;
@@ -208,11 +209,11 @@ public static class BackgroundTests
                     button.BorderThickness == new Thickness(0) && button.Background == Brushes.Transparent,
                     "Main footer indicators must use the shared backdrop without individual frames");
         }
-        Assert(mute.Background == Brushes.Transparent && mute.BorderThickness == new Thickness(0),
-            "Notification mute must use the shared backdrop");
-        FrameworkElement ink = (FrameworkElement)mute.Content;
-        Assert((ink.Effect != null) == (percent < 65),
-            "Readability effect must follow only low opacity and not change the backdrop");
+        Panel footerRow = (Panel)Get(w, "_bottomIndicatorRow");
+        TextBlock ink = Controls<TextBlock>(strip).Find(t => t.IsVisible);
+        Assert(ink != null && (ink.Effect != null) == (percent < 65) &&
+            footerRow.Resources.Contains(typeof(TextBlock)) == (percent < 65),
+            "Actual footer indicator ink must follow low-opacity readability");
         Assert(FluentUi.Surface.Opacity == 1 && FluentUi.SurfaceRaised.Opacity == 1,
             "Panel preview changed a shared brush");
     }
@@ -358,6 +359,16 @@ public static class BackgroundTests
     }
 
 
+    private static void WaitSearchMotion()
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(280);
+        while (DateTime.UtcNow < deadline)
+        {
+            System.Threading.Thread.Sleep(10);
+            Drain();
+        }
+    }
+
     private static void CheckMainSearchAndFooter(string preset, string locale)
     {
         Seed(preset);
@@ -419,27 +430,39 @@ public static class BackgroundTests
             pluginAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
             Assert(calls == 1 && plugin.CaptureIndicators().Count == 1, "Flattening lost plugin action or persistence");
             if (locale == UiLanguage.Russian) MainUiProof(Content(w), "main-footer-closed");
+            Grid reservation = (Grid)search.Parent;
+            Grid middle = (Grid)reservation.Parent;
+            double freeWidth = middle.ActualWidth - reservation.ActualWidth;
+            Assert(Math.Abs(reservation.ActualWidth - 290) < 0.5 && freeWidth > 80,
+                "Wide header did not retain a distinct search reservation and central free space");
+            double toggleLeft = toggle.TranslatePoint(new Point(), Content(w)).X;
 
-            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); WaitSearchMotion();
             Assert(search.IsVisible && input.IsKeyboardFocusWithin, "Opening search did not focus the input");
+            Assert(Math.Abs(toggle.TranslatePoint(new Point(), Content(w)).X - toggleLeft) < 0.5 &&
+                Math.Abs(middle.ActualWidth - reservation.ActualWidth - freeWidth) < 0.5,
+                "Opening search moved the controls or occupied the central free space");
             input.Text = "beta"; Drain();
             Assert(Controls<Button>(tiles).FindAll(b => b.Tag is AppItem).Count == 1, "Existing query did not filter tiles");
             if (locale == UiLanguage.Russian) MainUiProof(Content(w), "main-search-expanded");
             KeyEventArgs esc = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Escape);
             esc.RoutedEvent = Keyboard.PreviewKeyDownEvent;
-            input.RaiseEvent(esc); Drain();
+            input.RaiseEvent(esc); WaitSearchMotion();
             Assert(esc.Handled && search.Visibility == Visibility.Collapsed && input.Text.Length == 0 &&
                 toggle.IsKeyboardFocusWithin && Controls<Button>(tiles).FindAll(b => b.Tag is AppItem).Count == 2,
                 "Escape did not collapse, clear and restore focus/tiles");
 
             w.Width = w.MinWidth;
-            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); WaitSearchMotion();
             Assert(search.IsVisible && input.IsKeyboardFocusWithin &&
                 search.TranslatePoint(new Point(search.ActualWidth, 0), Content(w)).X <= toggle.TranslatePoint(new Point(0, 0), Content(w)).X,
                 "Search overlaps its toggle at the supported minimum width");
+            Assert(reservation.ActualWidth <= middle.ActualWidth + 0.5 &&
+                Math.Abs(reservation.ActualWidth - Math.Min(290, middle.ActualWidth)) < 0.5,
+                "Search reservation did not shrink without overlapping left controls");
             if (locale == UiLanguage.English) MainUiProof(Content(w), "main-search-minimum-graphite");
             input.Text = "not present"; Drain();
-            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); WaitSearchMotion();
             Assert(search.Visibility == Visibility.Collapsed && input.Text.Length == 0, "Toggle close kept a stale query");
             Assert(Load().Items.Count == 2 && Load().BottomIndicatorOrder.Count == 2,
                 "Searching changed stored tiles or footer order");
