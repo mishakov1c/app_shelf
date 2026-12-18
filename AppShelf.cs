@@ -4640,6 +4640,22 @@ namespace AppShelf
             MenuItem configureMonitor = new MenuItem { Header = UiLanguage.T("Настроить раскладку для этого экрана", "Configure layout for this display"), Icon = FluentUi.MenuGlyph("monitor-check") };
             configureMonitor.Click += delegate { ConfigureCanvasMonitor(); };
             quick.Items.Add(configureMonitor);
+            string individualLayoutStatus = UiLanguage.T("Индивидуальная раскладка этого экрана активна", "Individual layout is active for this display");
+            var statusText = new FrameworkElementFactory(typeof(TextBlock));
+            statusText.SetValue(TextBlock.TextProperty, individualLayoutStatus);
+            statusText.SetValue(FrameworkElement.MarginProperty, new Thickness(12, 5, 8, 5));
+            statusText.SetValue(TextBlock.FontSizeProperty, 12d);
+            statusText.SetResourceReference(TextBlock.ForegroundProperty, "UiMenuMuted");
+            var layoutStatus = new Separator
+            {
+                Tag = "IndividualLayoutStatus",
+                Visibility = Visibility.Collapsed,
+                Focusable = false,
+                IsHitTestVisible = false,
+                Template = new ControlTemplate(typeof(Separator)) { VisualTree = statusText }
+            };
+            System.Windows.Automation.AutomationProperties.SetName(layoutStatus, individualLayoutStatus);
+            quick.Items.Add(layoutStatus);
             MenuItem resetCanvas = new MenuItem { Header = UiLanguage.T("Сбросить расположение групп", "Reset group layout"), Icon = FluentUi.MenuGlyph("rotate-ccw") };
             resetCanvas.Click += delegate
             {
@@ -4654,10 +4670,11 @@ namespace AppShelf
             quick.Items.Add(resetCanvas);
             quick.SubmenuOpened += delegate {
                 bool enabled = _canSave && _canvasBoard != null && (_search == null || String.IsNullOrWhiteSpace(_search.Text));
+                bool individual = HasCanvasMonitorLayout(_config);
                 resetCanvas.IsEnabled = enabled;
-                configureMonitor.IsEnabled = enabled && _canvasMonitorKey != null && !HasCanvasMonitorLayout(_config);
-                configureMonitor.Header = HasCanvasMonitorLayout(_config)
-                    ? UiLanguage.T("Индивидуальная раскладка этого экрана активна", "Individual layout is active for this display") : UiLanguage.T("Настроить раскладку для этого экрана", "Configure layout for this display");
+                configureMonitor.Visibility = individual ? Visibility.Collapsed : Visibility.Visible;
+                configureMonitor.IsEnabled = enabled && _canvasMonitorKey != null && !individual;
+                layoutStatus.Visibility = individual ? Visibility.Visible : Visibility.Collapsed;
             };
             _pinMenuItem = new MenuItem { Header = UiLanguage.T("Поверх остальных окон", "Always on top"),
                 IsCheckable = true, IsChecked = _config.AlwaysOnTop, Icon = FluentUi.MenuGlyph("pin") };
