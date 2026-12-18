@@ -439,13 +439,14 @@ public static class BackgroundTests
             foreach (Border dockedGroup in host.Children)
             {
                 var dockedHeader = (DockPanel)((Expander)dockedGroup.Child).Header;
-                var label = (TextBlock)dockedHeader.Children[1];
-                var countLabel = (TextBlock)dockedHeader.Children[0];
+                var label = (TextBlock)dockedHeader.Children[dockedHeader.Children.Count - 1];
+                var countLabel = Controls<TextBlock>(dockedHeader).Find(control =>
+                    Object.Equals(control.Tag, "MainHeaderGroupCount"));
                 Assert(label.TextWrapping == TextWrapping.NoWrap &&
                     label.TextTrimming == TextTrimming.CharacterEllipsis &&
                     Convert.ToString(label.ToolTip).StartsWith(label.Text, StringComparison.Ordinal) &&
                     System.Windows.Automation.AutomationProperties.GetName(label) == Convert.ToString(label.ToolTip) &&
-                    Object.Equals(countLabel.Tag, "MainHeaderGroupCount") && countLabel.Text == "1",
+                    countLabel != null && countLabel.Text == "1",
                     "Docked title must keep its complete accessible caption and a separate visible count");
                 Rect labelBounds = label.TransformToAncestor(dockedHeader).TransformBounds(new Rect(label.RenderSize));
                 Rect countBounds = countLabel.TransformToAncestor(dockedHeader).TransformBounds(new Rect(countLabel.RenderSize));
@@ -489,6 +490,49 @@ public static class BackgroundTests
             MainUiProof(Content(w), "main-top-center-groups-search-open");
             searchToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); WaitSearchMotion();
             Assert(!openSearchCard.IsVisible && input.Text.Length == 0, "Search did not close and clear beside docked groups");
+
+            var moveDocked = typeof(MainWindow).GetMethod("MoveMainHeaderGroup", Private);
+            var originalFirstCard = (Border)host.Children[0];
+            var originalSecondCard = (Border)host.Children[1];
+            Assert((bool)moveDocked.Invoke(w, new object[] { second, name, false }) &&
+                host.Children[0] == originalSecondCard && host.Children[1] == originalFirstCard &&
+                Load().MainHeaderGroups[0] == second, "Title-drop commit did not reorder the same docked cards");
+            Assert(!(bool)moveDocked.Invoke(w, new object[] { second, name, false }) &&
+                !(bool)moveDocked.Invoke(w, new object[] { second, "not a docked group", false }),
+                "No-op or invalid docked drops must not alter layout");
+            w.UpdateLayout(); Drain();
+
+            var grip = Controls<System.Windows.Controls.Primitives.Thumb>(originalFirstCard).Find(control =>
+                Object.Equals(control.Tag, "MainHeaderGroupResize"));
+            Assert(grip != null && grip.IsEnabled, "The real docked card has no resize handle");
+            double originalWidth = originalFirstCard.Width;
+            var resizeStart = new System.Windows.Controls.Primitives.DragStartedEventArgs(0, 0)
+            { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragStartedEvent };
+            grip.RaiseEvent(resizeStart);
+            grip.RaiseEvent(new System.Windows.Controls.Primitives.DragDeltaEventArgs(15, 0)
+            { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragDeltaEvent });
+            grip.RaiseEvent(new System.Windows.Controls.Primitives.DragDeltaEventArgs(20, 0)
+            { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragDeltaEvent });
+            grip.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(20, 0, false)
+            { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragCompletedEvent });
+            w.UpdateLayout(); Drain();
+            Assert(host.Children.Count == 2 && ((Border)host.Children[1]).Width == originalWidth + 20 &&
+                Load().MainHeaderWidths[name] == originalWidth + 20,
+                "Resize routed events failed to persist the precise, non-accumulated width");
+            Assert(Load().CanvasPositions[key].Width == 10, "Resize modified the saved body width");
+
+            var newGrip = Controls<System.Windows.Controls.Primitives.Thumb>((Border)host.Children[1]).Find(control =>
+                Object.Equals(control.Tag, "MainHeaderGroupResize"));
+            Assert(newGrip != null, "Resize handle missing after rebuild");
+            newGrip.RaiseEvent(new System.Windows.Controls.Primitives.DragStartedEventArgs(0, 0)
+            { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragStartedEvent });
+            newGrip.RaiseEvent(new System.Windows.Controls.Primitives.DragDeltaEventArgs(4000, 0)
+            { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragDeltaEvent });
+            newGrip.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(4000, 0, false)
+            { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragCompletedEvent });
+            Assert(Load().MainHeaderWidths[name] == originalWidth + 20 && host.Children.Count == 2,
+                "Invalid resize altered the saved docked width or displaced another group");
+            MainUiProof(Content(w), "main-top-center-groups-reordered-resized");
             Content(w).LayoutTransform = Transform.Identity;
             w.Width = w.MinWidth;
             Until(delegate { return host.Children.Count == 0; }, "narrow window fallback to body");
