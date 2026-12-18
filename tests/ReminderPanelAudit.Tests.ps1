@@ -2299,8 +2299,10 @@ public static class IndependentAudit
             var other=Item("bulk-other-series",true,"once",tuesday.AddHours(14)); other.Title=series.Title;
             var earlierToday=Item("bulk-keep-today",true,"once",monday.AddHours(8).AddMinutes(30));
             var overdue=Item("bulk-preserve-overdue",false,"once",monday.AddDays(-1).AddHours(15));
-            overdue.TaskSkipped=true; overdue.SkipReason="dayEnded";
+            overdue.TaskSkipped=true; overdue.TaskCompleted=false; overdue.SkipReason="dayEnded";
+            var originals=new[] { movedOut.Copy(),completed.Copy(),skipped.Copy(),other.Copy(),overdue.Copy() };
             doc.Reminders.AddRange(new[] { series,movedIn,movedOut,completed,skipped,other,earlierToday,overdue });
+            Assert(doc.Reminders.All(ReminderStore.IsValid),"Synthetic selected-day seed must be valid on durable reload");
             ReminderStore.Save(doc);
             Call(w,"UpdateReminderList"); Drain();
             var card=ReminderCard(ws);
@@ -2344,13 +2346,17 @@ public static class IndependentAudit
             weekCommand.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
             string warning; bool writable;
             var persisted=ReminderStore.Load(out warning,out writable);
-            Assert(writable&&persisted.Reminders.Count(x=>x.ParentId==series.Id&&x.TaskSkipped)==5&&
-                persisted.Reminders.Single(x=>x.Id==movedIn.Id).SkippedScheduledDueLocal==ReminderStore.ToValue(tuesday.AddHours(17).AddMinutes(30))&&
-                persisted.Reminders.Single(x=>x.Id==movedOut.Id).SameState(movedOut)&&
-                persisted.Reminders.Single(x=>x.Id==completed.Id).TaskCompleted==true&&
-                persisted.Reminders.Single(x=>x.Id==other.Id).Active&&
-                ReminderSyncSeries.Project(persisted.Reminders.Single(x=>x.Id==series.Id)).Encode()==rule,
-                "Future-day batch changed the rule, other series, a moved-out or a previously processed action");
+            Assert(writable,"Durable future-day batch could not be loaded: "+warning);
+            Assert(persisted.Reminders.Count(x=>x.ParentId==series.Id&&x.TaskSkipped)==5,
+                "Expected exactly four new skipped occurrences for the chosen future day");
+            Assert(persisted.Reminders.Single(x=>x.Id==movedIn.Id).SkippedScheduledDueLocal==
+                ReminderStore.ToValue(tuesday.AddHours(17).AddMinutes(30)),
+                "Moved-in occurrence lost its effective time or was not skipped");
+            foreach(var keep in originals)
+                Assert(persisted.Reminders.Single(x=>x.Id==keep.Id).SameState(keep),
+                    "The future-day batch modified a moved-out, earlier, closed or unrelated row: "+keep.Id);
+            Assert(ReminderSyncSeries.Project(persisted.Reminders.Single(x=>x.Id==series.Id)).Encode()==rule,
+                "Future-day skip modified the original recurrence rule");
             Assert(SelectedDayPlanMenu(reminders,earlier)!=null&&!SelectedDayPlanMenu(reminders,begin).Items.OfType<MenuItem>()
                 .Any(x=>AutomationProperties.GetAutomationId(x)=="plan-skip-day")&&
                 Controls<CheckBox>(card).Count==oldWidgetCount,
