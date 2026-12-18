@@ -1,0 +1,292 @@
+{
+  "schema": "shared-notice-golden-v1",
+  "clock": "seconds after test epoch",
+  "scope": {
+    "profile": "p",
+    "workspace": "w",
+    "generation": "g1",
+    "own": "self"
+  },
+  "results": {
+    "apply": "true only for accepted, effective, foreign unread delta",
+    "claim": "count actions and ordered nameCandidates (item IDs), batchId = first queued sequence",
+    "capture": "pass renderedBoardThrough from actual board; ack only foreground"
+  },
+  "cases": [
+    {
+      "name": "baseline-self-duplicate-and-capture-race",
+      "ops": [
+        {
+          "do": "apply",
+          "seq": 1,
+          "fingerprint": "base",
+          "actor": "other",
+          "list": "l1",
+          "kind": "add",
+          "item": "a",
+          "at": 0,
+          "want": false
+        },
+        {
+          "do": "finishBaseline"
+        },
+        {
+          "do": "apply",
+          "seq": 2,
+          "fingerprint": "self2",
+          "actor": "self",
+          "list": "l1",
+          "kind": "add",
+          "item": "b",
+          "at": 1,
+          "want": false
+        },
+        {
+          "do": "apply",
+          "seq": 3,
+          "fingerprint": "base",
+          "actor": "other",
+          "list": "l1",
+          "kind": "add",
+          "item": "a",
+          "at": 2,
+          "want": false
+        },
+        {
+          "do": "apply",
+          "seq": 4,
+          "fingerprint": "noop",
+          "actor": "other",
+          "list": "l1",
+          "kind": "none",
+          "at": 3,
+          "want": false
+        },
+        {
+          "do": "apply",
+          "seq": 5,
+          "fingerprint": "late",
+          "actor": "other",
+          "list": "l1",
+          "kind": "add",
+          "item": "c",
+          "at": 4,
+          "want": true
+        },
+        {
+          "do": "capture",
+          "id": "view",
+          "list": "l1",
+          "through": 5
+        },
+        {
+          "do": "apply",
+          "seq": 6,
+          "fingerprint": "race",
+          "actor": "other",
+          "list": "l1",
+          "kind": "add",
+          "item": "d",
+          "at": 5,
+          "want": true
+        },
+        {
+          "do": "ack",
+          "id": "view",
+          "foreground": true,
+          "want": false
+        },
+        {
+          "do": "unread",
+          "want": [
+            "l1"
+          ]
+        },
+        {
+          "do": "capture",
+          "id": "updated",
+          "list": "l1",
+          "through": 6
+        },
+        {
+          "do": "ack",
+          "id": "updated",
+          "foreground": true,
+          "want": true
+        },
+        {
+          "do": "unread",
+          "want": []
+        }
+      ]
+    },
+    {
+      "name": "debounce-restart-and-redaction",
+      "ops": [
+        {
+          "do": "finishBaseline"
+        },
+        {
+          "do": "apply",
+          "seq": 1,
+          "fingerprint": "add",
+          "actor": "other",
+          "list": "l1",
+          "kind": "add",
+          "item": "a",
+          "at": 10,
+          "want": true
+        },
+        {
+          "do": "apply",
+          "seq": 2,
+          "fingerprint": "edit",
+          "actor": "other",
+          "list": "l1",
+          "kind": "edit",
+          "item": "a",
+          "actions": [
+            "add",
+            "edit"
+          ],
+          "at": 49,
+          "want": true
+        },
+        {
+          "do": "restart"
+        },
+        {
+          "do": "claim",
+          "at": 54,
+          "accessible": [
+            "l1"
+          ],
+          "actions": [
+            "add",
+            "edit"
+          ],
+          "includeNames": true,
+          "want": []
+        },
+        {
+          "do": "claim",
+          "at": 55,
+          "accessible": [
+            "l1"
+          ],
+          "actions": [
+            "add",
+            "edit"
+          ],
+          "includeNames": false,
+          "want": [
+            {
+              "list": "l1",
+              "batchId": 1,
+              "counts": {
+                "add": 1,
+                "edit": 1
+              },
+              "nameCandidates": []
+            }
+          ]
+        },
+        {
+          "do": "restart"
+        },
+        {
+          "do": "claim",
+          "at": 56,
+          "accessible": [
+            "l1"
+          ],
+          "want": []
+        },
+        {
+          "do": "unread",
+          "want": [
+            "l1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "suppression-and-revocation",
+      "ops": [
+        {
+          "do": "finishBaseline"
+        },
+        {
+          "do": "apply",
+          "seq": 1,
+          "fingerprint": "stale",
+          "actor": "other",
+          "list": "l1",
+          "kind": "add",
+          "item": "z",
+          "generation": "old",
+          "at": 0,
+          "want": false
+        },
+        {
+          "do": "apply",
+          "seq": 1,
+          "fingerprint": "ok",
+          "actor": "other",
+          "list": "l1",
+          "kind": "add",
+          "item": "a",
+          "at": 0,
+          "want": true
+        },
+        {
+          "do": "claim",
+          "at": 45,
+          "accessible": [
+            "l1"
+          ],
+          "quiet": true,
+          "want": []
+        },
+        {
+          "do": "claim",
+          "at": 46,
+          "accessible": [
+            "l1"
+          ],
+          "want": []
+        },
+        {
+          "do": "unread",
+          "want": [
+            "l1"
+          ]
+        },
+        {
+          "do": "revoke",
+          "generation": "old",
+          "want": false
+        },
+        {
+          "do": "revoke",
+          "want": true
+        },
+        {
+          "do": "unread",
+          "want": []
+        },
+        {
+          "do": "apply",
+          "seq": 2,
+          "fingerprint": "denied",
+          "actor": "other",
+          "list": "l1",
+          "kind": "add",
+          "item": "b",
+          "at": 47,
+          "want": false
+        }
+      ]
+    }
+  ]
+}

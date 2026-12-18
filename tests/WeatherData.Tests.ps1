@@ -589,7 +589,11 @@ public static class WeatherTests
             Assert(WeatherDiskCache.TryLoad("A", "metno", now, out found, out stored), "23-hour cache should be valid");
             Assert(!WeatherDiskCache.TryLoad("A", "metno", now.AddHours(1), out found, out stored), "24-hour cache must expire");
             WeatherDiskCache.Save("A", "metno", original, now.AddMinutes(2));
-            Assert(!WeatherDiskCache.TryLoad("A", "metno", now, out found, out stored), "Future-dated cache was accepted");
+            Assert(WeatherDiskCache.TryLoad("A", "metno", now, out found, out stored) &&
+                stored == now.AddHours(-23), "Future-dated save replaced the previous valid record");
+            WeatherDiskCache.Save("Future read", "metno", original, now);
+            Assert(!WeatherDiskCache.TryLoadWithLastSuccess("Future read", "metno", now.AddMinutes(-2), out found, out stored) &&
+                found == null && stored == DateTime.MinValue, "Persisted future-dated result was accepted on read");
         });
         Case("weather cache retains different providers and cities independently", delegate {
             DateTime now = DateTime.UtcNow;
@@ -609,15 +613,21 @@ public static class WeatherTests
             Assert(WeatherDiskCache.TryLoad("A", "openmeteo", now, out found, out at) &&
                 found.City == "City A Open", "Updating MET erased Open-Meteo cache");
         });
-        Case("weather cache prunes expired records before preserving other sources", delegate {
+        Case("weather cache hides expired predictions but preserves last success on other provider saves", delegate {
             DateTime now = DateTime.UtcNow;
-            WeatherDiskCache.Save("A", "metno", Snapshot("Expired", "MET Norway"), now.AddHours(-25));
+            DateTime expired = now.AddHours(-25);
+            WeatherDiskCache.Save("A", "metno", Snapshot("Expired", "MET Norway"), expired);
             WeatherDiskCache.Save("A", "openmeteo", Snapshot("Fresh", "Open-Meteo"), now);
             WeatherSnapshot found; DateTime at;
-            Assert(!WeatherDiskCache.TryLoad("A", "metno", now, out found, out at),
-                "Expired record was revived by saving another provider");
+            Assert(!WeatherDiskCache.TryLoad("A", "metno", now, out found, out at) &&
+                found == null && at == DateTime.MinValue, "Expired record was revived through regular loading");
+            Assert(!WeatherDiskCache.TryLoadWithLastSuccess("A", "metno", now, out found, out at) &&
+                found == null && at == expired, "Expired success time was lost after another provider save");
             Assert(WeatherDiskCache.TryLoad("A", "openmeteo", now, out found, out at),
-                "Fresh cache was lost while purging expired records");
+                "Fresh cache was lost while preserving the expired record");
+            WeatherDiskCache.Save("Future", "metno", Snapshot("Future", "MET Norway"), now.AddHours(1));
+            Assert(!WeatherDiskCache.TryLoadWithLastSuccess("Future", "metno", now, out found, out at) &&
+                at == DateTime.MinValue, "Future success was exposed as historical evidence");
         });
         Case("corrupt weather cache never blocks loading", delegate {
             File.WriteAllText(WeatherDiskCache.FilePath, "{ broken", Encoding.UTF8);
@@ -684,21 +694,23 @@ public static class WeatherTests
                     "Offline forecast was not labeled as saved");
             } finally { window.Close(); }
         });
-        Case("transfer failures do not write full logs, malformed data remains diagnostic", delegate {
+        Case("transfer failures log bounded reasons, malformed data remains diagnostic", delegate {
             MainWindow window = Window();
             try {
                 if (File.Exists(ConfigStore.LogPath)) File.Delete(ConfigStore.LogPath);
                 requests[0].SetException(new InvalidOperationException("response",
                     new System.Net.WebException("incomplete HTTP body", System.Net.WebExceptionStatus.ConnectionClosed)));
                 Drain();
-                Assert(!File.Exists(ConfigStore.LogPath), "Expected transfer failure wrote a full log");
+                string transfer = File.ReadAllText(ConfigStore.LogPath);
+                Assert(transfer.Contains("web:ConnectionClosed") && !transfer.Contains("incomplete HTTP body") &&
+                    !transfer.Contains("System.Net.WebException"), "Expected transfer lost its safe reason or leaked the raw exception");
                 Assert(Get(window, "_lastWeatherError") != null, "Expected transfer error was hidden from UI");
                 ((Dictionary<string,DateTime>)Get(window, "_metWeatherRequests"))["A"] = DateTime.UtcNow.AddHours(-4);
                 Call(window, "RefreshWeather");
                 requests[1].SetException(UnexpectedWeatherError()); Drain();
                 string log = File.ReadAllText(ConfigStore.LogPath);
-                Assert(log.Contains("malformed-json-diagnostic-marker") && log.Contains("InvalidDataException") &&
-                    log.Contains("metno") && log.Contains("UnexpectedWeatherError"),
+                Assert(log.Contains("invalid-response") && !log.Contains("malformed-json-diagnostic-marker") &&
+                    log.Contains("InvalidDataException") && log.Contains("metno") && log.Contains("UnexpectedWeatherError"),
                     "Unexpected data error lost detailed diagnostics/stack");
             } finally { window.Close(); }
         });
@@ -728,6 +740,8 @@ public static class WeatherTests
             try {
                 Assert(requests.Count == 1 && Get(window, "_lastWeather") == null,
                     "Expired cache was used or normal refresh was skipped");
+                Assert(((TextBlock)Get(window, "_weather")).ToolTip.ToString().Contains("Последнее успешное обновление"),
+                    "Expired cache did not show its last successful update time");
             } finally { window.Close(); }
         });
         Case("visible cached forecast expires at 24 hours without a new request", delegate {
@@ -1003,7 +1017,7 @@ public static class WeatherTests
                 }
                 Assert(requests.Count == 3, "Context refresh did not request exactly one update");
                 requests[2].SetException(new System.Net.WebException("offline", System.Net.WebExceptionStatus.ConnectFailure)); Drain();
-                Assert(CardText(w).Contains("-9 °C") && CardText(w).Contains("сохранено"), "Offline cache presented as live or lost");
+                Assert(CardText(w).Contains("-9 °C") && CardText(w).Contains("не обновлено"), "Offline cache presented as live or lost");
                 Assert(WeatherCard(w).Background.Opacity == tint && WeatherCard(w).Opacity == 1, "Offline refresh lost widget tint");
                 CheckPlace(w, "B");
                 Set(w, "_lastWeatherSavedUtc", DateTime.UtcNow.AddHours(-25)); Call(w, "UpdateForecastWindow");

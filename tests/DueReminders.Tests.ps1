@@ -1701,6 +1701,34 @@ public static class DueReminderTests
             "Errors must be bounded and preserve last success");
         Assert(!String.Join(" ",state.Errors).Contains("private")&&!String.Join(" ",state.Errors).Contains("hidden.test"),
             "Raw exception details leaked to status");
+        // The PowerShell 5.1 harness is BOM-less; keep this embedded C# literal ASCII.
+        string timeout = UiLanguage.T("\u041f\u0440\u0435\u0432\u044b\u0448\u0435\u043d\u043e \u0432\u0440\u0435\u043c\u044f \u043e\u0436\u0438\u0434\u0430\u043d\u0438\u044f", "Request timed out");
+        Assert(MainWindow.SafeReminderSyncError(new TimeoutException("localized text")) == timeout,
+            "Typed TimeoutException classification failed");
+        Assert(MainWindow.SafeReminderSyncError(new IOException("wrapper", new System.Net.WebException("local", System.Net.WebExceptionStatus.Timeout))) == timeout,
+            "Nested WebException timeout classification failed");
+        Assert(MainWindow.SafeReminderSyncError(new IOException("Cloud request timed out.")) == timeout,
+            "Legacy timeout text classification failed");
+        string statusFile = Path.Combine(ConfigStore.DirectoryPath,"reminders-sync-status.json");
+        string backup = statusFile + ".audit-preserved";
+        File.Move(statusFile, backup);
+        Directory.CreateDirectory(statusFile);
+        try
+        {
+            string diagnosticAnchor = "Could not save local sync status. Stage=publish-status; category=";
+            string beforeLog = File.Exists(ConfigStore.LogPath) ? File.ReadAllText(ConfigStore.LogPath) : "";
+            for (int repeat=0; repeat<3; repeat++)
+                ReminderSyncHealth.Record(null,new IOException("HTTP 403 hidden.test/private"));
+            string delta = File.ReadAllText(ConfigStore.LogPath).Substring(beforeLog.Length);
+            Assert(delta.Contains(diagnosticAnchor) && delta.IndexOf(diagnosticAnchor) == delta.LastIndexOf(diagnosticAnchor) &&
+                !delta.Contains("hidden.test") && !delta.Contains(ConfigStore.DirectoryPath),
+                "Status publish failure log is not bounded/redacted");
+        }
+        finally
+        {
+            Directory.Delete(statusFile);
+            File.Move(backup, statusFile);
+        }
         ReminderSyncHealth.Pause(false);
         pass.MorePending=true;
         ReminderSyncHealth.Record(pass,null);

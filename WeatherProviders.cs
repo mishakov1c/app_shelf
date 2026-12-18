@@ -262,11 +262,13 @@ namespace AppShelf
         private static bool TryTimestamp(WeatherCacheEntry entry, DateTime nowUtc, out DateTime savedUtc)
         {
             savedUtc = DateTime.MinValue;
-            if (entry == null || entry.SavedUtcTicks < DateTime.MinValue.Ticks ||
+            if (entry == null || entry.SavedUtcTicks <= DateTime.MinValue.Ticks ||
                 entry.SavedUtcTicks > DateTime.MaxValue.Ticks || !ValidForecast(entry.Forecast))
                 return false;
-            savedUtc = new DateTime(entry.SavedUtcTicks, DateTimeKind.Utc);
-            return IsFresh(savedUtc, nowUtc);
+            var timestamp = new DateTime(entry.SavedUtcTicks, DateTimeKind.Utc);
+            if (timestamp - nowUtc > TimeSpan.FromMinutes(1)) return false;
+            savedUtc = timestamp;
+            return true;
         }
 
         private static WeatherCacheDocument Read()
@@ -294,8 +296,18 @@ namespace AppShelf
         public static bool TryLoad(string city, string provider, DateTime nowUtc,
             out WeatherSnapshot forecast, out DateTime savedUtc)
         {
-            forecast = null;
+            if (TryLoadWithLastSuccess(city, provider, nowUtc, out forecast, out savedUtc)) return true;
             savedUtc = DateTime.MinValue;
+            return false;
+        }
+
+        // Expired entries expose only the last success time; never return expired
+        // weather through either loading path.
+        internal static bool TryLoadWithLastSuccess(string city, string provider, DateTime nowUtc,
+            out WeatherSnapshot forecast, out DateTime lastSuccessUtc)
+        {
+            forecast = null;
+            lastSuccessUtc = DateTime.MinValue;
             if (String.IsNullOrWhiteSpace(city) || String.IsNullOrWhiteSpace(provider)) return false;
             lock (Sync)
             {
@@ -307,15 +319,14 @@ namespace AppShelf
                     if (entry != null &&
                         String.Equals(entry.City, city, StringComparison.OrdinalIgnoreCase) &&
                         String.Equals(entry.Provider, provider, StringComparison.Ordinal) &&
-                        TryTimestamp(entry, nowUtc, out timestamp))
+                        TryTimestamp(entry, nowUtc, out timestamp) && timestamp > lastSuccessUtc)
                     {
-                        forecast = entry.Forecast;
-                        savedUtc = timestamp;
-                        return true;
+                        lastSuccessUtc = timestamp;
+                        forecast = IsFresh(timestamp, nowUtc) ? entry.Forecast : null;
                     }
                 }
             }
-            return false;
+            return forecast != null;
         }
 
         public static void Save(string city, string provider, WeatherSnapshot forecast, DateTime savedUtc)
@@ -328,6 +339,8 @@ namespace AppShelf
                 try
                 {
                     DateTime nowUtc = DateTime.UtcNow;
+                    DateTime saved = savedUtc.ToUniversalTime();
+                    if (saved == DateTime.MinValue || saved - nowUtc > TimeSpan.FromMinutes(1)) return;
                     WeatherCacheDocument current = Read();
                     List<WeatherCacheEntry> entries = new List<WeatherCacheEntry>();
                     if (current != null)
@@ -342,7 +355,7 @@ namespace AppShelf
                     entries.Add(new WeatherCacheEntry
                     {
                         City = city, Provider = provider,
-                        SavedUtcTicks = savedUtc.ToUniversalTime().Ticks, Forecast = forecast
+                        SavedUtcTicks = saved.Ticks, Forecast = forecast
                     });
                     entries.Sort(delegate(WeatherCacheEntry x, WeatherCacheEntry y)
                     {
@@ -354,9 +367,17 @@ namespace AppShelf
                     using (FileStream stream = new FileStream(temporary, FileMode.Create,
                         FileAccess.Write, FileShare.None))
                     {
-                        new DataContractJsonSerializer(typeof(WeatherCacheDocument)).WriteObject(stream, data);
-                        if (stream.Length > MaxCacheBytes)
-                            throw new InvalidDataException(UiLanguage.T("Кеш погоды слишком большой.", "Weather cache is too large."));
+                        var serializer = new DataContractJsonSerializer(typeof(WeatherCacheDocument));
+                        while (true)
+                        {
+                            stream.SetLength(0);
+                            stream.Position = 0;
+                            serializer.WriteObject(stream, data);
+                            if (stream.Length <= MaxCacheBytes) break;
+                            if (entries.Count == 1)
+                                throw new InvalidDataException(UiLanguage.T("Кеш погоды слишком большой.", "Weather cache is too large."));
+                            entries.RemoveAt(entries.Count - 1);
+                        }
                         stream.Flush(true);
                     }
                     if (File.Exists(FilePath)) File.Replace(temporary, FilePath, null);

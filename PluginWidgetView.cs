@@ -1,4 +1,4 @@
-// Host-owned WPF rendering for the validated, language-independent widget DTOs.
+﻿// Host-owned WPF rendering for the validated, language-independent widget DTOs.
 // This class has no storage, polling, process launch or placement responsibilities.
 using System;
 using System.Collections.Generic;
@@ -2768,7 +2768,7 @@ namespace AppShelf
                 return result;
             }
 
-            string saved = UiLanguage.T("сохранено", "saved");
+            string saved = UiLanguage.T("не обновлено", "not refreshed");
             string temperature = WeatherSnapshot.TemperatureText(data.Temperature);
             string condition = WeatherSnapshot.DisplayCondition(data.Condition);
             string feels = UiLanguage.T("Ощущается как ", "Feels like ") + WeatherSnapshot.TemperatureText(data.ApparentTemperature);
@@ -4626,7 +4626,13 @@ namespace AppShelf
                         var data = home._config.ShowWeather && home.WeatherMatchesSettings((home._config.WeatherCity ?? "").Trim()) ? home._lastWeather : null;
                         weather.Text = data == null ? (desktop ? Caption("weather") + " · —" : "—") :
                             WeatherSnapshot.TemperatureText(data.Temperature);
-                        SetTip(weather, data == null ? Caption("weather") : data.City + " · " + weather.Text);
+                        if (data != null && home._lastWeatherIsCached) weather.Text += " *";
+                        string tip = data == null ? Caption("weather") : data.City + " · " + weather.Text;
+                        if (data != null && home._lastWeatherIsCached)
+                            tip += UiLanguage.T("\nНе обновлено; данные от ", "\nNot refreshed; data from ") + data.UpdatedAt.ToString("dd.MM HH:mm");
+                        if (!String.IsNullOrWhiteSpace(home._lastWeatherError))
+                            tip += "\n" + home._lastWeatherError;
+                        SetTip(weather, tip);
                         if (city != null) { city.Text = data == null ? "" : data.City; SetTip(city, city.Text); }
                     }
                 }

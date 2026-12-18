@@ -1090,7 +1090,7 @@ public static class Package6Tests
                 Assert(ws.Resize(CoreWidgetSource.Id, "weather", size), "Weather size unavailable: " + size);
                 Drain(); window.UpdateLayout();
                 CheckWeatherHeading(host, lengthy.Title);
-                Assert(Controls<TextBlock>(host).Exists(t => t.Text.Contains("сохранено")) &&
+                Assert(Controls<TextBlock>(host).Exists(t => t.Text.Contains("не обновлено")) &&
                     Controls<Button>(host).Exists(b => Object.Equals(b.Tag, "open")), "Cache label or action lost in " + size);
             }
             Assert(ws.Add("fixture.weather", "1.0.0", live, "weather"), "Cannot share group");

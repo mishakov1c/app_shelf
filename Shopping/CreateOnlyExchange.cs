@@ -68,15 +68,18 @@ namespace AppShelf.Shopping
             // service rejects a conflicting second PUT and preserves bytes.
             if (!initial.Contains(EventWire.Probe, Ordinal))
             {
+                if (initial.Length != 0) throw new IOException("Shopping create-only marker missing from populated inventory.");
                 create(EventWire.Probe, checkedProbe);
                 var withProbe = initial.Concat(new[] { EventWire.Probe }).OrderBy(x => x, Ordinal).ToArray();
                 if (!listing().SequenceEqual(withProbe)) throw new IOException("Shopping inventory changed.");
                 initial = withProbe;
             }
-            if (!read(EventWire.Probe).SequenceEqual(checkedProbe) ||
-                create(EventWire.Probe, EventWire.Utf8.GetBytes(EventWire.RejectedProbe)) ||
-                !read(EventWire.Probe).SequenceEqual(checkedProbe))
-                throw new IOException("Provider did not prove create-only writes.");
+            if (!read(EventWire.Probe).SequenceEqual(checkedProbe))
+                throw new IOException("Shopping create-only marker initial readback mismatch.");
+            if (create(EventWire.Probe, EventWire.Utf8.GetBytes(EventWire.RejectedProbe)))
+                throw new IOException("Shopping create-only conflict was accepted.");
+            if (!read(EventWire.Probe).SequenceEqual(checkedProbe))
+                throw new IOException("Shopping create-only marker changed despite conflict rejection.");
 
             var remote = new Dictionary<string, byte[]>(Ordinal);
             var models = new List<ShoppingEvent>();
