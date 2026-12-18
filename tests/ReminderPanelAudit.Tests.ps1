@@ -253,14 +253,21 @@ public static class IndependentAudit
                         (string)icon.ToolTip == expected && peer != null && peer.GetName() == expected,
                         "Repeat icon missing or inaccessible: " + item.Id);
                     TextBlock summary = labels.Find(t => t.Text.Contains(" · " + rule));
-                    Assert(summary != null && summary.TextWrapping == TextWrapping.Wrap, "Missing visible schedule");
+                    Assert(summary != null && summary.TextWrapping == TextWrapping.NoWrap &&
+                        summary.TextTrimming == TextTrimming.CharacterEllipsis &&
+                        Convert.ToString(card.ToolTip) == summary.Text &&
+                        summary.Text.Contains(item.DueLocal.Substring(11, 5)),
+                        "Compact schedule did not preserve visible text, time and full details");
                     Rect marker = icon.TransformToAncestor(card).TransformBounds(new Rect(icon.RenderSize));
                     Rect text = summary.TransformToAncestor(card).TransformBounds(new Rect(summary.RenderSize));
                     Assert(marker.Right <= text.Left && text.Right <= card.ActualWidth && text.Bottom <= card.ActualHeight,
                         "Repeat icon or label overlapped/clipped");
                     if (item.Repeat == "hourly" && scale > 1)
-                        Assert(title.ActualHeight > title.FontSize * 2 && title.TextTrimming == TextTrimming.None,
-                            "Long title did not wrap");
+                        Assert(title.ActualHeight > 0 && title.ActualHeight <= title.FontSize * 2 &&
+                            title.TextWrapping == TextWrapping.NoWrap &&
+                            title.TextTrimming == TextTrimming.CharacterEllipsis &&
+                            Convert.ToString(title.ToolTip).StartsWith(item.Title + Environment.NewLine, StringComparison.Ordinal),
+                            "Compact long title clipped without an accessible full tooltip");
                     foreach (Button b in Controls<Button>(card))
                         Assert(b.TranslatePoint(new Point(), card).X >= text.Right - 0.5, "Schedule overlaps an action");
                 }
