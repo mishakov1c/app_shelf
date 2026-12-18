@@ -35,12 +35,12 @@ namespace AppShelf
         private TextBlock _entryHeading;
         private TextBlock _hint;
         private Button _addEntry;
-        private Button _editCollection;
-        private Button _fieldsButton;
+
+
         private MenuItem _exportCollections;
-        private Button _deleteCollection;
-        private Button _editEntry;
-        private Button _deleteEntry;
+
+        private MenuItem _editEntry;
+        private MenuItem _deleteEntry;
         private Button _choose;
         private Button _confirm;
 
@@ -301,18 +301,6 @@ namespace AppShelf
                 _lastRandomEntryId = null;
                 RefreshEntries();
             };
-            WrapPanel collectionActions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-            _editCollection = ActionButton(UiLanguage.T("Изменить", "Edit"), false);
-            _editCollection.Click += delegate { EditCollection(false); };
-            collectionActions.Children.Add(_editCollection);
-            _fieldsButton = ActionButton(UiLanguage.T("Поля", "Fields"), false);
-            _fieldsButton.Click += delegate { ManageFields(); };
-            collectionActions.Children.Add(_fieldsButton);
-            _deleteCollection = ActionButton(UiLanguage.T("Удалить", "Delete"), false);
-            _deleteCollection.Click += delegate { DeleteCollection(); };
-            collectionActions.Children.Add(_deleteCollection);
-            DockPanel.SetDock(collectionActions, Dock.Bottom);
-            sidebar.Children.Add(collectionActions);
             sidebar.Children.Add(_collectionsList);
 
             DockPanel middle = new DockPanel();
@@ -377,12 +365,19 @@ namespace AppShelf
             WrapPanel itemActions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
             DockPanel.SetDock(itemActions, Dock.Bottom);
             rightPanel.Children.Add(itemActions);
-            _editEntry = ActionButton(UiLanguage.T("Изменить", "Edit"), false);
+            var detailMenu = new ContextMenu();
+            _editEntry = new MenuItem { Header = UiLanguage.T("Изменить", "Edit") };
             _editEntry.Click += delegate { EditEntry(false); };
-            itemActions.Children.Add(_editEntry);
-            _deleteEntry = ActionButton(UiLanguage.T("Удалить", "Delete"), false);
+            detailMenu.Items.Add(_editEntry);
+            _deleteEntry = new MenuItem { Header = UiLanguage.T("Удалить", "Delete") };
             _deleteEntry.Click += delegate { DeleteEntry(); };
-            itemActions.Children.Add(_deleteEntry);
+            detailMenu.Items.Add(_deleteEntry);
+            var detailOverflow = ActionButton("⋮", false);
+            detailOverflow.ToolTip = UiLanguage.T("Действия записи", "Entry actions");
+            System.Windows.Automation.AutomationProperties.SetName(detailOverflow, (string)detailOverflow.ToolTip);
+            detailOverflow.ContextMenu = detailMenu;
+            detailOverflow.Click += delegate { detailMenu.PlacementTarget = detailOverflow; detailMenu.IsOpen = true; };
+            itemActions.Children.Add(detailOverflow);
             _confirm = ActionButton(UiLanguage.T("Подтвердить", "Confirm"), true);
             _confirm.Click += delegate { ConfirmEntry(); };
             itemActions.Children.Add(_confirm);
@@ -428,6 +423,44 @@ namespace AppShelf
             }
         }
 
+        private static void AddCollectionAction(ContextMenu menu, string title, Action handler)
+        {
+            var item = new MenuItem { Header = title };
+            item.Click += delegate { handler(); };
+            menu.Items.Add(item);
+        }
+
+        private UIElement EntryListContent(CollectionEntry entry, string title)
+        {
+            var row = new DockPanel();
+            BitmapImage cover = null;
+            if (!String.IsNullOrEmpty(entry.CoverFile))
+            {
+                try
+                {
+                    using (FileStream input = File.OpenRead(CollectionStore.CoverPath(entry.CoverFile)))
+                    {
+                        cover = new BitmapImage();
+                        cover.BeginInit();
+                        cover.CacheOption = BitmapCacheOption.OnLoad;
+                        cover.DecodePixelWidth = 64;
+                        cover.StreamSource = input;
+                        cover.EndInit();
+                        cover.Freeze();
+                    }
+                }
+                catch (Exception) { cover = null; } // Missing or corrupt cover must not hide the entry.
+            }
+            if (cover == null) return CollectionIconLabel("image", title);
+            var thumb = new Image { Source = cover, Width = 34, Height = 34,
+                Margin = new Thickness(0, 0, 8, 0), Stretch = Stretch.UniformToFill };
+            DockPanel.SetDock(thumb, Dock.Left);
+            row.Children.Add(thumb);
+            row.Children.Add(Label(title, 12, FluentUi.Foreground));
+            System.Windows.Automation.AutomationProperties.SetName(row, title);
+            return row;
+        }
+
         private void RefreshCollections()
         {
             _refreshing = true;
@@ -441,6 +474,14 @@ namespace AppShelf
                         Content = CollectionIconLabel(TemplateIcon(collection.Template), collection.Name), Tag = collection.Id,
                         Padding = new Thickness(7, 9, 7, 9)
                     };
+                    if (_canSave)
+                    {
+                        var menu = new ContextMenu();
+                        AddCollectionAction(menu, UiLanguage.T("Изменить", "Edit"), delegate { _collectionsList.SelectedItem = row; EditCollection(false); });
+                        AddCollectionAction(menu, UiLanguage.T("Поля", "Fields"), delegate { _collectionsList.SelectedItem = row; ManageFields(); });
+                        AddCollectionAction(menu, UiLanguage.T("Удалить", "Delete"), delegate { _collectionsList.SelectedItem = row; DeleteCollection(); });
+                        row.ContextMenu = menu;
+                    }
                     _collectionsList.Items.Add(row);
                     if (collection.Id == _selectedCollectionId) _collectionsList.SelectedItem = row;
                 }
@@ -496,8 +537,15 @@ namespace AppShelf
                     string text = entry.Completed ? "✓ " + entry.Title : entry.Title;
                     ListBoxItem row = new ListBoxItem
                     {
-                        Content = text, Tag = entry.Id, Padding = new Thickness(8, 9, 8, 9)
+                        Content = EntryListContent(entry, text), Tag = entry.Id, Padding = new Thickness(8, 9, 8, 9)
                     };
+                    if (_canSave)
+                    {
+                        var menu = new ContextMenu();
+                        AddCollectionAction(menu, UiLanguage.T("Изменить", "Edit"), delegate { _entriesList.SelectedItem = row; EditEntry(false); });
+                        AddCollectionAction(menu, UiLanguage.T("Удалить", "Delete"), delegate { _entriesList.SelectedItem = row; DeleteEntry(); });
+                        row.ContextMenu = menu;
+                    }
                     _entriesList.Items.Add(row);
                     if (entry.Id == _selectedEntryId) _entriesList.SelectedItem = row;
                 }
@@ -509,9 +557,9 @@ namespace AppShelf
             finally { _refreshing = false; }
             _entryHeading.Text = collection == null ? UiLanguage.T("Записи", "Entries") : collection.Name + " · " + entries.Count;
             bool canEditGroup = _canSave && collection != null;
-            _editCollection.IsEnabled = canEditGroup;
-            _fieldsButton.IsEnabled = canEditGroup;
-            _deleteCollection.IsEnabled = canEditGroup;
+
+
+
             _exportCollections.IsEnabled = collection != null;
             _addEntry.IsEnabled = canEditGroup;
             _choose.IsEnabled = entries.Count > 0;
