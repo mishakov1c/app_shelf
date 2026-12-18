@@ -1261,6 +1261,7 @@ namespace AppShelf
             AppConfig copy = (AppConfig)MemberwiseClone();
             copy.BackgroundRotation = BackgroundRotationSettings.Normalize(BackgroundRotation);
             copy.Groups = new List<string>(Groups);
+            copy.MainHeaderGroups = MainHeaderGroups == null ? null : new List<string>(MainHeaderGroups);
             copy.GroupAlignmentOverrides = GroupAlignmentOverrides == null ? null :
                 new Dictionary<string, string>(GroupAlignmentOverrides, StringComparer.OrdinalIgnoreCase);
             copy.GroupZoneOverrides = GroupZoneOverrides == null ? null :
@@ -1320,7 +1321,7 @@ namespace AppShelf
 
         [DataMember(Name = "canvasPositions", EmitDefaultValue = false)]
         public Dictionary<string, FreeCanvasRect> CanvasPositions;
-        [DataMember(Name = "mainHeaderGroup", EmitDefaultValue = false)] public string MainHeaderGroup;
+        [DataMember(Name = "mainHeaderGroups", EmitDefaultValue = false)] public List<string> MainHeaderGroups;
 
         [DataMember(Name = "canvasMonitorPositions", EmitDefaultValue = false)]
         public Dictionary<string, Dictionary<string, FreeCanvasRect>> CanvasMonitorPositions;
@@ -4519,9 +4520,10 @@ namespace AppShelf
             // rightmost 290 DIP for search, even with the editor collapsed.
             // Blank space left of that reservation is not an input surface.
             Grid middleHeader = _mainHeaderMiddle = new Grid { Name = "MainHeaderMiddle" };
-            _mainHeaderGroupHost = new Border
+            _mainHeaderGroupHost = new StackPanel
             {
-                Name = "MainHeaderGroupHost", ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left,
+                Name = "MainHeaderGroupHost", Orientation = Orientation.Horizontal, ClipToBounds = true,
+                HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top
             };
             middleHeader.Children.Add(_mainHeaderGroupHost);
@@ -4915,8 +4917,10 @@ namespace AppShelf
 
         private Grid _mainHeaderMiddle;
         private Grid _mainHeaderSearchReservation;
-        private Border _mainHeaderGroupHost;
-        private double _mainHeaderRequestedWidth;
+        private StackPanel _mainHeaderGroupHost;
+        private const double MainHeaderGroupGap = 8;
+        private readonly List<double> _mainHeaderRequestedWidths = new List<double>();
+        private readonly HashSet<string> _mainHeaderMountedGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private bool _mainHeaderLayoutQueued, _mainHeaderSuspended;
         private bool _mainSearchOpen;
         private int _mainSearchAnimationGeneration;
@@ -7989,29 +7993,41 @@ namespace AppShelf
             }
         }
 
-        private bool CanMountMainHeaderGroup(double width)
+        private bool IsMainHeaderGroup(string group)
+        {
+            return _config.MainHeaderGroups != null &&
+                _config.MainHeaderGroups.Exists(name => String.Equals(name, group, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private bool CanMountMainHeaderGroup(double left, double width)
         {
             if (_mainHeaderMiddle == null || _mainHeaderSearchReservation == null ||
                 _mainHeaderSuspended || _fullscreenRestore != null || !(_mainHeaderMiddle.ActualWidth > 0)) return false;
             double middleWidth = _mainHeaderMiddle.ActualWidth;
             double reservationWidth = Math.Min(290, middleWidth);
-            return HeaderBandPlacement.TryPlace(true, false,
-                new HeaderBandRect(0, 0, middleWidth, 35),
-                new HeaderBandRect(middleWidth - reservationWidth, 0, reservationWidth, 35),
-                new HeaderBandRect(0, 0, middleWidth, 36), 0, 0, width, 35, null).HasValue;
+            // The docked row measures its real children and grows in height;
+            // the canvas starts below it, so only horizontal fit is needed.
+            return HeaderBandRect.Finite(left) && HeaderBandRect.Finite(width) &&
+                left >= 0 && width > 0 && left + width <= middleWidth - reservationWidth;
         }
 
         private void QueueMainHeaderGroupLayout()
         {
             if (_mainHeaderLayoutQueued || Dispatcher.HasShutdownStarted || _mainHeaderGroupHost == null ||
-                !(_mainHeaderRequestedWidth > 0)) return;
+                _mainHeaderRequestedWidths.Count == 0) return;
             _mainHeaderLayoutQueued = true;
             Dispatcher.BeginInvoke(new Action(delegate
             {
                 _mainHeaderLayoutQueued = false;
-                if (_mainHeaderRequestedWidth > 0 &&
-                    (_mainHeaderGroupHost.Child != null) != CanMountMainHeaderGroup(_mainHeaderRequestedWidth))
-                    RenderTiles();
+                double used = 0;
+                int count = 0;
+                foreach (double width in _mainHeaderRequestedWidths)
+                    if (CanMountMainHeaderGroup(used, width))
+                    {
+                        count++;
+                        used += width + MainHeaderGroupGap;
+                    }
+                if (_mainHeaderGroupHost.Children.Count != count) RenderTiles();
             }), DispatcherPriority.Loaded);
         }
 
@@ -8020,8 +8036,11 @@ namespace AppShelf
             if (!_canSave || _fullscreenRestore != null ||
                 NormalizeGroupLayoutMode(_config.GroupLayoutMode) != "canvas") return;
             AppConfig pending = _config.Copy();
-            pending.MainHeaderGroup = String.Equals(pending.MainHeaderGroup, group, StringComparison.OrdinalIgnoreCase)
-                ? null : group;
+            if (pending.MainHeaderGroups == null) pending.MainHeaderGroups = new List<string>();
+            int removed = pending.MainHeaderGroups.RemoveAll(name =>
+                String.Equals(name, group, StringComparison.OrdinalIgnoreCase));
+            if (removed == 0) pending.MainHeaderGroups.Add(group);
+            if (pending.MainHeaderGroups.Count == 0) pending.MainHeaderGroups = null;
             if (SaveConfigChanges(pending)) RenderTiles();
         }
 
@@ -8061,8 +8080,10 @@ namespace AppShelf
             if (_pluginWidgets != null) _pluginWidgets.DetachBoard();
             _tileHost.Children.Clear();
             _groupLayoutCards.Clear();
-            _mainHeaderRequestedWidth = 0;
-            if (_mainHeaderGroupHost != null) _mainHeaderGroupHost.Child = null;
+            _mainHeaderRequestedWidths.Clear();
+            _mainHeaderMountedGroups.Clear();
+            if (_mainHeaderGroupHost != null) _mainHeaderGroupHost.Children.Clear();
+            double headerGroupUsed = 0;
             _freeLayoutGrid = null;
             _canvasBoard = null;
             _tilesScroller.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
@@ -8213,7 +8234,7 @@ namespace AppShelf
                         groupMenu.Items.Add(down);
                         if (canvasMode && _fullscreenRestore == null)
                         {
-                            bool selected = String.Equals(_config.MainHeaderGroup, selectedGroup, StringComparison.OrdinalIgnoreCase);
+                            bool selected = IsMainHeaderGroup(selectedGroup);
                             MenuItem headerPlacement = MenuAction(selected
                                 ? UiLanguage.T("Вернуть группу в рабочую область", "Return group to workspace")
                                 : UiLanguage.T("Разместить в верхней области", "Place in the upper area"),
@@ -8343,7 +8364,7 @@ namespace AppShelf
                                 Math.Abs(current.Y - _groupDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
                             _groupDragCandidate = null;
                             if (headerPanel.IsMouseCaptured) headerPanel.ReleaseMouseCapture();
-                            if (!_canSave || (canvasMode && !CanEditCanvas())) return;
+                            if (!_canSave || _mainHeaderMountedGroups.Contains(selectedGroup) || (canvasMode && !CanEditCanvas())) return;
                             _groupDragInProgress = true;
                             try
                             {
@@ -8404,15 +8425,17 @@ namespace AppShelf
                         System.Windows.Automation.AutomationProperties.SetName(groupCard, group.Length == 0 ? UiLanguage.T("Без группы", "Ungrouped") : group);
                         int columns = (int)Math.Ceiling(NaturalGroupWidth(inGroup, 400) / _canvasBoard.CellStep);
                         FreeCanvasRect saved = CanvasPosition(key);
-                        bool selected = !ignoreSearch && group.Length != 0 &&
-                            String.Equals(_config.MainHeaderGroup, group, StringComparison.OrdinalIgnoreCase);
-                        if (selected)
-                            _mainHeaderRequestedWidth = Math.Max(220, (saved == null ? columns : saved.Width) * _canvasBoard.CellStep);
-                        if (selected && CanMountMainHeaderGroup(_mainHeaderRequestedWidth))
+                        bool selected = !ignoreSearch && group.Length != 0 && IsMainHeaderGroup(group);
+                        double width = Math.Max(220, (saved == null ? columns : saved.Width) * _canvasBoard.CellStep);
+                        if (selected) _mainHeaderRequestedWidths.Add(width);
+                        if (selected && CanMountMainHeaderGroup(headerGroupUsed, width))
                         {
-                            groupCard.Width = _mainHeaderRequestedWidth;
-                            groupCard.Margin = new Thickness(0);
-                            _mainHeaderGroupHost.Child = groupCard;
+                            groupCard.Width = width;
+                            groupCard.Margin = new Thickness(0, 0, MainHeaderGroupGap, 0);
+                            _mainHeaderGroupHost.Children.Add(groupCard);
+                            _mainHeaderMountedGroups.Add(group);
+                            headerPanel.Cursor = Cursors.Arrow;
+                            headerGroupUsed += width + MainHeaderGroupGap;
                         }
                         else _canvasBoard.AddCard(key, groupCard, columns, saved);
                     }
@@ -9028,7 +9051,10 @@ namespace AppShelf
                 return;
             }
             AppConfig pending = _config.Copy();
-            if (String.Equals(pending.MainHeaderGroup, name, StringComparison.OrdinalIgnoreCase)) pending.MainHeaderGroup = newName;
+            if (pending.MainHeaderGroups != null)
+                for (int i = 0; i < pending.MainHeaderGroups.Count; i++)
+                    if (String.Equals(pending.MainHeaderGroups[i], name, StringComparison.OrdinalIgnoreCase))
+                        pending.MainHeaderGroups[i] = newName;
             for (int i = 0; i < pending.Groups.Count; i++)
                 if (String.Equals(pending.Groups[i], name, StringComparison.OrdinalIgnoreCase))
                     pending.Groups[i] = newName;
@@ -9079,7 +9105,11 @@ namespace AppShelf
                 UiLanguage.T("Приложения останутся в AppShelf и перейдут в «Без группы».", "Applications will remain in AppShelf and move to Ungrouped."), "AppShelf",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             AppConfig pending = _config.Copy();
-            if (String.Equals(pending.MainHeaderGroup, name, StringComparison.OrdinalIgnoreCase)) pending.MainHeaderGroup = null;
+            if (pending.MainHeaderGroups != null)
+            {
+                pending.MainHeaderGroups.RemoveAll(group => String.Equals(group, name, StringComparison.OrdinalIgnoreCase));
+                if (pending.MainHeaderGroups.Count == 0) pending.MainHeaderGroups = null;
+            }
             pending.Groups.RemoveAll(delegate(string group)
             { return String.Equals(group, name, StringComparison.OrdinalIgnoreCase); });
             foreach (AppItem item in pending.Items)
