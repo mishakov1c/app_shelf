@@ -47,6 +47,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -183,7 +184,7 @@ public static class BackgroundTests
             input.Background == Brushes.Transparent && search.Opacity == 1 &&
             Math.Abs(search.Background.Opacity - (0.72 + percent * 0.0028)) < 0.0001,
             "The search background must fade without fading text or caret");
-        foreach (string field in new string[] { "_panelAddButton", "_panelMoreButton", "_panelOverflowButton", "_footerMuteButton" })
+        foreach (string field in new string[] { "_panelAddButton", "_panelMoreButton", "_panelSearchButton" })
         {
             Button button = (Button)Get(w, field);
             double expected = field == "_panelAddButton" ? (0.84 + percent * 0.0016) : (0.80 + percent * 0.002);
@@ -204,9 +205,14 @@ public static class BackgroundTests
             Button button = element as Button;
             if (button != null)
                 Assert(button.Opacity == 1 && button.Margin.Top == 0 && button.Margin.Bottom == 0 &&
-                    Math.Abs(button.Background.Opacity - (0.80 + percent * 0.002)) < 0.0001,
-                    "Unexpected built-in footer indicator opacity");
+                    button.BorderThickness == new Thickness(0) && button.Background == Brushes.Transparent,
+                    "Main footer indicators must use the shared backdrop without individual frames");
         }
+        Assert(mute.Background == Brushes.Transparent && mute.BorderThickness == new Thickness(0),
+            "Notification mute must use the shared backdrop");
+        FrameworkElement ink = (FrameworkElement)mute.Content;
+        Assert((ink.Effect != null) == (percent < 65),
+            "Readability effect must follow only low opacity and not change the backdrop");
         Assert(FluentUi.Surface.Opacity == 1 && FluentUi.SurfaceRaised.Opacity == 1,
             "Panel preview changed a shared brush");
     }
@@ -317,6 +323,129 @@ public static class BackgroundTests
         PngBitmapEncoder png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
         using (FileStream stream = File.Create(Path.Combine(folder, name + ".png"))) png.Save(stream);
     }
+    private static RenderTargetBitmap RenderMainUi(FrameworkElement visual)
+    {
+        visual.UpdateLayout();
+        int width = (int)Math.Ceiling(visual.ActualWidth), height = (int)Math.Ceiling(visual.ActualHeight);
+        Assert(width > 0 && height > 0, "Could not render main UI");
+        RenderTargetBitmap bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        var drawing = new DrawingVisual();
+        using (DrawingContext dc = drawing.RenderOpen())
+            dc.DrawRectangle(new VisualBrush(visual), null, new Rect(0, 0, width, height));
+        bitmap.Render(drawing);
+        return bitmap;
+    }
+
+    private static void MainUiProof(FrameworkElement visual, string name)
+    {
+        string folder = Environment.GetEnvironmentVariable("APPSHELF_MAIN_SEARCH_SHOTS");
+        if (String.IsNullOrEmpty(folder)) return;
+        Directory.CreateDirectory(folder);
+        PngBitmapEncoder png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(RenderMainUi(visual)));
+        using (FileStream stream = File.Create(Path.Combine(folder, name + ".png"))) png.Save(stream);
+    }
+
+    private static double LinearSrgb(byte x)
+    {
+        double channel = x / 255.0;
+        return channel <= .04045 ? channel / 12.92 : Math.Pow((channel + .055) / 1.055, 2.4);
+    }
+
+    private static double Luminance(Color color)
+    {
+        return .2126 * LinearSrgb(color.R) + .7152 * LinearSrgb(color.G) + .0722 * LinearSrgb(color.B);
+    }
+
+
+    private static void CheckMainSearchAndFooter(string preset, string locale)
+    {
+        Seed(preset);
+        AppConfig cfg = Load();
+        cfg.InterfaceLanguage = locale;
+        cfg.ShowPomodoro = true;
+        cfg.ShowWeather = false;
+        cfg.BottomPanelMode = "compact";
+        cfg.BottomPanelFavorites = new List<string> { "timers", "reminders" };
+        cfg.BottomIndicatorOrder = new List<string> { "timers", "reminders" };
+        cfg.Items[0].Name = "Alpha launcher";
+        string betaPath = Path.Combine(ConfigStore.DirectoryPath, "fixture-beta.cmd");
+        File.WriteAllText(betaPath, "@echo off\r\n");
+        cfg.Items.Add(new AppItem { Name = "Beta tool", Path = betaPath, Group = cfg.Items[0].Group });
+        ConfigStore.Save(cfg);
+        MainWindow w = Open();
+        PluginWidgetWorkspace plugin = null;
+        try {
+            w.Width = 1050; w.Height = 620; w.Activate(); Drain();
+            Button toggle = (Button)Get(w, "_panelSearchButton");
+            TextBox input = (TextBox)Get(w, "_search");
+            Border search = (Border)Get(w, "_panelSearchCard");
+            DependencyObject tiles = (DependencyObject)Get(w, "_tileHost");
+            Assert(toggle.IsVisible && search.Visibility == Visibility.Collapsed && input.Text.Length == 0 &&
+                Controls<Button>(tiles).FindAll(b => b.Tag is AppItem).Count == 2, "Search must start hidden with unfiltered tiles");
+
+            AdaptiveFooterStrip footer = (AdaptiveFooterStrip)Get(w, "_bottomCompactItems");
+            var state = new PluginRuntimeState { Status = "running", Version = "1.0.0", ProcessId = 42 };
+            var snapshot = new PluginWidgetSnapshot { Version = state.Version, ProcessId = state.ProcessId,
+                Widgets = new[] { new PluginWidget {
+                    Id = "clipboard", Kind = "indicator", Title = "Clipboard",
+                    Elements = new[] {
+                        new PluginWidgetElement { Type = "text", Label = "Recording" },
+                        new PluginWidgetElement { Type = "action", Label = "Open", CommandId = "open" }
+                    }
+                } }
+            };
+            int calls = 0;
+            plugin = new PluginWidgetWorkspace(delegate { return state; }, delegate { return System.Threading.Tasks.Task.FromResult(snapshot); },
+                delegate(string id, string version, int process, string command) {
+                    if (command == "open") calls++;
+                    return System.Threading.Tasks.Task.FromResult(true);
+                }, delegate {});
+            plugin.AttachIndicatorPanel(footer);
+            Assert(plugin.AddIndicator("fixture.clipboard", state.Version, snapshot, "clipboard"), "Synthetic plugin indicator could not be placed");
+            Drain();
+            ContentControl pluginHost = null;
+            foreach (UIElement child in footer.Children)
+                if (MainWindow.GetBottomOrderKey(child) == MainWindow.PluginBottomOrderKey("fixture.clipboard", "clipboard"))
+                    pluginHost = child as ContentControl;
+            Assert(pluginHost != null && pluginHost.ContextMenu != null && footer.DividerCount > 0,
+                "Shared footer lost separators or the plugin context menu");
+            Border pluginFrame = (Border)((ScrollViewer)pluginHost.Content).Content;
+            Button pluginAction = (Button)pluginFrame.Child;
+            pluginAction.ApplyTemplate();
+            Assert(pluginAction.Background == Brushes.Transparent && pluginAction.BorderThickness == new Thickness(0) &&
+                ((Border)pluginAction.Template.FindName("Chrome", pluginAction)).BorderThickness == new Thickness(0),
+                "Plugin action rendered an individual frame");
+            pluginAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+            Assert(calls == 1 && plugin.CaptureIndicators().Count == 1, "Flattening lost plugin action or persistence");
+            if (locale == UiLanguage.Russian) MainUiProof(Content(w), "main-footer-closed");
+
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+            Assert(search.IsVisible && input.IsKeyboardFocusWithin, "Opening search did not focus the input");
+            input.Text = "beta"; Drain();
+            Assert(Controls<Button>(tiles).FindAll(b => b.Tag is AppItem).Count == 1, "Existing query did not filter tiles");
+            if (locale == UiLanguage.Russian) MainUiProof(Content(w), "main-search-expanded");
+            KeyEventArgs esc = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Escape);
+            esc.RoutedEvent = Keyboard.PreviewKeyDownEvent;
+            input.RaiseEvent(esc); Drain();
+            Assert(esc.Handled && search.Visibility == Visibility.Collapsed && input.Text.Length == 0 &&
+                toggle.IsKeyboardFocusWithin && Controls<Button>(tiles).FindAll(b => b.Tag is AppItem).Count == 2,
+                "Escape did not collapse, clear and restore focus/tiles");
+
+            w.Width = w.MinWidth;
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+            Assert(search.IsVisible && input.IsKeyboardFocusWithin &&
+                search.TranslatePoint(new Point(search.ActualWidth, 0), Content(w)).X <= toggle.TranslatePoint(new Point(0, 0), Content(w)).X,
+                "Search overlaps its toggle at the supported minimum width");
+            if (locale == UiLanguage.English) MainUiProof(Content(w), "main-search-minimum-graphite");
+            input.Text = "not present"; Drain();
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+            Assert(search.Visibility == Visibility.Collapsed && input.Text.Length == 0, "Toggle close kept a stale query");
+            Assert(Load().Items.Count == 2 && Load().BottomIndicatorOrder.Count == 2,
+                "Searching changed stored tiles or footer order");
+        } finally { if (plugin != null) plugin.Clear(); w.Close(); }
+    }
+
     private static BackgroundRotationSettings Rotation(string mode, params string[] files)
     {
         return new BackgroundRotationSettings { Mode = mode, Minutes = 15, Files = new List<string>(files) };
@@ -382,6 +511,106 @@ public static class BackgroundTests
                     Assert(CustomBackgroundStore.ListPresets().Count == beforeCount + 2, "Rotation wrote a duplicate file");
                 } finally { w.Close(); }
             } finally { CustomBackgroundStore.Delete(first); CustomBackgroundStore.Delete(second); }
+        });
+        Case("main search expands with focus, clears on Escape, and preserves a shared adaptive footer", delegate {
+            CheckMainSearchAndFooter("blue-arcs", UiLanguage.Russian);
+            CheckMainSearchAndFooter("graphite", UiLanguage.English);
+        });
+        Case("main timer and weather widgets keep their content without inset outlines", delegate {
+            Seed("blue-arcs");
+            AppConfig cfg = Load();
+            cfg.InterfaceLanguage = UiLanguage.Russian;
+            cfg.GroupLayoutMode = "canvas";
+            cfg.ShowPomodoro = true;
+            cfg.WeatherCity = "";
+            ConfigStore.Save(cfg);
+            MainWindow w = Open();
+            try {
+                w.Width = 1050; w.Height = 680; Drain();
+                PluginWidgetWorkspace workspace = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Assert(workspace.AddCore(CoreWidgetSource.Pomodoro) && workspace.AddCore(CoreWidgetSource.Weather),
+                    "Cannot place the workspace timer and weather fixtures");
+                Drain();
+                Assert(workspace.CanvasCards().Count > 0, "No rendered widget group");
+                TimerWidgetCard timer = null;
+                Border weather = null;
+                foreach (KeyValuePair<string, Border> group in workspace.CanvasCards()) {
+                    Assert(group.Value.BorderThickness.Left == 1, "Outer group outline disappeared");
+                    if (timer == null) timer = Controls<TimerWidgetCard>(group.Value).Find(x => x.IsVisible);
+                    if (weather == null) weather = Controls<Border>(group.Value).Find(x =>
+                        Object.Equals(x.Tag, CoreWidgetSource.Weather) && x.IsVisible);
+                }
+                Assert(timer != null && weather != null && timer.BorderThickness == new Thickness(0) &&
+                    weather.BorderThickness == new Thickness(0) && timer.Background != null && weather.Background != null &&
+                    Controls<Button>(timer).Count >= 2, "Workspace lost timer controls, widget fills or outline removal");
+                MainUiProof(Content(w), "main-weather-timer-widgets");
+            } finally { w.Close(); }
+        });
+        Case("very bright custom wallpaper preserves a saved five-percent footer alpha", delegate {
+            Seed("graphite");
+            AppConfig cfg = Load();
+            cfg.ShowPomodoro = true;
+            cfg.BottomPanelOpacity = 5;
+            cfg.BottomPanelMode = "compact";
+            cfg.BottomPanelFavorites = new List<string> { "timers" };
+            ConfigStore.Save(cfg);
+            MainWindow w = Open();
+            try {
+                w.Width = 900; w.Height = 550;
+                var graphic = new DrawingImage(new GeometryDrawing(Brushes.White, null,
+                    new RectangleGeometry(new Rect(0, 0, 100, 80))));
+                var image = new ImageBrush(graphic) { Stretch = Stretch.UniformToFill };
+                typeof(MainWindow).GetMethod("SetMainWallpaper", Private).Invoke(w, new object[] { image });
+                Drain();
+                DockPanel visual = Content(w);
+                Border footer = (Border)Get(w, "_footerBorder");
+                AdaptiveFooterStrip strip = (AdaptiveFooterStrip)Get(w, "_bottomCompactItems");
+                Button timers = null;
+                foreach (UIElement child in strip.Children)
+                    if (MainWindow.GetBottomOrderKey(child) == "timers") timers = (Button)child;
+                Assert(timers != null && timers.IsVisible, "No real timer text to measure");
+                RenderTargetBitmap rendered = RenderMainUi(visual);
+                Point blank = footer.TranslatePoint(new Point(footer.ActualWidth * .8, 2), visual);
+                byte[] bg = new byte[4];
+                rendered.CopyPixels(new Int32Rect((int)blank.X, (int)blank.Y, 1, 1), bg, 4, 0);
+                Assert(bg[0] >= 230 && bg[1] >= 230 && bg[2] >= 230 &&
+                    Math.Abs(footer.Background.Opacity - .05) < .0001 && Load().BottomPanelOpacity == 5,
+                    "Bright artwork or a stored near-zero background alpha was overridden");
+                TextBlock timerInk = (TextBlock)timers.Content;
+                var halo = timerInk.Effect as System.Windows.Media.Effects.DropShadowEffect;
+                Assert(halo != null && halo.ShadowDepth == 0 && halo.BlurRadius <= 3,
+                    "Low alpha brightness protection must apply only a small halo to text");
+                Color foreground = ((SolidColorBrush)timerInk.Foreground).Color;
+                double f = Luminance(foreground), b = Luminance(Color.FromRgb(bg[2], bg[1], bg[0]));
+                double contrast = (Math.Max(f,b)+.05) / (Math.Min(f,b)+.05);
+                Console.WriteLine("Main footer nominal foreground contrast over bright wallpaper at five-percent alpha: " +
+                    contrast.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+                MainUiProof(visual, "main-footer-bright-five-percent");
+                Point ink = timerInk.TranslatePoint(new Point(0, 0), visual);
+                int x = Math.Max(0, (int)Math.Floor(ink.X) - 2), y = Math.Max(0, (int)Math.Floor(ink.Y) - 2);
+                int width = Math.Min(rendered.PixelWidth - x, (int)Math.Ceiling(timerInk.ActualWidth) + 4);
+                int height = Math.Min(rendered.PixelHeight - y, (int)Math.Ceiling(timerInk.ActualHeight) + 4);
+                var inkRect = new Int32Rect(x, y, width, height);
+                int stride = width * 4;
+                byte[] withHalo = new byte[stride * height], noHalo = new byte[stride * height];
+                rendered.CopyPixels(inkRect, withHalo, stride, 0);
+                timerInk.Effect = null; Drain();
+                RenderMainUi(visual).CopyPixels(inkRect, noHalo, stride, 0);
+                MainUiProof(visual, "main-footer-bright-reference-no-halo");
+                timerInk.ClearValue(UIElement.EffectProperty); Drain();
+                int darker = 0;
+                for (int i = 0; i < withHalo.Length; i += 4)
+                    if (noHalo[i + 1] - withHalo[i + 1] >= 25) darker++;
+                Assert(darker >= 8 && ((SolidColorBrush)timerInk.Foreground).Color == foreground &&
+                    Math.Abs(footer.Background.Opacity - .05) < .0001 && Load().BottomPanelOpacity == 5,
+                    "Halo failed to add rendered edge contrast without changing text color or saved opacity");
+                Console.WriteLine("Bright wallpaper: readable dark halo is present at " + darker + " rendered pixels");
+                typeof(MainWindow).GetMethod("ApplyPanelOpacity", Private).Invoke(w, new object[] { (int?)88 });
+                Drain();
+                Assert(timerInk.Effect == null && ((SolidColorBrush)timerInk.Foreground).Color == foreground &&
+                    Math.Abs(footer.Background.Opacity - .88) < .0001 && Load().BottomPanelOpacity == 5,
+                    "Normal opacity leaves the foreground unchanged and does not save the preview");
+            } finally { w.Close(); }
         });
         Case("ordinary wallpaper remains sharp and appearance has only the existing controls", delegate {
             RotationSeed("ru", null);

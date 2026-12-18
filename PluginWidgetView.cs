@@ -43,7 +43,11 @@ namespace AppShelf
                 MaxWidth = indicator ? 360 : tile ? 200 : 440,
                 VerticalAlignment = indicator ? VerticalAlignment.Stretch : VerticalAlignment.Top, Tag = widget.Id
             };
-            if (workspace) frame.SetResourceReference(Border.BackgroundProperty, CardBrushKey);
+            if (workspace)
+            {
+                frame.BorderThickness = new Thickness(0);
+                frame.SetResourceReference(Border.BackgroundProperty, CardBrushKey);
+            }
             AutomationProperties.SetName(frame, widget.Title);
             StackPanel body = new StackPanel();
             if (indicator) body.VerticalAlignment = VerticalAlignment.Center;
@@ -193,16 +197,28 @@ namespace AppShelf
             return frame;
         }
 
-        internal static void ApplyIndicatorBackground(Border frame, Brush background, Brush actionBackground)
+        internal static void ApplyIndicatorBackground(Border frame, Brush background, Brush actionBackground, bool mainFooter = false)
         {
             // A whole-surface action owns the only painted backdrop. Fading
             // the wrapper cannot fade an opaque button inside it.
             Button action = frame.Child as Button;
+            if (mainFooter)
+            {
+                if (action == null) FluentUi.ApplyMainFooterPlate(frame);
+                else FluentUi.ApplyMainFooterButton(action, true);
+                return;
+            }
+            frame.ClearValue(FrameworkElement.StyleProperty);
             if (action == null)
+            {
+                frame.BorderThickness = new Thickness(1);
                 frame.Background = background;
+            }
             else
             {
                 frame.Background = Brushes.Transparent;
+                action.ClearValue(Control.TemplateProperty);
+                action.ClearValue(Control.BorderThicknessProperty);
                 action.Background = actionBackground;
             }
         }
@@ -454,8 +470,8 @@ namespace AppShelf
             Tag = "TimerWidget:" + id;
             update = refresh;
             Padding = new Thickness(8, 4, 8, 4);
-            BorderBrush = FluentUi.BorderColor;
-            BorderThickness = new Thickness(1);
+            // The workspace group supplies the outline; the card keeps its fill and controls.
+            BorderThickness = new Thickness(0);
             CornerRadius = new CornerRadius(12);
             SetResourceReference(BackgroundProperty, PluginWidgetView.CardBrushKey);
             StackPanel body = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -676,6 +692,7 @@ namespace AppShelf
                         target.Children.Add(entry.Host);
                     }
                 indicatorPanel = target;
+                ApplyIndicatorBackground(indicatorBackground, indicatorActionBackground);
             }
             UpdateIndicatorHostVisibility();
         }
@@ -745,7 +762,8 @@ namespace AppShelf
                 if (entry.Group != null) continue;
                 IndicatorScrollViewer scroll = entry.Host.Content as IndicatorScrollViewer;
                 Border frame = scroll == null ? null : scroll.Content as Border;
-                if (frame != null) PluginWidgetView.ApplyIndicatorBackground(frame, indicatorBackground, indicatorActionBackground);
+                if (frame != null) PluginWidgetView.ApplyIndicatorBackground(frame, indicatorBackground, indicatorActionBackground,
+                    indicatorPanel is AdaptiveFooterStrip);
             }
         }
 
@@ -1676,7 +1694,8 @@ namespace AppShelf
                 weather: entry.BuiltIn && entry.WidgetId == CoreWidgetSource.Weather);
             if (entry.Group == null)
             {
-                PluginWidgetView.ApplyIndicatorBackground(view, indicatorBackground, indicatorActionBackground);
+                PluginWidgetView.ApplyIndicatorBackground(view, indicatorBackground, indicatorActionBackground,
+                    indicatorPanel is AdaptiveFooterStrip);
                 MainWindow.SetBottomIndicatorSummary(entry.Host, PluginWidgetView.IndicatorSummary(widget));
                 entry.Host.Content = new IndicatorScrollViewer { Content = view,
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -2694,9 +2713,9 @@ namespace AppShelf
             if (_musicIndicator == null)
             {
                 StackPanel panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                _musicIndicator = new Border { Child = panel, Background = _panelButtonBackdrop, Margin = BottomIndicatorMargin,
-                    BorderBrush = StrokeBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(8, 0, 3, 0), Height = BottomIndicatorHeight };
+                _musicIndicator = new Border { Child = panel, Margin = BottomIndicatorMargin,
+                    CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 0, 3, 0), Height = BottomIndicatorHeight };
+                FluentUi.ApplyMainFooterPlate(_musicIndicator);
                 SetBottomOrderKey(_musicIndicator, "music");
                 _musicTitle = new TextBlock { MaxWidth = 132, TextTrimming = TextTrimming.CharacterEllipsis,
                     Foreground = WhiteBrush, VerticalAlignment = VerticalAlignment.Center, FontSize = 11,

@@ -118,7 +118,7 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-beta-integration', 'fix/lists-mailru-paired')) {
             $env:APPSHELF_SHOPPING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-lists-stage-one'
           }
-          if ($env:GITHUB_REF_NAME -eq 'feature/main-window-group-ux') {
+          if ($env:GITHUB_REF_NAME -in @('feature/main-window-group-ux', 'feature/main-window-ux-integrated')) {
             $env:APPSHELF_GROUP_UX_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-group-ux'
           }
           $env:APPSHELF_DISPLAY_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-display-modes'
@@ -136,6 +136,9 @@ jobs:
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           $env:APPSHELF_REMINDER_CHIP_ARTIFACTS = Join-Path $env:RUNNER_TEMP 'reminder-indicator-ui'
           $env:APPSHELF_TABATA_STAGE_RENDERS = Join-Path $env:RUNNER_TEMP 'appshelf-tabata-stage-cards'
+          if ($env:GITHUB_REF_NAME -in @('feature/main-window-search-indicators', 'feature/main-window-ux-integrated')) {
+            $env:APPSHELF_MAIN_SEARCH_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-main-search'
+          }
           if ($env:APPSHELF_CLOUD_SHOTS) {
             # The feature's expensive native UI gate runs first, once, with the full suite unchanged.
             $tests = @($tests | Sort-Object @{ Expression = {
@@ -271,6 +274,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload AppShelf main search and indicators WPF screenshots
+        if: >-
+          ${{ (github.ref_name == 'feature/main-window-search-indicators' || github.ref_name == 'feature/main-window-ux-integrated') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Main-Search-WPF-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-main-search/main-*.png
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload AppShelf Lists WPF screenshots
         if: >-
           ${{ (github.ref_name == 'feature/lists-ui-stage-1' || github.ref_name == 'feature/shared-lists-ui' || github.ref_name == 'feature/lists-beta-integration' || github.ref_name == 'fix/lists-mailru-paired') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
@@ -283,7 +296,7 @@ jobs:
 
       - name: Upload actual WPF main group evidence
         if: >-
-          ${{ !cancelled() && github.ref_name == 'feature/main-window-group-ux' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'feature/main-window-group-ux' || github.ref_name == 'feature/main-window-ux-integrated') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Main-Group-WPF-${{ github.sha }}
