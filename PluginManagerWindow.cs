@@ -98,7 +98,7 @@ namespace AppShelf
             installedHeader.Children.Add(phase);
             catalogHeader.Visibility = Visibility.Collapsed;
             DockPanel searchBar = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-            catalogRefresh = CatalogAction(UiLanguage.T("Обновить", "Refresh"), false, "updates");
+            catalogRefresh = CatalogAction(UiLanguage.T("Обновить", "Refresh"), false, "refresh-cw");
             catalogRefresh.Tag = "PluginCatalogRefresh";
             catalogRefresh.ToolTip = UiLanguage.T("Обновить каталог", "Refresh catalog");
             catalogRefresh.Margin = new Thickness(8, 0, 0, 0);
@@ -284,7 +284,9 @@ namespace AppShelf
             actionRow.Children.Add(actions); body.Children.Add(actionRow);
             Button download = CatalogAction(UiLanguage.T("Скачать", "Download"), false, "download");
             download.Tag = "PluginCatalogDownload:" + entry.Id;
-            Button add = CatalogAction(UiLanguage.T("Установить", "Install"), true, "install");
+            Button add = local == null
+                ? CatalogAction(UiLanguage.T("Установить", "Install"), true, "file-down")
+                : CatalogAction(UiLanguage.T("Обновить", "Update"), true, "refresh-cw");
             add.Tag = "PluginCatalogInstall:" + entry.Id;
             Button source = CatalogAction("GitHub", false, "github");
             source.Tag = "PluginCatalogSource:" + entry.Id;
@@ -317,6 +319,7 @@ namespace AppShelf
                 return item == null ? null : item.Tag as AppUpdate.PluginRelease;
             };
             TextBlock downgrade = Label("", 12, FluentUi.Amber);
+            downgrade.Tag = "PluginCatalogDowngrade:" + entry.Id;
             downgrade.Visibility = Visibility.Collapsed;
             body.Children.Add(downgrade);
             Action update = delegate
@@ -326,7 +329,6 @@ namespace AppShelf
                 int order = CatalogVersionOrder(local, entry, picked);
                 add.Visibility = local == null || order > 0 ? Visibility.Visible : Visibility.Collapsed;
                 add.IsEnabled = download.IsEnabled && (local == null || order > 0);
-                if (local != null) add.Content = UiLanguage.T("Обновить", "Update");
                 downgrade.Visibility = order < 0 ? Visibility.Visible : Visibility.Collapsed;
                 downgrade.Text = UiLanguage.T("Выбрана более старая версия. Её можно скачать без установки.", "An older version is selected. You can download it without installing.");
             };
@@ -400,24 +402,14 @@ namespace AppShelf
             tab.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
         }
 
-        private static FrameworkElement CatalogGlyph(string kind)
+        private static FrameworkElement CatalogGlyph(string kind, Brush ink = null)
         {
-            string geometry;
-            switch (kind)
-            {
-                case "search": geometry = "M 12,7 A 5,5 0 1 1 2,7 A 5,5 0 1 1 12,7 M 11,11 L 16,16"; break;
-                case "download": geometry = "M 9,2 L 9,12 M 5,8 L 9,12 L 13,8 M 2,13 L 2,16 L 16,16 L 16,13"; break;
-                case "install": geometry = "M 2,3 L 16,3 L 16,16 L 2,16 Z M 9,6 L 9,13 M 5,10 L 13,10"; break;
-                case "github": geometry = "M 9,2 A 7,7 0 1 1 8.9,2 M 5,6 L 8,9 L 5,12 M 13,6 L 10,9 L 13,12"; break;
-                case "appshelf.network": geometry = "M 9,1 A 8,8 0 1 1 8.9,1 M 1,9 L 17,9 M 9,1 C 3,5 3,13 9,17 M 9,1 C 15,5 15,13 9,17"; break;
-                case "mishakov1c.clipboard": geometry = "M 5,4 L 2,4 L 2,17 L 16,17 L 16,4 L 13,4 M 6,1 L 12,1 L 12,5 L 6,5 Z M 5,9 L 13,9 M 5,13 L 11,13"; break;
-                case "appshelf.myday": geometry = "M 2,4 L 16,4 L 16,17 L 2,17 Z M 5,1 L 5,6 M 13,1 L 13,6 M 2,8 L 16,8 M 5,12 L 8,15 L 13,10"; break;
-                default: return FluentUi.MenuGlyph(kind == "updates" ? "updates" : "puzzle");
-            }
-            return new System.Windows.Shapes.Path { Data = Geometry.Parse(geometry), Width = 14, Height = 14,
-                Stretch = Stretch.Uniform, Stroke = FluentUi.Accent, StrokeThickness = 1.4,
-                StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            string name = kind == "download" ? "file-down" :
+                kind == "appshelf.network" ? "globe" :
+                kind == "mishakov1c.clipboard" ? "clipboard" :
+                kind == "appshelf.myday" ? "calendar-days" :
+                LucideIcons.Contains(kind) ? kind : "puzzle";
+            return LucideIcons.Icon(name, 15, ink ?? FluentUi.Foreground);
         }
 
         private static Button CatalogAction(string text, bool primary, string glyph)
@@ -426,9 +418,8 @@ namespace AppShelf
             button.Height = 32; button.MinHeight = 0; button.Margin = new Thickness(0);
             button.FontSize = 12.5; button.Padding = new Thickness(8, 3, 8, 3);
             StackPanel content = new StackPanel { Orientation = Orientation.Horizontal };
-            FrameworkElement icon = CatalogGlyph(glyph);
+            FrameworkElement icon = CatalogGlyph(glyph, button.Foreground);
             icon.Margin = new Thickness(0, 0, 6, 0); icon.VerticalAlignment = VerticalAlignment.Center;
-            if (primary && icon is System.Windows.Shapes.Path) ((System.Windows.Shapes.Path)icon).Stroke = FluentUi.Background;
             content.Children.Add(icon);
             content.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
             button.Content = content;
@@ -640,7 +631,8 @@ namespace AppShelf
                 bool restart = runtime.State(plugin.Id).Status != "idle";
                 RunAction(delegate { return runtime.StartAsync(plugin.Id, restart); }, UiLanguage.T("Плагин запущен.", "Plugin started."));
             };
-            AddPluginMenuAction(extra, start, "play");
+            MenuItem startAction = AddPluginMenuAction(extra, start, "play");
+            bool restartGlyph = false;
             if (manifest != null && (Array.IndexOf(manifest.Capabilities, "command") >= 0 ||
                 Array.IndexOf(manifest.Capabilities, "window") >= 0))
             {
@@ -690,7 +682,13 @@ namespace AppShelf
                 else if (state.Status == "error") { value = UiLanguage.T("Ошибка: ", "Error: ") + state.Error; color = Brushes.Salmon; }
                 else value = UiLanguage.T("Остановлен", "Stopped");
                 liveState.Text = UiLanguage.T("Состояние процесса: ", "Process status: ") + value; liveState.Foreground = color;
-                start.Content = state.Status == "idle" ? UiLanguage.T("Запустить", "Start") : UiLanguage.T("Перезапустить", "Restart");
+                bool restarting = state.Status != "idle";
+                start.Content = restarting ? UiLanguage.T("Перезапустить", "Restart") : UiLanguage.T("Запустить", "Start");
+                if (restartGlyph != restarting)
+                {
+                    restartGlyph = restarting;
+                    startAction.Icon = CatalogGlyph(restarting ? "rotate-cw" : "play");
+                }
                 start.IsEnabled = plugin.Enabled && plugin.Error == null &&
                     state.Status != "starting" && state.Status != "stopping";
             });
@@ -701,7 +699,7 @@ namespace AppShelf
                 online.Tag = "PluginCheckUpdate:" + plugin.Id;
                 online.IsEnabled = plugin.Error == null;
                 online.Click += delegate { CheckOnlineUpdate(plugin); };
-                AddPluginMenuAction(extra, online, "updates");
+                AddPluginMenuAction(extra, online, "refresh-cw");
             }
             Button update = ButtonFor(UiLanguage.T("Обновить из файла…", "Update from file…"), false);
             update.IsEnabled = plugin.Error == null; update.Click += delegate { ChoosePackage(plugin.Id); };
@@ -870,9 +868,9 @@ namespace AppShelf
             return result;
         }
 
-        private static void AddPluginMenuAction(ContextMenu menu, Button action, string icon)
+        private static MenuItem AddPluginMenuAction(ContextMenu menu, Button action, string icon)
         {
-            MenuItem item = new MenuItem { Tag = action.Tag, Icon = FluentUi.MenuGlyph(icon) };
+            MenuItem item = new MenuItem { Tag = action.Tag, Icon = CatalogGlyph(icon) };
             item.SetBinding(HeaderedItemsControl.HeaderProperty, new System.Windows.Data.Binding("Content") { Source = action });
             item.SetBinding(UIElement.IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = action });
             item.Click += delegate
@@ -880,6 +878,7 @@ namespace AppShelf
                 if (action.IsEnabled) action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             };
             menu.Items.Add(item);
+            return item;
         }
 
         private async void CheckOnlineUpdate(InstalledPlugin plugin)
