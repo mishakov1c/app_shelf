@@ -378,11 +378,12 @@ public static class BackgroundTests
         cfg.CanvasInitialized = true;
         string name = cfg.Groups[0];
         string key = "app:" + name;
-        string second = "Second header fixture";
+        cfg.Items[0].Name = "Shared fixture first";
+        string second = "Second header fixture with a comparatively long group name";
         cfg.Groups.Add(second);
         string secondPath = Path.Combine(ConfigStore.DirectoryPath, "fixture-second.cmd");
         File.WriteAllText(secondPath, "@echo off\r\n");
-        cfg.Items.Add(new AppItem { Name = "Other launcher", Path = secondPath, Group = second });
+        cfg.Items.Add(new AppItem { Name = "Shared fixture second", Path = secondPath, Group = second });
         cfg.CanvasPositions = new Dictionary<string, FreeCanvasRect> {
             { key, new FreeCanvasRect(1, 3, 10, 3) }
         };
@@ -435,7 +436,59 @@ public static class BackgroundTests
             Rect reservedSearchBounds = reservation.TransformToAncestor(Content(w)).TransformBounds(new Rect(reservation.RenderSize));
             Assert(firstGroupBounds.Right <= secondGroupBounds.Left + 0.5 && secondGroupBounds.Right <= reservedSearchBounds.Left + 0.5,
                 "Two real header groups collide with each other or the search reservation");
+            foreach (Border dockedGroup in host.Children)
+            {
+                var dockedHeader = (DockPanel)((Expander)dockedGroup.Child).Header;
+                var label = (TextBlock)dockedHeader.Children[1];
+                var countLabel = (TextBlock)dockedHeader.Children[0];
+                Assert(label.TextWrapping == TextWrapping.NoWrap &&
+                    label.TextTrimming == TextTrimming.CharacterEllipsis &&
+                    Convert.ToString(label.ToolTip).StartsWith(label.Text, StringComparison.Ordinal) &&
+                    System.Windows.Automation.AutomationProperties.GetName(label) == Convert.ToString(label.ToolTip) &&
+                    Object.Equals(countLabel.Tag, "MainHeaderGroupCount") && countLabel.Text == "1",
+                    "Docked title must keep its complete accessible caption and a separate visible count");
+                Rect labelBounds = label.TransformToAncestor(dockedHeader).TransformBounds(new Rect(label.RenderSize));
+                Rect countBounds = countLabel.TransformToAncestor(dockedHeader).TransformBounds(new Rect(countLabel.RenderSize));
+                Assert(countBounds.Width > 0 && labelBounds.Right <= countBounds.Left + 0.5,
+                    "Docked name overlaps the visible count");
+            }
             MainUiProof(Content(w), "main-top-center-group");
+
+            Button searchToggle = (Button)Get(w, "_panelSearchButton");
+            Button addButton = (Button)Get(w, "_panelAddButton");
+            Button muteButton = (Button)Get(w, "_footerMuteButton");
+            Button menuButton = (Button)Get(w, "_panelMoreButton");
+            FrameworkElement[] toolbarActions = { addButton, searchToggle, muteButton, menuButton };
+            Func<FrameworkElement, Rect> bounds = element =>
+                element.TransformToAncestor(Content(w)).TransformBounds(new Rect(element.RenderSize));
+            Rect[] originalActions = Array.ConvertAll(toolbarActions, element => bounds(element));
+            searchToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); WaitSearchMotion();
+            TextBox input = (TextBox)Get(w, "_search");
+            Assert(input.IsKeyboardFocusWithin, "Opening search beside docked groups did not focus the input");
+            input.Text = "Shared fixture"; WaitSearchMotion(); w.UpdateLayout();
+            Assert(host.Children.Count == 2 &&
+                Controls<Button>(Content(w)).FindAll(button => button.Tag is AppItem).Count == 2,
+                "Search matching both groups removed or duplicated a docked launcher");
+            Border openSearchCard = (Border)Get(w, "_panelSearchCard");
+            Rect openSearchBounds = bounds(openSearchCard);
+            Rect openFirstGroup = bounds((Border)host.Children[0]);
+            Rect openSecondGroup = bounds((Border)host.Children[1]);
+            Assert(openSearchCard.IsVisible && Math.Abs(openFirstGroup.X - firstGroupBounds.X) < 0.5 &&
+                Math.Abs(openFirstGroup.Y - firstGroupBounds.Y) < 0.5 &&
+                Math.Abs(openSecondGroup.X - secondGroupBounds.X) < 0.5 &&
+                Math.Abs(openSecondGroup.Y - secondGroupBounds.Y) < 0.5 &&
+                openFirstGroup.Width == firstGroupBounds.Width && openFirstGroup.Height == firstGroupBounds.Height &&
+                openSecondGroup.Width == secondGroupBounds.Width && openSecondGroup.Height == secondGroupBounds.Height &&
+                openSecondGroup.Right <= openSearchBounds.Left + 0.5 &&
+                openSearchBounds.Left >= reservedSearchBounds.Left - 0.5 &&
+                openSearchBounds.Right <= bounds(searchToggle).Left + 0.5,
+                "Opening or filtering search moved, resized or overlapped the docked groups");
+            for (int actionIndex = 0; actionIndex < toolbarActions.Length; actionIndex++)
+                Assert(bounds(toolbarActions[actionIndex]).Equals(originalActions[actionIndex]),
+                    "Opening search moved or resized a toolbar action");
+            MainUiProof(Content(w), "main-top-center-groups-search-open");
+            searchToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); WaitSearchMotion();
+            Assert(!openSearchCard.IsVisible && input.Text.Length == 0, "Search did not close and clear beside docked groups");
             Content(w).LayoutTransform = Transform.Identity;
             w.Width = w.MinWidth;
             Until(delegate { return host.Children.Count == 0; }, "narrow window fallback to body");
