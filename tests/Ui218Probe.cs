@@ -115,7 +115,12 @@ public static class Ui218Probe
     private static List<Button> Choices(Window w)
     {
         List<Button> result = new List<Button>();
-        foreach (Button b in Controls<Button>(w)) if (b.Content is StackPanel && b.Width == 210) result.Add(b);
+        foreach (Button b in Controls<Button>(w))
+        {
+            string preset = b.Tag as string;
+            if (preset == "blue-arcs" || preset == "graphite" || CustomBackgroundStore.IsCustomPreset(preset))
+                result.Add(b);
+        }
         return result;
     }
     private static List<string> FooterKeys(MainWindow w)
