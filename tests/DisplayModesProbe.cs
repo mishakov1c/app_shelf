@@ -364,6 +364,28 @@ public static class DisplayModesProbe
             "Tray startup could not reopen the selected Compact mode");
     }
 
+    private static TextBox OpenMainSearch()
+    {
+        var field = (TextBox)Get(main, "_search");
+        if (!field.IsVisible)
+            ((Button)Get(main, "_panelSearchButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Drain();
+        Assert(field.IsVisible && field.IsKeyboardFocusWithin, "Real search toggle did not expose and focus the editor");
+        return field;
+    }
+
+    private static void EscapeMainSearch(TextBox field)
+    {
+        Assert(field.IsVisible && KeyPress(field, Key.Escape, Keyboard.PreviewKeyDownEvent) &&
+            field.Text == "" && !field.IsVisible && ((Button)Get(main, "_panelSearchButton")).IsKeyboardFocusWithin,
+            "Escape did not consume the route, collapse the field or return focus to the toggle");
+    }
+
+    private static UIElement VisibleSearchControl(TextBox field)
+    {
+        return field.IsVisible ? (UIElement)field : (Button)Get(main, "_panelSearchButton");
+    }
+
     private static void FullscreenAndDialogs()
     {
         NewProfile("fullscreen", "en-US", true); Open();
@@ -372,14 +394,14 @@ public static class DisplayModesProbe
         var original = Bounds(main);
         var content = main.Content;
         IntPtr hwnd = Handle(main);
-        var search = (TextBox)Get(main, "_search");
+        var search = OpenMainSearch();
         Assert(original.Width > 0 && main.Topmost, "Missing normal placement or pin fixture");
-        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent), "F11 did not route through a focused child in the main HWND");
+        Assert(KeyPress(VisibleSearchControl(search), Key.F11, Keyboard.PreviewKeyDownEvent), "F11 did not route through a focused child in the main HWND");
         VerifyFull(content, hwnd);
         Picture(main, "display-fullscreen");
         search.Text = "escape check";
-        KeyPress(search, Key.Escape, Keyboard.KeyDownEvent);
-        Assert(search.Text == "" && View("Fullscreen").IsChecked, "Escape stopped clearing search or left fullscreen");
+        EscapeMainSearch(search);
+        Assert(View("Fullscreen").IsChecked, "Escape in search unexpectedly left fullscreen");
         Call(main, "SaveWindowPlacement");
         var config = (AppConfig)Get(main, "_config");
         Assert(Math.Abs(config.WindowWidth - 720) < 4 && Math.Abs(config.WindowHeight - 505) < 4 && !config.WindowMaximized,
@@ -414,7 +436,7 @@ public static class DisplayModesProbe
         main.WindowState = WindowState.Maximized; Drain();
         Rect prior = main.RestoreBounds;
         Choose("Fullscreen"); VerifyFull(content, hwnd);
-        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent) && main.WindowState == WindowState.Maximized &&
+        Assert(KeyPress(VisibleSearchControl(search), Key.F11, Keyboard.PreviewKeyDownEvent) && main.WindowState == WindowState.Maximized &&
             Math.Abs(main.RestoreBounds.Width - prior.Width) < 3 && Math.Abs(main.RestoreBounds.Height - prior.Height) < 3 &&
             !View("Fullscreen").IsChecked, "F11 exit did not restore maximization and its normal restore geometry");
         ChooseTray("Fullscreen"); VerifyFull(content, hwnd);
@@ -471,11 +493,11 @@ public static class DisplayModesProbe
         var search = (TextBox)Get(main, "_search");
         CheckPlainWallpaper(host, header, footer, group);
         Picture(main, "display-wallpaper-window");
-        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent), "F11 was not routed with a custom wallpaper selected");
+        Assert(KeyPress(VisibleSearchControl(search), Key.F11, Keyboard.PreviewKeyDownEvent), "F11 was not routed with a custom wallpaper selected");
         VerifyFull(content, hwnd);
         CheckPlainWallpaper(host, header, footer, group);
         Picture(main, "display-wallpaper-fullscreen");
-        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent) && Bounds(main) == prior &&
+        Assert(KeyPress(VisibleSearchControl(search), Key.F11, Keyboard.PreviewKeyDownEvent) && Bounds(main) == prior &&
             !View("Fullscreen").IsChecked, "Exiting wallpaper fullscreen did not restore the original bounds");
         CheckPlainWallpaper(host, header, footer, group);
         Choose("Desktop");
@@ -659,11 +681,11 @@ public static class DisplayModesProbe
             TextBox search = (TextBox)Get(main, "_search");
             for (int cycle = 0; cycle < 5; cycle++)
             {
-                Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent), "F11 did not enter fullscreen cyclically");
+                Assert(KeyPress(VisibleSearchControl(search), Key.F11, Keyboard.PreviewKeyDownEvent), "F11 did not enter fullscreen cyclically");
                 Drain(); Drain();
                 VerifyFull(main.Content, Handle(main));
                 AssertStackedMainGroups("Fullscreen cycle " + cycle);
-                Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent), "F11 did not leave fullscreen cyclically");
+                Assert(KeyPress(VisibleSearchControl(search), Key.F11, Keyboard.PreviewKeyDownEvent), "F11 did not leave fullscreen cyclically");
                 Drain(); Drain();
                 Assert(Bounds(main) == normalBounds && main.WindowState == WindowState.Normal &&
                     View("Fullscreen").IsChecked == false && Tray("Fullscreen").Checked == false,
@@ -798,7 +820,7 @@ public static class DisplayModesProbe
         var search = (TextBox)Get(main, "_search");
         object timer = Get(main, "_countdownEngine");
         AssertStackedMainGroups("Before Settings");
-        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent), "F11 did not open the Settings scenario");
+        Assert(KeyPress(VisibleSearchControl(search), Key.F11, Keyboard.PreviewKeyDownEvent), "F11 did not open the Settings scenario");
         VerifyFull(content, hwnd);
         AssertStackedMainGroups("Fullscreen before Settings");
 
@@ -813,12 +835,12 @@ public static class DisplayModesProbe
         AssertScrollableComposition("Still fullscreen after saving");
         Picture(main, "display-f11-settings-scroll");
 
+        search = OpenMainSearch();
         search.Text = "Group A"; Drain();
-        Assert(KeyPress(search, Key.Escape, Keyboard.KeyDownEvent) && search.Text == "",
-            "Escape stopped clearing the focused search");
+        EscapeMainSearch(search);
         VerifyFull(content, hwnd);
         AssertScrollableComposition("After Escape clears search");
-        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent) && Bounds(main) == bounds &&
+        Assert(KeyPress(VisibleSearchControl(search), Key.F11, Keyboard.PreviewKeyDownEvent) && Bounds(main) == bounds &&
             main.WindowStyle == normalStyle && !Tray("Fullscreen").Checked &&
             Get(main, "_fullscreenRestore") == null && Get(main, "_fullscreenCanvasSnapshot") == null,
             "F11 did not restore the prior normal HWND geometry/style after a Settings change");
@@ -891,12 +913,12 @@ public static class DisplayModesProbe
             ((List<string>)Get(snapshot, "Order")).SequenceEqual(keys), "The fixture did not capture the intended stack");
         Assert(GroupOnCanvas("Ungrouped").Top < GroupOnCanvas("Group A").Top, "Fixture must put ungrouped items first");
 
+        search = OpenMainSearch();
         search.Text = "Group B"; Drain(); Drain();
         Assert(MainGroupCard("Ungrouped") == null && MainGroupCard("Group B").IsVisible,
             "Search did not remove the actual ungrouped section");
         bool filteredSnapshotRetainsOrder = ((List<string>)Get(snapshot, "Order")).SequenceEqual(keys);
-        Assert(KeyPress(search, Key.Escape, Keyboard.KeyDownEvent) && search.Text == "",
-            "Escape did not clear the fullscreen search");
+        EscapeMainSearch(search);
         Drain(); Drain();
         Assert(GroupOnCanvas("Ungrouped").Top < GroupOnCanvas("Group A").Top && filteredSnapshotRetainsOrder &&
             ((List<string>)Get(snapshot, "Order")).SequenceEqual(keys),
@@ -922,7 +944,7 @@ public static class DisplayModesProbe
                     value.X == entry.Value.X && value.Y == entry.Value.Y && value.Width == entry.Value.Width &&
                     value.Height == entry.Value.Height && value.ManualHeight == entry.Value.ManualHeight;
             }), "Creating a monitor-specific layout altered the shared layout");
-        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent) && Bounds(main) == bounds &&
+        Assert(KeyPress(VisibleSearchControl(search), Key.F11, Keyboard.PreviewKeyDownEvent) && Bounds(main) == bounds &&
             Handle(main) == hwnd && !View("Fullscreen").IsChecked &&
             Get(main, "_fullscreenCanvasSnapshot") == null,
             "Leaving fullscreen after individual layout creation changed normal bounds or kept stale state");
@@ -944,8 +966,9 @@ public static class DisplayModesProbe
         var search = (TextBox)Get(main, "_search");
         Choose("Fullscreen"); Drain(); Drain();
         VerifyFull(content, hwnd);
+        search = OpenMainSearch();
         search.Text = "Group A"; Drain(); Drain();
-        Assert(KeyPress(search, Key.Escape, Keyboard.KeyDownEvent), "Escape did not restore the full collapsed board");
+        EscapeMainSearch(search);
         var board = (UIElement)Get(main, "_canvasBoard");
         Assert((string)Get(board, "activeMode") == "collapse", "Fullscreen lost the collapse policy");
         var expand = Descendants<Button>(board).Single(b => Object.Equals(b.Tag, "Group A") && b.IsVisible);
@@ -959,7 +982,7 @@ public static class DisplayModesProbe
             Assert(MainGroupCard("Group A").IsVisible && !MainGroupCard("Group B").IsVisible,
                 "Fullscreen re-measure reset the temporary expansion or opened another group");
         }
-        Assert(KeyPress(search, Key.F11, Keyboard.PreviewKeyDownEvent) && Bounds(main) == bounds &&
+        Assert(KeyPress(VisibleSearchControl(search), Key.F11, Keyboard.PreviewKeyDownEvent) && Bounds(main) == bounds &&
             Handle(main) == hwnd && !View("Fullscreen").IsChecked, "Collapse mode did not restore the normal HWND bounds");
     }
 
