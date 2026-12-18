@@ -791,13 +791,21 @@ public static partial class CountdownTests
                 Call(w, "TickTabata");
                 Click(footer);
                 Assert(footer.ContextMenu.IsOpen, "Shared click did not offer all timers");
-                Image menuIcon = ((MenuItem)footer.ContextMenu.Items[0]).Icon as Image;
-                Assert(menuIcon != null && menuIcon.Width == 17 && menuIcon.Height == 17 && !menuIcon.IsHitTestVisible &&
-                    menuIcon != pageIcon && menuIcon.Source == pageIcon.Source, "Countdown menu icon missing or reused the page element");
-                for (int i = 1; i <= 2; i++)
+                Assert(pageIcon != null && pageIcon.Source != null, "Countdown page icon was lost");
+                string[] expectedIcons = { "timer", "clock", "dumbbell" };
+                var menuIcons = new HashSet<FrameworkElement>();
+                var glyphGeometry = new HashSet<Geometry>();
+                for (int i = 0; i < expectedIcons.Length; i++)
                 {
-                    Image sibling = ((MenuItem)footer.ContextMenu.Items[i]).Icon as Image;
-                    Assert(sibling == null || sibling.Source != menuIcon.Source, "Countdown icon used for another timer");
+                    Viewbox menuIcon = ((MenuItem)footer.ContextMenu.Items[i]).Icon as Viewbox;
+                    Assert(menuIcon != null && menuIcon.Width == 16 && menuIcon.Height == 16 && !menuIcon.IsHitTestVisible &&
+                        Object.Equals(menuIcon.Tag, "LucideIcon:" + expectedIcons[i]) && menuIcons.Add(menuIcon),
+                        "Timer menu icon missing, shared across rows or wrong for " + expectedIcons[i]);
+                    Canvas glyph = menuIcon.Child as Canvas;
+                    System.Windows.Shapes.Path stroke = glyph == null || glyph.Children.Count != 1
+                        ? null : glyph.Children[0] as System.Windows.Shapes.Path;
+                    Assert(stroke != null && Object.ReferenceEquals(stroke.Data, LucideIcons.GeometryFor(expectedIcons[i])) &&
+                        glyphGeometry.Add(stroke.Data), "Wrong or duplicate timer vector geometry");
                 }
                 MenuItem tabata = (MenuItem)footer.ContextMenu.Items[2];
                 tabata.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); footer.ContextMenu.IsOpen = false; Drain();

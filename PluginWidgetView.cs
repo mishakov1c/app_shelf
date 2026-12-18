@@ -180,7 +180,7 @@ namespace AppShelf
                 frame.Child = null;
                 Button primary = new Button { Content = body, Style = FluentUi.BottomCategoryButtonStyle(),
                     Padding = new Thickness(8, 4, 8, 4), MinHeight = 26, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    IsEnabled = invoke != null, ToolTip = compact ? widget.Title + "\n" + (statusDetail ?? simpleText.Label) + "\n" + singleAction.Label : singleAction.Label, Tag = command };
+                    IsEnabled = invoke != null, ToolTip = compact ? widget.Title + "\n" + (statusDetail ?? simpleText.Label) + "\n" + singleAction.Label : singleAction.Label, Tag = command, CommandParameter = singleAction.Label };
                 AutomationProperties.SetName(primary, widget.Title + " — " + singleAction.Label);
                 primary.Click += async delegate
                 {
@@ -1544,6 +1544,8 @@ namespace AppShelf
             return panel is AdaptiveFooterStrip ? MainWindow.BottomIndicatorMargin : new Thickness(0, 0, 8, 8);
         }
 
+        private static readonly object PluginIndicatorActionTag = new object();
+
         private void WireIndicator(Placement entry)
         {
             entry.Host = new ContentControl { Margin = IndicatorMargin(indicatorPanel), MaxWidth = 360,
@@ -1552,11 +1554,11 @@ namespace AppShelf
             AutomationProperties.SetName(entry.Host, entry.Title);
             MainWindow.SetBottomOrderKey(entry.Host, MainWindow.PluginBottomOrderKey(entry.PluginId, entry.WidgetId));
             ContextMenu menu = new ContextMenu();
-            MenuItem refresh = new MenuItem { Header = UiLanguage.T("Обновить индикатор", "Refresh indicator") };
+            MenuItem refresh = new MenuItem { Header = UiLanguage.T("Обновить индикатор", "Refresh indicator"), Icon = LucideIcons.Icon("refresh-cw", 16, null) };
             refresh.Click += async delegate { await Refresh(entry); };
-            MenuItem remove = new MenuItem { Header = UiLanguage.T("Убрать индикатор", "Remove indicator") };
+            MenuItem remove = new MenuItem { Header = UiLanguage.T("Убрать из панели", "Remove from panel"), Icon = LucideIcons.Icon("eye-off", 16, null) };
             remove.Click += delegate { Remove(entry); };
-            menu.Items.Add(refresh); menu.Items.Add(remove);
+            menu.Items.Add(refresh); menu.Items.Add(new Separator()); menu.Items.Add(remove);
             menu.Opened += delegate { remove.IsEnabled = canEditIndicators(); };
             MainWindow.AttachBottomContextMenu(entry.Host, menu);
         }
@@ -1575,24 +1577,23 @@ namespace AppShelf
             if (entry.BuiltIn && core.TryGetValue(entry.WidgetId, out source) && source.CreateMenu != null)
                 menu = source.CreateMenu();
             bool hasSourceMenu = menu != null;
-            if (hasSourceMenu)
-            {
-                // Weather already has Refresh weather; don't duplicate it.
-                menu.Items.Add(new Separator());
-            }
-            else
+            if (!hasSourceMenu)
             {
                 menu = new ContextMenu();
-                MenuItem refresh = new MenuItem { Header = UiLanguage.T("Обновить виджет", "Refresh widget") };
+                MenuItem refresh = new MenuItem { Header = UiLanguage.T("Обновить виджет", "Refresh widget"), Icon = LucideIcons.Icon("refresh-cw", 16, null) };
                 refresh.Click += async delegate { await Refresh(entry); };
                 menu.Items.Add(refresh);
             }
             MenuItem remove = new MenuItem { Header = UiLanguage.T("Убрать виджет", "Remove widget") };
+            Brush danger = SystemParameters.HighContrast ? SystemColors.MenuTextBrush : FluentUi.Brush("#F0A0A9");
+            remove.Icon = LucideIcons.Icon("trash-2", 16, danger);
+            if (!SystemParameters.HighContrast) remove.Foreground = danger;
             remove.Click += delegate { Remove(entry); };
-            MenuItem sizeMenu = new MenuItem { Header = UiLanguage.T("Размер", "Size") };
-            MenuItem moveMenu = new MenuItem { Header = UiLanguage.T("Переместить в группу", "Move to group") };
-            menu.Items.Add(remove); menu.Items.Add(new Separator());
+            MenuItem sizeMenu = new MenuItem { Header = UiLanguage.T("Размер", "Size"), Icon = LucideIcons.Icon("scaling", 16, null) };
+            MenuItem moveMenu = new MenuItem { Header = UiLanguage.T("Переместить в группу", "Move to group"), Icon = LucideIcons.Icon("folder-input", 16, null) };
+            if (hasSourceMenu) menu.Items.Add(new Separator());
             menu.Items.Add(sizeMenu); menu.Items.Add(moveMenu);
+            menu.Items.Add(new Separator()); menu.Items.Add(remove);
             menu.Opened += delegate
             {
                 sizeMenu.Items.Clear(); moveMenu.Items.Clear();
@@ -1600,7 +1601,7 @@ namespace AppShelf
                 {
                     string targetSize = size;
                     int row, column;
-                    MenuItem item = new MenuItem { Header = SizeLabel(size), IsCheckable = true,
+                    MenuItem item = new MenuItem { Header = SizeLabel(size), Icon = PlacementSizeGlyph(size), IsCheckable = true,
                         IsChecked = size == entry.Size, IsEnabled = canEdit() && entry.Snapshot.SupportsSize(size) &&
                         FindResizeSpace(entry, size, out row, out column) };
                     item.Click += delegate { ChangeSize(entry, targetSize); };
@@ -1621,6 +1622,23 @@ namespace AppShelf
             };
             if (hasSourceMenu) MainWindow.AttachBottomContextMenu(entry.Host, menu);
             else entry.Host.ContextMenu = menu;
+        }
+
+        private static FrameworkElement PlacementSizeGlyph(string size)
+        {
+            Brush ink = SystemParameters.HighContrast ? SystemColors.MenuTextBrush : FluentUi.Foreground;
+            Grid picture = new Grid { Width = 16, Height = 16, IsHitTestVisible = false, Tag = "WidgetSize:" + size };
+            Border outline = new Border { BorderBrush = ink, BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(2) };
+            picture.Children.Add(outline);
+            picture.Children.Add(new Border
+            {
+                Background = ink, Width = Columns(size) == 2 ? 12 : 5,
+                Height = Rows(size) == 2 ? 12 : 5, Margin = new Thickness(2),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                CornerRadius = new CornerRadius(1)
+            });
+            return picture;
         }
 
         private static bool RetiredPlacement(PluginWidgetPlacementConfig p)
@@ -1800,20 +1818,25 @@ namespace AppShelf
                 entry.Host.Content = new IndicatorScrollViewer { Content = view,
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
                 ContextMenu menu = entry.Host.ContextMenu;
-                while (menu.Items.Count > 2) menu.Items.RemoveAt(menu.Items.Count - 1);
-                if (indicatorActions.Count > 0) menu.Items.Add(new Separator());
+                // Commands belong to this snapshot; leave refresh, separator
+                // and hide at the tail untouched across content/status updates.
+                while (menu.Items.Count > 0 && menu.Items[0] is MenuItem &&
+                    Object.ReferenceEquals(((MenuItem)menu.Items[0]).Tag, PluginIndicatorActionTag))
+                    menu.Items.RemoveAt(0);
+                int commandIndex = 0;
                 foreach (Button button in indicatorActions)
                 {
                     Button command = button;
                     MenuItem item = new MenuItem {
-                        Header = PluginUiActions.LiteralMenuText(command.ToolTip as string ?? AutomationProperties.GetName(command))
+                        Header = PluginUiActions.LiteralMenuText(command.CommandParameter as string ?? command.ToolTip as string ?? AutomationProperties.GetName(command)),
+                        Tag = PluginIndicatorActionTag
                     };
                     item.SetBinding(MenuItem.IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = command });
                     item.Click += delegate
                     {
                         if (command.IsEnabled) command.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     };
-                    menu.Items.Add(item);
+                    menu.Items.Insert(commandIndex++, item);
                 }
                 return;
             }
@@ -2591,6 +2614,8 @@ namespace AppShelf
                     ContextMenu menu = new ContextMenu();
                     MenuItem open = MenuAction(UiLanguage.T("Открыть таймер", "Open timer"), delegate { TimerWidgetCommand(id, "open"); });
                     MenuItem reset = MenuAction(UiLanguage.T("Сброс", "Reset"), delegate { TimerWidgetCommand(id, "reset"); });
+                    open.Icon = LucideIcons.Icon("timer", 16, null);
+                    reset.Icon = LucideIcons.Icon("rotate-ccw", 16, null);
                     menu.Items.Add(open);
                     menu.Items.Add(reset);
                     menu.Opened += delegate
