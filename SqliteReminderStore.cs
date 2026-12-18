@@ -1247,20 +1247,27 @@ namespace AppShelf
 
         public IList<string> ListNames()
         {
-            var request = (HttpWebRequest)WebRequest.Create(folder);
-            request.Method = "PROPFIND";
-            request.Headers.Add("Depth", "1");
-            request.ContentType = "application/xml";
-            request.Accept = "application/xml";
-            request.Headers.Add("Authorization", authorization);
-            request.Timeout = 30000;
-            request.ReadWriteTimeout = 30000;
-            request.AllowAutoRedirect = false;
-            byte[] body = new UTF8Encoding(false).GetBytes(
-                "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/></d:prop></d:propfind>");
-            request.ContentLength = body.Length;
-            using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
-            string xml = ReadResponse(request, MaxInventoryBytes, new[] { 207 });
+            string xml;
+            if(mail&&mailHttp!=null)
+                xml=ReadInjectedMail("PROPFIND",folder,207,MaxInventoryBytes,
+                    new Dictionary<string,string> { { "Depth","1" } });
+            else
+            {
+                var request = (HttpWebRequest)WebRequest.Create(folder);
+                request.Method = "PROPFIND";
+                request.Headers.Add("Depth", "1");
+                request.ContentType = "application/xml";
+                request.Accept = "application/xml";
+                request.Headers.Add("Authorization", authorization);
+                request.Timeout = 30000;
+                request.ReadWriteTimeout = 30000;
+                request.AllowAutoRedirect = false;
+                byte[] body = new UTF8Encoding(false).GetBytes(
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/></d:prop></d:propfind>");
+                request.ContentLength = body.Length;
+                using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
+                xml = ReadResponse(request, MaxInventoryBytes, new[] { 207 });
+            }
             var document = new System.Xml.XmlDocument { XmlResolver = null };
             var settings = new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null };
             using (var reader = System.Xml.XmlReader.Create(new StringReader(xml), settings))
@@ -1318,13 +1325,28 @@ namespace AppShelf
 
         public string Read(string name)
         {
-            var request = (HttpWebRequest)WebRequest.Create(ObjectUrl(name));
+            Uri url=ObjectUrl(name);
+            if(mail&&mailHttp!=null) return ReadInjectedMail("GET",url,200,MaxObjectBytes,null);
+            var request = (HttpWebRequest)WebRequest.Create(url);
             request.Method = "GET";
             request.Headers.Add("Authorization", authorization);
             request.Timeout = 30000;
             request.ReadWriteTimeout = 30000;
             request.AllowAutoRedirect = false;
             return ReadResponse(request, MaxObjectBytes, new[] { 200 });
+        }
+
+        // In-process provider seam for the same inventory parser and sync
+        // state machine. Saved settings never inject this transport.
+        private string ReadInjectedMail(string method,Uri target,int expected,int cap,
+            IDictionary<string,string> headers)
+        {
+            if(headers==null) headers=new Dictionary<string,string>();
+            headers.Add("Cache-Control","no-cache");
+            var response=mailHttp(method,target,authorization,headers,null,cap);
+            if(response==null||response.Status!=expected||response.Body.Length>cap)
+                throw new IOException("Invalid Mail reminder response.");
+            return new UTF8Encoding(false,true).GetString(response.Body);
         }
 
         internal void PinAuthoritativeSpace(string space)

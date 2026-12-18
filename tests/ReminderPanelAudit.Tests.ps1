@@ -1610,7 +1610,7 @@ public static class IndependentAudit
         internal readonly List<string> Methods=new List<string>();
         internal long Epoch=1;
         internal bool UnsafeMove, LostRealMove, LoseBeforeMove, BadStageRead, ChangeOnStageRead, RaceMarker;
-        internal bool ForeignStage;
+        internal bool ForeignStage, NoOpRealMove, ForeignOnNoOp;
         internal string TestPath="/Reminders/";
         internal int RealMoves, Probes;
         internal const string Root="https://webdav.cloud.mail.ru/Reminders/";
@@ -1629,6 +1629,13 @@ public static class IndependentAudit
             byte[] value;
             switch(method)
             {
+                case "PROPFIND":
+                    Assert(path==TestPath&&headers["Depth"]=="1"&&limit>=1,"Invalid authoritative read-only inventory");
+                    string records=Reply(path,true);
+                    foreach(string key in Data.Keys)
+                        if(key.StartsWith(path,StringComparison.Ordinal)&&!key.Substring(path.Length).Contains("/"))
+                            records+=Reply(key,false);
+                    return new MailReminderAuditResponse(207,Utf8("<d:multistatus xmlns:d='DAV:'>"+records+"</d:multistatus>"));
                 case "GET":
                     Assert(limit>=1,"Missing byte bound on protected GET");
                     if(!Data.TryGetValue(path,out value)) return new MailReminderAuditResponse(404,null);
@@ -1652,6 +1659,13 @@ public static class IndependentAudit
                     else
                     {
                         RealMoves++;
+                        if(NoOpRealMove)
+                        {
+                            if(ForeignOnNoOp)
+                                Data[goal]=goal==Marker?Utf8(new ReminderSyncSpace {
+                                    SpaceId="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }.Encode()):Utf8("foreign orphan bytes");
+                            return new MailReminderAuditResponse(201,null);
+                        }
                         if(LoseBeforeMove) { LoseBeforeMove=false; throw new IOException("Fake loss before commit"); }
                         if(goal==Marker&&RaceMarker)
                         {
@@ -1671,6 +1685,13 @@ public static class IndependentAudit
                 case "DELETE": throw new InvalidOperationException("Deletion is never qualified for authoritative reminders.");
                 default: throw new InvalidOperationException("Unexpected protected HTTP method.");
             }
+        }
+
+        private static string Reply(string path,bool folder)
+        {
+            return "<d:response><d:href>"+System.Security.SecurityElement.Escape(path)+
+                "</d:href><d:propstat><d:prop><d:resourcetype>"+(folder?"<d:collection/>":"")+
+                "</d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>";
         }
 
         internal ReminderWebDavObjectStore Store(string root=Root,string profile=null)
@@ -1790,6 +1811,59 @@ public static class IndependentAudit
         Assert(repeated.Probes==2&&repeated.RealMoves==3&&
             !repeated.Methods.Any(x=>x.StartsWith("DELETE ",StringComparison.Ordinal)),
             "Routine client recreation must reuse one persisted-generation proof without DELETE");
+    }
+
+    private static void MailReminderNoOpNeverAcknowledgesAuthoritativeState()
+    {
+        foreach(bool foreign in new[] { false,true })
+        {
+            string markerDb=Path.Combine(Artifacts,"protected-mail-noop-marker-"+foreign+".sqlite");
+            SqliteReminderStore.Create(markerDb,new ReminderDocument());
+            var markerStore=new SqliteReminderStore(markerDb);
+            var noMarker=new ProtectedMailReminderFake { NoOpRealMove=true,ForeignOnNoOp=foreign };
+            var connecting=new ReminderSyncClient(markerStore,noMarker.Store());
+            var markerPlan=connecting.PrepareFirstSync(markerDb+".before");
+            Assert(markerPlan.CanProceed&&noMarker.RealMoves==0&&noMarker.Probes==0,
+                "A first-sync preview must not attempt marker creation or probe writing");
+            bool rejected=false;
+            try { connecting.ConfirmFirstSync(markerPlan); } catch(IOException) { rejected=true; }
+            Assert(rejected&&noMarker.RealMoves==1&&!markerStore.HasSyncBinding()&&
+                noMarker.Data.ContainsKey(ProtectedMailReminderFake.Marker)==foreign,
+                "A false 201 cannot bind an absent or foreign first marker");
+
+            string eventDb=Path.Combine(Artifacts,"protected-mail-noop-event-"+foreign+".sqlite");
+            var seed=new ReminderDocument();
+            seed.Reminders.Add(Item("mail-noop-authoritative",true,"daily",DateTime.Now.Date.AddDays(4).AddHours(8)));
+            SqliteReminderStore.Create(eventDb,seed);
+            var eventStore=new SqliteReminderStore(eventDb);
+            var noEvent=new ProtectedMailReminderFake();
+            var sync=new ReminderSyncClient(eventStore,noEvent.Store());
+            sync.ConfirmFirstSync(sync.PrepareFirstSync(eventDb+".before"));
+            var pending=eventStore.ReadPendingChanges(10).Single();
+            string objectPath=noEvent.TestPath+pending.ObjectName();
+            Assert(eventStore.HasSyncBinding()&&noEvent.RealMoves==1&&!noEvent.Data.ContainsKey(objectPath),
+                "A confirmed marker must not implicitly acknowledge the queued change");
+            noEvent.NoOpRealMove=true; noEvent.ForeignOnNoOp=foreign;
+            rejected=false;
+            try { sync.Synchronize(); } catch(IOException) { rejected=true; }
+            Assert(rejected&&eventStore.HasPendingChanges()&&
+                pending.SameEnvelope(eventStore.ReadPendingChanges(10).Single())&&
+                noEvent.Data.ContainsKey(objectPath)==foreign,
+                "A false 201 cannot acknowledge an absent or foreign authoritative object");
+            if(foreign)
+                Assert(System.Text.Encoding.UTF8.GetString(noEvent.Data[objectPath])=="foreign orphan bytes"&&
+                    !noEvent.Methods.Any(x=>x.StartsWith("DELETE ",StringComparison.Ordinal)),
+                    "Foreign bytes in the same name must never be deleted or accepted");
+            else
+            {
+                noEvent.NoOpRealMove=false;
+                var verified=sync.Synchronize();
+                Assert(verified.Uploaded==1&&!eventStore.HasPendingChanges()&&
+                    ReminderSyncEnvelope.Decode(pending.ObjectName(),System.Text.Encoding.UTF8.GetString(
+                        noEvent.Data[objectPath])).SameEnvelope(pending),
+                    "A subsequent exact successful retry must acknowledge only the original pending envelope");
+            }
+        }
     }
 
     private static void OccurrenceAuditCodec()
@@ -4025,6 +4099,7 @@ public static class IndependentAudit
         Case("Occurrence audit: byte-identical authored histories cannot reuse an earlier acknowledgement", OccurrenceAuditIdenticalHistoryCannotClaimOldReceipt);
         Case("Occurrence audit: a synthetic same-action v1 anchor would fork a real offline peer edit", OccurrenceAuditSyntheticAnchorWouldForkPeer);
         Case("Reminder cloud: authoritative Mail writes require staged protected MOVE, exact lease and readback", MailReminderAuthoritativeWrites);
+        Case("Reminder cloud: a no-op Mail 201 never binds a marker or acknowledges the authoritative outbox", MailReminderNoOpNeverAcknowledgesAuthoritativeState);
         Case("Occurrence audit: durable capture ownership survives but does not cross cloud rebind", OccurrenceAuditRebind);
         Case("Occurrence sync: causal and concurrent same-deadline move vs snooze without schedule rewrite", OccurrenceSameDeadlineKind);
         Case("Today: independent same-name slots, known provenance, unknown legacy and read-only details", OccurrenceProvenance);
