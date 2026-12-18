@@ -1488,7 +1488,7 @@ namespace AppShelf
             WidgetGroup destination = null;
             int targetRow = 0, targetColumn = 0;
             foreach (WidgetGroup group in groups)
-                if (group.Cells.Visibility == Visibility.Visible &&
+                if ((!entry.BuiltIn || group.Cells.Visibility == Visibility.Visible) &&
                     FindSpaceWithin(group, widget.PreferredSize, null, Math.Max(2, UsedRows(group)), out targetRow, out targetColumn))
                 { destination = group; break; }
             // Global Add keeps the original default distribution. Explicit
@@ -1625,7 +1625,8 @@ namespace AppShelf
             // The live layout wins. If the old position was reused, retain the
             // legacy card only if it still fits in the same group without overlap.
             if (!CanOccupy(groups[index], slot.Size, null, slot.Row, slot.Column) &&
-                !FindSpace(groups[index], slot.Size, null, out slot.Row, out slot.Column)) return;
+                !FindSpaceWithin(groups[index], slot.Size, null, Math.Max(2, UsedRows(groups[index])),
+                    out slot.Row, out slot.Column)) return;
             var cards = result[index].Widgets;
             cards.Insert(Math.Min(retiredSlotIndex, cards.Count), slot);
         }

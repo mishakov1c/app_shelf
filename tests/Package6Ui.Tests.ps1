@@ -1035,7 +1035,7 @@ public static class Package6Tests
             StackPanel body = (StackPanel)group.Child;
             DockPanel header = (DockPanel)body.Children[0];
             Grid cells = (Grid)body.Children[1];
-            TextBlock heading = (TextBlock)header.Children[2];
+            TextBlock heading = header.Children.OfType<TextBlock>().Single();
             Button toggle = (Button)header.Children[0];
             Action<string, bool> expectTitle = delegate(string caption, bool visible) {
                 Assert(heading.Text == caption && Object.Equals(heading.ToolTip, caption) &&
@@ -1577,9 +1577,9 @@ public static class Package6Tests
             new PluginWidgetPlacementConfig { PluginId=pid, Version="1.0.0", WidgetId="other", Title="Other", Size="quarter", Row=9, Column=1 }
         };
         var layout=new List<PluginWidgetGroupConfig> {
-            new PluginWidgetGroupConfig { Number=1, Title="Mixed", Widgets=items.Take(4).ToList() },
-            new PluginWidgetGroupConfig { Number=2, Title="Origin", Widgets=items.Skip(4).Take(2).ToList() },
-            new PluginWidgetGroupConfig { Number=3, Title="Untouched", Widgets=items.Skip(6).ToList() }
+            new PluginWidgetGroupConfig { Number=1, Title="Mixed", Zone="top-left", Widgets=items.Take(4).ToList() },
+            new PluginWidgetGroupConfig { Number=2, Title="Origin", Zone="top-right", Widgets=items.Skip(4).Take(2).ToList() },
+            new PluginWidgetGroupConfig { Number=3, Title="Untouched", Zone="middle-left", Widgets=items.Skip(6).ToList() }
         };
         ws.RestoreLayout(layout);
         Assert(ws.MoveWidget(pid,"mover",1,1,0,true),"Same-group mixed occupied insertion failed");
@@ -1646,7 +1646,7 @@ public static class Package6Tests
             int nextRow=defaultGroups[0].Widgets.Max(p=>p.Row+((p.Size=="full"||p.Size=="half-vertical")?2:1));
             foreach(var placement in defaultGroups.Skip(1).SelectMany(g=>g.Widgets))
             {
-                Assert(workspace.MoveWidget(placement.PluginId,placement.WidgetId,target,nextRow,0,true),
+                Assert(workspace.MoveWidget(placement.SourceId,placement.WidgetId,target,nextRow,0,true),
                     "Could not move real built-in into the selected group");
                 nextRow+=placement.Size=="full"||placement.Size=="half-vertical"?2:1;
             }
@@ -1879,7 +1879,7 @@ public static class Package6Tests
             Assert(left.Children.Count == 2 && Object.ReferenceEquals(left.Children[0], ordinary), "Widget did not share app zone");
             Border group = (Border)left.Children[1];
             DockPanel header = (DockPanel)((StackPanel)group.Child).Children[0];
-            TextBlock heading = (TextBlock)header.Children[2];
+            TextBlock heading = header.Children.OfType<TextBlock>().Single();
             Button collapseButton = (Button)header.Children[0];
             Grid cells = (Grid)((StackPanel)group.Child).Children[1];
             StackPanel root = new StackPanel(); root.Children.Add(left); root.Children.Add(right);
