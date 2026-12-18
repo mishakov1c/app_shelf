@@ -1776,6 +1776,33 @@ public static class Package6Tests
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"), "Isolation failed");
         Application app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown; FluentUi.Install(app);
+        Case("collection cover preview is bounded, detached and does not write collection data", delegate {
+            string sandbox = Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA");
+            string source = Path.Combine(sandbox, "collection-tall-preview.png");
+            string invalid = Path.Combine(sandbox, "collection-invalid-preview.png");
+            const int width = 20, height = 600;
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32,
+                null, new byte[width * height * 4], width * 4)));
+            using (FileStream output = File.Create(source)) png.Save(output);
+            File.WriteAllText(invalid, "not an image");
+            MethodInfo preview = typeof(CollectionsWindow).GetMethod("ReadCollectionCoverPreview", Private | BindingFlags.Static);
+            Assert(preview != null, "Cover picker preview boundary missing");
+            bool existed = Directory.Exists(CollectionStore.ImagesPath);
+            int imageCount = existed ? Directory.GetFiles(CollectionStore.ImagesPath).Length : 0;
+            var thumbnail = preview.Invoke(null, new object[] { source, 120, 6L * 1024 * 1024 }) as BitmapImage;
+            Assert(thumbnail != null && thumbnail.IsFrozen && thumbnail.PixelHeight == 120 &&
+                thumbnail.PixelWidth < 120, "Portrait collection cover was not downsampled on the long axis");
+            Assert(preview.Invoke(null, new object[] { invalid, 120, 6L * 1024 * 1024 }) == null,
+                "Corrupt cover unexpectedly reached preview");
+            Assert(preview.Invoke(null, new object[] { source, 120, 1L }) == null,
+                "Oversized cover unexpectedly reached decoder");
+            using (FileStream unowned = new FileStream(source, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Assert(unowned.Length > 0, "Preview kept the source image locked");
+            Assert(Directory.Exists(CollectionStore.ImagesPath) == existed &&
+                (!existed || Directory.GetFiles(CollectionStore.ImagesPath).Length == imageCount),
+                "A preview wrote an image before the user saved");
+        });
         Case("main widget groups grow past two rows, swap safely and restore spatial order", WidgetGroupGrowthAndOrder);
         Case("mixed widget drop insertion, geometry, persistence and atomic rejection", MixedWidgetReflow);
         Case("main group header, real collapse, hover-only resize overlay and narrow WPF", MainGroupInteractionEvidence);

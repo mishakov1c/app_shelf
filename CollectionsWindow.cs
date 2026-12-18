@@ -430,27 +430,52 @@ namespace AppShelf
             menu.Items.Add(item);
         }
 
+        private static BitmapImage ReadCollectionCoverPreview(string localPath, int edge, long limit)
+        {
+            try
+            {
+                if (String.IsNullOrWhiteSpace(localPath)) return null;
+                using (var input = File.OpenRead(localPath))
+                {
+                    if (input.Length == 0 || input.Length > limit) return null;
+                    // Read dimensions before decoding and downsample on the longer axis.
+                    var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.DelayCreation, BitmapCacheOption.OnDemand);
+                    if (decoder.Frames.Count == 0) return null;
+                    int width = decoder.Frames[0].PixelWidth, height = decoder.Frames[0].PixelHeight;
+                    if (width <= 0 || height <= 0 || width > 50000 || height > 50000) return null;
+                    input.Position = 0;
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    if (width >= height) image.DecodePixelWidth = edge;
+                    else image.DecodePixelHeight = edge;
+                    image.StreamSource = input;
+                    image.EndInit();
+                    image.Freeze();
+                    return image;
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (NotSupportedException) { return null; }
+            catch (FormatException) { return null; }
+            catch (InvalidOperationException) { return null; }
+            catch (ArgumentException) { return null; }
+            catch (System.Runtime.InteropServices.COMException) { return null; }
+        }
+
+        private static BitmapImage ReadSavedCoverPreview(string coverFile, int edge)
+        {
+            if (String.IsNullOrEmpty(coverFile)) return null;
+            try { return ReadCollectionCoverPreview(CollectionStore.CoverPath(coverFile), edge, 8L * 1024 * 1024); }
+            catch (ArgumentException) { return null; }
+            catch (InvalidDataException) { return null; }
+        }
+
         private UIElement EntryListContent(CollectionEntry entry, string title)
         {
             var row = new DockPanel();
-            BitmapImage cover = null;
-            if (!String.IsNullOrEmpty(entry.CoverFile))
-            {
-                try
-                {
-                    using (FileStream input = File.OpenRead(CollectionStore.CoverPath(entry.CoverFile)))
-                    {
-                        cover = new BitmapImage();
-                        cover.BeginInit();
-                        cover.CacheOption = BitmapCacheOption.OnLoad;
-                        cover.DecodePixelWidth = 64;
-                        cover.StreamSource = input;
-                        cover.EndInit();
-                        cover.Freeze();
-                    }
-                }
-                catch (Exception) { cover = null; } // Missing or corrupt cover must not hide the entry.
-            }
+            BitmapImage cover = ReadSavedCoverPreview(entry.CoverFile, 64);
             if (cover == null) return CollectionIconLabel("image", title);
             var thumb = new Image { Source = cover, Width = 34, Height = 34,
                 Margin = new Thickness(0, 0, 8, 0), Stretch = Stretch.UniformToFill };
@@ -1354,12 +1379,31 @@ namespace AppShelf
                 : UiLanguage.T("Обложка не выбрана.", "No cover selected."), 11, FluentUi.Secondary);
             coverStatus.Margin = new Thickness(0, 6, 0, 10);
             var coverDisplay = new StackPanel();
-            coverDisplay.Children.Add(EntryListContent(existing ?? new CollectionEntry(),
-                UiLanguage.T("Предпросмотр обложки", "Cover preview")));
+            var coverPreview = new Image
+            {
+                Width = 120, Height = 82, Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            System.Windows.Automation.AutomationProperties.SetName(coverPreview,
+                UiLanguage.T("Предпросмотр обложки", "Cover preview"));
+            var coverPlaceholder = CollectionIconLabel("image-plus",
+                UiLanguage.T("Нет изображения для предпросмотра", "No image to preview"));
+            coverDisplay.Children.Add(coverPreview);
+            coverDisplay.Children.Add(coverPlaceholder);
             coverDisplay.Children.Add(coverStatus);
             FormRow(fields, UiLanguage.T("Обложка записи (необязательно)", "Entry cover (optional)"), coverDisplay);
             WrapPanel coverButtons = new WrapPanel();
             fields.Children.Add(coverButtons);
+            Button clearCover = ActionButton(UiLanguage.T("Убрать обложку", "Remove cover"), false);
+            bool savedCover = existing != null && !String.IsNullOrEmpty(existing.CoverFile);
+            Action<BitmapImage, bool> showCover = delegate(BitmapImage preview, bool canRemove)
+            {
+                coverPreview.Source = preview;
+                coverPreview.Visibility = preview != null ? Visibility.Visible : Visibility.Collapsed;
+                coverPlaceholder.Visibility = preview == null ? Visibility.Visible : Visibility.Collapsed;
+                clearCover.Visibility = canRemove ? Visibility.Visible : Visibility.Collapsed;
+            };
+            showCover(savedCover ? ReadSavedCoverPreview(existing.CoverFile, 240) : null, savedCover);
             Button coverFile = ActionButton(UiLanguage.T("Выбрать файл…", "Select file…"), false);
             coverFile.Click += delegate
             {
@@ -1369,7 +1413,16 @@ namespace AppShelf
                     Filter = UiLanguage.T("Изображения (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif", "Images (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif")
                 };
                 if (picker.ShowDialog(dialog) != true) return;
+                BitmapImage preview = ReadCollectionCoverPreview(picker.FileName, 240, 6L * 1024 * 1024);
+                if (preview == null)
+                {
+                    MessageBox.Show(dialog, UiLanguage.T("Не удалось прочитать изображение. Выбери исправный файл не больше 6 МБ.",
+                        "Could not read the image. Choose a valid file no larger than 6 MB."),
+                        "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
                 coverChoice = "file"; coverSource = picker.FileName;
+                showCover(preview, true);
                 coverStatus.Text = UiLanguage.T("Новая обложка из файла: ", "New cover from file: ") + Path.GetFileName(picker.FileName);
             };
             coverButtons.Children.Add(coverFile);
@@ -1399,6 +1452,7 @@ namespace AppShelf
                         return;
                     }
                     coverChoice = "url"; coverSource = input.Text.Trim();
+                    showCover(null, true);
                     coverStatus.Text = UiLanguage.T("Новая обложка будет загружена при сохранении.", "The new cover will be downloaded when saving.");
                     addressDialog.DialogResult = true;
                 };
@@ -1410,14 +1464,12 @@ namespace AppShelf
                 addressDialog.ShowDialog();
             };
             coverButtons.Children.Add(coverUrl);
-            Button clearCover = ActionButton(UiLanguage.T("Убрать обложку", "Remove cover"), false);
             clearCover.Click += delegate
             {
-                coverChoice = "remove"; coverSource = null;
+                coverChoice = savedCover ? "remove" : null; coverSource = null;
+                showCover(null, false);
                 coverStatus.Text = UiLanguage.T("Обложка будет удалена из записи после сохранения.", "The cover will be removed from the entry after saving.");
             };
-            clearCover.Visibility = existing != null && !String.IsNullOrEmpty(existing.CoverFile)
-                ? Visibility.Visible : Visibility.Collapsed;
             coverButtons.Children.Add(clearCover);
 
             Button pasteProduct = ActionButton(UiLanguage.T("Заполнить из скопированного текста…", "From copied text…"), false);
