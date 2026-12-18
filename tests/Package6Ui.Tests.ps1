@@ -637,8 +637,8 @@ public static class Package6Tests
                 SelectMusic(w, "Музыка — строка"); SelectMusic(w, "Музыка — карточка");
                 Assert(reads == 0 && session.Reads == 1, "Text-only layouts opened artwork or refetched the track");
                 SelectMusic(w, "Музыка — с обложкой");
-                Assert(ws.CanvasCards().Count == 2 && ws.CaptureLayout()[0].Widgets.Count == 2 &&
-                    ws.CaptureLayout()[1].Widgets.Count == 1, "Music cards lost their own slots");
+                Assert(ws.CanvasCards().Count == 1 && ws.CaptureLayout()[0].Widgets.Count == 3 &&
+                    ws.CaptureLayout()[0].Widgets[2].Row >= 2, "Third music card did not grow the existing group");
                 Click(ButtonNamed(w, "+  Добавить"));
                 foreach (string id in CoreWidgetSource.MusicWidgets) {
                     MenuItem choice = Menu(Menu(AddMenu, "Встроенный виджет"), CoreWidgetSource.MusicName(id));
@@ -1479,10 +1479,184 @@ public static class Package6Tests
 
     internal static bool CloudFixtureDark() { return FixtureCloudDark; }
 
+    private static void MouseGroup(FrameworkElement target,RoutedEvent route)
+    {
+        target.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount) { RoutedEvent=route });
+        Drain();
+    }
+
+    private static PluginWidget GroupFixtureWidget(string id)
+    {
+        return new PluginWidget { Id=id,Title="Widget "+id,Kind="card",DefaultSize="full",
+            Elements=new[] { new PluginWidgetElement { Type="text",Label="Independent synthetic widget" } } };
+    }
+
+    private static PluginWidgetWorkspace GroupFixtureWorkspace()
+    {
+        var running=new PluginRuntimeState { Status="running",Version="1.0.0",ProcessId=42 };
+        return new PluginWidgetWorkspace(id=>running,(id,v,active)=>Task.FromResult<PluginWidgetSnapshot>(null),
+            (id,v,p,c)=>Task.FromResult(true),delegate { });
+    }
+
+    private static void WidgetGroupGrowthAndOrder()
+    {
+        var ws=GroupFixtureWorkspace();
+        string pid="test.group";
+        var descriptors=new List<PluginWidget>();
+        for(int i=0;i<33;i++) descriptors.Add(GroupFixtureWidget("demo"+i));
+        var snapshot=new PluginWidgetSnapshot { ProcessId=42,Widgets=descriptors.ToArray() };
+        for(int i=0;i<32;i++) Assert(ws.Add(pid,"1.0.0",snapshot,"demo"+i),"Group failed to add widget "+i);
+        Assert(!ws.Add(pid,"1.0.0",snapshot,"demo32"),"Global widget safety budget removed");
+        var layout=ws.CaptureLayout();
+        Assert(layout.Count==1&&layout[0].Widgets.Count==32&&layout[0].Widgets[31].Row==62,
+            "Full-span cards did not expand one group through the global existing budget");
+        var original=layout[0].Copy();
+        original.Widgets[31].Row=63;
+        bool rejected=false;
+        try { PluginWidgetGroupConfig.Validate(new List<PluginWidgetGroupConfig> { original }); }
+        catch(InvalidDataException) { rejected=true; }
+        Assert(rejected,"Out-of-range full span accepted in a saved profile");
+        original=layout[0].Copy(); original.Widgets[31].Row=60;
+        rejected=false;
+        try { PluginWidgetGroupConfig.Validate(new List<PluginWidgetGroupConfig> { original }); }
+        catch(InvalidDataException) { rejected=true; }
+        Assert(rejected,"Overlap above the old two-row range accepted in a saved profile");
+
+        var first=layout[0].Copy();
+        first.Widgets.RemoveRange(5,first.Widgets.Count-5);
+        var second=layout[0].Copy();
+        second.Number=first.Number+1; second.Title="Second group";
+        second.Widgets.RemoveRange(0,5);
+        second.Widgets.RemoveRange(1,second.Widgets.Count-1);
+        second.Widgets[0].Row=0;
+        ws.RestoreLayout(new List<PluginWidgetGroupConfig> { first,second });
+        Assert(!ws.MoveWidget(pid,"demo0",first.Number,1,0,true),
+            "A span overlapping two parked widgets must not partially displace either");
+        Assert(ws.MoveWidget(pid,"demo0",first.Number,6,0,true),
+            "Could not reorder an occupied, compatible slot by the drag drop path");
+        Assert(ws.MoveWidget(pid,"demo1",second.Number,0,0,true),
+            "Could not exchange compatible widgets across groups");
+        Assert(ws.MoveWidget(pid,"demo1",first.Number,10,0,true),
+            "Could not append through a cross-group drag");
+        var moved=ws.CaptureLayout();
+        Assert(moved.Count==1&&moved[0].Widgets.Count==6&&moved[0].Widgets[3].WidgetId=="demo0"&&
+            moved[0].Widgets[5].WidgetId=="demo1"&&moved[0].Widgets[5].Row==10,
+            "Spatial sort, cross-group item identity or empty source cleanup were not preserved");
+        var config=new AppConfig { GroupingEnabled=true,GroupLayoutMode="canvas",WidgetGroups=moved };
+        ConfigStore.Save(config);
+        var fresh=GroupFixtureWorkspace();
+        fresh.RestoreLayout(Load().WidgetGroups);
+        var persisted=fresh.CaptureLayout()[0].Widgets;
+        Assert(persisted.Count==6&&persisted[0].WidgetId=="demo3"&&persisted[3].Row==6&&
+            persisted[5].WidgetId=="demo1"&&persisted[5].Row==10&&persisted.TrueForAll(p=>p.Size=="full"),
+            "A new workspace did not recover recorded order, sizes and positions from disk");
+    }
+
+    private static void MainGroupInteractionEvidence()
+    {
+        Seed("normal",1);
+        AppConfig config=Load();
+        config.GroupingEnabled=true; config.GroupLayoutMode="canvas"; config.CanvasInitialized=true;
+        config.CanvasViewportMode="scroll";
+        ConfigStore.Save(config);
+        string dir=Environment.GetEnvironmentVariable("APPSHELF_GROUP_UX_SHOTS");
+        MainWindow w=Open();
+        try
+        {
+            w.Width=840; w.Height=760; Drain();
+            var workspace=(PluginWidgetWorkspace)Get(w,"_pluginWidgets");
+            foreach(string id in new[] { CoreWidgetSource.Weather,CoreWidgetSource.Pomodoro,CoreWidgetSource.Tabata,CoreWidgetSource.Reminders })
+                Assert(workspace.AddCore(id),"Missing real built-in group widget "+id);
+            Drain(); w.UpdateLayout();
+            var cards=workspace.CanvasCards();
+            Assert(cards.Count==1&&workspace.CaptureLayout()[0].Widgets.Count==4,"Built-ins exceeded the old two-row group");
+            Border card=cards[0].Value;
+            var body=(StackPanel)card.Child;
+            var header=(DockPanel)body.Children[0];
+            var cells=(Grid)body.Children[1];
+            var collapse=(Button)header.Children[0];
+            var heading=(TextBlock)header.Children[1];
+            Assert(header.Children.Count==2&&header.Cursor==Cursors.SizeAll&&
+                FluentUi.IsFreeGroupHeaderSource(header,heading)&&FluentUi.IsFreeGroupHeaderSource(header,header)&&
+                !FluentUi.IsFreeGroupHeaderSource(header,collapse)&&!FluentUi.IsFreeGroupHeaderSource(header,collapse.Content),
+                "Header drag does not include its free title or swallows an interactive collapse glyph");
+            Assert(collapse.ActualWidth>=28&&collapse.ActualHeight>=28&&
+                System.Windows.Automation.AutomationProperties.GetName(collapse).Contains(heading.Text.Split('·')[0].Trim()),
+                "Collapse glyph lost its hit area or accessibility name");
+            Click(collapse);
+            Assert(cells.Visibility==Visibility.Collapsed&&Load().WidgetGroups[0].Collapsed,
+                "Nested group control lost collapse/save behavior");
+            Click(collapse);
+            Assert(cells.Visibility==Visibility.Visible&&cells.Children.Count==4&&cells.RowDefinitions.Count>=4,
+                "Restoring a group clipped widgets or recreated old occupancy");
+            var board=(FreeCanvasBoard)Get(w,"_canvasBoard");
+            Rect cardRect=card.TransformToAncestor(board).TransformBounds(new Rect(card.RenderSize));
+            var thumb=Controls<System.Windows.Controls.Primitives.Thumb>(board).Find(x => {
+                if(System.Windows.Automation.AutomationProperties.GetAutomationId(x)!="main-group-resize"||!x.IsVisible) return false;
+                var corner=x.TranslatePoint(new Point(x.ActualWidth,x.ActualHeight),board);
+                return Math.Abs(corner.X-cardRect.Right)<=1&&Math.Abs(corner.Y-cardRect.Bottom)<=1;
+            });
+            Assert(thumb!=null,"Resize overlay missing");
+            MouseGroup(card,Mouse.MouseLeaveEvent); MouseGroup(thumb,Mouse.MouseLeaveEvent);
+            var before=board.Capture()[cards[0].Key];
+            var cellBounds=cells.TransformToAncestor(board).TransformBounds(new Rect(cells.RenderSize));
+            Assert(thumb.Opacity==0&&thumb.ActualWidth==18,"Idle resize marker is not a hidden overlay");
+            MouseGroup(card,Mouse.MouseEnterEvent);
+            Assert(thumb.Opacity==1,"Hover did not reveal the resize marker");
+            if(!String.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+                Picture(w,"main-group-hover");
+                File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"),"main-group-hover.png"),
+                    Path.Combine(dir,"main-group-hover.png"),true);
+            }
+            thumb.RaiseEvent(new System.Windows.Controls.Primitives.DragStartedEventArgs(0,0) {
+                RoutedEvent=System.Windows.Controls.Primitives.Thumb.DragStartedEvent });
+            MouseGroup(card,Mouse.MouseLeaveEvent);
+            Assert(thumb.Opacity==1,"Pointer leaving the card hid a live resize marker");
+            thumb.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(0,0,true) {
+                RoutedEvent=System.Windows.Controls.Primitives.Thumb.DragCompletedEvent });
+            Drain();
+            var after=board.Capture()[cards[0].Key];
+            Assert(thumb.Opacity==0&&before.Width==after.Width&&before.Height==after.Height&&
+                cellBounds==cells.TransformToAncestor(board).TransformBounds(new Rect(cells.RenderSize)),
+                "The overlay or cancelling its drag shifted group content");
+            for(int i=0;i<cells.Children.Count;i++)
+                Inside((FrameworkElement)cells.Children[i],cells,"widget "+i);
+            if(!String.IsNullOrEmpty(dir))
+            {
+                Picture(w,"main-group-idle");
+                File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"),"main-group-idle.png"),
+                    Path.Combine(dir,"main-group-idle.png"),true);
+            }
+            w.Width=w.MinWidth;
+            Drain(); w.UpdateLayout();
+            Assert(wsVisibleCount(cells)==4&&workspace.CaptureLayout()[0].Widgets.Count==4,
+                "Narrow canvas dropped a world row or changed persisted membership");
+            foreach(FrameworkElement host in cells.Children) Inside(host,cells,"narrow widget");
+            if(!String.IsNullOrEmpty(dir))
+            {
+                Picture(w,"main-group-narrow");
+                File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"),"main-group-narrow.png"),
+                    Path.Combine(dir,"main-group-narrow.png"),true);
+            }
+        }
+        finally { w.Close(); }
+    }
+
+    private static int wsVisibleCount(Grid cells)
+    {
+        int total=0;
+        foreach(UIElement child in cells.Children) if(child.IsVisible) total++;
+        return total;
+    }
+
     public static void Run(string publishedNotes)
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"), "Isolation failed");
         Application app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown; FluentUi.Install(app);
+        Case("main widget groups grow past two rows, swap safely and restore spatial order", WidgetGroupGrowthAndOrder);
+        Case("main group header, real collapse, hover-only resize overlay and narrow WPF", MainGroupInteractionEvidence);
         Case("widget groups use four nonoverlapping sizes and independent lifecycle", delegate {
             PluginRuntimeState running = new PluginRuntimeState { Status = "running", Version = "1.0.0", ProcessId = 42 };
             PluginWidget card = new PluginWidget { Id = "quotes", Title = "Курсы акций", Kind = "card",

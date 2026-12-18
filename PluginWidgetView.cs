@@ -537,25 +537,32 @@ namespace AppShelf
         }
     }
 
-    // Two-by-two widget groups. The host owns all positions and spans.
+    // Two-column widget groups. The host owns all positions and spans.
     internal sealed class PluginWidgetWorkspace
     {
         // The free canvas measures cards with infinite height to compute their
         // minimum footprint. Never feed an expanded viewport back as a new minimum:
         // the user must still be able to shrink or collapse the card.
+        private const int GridColumns = PluginWidgetGroupConfig.Columns;
+        private const int MaxRows = PluginWidgetGroupConfig.MaxRows;
+        private const double CellHeight = 140;
+
         private sealed class WidgetGroupBody : StackPanel
         {
             private double minimum;
             internal void SetRows(int used, bool fill, double compactMinimum = 0)
             {
-                double next = fill ? (compactMinimum > 0 ? compactMinimum : 140 * used) : 0;
+                used = Math.Max(1, Math.Min(MaxRows, used));
+                double next = fill ? (compactMinimum > 0 ? compactMinimum : CellHeight * used) : 0;
                 if (minimum != next) { minimum = next; InvalidateMeasure(); }
                 Grid cells = (Grid)Children[1];
-                GridLength row = fill ? new GridLength(1, GridUnitType.Star) : new GridLength(140);
-                cells.RowDefinitions[0].Height = row;
-                cells.RowDefinitions[1].Height = used == 2 ? row : new GridLength(0);
+                GridLength row = fill ? new GridLength(1, GridUnitType.Star) : new GridLength(CellHeight);
+                int count = Math.Max(2, used);
+                while (cells.RowDefinitions.Count < count) cells.RowDefinitions.Add(new RowDefinition());
+                while (cells.RowDefinitions.Count > count) cells.RowDefinitions.RemoveAt(cells.RowDefinitions.Count - 1);
+                for (int i = 0; i < count; i++) cells.RowDefinitions[i].Height = i < used ? row : new GridLength(0);
                 if (fill) FitViewport();
-                else cells.Height = 140 * used;
+                else cells.Height = CellHeight * used;
             }
 
             internal void FitViewport()
@@ -579,7 +586,7 @@ namespace AppShelf
             internal string Zone, Title;
             internal Border Card;
             internal Grid Cells;
-            internal TextBlock Heading, Grip;
+            internal TextBlock Heading;
             internal Button Collapse;
             internal DockPanel Header;
         }
@@ -767,26 +774,88 @@ namespace AppShelf
             }
         }
 
-        private bool CanOccupy(WidgetGroup group, string size, Placement except, int row, int column)
+        private static bool Intersects(Placement placement, int row, int column, int height, int width)
+        {
+            return row < placement.Row + Rows(placement.Size) && placement.Row < row + height &&
+                column < placement.Column + Columns(placement.Size) && placement.Column < column + width;
+        }
+
+        private bool CanOccupy(WidgetGroup group, string size, Placement except, int row, int column,
+            Placement alsoExcept = null)
         {
             int height = Rows(size), width = Columns(size);
-            if (row < 0 || column < 0 || row > 2 - height || column > 2 - width) return false;
+            if (row < 0 || column < 0 || row > MaxRows - height || column > GridColumns - width) return false;
             foreach (Placement p in entries)
             {
-                if (p == except || p.Group != group) continue;
-                if (row < p.Row + Rows(p.Size) && p.Row < row + height &&
-                    column < p.Column + Columns(p.Size) && p.Column < column + width) return false;
+                if (p == except || p == alsoExcept || p.Group != group) continue;
+                if (Intersects(p, row, column, height, width)) return false;
             }
             return true;
         }
 
+        private int UsedRows(WidgetGroup group)
+        {
+            int used = 1;
+            foreach (Placement p in entries)
+                if (p.Group == group) used = Math.Max(used, p.Row + Rows(p.Size));
+            return used;
+        }
+
         private bool FindSpace(WidgetGroup group, string size, Placement except, out int row, out int column)
         {
-            for (row = 0; row <= 2 - Rows(size); row++)
-                for (column = 0; column <= 2 - Columns(size); column++)
+            return FindSpaceWithin(group, size, except, Math.Min(MaxRows, UsedRows(group) + Rows(size)), out row, out column);
+        }
+
+        private bool FindSpaceWithin(WidgetGroup group, string size, Placement except, int availableRows, out int row, out int column)
+        {
+            for (row = 0; row <= Math.Min(MaxRows, availableRows) - Rows(size); row++)
+                for (column = 0; column <= GridColumns - Columns(size); column++)
                     if (CanOccupy(group, size, except, row, column)) return true;
             row = column = 0;
             return false;
+        }
+
+        private bool FindResizeSpace(Placement entry, string size, out int row, out int column)
+        {
+            row = entry.Row; column = entry.Column;
+            int rows = Math.Max(2, UsedRows(entry.Group));
+            return (row + Rows(size) <= rows && CanOccupy(entry.Group, size, entry, row, column)) ||
+                FindSpaceWithin(entry.Group, size, entry, rows, out row, out column);
+        }
+
+        private bool PlanDrop(Placement mover, WidgetGroup destination, int row, int column, out Placement displaced)
+        {
+            displaced = null;
+            if (mover == null || mover.Group == null || destination == null || row < 0 || column < 0 ||
+                row > MaxRows - Rows(mover.Size) || column > GridColumns - Columns(mover.Size) ||
+                (mover.Group == destination && mover.Row == row && mover.Column == column)) return false;
+            foreach (Placement other in entries)
+            {
+                if (other == mover || other.Group != destination ||
+                    !Intersects(other, row, column, Rows(mover.Size), Columns(mover.Size))) continue;
+                if (displaced != null) return false;
+                displaced = other;
+            }
+            if (displaced == null) return true;
+            // Exchange just one compatible occupant. Validate both placements
+            // before changing either one, including same-group final overlap.
+            if (!CanOccupy(mover.Group, displaced.Size, mover, mover.Row, mover.Column, displaced)) return false;
+            return mover.Group != destination ||
+                mover.Row + Rows(displaced.Size) <= row || row + Rows(mover.Size) <= mover.Row ||
+                mover.Column + Columns(displaced.Size) <= column || column + Columns(mover.Size) <= mover.Column;
+        }
+
+        // Row heights can differ for a flexible built-in widget. Use the real
+        // measured grid, not a two-row / halfway-point assumption.
+        internal static int ActiveWidgetRow(Grid cells, double y)
+        {
+            for (int i = 0; i < cells.RowDefinitions.Count; i++)
+            {
+                double height = cells.RowDefinitions[i].ActualHeight;
+                if (y < height || i == cells.RowDefinitions.Count - 1) return i;
+                y -= height;
+            }
+            return 0;
         }
 
         internal void ConfigureBoard(string[] zoneKeys, Func<string, string> label,
@@ -952,11 +1021,11 @@ namespace AppShelf
             Point point = e.GetPosition(group.Cells);
             if (point.X < 0 || point.Y < 0 || point.X > group.Cells.ActualWidth || point.Y > group.Cells.ActualHeight)
                 return false;
-            // Snap a span to the nearest valid top-left cell inside the 2x2 grid.
-            row = Math.Min(2 - Rows(draggingWidget.Size), point.Y >= group.Cells.ActualHeight / 2 ? 1 : 0);
-            column = Math.Min(2 - Columns(draggingWidget.Size), point.X >= group.Cells.ActualWidth / 2 ? 1 : 0);
-            return CanOccupy(group, draggingWidget.Size, draggingWidget, row, column) &&
-                (draggingWidget.Group != group || draggingWidget.Row != row || draggingWidget.Column != column);
+            int visible = DisplayRows(group);
+            row = Math.Min(visible - Rows(draggingWidget.Size), ActiveWidgetRow(group.Cells, point.Y));
+            column = Math.Min(GridColumns - Columns(draggingWidget.Size), point.X >= group.Cells.ActualWidth / 2 ? 1 : 0);
+            Placement displaced;
+            return PlanDrop(draggingWidget, group, row, column, out displaced);
         }
 
         internal void ClearWidgetDropPreview()
@@ -993,41 +1062,50 @@ namespace AppShelf
             int row, column;
             bool accepted = WidgetDropTarget(e, out group, out row, out column);
             ClearWidgetDropPreview();
-            return accepted && MoveWidget(draggingWidget.PluginId, draggingWidget.WidgetId, group.Number, row, column);
+            return accepted && MoveWidget(draggingWidget.PluginId, draggingWidget.WidgetId, group.Number, row, column, true);
         }
 
-        internal bool MoveWidget(string pluginId, string widgetId, int groupNumber, int row, int column)
+        internal bool MoveWidget(string pluginId, string widgetId, int groupNumber, int row, int column, bool allowSwap = false)
         {
             Placement entry = entries.Find(delegate(Placement p) { return p.PluginId == pluginId && p.WidgetId == widgetId; });
             WidgetGroup group = groups.Find(delegate(WidgetGroup g) { return g.Number == groupNumber; });
-            if (!canEdit() || entry == null || entry.Group == null || group == null ||
-                !CanOccupy(group, entry.Size, entry, row, column)) return false;
+            if (!canEdit() || entry == null || entry.Group == null || group == null) return false;
             if (entry.Group == group && entry.Row == row && entry.Column == column) return true;
-            Position(entry, group, entry.Size, row, column);
+            Placement displaced = null;
+            if (allowSwap ? !PlanDrop(entry, group, row, column, out displaced) :
+                !CanOccupy(group, entry.Size, entry, row, column)) return false;
+            if (displaced == null) Position(entry, group, entry.Size, row, column);
+            else
+            {
+                WidgetGroup source = entry.Group;
+                int originalRow = entry.Row, originalColumn = entry.Column;
+                SetPosition(entry, group, entry.Size, row, column);
+                SetPosition(displaced, source, displaced.Size, originalRow, originalColumn);
+                UpdateGroupHeight(group); UpdateGroupHeader(group);
+                if (source != group) { UpdateGroupHeight(source); UpdateGroupHeader(source); }
+            }
             changed();
             return true;
         }
 
-        private static TextBlock DragGrip()
+        private int DisplayRows(WidgetGroup group)
         {
-            return new TextBlock { Text = "⋮⋮", FontSize = 19, Foreground = FluentUi.Secondary,
-                Margin = new Thickness(8, 0, 4, 0), Cursor = Cursors.SizeAll, VerticalAlignment = VerticalAlignment.Center };
+            int used = UsedRows(group);
+            return draggingWidget == null ? used : Math.Min(MaxRows, used + Rows(draggingWidget.Size));
         }
 
         private void UpdateGroupHeight(WidgetGroup group)
         {
-            int used = 1, count = 0;
+            int used = DisplayRows(group), count = 0;
             bool flexible = false;
             bool reminderOnly = false;
             foreach (Placement p in entries)
             {
                 if (p.Group != group) continue;
-                used = Math.Max(used, p.Row + Rows(p.Size));
                 count++;
                 reminderOnly = p.BuiltIn && p.Row == 0 && p.WidgetId == CoreWidgetSource.Reminders;
                 flexible = reminderOnly || (p.BuiltIn && p.Row == 0 && p.WidgetId == CoreWidgetSource.Weather);
             }
-            if (draggingWidget != null) used = 2;
             // Keep shared cells, manually offset widgets and drag targets on their original grid.
             ((WidgetGroupBody)group.Card.Child).SetRows(used, count == 1 && flexible && draggingWidget == null,
                 reminderOnly ? 116 : 0);
@@ -1045,11 +1123,11 @@ namespace AppShelf
             {
                 UpdateGroupHeight(group);
                 if (!visible || draggingWidget == null || group.Cells.Visibility != Visibility.Visible) continue;
-                for (int row = 0; row <= 2 - Rows(draggingWidget.Size); row++)
-                    for (int col = 0; col <= 2 - Columns(draggingWidget.Size); col++)
+                for (int row = 0; row <= DisplayRows(group) - Rows(draggingWidget.Size); row++)
+                    for (int col = 0; col <= GridColumns - Columns(draggingWidget.Size); col++)
                     {
-                        if (!CanOccupy(group, draggingWidget.Size, draggingWidget, row, col) ||
-                            (group == draggingWidget.Group && row == draggingWidget.Row && col == draggingWidget.Column)) continue;
+                        Placement displaced;
+                        if (!PlanDrop(draggingWidget, group, row, col, out displaced)) continue;
                         Border hint = new Border { BorderBrush = FluentUi.Secondary, BorderThickness = new Thickness(1),
                             CornerRadius = new CornerRadius(8), Margin = new Thickness(4), IsHitTestVisible = false,
                             Opacity = 0.7 };
@@ -1136,34 +1214,39 @@ namespace AppShelf
             };
             group.Header.ContextMenu = menu;
             group.Heading.ContextMenu = menu;
-            group.Grip.ToolTip = UiLanguage.T("Перетащите группу в другую зону.", "Drag the group to another zone.");
+            group.Header.Cursor = Cursors.SizeAll;
+            group.Header.ToolTip = UiLanguage.T("Перетащите группу в другую зону.", "Drag the group to another zone.");
             Point start = new Point(), canvasStart = new Point();
             bool candidate = false;
-            group.Grip.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+            group.Header.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
             {
                 FreeCanvasBoard currentCanvas = group.Card.Parent as FreeCanvasBoard;
-                if (!canEdit() || (board == null && !canvasAttached) ||
+                if (!FluentUi.IsFreeGroupHeaderSource(group.Header, e.OriginalSource) ||
+                    !canEdit() || (board == null && !canvasAttached) ||
                     (currentCanvas != null && (currentCanvas.IsTemporaryLayout ||
                         (currentCanvas.CanEdit != null && !currentCanvas.CanEdit())))) return;
-                start = e.GetPosition(group.Grip);
+                start = e.GetPosition(group.Header);
                 if (currentCanvas != null) canvasStart = e.GetPosition(currentCanvas);
-                candidate = group.Grip.CaptureMouse();
+                candidate = group.Header.CaptureMouse();
                 e.Handled = true;
             };
-            group.Grip.PreviewMouseLeftButtonUp += delegate
-            { candidate = false; if (group.Grip.IsMouseCaptured) group.Grip.ReleaseMouseCapture(); };
-            group.Grip.LostMouseCapture += delegate { candidate = false; };
-            group.Grip.PreviewMouseMove += delegate(object sender, MouseEventArgs e)
+            group.Header.PreviewMouseLeftButtonUp += delegate
+            { candidate = false; if (group.Header.IsMouseCaptured) group.Header.ReleaseMouseCapture(); };
+            group.Header.LostMouseCapture += delegate { candidate = false; };
+            group.Header.PreviewMouseMove += delegate(object sender, MouseEventArgs e)
             {
                 if (!candidate || e.LeftButton != MouseButtonState.Pressed || !canEdit() || (board == null && !canvasAttached)) return;
-                Point now = e.GetPosition(group.Grip);
+                FreeCanvasBoard currentCanvas = group.Card.Parent as FreeCanvasBoard;
+                if (currentCanvas != null && (currentCanvas.IsTemporaryLayout ||
+                    (currentCanvas.CanEdit != null && !currentCanvas.CanEdit()))) return;
+                Point now = e.GetPosition(group.Header);
                 if (Math.Abs(now.X - start.X) < SystemParameters.MinimumHorizontalDragDistance &&
                     Math.Abs(now.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-                candidate = false; group.Grip.ReleaseMouseCapture();
+                candidate = false; group.Header.ReleaseMouseCapture();
                 draggingGroup = group;
                 FreeCanvasBoard canvas = group.Card.Parent as FreeCanvasBoard;
                 if (canvas != null) canvas.BeginGroupDrag("widget:" + group.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), canvasStart);
-                try { DragDrop.DoDragDrop(group.Grip,
+                try { DragDrop.DoDragDrop(group.Header,
                     new DataObject(GroupDragFormat, group.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)), DragDropEffects.Move); }
                 finally { draggingGroup = null; if (canvas != null) canvas.EndGroupDrag(); }
             };
@@ -1178,11 +1261,12 @@ namespace AppShelf
             group.Collapse.Content = new System.Windows.Shapes.Path
             {
                 Data = Geometry.Parse(expanded ? "M 1,5 L 5,1 L 9,5" : "M 1,1 L 5,5 L 9,1"),
-                Stroke = FluentUi.Background, StrokeThickness = 1.8, StrokeLineJoin = PenLineJoin.Round,
+                Stroke = FluentUi.Foreground, StrokeThickness = 1.8, StrokeLineJoin = PenLineJoin.Round,
                 StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
-                Width = 10, Height = 6, Stretch = Stretch.Uniform
+                Width = 12, Height = 7, Stretch = Stretch.Uniform
             };
             group.Collapse.ToolTip = group.Cells.Visibility == Visibility.Visible ? UiLanguage.T("Свернуть группу", "Collapse group") : UiLanguage.T("Развернуть группу", "Expand group");
+            AutomationProperties.SetName(group.Collapse, Convert.ToString(group.Collapse.ToolTip) + ": " + group.Title);
         }
 
         private void ToggleGroup(WidgetGroup group)
@@ -1207,13 +1291,14 @@ namespace AppShelf
             TextBlock title = new TextBlock { Text = group.Title, Foreground = FluentUi.Foreground,
                 FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(5, 0, 0, 4),
                 TextTrimming = TextTrimming.None, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-            group.Header = new DockPanel { LastChildFill = true, Margin = new Thickness(4, 0, 4, 4) };
+            group.Header = new DockPanel { LastChildFill = true, Background = Brushes.Transparent, Margin = new Thickness(4, 0, 4, 4) };
+            AutomationProperties.SetAutomationId(group.Header, "main-widget-group-header");
             group.Collapse = new Button { Style = FluentUi.GroupCollapseButtonStyle(),
                 VerticalAlignment = VerticalAlignment.Center };
             group.Collapse.Click += delegate { ToggleGroup(group); };
-            group.Grip = DragGrip();
-            DockPanel.SetDock(group.Collapse, Dock.Left); DockPanel.SetDock(group.Grip, Dock.Right);
-            group.Header.Children.Add(group.Collapse); group.Header.Children.Add(group.Grip); group.Header.Children.Add(title);
+            AutomationProperties.SetAutomationId(group.Collapse, "main-widget-group-collapse");
+            DockPanel.SetDock(group.Collapse, Dock.Left);
+            group.Header.Children.Add(group.Collapse); group.Header.Children.Add(title);
             body.Children.Add(group.Header); body.Children.Add(group.Cells);
             body.SizeChanged += delegate { body.FitViewport(); };
             group.Header.SizeChanged += delegate { body.FitViewport(); };
@@ -1237,7 +1322,7 @@ namespace AppShelf
             groups.Remove(group); DetachCard(group); RememberZoneOrder(parent);
         }
 
-        private void Position(Placement entry, WidgetGroup group, string size, int row, int column)
+        private void SetPosition(Placement entry, WidgetGroup group, string size, int row, int column)
         {
             WidgetGroup old = entry.Group;
             if (old != null && old != group) old.Cells.Children.Remove(entry.Host);
@@ -1245,6 +1330,12 @@ namespace AppShelf
             Grid.SetRow(entry.Host, row); Grid.SetColumn(entry.Host, column);
             Grid.SetRowSpan(entry.Host, Rows(size)); Grid.SetColumnSpan(entry.Host, Columns(size));
             if (!group.Cells.Children.Contains(entry.Host)) group.Cells.Children.Add(entry.Host);
+        }
+
+        private void Position(Placement entry, WidgetGroup group, string size, int row, int column)
+        {
+            WidgetGroup old = entry.Group;
+            SetPosition(entry, group, size, row, column);
             UpdateGroupHeight(group); UpdateGroupHeader(group);
             if (old != null && old != group) RemoveEmptyGroup(old);
         }
@@ -1287,9 +1378,14 @@ namespace AppShelf
             WidgetGroup destination = null;
             int targetRow = 0, targetColumn = 0;
             foreach (WidgetGroup group in groups)
-                if ((!entry.BuiltIn || group.Cells.Visibility == Visibility.Visible) &&
-                    FindSpace(group, widget.PreferredSize, null, out targetRow, out targetColumn))
+                if (group.Cells.Visibility == Visibility.Visible &&
+                    FindSpaceWithin(group, widget.PreferredSize, null, Math.Max(2, UsedRows(group)), out targetRow, out targetColumn))
                 { destination = group; break; }
+            if (destination == null)
+                foreach (WidgetGroup group in groups)
+                    if (group.Cells.Visibility == Visibility.Visible &&
+                        FindSpace(group, widget.PreferredSize, null, out targetRow, out targetColumn))
+                    { destination = group; break; }
             if (destination == null)
             { destination = NewGroup(); targetRow = targetColumn = 0; }
             entries.Add(entry);
@@ -1381,7 +1477,7 @@ namespace AppShelf
                     int row, column;
                     MenuItem item = new MenuItem { Header = SizeLabel(size), IsCheckable = true,
                         IsChecked = size == entry.Size, IsEnabled = canEdit() && entry.Snapshot.SupportsSize(size) &&
-                        FindSpace(entry.Group, size, entry, out row, out column) };
+                        FindResizeSpace(entry, size, out row, out column) };
                     item.Click += delegate { ChangeSize(entry, targetSize); };
                     sizeMenu.Items.Add(item);
                 }
@@ -1445,6 +1541,10 @@ namespace AppShelf
                             // A resolved town is live weather data, not placement metadata.
                             Title = p.BuiltIn && p.WidgetId == CoreWidgetSource.Weather ? CoreWidgetSource.WeatherTitle : p.Title,
                             Row = p.Row, Column = p.Column });
+                saved.Widgets.Sort(delegate(PluginWidgetPlacementConfig a, PluginWidgetPlacementConfig b) {
+                    int row = a.Row.CompareTo(b.Row);
+                    return row != 0 ? row : a.Column.CompareTo(b.Column);
+                });
                 result.Add(saved);
             }
             PreserveRetiredSlot(result);
@@ -1528,7 +1628,7 @@ namespace AppShelf
         {
             int row, column;
             if (!canEdit() || entry.Group == null || !entries.Contains(entry) || !entry.Snapshot.SupportsSize(size) ||
-                !FindSpace(entry.Group, size, entry, out row, out column)) return false;
+                !FindResizeSpace(entry, size, out row, out column)) return false;
             if (size == entry.Size) return true;
             Position(entry, entry.Group, size, row, column);
             // Only group widgets are resized; indicator entries never reach this path.

@@ -168,6 +168,12 @@ namespace AppShelf
                 Valid(p.Title, 100);
         }
 
+        // Two columns preserve saved tile sizes. At most two rows per
+        // admitted widget, with only the existing global 32-widget budget.
+        internal const int WidgetBudget = 32;
+        internal const int Columns = 2;
+        internal const int MaxRows = 2 * WidgetBudget;
+
         internal static void Validate(List<PluginWidgetGroupConfig> groups, List<PluginWidgetPlacementConfig> indicators = null)
         {
             HashSet<string> indicatorKeys = new HashSet<string>(StringComparer.Ordinal);
@@ -189,18 +195,18 @@ namespace AppShelf
             {
                 if (group == null || group.Number <= 0 || group.Number > 1000000000 || !numbers.Add(group.Number) ||
                     !Valid(group.Title, 100) || !Match(group.Zone, @"\A(top|middle|bottom)-(left|center|right)\z") ||
-                    group.Order < 0 || group.Widgets == null || group.Widgets.Count < 1 || group.Widgets.Count > 4)
+                    group.Order < 0 || group.Widgets == null || group.Widgets.Count < 1 || group.Widgets.Count > WidgetBudget)
                     throw new InvalidDataException(UiLanguage.T("Некорректная группа виджетов.", "Invalid widget group."));
-                bool[,] cells = new bool[2, 2];
+                bool[,] cells = new bool[MaxRows, Columns];
                 foreach (PluginWidgetPlacementConfig p in group.Widgets)
                 {
                     if (!ValidPlacementIdentity(p) || !keys.Add(p.SourceId + "\n" + p.WidgetId) ||
-                        keys.Count > 32 || indicatorKeys.Contains(p.SourceId + "\n" + p.WidgetId) ||
+                        keys.Count > WidgetBudget || indicatorKeys.Contains(p.SourceId + "\n" + p.WidgetId) ||
                         (p.Size != "full" && p.Size != "half-horizontal" && p.Size != "half-vertical" && p.Size != "quarter"))
                         throw new InvalidDataException(UiLanguage.T("Некорректное размещение виджета.", "Invalid widget placement."));
                     int rows = p.Size == "full" || p.Size == "half-vertical" ? 2 : 1;
                     int columns = p.Size == "full" || p.Size == "half-horizontal" ? 2 : 1;
-                    if (p.Row < 0 || p.Row > 2 - rows || p.Column < 0 || p.Column > 2 - columns)
+                    if (p.Row < 0 || p.Row > MaxRows - rows || p.Column < 0 || p.Column > Columns - columns)
                         throw new InvalidDataException(UiLanguage.T("Виджет выходит за границы группы.", "Widget exceeds group bounds."));
                     for (int row = p.Row; row < p.Row + rows; row++)
                         for (int col = p.Column; col < p.Column + columns; col++)
@@ -507,6 +513,8 @@ namespace AppShelf
             internal FreeCanvasRect Preferred, Effective, DisplayGeometry;
         }
         private readonly List<Entry> entries = new List<Entry>();
+        private static readonly DependencyProperty ResizeHoverCleanupProperty = DependencyProperty.RegisterAttached(
+            "ResizeHoverCleanup", typeof(Action), typeof(FreeCanvasBoard), new PropertyMetadata(null));
         private readonly Border preview;
         private bool showGrid;
         private FreeCanvasRect previewRect;
@@ -591,6 +599,31 @@ namespace AppShelf
             hit.AppendChild(mark);
             template.VisualTree = hit;
             grip.Template = template;
+            grip.Opacity = 0;
+            bool cardHovered = false, gripHovered = false, resizing = false;
+            Action updateGrip = delegate
+            {
+                bool visible = !IsTemporaryLayout && !CardCollapsed(entry) && (CanEdit == null || CanEdit()) &&
+                    (cardHovered || gripHovered || resizing);
+                grip.Opacity = visible ? 1 : 0;
+            };
+            // Reused widget cards move to a fresh board whenever the main
+            // layout rebuilds. Replace old listeners instead of retaining old boards.
+            var previousHover = card.GetValue(ResizeHoverCleanupProperty) as Action;
+            if (previousHover != null) previousHover();
+            MouseEventHandler entered = delegate { cardHovered = true; updateGrip(); };
+            MouseEventHandler left = delegate { cardHovered = false; updateGrip(); };
+            card.MouseEnter += entered;
+            card.MouseLeave += left;
+            card.SetValue(ResizeHoverCleanupProperty, new Action(delegate
+            {
+                card.MouseEnter -= entered; card.MouseLeave -= left;
+            }));
+            grip.MouseEnter += delegate { gripHovered = true; updateGrip(); };
+            grip.MouseLeave += delegate { gripHovered = false; updateGrip(); };
+            grip.IsVisibleChanged += delegate { updateGrip(); };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(grip, "main-group-resize");
+            System.Windows.Automation.AutomationProperties.SetName(grip, Convert.ToString(grip.ToolTip));
             entry.Grip = grip;
             SetZIndex(grip, 10);
             Children.Add(grip);
@@ -611,6 +644,8 @@ namespace AppShelf
                 if (entry.Effective == null || IsTemporaryLayout || (CanEdit != null && !CanEdit())) return;
                 initial = entry.Effective.Copy(); candidate = initial.Copy();
                 start = Mouse.GetPosition(this);
+                resizing = true;
+                updateGrip();
                 ShowGrid(true);
             };
             grip.DragDelta += delegate
@@ -626,7 +661,7 @@ namespace AppShelf
                 FreeCanvasRect result = candidate;
                 bool changed = initial != null && result != null &&
                     (result.Width != initial.Width || result.Height != initial.Height);
-                initial = candidate = null; ShowGrid(false);
+                initial = candidate = null; resizing = false; ShowGrid(false); updateGrip();
                 if (!e.Canceled && changed && CommitPlacement != null &&
                     (CanEdit == null || CanEdit())) CommitPlacement(key, result);
             };
@@ -7906,7 +7941,8 @@ namespace AppShelf
                     Border zone = NewDropZone(group, list);
                     Expander section = new Expander
                     {
-                        IsExpanded = true, Foreground = WhiteBrush, Margin = new Thickness(0)
+                        IsExpanded = true, Foreground = WhiteBrush, Margin = new Thickness(0),
+                        Template = FluentUi.MainGroupExpanderTemplate()
                     };
                     TextBlock heading = Text((group.Length == 0 ? UiLanguage.T("Без группы", "Ungrouped") : group) +
                         "  ·  " + inGroup, 15, WhiteBrush);
@@ -7915,7 +7951,12 @@ namespace AppShelf
                     heading.TextTrimming = TextTrimming.None;
                     heading.TextWrapping = TextWrapping.Wrap;
                     heading.ToolTip = heading.Text;
-                    DockPanel headerPanel = new DockPanel { LastChildFill = true };
+                    DockPanel headerPanel = new DockPanel { LastChildFill = true, Background = Brushes.Transparent };
+                    System.Windows.Automation.AutomationProperties.SetAutomationId(headerPanel, "main-app-group-header");
+                    // A plain header click still toggles; a drag cancels that
+                    // click and follows the existing mode-specific board path.
+                    if (group.Length == 0)
+                        headerPanel.MouseLeftButtonUp += delegate { section.IsExpanded = !section.IsExpanded; };
                     if (group.Length != 0)
                     {
                         string selectedGroup = group;
@@ -8014,54 +8055,52 @@ namespace AppShelf
                             ? UiLanguage.T("Правая кнопка — размещение группы и другие действия", "Right-click for group placement and other actions")
                             : UiLanguage.T("Правая кнопка — порядок, переименование, удаление", "Right-click to reorder, rename or delete"));
 
-                        // Drag by the dedicated handle, never by an application tile.
-                        // A normal click on the heading still expands/collapses.
-                        TextBlock grip = Text("⋮⋮", 19, MutedBrush);
-                        grip.Margin = new Thickness(12, 0, 5, 4);
-                        grip.Cursor = Cursors.SizeAll;
-                        grip.ToolTip = canvasMode ? UiLanguage.T("Перетащи группу по свободному полотну", "Drag the group across the free canvas") : freeMode
-                            ? UiLanguage.T("Перетащи в одну из девяти зон или на группу в той же зоне", "Drag to one of nine zones or onto a group in the same zone")
-                            : UiLanguage.T("Перетащи на заголовок другой группы, чтобы поменять группы местами", "Drag onto another group's header to swap groups");
-                        DockPanel.SetDock(grip, Dock.Right);
-                        headerPanel.Children.Add(grip);
+                        headerPanel.Cursor = Cursors.SizeAll;
+                        headerPanel.ToolTip = canvasMode ? UiLanguage.T("Перетащить группу по свободному холсту", "Drag the group across the free canvas") : freeMode
+                            ? UiLanguage.T("Перетащить в одну из девяти зон или на группу в той же зоне", "Drag to one of nine zones or onto a group in the same zone")
+                            : UiLanguage.T("Перетащить на заголовок другой группы, чтобы поменять группы местами", "Drag onto another group's header to swap groups");
                         Point canvasDragStart = new Point();
-                        grip.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+                        headerPanel.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
                         {
-                            if (!_canSave || _groupDragInProgress || (canvasMode && !CanEditCanvas())) return;
+                            if (!FluentUi.IsFreeGroupHeaderSource(headerPanel, e.OriginalSource)) return;
                             _groupDragStart = e.GetPosition(this);
                             if (_canvasBoard != null) canvasDragStart = e.GetPosition(_canvasBoard);
-                            _groupDragCandidate = grip.CaptureMouse() ? selectedGroup : null;
+                            _groupDragCandidate = headerPanel.CaptureMouse() ? selectedGroup : null;
+                            e.Handled = _groupDragCandidate != null;
+                        };
+                        headerPanel.PreviewMouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
+                        {
+                            if (!String.Equals(_groupDragCandidate, selectedGroup, StringComparison.OrdinalIgnoreCase)) return;
+                            _groupDragCandidate = null;
+                            if (headerPanel.IsMouseCaptured) headerPanel.ReleaseMouseCapture();
+                            Point point = e.GetPosition(headerPanel);
+                            if (new Rect(headerPanel.RenderSize).Contains(point)) section.IsExpanded = !section.IsExpanded;
                             e.Handled = true;
                         };
-                        grip.PreviewMouseLeftButtonUp += delegate
-                        {
-                            _groupDragCandidate = null;
-                            if (grip.IsMouseCaptured) grip.ReleaseMouseCapture();
-                        };
-                        grip.LostMouseCapture += delegate
+                        headerPanel.LostMouseCapture += delegate
                         {
                             if (String.Equals(_groupDragCandidate, selectedGroup, StringComparison.OrdinalIgnoreCase))
                                 _groupDragCandidate = null;
                         };
-                        grip.PreviewMouseMove += delegate(object sender, MouseEventArgs e)
+                        headerPanel.PreviewMouseMove += delegate(object sender, MouseEventArgs e)
                         {
-                            if (!_canSave || _groupDragInProgress ||
-                                !String.Equals(_groupDragCandidate, selectedGroup,
-                                    StringComparison.OrdinalIgnoreCase) ||
+                            if (_groupDragInProgress ||
+                                !String.Equals(_groupDragCandidate, selectedGroup, StringComparison.OrdinalIgnoreCase) ||
                                 e.LeftButton != MouseButtonState.Pressed) return;
                             Point current = e.GetPosition(this);
                             if (Math.Abs(current.X - _groupDragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
                                 Math.Abs(current.Y - _groupDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
                             _groupDragCandidate = null;
+                            if (headerPanel.IsMouseCaptured) headerPanel.ReleaseMouseCapture();
+                            if (!_canSave || (canvasMode && !CanEditCanvas())) return;
                             _groupDragInProgress = true;
-                            if (grip.IsMouseCaptured) grip.ReleaseMouseCapture();
                             try
                             {
                                 DataObject data = new DataObject();
                                 data.SetData(GroupDragFormat, selectedGroup);
                                 if (freeMode) ShowFreeGroupZoneHints(true);
                                 if (_canvasBoard != null) _canvasBoard.BeginGroupDrag("app:" + selectedGroup, canvasDragStart);
-                                DragDrop.DoDragDrop(grip, data, DragDropEffects.Move);
+                                DragDrop.DoDragDrop(headerPanel, data, DragDropEffects.Move);
                             }
                             catch (Exception ex)
                             {
@@ -8080,6 +8119,18 @@ namespace AppShelf
                     headerPanel.Children.Add(heading);
                     section.Header = headerPanel;
                     section.Content = zone;
+                    Action updateGroupControl = delegate
+                    {
+                        var toggle = section.Template.FindName("Collapse", section) as System.Windows.Controls.Primitives.ToggleButton;
+                        if (toggle == null) return;
+                        string action = section.IsExpanded ? UiLanguage.T("Свернуть группу", "Collapse group") :
+                            UiLanguage.T("Развернуть группу", "Expand group");
+                        toggle.ToolTip = action;
+                        System.Windows.Automation.AutomationProperties.SetName(toggle, action + ": " + heading.Text);
+                    };
+                    section.Loaded += delegate { updateGroupControl(); };
+                    section.Expanded += delegate { updateGroupControl(); };
+                    section.Collapsed += delegate { updateGroupControl(); };
                     section.Expanded += delegate { UpdateGroupWidths(); };
                     section.Collapsed += delegate { UpdateGroupWidths(); };
                     section.Tag = new GroupDropTarget(group, zone);

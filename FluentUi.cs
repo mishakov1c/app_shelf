@@ -2159,23 +2159,82 @@ namespace AppShelf
             Style style = (Style)XamlReader.Parse(@"
 <Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
  xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>
- <Setter Property='Width' Value='20'/><Setter Property='Height' Value='20'/>
+ <Setter Property='Width' Value='28'/><Setter Property='Height' Value='28'/>
  <Setter Property='MinHeight' Value='0'/><Setter Property='Padding' Value='0'/>
- <Setter Property='Cursor' Value='Hand'/><Setter Property='Foreground' Value='#192334'/>
- <Setter Property='Background' Value='#F4F7FD'/>
+ <Setter Property='Cursor' Value='Hand'/><Setter Property='Background' Value='Transparent'/>
  <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
-  <Grid><Ellipse x:Name='Circle' Fill='{TemplateBinding Background}' Stroke='Transparent' StrokeThickness='1'/>
+  <Border x:Name='Hit' Background='{TemplateBinding Background}' CornerRadius='6'>
    <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
-  </Grid>
+  </Border>
   <ControlTemplate.Triggers>
-   <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Circle' Property='Fill' Value='#B7D3FF'/></Trigger>
-   <Trigger Property='IsPressed' Value='True'><Setter TargetName='Circle' Property='Fill' Value='#88B8FF'/></Trigger>
+   <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Hit' Property='Background' Value='#263D75BF'/></Trigger>
+   <Trigger Property='IsPressed' Value='True'><Setter TargetName='Hit' Property='Background' Value='#403D75BF'/></Trigger>
    <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.45'/></Trigger>
   </ControlTemplate.Triggers>
  </ControlTemplate></Setter.Value></Setter>
 </Style>");
-            style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, FocusVisualStyleFor(Accent, 9)));
+            style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, FocusVisualStyleFor(Accent, 6)));
             return style;
+        }
+
+        private static readonly Lazy<ControlTemplate> MainGroupExpanderTemplateValue =
+            new Lazy<ControlTemplate>(BuildMainGroupExpanderTemplate);
+
+        internal static ControlTemplate MainGroupExpanderTemplate() { return MainGroupExpanderTemplateValue.Value; }
+
+        private static ControlTemplate BuildMainGroupExpanderTemplate()
+        {
+            return (ControlTemplate)XamlReader.Parse(@"
+<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+ xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Expander'>
+ <DockPanel LastChildFill='True'>
+  <DockPanel DockPanel.Dock='Top' LastChildFill='True'>
+   <ToggleButton x:Name='Collapse' DockPanel.Dock='Left' Width='28' Height='28' Cursor='Hand'
+     AutomationProperties.AutomationId='main-app-group-collapse'
+     Foreground='{TemplateBinding Foreground}' VerticalAlignment='Center'
+     IsChecked='{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}'>
+    <ToggleButton.Template><ControlTemplate TargetType='ToggleButton'>
+     <Border x:Name='Hit' CornerRadius='6' Background='Transparent'>
+      <Path x:Name='Chevron' Width='12' Height='7' Stretch='Uniform' HorizontalAlignment='Center' VerticalAlignment='Center'
+        Data='M1,1 L6,6 L11,1' Stroke='{TemplateBinding Foreground}' StrokeThickness='1.8'
+        StrokeLineJoin='Round' StrokeStartLineCap='Round' StrokeEndLineCap='Round'/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property='IsChecked' Value='True'><Setter TargetName='Chevron' Property='Data' Value='M1,6 L6,1 L11,6'/></Trigger>
+      <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Hit' Property='Background' Value='#263D75BF'/></Trigger>
+      <Trigger Property='IsPressed' Value='True'><Setter TargetName='Hit' Property='Background' Value='#403D75BF'/></Trigger>
+      <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Hit' Property='BorderBrush' Value='#7965A3E6'/><Setter TargetName='Hit' Property='BorderThickness' Value='1'/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate></ToggleButton.Template>
+   </ToggleButton>
+   <ContentPresenter ContentSource='Header' VerticalAlignment='Stretch'/>
+  </DockPanel>
+  <ContentPresenter x:Name='ContentSite' ContentSource='Content' Visibility='Collapsed'/>
+ </DockPanel>
+ <ControlTemplate.Triggers>
+  <Trigger Property='IsExpanded' Value='True'><Setter TargetName='ContentSite' Property='Visibility' Value='Visible'/></Trigger>
+ </ControlTemplate.Triggers>
+</ControlTemplate>");
+        }
+
+        // A header owns free space and decorations, never an interactive child.
+        internal static bool IsFreeGroupHeaderSource(FrameworkElement header, object source)
+        {
+            DependencyObject node = source as DependencyObject;
+            while (node != null)
+            {
+                if (Object.ReferenceEquals(node, header)) return true;
+                if (node is ButtonBase || node is TextBoxBase || node is Selector || node is MenuItem ||
+                    node is System.Windows.Documents.Hyperlink || (node is FrameworkElement && ((FrameworkElement)node).Focusable))
+                    return false;
+                DependencyObject parent = node is Visual || node is System.Windows.Media.Media3D.Visual3D
+                    ? VisualTreeHelper.GetParent(node) : null;
+                var content = node as ContentElement;
+                if (parent == null && content != null)
+                    parent = ContentOperations.GetParent(content) ?? (content is FrameworkContentElement ? ((FrameworkContentElement)content).Parent : null);
+                node = parent ?? LogicalTreeHelper.GetParent(node);
+            }
+            return false;
         }
 
         public static Style BottomCategoryButtonStyle()

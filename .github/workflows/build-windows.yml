@@ -118,6 +118,9 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-beta-integration', 'fix/lists-mailru-paired')) {
             $env:APPSHELF_SHOPPING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-lists-stage-one'
           }
+          if ($env:GITHUB_REF_NAME -eq 'feature/main-window-group-ux') {
+            $env:APPSHELF_GROUP_UX_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-group-ux'
+          }
           $env:APPSHELF_DISPLAY_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-display-modes'
           $env:APPSHELF_DISPLAY_UPGRADE = '1'
           $env:APPSHELF_BACKDROP_EVIDENCE = '1'
@@ -275,6 +278,16 @@ jobs:
         with:
           name: AppShelf-Lists-WPF-${{ github.sha }}
           path: ${{ runner.temp }}/appshelf-lists-stage-one/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload actual WPF main group evidence
+        if: >-
+          ${{ !cancelled() && github.ref_name == 'feature/main-window-group-ux' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Main-Group-WPF-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-group-ux/*.png
           if-no-files-found: error
           retention-days: 14
 
