@@ -569,11 +569,11 @@ public static class IndependentAudit
             Assert(daily.DueLocal == ReminderStore.ToValue(day.AddDays(2).AddHours(9)) && child.Active && daily.Active &&
                 PlanControl<TextBlock>(list, "progress").Text == "1 / 2 · 50%", "Series advanced past the wrong occurrence");
             Assert(!(bool)Call(w, "ApplyReminderTaskActionsCore", new[] { snapshot.Expected }, "complete", DateTime.MinValue,
-                true, snapshot), "Stale click completed the next slot");
+                true, snapshot, false), "Stale click completed the next slot");
             var oldDay = MainWindow.BuildReminderPlan(Live(w), day, null).Days[0].Slots.Find(s => s.Expected.Id == once.Id);
             Now = Now.AddDays(1);
             Assert(!(bool)Call(w, "ApplyReminderTaskActionsCore", new[] { oldDay.Expected }, "complete", DateTime.MinValue,
-                true, oldDay) && once.Active, "Click from yesterday was accepted");
+                true, oldDay, false) && once.Active, "Click from yesterday was accepted");
             Now = Now.AddDays(-1);
             Mark(PlanControl<CheckBox>(list, "check", once.Title));
             Assert(PlanControl<TextBlock>(list, "progress").Text == "2 / 2 · 100%", "Completion total wrong");
@@ -664,7 +664,7 @@ public static class IndependentAudit
                 missed.Id == ReminderStore.OccurrenceId(series, initial) && series.SameState(original) &&
                 manual.SameState(preserved) && Live(w).Reminders.Count == 4, "Changed another slot or the series");
             Assert(!(bool)Call(w, "ApplyReminderTaskActionsCore", new[] { slot.Expected }, "reschedule", target.AddMinutes(1),
-                true, slot) && missed.DueLocal == ReminderStore.ToValue(target), "Stale move succeeded");
+                true, slot, false) && missed.DueLocal == ReminderStore.ToValue(target), "Stale move succeeded");
             var action = ReminderSlotAction.Project(missed, series, initial);
             string wire = action.Encode();
             var decoded = ReminderSlotAction.Decode(new ReminderSyncEnvelope { RecordId = missed.Id, Payload = wire });
