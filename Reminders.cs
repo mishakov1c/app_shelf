@@ -5897,8 +5897,15 @@ namespace AppShelf
             }));
         }
 
+        private static string CloudReadOnlyMailFolderMessage()
+        {
+            return UiLanguage.T("Папка доступна для чтения. Отправка напоминаний в эту папку не поддерживается.",
+                "This folder is readable. Sending reminders to this folder is not supported.");
+        }
+
         internal static string SafeReminderSyncError(Exception error)
         {
+            if (error is ReminderMailReadOnlyRootException) return CloudReadOnlyMailFolderMessage();
             if (error is YandexOAuthException) return YandexOAuthMessage(error);
             for (Exception current = error; current != null; current = current.InnerException)
             {
@@ -6777,9 +6784,16 @@ namespace AppShelf
             };
             Action<ReminderSyncSettings> check = delegate(ReminderSyncSettings configured)
             {
-                run(delegate { CheckCloudReadOnly(CloudConnectionStore(configured)); return null; },
-                    delegate { report(UiLanguage.T("Папка доступна для чтения. Обмен не запускался.",
-                        "The folder is readable. No sync ran."), false); },
+                run(delegate {
+                    var store=CloudConnectionStore(configured);
+                    CheckCloudReadOnly(store);
+                    var webdav=store as ReminderWebDavObjectStore;
+                    return webdav!=null&&!webdav.CanWriteReminderObjects;
+                }, delegate(object result) {
+                    bool readOnly=(bool)result;
+                    report(readOnly?CloudReadOnlyMailFolderMessage():UiLanguage.T("Папка доступна для чтения. Обмен не запускался.",
+                        "The folder is readable. No sync ran."),readOnly);
+                },
                     UiLanguage.T("Проверка не удалась: ", "Check failed: "));
             };
             Func<ReminderSyncSettings> readDraft = delegate
@@ -7039,7 +7053,8 @@ namespace AppShelf
                             "\nMoves, skips and completions will be included.") : ""), 14, palette.Text);
                     details.Tag = "CloudPreview";
                     body.Children.Add(palette.Card(details));
-                    body.Children.Add(palette.Label(plan.CanProceed ? UiLanguage.T(
+                    body.Children.Add(palette.Label(plan.ReadOnlyFolder ? CloudReadOnlyMailFolderMessage() :
+                        plan.CanProceed ? UiLanguage.T(
                         "Изменения начнутся только после подтверждения. Дневник подключается отдельно.",
                         "Nothing syncs until you confirm. Connect the journal separately.") : UiLanguage.T(
                         "Объединение заблокировано. Проверьте конфликтующие записи вручную.",

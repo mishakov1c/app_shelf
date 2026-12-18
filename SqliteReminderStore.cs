@@ -1106,7 +1106,7 @@ namespace AppShelf
                             throw new IOException("The saved Mail reminder connection changed.");
                         return ConnectionEpoch;
                     }
-                });
+                },null,profile);
             }
             if (Provider == "yandex")
                 return new ReminderYandexDiskObjectStore(FolderUrl, Password);
@@ -1177,6 +1177,11 @@ namespace AppShelf
         void CreateIfAbsent(string name, string content);
     }
 
+    internal sealed class ReminderMailReadOnlyRootException : IOException
+    {
+        internal ReminderMailReadOnlyRootException() : base("This Mail reminder folder is readable, but sending is unavailable.") { }
+    }
+
     internal sealed class ReminderWebDavObjectStore : IReminderSyncObjectStore
     {
         private const int MaxInventoryBytes = 8 * 1024 * 1024;
@@ -1184,15 +1189,16 @@ namespace AppShelf
         private readonly Uri folder;
         private readonly string authorization;
         private readonly bool mail;
-        private readonly string savedUrl;
+        private readonly bool mailWritableRoot;
         private readonly Func<long> requirePersisted;
         private readonly MailReminderAuditRequest mailHttp;
+        private readonly string mailProfileCacheKey;
         private ProtectedMailReminderWriter mailWriter;
         private string expectedSpace;
         private readonly object mailGate=new object();
 
         internal ReminderWebDavObjectStore(string folderUrl, string username, string password,
-            Func<long> requirePersisted=null,MailReminderAuditRequest mailHttp=null)
+            Func<long> requirePersisted=null,MailReminderAuditRequest mailHttp=null,string mailProfileCacheKey=null)
         {
             Uri parsed;
             if (!Uri.TryCreate(folderUrl == null ? null : folderUrl.Trim(), UriKind.Absolute, out parsed) ||
@@ -1203,13 +1209,40 @@ namespace AppShelf
             if (!text.EndsWith("/", StringComparison.Ordinal)) text += "/";
             folder = new Uri(text, UriKind.Absolute);
             mail=String.Equals(parsed.IdnHost.TrimEnd('.'),"webdav.cloud.mail.ru",StringComparison.OrdinalIgnoreCase);
-            savedUrl=folderUrl;
+            mailWritableRoot=!mail||CanonicalMailWriteRoot(folderUrl,folder);
             this.requirePersisted=requirePersisted;
             this.mailHttp=mailHttp;
+            this.mailProfileCacheKey=mailProfileCacheKey;
             if (String.IsNullOrWhiteSpace(username) || username.IndexOf(':') >= 0 || String.IsNullOrEmpty(password))
                 throw new InvalidDataException("A WebDAV login and app password are required.");
             authorization = "Basic " + Convert.ToBase64String(new UTF8Encoding(false, true).GetBytes(username + ":" + password));
             NetworkTls.Configure();
+        }
+
+        internal bool CanWriteReminderObjects { get { return mailWritableRoot; } }
+
+        private static bool CanonicalMailWriteRoot(string raw,Uri exactReadRoot)
+        {
+            if(String.IsNullOrWhiteSpace(raw)||raw!=raw.Trim()||exactReadRoot.Host!="webdav.cloud.mail.ru"||
+                exactReadRoot.Port!=443||exactReadRoot.AbsolutePath=="/") return false;
+            int authority=raw.IndexOf("://",StringComparison.Ordinal);
+            int slash=authority<0?-1:raw.IndexOf('/',authority+3);
+            if(slash<0) return false;
+            string path=raw.Substring(slash);
+            if(!path.EndsWith("/",StringComparison.Ordinal)) path+="/";
+            if(path!=exactReadRoot.AbsolutePath) return false;
+            foreach(string segment in path.Substring(1,path.Length-2).Split('/'))
+            {
+                string decoded=Uri.UnescapeDataString(segment);
+                // A canonical literal '%' is safe when it cannot be decoded
+                // again as an escape. Never write via an encoded slash alias.
+                if(String.IsNullOrWhiteSpace(decoded)||decoded.Trim()=="."||decoded.Trim()==".."||
+                    decoded.IndexOfAny(new[] { '/', '\\', ':', '<', '>', '"', '*', '|' })>=0||
+                    System.Text.RegularExpressions.Regex.IsMatch(decoded,@"%[0-9A-Fa-f]{2}")||
+                    Uri.EscapeDataString(decoded)!=segment) return false;
+                foreach(char c in decoded) if(Char.IsControl(c)) return false;
+            }
+            return true;
         }
 
         public IList<string> ListNames()
@@ -1306,8 +1339,9 @@ namespace AppShelf
             {
                 lock(mailGate)
                 {
+                    if(!mailWritableRoot) throw new ReminderMailReadOnlyRootException();
                     if(mailWriter==null)
-                        mailWriter=new ProtectedMailReminderWriter(savedUrl,authorization,requirePersisted,mailHttp);
+                        mailWriter=new ProtectedMailReminderWriter(folder,authorization,requirePersisted,mailHttp,mailProfileCacheKey);
                     mailWriter.Create(name,content,expectedSpace);
                 }
                 return;
@@ -2179,16 +2213,26 @@ namespace AppShelf
         private readonly string auth;
         private readonly Func<long> requirePersisted;
         private readonly MailReminderAuditRequest http;
+        // The app has one saved reminder connection. Keep one bounded,
+        // credential-free qualification; rebuilding a client for a routine
+        // sync must not repeatedly create remote probe files.
+        private static readonly object QualificationGate=new object();
+        private static string lastScope,lastSpace;
+        private static long lastEpoch;
+        private static bool lastRejected;
+        private readonly string scope;
         private bool proven;
         private string provenSpace;
         private long provenEpoch;
 
-        internal ProtectedMailReminderWriter(string url,string auth,Func<long> check,MailReminderAuditRequest request)
+        internal ProtectedMailReminderWriter(Uri exactReadRoot,string auth,Func<long> check,
+            MailReminderAuditRequest request,string profile)
         {
-            root=MailReminderOccurrenceAuditStore.ParseRoot(url);
+            root=exactReadRoot;
             stage=new Uri(root,"reminder-stage-v1/");
             marker=new Uri(root,ReminderSyncSpace.ObjectName);
             this.auth=auth;
+            scope=profile==null?null:profile+"\n"+root.AbsoluteUri;
             if(check==null) throw new IOException("A saved Mail reminder connection is required for writes.");
             requirePersisted=check;
             http=request??delegate(string method,Uri uri,string token,IDictionary<string,string> headers,byte[] bytes,int cap) {
@@ -2219,7 +2263,7 @@ namespace AppShelf
             }
             string before=isMarker?null:expected;
             RequireMarker(before,epoch);
-            if(!proven||provenEpoch!=epoch||provenSpace!=before) Prove(before,epoch);
+            EnsureProtection(before,epoch);
             RequireMarker(before,epoch);
             MoveExact(body,target,cap,before,epoch,false,false);
             RequireMarker(proposed,epoch);
@@ -2232,6 +2276,44 @@ namespace AppShelf
                 throw new IOException("The Mail reminder space changed or is missing.");
         }
 
+        private void EnsureProtection(string space,long epoch)
+        {
+            if(proven&&provenEpoch==epoch&&provenSpace==space) return;
+            if(scope!=null)
+            {
+                lock(QualificationGate)
+                {
+                    if(lastScope==scope&&lastEpoch==epoch&&lastSpace==space)
+                    {
+                        if(lastRejected) throw new IOException("Mail did not preserve the previous reminder probe.");
+                        provenEpoch=epoch; provenSpace=space; proven=true;
+                        return;
+                    }
+                }
+            }
+            try { Prove(space,epoch); }
+            catch(ReminderMailOverwriteNotProtectedException)
+            {
+                Remember(space,epoch,true);
+                throw;
+            }
+            Remember(space,epoch,false);
+        }
+
+        private sealed class ReminderMailOverwriteNotProtectedException : IOException
+        {
+            internal ReminderMailOverwriteNotProtectedException() : base("Mail did not preserve the existing reminder probe.") { }
+        }
+
+        private void Remember(string space,long epoch,bool rejected)
+        {
+            if(scope==null) return;
+            lock(QualificationGate)
+            {
+                lastScope=scope; lastSpace=space; lastEpoch=epoch; lastRejected=rejected;
+            }
+        }
+
         private void Prove(string space,long epoch)
         {
             proven=false;
@@ -2239,61 +2321,55 @@ namespace AppShelf
             Uri target=new Uri(root,"reminder-probe-"+Guid.NewGuid().ToString("N")+".dat");
             byte[] first=Utf8.GetBytes(Guid.NewGuid().ToString("D")),second=Utf8.GetBytes(Guid.NewGuid().ToString("D"));
             if(Read(target,MarkerLimit,epoch)!=null) throw new IOException("The Mail reminder probe is occupied.");
-            try
-            {
-                MoveExact(first,target,MarkerLimit,space,epoch,true,false);
-                MoveExact(second,target,MarkerLimit,space,epoch,true,true,first);
-                RequireMarker(space,epoch);
-                provenEpoch=epoch; provenSpace=space; proven=true;
-            }
-            finally { CleanupOwned(target,MarkerLimit,epoch,first,second); }
+            MoveExact(first,target,MarkerLimit,space,epoch,true,false);
+            MoveExact(second,target,MarkerLimit,space,epoch,true,true,first);
+            RequireMarker(space,epoch);
+            provenEpoch=epoch; provenSpace=space; proven=true;
+            // Testing DELETE against an unqualified provider would itself risk
+            // deleting a replacement after readback. Leave random proof scratch;
+            // it is never a valid authoritative name or enumerated as a record.
         }
 
-        private void MoveExact(byte[] body,Uri target,int cap,string space,long epoch,bool probe,bool collision,byte[] retained=null)
+        private void MoveExact(byte[] body,Uri target,int cap,string space,long epoch,bool probe,bool collision,
+            byte[] retained=null)
         {
             Uri source=new Uri(stage,"stage-"+Guid.NewGuid().ToString("N")+".dat");
             if(Read(source,cap,epoch)!=null) throw new IOException("The Mail reminder staging name is occupied.");
+            RequireStatus(Request("PUT",source,epoch,
+                new Dictionary<string,string> { { "If-None-Match","*" } },body),201);
+            if(!Equal(body,Read(source,cap,epoch))) throw new IOException("The Mail reminder staging readback differs.");
+            RequireMarker(space,epoch);
+            MailReminderAuditResponse moved;
             try
             {
-                RequireStatus(Request("PUT",source,epoch,
-                    new Dictionary<string,string> { { "If-None-Match","*" } },body),201);
-                if(!Equal(body,Read(source,cap,epoch))) throw new IOException("The Mail reminder staging readback differs.");
-                RequireMarker(space,epoch);
-                MailReminderAuditResponse moved;
-                try
+                moved=Request("MOVE",source,epoch,new Dictionary<string,string> {
+                    { "Destination",target.AbsoluteUri }, { "Overwrite","F" }
+                });
+            }
+            catch(IOException)
+            {
+                // A timeout may occur after the server committed. Never
+                // retry by direct PUT or treat uncertain probe as proven.
+                if(probe||!Equal(body,Read(target,cap,epoch))) throw;
+                return;
+            }
+            if(collision)
+            {
+                byte[] readback=Read(target,cap,epoch);
+                if(moved.Status!=412||!Equal(retained,readback))
                 {
-                    moved=Request("MOVE",source,epoch,new Dictionary<string,string> {
-                        { "Destination",target.AbsoluteUri }, { "Overwrite","F" }
-                    });
+                    if(moved.Status==200||moved.Status==201||moved.Status==204||
+                        (readback!=null&&!Equal(retained,readback)))
+                        throw new ReminderMailOverwriteNotProtectedException();
+                    throw new IOException("Mail did not confirm the reminder probe collision.");
                 }
-                catch(IOException)
-                {
-                    // A timeout may occur after the server committed. Never
-                    // retry by direct PUT or treat uncertain probe as proven.
-                    if(probe||
-                        !Equal(body,Read(target,cap,epoch))) throw;
-                    return;
-                }
-                RequireStatus(moved,collision?new[] { 412 }:new[] { 201,412 });
-                if(!Equal(collision?retained:body,Read(target,cap,epoch)))
+            }
+            else
+            {
+                RequireStatus(moved,probe?new[] { 201 }:new[] { 201,412 });
+                if(!Equal(body,Read(target,cap,epoch)))
                     throw new IOException("The Mail reminder destination readback differs.");
-                if(probe&&!collision&&moved.Status!=201)
-                    throw new IOException("The Mail reminder creation proof was not confirmed.");
             }
-            finally { CleanupOwned(source,cap,epoch,body); }
-        }
-
-        private void CleanupOwned(Uri target,int cap,long epoch,params byte[][] expected)
-        {
-            try
-            {
-                byte[] bytes=Read(target,cap,epoch);
-                if(Array.Exists(expected,value=>Equal(value,bytes)))
-                    RequireStatus(Request("DELETE",target,epoch),200,204,404);
-            }
-            catch(IOException) { }
-            catch(InvalidDataException) { }
-            // Only private random probe and staging paths reach this helper.
         }
 
         private byte[] Read(Uri target,int cap,long epoch)
@@ -2597,6 +2673,20 @@ namespace AppShelf
         private readonly IReminderSyncObjectStore store;
         internal ReminderSyncSpaceStore(IReminderSyncObjectStore store) { this.store = store; }
 
+        internal bool CanWrite
+        {
+            get
+            {
+                var webdav=store as ReminderWebDavObjectStore;
+                return webdav==null||webdav.CanWriteReminderObjects;
+            }
+        }
+
+        internal void RequireWritableFolder()
+        {
+            if(!CanWrite) throw new ReminderMailReadOnlyRootException();
+        }
+
         internal ReminderSyncSpace Inspect()
         {
             var names = store.ListNames();
@@ -2606,6 +2696,7 @@ namespace AppShelf
 
         internal ReminderSyncSpace Confirm(ReminderSyncSpace expected)
         {
+            RequireWritableFolder();
             var current = Inspect();
             if (!Same(current, expected)) throw new IOException("Cloud space changed; preview again.");
             if (current != null)
@@ -2653,11 +2744,13 @@ namespace AppShelf
         internal int RemoteDeletions;
         internal int RemoteOccurrences;
         internal IList<string> Conflicts { get { return Plan.Preview.Conflicts; } }
-        internal bool CanProceed { get { return Plan.Preview.CanProceed; } }
+        internal readonly bool ReadOnlyFolder;
+        internal bool CanProceed { get { return !ReadOnlyFolder&&Plan.Preview.CanProceed; } }
 
-        internal ReminderSyncFirstPreview(ReminderInitialSeriesSync plan, ReminderSyncSpace observed, string backup)
+        internal ReminderSyncFirstPreview(ReminderInitialSeriesSync plan,ReminderSyncSpace observed,string backup,
+            bool readOnlyFolder=false)
         {
-            Plan = plan; ObservedSpace = observed; BackupPath = backup;
+            Plan=plan; ObservedSpace=observed; BackupPath=backup; ReadOnlyFolder=readOnlyFolder;
         }
     }
 
@@ -2757,7 +2850,7 @@ namespace AppShelf
                 if (entry.Collection == "reminder_occurrences") occurrences++;
                 else if (entry.Payload == null) deletions++;
             }
-            var preview = new ReminderSyncFirstPreview(plan, observed, Path.GetFullPath(backupPath));
+            var preview = new ReminderSyncFirstPreview(plan, observed, Path.GetFullPath(backupPath),!spaces.CanWrite);
             preview.RemoteOccurrences = occurrences;
             preview.RemoteDeletions = deletions;
             return preview;
@@ -2772,6 +2865,8 @@ namespace AppShelf
         {
             if (preview == null || !Object.ReferenceEquals(preview.Plan.Store, store))
                 throw new InvalidOperationException("The preview belongs to another database.");
+            spaces.RequireWritableFolder();
+            if(preview.ReadOnlyFolder) throw new ReminderMailReadOnlyRootException();
             if (!preview.CanProceed) throw new InvalidOperationException("Resolve preview conflicts first.");
             var identity = spaces.Confirm(preview.ObservedSpace);
             var inventory = transport.ReadAll();
@@ -2797,6 +2892,7 @@ namespace AppShelf
         {
             string spaceId = Local(delegate(SqliteReminderStore active) { return active.ReadSyncBinding(); });
             if (String.IsNullOrEmpty(spaceId)) throw new InvalidOperationException("Confirm first sync before exchange.");
+            spaces.RequireWritableFolder();
             spaces.RequireBound(spaceId);
             var inventory = transport.ReadAll();
             var applied = Local(delegate(SqliteReminderStore active) {
@@ -2843,6 +2939,7 @@ namespace AppShelf
             {
                 string spaceId = Local(delegate(SqliteReminderStore active) { return active.ReadSyncBinding(); });
                 if (String.IsNullOrEmpty(spaceId)) throw new InvalidOperationException("Confirm first sync before exchange.");
+                spaces.RequireWritableFolder();
                 spaces.RequireBound(spaceId);
                 var inventory = transport.ReadAll();
                 string status = Local(delegate(SqliteReminderStore active) {
@@ -2860,6 +2957,7 @@ namespace AppShelf
             {
                 string spaceId = Local(delegate(SqliteReminderStore active) { return active.ReadSyncBinding(); });
                 if (String.IsNullOrEmpty(spaceId)) throw new InvalidOperationException("Confirm first sync before exchange.");
+                spaces.RequireWritableFolder();
                 spaces.RequireBound(spaceId);
                 var inventory = transport.ReadAll();
                 string status = Local(delegate(SqliteReminderStore active) {

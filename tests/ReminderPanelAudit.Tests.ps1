@@ -1610,6 +1610,8 @@ public static class IndependentAudit
         internal readonly List<string> Methods=new List<string>();
         internal long Epoch=1;
         internal bool UnsafeMove, LostRealMove, LoseBeforeMove, BadStageRead, ChangeOnStageRead, RaceMarker;
+        internal bool ForeignStage;
+        internal string TestPath="/Reminders/";
         internal int RealMoves, Probes;
         internal const string Root="https://webdav.cloud.mail.ru/Reminders/";
         internal const string Marker="/Reminders/"+ReminderSyncSpace.ObjectName;
@@ -1618,11 +1620,11 @@ public static class IndependentAudit
             IDictionary<string,string> headers,byte[] body,int limit)
         {
             Assert(url.Host=="webdav.cloud.mail.ru"&&url.Port==443&&url.Scheme=="https"&&
-                url.AbsolutePath.StartsWith("/Reminders/",StringComparison.Ordinal)&&
+                url.AbsolutePath.StartsWith(TestPath,StringComparison.Ordinal)&&
                 authorization.StartsWith("Basic ",StringComparison.Ordinal)&&headers["Cache-Control"]=="no-cache",
                 "Protected requests must be same-origin with fresh reads");
             string path=url.AbsolutePath;
-            string stage="/Reminders/reminder-stage-v1/";
+            string stage=TestPath+"reminder-stage-v1/";
             Methods.Add(method+" "+path);
             byte[] value;
             switch(method)
@@ -1639,13 +1641,13 @@ public static class IndependentAudit
                 case "PUT":
                     Assert(path.StartsWith(stage,StringComparison.Ordinal)&&headers["If-None-Match"]=="*",
                         "Direct PUT to immutable reminder object");
-                    Data[path]=body;
+                    Data[path]=ForeignStage?Utf8("foreign-stage-object"):body;
                     return new MailReminderAuditResponse(201,null);
                 case "MOVE":
                     string goal=new Uri(headers["Destination"]).AbsolutePath;
                     Assert(path.StartsWith(stage,StringComparison.Ordinal)&&headers["Overwrite"]=="F",
                         "Missing protected MOVE semantics");
-                    bool probe=goal.StartsWith("/Reminders/reminder-probe-",StringComparison.Ordinal);
+                    bool probe=goal.StartsWith(TestPath+"reminder-probe-",StringComparison.Ordinal);
                     if(probe) Probes++;
                     else
                     {
@@ -1666,18 +1668,14 @@ public static class IndependentAudit
                     Data[goal]=Data[path]; Data.Remove(path);
                     if(!probe&&LostRealMove) { LostRealMove=false; throw new IOException("Fake response lost after commit"); }
                     return new MailReminderAuditResponse(201,null);
-                case "DELETE":
-                    Assert(path.StartsWith(stage,StringComparison.Ordinal)||path.StartsWith("/Reminders/reminder-probe-",StringComparison.Ordinal),
-                        "Attempted deletion of authoritative bytes");
-                    Data.Remove(path);
-                    return new MailReminderAuditResponse(204,null);
+                case "DELETE": throw new InvalidOperationException("Deletion is never qualified for authoritative reminders.");
                 default: throw new InvalidOperationException("Unexpected protected HTTP method.");
             }
         }
 
-        internal ReminderWebDavObjectStore Store(string root=Root)
+        internal ReminderWebDavObjectStore Store(string root=Root,string profile=null)
         {
-            return new ReminderWebDavObjectStore(root,"fixture","disposable",()=>Epoch,Send);
+            return new ReminderWebDavObjectStore(root,"fixture","disposable",()=>Epoch,Send,profile);
         }
 
         internal static byte[] Utf8(string text) { return System.Text.Encoding.UTF8.GetBytes(text); }
@@ -1704,7 +1702,7 @@ public static class IndependentAudit
         Assert(setup.Probes==4&&setup.RealMoves==2&&setup.Data.ContainsKey(path),
             "Bound write did not requalify for the exact newly created space");
         connected.CreateIfAbsent(name,body);
-        Assert(setup.RealMoves==2&&setup.Data.Count==2,"Exact replay must not transmit another real MOVE or leave temporary files");
+        Assert(setup.RealMoves==2&&setup.Probes==4,"Exact replay must not transmit another real MOVE or fresh proof");
 
         var unsafeServer=new ProtectedMailReminderFake { UnsafeMove=true };
         unsafeServer.SetMarker(space);
@@ -1712,7 +1710,7 @@ public static class IndependentAudit
         refused.PinAuthoritativeSpace(space);
         bool rejected=false;
         try { refused.CreateIfAbsent(name,body); } catch(IOException) { rejected=true; }
-        Assert(rejected&&unsafeServer.Probes==2&&unsafeServer.RealMoves==0&&unsafeServer.Data.Count==1,
+        Assert(rejected&&unsafeServer.Probes==2&&unsafeServer.RealMoves==0&&!unsafeServer.Data.ContainsKey(path),
             "Server that overwrites a protected probe must not receive an authoritative write");
 
         foreach(var disturbed in new[] {
@@ -1746,13 +1744,52 @@ public static class IndependentAudit
         Assert(rejected&&stale.RealMoves==0&&stale.Probes==0,"Wrong persisted marker must fail before staging");
 
         foreach(string root in new[] { "https://webdav.cloud.mail.ru/", "https://webdav.cloud.mail.ru:8443/Reminders/",
-            "https://webdav.cloud.mail.ru/Reminders/%2fescape/" })
+            "https://webdav.cloud.mail.ru/Reminders/%2Fescape/","https://webdav.cloud.mail.ru/Reminders/%252F/",
+            "https://webdav.cloud.mail.ru/Reminders//" })
         {
             rejected=false;
-            try { stale.Store(root).CreateIfAbsent(ReminderSyncSpace.ObjectName,marker); }
-            catch(InvalidDataException) { rejected=true; }
-            Assert(rejected&&stale.Probes==0,"Canonical Mail writes must have an unambiguous named root at port 443");
+            var alias=stale.Store(root);
+            stale.Data["/Reminders//"+ReminderSyncSpace.ObjectName]=stale.Data[ProtectedMailReminderFake.Marker];
+            try { alias.CreateIfAbsent(ReminderSyncSpace.ObjectName,marker); }
+            catch(ReminderMailReadOnlyRootException) { rejected=true; }
+            Assert(rejected&&!alias.CanWriteReminderObjects&&stale.Probes==0,
+                "Even identical markers cannot authorize a write through an ambiguous named root");
         }
+
+        var nested=new ProtectedMailReminderFake();
+        nested.TestPath="/"+Uri.EscapeDataString("Папка 1")+"/"+Uri.EscapeDataString("100% done")+"/";
+        var nestedClient=nested.Store("https://webdav.cloud.mail.ru:443"+nested.TestPath);
+        Assert(nestedClient.CanWriteReminderObjects,"An exact nested Cyrillic, space and literal percent root must remain writable");
+        nestedClient.CreateIfAbsent(ReminderSyncSpace.ObjectName,marker);
+        Assert(nested.Data.ContainsKey(nested.TestPath+ReminderSyncSpace.ObjectName)&&nested.RealMoves==1,
+            "Protected marker must use the exact same escaped nested root as legacy inventory");
+        var other=new ReminderWebDavObjectStore("https://example.invalid/","fixture","disposable");
+        Assert(other.CanWriteReminderObjects,"The Mail path policy must not restrict ordinary WebDAV");
+
+        var foreign=new ProtectedMailReminderFake { ForeignStage=true };
+        foreign.SetMarker(space);
+        var foreignClient=foreign.Store();
+        foreignClient.PinAuthoritativeSpace(space);
+        rejected=false;
+        try { foreignClient.CreateIfAbsent(name,body); } catch(IOException) { rejected=true; }
+        Assert(rejected&&foreign.RealMoves==0&&foreign.Data.Values.Any(x=>
+            System.Text.Encoding.UTF8.GetString(x)=="foreign-stage-object")&&
+            !foreign.Methods.Any(x=>x.StartsWith("DELETE ",StringComparison.Ordinal)),
+            "A 201 without owned bytes must neither be ACKed nor delete the unknown staging object");
+
+        var repeated=new ProtectedMailReminderFake();
+        repeated.SetMarker(space);
+        string profile="synthetic-"+Guid.NewGuid().ToString("N");
+        for(int i=0;i<3;i++)
+        {
+            var onePass=repeated.Store(ProtectedMailReminderFake.Root,profile);
+            onePass.PinAuthoritativeSpace(space);
+            change.Counter=10+i;
+            onePass.CreateIfAbsent(change.ObjectName(),change.Encode());
+        }
+        Assert(repeated.Probes==2&&repeated.RealMoves==3&&
+            !repeated.Methods.Any(x=>x.StartsWith("DELETE ",StringComparison.Ordinal)),
+            "Routine client recreation must reuse one persisted-generation proof without DELETE");
     }
 
     private static void OccurrenceAuditCodec()
