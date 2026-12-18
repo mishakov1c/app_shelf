@@ -775,6 +775,108 @@ public static class IndependentAudit
         Assert(client.Synchronize().Uploaded == 0, "Repeat sync resent an unchanged schedule");
     }
 
+    private sealed class FakeOccurrenceAuditStore : IReminderOccurrenceAuditObjectStore
+    {
+        internal readonly Dictionary<string, string> Objects;
+        internal string BoundSpace;
+        internal bool Qualified = true;
+        internal int CreateCalls;
+        internal Action OnRead;
+
+        internal FakeOccurrenceAuditStore(Dictionary<string, string> objects, string space)
+        { Objects = objects; BoundSpace = space; }
+
+        public void RequireBound(string space) { if (space != BoundSpace) throw new IOException("space changed"); }
+        public void RequireProtectedCreate() { if (!Qualified) throw new IOException("create not protected"); }
+        public string ReadIfPresent(string name)
+        {
+            string text;
+            Objects.TryGetValue(name, out text);
+            if (OnRead != null) OnRead();
+            return text;
+        }
+        public void CreateIfAbsent(string name, string content)
+        {
+            CreateCalls++;
+            if (!Objects.ContainsKey(name)) Objects.Add(name, content);
+        }
+    }
+
+    private static ReminderSyncEnvelope AuditFixture(string device, long counter, string day, string kind)
+    {
+        string original = day + "T08:00:00";
+        const string series = "series-7";
+        DateTime slot;
+        Assert(ReminderStore.TryParse(original, out slot), "Invalid test slot");
+        var action = new ReminderSlotAction {
+            Id = ReminderStore.OccurrenceId(new ReminderItem { Id = series }, slot),
+            Original = original, Series = series, State = kind, Effective = "2026-12-18T16:11:00",
+            ChangedLocal = "2026-12-17T09:10:00"
+        };
+        return new ReminderSyncEnvelope { Collection = "reminder_occurrences", SchemaVersion = 1,
+            Counter = counter, DeviceId = device, RecordId = action.Id, Payload = action.Encode() };
+    }
+
+    private static void OccurrenceAuditExchange()
+    {
+        const string space = "12345678-1234-4123-8123-123456789abc";
+        var objects = new Dictionary<string,string>(StringComparer.Ordinal);
+        var aStore = new FakeOccurrenceAuditStore(objects, space) { Qualified = false };
+        var bStore = new FakeOccurrenceAuditStore(objects, space);
+        var a = new ReminderOccurrenceAuditExchange(aStore);
+        var b = new ReminderOccurrenceAuditExchange(bStore);
+        var first = AuditFixture("a", 17, "2026-12-17", "moved");
+        var second = AuditFixture("b", 18, "2026-12-18", "snoozed");
+        var move = new ReminderTimeChange("moved", "2026-12-17T08:00:00", "2026-12-18T16:11:00", "2026-12-17T09:08:00");
+        var snooze = new ReminderTimeChange("snoozed", "2026-12-18T08:00:00", "2026-12-18T16:11:00", "2026-12-18T08:01:00");
+        string firstPayload = first.Payload, secondPayload = second.Payload;
+        Assert(a.Publish(space, "a", first, new[] { move }, true, first.SameEnvelope) == ReminderAuditOutcome.Unavailable &&
+            objects.Count == 0 && aStore.CreateCalls == 0, "Unqualified adapter wrote audit data");
+        aStore.Qualified = true;
+        Assert(a.Publish(space, "b", first, new[] { move }, true, first.SameEnvelope) == ReminderAuditOutcome.Stale &&
+            a.Publish(space, "a", first, new[] { move }, true, first.SameEnvelope) == ReminderAuditOutcome.Stored &&
+            a.Publish(space, "a", first, new[] { move }, true, first.SameEnvelope) == ReminderAuditOutcome.Stored &&
+            aStore.CreateCalls == 1, "Only the author may publish, and an identical retry must be read-only");
+        var acceptedB = first;
+        ReminderTimeChange[] bFacts = null;
+        Func<ReminderSyncEnvelope,ReminderOccurrenceAuditBundle,bool> bAttach = delegate(ReminderSyncEnvelope expected,
+            ReminderOccurrenceAuditBundle bundle) {
+            if (!acceptedB.SameEnvelope(expected)) return false;
+            bFacts = bundle.Facts;
+            return true;
+        };
+        Assert(b.Pull(space, first, bAttach) == ReminderAuditOutcome.Attached && bFacts.Length == 1 && bFacts[0].Same(move),
+            "B did not receive the accepted A move audit");
+        bFacts = null;
+        bStore.OnRead = delegate { acceptedB = second; };
+        Assert(b.Pull(space, first, bAttach) == ReminderAuditOutcome.Stale && bFacts == null,
+            "A newer accepted head during the read must prevent local attachment");
+        bStore.OnRead = null;
+        Assert(b.Publish(space, "b", second, new[] { snooze }, true, second.SameEnvelope) == ReminderAuditOutcome.Stored,
+            "B could not publish its separate occurrence");
+        ReminderTimeChange[] aFacts = null;
+        Func<ReminderSyncEnvelope,ReminderOccurrenceAuditBundle,bool> aAttach = delegate(ReminderSyncEnvelope expected,
+            ReminderOccurrenceAuditBundle bundle) {
+            if (!second.SameEnvelope(expected)) return false;
+            aFacts = bundle.Facts;
+            return true;
+        };
+        Assert(a.Pull(space, second, aAttach) == ReminderAuditOutcome.Attached && aFacts.Length == 1 && aFacts[0].Same(snooze) &&
+            objects.Count == 2 && first.RecordId != second.RecordId, "Same effective time merged distinct original occurrences");
+        string secondName = ReminderOccurrenceAuditIdentity.ObjectName(space, second);
+        string intact = objects[secondName];
+        objects[secondName] = objects[ReminderOccurrenceAuditIdentity.ObjectName(space, first)];
+        aFacts = null;
+        Assert(a.Pull(space, second, aAttach) == ReminderAuditOutcome.Unavailable && aFacts == null &&
+            b.Publish(space, "b", second, new[] { snooze }, true, second.SameEnvelope) == ReminderAuditOutcome.Unavailable &&
+            objects[secondName] != intact && bStore.CreateCalls == 1,
+            "A substituted object must not attach or be overwritten");
+        bStore.OnRead = delegate { bStore.BoundSpace = "other-space"; };
+        Assert(b.Pull(space, first, bAttach) == ReminderAuditOutcome.Unavailable &&
+            first.Payload == firstPayload && second.Payload == secondPayload,
+            "A stale space binding or audit failure must leave v1 reminder payloads untouched");
+    }
+
     private static void OccurrenceAuditCodec()
     {
         const string space = "12345678-1234-4123-8123-123456789abc";
@@ -2941,6 +3043,7 @@ public static class IndependentAudit
         Case("Week: reschedule, stable slot, v1 wire, atomic failure and stale protection (RU)", delegate { PlanMove(UiLanguage.Russian); });
         Case("Week: reschedule, stable slot, v1 wire, atomic failure and stale protection (EN)", delegate { PlanMove(UiLanguage.English); });
         Case("Occurrence audit: canonical Android/Windows key and accepted-head-only matching", OccurrenceAuditCodec);
+        Case("Occurrence audit: bidirectional protected exchange isolated from reminder v1", OccurrenceAuditExchange);
         Case("Today: independent same-name slots, known provenance, unknown legacy and read-only details", OccurrenceProvenance);
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (RU)", delegate { WeekPlanning(UiLanguage.Russian); });
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (EN)", delegate { WeekPlanning(UiLanguage.English); });

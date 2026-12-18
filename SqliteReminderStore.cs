@@ -1769,6 +1769,91 @@ namespace AppShelf
         }
     }
 
+    // A protected adapter is scoped to the audit child of the existing reminder
+    // space. It must independently verify that provider create cannot overwrite.
+    // Never satisfy this contract with an unqualified WebDAV conditional PUT.
+    internal interface IReminderOccurrenceAuditObjectStore
+    {
+        void RequireBound(string spaceId);
+        void RequireProtectedCreate();
+        string ReadIfPresent(string name);
+        void CreateIfAbsent(string name, string content);
+    }
+
+    internal enum ReminderAuditOutcome { Unavailable, Stale, Missing, Stored, Attached }
+
+    internal sealed class ReminderOccurrenceAuditExchange
+    {
+        private readonly IReminderOccurrenceAuditObjectStore objects;
+
+        internal ReminderOccurrenceAuditExchange(IReminderOccurrenceAuditObjectStore objects)
+        {
+            if (objects == null) throw new ArgumentNullException("objects");
+            this.objects = objects;
+        }
+
+        // isAccepted must check the exact still-current v1 envelope in the
+        // confirmed local profile and its cloud receipt (not a pending edit).
+        internal ReminderAuditOutcome Publish(string spaceId, string localDeviceId, ReminderSyncEnvelope accepted,
+            ReminderTimeChange[] facts, bool earlierUnknown, Func<ReminderSyncEnvelope,bool> isAccepted)
+        {
+            if (accepted == null || accepted.DeviceId != localDeviceId || isAccepted == null)
+                return ReminderAuditOutcome.Stale;
+            try
+            {
+                if (!isAccepted(accepted)) return ReminderAuditOutcome.Stale;
+                string name = ReminderOccurrenceAuditIdentity.ObjectName(spaceId, accepted);
+                var bundle = ReminderOccurrenceAuditBundle.Create(spaceId, accepted, facts, earlierUnknown);
+                string text = bundle.Encode();
+                objects.RequireBound(spaceId);
+                string previous = objects.ReadIfPresent(name);
+                if (previous == null)
+                {
+                    objects.RequireProtectedCreate();
+                    objects.RequireBound(spaceId);
+                    if (!isAccepted(accepted)) return ReminderAuditOutcome.Stale;
+                    objects.CreateIfAbsent(name, text);
+                }
+                objects.RequireBound(spaceId);
+                string receipt = objects.ReadIfPresent(name);
+                if (!String.Equals(receipt, text, StringComparison.Ordinal)) return ReminderAuditOutcome.Unavailable;
+                objects.RequireBound(spaceId);
+                return isAccepted(accepted) ? ReminderAuditOutcome.Stored : ReminderAuditOutcome.Stale;
+            }
+            catch (InvalidDataException) { return ReminderAuditOutcome.Unavailable; }
+            catch (IOException) { return ReminderAuditOutcome.Unavailable; }
+            catch (System.Xml.XmlException) { return ReminderAuditOutcome.Unavailable; }
+            catch (SerializationException) { return ReminderAuditOutcome.Unavailable; }
+            catch (EncoderFallbackException) { return ReminderAuditOutcome.Unavailable; }
+            catch (WebException) { return ReminderAuditOutcome.Unavailable; }
+        }
+
+        // attachAccepted is a single local CAS. It must recheck the space, exact
+        // current accepted envelope, same occurrence and no newer local action;
+        // it may persist only the advisory facts, never touch the scheduler.
+        internal ReminderAuditOutcome Pull(string spaceId, ReminderSyncEnvelope accepted,
+            Func<ReminderSyncEnvelope,ReminderOccurrenceAuditBundle,bool> attachAccepted)
+        {
+            if (accepted == null || attachAccepted == null) return ReminderAuditOutcome.Stale;
+            try
+            {
+                string name = ReminderOccurrenceAuditIdentity.ObjectName(spaceId, accepted);
+                objects.RequireBound(spaceId);
+                string text = objects.ReadIfPresent(name);
+                if (text == null) return ReminderAuditOutcome.Missing;
+                var bundle = ReminderOccurrenceAuditBundle.Decode(text, spaceId, accepted);
+                objects.RequireBound(spaceId);
+                return attachAccepted(accepted, bundle) ? ReminderAuditOutcome.Attached : ReminderAuditOutcome.Stale;
+            }
+            catch (InvalidDataException) { return ReminderAuditOutcome.Unavailable; }
+            catch (IOException) { return ReminderAuditOutcome.Unavailable; }
+            catch (System.Xml.XmlException) { return ReminderAuditOutcome.Unavailable; }
+            catch (SerializationException) { return ReminderAuditOutcome.Unavailable; }
+            catch (EncoderFallbackException) { return ReminderAuditOutcome.Unavailable; }
+            catch (WebException) { return ReminderAuditOutcome.Unavailable; }
+        }
+    }
+
     internal sealed class ReminderImmutableSyncTransport
     {
         private readonly IReminderSyncObjectStore store;
