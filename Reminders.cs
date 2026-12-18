@@ -3468,7 +3468,8 @@ namespace AppShelf
             historyFilter.Items.Add(UiLanguage.T("Пропущенные", "Skipped"));
             historyFilter.SelectedIndex = 0;
             actions.Children.Add(historyFilter);
-            var syncPalette = new CloudPalette(CloudDarkTheme());
+            // The reminder window uses the AppShelf palette, not the Windows app theme.
+            var syncPalette = new CloudPalette(true);
             Button sync = ActionButton(String.Empty, false);
             sync.Padding = new Thickness(7, 6, 7, 6);
             sync.Width = 36;
@@ -4516,7 +4517,8 @@ namespace AppShelf
             }
             DateTime? previousHistoryDay = null;
             bool previousUnknownDay = false;
-            var rowPalette = new CloudPalette(CloudDarkTheme());
+            var rowPalette = new CloudPalette(true);
+            var reminderCulture = CultureInfo.GetCultureInfo(UiLanguage.Current);
             int visibleCount = 0;
             foreach (ReminderItem item in reminders)
             {
@@ -4526,7 +4528,7 @@ namespace AppShelf
                 bool hasDue = ReminderStore.TryParse(item.DueLocal, out due);
                 if (_showReminderHistory && (hasDue ? previousHistoryDay != due.Date : !previousUnknownDay))
                 {
-                    TextBlock group = Text(hasDue ? due.ToString("d MMMM yyyy, dddd", CultureInfo.CurrentCulture) :
+                    TextBlock group = Text(hasDue ? due.ToString("d MMMM yyyy, dddd", reminderCulture) :
                         UiLanguage.T("Дата неизвестна", "Unknown date"), 13, rowPalette.Secondary);
                     group.FontWeight = FontWeights.SemiBold;
                     group.Margin = new Thickness(4, 8, 0, 4);

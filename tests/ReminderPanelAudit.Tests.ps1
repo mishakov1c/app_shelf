@@ -1554,6 +1554,7 @@ public static class IndependentAudit
                 activeNav.BorderBrush!=historyNav.BorderBrush,"Active navigation styling");
             Button refresh = Controls<Button>(list).Find(b=>Object.Equals(b.Tag, "ReminderSyncSettingsLink"));
             Assert(refresh!=null && refresh.Content is System.Windows.Shapes.Path &&
+                ((System.Windows.Shapes.Path)refresh.Content).Stroke == FluentUi.Secondary &&
                 System.Windows.Automation.AutomationProperties.GetItemStatus(refresh)=="Облако не подключено" &&
                 refresh.ContextMenu.Items.OfType<MenuItem>().Any(x=>Object.Equals(x.Tag,"ReminderHeaderSyncNow") && !x.IsEnabled),
                 "Compact cloud action unavailable or claiming a disconnected profile is synchronized");
@@ -1562,6 +1563,8 @@ public static class IndependentAudit
             Assert(Grid.GetRow(actions)==0,"Wide toolbar should share a row");
             Assert(HasTitle(list, "Audit future") && HasTitle(list, "Audit parent") &&
                 !HasTitle(list, "Audit old") && !HasTitle(list, "Audit skipped"), "Active filter incorrect");
+            Assert(Controls<TextBlock>(list).Single(x => x.Text == "Audit future").Foreground == FluentUi.Foreground,
+                "Active row text must use the foreground of the reminder window, even with a light OS theme");
             Click(Button(list, "История"));
             Assert(activeNav.IsEnabled && historyNav.IsEnabled &&
                 System.Windows.Automation.AutomationProperties.GetItemStatus(historyNav)=="Выбрано" &&
@@ -1587,6 +1590,10 @@ public static class IndependentAudit
                 System.Windows.Automation.AutomationProperties.GetAutomationId(historyDays[0]).EndsWith(Now.AddDays(-8).ToString("yyyyMMdd", CultureInfo.InvariantCulture)) &&
                 System.Windows.Automation.AutomationProperties.GetAutomationId(historyDays[1]).EndsWith(Now.AddDays(-40).ToString("yyyyMMdd", CultureInfo.InvariantCulture)),
                 "History did not preserve separate date groups and newest-first display");
+            Assert(historyDays[0].Foreground == FluentUi.Secondary &&
+                historyDays[0].Text == Now.AddDays(-8).ToString("d MMMM yyyy, dddd", CultureInfo.GetCultureInfo("ru-RU")) &&
+                Controls<TextBlock>(list).Single(x => x.Text == "Audit old").Foreground == FluentUi.Foreground,
+                "History must match the reminder window palette and app language");
             var historyRows = Controls<Border>(list).Where(x =>
                 System.Windows.Automation.AutomationProperties.GetName(x) == "Audit skipped" ||
                 System.Windows.Automation.AutomationProperties.GetName(x) == "Audit old").ToArray();
