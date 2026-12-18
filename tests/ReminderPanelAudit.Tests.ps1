@@ -2488,6 +2488,7 @@ public static class IndependentAudit
                 Convert.ToString(i.Header).Contains("09:00")));
             var activeCommand=SelectedDayCommand(activeMenu);
             Assert(activeCommand.IsEnabled,"Active does not expose the same command");
+            modal=delegate(Window confirm) { Click(Button(confirm,UiLanguage.T("Пропустить","Skip"))); };
             activeCommand.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
             Assert(Controls<CheckBox>(card).Count==1&&Controls<CheckBox>(card).Any(x=>
                 Convert.ToString(x.ToolTip).Contains(earlierToday.Title))&&
