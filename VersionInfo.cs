@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.36.0.0")]
 [assembly: AssemblyFileVersion("2.36.0.0")]
-[assembly: AssemblyInformationalVersion("2.36.0-beta.20")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.20")]
+[assembly: AssemblyInformationalVersion("2.36.0-beta.21")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.21")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Безопасная запись личных списков через Облако Mail.ru и уточнённое оформление. Обмен общими списками между разными аккаунтами не подключён.")]
+    "Поиск раскрывается по кнопке и закрывается по Esc. Группы перетаскиваются за заголовок, виджеты можно переставлять и переносить между группами. Обновлено оформление нижней панели.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Safe personal list writes over Mail.ru Cloud and refined list appearance. Shared lists do not yet sync across accounts.")]
+    "Search opens on demand and closes with Esc. Drag groups by their headers and reorder or move widgets between groups. The bottom indicator bar has a simpler appearance.")]
