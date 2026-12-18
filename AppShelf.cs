@@ -11267,7 +11267,12 @@ namespace AppShelf
                     HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top
                 };
                 content.Children.Add(check); checks.Add(preset, check);
-                if (thumbnail == null) choice.ToolTip = label + UiLanguage.T(" (не удалось прочитать)", " (could not read image)");
+                TextBlock unavailable = Text(UiLanguage.T("Не удалось прочитать", "Could not read image"), 12, FluentUi.Foreground);
+                unavailable.VerticalAlignment = VerticalAlignment.Center;
+                unavailable.HorizontalAlignment = HorizontalAlignment.Center;
+                unavailable.TextWrapping = TextWrapping.Wrap;
+                unavailable.Visibility = thumbnail == null ? Visibility.Visible : Visibility.Collapsed;
+                content.Children.Add(unavailable);
                 choice.Content = content;
                 choices.Add(preset, choice);
                 tiles.Children.Add(choice);
@@ -11279,7 +11284,7 @@ namespace AppShelf
                         !File.Exists(CustomBackgroundStore.FilePath(selectedPreset)))
                     {
                         choice.IsEnabled = false;
-                        choice.ToolTip = label + UiLanguage.T(" (не удалось прочитать)", " (could not read image)");
+                        unavailable.Visibility = Visibility.Visible;
                         return;
                     }
                     select(selectedPreset);
