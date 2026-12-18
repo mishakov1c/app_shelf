@@ -8,7 +8,7 @@
 | AppShelf — beta | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/50319104967) · test: run full regression for opt-in real group in main header · 2026-12-18 14:47 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50311213919) · test: run full regression for integrated UI2 menus and captures · 2026-12-18 14:04 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50319104967) · test: run full regression for opt-in real group in main header · 2026-12-18 14:47 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | Мой день — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47999651840) · release-preview: MyDayPlugin 0.2.4 · 2026-12-08 06:07 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Мой день — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47999651840) · release-preview: MyDayPlugin 0.2.4 · 2026-12-08 06:07 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Буфер обмена — публикация stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46901617418) · release: ClipboardPlugin 0.5.6 stable · 2026-12-02 14:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf_clipboard/actions) |
