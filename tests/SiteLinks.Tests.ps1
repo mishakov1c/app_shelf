@@ -207,6 +207,19 @@ public static class SiteTests
     public static void Run()
     {
         Assert(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"), "Isolation failed");
+        Case("executable resolution never runs the target", delegate {
+            string root = Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA");
+            string exe = Path.Combine(root, "fixture, with spaces.exe");
+            File.WriteAllText(exe, "This fixture is not an executable.");
+            Assert(Launcher.ExecutableLocation(new AppItem { Path = exe }) == exe, "Direct EXE lookup failed");
+            Assert(Launcher.ExecutableLocation(new AppItem { Path = exe, Kind = "folder" }) == null, "Folder exposed an executable");
+            Assert(Launcher.ExecutableLocation(new AppItem { Path = Path.ChangeExtension(exe, ".url") }) == null, "Site exposed an executable");
+            string missing = Path.Combine(root, "not present.exe");
+            bool reported = false;
+            try { Launcher.ShowExecutableLocation(new AppItem { Path = missing }); }
+            catch (FileNotFoundException ex) { reported = ex.FileName == missing; }
+            Assert(reported, "Missing EXE not reported");
+        });
         Application app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown; FluentUi.Install(app);
         using (MemoryStream s = new MemoryStream()) { PngBitmapEncoder encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[] { 0,0,255,255, 0,255,0,255, 255,0,0,255, 255,255,255,255 }, 8))); encoder.Save(s); Png = s.ToArray(); }
         using (MemoryStream s = new MemoryStream()) { System.Drawing.SystemIcons.Application.Save(s); Ico = s.ToArray(); }
