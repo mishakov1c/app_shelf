@@ -3226,11 +3226,13 @@ namespace AppShelf
 
         private void AddFloatingViewCommands(ItemsControl menu)
         {
-            var views = new MenuItem { Header = UiLanguage.T("Вид", "View"), Tag = "FloatingViews" };
+            var views = new MenuItem { Header = UiLanguage.T("Вид", "View"), Tag = "FloatingViews", Icon = FluentUi.MenuGlyph("layout-dashboard") };
             foreach (ShelfViewCommand command in ModeCommands)
             {
                 ShelfViewCommand captured = command;
                 var item = MenuAction(ViewLabel(command), delegate { ExecuteViewCommand(captured); });
+                item.Icon = FluentUi.MenuGlyph(command == ShelfViewCommand.Main ? "layout-dashboard" :
+                    command == ShelfViewCommand.Desktop ? "layout-grid" : "panel-top");
                 item.Tag = "ShelfView" + command;
                 item.IsCheckable = true;
                 _viewCommands.Add(command, item);
@@ -3239,6 +3241,7 @@ namespace AppShelf
             views.Items.Add(new Separator());
             var fullscreen = MenuAction(ViewLabel(ShelfViewCommand.Fullscreen),
                 delegate { ExecuteViewCommand(ShelfViewCommand.Fullscreen); });
+            fullscreen.Icon = FluentUi.MenuGlyph("maximize");
             fullscreen.Tag = "ShelfViewFullscreen";
             fullscreen.IsCheckable = true;
             fullscreen.InputGestureText = "F11";

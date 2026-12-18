@@ -1992,11 +1992,11 @@ namespace AppShelf
        <ColumnDefinition Width='22'/>
        <ColumnDefinition Width='*' SharedSizeGroup='MenuHeader'/>
        <ColumnDefinition Width='Auto' SharedSizeGroup='MenuGesture'/>
-       <ColumnDefinition Width='17'/>
+       <ColumnDefinition Width='25'/>
       </Grid.ColumnDefinitions>
       <ContentPresenter x:Name='Icon' ContentSource='Icon'
        Width='17' Height='17' HorizontalAlignment='Left' VerticalAlignment='Center'/>
-      <Path x:Name='Check' Data='M 2,8 L 6,12 L 14,3' Stroke='{DynamicResource UiMenuAccent}' StrokeThickness='1.8'
+      <Path x:Name='Check' Grid.Column='3' Data='M 2,8 L 6,12 L 14,3' Stroke='{DynamicResource UiMenuAccent}' StrokeThickness='1.8'
        StrokeStartLineCap='Round' StrokeEndLineCap='Round'
        Width='16' Height='16' VerticalAlignment='Center' HorizontalAlignment='Left' Visibility='Collapsed'/>
       <ContentPresenter Grid.Column='1' ContentSource='Header' RecognizesAccessKey='True'
@@ -2028,7 +2028,6 @@ namespace AppShelf
     </Trigger>
     <Trigger Property='IsChecked' Value='True'>
      <Setter TargetName='Check' Property='Visibility' Value='Visible'/>
-     <Setter TargetName='Icon' Property='Visibility' Value='Collapsed'/>
     </Trigger>
     <Trigger Property='IsHighlighted' Value='True'>
      <Setter TargetName='ItemSurface' Property='Background' Value='{DynamicResource UiMenuHighlight}'/>
@@ -2302,6 +2301,22 @@ namespace AppShelf
             plate.ClearValue(Border.BackgroundProperty);
             plate.BorderThickness = new Thickness(0);
             plate.Style = mainFooterPlateStyle;
+        }
+
+        public static FrameworkElement TileModeGlyph(string mode)
+        {
+            string outline = mode == "compact"
+                ? "M 5,5 H 13 V 13 H 5 Z M 8,8 H 10 V 10 H 8 Z"
+                : mode == "normal"
+                ? "M 2,2 H 16 V 16 H 2 Z M 6,6 H 12 V 12 H 6 Z"
+                : "M 1,1 H 17 V 17 H 1 Z M 5,4 H 13 V 10 H 5 Z M 5,13 H 13";
+            return new System.Windows.Shapes.Path
+            {
+                Width = 17, Height = 17, Data = Geometry.Parse(outline), Stroke = Secondary,
+                StrokeThickness = 1.2, StrokeLineJoin = PenLineJoin.Round,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                Focusable = false, IsHitTestVisible = false
+            };
         }
 
         // Vector icons keep the overflow menu readable without icon fonts or external assets.

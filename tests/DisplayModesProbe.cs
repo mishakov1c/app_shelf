@@ -192,6 +192,21 @@ public static class DisplayModesProbe
             View("Main").IsChecked && !View("Desktop").IsChecked && !View("Mini").IsChecked &&
             Tray("Main").Checked && !Tray("Desktop").Checked && !Tray("Mini").Checked,
             "Wrong Russian mode names or initial selection");
+        var modeGlyphs = new System.Collections.Generic.HashSet<string>();
+        foreach (string name in new[] { "Main", "Desktop", "Mini", "Fullscreen" })
+        {
+            var glyph = View(name).Icon as System.Windows.Shapes.Path;
+            Assert(glyph != null && glyph.Data != null && modeGlyphs.Add(glyph.Data.GetFlattenedPathGeometry().ToString()),
+                "Expected a distinct mode glyph: " + name);
+        }
+        var tileGlyphs = new System.Collections.Generic.HashSet<string>();
+        foreach (string name in new[] { "_tileModeCompactMenuItem", "_tileModeNormalMenuItem", "_tileModeLabeledMenuItem" })
+        {
+            var item = (MenuItem)Get(main, name);
+            var glyph = item.Icon as System.Windows.Shapes.Path;
+            Assert(item.IsCheckable && glyph != null && glyph.Data != null && tileGlyphs.Add(glyph.Data.ToString()),
+                "Expected a distinct, checkable tile style: " + name);
+        }
         string path = ConfigStore.FilePath;
         var baseline = (AppConfig)Get(main, "_config");
         var controller = Get(main, "_countdownEngine");

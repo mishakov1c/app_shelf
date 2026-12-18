@@ -4626,9 +4626,9 @@ namespace AppShelf
             _groupMenuItem.Click += delegate { SetGrouping(_groupMenuItem.IsChecked); };
             quick.Items.Add(_groupMenuItem);
             MenuItem tileModes = new MenuItem { Header = UiLanguage.T("Режим плиток", "Tile mode"), Icon = FluentUi.MenuGlyph("grid-2x2") };
-            _tileModeCompactMenuItem = new MenuItem { Header = UiLanguage.T("Компактный", "Compact"), IsCheckable = true };
-            _tileModeNormalMenuItem = new MenuItem { Header = UiLanguage.T("Обычный", "Normal"), IsCheckable = true };
-            _tileModeLabeledMenuItem = new MenuItem { Header = UiLanguage.T("Обычный с подписями", "Normal with labels"), IsCheckable = true };
+            _tileModeCompactMenuItem = new MenuItem { Header = UiLanguage.T("Компактный", "Compact"), IsCheckable = true, Icon = FluentUi.TileModeGlyph("compact") };
+            _tileModeNormalMenuItem = new MenuItem { Header = UiLanguage.T("Обычный", "Normal"), IsCheckable = true, Icon = FluentUi.TileModeGlyph("normal") };
+            _tileModeLabeledMenuItem = new MenuItem { Header = UiLanguage.T("Обычный с подписями", "Normal with labels"), IsCheckable = true, Icon = FluentUi.TileModeGlyph("labeled") };
             _tileModeCompactMenuItem.Click += delegate { SetTileDisplayMode("compact"); };
             _tileModeNormalMenuItem.Click += delegate { SetTileDisplayMode("normal"); };
             _tileModeLabeledMenuItem.Click += delegate { SetTileDisplayMode("labeled"); };
