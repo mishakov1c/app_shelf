@@ -3566,6 +3566,41 @@ public static class Package6Tests
                 Assert(hint.Visibility == Visibility.Collapsed, "Search hint overlaps input");
                 Assert(!Controls<Border>(manager).Exists(x => Object.Equals(x.Tag, "PluginCatalog:appshelf.network")) &&
                     Controls<Border>(manager).Exists(x => Object.Equals(x.Tag, "PluginCatalog:mishakov1c.clipboard")), "Catalog search failed");
+                // Exercise catalog version switches using an in-memory installed
+                // row. No download, install, process launch or package mutation.
+                var entry = data.Entries.First(e => e.Id == "appshelf.network");
+                var installed = new InstalledPlugin { Id = entry.Id, Manifest = new PluginManifest {
+                    Id = entry.Id, Version = "1.0.0", Update = new PluginUpdateSource {
+                        Provider = "github", Repository = entry.Repository } } };
+                var releaseById = (Dictionary<string, AppUpdate.PluginCheckResult>)Get(manager, "catalogReleases");
+                releaseById[entry.Id] = new AppUpdate.PluginCheckResult { Releases = new[] {
+                    new AppUpdate.PluginRelease { Repository = entry.Repository, Version = "0.9.0" },
+                    new AppUpdate.PluginRelease { Repository = entry.Repository, Version = "1.0.0" },
+                    new AppUpdate.PluginRelease { Repository = entry.Repository, Version = "1.1.0" } } };
+                ((StackPanel)Get(manager, "catalogRows")).Children.Clear();
+                Call(manager, "AddCatalogRow", entry, "Network", "Fixture", installed);
+                Drain();
+                choices = Controls<ComboBox>(manager).Find(x => Object.Equals(x.Tag, "PluginCatalogVersion:appshelf.network"));
+                install = ButtonWithTag(manager, "PluginCatalogInstall:appshelf.network");
+                download = ButtonWithTag(manager, "PluginCatalogDownload:appshelf.network");
+                source = ButtonWithTag(manager, "PluginCatalogSource:appshelf.network");
+                var warning = Controls<TextBlock>(manager).Find(x => Object.Equals(x.Tag, "PluginCatalogDowngrade:appshelf.network"));
+                Assert(choices.Items.Count == 3 && choices.SelectedIndex == 0 && download.IsEnabled &&
+                    install.Visibility == Visibility.Collapsed && !install.IsEnabled &&
+                    warning.Visibility == Visibility.Visible && warning.Text.Contains("без установки"),
+                    "Older plugin must warn and remain download-only");
+                choices.SelectedIndex = 1; Drain();
+                Assert(download.IsEnabled && install.Visibility == Visibility.Collapsed && !install.IsEnabled &&
+                    warning.Visibility == Visibility.Collapsed, "Equal plugin must remain download-only without warning");
+                choices.SelectedIndex = 2; Drain();
+                Assert(download.IsEnabled && install.IsEnabled && install.Visibility == Visibility.Visible &&
+                    warning.Visibility == Visibility.Collapsed &&
+                    System.Windows.Automation.AutomationProperties.GetName(install) == "Обновить" &&
+                    Object.Equals(((FrameworkElement)((StackPanel)install.Content).Children[0]).Tag, "LucideIcon:refresh-cw"),
+                    "Newer plugin must display an accessible Update command and retain its vector icon");
+                Assert(Object.Equals(((FrameworkElement)((StackPanel)source.Content).Children[0]).Tag, "LucideIcon:github") &&
+                    Object.Equals(((FrameworkElement)((StackPanel)refresh.Content).Children[0]).Tag, "LucideIcon:refresh-cw"),
+                    "Catalog GitHub or refresh glyph is not canonical");
                 Click(ButtonWithTag(manager, "PluginTabInstalled"));
                 Assert(reads == 1 && store.List().Count == 0, "Browsing installed or executed a plugin");
             } finally { manager.Close(); w.Close(); }
