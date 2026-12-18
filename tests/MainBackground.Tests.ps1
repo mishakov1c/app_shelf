@@ -184,7 +184,7 @@ public static class BackgroundTests
             input.Background == Brushes.Transparent && search.Opacity == 1 &&
             Math.Abs(search.Background.Opacity - (0.72 + percent * 0.0028)) < 0.0001,
             "The search background must fade without fading text or caret");
-        foreach (string field in new string[] { "_panelAddButton", "_panelMoreButton", "_panelSearchButton" })
+        foreach (string field in new string[] { "_panelAddButton", "_panelMoreButton", "_panelSearchButton", "_footerMuteButton" })
         {
             Button button = (Button)Get(w, field);
             double expected = field == "_panelAddButton" ? (0.84 + percent * 0.0016) : (0.80 + percent * 0.002);
@@ -209,11 +209,11 @@ public static class BackgroundTests
                     button.BorderThickness == new Thickness(0) && button.Background == Brushes.Transparent,
                     "Main footer indicators must use the shared backdrop without individual frames");
         }
-        Assert(mute.Background == Brushes.Transparent && mute.BorderThickness == new Thickness(0),
-            "Notification mute must use the shared backdrop");
-        FrameworkElement ink = (FrameworkElement)mute.Content;
-        Assert((ink.Effect != null) == (percent < 65),
-            "Readability effect must follow only low opacity and not change the backdrop");
+        Panel footerRow = (Panel)Get(w, "_bottomIndicatorRow");
+        TextBlock ink = Controls<TextBlock>(strip).Find(t => t.IsVisible);
+        Assert(ink != null && (ink.Effect != null) == (percent < 65) &&
+            footerRow.Resources.Contains(typeof(TextBlock)) == (percent < 65),
+            "Actual footer indicator ink must follow low-opacity readability");
         Assert(FluentUi.Surface.Opacity == 1 && FluentUi.SurfaceRaised.Opacity == 1,
             "Panel preview changed a shared brush");
     }
