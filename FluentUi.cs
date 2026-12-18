@@ -2307,7 +2307,7 @@ namespace AppShelf
         // Vector icons keep the overflow menu readable without icon fonts or external assets.
         public static FrameworkElement MenuGlyph(string kind)
         {
-            if (LucideIcons.Contains(kind)) return LucideIcons.MenuPath(kind, 17, Secondary);
+            if (kind != "bell" && kind != "bell-off" && LucideIcons.Contains(kind)) return LucideIcons.MenuPath(kind, 17, Secondary);
             string geometry = kind == "search" ?
                 "M 12,7.5 A 4.5,4.5 0 1 1 3,7.5 A 4.5,4.5 0 1 1 12,7.5 M 11,11 L 16,16" :
                 kind == "close" ? "M 4,4 L 14,14 M 14,4 L 4,14" :
