@@ -4005,6 +4005,8 @@ namespace AppShelf
                 BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 1, 0, 1) };
             System.Windows.Automation.AutomationProperties.SetAutomationId(card, "plan-task-row");
             Grid row = new Grid { MinHeight = 34 };
+            row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             card.Child = row;
             card.Tag = ReminderWidgetEntryId(slot);
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(62) });
@@ -4080,6 +4082,16 @@ namespace AppShelf
                 Grid.SetColumn(more, 5);
                 row.Children.Add(more);
             }
+            // At the minimum Week width the day rail and fixed hit targets
+            // otherwise leave almost no column for even a short title.
+            row.SizeChanged += delegate
+            {
+                bool narrow = row.ActualWidth < 320;
+                Grid.SetColumnSpan(info, narrow ? 5 : 1);
+                foreach (UIElement child in row.Children)
+                    if (Grid.GetColumn(child) >= 2)
+                        Grid.SetRow(child, narrow ? 1 : 0);
+            };
             return card;
         }
 

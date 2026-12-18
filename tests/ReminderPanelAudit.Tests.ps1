@@ -1502,6 +1502,20 @@ public static class IndependentAudit
                     Click(tab);
                     Assert(AutomationProperties.GetItemStatus(tab) == "Выбрано", "Wrong evidence view: " + tabs[index]);
                     list.UpdateLayout(); Drain();
+                    if (names[index] == "week")
+                    {
+                        var title = Controls<TextBlock>(list).Single(x => x.Text == favorite.Title);
+                        var check = PlanControl<CheckBox>(list, "check", favorite.Title);
+                        var viewport = (ScrollViewer)Get(w, "_reminderScroll");
+                        var titleBounds = title.TransformToAncestor(viewport).TransformBounds(new Rect(title.RenderSize));
+                        var checkBounds = check.TransformToAncestor(viewport).TransformBounds(new Rect(check.RenderSize));
+                        Assert(titleBounds.Width >= 96 && titleBounds.Top >= -0.5 &&
+                            titleBounds.Bottom <= viewport.ActualHeight + 0.5 &&
+                            checkBounds.Top >= -0.5 && checkBounds.Bottom <= viewport.ActualHeight + 0.5,
+                            "Week evidence clipped the first title or its completion button");
+                        Assert(Grid.GetRow(check) == (narrow ? 1 : 0),
+                            "Week action layout did not follow the actual row width");
+                    }
                     FrameworkElement visual = (FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)list.Content);
                     Picture(visual, list.Background, path, names[index] + (narrow ? "-narrow" : "-wide"));
                     if (!narrow && names[index] == "active")
