@@ -2117,7 +2117,7 @@ namespace AppShelf
         }
 
         private bool ApplyReminderTaskActionsCore(IList<ReminderItem> expected, string action, DateTime when,
-            bool interactive, PlanSlot selected = null)
+            bool interactive, PlanSlot selected = null, bool planSnooze = false)
         {
             if (!Dispatcher.CheckAccess() || !_remindersCanSave || _reminderDocument == null ||
                 expected == null || expected.Count == 0 ||
@@ -2163,7 +2163,7 @@ namespace AppShelf
                             return candidate.Id == detached.Id; })) return false;
                         if (action == "reschedule" && detached.DueLocal == ReminderStore.ToValue(selected.Due)) return true;
                         ApplyHistoryMetadata(detached, action, ReminderStore.ToValue(selected.Due), now);
-                        detached.MovedByUser = action == "reschedule";
+                        detached.MovedByUser = action == "reschedule" && !planSnooze;
                         if (!ReminderStore.IsValid(detached)) return false;
                         pending.Reminders[index] = updated;
                         updates.Add(new KeyValuePair<ReminderItem, ReminderItem>(original, updated));
@@ -2221,7 +2221,7 @@ namespace AppShelf
                         row.QuietEndHour = row.QuietHoursEnabled ? rule.QuietEndHour : null;
                     }
                     ApplyHistoryMetadata(row, action, original.DueLocal, now);
-                    row.MovedByUser = action == "reschedule" && selected != null;
+                    row.MovedByUser = action == "reschedule" && selected != null && !planSnooze;
                     if (!ReminderStore.IsValid(row)) return false;
                     if (recurring)
                     {
@@ -3710,8 +3710,9 @@ namespace AppShelf
 
         private bool CanMovePlanSlot(PlanSlot slot, DateTime now)
         {
+            if (slot == null || _reminderDocument == null) return false;
             ReminderItem row = slot.Expected;
-            if (slot.ShownOn != now.Date || (_reminderView != ReminderView.Week && slot.Due > now) || slot.Completed ||
+            if (slot.ShownOn != now.Date || slot.Completed ||
                 row.ExplicitlyActive == false || (row.TaskSkipped && row.SkipReason != "dayEnded")) return false;
             if (String.IsNullOrEmpty(row.ParentId)) return row.Repeat == "once" || row.Active;
             // A recorded repeat needs a live, unambiguous parent and the original
@@ -3725,8 +3726,106 @@ namespace AppShelf
 
         private bool CanSkipPlanSlot(PlanSlot slot, DateTime now)
         {
-            return (slot.Overdue || (_reminderView == ReminderView.Week && !slot.Skipped)) &&
-                CanMovePlanSlot(slot, now);
+            return CanMovePlanSlot(slot, now) && !slot.Skipped;
+        }
+
+        internal static bool TryReminderSnoozeTime(DateTime due, int minutes, DateTime now,
+            ReminderItem quietRule, DateTime? next, out DateTime target)
+        {
+            target = DateTime.MinValue;
+            if (minutes < 1 || minutes > 10080) return false;
+            DateTime baseline = due > now ? due : now;
+            try
+            {
+                if (baseline.Date.AddDays(1) - baseline < TimeSpan.FromMinutes(30)) return false;
+                DateTime minute = baseline.AddTicks(-(baseline.Ticks % TimeSpan.TicksPerMinute));
+                DateTime proposed = ReminderStore.FirstNonQuietHour(quietRule, minute.AddMinutes(minutes));
+                if (proposed.Date != baseline.Date || proposed <= baseline ||
+                    ReminderStore.IsQuietHour(quietRule, proposed) ||
+                    (next.HasValue && next.Value - proposed < TimeSpan.FromMinutes(30))) return false;
+                target = proposed;
+                return true;
+            }
+            catch (ArgumentOutOfRangeException) { return false; }
+            catch (InvalidOperationException) { return false; }
+        }
+
+        private bool TryPlanSnoozeTarget(PlanSlot slot, int minutes, DateTime now, out DateTime target)
+        {
+            target = DateTime.MinValue;
+            if (!CanMovePlanSlot(slot, now)) return false;
+            ReminderItem row = slot.Expected;
+            ReminderItem root = row.Repeat != "once" ? row : _reminderDocument.Reminders.Find(
+                x => !String.IsNullOrEmpty(row.ParentId) && x.Id == row.ParentId);
+            ReminderItem quiet = root ?? QuietRuleForOccurrence(row);
+            DateTime? next = null;
+            if (root != null)
+            {
+                DateTime baseline = slot.Due > now ? slot.Due : now;
+                DateTime nextDue;
+                try
+                {
+                    for (int offset = 0; offset <= 1; offset++)
+                        foreach (DateTime occurrence in ProjectReminderSlots(root, baseline.Date.AddDays(offset)))
+                            if (occurrence > baseline && (!next.HasValue || occurrence < next.Value)) next = occurrence;
+                }
+                catch (ArgumentOutOfRangeException) { return false; }
+                catch (InvalidOperationException) { return false; }
+                foreach (ReminderItem candidate in _reminderDocument.Reminders)
+                {
+                    if (candidate.Id != row.Id && candidate.ParentId == root.Id && candidate.Active &&
+                        !ReminderStore.IsTaskClosed(candidate) && ReminderStore.TryParse(candidate.DueLocal, out nextDue) &&
+                        nextDue > baseline && (!next.HasValue || nextDue < next.Value)) next = nextDue;
+                }
+            }
+            return TryReminderSnoozeTime(slot.Due, minutes, now, quiet, next, out target);
+        }
+
+        private Button ReminderPlanIcon(string icon, string title, string id)
+        {
+            Button button = ReminderNavigationTab("");
+            button.Content = LucideIcons.Icon(icon, 17, WhiteBrush);
+            button.Width = button.Height = 34;
+            button.VerticalAlignment = VerticalAlignment.Center;
+            button.Margin = button.Padding = button.BorderThickness = new Thickness(0);
+            button.ToolTip = title;
+            button.FocusVisualStyle = FluentUi.FocusVisualStyleFor(AccentBrush, 8);
+            ToolTipService.SetShowOnDisabled(button, true);
+            ToolTipService.SetShowsToolTipOnKeyboardFocus(button, true);
+            System.Windows.Automation.AutomationProperties.SetName(button, title);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(button, "plan-" + id);
+            return button;
+        }
+
+        private ContextMenu ReminderPlanMenu()
+        {
+            var menu = new ContextMenu();
+            FluentUi.ApplyMenuTheme(menu, TileBrush, WhiteBrush, StrokeBrush, MutedBrush, AccentBrush, TileBrush);
+            return menu;
+        }
+
+        private void OpenPlanSnooze(PlanSlot slot, Button button)
+        {
+            var menu = ReminderPlanMenu();
+            DateTime now = DateTime.Now;
+            var intervals = new SortedSet<int>(new[] { 5, 10, 15, 30, 60 });
+            intervals.UnionWith(ReminderQuickIntervals(_config));
+            foreach (int minutes in intervals)
+            {
+                DateTime target;
+                if (!TryPlanSnoozeTarget(slot, minutes, now, out target)) continue;
+                AddPlanMenuItem(menu, "snooze-" + minutes, SnoozeDurationText(minutes), delegate
+                {
+                    DateTime current;
+                    if (TryPlanSnoozeTarget(slot, minutes, DateTime.Now, out current))
+                        ApplyReminderTaskActionsCore(new[] { slot.Expected }, "reschedule", current, true, slot, true);
+                });
+            }
+            AddPlanMenuItem(menu, "snooze-date", UiLanguage.T("Выбрать дату и время…", "Choose date and time…"),
+                delegate { if (CanMovePlanSlot(slot, DateTime.Now)) ShowReminderMoveDialog(slot.Expected, slot); });
+            menu.PlacementTarget = button;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
         }
 
         private ReminderItem PlanEditTarget(PlanSlot slot)
@@ -3766,7 +3865,14 @@ namespace AppShelf
             if (!_remindersCanSave) return null;
             DateTime now = DateTime.Now;
             bool recurring = slot.Expected.Repeat != "once" || !String.IsNullOrEmpty(slot.Expected.ParentId);
-            ContextMenu menu = new ContextMenu();
+            ContextMenu menu = ReminderPlanMenu();
+            Button more = ReminderPlanIcon("ellipsis", UiLanguage.T("Действия: ", "Actions: ") + description, "more");
+            if (!slot.Completed && !slot.Skipped)
+                AddPlanMenuItem(menu, "complete", UiLanguage.T("Выполнить дело", "Complete task"),
+                    delegate { ApplyPlanAction(slot, "complete"); });
+            if (CanMovePlanSlot(slot, now))
+                AddPlanMenuItem(menu, "snooze", UiLanguage.T("Отложить", "Snooze"),
+                    delegate { OpenPlanSnooze(slot, more); });
             if (CanMovePlanSlot(slot, now))
                 AddPlanMenuItem(menu, "move", recurring
                     ? UiLanguage.T("Перенести это срабатывание", "Reschedule this occurrence")
@@ -3791,20 +3897,7 @@ namespace AppShelf
                     delegate { EditFromPlan(slot); });
             }
             if (menu.Items.Count == 0) return null;
-            string name = UiLanguage.T("Действия: ", "Actions: ") + description;
-            Button more = ReminderNavigationTab("…");
-            more.Width = 34;
-            more.Height = 34;
-            more.VerticalAlignment = VerticalAlignment.Center;
-            more.FontSize = 17;
-            more.Margin = new Thickness(0);
-            more.Padding = new Thickness(0);
-            more.BorderThickness = new Thickness(0);
-            more.Foreground = WhiteBrush;
-            more.ToolTip = name;
             more.ContextMenu = menu;
-            System.Windows.Automation.AutomationProperties.SetName(more, name);
-            System.Windows.Automation.AutomationProperties.SetAutomationId(more, "plan-more");
             more.Click += delegate
             {
                 menu.PlacementTarget = more;
@@ -3827,6 +3920,8 @@ namespace AppShelf
             card.Tag = ReminderWidgetEntryId(slot);
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(62) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
 
@@ -3876,10 +3971,24 @@ namespace AppShelf
                 Grid.SetColumn(mark, 2);
                 row.Children.Add(mark);
             }
+            if (!slot.Completed && !slot.Skipped)
+            {
+                DateTime now = DateTime.Now;
+                Button snooze = ReminderPlanIcon("clock", UiLanguage.T("Отложить: ", "Snooze: ") + description, "snooze-button");
+                snooze.IsEnabled = _remindersCanSave && CanMovePlanSlot(slot, now);
+                snooze.Click += delegate { OpenPlanSnooze(slot, snooze); };
+                Grid.SetColumn(snooze, 3);
+                row.Children.Add(snooze);
+                Button skip = ReminderPlanIcon("skip-forward", UiLanguage.T("Пропустить: ", "Skip: ") + description, "skip-button");
+                skip.IsEnabled = _remindersCanSave && CanSkipPlanSlot(slot, now);
+                skip.Click += delegate { ApplyPlanAction(slot, "skip"); };
+                Grid.SetColumn(skip, 4);
+                row.Children.Add(skip);
+            }
             Button more = PlanMore(slot, description);
             if (more != null)
             {
-                Grid.SetColumn(more, 3);
+                Grid.SetColumn(more, 5);
                 row.Children.Add(more);
             }
             return card;

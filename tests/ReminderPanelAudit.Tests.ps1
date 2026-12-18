@@ -2624,6 +2624,19 @@ public static class IndependentAudit
         Case("Interaction: Add contrast and tooltip close, reminder row, keyboard focus and light floating themes", InteractionStates);
         Case("Unified icons: original Lucide vectors, uniform sizes, hit targets, states, themes and no text glyphs", UnifiedIcons);
         Assert(ConfigStore.DirectoryPath == Path.Combine(Artifacts, "AppShelf"), "Isolation failed");
+        Case("Plan snooze uses effective future time and respects boundaries", delegate {
+            DateTime day = new DateTime(2026, 12, 18);
+            DateTime due = day.AddHours(9), now = day.AddHours(8).AddMinutes(30), target;
+            Assert(MainWindow.TryReminderSnoozeTime(due, 10, now, null,
+                due.AddMinutes(40), out target) && target == due.AddMinutes(10),
+                "Future snooze was not relative to the selected effective time");
+            Assert(!MainWindow.TryReminderSnoozeTime(due, 10, now, null,
+                due.AddMinutes(30), out target), "Snooze crossed a following occurrence guard");
+            Assert(!MainWindow.TryReminderSnoozeTime(day.AddHours(23).AddMinutes(40), 5, now,
+                null, null, out target), "Snooze bypassed the day boundary guard");
+            Assert(MainWindow.TryReminderSnoozeTime(now.AddHours(-1), 5, now, null, null, out target) &&
+                target == now.AddMinutes(5), "An elapsed occurrence was not postponed relative to now");
+        });
         Case("three snooze/redelivery cycles preserve identity and monthly anchor", RepeatedDelivery);
         Case("restored history returns to active list", SelectionReactivation);
         Case("history preserves occurrences awaiting alert acknowledgement", CleanupOpenAlert);

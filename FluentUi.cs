@@ -2783,6 +2783,7 @@ namespace AppShelf
             var shapes = new Dictionary<string, Geometry>(StringComparer.Ordinal);
             Add(shapes, "bell",
                 "M10.268 21a2 2 0 0 0 3.464 0 M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326");
+            Add(shapes, "clock", "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M12 6v6l4 2");
             Add(shapes, "timer",
                 "M10 2 H14 M12 14 L15 11 M4 14 A8 8 0 1 0 20 14 A8 8 0 1 0 4 14 Z");
             Add(shapes, "music",
