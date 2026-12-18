@@ -186,14 +186,27 @@ namespace AppShelf
             heading.Children.Add(_hint);
 
             Grid workspace = new Grid();
-            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
-            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
-            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(310) });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220), MinWidth = 155 });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(7) });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 230 });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(7) });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(310), MinWidth = 235 });
             root.Children.Add(workspace);
+            foreach (int column in new int[] { 1, 3 })
+            {
+                var splitter = new GridSplitter
+                {
+                    Width = 7, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
+                    ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+                    Background = FluentUi.Background, ShowsPreview = true, Cursor = Cursors.SizeWE
+                };
+                Grid.SetColumn(splitter, column);
+                workspace.Children.Add(splitter);
+            }
 
             DockPanel sidebar = new DockPanel();
             Border left = Card(sidebar);
-            left.Margin = new Thickness(0, 0, 10, 0);
+
             Grid.SetColumn(left, 0);
             workspace.Children.Add(left);
             StackPanel sidebarHeader = new StackPanel();
@@ -246,8 +259,8 @@ namespace AppShelf
 
             DockPanel middle = new DockPanel();
             Border center = Card(middle);
-            center.Margin = new Thickness(0, 0, 10, 0);
-            Grid.SetColumn(center, 1);
+
+            Grid.SetColumn(center, 2);
             workspace.Children.Add(center);
             StackPanel filters = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
             DockPanel.SetDock(filters, Dock.Top);
@@ -296,7 +309,7 @@ namespace AppShelf
 
             DockPanel rightPanel = new DockPanel();
             Border right = Card(rightPanel);
-            Grid.SetColumn(right, 2);
+            Grid.SetColumn(right, 4);
             workspace.Children.Add(right);
             TextBlock detailsTitle = Label(UiLanguage.T("ВЫБРАННАЯ ЗАПИСЬ", "SELECTED ENTRY"), 12, FluentUi.Accent);
             detailsTitle.FontWeight = FontWeights.SemiBold;
