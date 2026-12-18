@@ -34,7 +34,8 @@ try {
     $result=$provider.CompileAssemblyFromSource($options,[string[]]$sources)
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }
     $inputPath=Join-Path $root 'tests/fixtures/reminder-pair/android-to-windows.json'
-    $result.CompiledAssembly.GetType('ReminderHttpsDavLab').GetMethod('Run').Invoke($null,@($testHome,$inputPath,$cert,$LabDigest))
+    $run=[Delegate]::CreateDelegate([Action[string,string,string,string]],$result.CompiledAssembly.GetType('ReminderHttpsDavLab').GetMethod('Run'))
+    $run.Invoke([string]$testHome,[string]$inputPath,[string]$cert,[string]$LabDigest)
 } finally {
     $provider.Dispose()
     $env:APPSHELF_TEST_DATA=$previous
