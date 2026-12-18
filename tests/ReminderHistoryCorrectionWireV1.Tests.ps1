@@ -116,3 +116,33 @@ Assert-Rejected { Expected $skipped 17 ('bad' + [char]0xDC00) } 'unpaired low su
 Assert-Rejected { Expected ($completed.Replace('"baseDevice":"device-a"', '"baseDevice":"\ud800"')) } 'unpaired surrogate decoded from v1 payload'
 
 Write-Host "PASS Windows/Android history correction exact wire vectors and terminal guard ($script:assertions assertions)."
+
+# Test-only model: exact accepted terminal head remains the scheduler input.
+$objects = [Collections.Generic.Dictionary[string,byte[]]]::new([StringComparer]::Ordinal)
+function Create-Only($expected) {
+    if ($objects.ContainsKey($expected.Name)) {
+        return $expected.Matches($expected.Name, $objects[$expected.Name])
+    }
+    $objects.Add($expected.Name, $expected.ToBytes())
+    return $true
+}
+function View-Result($expected, [string]$state, [string]$bound, [string]$snapshotSpace,
+    [bool]$pending = $false, [bool]$conflict = $false, [bool]$supportsCorrection = $true) {
+    if ($supportsCorrection -and $bound -ceq $snapshotSpace -and -not $pending -and -not $conflict -and
+        $objects.ContainsKey($expected.Name) -and $expected.Matches($expected.Name, $objects[$expected.Name])) {
+        return 'cancelled'
+    }
+    return $state
+}
+$otherSpace = '22345678-1234-4123-8123-123456789abc'
+Assert-True ((Create-Only $a) -and (Create-Only $repeat) -and $objects.Count -eq 1) 'two independent clients converge on one immutable object'
+Assert-True ((View-Result $a 'skipped' $space $space) -ceq 'cancelled') 'fresh reader projects exact accepted skip as cancelled'
+Assert-True ((View-Result $a 'skipped' $space $space $false $false $false) -ceq 'skipped') 'legacy reader retains original terminal'
+Assert-True ((View-Result $b 'completed' $space $space) -ceq 'completed') 'genuine new terminal head supersedes stale correction'
+Assert-True ((View-Result $a 'skipped' $otherSpace $space) -ceq 'skipped') 'profile rebind keeps old correction inert'
+Assert-True ((View-Result $a 'skipped' $space $space $true) -ceq 'skipped') 'pending edits suppress overlay'
+Assert-True ((View-Result $a 'skipped' $space $space $false $true) -ceq 'skipped') 'conflicts suppress overlay'
+$objects[$a.Name] = $b.ToBytes()
+Assert-True (-not (Create-Only $a) -and (View-Result $a 'skipped' $space $space) -ceq 'skipped' -and
+    $b.Matches($b.Name,$objects[$a.Name])) 'foreign collision is inert and not overwritten'
+Write-Host "PASS standalone immutable reminder history projection."
