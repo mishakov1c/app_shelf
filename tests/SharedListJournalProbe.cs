@@ -60,9 +60,10 @@ internal static class SharedListJournalProbe
         internal Action AfterCreate;
         internal Action BeforeInventoryReturns;
         internal bool Timeout;
+        internal bool Viewer;
         internal int Writes;
         public SharedListObservation Observe()
-        { return new SharedListObservation(Scope, B, Gen, SharedListRole.Editor, true, true, true); }
+        { return new SharedListObservation(Scope, B, Gen, Viewer ? SharedListRole.Viewer : SharedListRole.Editor, true, !Viewer, true); }
         public SharedListManifest ReadManifest() { return Manifest; }
         public IList<string> Inventory()
         {
@@ -143,6 +144,25 @@ internal static class SharedListJournalProbe
         guardTransport.BeforeInventoryReturns = () => { if (++inventories == 2) guarded.Revoke(Pin); };
         Refuses(() => guarded.Exchange(guardTransport, Pin, active), "Revoke before append was ignored");
         Check(inventories == 2 && guardTransport.Writes == 0, "Stale remote append reached provider");
+        string demoRoot = Path.Combine(root, "demotion-after-create");
+        var demo = new SharedListJournal(demoRoot, leases);
+        var demoTransport = new Fixture();
+        demoTransport.Files.Add(Name(Seed), new SharedListRecord(A, Event(Seed, "Initial", null)));
+        demo.Initialize(Pin, Manifest, demoTransport.Observe(), active);
+        long demoJoined = demo.Exchange(demoTransport, Pin, active);
+        long demoQueued = demo.Queue(Pin, demoJoined, Name(Rename), Event(Rename, "Pending", Seed), active);
+        demoTransport.AfterCreate = () => demoTransport.Viewer = true;
+        Refuses(() => demo.Exchange(demoTransport, Pin, active), "Demoted editor acknowledged its write");
+        var demoState = new SharedListJournal(demoRoot, leases).Snapshot(Pin, active);
+        Check(demoState.Revision == demoQueued && demoState.Pending.ContainsKey(Name(Rename)) &&
+            demoState.Project().Board.Lists.Single().Title == "Initial" && demoTransport.Writes == 1 &&
+            demo.NoticeBatchesAfter(Pin, demoJoined, active).Length == 0,
+            "Demotion cleared pending work, advanced projection, or wrote a receipt");
+        demoTransport.Viewer = false;
+        demoTransport.AfterCreate = null;
+        demo.Exchange(demoTransport, Pin, active);
+        Check(demo.Snapshot(Pin, active).Pending.Count == 0 && demoTransport.Writes == 1,
+            "Reauthorized retry did not reconcile the same append without duplication");
         Console.WriteLine("PASS shared journal durable CAS, pre-append revoke, generation lease, unknown result, and silent baseline.");
     }
 }
