@@ -470,8 +470,8 @@ namespace AppShelf
             Tag = "TimerWidget:" + id;
             update = refresh;
             Padding = new Thickness(8, 4, 8, 4);
-            BorderBrush = FluentUi.BorderColor;
-            BorderThickness = new Thickness(1);
+            // The workspace group supplies the outline; the card keeps its fill and controls.
+            BorderThickness = new Thickness(0);
             CornerRadius = new CornerRadius(12);
             SetResourceReference(BackgroundProperty, PluginWidgetView.CardBrushKey);
             StackPanel body = new StackPanel { VerticalAlignment = VerticalAlignment.Center };

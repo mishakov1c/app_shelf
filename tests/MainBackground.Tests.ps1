@@ -495,6 +495,36 @@ public static class BackgroundTests
             CheckMainSearchAndFooter("blue-arcs", UiLanguage.Russian);
             CheckMainSearchAndFooter("graphite", UiLanguage.English);
         });
+        Case("main timer and weather widgets keep their content without inset outlines", delegate {
+            Seed("blue-arcs");
+            AppConfig cfg = Load();
+            cfg.InterfaceLanguage = UiLanguage.Russian;
+            cfg.GroupLayoutMode = "canvas";
+            cfg.ShowPomodoro = true;
+            cfg.WeatherCity = "";
+            ConfigStore.Save(cfg);
+            MainWindow w = Open();
+            try {
+                w.Width = 1050; w.Height = 680; Drain();
+                PluginWidgetWorkspace workspace = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+                Assert(workspace.AddCore(CoreWidgetSource.Pomodoro) && workspace.AddCore(CoreWidgetSource.Weather),
+                    "Cannot place the workspace timer and weather fixtures");
+                Drain();
+                Assert(workspace.CanvasCards().Count > 0, "No rendered widget group");
+                TimerWidgetCard timer = null;
+                Border weather = null;
+                foreach (KeyValuePair<string, Border> group in workspace.CanvasCards()) {
+                    Assert(group.Value.BorderThickness.Left == 1, "Outer group outline disappeared");
+                    if (timer == null) timer = Controls<TimerWidgetCard>(group.Value).Find(x => x.IsVisible);
+                    if (weather == null) weather = Controls<Border>(group.Value).Find(x =>
+                        Object.Equals(x.Tag, CoreWidgetSource.Weather) && x.IsVisible);
+                }
+                Assert(timer != null && weather != null && timer.BorderThickness == new Thickness(0) &&
+                    weather.BorderThickness == new Thickness(0) && timer.Background != null && weather.Background != null &&
+                    Controls<Button>(timer).Count >= 2, "Workspace lost timer controls, widget fills or outline removal");
+                MainUiProof(Content(w), "main-weather-timer-widgets");
+            } finally { w.Close(); }
+        });
         Case("ordinary wallpaper remains sharp and appearance has only the existing controls", delegate {
             RotationSeed("ru", null);
             AppConfig config = Load();
