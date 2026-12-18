@@ -1284,12 +1284,37 @@ namespace AppShelf
             FormRow(fields, UiLanguage.T("Название", "Name"), title);
             TextBox productUrl = Input(existing == null ? "" : existing.SourceUrl, false);
             productUrl.MaxLength = 2048;
-            FormRow(fields, UiLanguage.T("Ссылка (необязательно)", "Link (optional)"), productUrl);
+
             TextBox description = Input(existing == null ? "" : existing.Description, true);
             description.MaxLength = 5000;
             FormRow(fields, UiLanguage.T("Описание (необязательно)", "Description (optional)"), description);
             TextBox tags = Input(existing == null ? "" : String.Join(", ", existing.Tags.ToArray()), false);
-            FormRow(fields, UiLanguage.T("Теги (через запятую)", "Tags (comma-separated)"), tags);
+            var shortFields = new Grid();
+            shortFields.ColumnDefinitions.Add(new ColumnDefinition());
+            shortFields.ColumnDefinitions.Add(new ColumnDefinition());
+            var linkForm = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
+            var tagForm = new StackPanel { Margin = new Thickness(6, 0, 0, 0) };
+            FormRow(linkForm, UiLanguage.T("Ссылка (необязательно)", "Link (optional)"), productUrl);
+            FormRow(tagForm, UiLanguage.T("Теги (через запятую)", "Tags (comma-separated)"), tags);
+            Grid.SetColumn(tagForm, 1);
+            shortFields.Children.Add(linkForm);
+            shortFields.Children.Add(tagForm);
+            fields.Children.Add(shortFields);
+            shortFields.SizeChanged += delegate
+            {
+                bool compact = shortFields.ActualWidth < 410;
+                if (shortFields.RowDefinitions.Count == 0)
+                {
+                    shortFields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    shortFields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                }
+                Grid.SetColumn(tagForm, compact ? 0 : 1);
+                Grid.SetRow(tagForm, compact ? 1 : 0);
+                Grid.SetColumnSpan(linkForm, compact ? 2 : 1);
+                Grid.SetColumnSpan(tagForm, compact ? 2 : 1);
+                linkForm.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 6, 0);
+                tagForm.Margin = compact ? new Thickness(0) : new Thickness(6, 0, 0, 0);
+            };
             if (collection.Fields.Count > 0)
             {
                 var extraHeading = Label(UiLanguage.T("Поля подборки", "Collection fields"), 14, FluentUi.Foreground);
@@ -1315,7 +1340,11 @@ namespace AppShelf
                 ? UiLanguage.T("Сейчас используется сохранённая обложка.", "Currently using the saved cover.")
                 : UiLanguage.T("Обложка не выбрана.", "No cover selected."), 11, FluentUi.Secondary);
             coverStatus.Margin = new Thickness(0, 6, 0, 10);
-            FormRow(fields, UiLanguage.T("Обложка записи (необязательно)", "Entry cover (optional)"), coverStatus);
+            var coverDisplay = new StackPanel();
+            coverDisplay.Children.Add(EntryListContent(existing ?? new CollectionEntry(),
+                UiLanguage.T("Предпросмотр обложки", "Cover preview")));
+            coverDisplay.Children.Add(coverStatus);
+            FormRow(fields, UiLanguage.T("Обложка записи (необязательно)", "Entry cover (optional)"), coverDisplay);
             WrapPanel coverButtons = new WrapPanel();
             fields.Children.Add(coverButtons);
             Button coverFile = ActionButton(UiLanguage.T("Выбрать файл…", "Select file…"), false);
@@ -1331,7 +1360,7 @@ namespace AppShelf
                 coverStatus.Text = UiLanguage.T("Новая обложка из файла: ", "New cover from file: ") + Path.GetFileName(picker.FileName);
             };
             coverButtons.Children.Add(coverFile);
-            Button coverUrl = ActionButton(UiLanguage.T("По ссылке…", "From link…"), false);
+            Button coverUrl = ActionButton(UiLanguage.T("Загрузить по ссылке…", "Load from link…"), false);
             coverUrl.Click += delegate
             {
                 Window addressDialog = Dialog(dialog, UiLanguage.T("Обложка по ссылке", "Cover from link"), 470, 300);
