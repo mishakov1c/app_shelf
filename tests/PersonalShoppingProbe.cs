@@ -335,6 +335,14 @@ internal static class PersonalShoppingProbe
         Check(w.Title == "Lists" && quantity != null);
         var add = ById<Button>(w, "Shopping.QuickAdd");
         Check(entry != null && add != null);
+        var entrySurface = System.Windows.Media.VisualTreeHelper.GetParent(
+            System.Windows.Media.VisualTreeHelper.GetParent(entry)) as Border;
+        var quantitySurface = System.Windows.Media.VisualTreeHelper.GetParent(
+            System.Windows.Media.VisualTreeHelper.GetParent(quantity)) as Border;
+        Check(entrySurface != null && quantitySurface != null &&
+            entrySurface.CornerRadius.TopLeft >= 6 && quantitySurface.CornerRadius.TopLeft >= 6);
+        var outline = add.Template.FindName("KeyboardOutline", add) as Border;
+        Check(outline != null && outline.BorderThickness.Left >= 2 && !outline.IsHitTestVisible);
         entry.Text = "Apples";
         var enter = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(entry), 0, Key.Enter)
             { RoutedEvent = Keyboard.KeyDownEvent };
@@ -384,7 +392,7 @@ internal static class PersonalShoppingProbe
         Check(!store.Snapshot().Lists[1].Items[0].Purchased);
         Capture(w, "light");
         w.Close();
-        var dark = new PersonalWindow(args[0], false, false) { Width = 530, Height = 450 };
+        var dark = new PersonalWindow(args[0], false, false) { Width = 510, Height = 450 };
         dark.Show(); dark.UpdateLayout();
         Check(dark.Title == "Списки" && ById<FrameworkElement>(dark, "Shopping.Progress") != null);
         var darkAdd = ById<Button>(dark, "Shopping.QuickAdd");

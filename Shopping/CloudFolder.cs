@@ -8,12 +8,14 @@ using System.Xml;
 
 namespace AppShelf.Shopping
 {
-    internal sealed class ShoppingCloudFolder : IShoppingFolderV2
+    internal sealed class ShoppingCloudFolder : IShoppingFolderV2, IShoppingMailStage
     {
         private const string Api = "https://cloud-api.yandex.net/v1/disk/resources";
         private const string Xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
             "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/></d:prop></d:propfind>";
-        private readonly Uri dav;
+        private readonly Uri dav, mailStage;
+        private bool mailStageReady;
+        public bool UsesVerifiedMailStage { get { return mailStage != null; } }
         private readonly string disk, authorization;
         private readonly Func<HttpWebRequest, byte[], int, int[], Reply> send;
         private readonly Func<bool> current;
@@ -39,6 +41,9 @@ namespace AppShelf.Shopping
                 var root = new Uri(settings.FolderUrl.Trim());
                 if (root.Query.Length != 0 || root.Fragment.Length != 0) throw new InvalidDataException();
                 dav = new Uri(root.AbsoluteUri.TrimEnd('/') + "/" + EventWire.Folder + "/");
+                if (root.Scheme == Uri.UriSchemeHttps && root.Port == 443 &&
+                    String.Equals(root.Host, "webdav.cloud.mail.ru", StringComparison.OrdinalIgnoreCase))
+                    mailStage = new Uri(dav, "shopping-stage-v2/");
                 authorization = "Basic " + Convert.ToBase64String(EventWire.Utf8.GetBytes(settings.Username + ":" + settings.Password));
             }
             else if (settings.Provider == "yandex")
@@ -70,6 +75,10 @@ namespace AppShelf.Shopping
         }
 
         private Reply Request(Uri url, string method, byte[] body, int limit, bool authenticate, params int[] expected)
+        { return RequestCore(url, method, body, limit, authenticate, null, expected); }
+
+        private Reply RequestCore(Uri url, string method, byte[] body, int limit, bool authenticate,
+            Uri destination, params int[] expected)
         {
             Guard();
             if (url.Scheme != Uri.UriSchemeHttps || url.UserInfo.Length != 0 || url.Fragment.Length != 0)
@@ -79,6 +88,14 @@ namespace AppShelf.Shopping
             request.AllowAutoRedirect = false;
             request.Timeout = request.ReadWriteTimeout = 30000;
             if (authenticate) request.Headers.Add("Authorization", authorization);
+            if (method == "GET" && dav != null) request.Headers.Add("Cache-Control", "no-cache");
+            if (destination != null)
+            {
+                if (method != "MOVE" || dav == null || !dav.IsBaseOf(destination) ||
+                    mailStage == null || !mailStage.IsBaseOf(url)) throw new InvalidDataException();
+                request.Headers.Add("Destination", destination.AbsoluteUri);
+                request.Headers.Add("Overwrite", "F");
+            }
             if (method == "PROPFIND")
             {
                 request.Headers.Add("Depth", "1");
@@ -175,9 +192,39 @@ namespace AppShelf.Shopping
         {
             RequireOpen();
             if (body == null || body.Length == 0 || body.Length > EventWire.MaxBytes) throw new InvalidDataException();
+            if (mailStage != null) return PutMailObject(ObjectUrl(name), body);
             if (dav != null) return Request(ObjectUrl(name), "PUT", body, 0, true, 201, 412).Status == 201;
             Uri url = ContentUrl(name, true);
             return url != null && Request(url, "PUT", body, 0, false, 201, 202, 409).Status != 409;
+        }
+
+        private bool PutMailObject(Uri target, byte[] body)
+        {
+            if (!mailStageReady)
+            {
+                Request(mailStage, "MKCOL", new byte[0], 0, true, 201, 405);
+                mailStageReady = true;
+            }
+            var source = new Uri(mailStage, "stage-" + Guid.NewGuid().ToString("D") + ".dat");
+            Request(source, "PUT", body, 0, true, 201);
+            bool moved = false;
+            try
+            {
+                var staged = Request(source, "GET", null, EventWire.MaxBytes, true, 200).Data;
+                if (staged == null || staged.Length != body.Length ||
+                    !System.Linq.Enumerable.SequenceEqual(staged, body))
+                    throw new IOException("Shopping stage readback mismatch.");
+                moved = RequestCore(source, "MOVE", null, 0, true, target, 201, 412).Status == 201;
+                return moved;
+            }
+            finally
+            {
+                // An orphan stays outside the event namespace. Never remove the destination.
+                if (!moved)
+                    try { Request(source, "DELETE", null, 0, true, 200, 204, 404); }
+                    catch (IOException) { }
+                    catch (WebException) { }
+            }
         }
 
         public IList<string> Inventory()
@@ -237,7 +284,7 @@ namespace AppShelf.Shopping
             using (var reader = XmlReader.Create(stream, settings)) document.Load(reader);
             var ns = new XmlNamespaceManager(document.NameTable);
             ns.AddNamespace("d", "DAV:");
-            bool folderSeen = false;
+            bool folderSeen = false, mailStageSeen = false;
             string root = Uri.UnescapeDataString(dav.AbsolutePath).TrimEnd('/');
             foreach (XmlNode entry in document.SelectNodes("/d:multistatus/d:response", ns))
             {
@@ -262,6 +309,12 @@ namespace AppShelf.Shopping
                 if (!path.StartsWith(root + "/", StringComparison.Ordinal)) throw new InvalidDataException();
                 string name = path.Substring(root.Length + 1);
                 if (name.IndexOfAny(new [] { '/', '\\' }) >= 0) throw new InvalidDataException();
+                if (mailStage != null && name == "shopping-stage-v2")
+                {
+                    if (!isFolder || mailStageSeen) throw new InvalidDataException();
+                    mailStageSeen = true;
+                    continue;
+                }
                 Add(names, name, !isFolder);
             }
             if (!folderSeen) throw new InvalidDataException();

@@ -68,7 +68,7 @@ namespace AppShelf.Shopping
         private bool SharedItemsEditable { get { return SharedWritable && shared.Edit != null; } }
         private LocalList[] SharedLists { get { return SharedReady && sharedView.Lists != null ? sharedView.Lists : new LocalList[0]; } }
         private readonly bool en;
-        private readonly Brush background, ink, muted, line, selected, accent, accentInk;
+        private readonly Brush background, sidebar, editorSurface, ink, muted, line, selected, accent, accentInk;
         private readonly TextBlock progressText = new TextBlock();
         private readonly ProgressBar progress = new ProgressBar { Height = 3, Maximum = 1 };
         private readonly DockPanel input = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
@@ -101,14 +101,16 @@ namespace AppShelf.Shopping
             confirm = confirmation ?? Confirm;
             shared = sharedUi;
             openCloud = cloudSettings; this.providerDisplay = providerDisplay; prepareDialog = dialogTheme;
-            background = light ? Brush("#F1F5FC") : Brush("#192334");
+            background = light ? Brush("#F6F7FC") : Brush("#141C29");
+            sidebar = light ? Brush("#EEF0F8") : Brush("#192332");
+            editorSurface = light ? Brushes.White : Brush("#192332");
             ink = light ? Brush("#192334") : Brush("#F1F5FF");
             muted = light ? Brush("#475872") : Brush("#A6B7D1");
             line = light ? Brush("#CCD8E9") : Brush("#34435A");
-            selected = light ? Brush("#DEEAFF") : Brush("#29486A");
-            accent = light ? Brush("#315CB0") : Brush("#A4BEFF");
-            accentInk = light ? Brushes.White : Brush("#192334");
-            buttonTemplate = MakeButtonTemplate(light ? Brush("#335EAA") : Brush("#9BBDFC"));
+            selected = light ? Brush("#E9E2FA") : Brush("#332E48");
+            accent = light ? Brush("#6044A6") : Brush("#C39BFA");
+            accentInk = light ? Brushes.White : Brush("#221932");
+            buttonTemplate = MakeButtonTemplate(light ? Brush("#6044A6") : Brush("#D9BFFF"));
             Title = T("Списки", "Lists");
             Width = 820; Height = 560; MinWidth = 510; MinHeight = 410;
             FontFamily = new FontFamily("Segoe UI"); FontSize = 14;
@@ -117,7 +119,7 @@ namespace AppShelf.Shopping
             var root = new Grid();
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(172) });
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var left = new DockPanel { Margin = new Thickness(0, 0, 10, 0) };
+            var left = new DockPanel();
             var leftTop = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
             var newList = IconButton("plus", T("Создать список", "Create list"), NewList);
             AutomationProperties.SetAutomationId(newList, "Shopping.NewList");
@@ -127,6 +129,7 @@ namespace AppShelf.Shopping
             Put(left, leftTop, Dock.Top);
             left.Children.Add(Scroll(lists));
             root.Children.Add(new Border { BorderBrush = line, BorderThickness = new Thickness(0, 0, 1, 0),
+                Background = sidebar, Padding = new Thickness(9), CornerRadius = new CornerRadius(8, 0, 0, 8),
                 Margin = new Thickness(0, 0, 14, 0), Child = left });
             var right = new DockPanel(); Grid.SetColumn(right, 1); root.Children.Add(right);
             var top = new DockPanel();
@@ -152,37 +155,33 @@ namespace AppShelf.Shopping
             var progressPanel = new StackPanel { Margin = new Thickness(0, 7, 0, 8) };
             progressText.Foreground = muted;
             progressText.Margin = new Thickness(0, 0, 0, 5);
-            progress.Foreground = accent; progress.Background = line; progress.BorderThickness = new Thickness(0);
+            progress.Foreground = light ? Brush("#237364") : Brush("#9ED6C3"); progress.Background = line; progress.BorderThickness = new Thickness(0);
             AutomationProperties.SetAutomationId(progress, "Shopping.Progress");
             progressPanel.Children.Add(progressText); progressPanel.Children.Add(progress);
             Put(right, progressPanel, Dock.Top);
             var add = IconButton("plus", T("Добавить элемент", "Add item"), Add);
             add.Background = accent; add.Foreground = accentInk;
+            add.MinWidth = 42; add.MinHeight = 36; add.Margin = new Thickness(0);
             ((System.Windows.Shapes.Path)add.Content).Stroke = accentInk;
             AutomationProperties.SetAutomationId(add, "Shopping.QuickAdd");
             Put(input, add, Dock.Right);
-            entryQuantity.Background = background; entryQuantity.Foreground = ink; entryQuantity.BorderBrush = line;
+            entryQuantity.Background = Brushes.Transparent; entryQuantity.Foreground = ink; entryQuantity.BorderThickness = new Thickness(0);
+            entryQuantity.Margin = new Thickness(0);
             entryQuantity.Padding = new Thickness(7, 4, 7, 4);
             entryQuantity.ToolTip = T("Количество (необязательно)", "Quantity (optional)");
             AutomationProperties.SetName(entryQuantity, (string)entryQuantity.ToolTip);
             AutomationProperties.SetAutomationId(entryQuantity, "Shopping.QuickQuantity");
             entryQuantity.KeyDown += AddOnEnter;
-            var quantityInput = new Grid();
-            quantityInput.Children.Add(entryQuantity);
-            var quantityHint = new TextBlock { Text = T("Количество", "Quantity"), Foreground = muted,
-                Margin = new Thickness(13, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false };
-            quantityInput.Children.Add(quantityHint);
-            entryQuantity.TextChanged += delegate {
-                quantityHint.Visibility = entryQuantity.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            };
+            var quantityInput = ComposerField(entryQuantity, T("Количество", "Quantity"));
+            quantityInput.Margin = new Thickness(0, 0, 8, 0);
             Put(input, quantityInput, Dock.Right);
-            entry.Background = background; entry.Foreground = ink; entry.BorderBrush = line;
+            entry.Background = Brushes.Transparent; entry.Foreground = ink; entry.BorderThickness = new Thickness(0);
             entry.Padding = new Thickness(7, 4, 7, 4);
             AutomationProperties.SetName(entry, T("Название элемента", "Item title"));
             AutomationProperties.SetAutomationId(entry, "Shopping.QuickName");
             entry.KeyDown += AddOnEnter;
-            input.Children.Add(Hint(entry, T("Добавить элемент…", "Add an item…"), 8));
+            var nameInput = ComposerField(entry, T("Добавить элемент…", "Add an item…"));
+            nameInput.Margin = new Thickness(0, 0, 8, 0); input.Children.Add(nameInput);
             Put(right, input, Dock.Bottom);
             var bottom = new DockPanel();
             undo.Content = T("Отменить", "Undo"); undo.Visibility = Visibility.Collapsed;
@@ -204,6 +203,7 @@ namespace AppShelf.Shopping
         private static ControlTemplate MakeButtonTemplate(Brush focus)
         {
             var template = new ControlTemplate(typeof(Button));
+            var layer = new FrameworkElementFactory(typeof(Grid));
             var box = new FrameworkElementFactory(typeof(Border), "Surface");
             box.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
             box.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
@@ -216,12 +216,20 @@ namespace AppShelf.Shopping
             content.SetValue(FrameworkElement.HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
             content.SetValue(FrameworkElement.VerticalAlignmentProperty, new TemplateBindingExtension(Control.VerticalContentAlignmentProperty));
             box.AppendChild(content);
-            template.VisualTree = box;
+            layer.AppendChild(box);
+            var outline = new FrameworkElementFactory(typeof(Border), "KeyboardOutline");
+            outline.SetValue(UIElement.IsHitTestVisibleProperty, false);
+            outline.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
+            outline.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            outline.SetValue(Border.BorderBrushProperty, focus);
+            outline.SetValue(Border.BorderThicknessProperty, new Thickness(2));
+            layer.AppendChild(outline);
+            template.VisualTree = layer;
             var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
             hover.Setters.Add(new Setter(Border.BorderBrushProperty, focus, "Surface"));
             template.Triggers.Add(hover);
             var keyboard = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
-            keyboard.Setters.Add(new Setter(Border.BorderBrushProperty, focus, "Surface"));
+            keyboard.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "KeyboardOutline"));
             template.Triggers.Add(keyboard);
             var press = new Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
             press.Setters.Add(new Setter(UIElement.OpacityProperty, 0.76, "Surface"));
@@ -247,6 +255,15 @@ namespace AppShelf.Shopping
             Action refresh = () => placeholder.Visibility = String.IsNullOrEmpty(text.Text) ? Visibility.Visible : Visibility.Collapsed;
             text.TextChanged += delegate { refresh(); };
             refresh(); panel.Children.Add(placeholder); return panel;
+        }
+
+        private Border ComposerField(TextBox editor, string placeholder)
+        {
+            editor.MinHeight = 34;
+            var surface = new Border { Background = editorSurface, BorderBrush = line,
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Child = Hint(editor, placeholder, 8) };
+            editor.IsKeyboardFocusWithinChanged += delegate { surface.BorderBrush = editor.IsKeyboardFocusWithin ? accent : line; };
+            return surface;
         }
 
         private Button IconButton(string type, string name, Action action)
@@ -709,7 +726,10 @@ namespace AppShelf.Shopping
             lists.Children.Clear(); rows.Children.Clear(); var current = Current;
             foreach (var list in board.Lists) ListRow(list, current, false);
 
-            var group = new DockPanel { Margin = new Thickness(0, 12, 0, 3) };
+            if (board.Lists.Count != 0)
+                lists.Children.Add(new Border { BorderBrush = line, BorderThickness = new Thickness(0, 0, 0, 1),
+                    Margin = new Thickness(0, 8, 0, 6), IsHitTestVisible = false });
+            var group = new DockPanel { Margin = new Thickness(0, 2, 0, 3) };
             var add = IconButton("plus", T("Создать общий список", "Create shared list"), NewSharedList);
             AutomationProperties.SetAutomationId(add, "Shopping.NewSharedList");
             add.IsEnabled = SharedWritable && shared.Create != null;
@@ -828,7 +848,7 @@ namespace AppShelf.Shopping
                 }
                 else Change(b => b.SelectedId = list.Id);
             });
-            button.Background = ReferenceEquals(list, current) ? selected : background;
+            button.Background = ReferenceEquals(list, current) ? selected : sidebar;
             var content = new DockPanel();
             Put(content, DrawListIcon(inShared ? "shared" : "list", muted), Dock.Left);
             Put(content, new TextBlock { Text = list.Items.Count(x => x.Purchased) + "/" + list.Items.Count,
@@ -1029,10 +1049,12 @@ namespace AppShelf.Shopping
                 var to = l.Items.FirstOrDefault(x => x.Id == item.Id);
                 if (from != null && to != null && from.Purchased == to.Purchased) PersonalLists.Move(l.Items, from, to, after);
             }, source));
-            var border = new Border { CornerRadius = new CornerRadius(6), Child = row };
-            row.MouseEnter += delegate { row.Background = selected; };
-            row.MouseLeave += delegate { row.Background = Brushes.Transparent; };
+            var border = new Border { CornerRadius = new CornerRadius(6), Background = Brushes.Transparent, Child = row };
+            row.MouseEnter += delegate { border.Background = selected; };
+            row.MouseLeave += delegate { border.Background = Brushes.Transparent; };
             rows.Children.Add(border);
+            rows.Children.Add(new Border { BorderBrush = line, BorderThickness = new Thickness(0, 0, 0, 1),
+                IsHitTestVisible = false });
         }
     }
 }

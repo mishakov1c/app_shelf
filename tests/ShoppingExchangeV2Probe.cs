@@ -34,12 +34,13 @@ internal static class ShoppingExchangeV2Probe
                 "Independent fields were not merged.");
     }
 
-    private sealed class Fake : IShoppingFolderV2
+    private sealed class Fake : IShoppingFolderV2, IShoppingMailStage
     {
         internal readonly Dictionary<string,byte[]> Values = new Dictionary<string,byte[]>(StringComparer.Ordinal);
         internal string Space;
         internal bool AllowOverwrite, Current = true;
         internal int EventWrites;
+        public bool UsesVerifiedMailStage { get; set; }
         public bool IsCurrent() { return Current; }
         public string ReadConfirmedParentSpace() { return Space; }
         public void Open(bool allowFolderCreation) { }
@@ -168,6 +169,25 @@ internal static class ShoppingExchangeV2Probe
         Match(CreateOnlyExchange.Run(server, space, true, missing, pending).Projection, cases[0]);
         Check(server.EventWrites == pending.Count, "Events were not written once.");
         var accepted = CreateOnlyExchange.Run(server, space, false, missing, pending);
+        byte[] poisoned = EventWire.Utf8.GetBytes(EventWire.RejectedProbe);
+        var mail = new Fake { Space = space, UsesVerifiedMailStage = true };
+        mail.Values.Add(EventWire.Probe, poisoned);
+        foreach (var pair in accepted.Objects) mail.Values.Add(pair.Key, pair.Value);
+        Match(CreateOnlyExchange.Run(mail, space, false, accepted.Objects, missing).Projection, cases[0]);
+        Check(mail.Values[EventWire.Probe].SequenceEqual(poisoned) && mail.EventWrites == 0,
+            "Recovery should preserve the marker and existing events.");
+        mail.UsesVerifiedMailStage = false;
+        Fails(() => CreateOnlyExchange.Run(mail, space, false, accepted.Objects, missing),
+            "Legacy poison was accepted by a non-Mail transport.");
+        mail.UsesVerifiedMailStage = true;
+        mail.AllowOverwrite = true;
+        Fails(() => CreateOnlyExchange.Run(mail, space, false, accepted.Objects, missing),
+            "Mail conflict check did not block an unsafe transport.");
+        Check(mail.EventWrites == 0, "An unsafe provider received a list event.");
+        mail.AllowOverwrite = false;
+        mail.Values[EventWire.Probe] = EventWire.Utf8.GetBytes("Unknown marker");
+        Fails(() => CreateOnlyExchange.Run(mail, space, false, accepted.Objects, missing),
+            "Unexpected Mail marker was accepted.");
         Check(server.EventWrites == pending.Count && accepted.Objects.Count == pending.Count, "Replay duplicated events.");
         var bad = new Fake { Space = space, AllowOverwrite = true };
         Fails(delegate { CreateOnlyExchange.Run(bad, space, true, missing, pending); }, "Unconditional provider accepted.");

@@ -121,11 +121,12 @@ namespace AppShelf.Shopping
             }
         }
 
-        private sealed class EpochFolder : IShoppingFolderV2
+        private sealed class EpochFolder : IShoppingFolderV2, IShoppingMailStage
         {
             private readonly IShoppingFolderV2 inner;
             private readonly Func<bool> valid;
             internal EpochFolder(IShoppingFolderV2 inner, Func<bool> valid) { this.inner = inner; this.valid = valid; }
+            public bool UsesVerifiedMailStage { get { var stage = inner as IShoppingMailStage; return stage != null && stage.UsesVerifiedMailStage; } }
             public bool IsCurrent() { return valid() && inner.IsCurrent() && valid(); }
             public string ReadConfirmedParentSpace() { return inner.ReadConfirmedParentSpace(); }
             public void Open(bool allowFolderCreation) { inner.Open(allowFolderCreation); }

@@ -18,6 +18,11 @@ namespace AppShelf.Shopping
         bool CreateIfAbsent(string name, byte[] bytes); // True only on actual creation.
     }
 
+    internal interface IShoppingMailStage
+    {
+        bool UsesVerifiedMailStage { get; }
+    }
+
     internal sealed class ShoppingExchangeResult
     {
         internal readonly Dictionary<string, byte[]> Objects;
@@ -74,11 +79,17 @@ namespace AppShelf.Shopping
                 if (!listing().SequenceEqual(withProbe)) throw new IOException("Shopping inventory changed.");
                 initial = withProbe;
             }
-            if (!read(EventWire.Probe).SequenceEqual(checkedProbe))
+            var beforeProbe = read(EventWire.Probe);
+            var legacyRejected = EventWire.Utf8.GetBytes(EventWire.RejectedProbe);
+            var mailStage = folder as IShoppingMailStage;
+            bool legacyMail = mailStage != null && mailStage.UsesVerifiedMailStage &&
+                beforeProbe.SequenceEqual(legacyRejected);
+            if (!beforeProbe.SequenceEqual(checkedProbe) && !legacyMail)
                 throw new IOException("Shopping create-only marker initial readback mismatch.");
-            if (create(EventWire.Probe, EventWire.Utf8.GetBytes(EventWire.RejectedProbe)))
+            // Leave the exact legacy Mail.ru sentinel intact; the opposite bytes must be rejected.
+            if (create(EventWire.Probe, legacyMail ? checkedProbe : legacyRejected))
                 throw new IOException("Shopping create-only conflict was accepted.");
-            if (!read(EventWire.Probe).SequenceEqual(checkedProbe))
+            if (!read(EventWire.Probe).SequenceEqual(beforeProbe))
                 throw new IOException("Shopping create-only marker changed despite conflict rejection.");
 
             var remote = new Dictionary<string, byte[]>(Ordinal);
