@@ -877,6 +877,74 @@ public static class IndependentAudit
             "A stale space binding or audit failure must leave v1 reminder payloads untouched");
     }
 
+    private static ReminderSyncEnvelope SlotRevision(ReminderSlotAction action, string author, long counter,
+        ReminderSyncEnvelope previous, string at)
+    {
+        return new ReminderSyncEnvelope { Collection = "reminder_occurrences", RecordId = action.Id,
+            DeviceId = author, Counter = counter, SchemaVersion = 1, Payload = action.WithOrigin(previous, at).Encode() };
+    }
+
+    private static void OccurrenceSameDeadlineKind()
+    {
+        DateTime date = DateTime.Now.Date.AddDays(2).AddHours(8);
+        string origin = ReminderStore.ToValue(date), at = ReminderStore.ToValue(date.AddDays(-2));
+        string effective = ReminderStore.ToValue(date.AddDays(1).AddHours(2));
+        const string seriesId = "same-deadline-kind-series";
+        var seed = new ReminderDocument();
+        seed.Reminders.Add(Item(seriesId, true, "daily", date));
+        string db = Path.Combine(Artifacts, "same-deadline-kind.sqlite");
+        SqliteReminderStore.Create(db, seed);
+        var store = new SqliteReminderStore(db);
+        var cloud = new PlanningCloud();
+        var client = new ReminderSyncClient(store, cloud);
+        client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(Artifacts, "same-deadline-kind-before.sqlite")));
+        client.Synchronize();
+
+        string id = ReminderStore.OccurrenceId(seed.Reminders[0], date);
+        var move = new ReminderSlotAction { Id = id, Series = seriesId, Original = origin,
+            State = "moved", Effective = effective };
+        var snooze = new ReminderSlotAction { Id = id, Series = seriesId, Original = origin,
+            State = "snoozed", Effective = effective };
+        Assert(!ReminderSlotAction.Same(move,snooze), "Equal effective times must not collapse different intents");
+        var first = SlotRevision(move,"peer-a",100,null,at);
+        cloud.CreateIfAbsent(first.ObjectName(),first.Encode());
+        Assert(client.Synchronize().ConflictCount == 0, "Initial move failed");
+        long revision;
+        var before = store.ReadSnapshot(out revision);
+        var root = before.Reminders.Find(x => x.Id == seriesId);
+        Assert(before.Reminders.Find(x => x.Id == id).MovedByUser, "Initial move was not materialized as a move");
+
+        var later = SlotRevision(snooze,"peer-b",101,first,at);
+        cloud.CreateIfAbsent(later.ObjectName(),later.Encode());
+        Assert(client.Synchronize().ConflictCount == 0, "Causally later snooze at the same time must not conflict");
+        var after = store.ReadSnapshot(out revision);
+        var row = after.Reminders.Find(x => x.Id == id);
+        Assert(row != null && !row.MovedByUser && row.Snoozed && row.DueLocal == effective &&
+            !row.PendingAlert && after.Reminders.Count == 2 && root.SameState(after.Reminders.Find(x => x.Id == seriesId)),
+            "Causal kind update changed the deadline, pending delivery, parent schedule or occurrence count");
+
+        var sibling = SlotRevision(move,"peer-c",102,first,at);
+        cloud.CreateIfAbsent(sibling.ObjectName(),sibling.Encode());
+        Assert(client.Synchronize().ConflictCount == 1 &&
+            !store.ReadSnapshot(out revision).Reminders.Find(x => x.Id == id).MovedByUser,
+            "Independent same-time different intents must be offered as a genuine conflict");
+        var keep = client.ResolveConflict(id,true,sibling.ObjectName());
+        Assert(keep.Status == "resolved" && keep.Pass.ConflictCount == 0 &&
+            !store.ReadSnapshot(out revision).Reminders.Find(x => x.Id == id).MovedByUser,
+            "Keep local lost the chosen intent, or failed to converge");
+        var another = SlotRevision(move,"peer-c",1000,sibling,at);
+        cloud.CreateIfAbsent(another.ObjectName(),another.Encode());
+        Assert(client.Synchronize().ConflictCount == 1, "A fresh independent fork must not silently overwrite local choice");
+        var useCloud = client.ResolveConflict(id,false,another.ObjectName());
+        after = store.ReadSnapshot(out revision);
+        row = after.Reminders.Find(x => x.Id == id);
+        Assert(useCloud.Status == "resolved" && useCloud.Pass.ConflictCount == 0 && row.MovedByUser &&
+            row.DueLocal == effective && !row.PendingAlert && after.Reminders.Count == 2 &&
+            root.SameState(after.Reminders.Find(x => x.Id == seriesId)) &&
+            !store.HasPendingChanges() && client.Synchronize().ConflictCount == 0,
+            "Use cloud changed another slot or left a duplicate/uncleared conflict");
+    }
+
     private static void OccurrenceAuditSqliteCas()
     {
         string db = Path.Combine(Artifacts, "occurrence-audit-cas.sqlite");
@@ -3120,6 +3188,7 @@ public static class IndependentAudit
         Case("Occurrence audit: canonical Android/Windows key and accepted-head-only matching", OccurrenceAuditCodec);
         Case("Occurrence audit: bidirectional protected exchange isolated from reminder v1", OccurrenceAuditExchange);
         Case("Occurrence audit: SQLite CAS preserves schedules, heads and authored history", OccurrenceAuditSqliteCas);
+        Case("Occurrence sync: causal and concurrent same-deadline move vs snooze without schedule rewrite", OccurrenceSameDeadlineKind);
         Case("Today: independent same-name slots, known provenance, unknown legacy and read-only details", OccurrenceProvenance);
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (RU)", delegate { WeekPlanning(UiLanguage.Russian); });
         Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (EN)", delegate { WeekPlanning(UiLanguage.English); });

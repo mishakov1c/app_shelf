@@ -2304,7 +2304,7 @@ namespace AppShelf
                         row.QuietEndHour = row.QuietHoursEnabled ? rule.QuietEndHour : null;
                     }
                     ApplyHistoryMetadata(row, action, original.DueLocal, now);
-                    row.MovedByUser = action == "reschedule" && selected != null && !planSnooze;
+                    row.MovedByUser = action == "reschedule" && !planSnooze;
                     if (action == "reschedule")
                         row.RecordTimeChange(planSnooze ? "snoozed" : "moved",
                             original.SkippedScheduledDueLocal ?? original.DueLocal, now);
@@ -2633,7 +2633,11 @@ namespace AppShelf
                     ReminderItem detached = DetachFutureSlot(pending.Reminders[index], slot, action, when, out updated);
                     if (detached == null || detached.Id != target.Id) return false;
                     ApplyHistoryMetadata(detached, action, target.DueLocal, now);
-                    if (action == "reschedule") detached.RecordTimeChange("moved", target.DueLocal, now);
+                    if (action == "reschedule")
+                    {
+                        detached.MovedByUser = true;
+                        detached.RecordTimeChange("moved", target.DueLocal, now);
+                    }
                     if (!ReminderStore.IsValid(detached)) return false;
                     pending.Reminders[index] = updated;
                     pending.Reminders.Add(detached);
@@ -2665,7 +2669,11 @@ namespace AppShelf
                         row.QuietEndHour = row.QuietHoursEnabled ? rule.QuietEndHour : null;
                     }
                     ApplyHistoryMetadata(row, action, original.DueLocal, now);
-                    if (action == "reschedule") row.RecordTimeChange("moved", original.DueLocal, now);
+                    if (action == "reschedule")
+                    {
+                        row.MovedByUser = true;
+                        row.RecordTimeChange("moved", original.DueLocal, now);
+                    }
                     if (!ReminderStore.IsValid(row)) return false;
                     pending.Reminders[index] = row;
                 }

@@ -323,8 +323,10 @@ namespace AppShelf
         internal static bool Same(ReminderSlotAction a,ReminderSlotAction b)
         {
             if(a==null||b==null) return a==b;
-            return a.Id==b.Id&&a.Effective==b.Effective&&(a.State==b.State||
-                ((a.State=="snoozed"||a.State=="moved")&&(b.State=="snoozed"||b.State=="moved")));
+            // Action identity differs from notification grouping: two intents
+            // can share the exact same deadline without being the same edit.
+            return a.Id==b.Id&&a.Series==b.Series&&a.Original==b.Original&&
+                a.Effective==b.Effective&&a.State==b.State;
         }
 
         internal static ReminderSlotAction Project(ReminderItem row,ReminderItem root,DateTime slot)
