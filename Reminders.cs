@@ -3981,6 +3981,100 @@ namespace AppShelf
             return CanMovePlanSlot(slot, now) && !slot.Skipped;
         }
 
+        private sealed class SelectedDaySkip
+        {
+            internal readonly ReminderDocument Owner;
+            internal readonly PlanSlot Selection;
+            internal readonly string Revision;
+            internal readonly List<PluginReminderRow> Targets;
+            internal SelectedDaySkip(ReminderDocument owner,PlanSlot selection,string revision,List<PluginReminderRow> targets)
+            {
+                Owner=owner; Selection=selection; Revision=revision; Targets=targets;
+            }
+        }
+
+        private SelectedDaySkip PrepareSelectedDaySkip(PlanSlot slot,DateTime now)
+        {
+            if(!Dispatcher.CheckAccess()||!_remindersCanSave||slot==null||!CanSkipPlanSlot(slot,now)) return null;
+            var selected=slot.Expected;
+            string seriesId=selected.Repeat!="once"?selected.Id:selected.ParentId;
+            if(String.IsNullOrEmpty(seriesId)) return null;
+            var liveSelected=_reminderDocument.Reminders.Find(x=>x.Id==selected.Id);
+            var series=_reminderDocument.Reminders.Find(x=>x.Id==seriesId);
+            if(liveSelected==null||!liveSelected.SameState(selected)||series==null||series.Repeat=="once"||
+                !series.Active||series.ExplicitlyActive==false||!String.IsNullOrEmpty(series.ParentId)) return null;
+
+            // Native list scope only. The plugin/notification keeps its existing
+            // Today-specific contract. The visible elapsed time can differ from
+            // the action's original slot: ownership/identity must not be lost.
+            var snapshot=CreatePluginReminderSnapshot(slot.Due.Date);
+            if(!snapshot.Available) return null;
+            var targets=new List<PluginReminderRow>();
+            string occurrenceId=ReminderWidgetEntryId(slot);
+            bool containsSelected=false;
+            foreach(var row in snapshot.Rows)
+            {
+                if(row.SeriesId!=seriesId||row.Completed||row.Skipped) continue;
+                DateTime due;
+                if(!ReminderStore.TryParse(row.DueLocal,out due)||due.Date!=slot.Due.Date||due<slot.Due) continue;
+                if(!row.Projected)
+                {
+                    var stored=_reminderDocument.Reminders.Find(x=>x.Id==row.Id);
+                    DateTime original;
+                    if(stored==null||stored.ExplicitlyActive==false||
+                        !ReminderStore.TryParse(stored.OriginalDueLocal,out original)||
+                        ReminderStore.OccurrenceId(series,original)!=row.Id) continue;
+                }
+                targets.Add(row);
+                if(row.Id==occurrenceId&&due==slot.Due) containsSelected=true;
+            }
+            return containsSelected?new SelectedDaySkip(_reminderDocument,slot,snapshot.Revision,targets):null;
+        }
+
+        private bool ApplySelectedDaySkip(SelectedDaySkip original,DateTime now)
+        {
+            if(original==null||!Object.ReferenceEquals(original.Owner,_reminderDocument)) return false;
+            var current=PrepareSelectedDaySkip(original.Selection,now);
+            if(current==null||current.Revision!=original.Revision) return false;
+            return ApplyPluginOccurrenceActions(current.Targets,"skip",DateTime.MinValue,now);
+        }
+
+        private void AddSelectedDaySkipMenuItem(ContextMenu menu,PlanSlot slot)
+        {
+            if(!_remindersCanSave||!CanSkipPlanSlot(slot,DateTime.Now)||
+                (slot.Expected.Repeat=="once"&&String.IsNullOrEmpty(slot.Expected.ParentId))) return;
+            var culture=CultureInfo.GetCultureInfo(UiLanguage.Current);
+            string from=slot.Due.ToString("d MMMM HH:mm",culture);
+            string label=UiLanguage.T("Пропустить до конца дня: с ","Skip through end of day: from ")+from;
+            var item=new MenuItem { Header=label,IsEnabled=false };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(item,"plan-skip-day");
+            System.Windows.Automation.AutomationProperties.SetName(item,label);
+            SelectedDaySkip pending=null;
+            menu.Opened+=delegate {
+                pending=PrepareSelectedDaySkip(slot,DateTime.Now);
+                item.IsEnabled=pending!=null;
+                string header=pending==null?label:label+" ("+pending.Targets.Count.ToString(culture)+")";
+                item.Header=header;
+                System.Windows.Automation.AutomationProperties.SetName(item,header);
+            };
+            item.Click+=delegate {
+                var selection=pending;
+                if(selection==null) return;
+                if(selection.Targets.Count>1&&!ConfirmReminderAction(_remindersWindow,
+                    UiLanguage.T("Пропустить срабатывания этой серии с ","Skip this series' occurrences from ")+from+
+                    UiLanguage.T(" до конца этого дня? Срабатываний: "," through the end of that day? Occurrences: ")+
+                    selection.Targets.Count.ToString(culture)+".",UiLanguage.T("Пропустить","Skip"))) return;
+                if(ApplySelectedDaySkip(selection,DateTime.Now)) return;
+                UpdateReminderList();
+                if(_remindersList==null) return;
+                var failure=Text(UiLanguage.T("Не удалось пропустить срабатывания. Проверь обновлённый список.",
+                    "Could not skip the occurrences. Check the refreshed list."),13,FluentUi.Amber);
+                failure.TextWrapping=TextWrapping.Wrap;
+                _remindersList.Children.Insert(0,failure);
+            };
+            menu.Items.Add(item);
+        }
+
         internal static bool TryReminderSnoozeTime(DateTime due, int minutes, DateTime now,
             ReminderItem quietRule, DateTime? next, out DateTime target)
         {
@@ -4245,6 +4339,7 @@ namespace AppShelf
                         ? UiLanguage.T("Пропустить это срабатывание", "Skip this occurrence")
                         : UiLanguage.T("Пропустить напоминание", "Skip reminder"),
                         delegate { ApplyPlanAction(slot, "skip"); });
+                AddSelectedDaySkipMenuItem(menu,slot);
                 if (slot.Skipped)
                     AddPlanMenuItem(menu, "restore", UiLanguage.T("Восстановить", "Restore"),
                         delegate { ApplyPlanAction(slot, "restore"); });
@@ -4885,6 +4980,7 @@ namespace AppShelf
                 if (!_showReminderHistory && hasDue)
                 {
                     PlanSlot detail = new PlanSlot { Expected = expected, Due = due, ShownOn = DateTime.Now.Date };
+                    AddSelectedDaySkipMenuItem(taskMenu,detail);
                     if (taskMenu.Items.Count > 0) taskMenu.Items.Add(new Separator());
                     AddPlanMenuItem(taskMenu, "details", UiLanguage.T("Сведения о напоминании", "Reminder details"),
                         delegate { ShowPlanDetails(detail); });

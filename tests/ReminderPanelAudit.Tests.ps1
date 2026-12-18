@@ -2240,6 +2240,145 @@ public static class IndependentAudit
         finally { modal = null; if (w != null) w.Close(); Now = previous; }
     }
 
+    private sealed class RefuseSelectedDaySave : IReminderStore
+    {
+        internal int Attempts, StagedManualSkips;
+        public ReminderDocument Load(out string warning,out bool safe)
+        { warning=null; safe=false; return new ReminderDocument(); }
+        public void Save(ReminderDocument staged)
+        {
+            Attempts++;
+            StagedManualSkips=staged.Reminders.Count(x=>x.TaskSkipped&&x.SkipReason=="manual");
+            throw new IOException("Fixture storage refuses the atomic write.");
+        }
+    }
+
+    private static MenuItem SelectedDayCommand(ContextMenu menu)
+    {
+        Assert(menu!=null,"Missing selected occurrence menu");
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        return menu.Items.OfType<MenuItem>().Single(item=>AutomationProperties.GetAutomationId(item)=="plan-skip-day");
+    }
+
+    private static ContextMenu SelectedDayPlanMenu(Window window,string id)
+    {
+        return Controls<Border>(window).Single(b=>Object.Equals(b.Tag,id)&&b.ContextMenu!=null).ContextMenu;
+    }
+
+    private static void ReminderSelectedDayBulkSkip()
+    {
+        DateTime oldNow=Now;
+        DateTime monday=new DateTime(2026,12,14),tuesday=monday.AddDays(1),wednesday=monday.AddDays(2);
+        Now=monday.AddHours(8);
+        MainWindow w=null;
+        try
+        {
+            w=Open(UiLanguage.Russian,true);
+            var ws=(PluginWidgetWorkspace)Get(w,"_pluginWidgets");
+            Click(AddButton);
+            var addReminder=MenuItemByName(AddMenu,UiLanguage.T("Встроенный виджет","Built-in widget"));
+            MenuItemByName(addReminder,UiLanguage.T("Напоминания","Reminders")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            AddMenu.IsOpen=false; Drain();
+            var doc=Live(w);
+            var series=Item("bulk-hourly",true,"hourly",monday.AddHours(9));
+            series.RepeatHours=2;
+            string rule=ReminderSyncSeries.Project(series).Encode();
+            ReminderItem updated;
+            var movedIn=MainWindow.DetachFutureSlot(series,monday.AddHours(11),"reschedule",
+                tuesday.AddHours(17).AddMinutes(30),out updated);
+            Assert(movedIn!=null,"Unable to seed moved-in occurrence"); series=updated;
+            movedIn.MovedByUser=true;
+            var movedOut=MainWindow.DetachFutureSlot(series,tuesday.AddHours(17),"reschedule",
+                wednesday.AddHours(17).AddMinutes(15),out updated);
+            Assert(movedOut!=null,"Unable to seed moved-out occurrence"); series=updated;
+            movedOut.MovedByUser=true;
+            var completed=MainWindow.DetachFutureSlot(series,tuesday.AddHours(19),"complete",DateTime.MinValue,out updated);
+            Assert(completed!=null,"Unable to seed completed occurrence"); series=updated;
+            var skipped=MainWindow.DetachFutureSlot(series,tuesday.AddHours(21),"skip",DateTime.MinValue,out updated);
+            Assert(skipped!=null,"Unable to seed previously skipped occurrence"); series=updated; skipped.SkipReason="manual";
+            var other=Item("bulk-other-series",true,"once",tuesday.AddHours(14)); other.Title=series.Title;
+            var earlierToday=Item("bulk-keep-today",true,"once",monday.AddHours(8).AddMinutes(30));
+            var overdue=Item("bulk-preserve-overdue",false,"once",monday.AddDays(-1).AddHours(15));
+            overdue.TaskSkipped=true; overdue.SkipReason="dayEnded";
+            doc.Reminders.AddRange(new[] { series,movedIn,movedOut,completed,skipped,other,earlierToday,overdue });
+            ReminderStore.Save(doc);
+            Call(w,"UpdateReminderList"); Drain();
+            var card=ReminderCard(ws);
+            int oldWidgetCount=Controls<CheckBox>(card).Count;
+            Assert(oldWidgetCount>1,"Widget fixture does not expose today's row before mutation");
+            Call(w,"ShowRemindersWindow"); Drain();
+            var reminders=(Window)Get(w,"_remindersWindow");
+            var todayCommand=SelectedDayCommand(SelectedDayPlanMenu(reminders,ReminderStore.OccurrenceId(series,monday.AddHours(9))));
+            Assert(todayCommand.IsEnabled&&Convert.ToString(todayCommand.Header).Contains("09:00"),
+                "Today does not expose exact effective range");
+            Click(Button(reminders,UiLanguage.T("Неделя","Week")));
+            Click(PlanControl<Button>(reminders,"day-20261215"));
+
+            string begin=ReminderStore.OccurrenceId(series,tuesday.AddHours(13));
+            string earlier=ReminderStore.OccurrenceId(series,tuesday.AddHours(11));
+            var chosen=MainWindow.BuildReminderPlan(doc,monday,monday,Now).Days[1].Slots.Single(x=>x.Due==tuesday.AddHours(13)&&
+                x.Expected.Id==series.Id);
+            var selectedSnapshot=Call(w,"PrepareSelectedDaySkip",chosen,Now);
+            Assert(selectedSnapshot!=null,"Unable to prepare exact native day snapshot");
+            var rejecting=new RefuseSelectedDaySave();
+            IReminderStore oldStore=ReminderStore.SelectBackend(rejecting);
+            try
+            {
+                string oldTitle=other.Title; other.Title+=" changed";
+                Assert(!(bool)Call(w,"ApplySelectedDaySkip",selectedSnapshot,Now)&&rejecting.Attempts==0,
+                    "Stale snapshot must be rejected before attempting a save");
+                other.Title=oldTitle;
+                int count=doc.Reminders.Count;
+                string cursor=series.DueLocal;
+                Assert(!(bool)Call(w,"ApplySelectedDaySkip",selectedSnapshot,Now)&&rejecting.Attempts==1&&
+                    rejecting.StagedManualSkips==5&&doc.Reminders.Count==count&&series.DueLocal==cursor&&!movedIn.TaskSkipped,
+                    "A failed save must receive a single complete batch and leave live state untouched");
+            }
+            finally { ReminderStore.SelectBackend(oldStore); }
+
+            var weekCommand=SelectedDayCommand(SelectedDayPlanMenu(reminders,begin));
+            string label=Convert.ToString(weekCommand.Header);
+            Assert(weekCommand.IsEnabled&&label.Contains("15")&&label.Contains("13:00")&&label.Contains("(4)"),
+                "Future-day command must name the chosen date, boundary and four qualifying occurrences: "+label);
+            modal=delegate(Window confirm) { Click(Button(confirm,UiLanguage.T("Пропустить","Skip"))); };
+            weekCommand.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
+            string warning; bool writable;
+            var persisted=ReminderStore.Load(out warning,out writable);
+            Assert(writable&&persisted.Reminders.Count(x=>x.ParentId==series.Id&&x.TaskSkipped)==5&&
+                persisted.Reminders.Single(x=>x.Id==movedIn.Id).SkippedScheduledDueLocal==ReminderStore.ToValue(tuesday.AddHours(17).AddMinutes(30))&&
+                persisted.Reminders.Single(x=>x.Id==movedOut.Id).SameState(movedOut)&&
+                persisted.Reminders.Single(x=>x.Id==completed.Id).TaskCompleted==true&&
+                persisted.Reminders.Single(x=>x.Id==other.Id).Active&&
+                ReminderSyncSeries.Project(persisted.Reminders.Single(x=>x.Id==series.Id)).Encode()==rule,
+                "Future-day batch changed the rule, other series, a moved-out or a previously processed action");
+            Assert(SelectedDayPlanMenu(reminders,earlier)!=null&&!SelectedDayPlanMenu(reminders,begin).Items.OfType<MenuItem>()
+                .Any(x=>AutomationProperties.GetAutomationId(x)=="plan-skip-day")&&
+                Controls<CheckBox>(card).Count==oldWidgetCount,
+                "Week does not reflect the exact batch or quiet widget day changed");
+            Click(PlanControl<Button>(reminders,"day-20261216"));
+            Assert(SelectedDayPlanMenu(reminders,movedOut.Id)!=null&&
+                !Live(w).Reminders.Any(x=>x.Id==earlier)&&
+                ((List<string>)Get(w,"_pendingReminderIds")).Count==0,
+                "Another period lost a notification or an overdue/earlier slot was written");
+
+            Click(Button(reminders,UiLanguage.T("Активные","Active")));
+            var activeMenus=Controls<Border>(reminders).Select(x=>x.ContextMenu).Where(x=>x!=null).Distinct().ToList();
+            var activeMenu=activeMenus.Single(x=>x.Items.OfType<MenuItem>().Any(i=>AutomationProperties.GetAutomationId(i)=="plan-skip-day"&&
+                Convert.ToString(i.Header).Contains("09:00")));
+            var activeCommand=SelectedDayCommand(activeMenu);
+            Assert(activeCommand.IsEnabled,"Active does not expose the same command");
+            activeCommand.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
+            Assert(Controls<CheckBox>(card).Count==1&&Controls<CheckBox>(card).Any(x=>
+                Convert.ToString(x.ToolTip).Contains(earlierToday.Title))&&
+                Live(w).Reminders.Single(x=>x.Id==series.Id).DueLocal.StartsWith("2026-12-15",StringComparison.Ordinal),
+                "Active action must refresh the real Today widget and keep the next day's recurrence");
+            Click(Button(reminders,UiLanguage.T("Сегодня","Today")));
+            Assert(HasTitle(reminders,earlierToday.Title)&&Get(w,"_reminderAlertWindow")==null,
+                "Today did not refresh or the skip replayed an alert");
+        }
+        finally { modal=null; if(w!=null) w.Close(); Now=oldNow; }
+    }
+
     private static T WidgetControl<T>(DependencyObject root, string id) where T : FrameworkElement
     {
         foreach (var control in Controls<T>(root))
@@ -4093,6 +4232,7 @@ public static class IndependentAudit
         Case("Occurrence audit: bidirectional protected exchange isolated from reminder v1", OccurrenceAuditExchange);
         Case("Occurrence audit: Mail exact-path HTTPS, proven MOVE, bounded reads and stale lease protection", MailReminderAuditTransport);
         Case("Occurrence audit: SQLite CAS preserves schedules, heads and authored history", OccurrenceAuditSqliteCas);
+        Case("Selected-day bulk skip is bounded, atomic and refreshes Week, Today, Active and widget", ReminderSelectedDayBulkSkip);
         Case("Occurrence audit: optional round-robin 4, bounded retry/deadline and v1 isolation", OccurrenceAuditCoordinator);
         Case("Occurrence audit: only fresh acknowledged receipts can publish authored facts", OccurrenceAuditAuthoredReceipt);
         Case("Occurrence audit: exact ack, restart, paging and disconnection preserve durable receipts safely", OccurrenceAuditDurableReceipt);
