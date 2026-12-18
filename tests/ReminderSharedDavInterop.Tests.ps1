@@ -195,8 +195,11 @@ public static class ReminderPairTest
             "The original scheduled next slot and moved occurrence must both appear once.");
     }
 
-    public static void Run(string input, string output, string home)
+    public static void Run()
     {
+        string input=Environment.GetEnvironmentVariable("APPSHELF_TEST_PAIR_INPUT");
+        string output=Environment.GetEnvironmentVariable("APPSHELF_TEST_PAIR_OUTPUT");
+        string home=Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA");
         Check(ConfigStore.DirectoryPath==Path.Combine(home,"AppShelf"),"Unexpected test profile.");
         FileMap fixture;
         using (var raw=File.OpenRead(input)) fixture=(FileMap)Serializer().ReadObject(raw);
@@ -287,7 +290,9 @@ public static class ReminderPairTest
     }
     $result = $provider.CompileAssemblyFromSource($options, [string[]]$files)
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }
-    $result.CompiledAssembly.GetType('ReminderPairTest').GetMethod('Run').Invoke($null,@($inputPath,$outputPath,$temp))
+    $env:APPSHELF_TEST_PAIR_INPUT = $inputPath
+    $env:APPSHELF_TEST_PAIR_OUTPUT = $outputPath
+    $result.CompiledAssembly.GetType('ReminderPairTest').GetMethod('Run').Invoke($null,@())
 } finally {
     $provider.Dispose()
     $env:APPSHELF_TEST_DATA = $previous
