@@ -484,6 +484,22 @@ public static class Ui218Probe
                     Button a = choices.Find(b => Object.Equals(b.Tag, active));
                     Button i = choices.Find(b => Object.Equals(b.Tag, inactive));
                     Assert(a != null && i != null, "Imported backgrounds missing");
+                    var filters = Controls<Button>(d).FindAll(b => Convert.ToString(b.Tag).StartsWith("BackgroundGalleryFilter:", StringComparison.Ordinal));
+                    Assert(filters.Count == 3, "Expected three independent gallery filters");
+                    Click(filters.Find(b => Object.Equals(b.Tag, "BackgroundGalleryFilter:1")));
+                    Assert(a.Visibility == Visibility.Collapsed && i.Visibility == Visibility.Collapsed &&
+                        choices.Find(b => Object.Equals(b.Tag, "blue-arcs")).Visibility == Visibility.Visible,
+                        "Built-in filter included custom photos");
+                    Click(filters.Find(b => Object.Equals(b.Tag, "BackgroundGalleryFilter:2")));
+                    Assert(a.Visibility == Visibility.Visible && i.Visibility == Visibility.Visible &&
+                        choices.Find(b => Object.Equals(b.Tag, "blue-arcs")).Visibility == Visibility.Collapsed,
+                        "Custom filter included a built-in photo");
+                    Click(filters.Find(b => Object.Equals(b.Tag, "BackgroundGalleryFilter:0")));
+                    Assert(a.Visibility == Visibility.Visible && i.Visibility == Visibility.Visible &&
+                        choices.Find(b => Object.Equals(b.Tag, "blue-arcs")).Visibility == Visibility.Visible,
+                        "All filter did not restore every photo");
+                    Assert(Controls<Button>(d).Exists(b => Object.Equals(b.Tag, "BackgroundGalleryImport")),
+                        "Import is not reachable from the gallery");
                     Click(a);
                     MenuItem removeActive = (MenuItem)a.ContextMenu.Items[0];
                     MenuItem removeInactive = (MenuItem)i.ContextMenu.Items[0];
