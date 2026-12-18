@@ -3653,6 +3653,9 @@ namespace AppShelf
         private readonly List<double> widths = new List<double>();
         private readonly List<double> buttonWidths = new List<double>();
         private int visibleCount;
+        private readonly List<double> dividerPositions = new List<double>();
+        private readonly Pen dividerPen = new Pen(new SolidColorBrush(Color.FromArgb(96, 79, 97, 121)), 1);
+        internal int DividerCount { get { return dividerPositions.Count; } }
         internal event Action<IList<UIElement>> OverflowRequested;
 
         internal AdaptiveFooterStrip(Button overflowButton, Func<int, string> caption, double rowHeight)
@@ -3721,6 +3724,7 @@ namespace AppShelf
         {
             visibleCount = BottomPanelCapacity.VisibleCount(final.Width, widths, ButtonWidth);
             double x = 0;
+            List<double> separators = new List<double>();
             for (int i = 0; i < cards.Count; i++)
             {
                 UIElement child = cards[i];
@@ -3729,6 +3733,12 @@ namespace AppShelf
                     if (hidden.Remove(child)) child.Visibility = Visibility.Visible;
                     child.Arrange(new Rect(x, 0, widths[i], final.Height));
                     x += widths[i];
+                    if (i + 1 < visibleCount)
+                    {
+                        FrameworkElement item = child as FrameworkElement;
+                        double rightGap = item == null ? 0 : item.Margin.Right;
+                        if (rightGap >= 2) separators.Add(x - rightGap / 2);
+                    }
                 }
                 else
                 {
@@ -3743,7 +3753,26 @@ namespace AppShelf
             if (more.Visibility != visibility) more.Visibility = visibility;
             more.Arrange(remaining == 0 ? new Rect(0, 0, 0, 0) :
                 new Rect(x, 0, Math.Max(0, Math.Min(final.Width - x, ButtonWidth(remaining))), final.Height));
+            bool dividersChanged = dividerPositions.Count != separators.Count;
+            for (int i = 0; !dividersChanged && i < separators.Count; i++)
+                dividersChanged = Math.Abs(dividerPositions[i] - separators[i]) > .01;
+            if (dividersChanged)
+            {
+                dividerPositions.Clear();
+                dividerPositions.AddRange(separators);
+                InvalidateVisual();
+            }
             return final;
+        }
+
+        protected override void OnRender(DrawingContext drawing)
+        {
+            base.OnRender(drawing);
+            double center = RenderSize.Height / 2;
+            double half = Math.Min(8, center);
+            if (half <= 0) return;
+            foreach (double x in dividerPositions)
+                drawing.DrawLine(dividerPen, new Point(x, center - half), new Point(x, center + half));
         }
 
         protected override void OnVisualChildrenChanged(DependencyObject visualAdded, DependencyObject visualRemoved)
@@ -3881,6 +3910,7 @@ namespace AppShelf
         private MenuItem _pinMenuItem;
         private TextBox _search;
         private Border _panelSearchCard;
+        private Button _panelSearchButton;
         private Button _panelAddButton, _panelMoreButton, _panelOverflowButton;
         private Brush _panelButtonBackdrop = TileBrush, _panelPluginBackdrop = HeaderBrush;
         private Brush _panelPluginButtonBackdrop = TileBrush;
@@ -4195,15 +4225,8 @@ namespace AppShelf
             if (_panelAddButton != null)
                 _panelAddButton.Background = PanelBackdrop(AccentBrush, 84 + opacity * 0.16);
             if (_panelMoreButton != null) _panelMoreButton.Background = _panelButtonBackdrop;
-            if (_panelOverflowButton != null) _panelOverflowButton.Background = _panelButtonBackdrop;
-            if (_footerMuteButton != null) _footerMuteButton.Background = _panelButtonBackdrop;
-            if (_musicIndicator != null) _musicIndicator.Background = _panelButtonBackdrop;
-            if (_bottomCompactItems != null)
-                foreach (UIElement element in _bottomCompactItems.Children)
-                {
-                    Button button = element as Button;
-                    if (button != null) button.Background = _panelButtonBackdrop;
-                }
+            if (_panelSearchButton != null) _panelSearchButton.Background = _panelButtonBackdrop;
+            // Individual footer plates do not paint over the shared footer background.
             if (_pluginWidgets != null)
             {
                 _pluginWidgets.ApplyIndicatorBackground(_panelPluginBackdrop, _panelPluginButtonBackdrop);
@@ -4380,7 +4403,7 @@ namespace AppShelf
             Border searchCard = new Border
             {
                 MinWidth = 80, Height = 35,
-                Background = TileBrush,
+                Visibility = Visibility.Collapsed, Background = TileBrush,
                 BorderBrush = StrokeBrush,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(9),
@@ -4393,8 +4416,9 @@ namespace AppShelf
             searchCard.Child = searchGrid;
             Grid.SetColumn(searchCard, 2);
             commandRow.Children.Add(searchCard);
-            TextBlock searchIcon = Text("⌕", 22, AccentBrush);
+            FrameworkElement searchIcon = FluentUi.MenuGlyph("search");
             searchIcon.HorizontalAlignment = HorizontalAlignment.Center;
+            searchIcon.VerticalAlignment = VerticalAlignment.Center;
             searchIcon.IsHitTestVisible = false;
             Grid.SetColumn(searchIcon, 0);
             searchGrid.Children.Add(searchIcon);
@@ -4425,8 +4449,19 @@ namespace AppShelf
             }
             more.Content = moreDots;
             more.ToolTip = UiLanguage.T("Дополнительные действия и настройки", "More actions and settings");
-            Grid.SetColumn(more, 3);
-            commandRow.Children.Add(more);
+            StackPanel rightCommands = new StackPanel { Orientation = Orientation.Horizontal };
+            _panelSearchButton = ActionButton("", false);
+            _panelSearchButton.Name = "MainSearchButton";
+            _panelSearchButton.Width = 43;
+            _panelSearchButton.Height = 35;
+            _panelSearchButton.Padding = new Thickness(0);
+            _panelSearchButton.Margin = new Thickness(0, 0, 8, 0);
+            _panelSearchButton.Click += delegate { SetMainSearchOpen(_panelSearchCard.Visibility != Visibility.Visible); };
+            UpdateMainSearchButton(false);
+            rightCommands.Children.Add(_panelSearchButton);
+            rightCommands.Children.Add(more);
+            Grid.SetColumn(rightCommands, 3);
+            commandRow.Children.Add(rightCommands);
 
             ContextMenu tools = new ContextMenu();
             AddFloatingViewCommands(tools);
@@ -4569,6 +4604,7 @@ namespace AppShelf
             {
                 // Override the implicit FluentUi.TextBoxStyle only for the search field.
                 // This restores the framework's native editing/rendering template.
+                Name = "MainSearchInput",
                 Style = new Style(typeof(TextBox)),
                 Height = 31,
                 BorderThickness = new Thickness(0),
@@ -4590,11 +4626,6 @@ namespace AppShelf
                 {
                     AppItem first = FirstMatch();
                     if (first != null) LaunchItem(first, first.RunAsAdmin);
-                    e.Handled = true;
-                }
-                else if (e.Key == Key.Escape)
-                {
-                    _search.Clear();
                     e.Handled = true;
                 }
             };
@@ -4727,6 +4758,32 @@ namespace AppShelf
             PreviewKeyDown += OnKeyDown;
         }
 
+        private void UpdateMainSearchButton(bool open)
+        {
+            string name = open ? UiLanguage.T("Закрыть поиск (Esc)", "Close search (Esc)") :
+                UiLanguage.T("Поиск (Ctrl+F)", "Search (Ctrl+F)");
+            _panelSearchButton.Content = FluentUi.MenuGlyph(open ? "close" : "search");
+            _panelSearchButton.ToolTip = name;
+            System.Windows.Automation.AutomationProperties.SetName(_panelSearchButton, name);
+        }
+
+        private void SetMainSearchOpen(bool open)
+        {
+            if (_search == null || _panelSearchCard == null || _panelSearchButton == null) return;
+            _panelSearchCard.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            UpdateMainSearchButton(open);
+            if (open)
+            {
+                _search.Focus();
+                _search.SelectAll();
+            }
+            else
+            {
+                _search.Clear();
+                _panelSearchButton.Focus();
+            }
+        }
+
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None)
@@ -4735,13 +4792,19 @@ namespace AppShelf
                 if (!e.IsRepeat) ToggleShelfFullscreen();
                 return;
             }
+            if (e.Key == Key.Escape && _panelSearchCard != null && _panelSearchCard.Visibility == Visibility.Visible)
+            {
+                SetMainSearchOpen(false);
+                e.Handled = true;
+                return;
+            }
             if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.O)
             {
                 AddFromDialog(); e.Handled = true;
             }
             else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
             {
-                _search.Focus(); _search.SelectAll(); e.Handled = true;
+                SetMainSearchOpen(true); e.Handled = true;
             }
         }
 
@@ -5805,8 +5868,10 @@ namespace AppShelf
                 Mode = System.Windows.Data.BindingMode.OneWay
             });
             Button button = ActionButton("", false);
-            button.Background = _panelButtonBackdrop;
+            FluentUi.ApplyMainFooterButton(button);
             button.Content = label;
+            label.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground")
+            { Source = BottomIndicatorText(key), Mode = System.Windows.Data.BindingMode.OneWay });
             button.ToolTip = BottomIndicatorName(key) + UiLanguage.T(". Нажми для открытия инструмента.", ". Click to open the tool.");
             if (reminder) AttachReminderChipDetails(button);
             else if (key != "weather")
@@ -5842,7 +5907,7 @@ namespace AppShelf
 
             Button overflow = ActionButton("", false);
             _panelOverflowButton = overflow;
-            overflow.Background = _panelButtonBackdrop;
+            FluentUi.ApplyMainFooterButton(overflow);
             overflow.MinHeight = BottomIndicatorHeight;
             overflow.Tag = "AdaptiveFooterOverflow";
             overflow.Margin = new Thickness(0);
@@ -5890,7 +5955,7 @@ namespace AppShelf
             // accessible when other indicators overflow.
             DockPanel footerRow = new DockPanel { LastChildFill = true };
             _footerMuteButton = ActionButton("", false);
-            _footerMuteButton.Background = _panelButtonBackdrop;
+            FluentUi.ApplyMainFooterButton(_footerMuteButton);
             _footerMuteButton.Tag = "NotificationMute";
             _footerMuteButton.Width = 34;
             _footerMuteButton.MinHeight = BottomIndicatorHeight;

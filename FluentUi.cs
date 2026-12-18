@@ -2082,7 +2082,7 @@ namespace AppShelf
             catch (Exception ex) { ConfigStore.Log(ex); }
         }
 
-        internal static ControlTemplate ButtonTemplate(bool stretchContent = false, double cornerRadius = 9)
+        internal static ControlTemplate ButtonTemplate(bool stretchContent = false, double cornerRadius = 9, bool borderless = false)
         {
             ControlTemplate template = new ControlTemplate(typeof(Button));
             FrameworkElementFactory root = new FrameworkElementFactory(typeof(Grid));
@@ -2091,7 +2091,7 @@ namespace AppShelf
             FrameworkElementFactory chrome = new FrameworkElementFactory(typeof(Border));
             chrome.Name = "Chrome";
             chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(cornerRadius));
-            chrome.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            chrome.SetValue(Border.BorderThicknessProperty, new Thickness(borderless ? 0 : 1));
             chrome.SetValue(UIElement.IsHitTestVisibleProperty, false);
             chrome.SetBinding(Border.BackgroundProperty,
                 new Binding("Background") { RelativeSource = RelativeSource.TemplatedParent });
@@ -2185,10 +2185,48 @@ namespace AppShelf
             return style;
         }
 
+        private static ControlTemplate mainFooterButtonTemplate, mainFooterStretchButtonTemplate;
+        private static Style mainFooterPlateStyle;
+
+        internal static void ApplyMainFooterButton(Button button, bool stretchContent = false)
+        {
+            if (stretchContent)
+            {
+                if (mainFooterStretchButtonTemplate == null) mainFooterStretchButtonTemplate = ButtonTemplate(true, 6, true);
+                button.Template = mainFooterStretchButtonTemplate;
+            }
+            else
+            {
+                if (mainFooterButtonTemplate == null) mainFooterButtonTemplate = ButtonTemplate(false, 6, true);
+                button.Template = mainFooterButtonTemplate;
+            }
+            button.Background = Brushes.Transparent;
+            button.BorderThickness = new Thickness(0);
+        }
+
+        internal static void ApplyMainFooterPlate(Border plate)
+        {
+            if (mainFooterPlateStyle == null)
+            {
+                Style style = new Style(typeof(Border));
+                style.Setters.Add(new Setter(Border.BackgroundProperty, Brushes.Transparent));
+                Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+                hover.Setters.Add(new Setter(Border.BackgroundProperty, HoverLayer));
+                style.Triggers.Add(hover);
+                mainFooterPlateStyle = style;
+            }
+            plate.ClearValue(Border.BackgroundProperty);
+            plate.BorderThickness = new Thickness(0);
+            plate.Style = mainFooterPlateStyle;
+        }
+
         // Vector icons keep the overflow menu readable without icon fonts or external assets.
         public static FrameworkElement MenuGlyph(string kind)
         {
-            string geometry = kind == "bell-off" ?
+            string geometry = kind == "search" ?
+                "M 12,7.5 A 4.5,4.5 0 1 1 3,7.5 A 4.5,4.5 0 1 1 12,7.5 M 11,11 L 16,16" :
+                kind == "close" ? "M 4,4 L 14,14 M 14,4 L 4,14" :
+                kind == "bell-off" ?
                 "M 9,2 C 6,2 5,4 5,7 L 5,11 L 3,13 L 15,13 L 13,11 L 13,7 C 13,4 12,2 9,2 Z M 7,15 L 11,15 M 2,2 L 16,16" :
                 kind == "bell" ?
                 "M 9,2 C 6,2 5,4 5,7 L 5,11 L 3,13 L 15,13 L 13,11 L 13,7 C 13,4 12,2 9,2 Z M 7,15 L 11,15" :

@@ -246,14 +246,13 @@ namespace AppShelf
                 card.MinHeight = BottomIndicatorHeight;
                 card.Padding = new Thickness(11, 6, 11, 6);
                 card.Foreground = FluentUi.Accent;
-                card.BorderBrush = FluentUi.Accent;
+                FluentUi.ApplyMainFooterButton(card);
                 card.Click += delegate { ShowAutomaticUpdateWindow(this); };
                 ContextMenu menu = new ContextMenu();
                 menu.Items.Add(MenuAction(UiLanguage.T("Открыть обновления…", "Open updates…"), delegate { ShowAutomaticUpdateWindow(this); }));
                 AttachBottomContextMenu(card, menu);
                 _automaticUpdateIndicator = card;
             }
-            _automaticUpdateIndicator.Background = _panelButtonBackdrop;
             UpdateAutomaticIndicatorText();
             if (_automaticUpdateIndicator.Parent != target)
             {

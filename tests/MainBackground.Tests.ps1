@@ -47,6 +47,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -183,7 +184,7 @@ public static class BackgroundTests
             input.Background == Brushes.Transparent && search.Opacity == 1 &&
             Math.Abs(search.Background.Opacity - (0.72 + percent * 0.0028)) < 0.0001,
             "The search background must fade without fading text or caret");
-        foreach (string field in new string[] { "_panelAddButton", "_panelMoreButton", "_panelOverflowButton", "_footerMuteButton" })
+        foreach (string field in new string[] { "_panelAddButton", "_panelMoreButton", "_panelSearchButton" })
         {
             Button button = (Button)Get(w, field);
             double expected = field == "_panelAddButton" ? (0.84 + percent * 0.0016) : (0.80 + percent * 0.002);
@@ -204,9 +205,11 @@ public static class BackgroundTests
             Button button = element as Button;
             if (button != null)
                 Assert(button.Opacity == 1 && button.Margin.Top == 0 && button.Margin.Bottom == 0 &&
-                    Math.Abs(button.Background.Opacity - (0.80 + percent * 0.002)) < 0.0001,
-                    "Unexpected built-in footer indicator opacity");
+                    button.BorderThickness == new Thickness(0) && button.Background == Brushes.Transparent,
+                    "Main footer indicators must use the shared backdrop without individual frames");
         }
+        Assert(mute.Background == Brushes.Transparent && mute.BorderThickness == new Thickness(0),
+            "Notification mute must use the shared backdrop");
         Assert(FluentUi.Surface.Opacity == 1 && FluentUi.SurfaceRaised.Opacity == 1,
             "Panel preview changed a shared brush");
     }
@@ -317,6 +320,111 @@ public static class BackgroundTests
         PngBitmapEncoder png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
         using (FileStream stream = File.Create(Path.Combine(folder, name + ".png"))) png.Save(stream);
     }
+    private static void MainUiProof(FrameworkElement visual, string name)
+    {
+        string folder = Environment.GetEnvironmentVariable("APPSHELF_MAIN_SEARCH_SHOTS");
+        if (String.IsNullOrEmpty(folder)) return;
+        Directory.CreateDirectory(folder);
+        visual.UpdateLayout();
+        int width = (int)Math.Ceiling(visual.ActualWidth), height = (int)Math.Ceiling(visual.ActualHeight);
+        Assert(width > 0 && height > 0, "Could not render " + name);
+        RenderTargetBitmap bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        var drawing = new DrawingVisual();
+        using (DrawingContext dc = drawing.RenderOpen())
+            dc.DrawRectangle(new VisualBrush(visual), null, new Rect(0, 0, width, height));
+        bitmap.Render(drawing);
+        PngBitmapEncoder png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
+        using (FileStream stream = File.Create(Path.Combine(folder, name + ".png"))) png.Save(stream);
+    }
+
+    private static void CheckMainSearchAndFooter(string preset, string locale)
+    {
+        Seed(preset);
+        AppConfig cfg = Load();
+        cfg.InterfaceLanguage = locale;
+        cfg.ShowPomodoro = true;
+        cfg.ShowWeather = false;
+        cfg.BottomPanelMode = "compact";
+        cfg.BottomPanelFavorites = new List<string> { "timers", "reminders" };
+        cfg.BottomIndicatorOrder = new List<string> { "timers", "reminders" };
+        cfg.Items[0].Name = "Alpha launcher";
+        string betaPath = Path.Combine(ConfigStore.DirectoryPath, "fixture-beta.cmd");
+        File.WriteAllText(betaPath, "@echo off\r\n");
+        cfg.Items.Add(new AppItem { Name = "Beta tool", Path = betaPath, Group = cfg.Items[0].Group });
+        ConfigStore.Save(cfg);
+        MainWindow w = Open();
+        PluginWidgetWorkspace plugin = null;
+        try {
+            w.Width = 1050; w.Height = 620; w.Activate(); Drain();
+            Button toggle = (Button)Get(w, "_panelSearchButton");
+            TextBox input = (TextBox)Get(w, "_search");
+            Border search = (Border)Get(w, "_panelSearchCard");
+            DependencyObject tiles = (DependencyObject)Get(w, "_tileHost");
+            Assert(toggle.IsVisible && search.Visibility == Visibility.Collapsed && input.Text.Length == 0 &&
+                Controls<Button>(tiles).FindAll(b => b.Tag is AppItem).Count == 2, "Search must start hidden with unfiltered tiles");
+
+            AdaptiveFooterStrip footer = (AdaptiveFooterStrip)Get(w, "_bottomCompactItems");
+            var state = new PluginRuntimeState { Status = "running", Version = "1.0.0", ProcessId = 42 };
+            var snapshot = new PluginWidgetSnapshot { Version = state.Version, ProcessId = state.ProcessId,
+                Widgets = new[] { new PluginWidget {
+                    Id = "clipboard", Kind = "indicator", Title = "Clipboard",
+                    Elements = new[] {
+                        new PluginWidgetElement { Type = "text", Label = "Recording" },
+                        new PluginWidgetElement { Type = "action", Label = "Open", CommandId = "open" }
+                    }
+                } }
+            };
+            int calls = 0;
+            plugin = new PluginWidgetWorkspace(delegate { return state; }, delegate { return System.Threading.Tasks.Task.FromResult(snapshot); },
+                delegate(string id, string version, int process, string command) {
+                    if (command == "open") calls++;
+                    return System.Threading.Tasks.Task.FromResult(true);
+                }, delegate {});
+            plugin.AttachIndicatorPanel(footer);
+            Assert(plugin.AddIndicator("fixture.clipboard", state.Version, snapshot, "clipboard"), "Synthetic plugin indicator could not be placed");
+            Drain();
+            ContentControl pluginHost = null;
+            foreach (UIElement child in footer.Children)
+                if (MainWindow.GetBottomOrderKey(child) == MainWindow.PluginBottomOrderKey("fixture.clipboard", "clipboard"))
+                    pluginHost = child as ContentControl;
+            Assert(pluginHost != null && pluginHost.ContextMenu != null && footer.DividerCount > 0,
+                "Shared footer lost separators or the plugin context menu");
+            Border pluginFrame = (Border)((ScrollViewer)pluginHost.Content).Content;
+            Button pluginAction = (Button)pluginFrame.Child;
+            pluginAction.ApplyTemplate();
+            Assert(pluginAction.Background == Brushes.Transparent && pluginAction.BorderThickness == new Thickness(0) &&
+                ((Border)pluginAction.Template.FindName("Chrome", pluginAction)).BorderThickness == new Thickness(0),
+                "Plugin action rendered an individual frame");
+            pluginAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+            Assert(calls == 1 && plugin.CaptureIndicators().Count == 1, "Flattening lost plugin action or persistence");
+            if (locale == UiLanguage.Russian) MainUiProof(Content(w), "main-footer-closed");
+
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+            Assert(search.IsVisible && input.IsKeyboardFocusWithin, "Opening search did not focus the input");
+            input.Text = "beta"; Drain();
+            Assert(Controls<Button>(tiles).FindAll(b => b.Tag is AppItem).Count == 1, "Existing query did not filter tiles");
+            if (locale == UiLanguage.Russian) MainUiProof(Content(w), "main-search-expanded");
+            KeyEventArgs esc = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, Key.Escape);
+            esc.RoutedEvent = Keyboard.PreviewKeyDownEvent;
+            input.RaiseEvent(esc); Drain();
+            Assert(esc.Handled && search.Visibility == Visibility.Collapsed && input.Text.Length == 0 &&
+                toggle.IsKeyboardFocusWithin && Controls<Button>(tiles).FindAll(b => b.Tag is AppItem).Count == 2,
+                "Escape did not collapse, clear and restore focus/tiles");
+
+            w.Width = w.MinWidth;
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+            Assert(search.IsVisible && input.IsKeyboardFocusWithin &&
+                search.TranslatePoint(new Point(search.ActualWidth, 0), Content(w)).X <= toggle.TranslatePoint(new Point(0, 0), Content(w)).X,
+                "Search overlaps its toggle at the supported minimum width");
+            if (locale == UiLanguage.English) MainUiProof(Content(w), "main-search-minimum-graphite");
+            input.Text = "not present"; Drain();
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+            Assert(search.Visibility == Visibility.Collapsed && input.Text.Length == 0, "Toggle close kept a stale query");
+            Assert(Load().Items.Count == 2 && Load().BottomIndicatorOrder.Count == 2,
+                "Searching changed stored tiles or footer order");
+        } finally { if (plugin != null) plugin.Clear(); w.Close(); }
+    }
+
     private static BackgroundRotationSettings Rotation(string mode, params string[] files)
     {
         return new BackgroundRotationSettings { Mode = mode, Minutes = 15, Files = new List<string>(files) };
@@ -382,6 +490,10 @@ public static class BackgroundTests
                     Assert(CustomBackgroundStore.ListPresets().Count == beforeCount + 2, "Rotation wrote a duplicate file");
                 } finally { w.Close(); }
             } finally { CustomBackgroundStore.Delete(first); CustomBackgroundStore.Delete(second); }
+        });
+        Case("main search expands with focus, clears on Escape, and preserves a shared adaptive footer", delegate {
+            CheckMainSearchAndFooter("blue-arcs", UiLanguage.Russian);
+            CheckMainSearchAndFooter("graphite", UiLanguage.English);
         });
         Case("ordinary wallpaper remains sharp and appearance has only the existing controls", delegate {
             RotationSeed("ru", null);

@@ -2250,6 +2250,10 @@ public static class Package6Tests
             TaskCompletionSource<bool> pending = new TaskCompletionSource<bool>();
             string command = null; int calls = 0;
             Border view = PluginWidgetView.Create(card, delegate(string id) { command = id; calls++; return pending.Task; });
+            Border workspacePlate = PluginWidgetView.Create(card, null, workspace: true);
+            Assert(workspacePlate.BorderThickness == new Thickness(0) && view.BorderThickness == new Thickness(1)
+                && workspacePlate.Padding == view.Padding,
+                "Workspace widget outline must be quiet without changing standalone previews or card padding");
             Border tile = PluginWidgetView.Create(new PluginWidget { Id = "cpu", Title = "CPU", Kind = "tile",
                 Elements = new[] { new PluginWidgetElement { Type = "metric", Label = "Загрузка", Value = "24%" },
                     new PluginWidgetElement { Type = "progress", Label = "CPU", Percent = 24 } } }, null);
