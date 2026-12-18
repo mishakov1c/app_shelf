@@ -4169,6 +4169,126 @@ namespace AppShelf
             }
         }
 
+        internal sealed class HistoryCompletionSelection
+        {
+            internal readonly long Revision;
+            internal readonly string Space;
+            internal readonly ReminderItem Row;
+            internal readonly ReminderSyncEnvelope Head, SeriesHead;
+
+            internal HistoryCompletionSelection(long revision,string space,ReminderItem row,
+                ReminderSyncEnvelope head,ReminderSyncEnvelope seriesHead)
+            {
+                Revision=revision; Space=space; Row=row.Copy(); Head=head; SeriesHead=seriesHead;
+            }
+        }
+
+        private static HistoryCompletionSelection FindHistoryCompletion(ReminderSqlConnection db,
+            ReminderSqlSyncJournal journal,long actualRevision,ReminderItem expected,DateTime now)
+        {
+            DateTime effective;
+            if(!ReminderStore.TryGetKnownHistoricalSkippedTime(expected,now,out effective)) return null;
+            string space=journal.BoundSpaceId();
+            if(!ReminderStore.IsCanonicalAuditSpace(space)) return null;
+            Entry row=ReadAuditEntry(db,expected.Id), root=ReadAuditEntry(db,expected.ParentId);
+            if(row==null||root==null||!row.Item.SameState(expected)||root.Item.SyncLocalOnly||
+                !String.IsNullOrEmpty(root.Item.ParentId)||root.Item.Repeat=="once") return null;
+            // A retained local time must never be exported with an old profile's
+            // provenance after the user switches cloud spaces.
+            var facts=row.Item.TimeChanges;
+            string authored=facts==null||facts.Length==0?null:facts[facts.Length-1].CaptureSpace;
+            if((authored!=null&&authored!=space)||(row.Item.TimeAuditSpace!=null&&row.Item.TimeAuditSpace!=space))
+                return null;
+            var head=journal.Current("reminder_occurrences",expected.Id);
+            var series=journal.Current("reminders",expected.ParentId);
+            var current=ReminderSlotAction.Decode(head);
+            DateTime original;
+            if(current==null||current.State!="skipped"||current.Series!=expected.ParentId||
+                current.Original!=expected.OriginalDueLocal||series==null||series.Payload==null||
+                journal.FindConflict(expected.Id)!=null||journal.FindSeriesConflict(expected.ParentId)!=null||
+                !ReminderStore.TryParse(expected.OriginalDueLocal,out original)||
+                !ReminderSlotAction.Scheduled(ReminderSyncPayload.DecodeSeries(series).ToLocalCandidate(),original)||
+                !ReminderSlotAction.Same(ReminderSlotAction.Project(row.Item,root.Item,original),current))
+                return null;
+            using(var pending=db.Prepare("SELECT 1 FROM sync_outbox WHERE "+
+                "(collection='reminder_occurrences' AND record_id=?1) OR "+
+                "(collection='reminders' AND record_id=?2) LIMIT 1"))
+            {
+                pending.Bind(1,expected.Id); pending.Bind(2,expected.ParentId);
+                if(pending.Next()) return null;
+            }
+            return new HistoryCompletionSelection(actualRevision,space,row.Item,head,series);
+        }
+
+        internal HistoryCompletionSelection PreviewHistoryCompletion(ReminderItem expected,long? expectedRevision,DateTime now)
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                db.Exec("BEGIN;");
+                int actualVersion; string actualBoundary;
+                long actualRevision=Metadata(db,out actualVersion,out actualBoundary);
+                var selection=snapshot==null||revision!=actualRevision||expectedRevision!=actualRevision||
+                    !SyncTablesExist(db)?null:FindHistoryCompletion(db,new ReminderSqlSyncJournal(db,false),
+                        actualRevision,expected,now);
+                db.Exec("COMMIT;");
+                return selection;
+            }
+        }
+
+        internal ReminderDocument CompleteKnownHistory(HistoryCompletionSelection expected,DateTime now)
+        {
+            if(expected==null) return null;
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
+                long actualRevision;
+                ReminderDocument current=ReadDocument(db,out actualRevision);
+                var journal=SyncTablesExist(db)?new ReminderSqlSyncJournal(db,false):null;
+                var verified=journal==null||snapshot==null||revision!=actualRevision||
+                    expected.Revision!=actualRevision?null:FindHistoryCompletion(db,journal,actualRevision,expected.Row,now);
+                if(verified==null||verified.Space!=expected.Space||!verified.Head.SameEnvelope(expected.Head)||
+                    !verified.SeriesHead.SameEnvelope(expected.SeriesHead))
+                { db.Exec("ROLLBACK;"); return null; }
+
+                int index=current.Reminders.FindIndex(delegate(ReminderItem item) { return item.Id==verified.Row.Id; });
+                var root=current.Reminders.Find(delegate(ReminderItem item) { return item.Id==verified.Row.ParentId; });
+                DateTime original,effective;
+                if(index<0||root==null||!ReminderStore.TryParse(verified.Row.OriginalDueLocal,out original)||
+                    !ReminderStore.TryGetKnownHistoricalSkippedTime(verified.Row,now,out effective))
+                { db.Exec("ROLLBACK;"); return null; }
+                ReminderItem completed=verified.Row.Copy();
+                completed.DueLocal=verified.Row.SkippedScheduledDueLocal;
+                completed.SkippedScheduledDueLocal=null;
+                completed.TaskSkipped=false; completed.TaskCompleted=true;
+                completed.SkipReason=null; completed.CompletedLocal=ReminderStore.ToValue(now);
+                completed.Active=false; completed.PendingAlert=false;
+                var projected=ReminderSlotAction.Project(completed,root,original);
+                if(!ReminderStore.IsValid(completed)||projected==null||projected.Id!=verified.Head.RecordId||
+                    projected.State!="completed")
+                    throw new InvalidDataException("Historical completion cannot be represented in v1.");
+
+                // Write the one changed row and one authoritative occurrence
+                // revision in the same transaction; never journal the root.
+                var before=Capture(current,snapshot);
+                ReminderDocument staged=current.Stage();
+                staged.Reminders[index]=completed;
+                var after=Capture(staged,before);
+                WriteChanges(db,before,after);
+                journal.RecordLocal("reminder_occurrences",projected.Id,
+                    projected.WithOrigin(verified.Head,ReminderStore.ToValue(now)).Encode());
+                long newRevision=checked(actualRevision+1);
+                using(var update=db.Prepare("UPDATE metadata SET revision=?1 WHERE id=1"))
+                { update.Bind(1,newRevision); update.Run(); }
+                db.Exec("COMMIT;");
+                snapshot=after; revision=newRevision; version=staged.Version; boundary=staged.HistoryStartedLocal;
+                staged.MarkPersisted(newRevision);
+                return staged;
+            }
+        }
+
+
         private static Entry FindAcceptedAuditEntry(ReminderSqlConnection db,ReminderSqlSyncJournal journal,
             string spaceId,ReminderSyncEnvelope expected)
         {

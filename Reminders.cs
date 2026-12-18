@@ -1028,6 +1028,17 @@ namespace AppShelf
             return true;
         }
 
+        // A v1 imported skip contains only its original slot. The separately
+        // retained cross-day deadline is positive evidence, not a fallback.
+        internal static bool TryGetKnownHistoricalSkippedTime(ReminderItem row,DateTime now,out DateTime effective)
+        {
+            effective=default(DateTime);
+            return IsValid(row)&&row.TaskSkipped&&row.SkipReason=="manual"&&row.Repeat=="once"&&
+                !row.Active&&!row.PendingAlert&&!String.IsNullOrEmpty(row.ParentId)&&
+                TryParse(row.SkippedScheduledDueLocal,out effective)&&effective.Date<now.Date;
+        }
+
+
         private static void CloseMissedTask(ReminderItem row)
         {
             row.Active = false; row.PendingAlert = false;
@@ -5127,6 +5138,72 @@ namespace AppShelf
             commands.Children.Add(more);
         }
 
+        private void AddHistoricalCompletionMenuItem(ContextMenu menu,ReminderItem expected,long? loadedRevision)
+        {
+            if(!expected.TaskSkipped) return;
+            DateTime effective;
+            if(!_remindersCanSave||!ReminderStore.SupportsHistoryQueries||!loadedRevision.HasValue||
+                !ReminderStore.TryGetKnownHistoricalSkippedTime(expected,DateTime.Now,out effective))
+            {
+                menu.Items.Add(new MenuItem { IsEnabled=false, Header=UiLanguage.T(
+                    "Нельзя отметить выполненным: время не подтверждено или дата не прошла",
+                    "Cannot mark complete: the time is unconfirmed or the date has not passed") });
+                return;
+            }
+            var action=new MenuItem { IsEnabled=false, Header=UiLanguage.T(
+                "Отметить выполненным (без уведомления)", "Mark completed (without a notification)") };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(action,"plan-history-complete-known");
+            SqliteReminderStore.HistoryCompletionSelection selection=null;
+            menu.Opened+=delegate
+            {
+                selection=null;
+                try
+                {
+                    if(_remindersCanSave&&ReminderStore.SupportsHistoryQueries)
+                        selection=ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) {
+                            return store.PreviewHistoryCompletion(expected,loadedRevision,DateTime.Now);
+                        });
+                }
+                catch(Exception error) { ConfigStore.Log(error); }
+                action.IsEnabled=selection!=null;
+                action.Header=selection!=null?UiLanguage.T(
+                    "Отметить выполненным (без уведомления)", "Mark completed (without a notification)"):
+                    UiLanguage.T("Нельзя отметить выполненным: запись не синхронизирована или изменилась",
+                        "Cannot mark complete: the record is not synced or has changed");
+            };
+            action.Click+=delegate
+            {
+                if(selection==null||!_remindersCanSave||!ReminderStore.SupportsHistoryQueries) return;
+                ReminderDocument updated;
+                try
+                {
+                    updated=ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) {
+                        return store.CompleteKnownHistory(selection,DateTime.Now);
+                    });
+                }
+                catch(Exception error)
+                {
+                    ConfigStore.Log(error);
+                    MessageBox.Show(this,UiLanguage.T("Не удалось исправить запись истории. Изменения не сохранены.",
+                        "Could not correct the history record. Changes were not saved."),
+                        "AppShelf",MessageBoxButton.OK,MessageBoxImage.Error);
+                    return;
+                }
+                if(updated==null)
+                {
+                    MessageBox.Show(this,UiLanguage.T("Запись изменилась. Откройте меню снова.",
+                        "The record changed. Open the menu again."),"AppShelf",MessageBoxButton.OK,MessageBoxImage.Warning);
+                    return;
+                }
+                _reminderDocument=updated;
+                QueueReminderSync();
+                UpdateReminderChip();
+                UpdateReminderList();
+            };
+            menu.Items.Add(action);
+        }
+
+
         private void BuildCompactReminderHistoryRow(Border row, DockPanel body, StackPanel commands,
             ContextMenu menu, TextBlock title, bool hasDue, DateTime due, ReminderItem item,
             string state, CloudPalette palette)
@@ -5138,6 +5215,7 @@ namespace AppShelf
                 AddPlanMenuItem(menu, "details", UiLanguage.T("Сведения о напоминании", "Reminder details"),
                     delegate { ShowPlanDetails(detail); });
             }
+            AddHistoricalCompletionMenuItem(menu,item.Copy(),_reminderDocument.StoreRevision);
             Button more = ReminderPlanIcon("ellipsis", UiLanguage.T("Действия для ", "Actions for ") + item.Title,
                 "history-more");
             more.Click += delegate

@@ -893,6 +893,150 @@ public static class DueReminderTests
         Console.WriteLine("PASS moved skip API snapshot, durable writeback and history restore");
     }
 
+    private static void KnownHistoryCompletion()
+    {
+        DateTime now=DateTime.Today.AddHours(12);
+        DateTime original=now.Date.AddDays(-3).AddHours(22);
+        DateTime previous=original.Date.AddDays(1).AddMinutes(20).AddSeconds(37);
+        string space="12345678-1234-4123-8123-123456789abc";
+        string otherSpace="22345678-1234-4123-8123-123456789abc";
+        var parent=HistoryItem("history-proof-series","daily",now.Date.AddHours(22));
+        parent.SyncAnchorLocal=ReminderStore.ToValue(original);
+        parent.ExplicitlyActive=true;
+        string id=ReminderStore.OccurrenceId(parent,original);
+        var row=ClosedOccurrence(id,parent.Id,parent.Repeat,previous,true);
+        row.OriginalDueLocal=ReminderStore.ToValue(original);
+        row.Snoozed=true;
+        row.SkipReason="manual";
+        Assert(ReminderStore.AttributeSkippedTask(row),"Known-time fixture must use the native attribution path");
+        var sibling=HistoryItem("history-same-title","once",now.Date.AddHours(23));
+        sibling.Title=row.Title;
+        var document=new ReminderDocument();
+        document.Reminders.AddRange(new[]{parent,row,sibling});
+        var parentHead=new ReminderSyncEnvelope { Collection="reminders",RecordId=parent.Id,DeviceId="fixture-a",
+            Counter=10,SchemaVersion=1,Payload=ReminderSyncSeries.Project(parent).Encode() };
+        var skipped=new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=id,DeviceId="fixture-a",
+            Counter=11,SchemaVersion=1,Payload=ReminderSlotAction.Project(row,parent,original).Encode() };
+        string path=Path.Combine(ConfigStore.DirectoryPath,"history-completion.sqlite");
+        SqliteReminderStore.Create(path,document);
+        var storage=new SqliteReminderStore(path);
+        string warning; bool safe;
+        var loaded=storage.Load(out warning,out safe);
+        Assert(safe&&storage.PreviewHistoryCompletion(row,loaded.StoreRevision,now)==null,
+            "Unbound historical correction was enabled");
+        using(var db=new ReminderSqlConnection(path,2))
+        {
+            db.Exec("BEGIN IMMEDIATE;");
+            var journal=new ReminderSqlSyncJournal(db);
+            journal.BindSpace(space);
+            journal.ApplyRemote(parentHead,delegate { });
+            journal.ApplyRemote(skipped,delegate { });
+            db.Exec("COMMIT;");
+        }
+        var forged=row.Copy(); forged.Title="stale row";
+        Assert(storage.PreviewHistoryCompletion(forged,loaded.StoreRevision,now)==null&&
+            storage.PreviewHistoryCompletion(row,loaded.StoreRevision,previous.Date.AddHours(12))==null,
+            "Stale selection or today's history correction was enabled");
+        var selection=storage.PreviewHistoryCompletion(row,loaded.StoreRevision,now);
+        Assert(selection!=null,"A proven past skip was not eligible");
+
+        using(var db=new ReminderSqlConnection(path,2))
+        {
+            db.Exec("BEGIN IMMEDIATE;");
+            var journal=new ReminderSqlSyncJournal(db);
+            journal.SaveConflict(new ReminderSqlSyncJournal.ReminderSyncConflictRow {
+                RecordId=id,LocalPayload=skipped.Payload,LocalDevice=skipped.DeviceId,LocalCounter=skipped.Counter,
+                RemoteDevice="fixture-b",RemotePayload=skipped.Payload,RemoteCounter=12,Detected=1
+            });
+            db.Exec("COMMIT;");
+        }
+        Assert(storage.PreviewHistoryCompletion(row,loaded.StoreRevision,now)==null&&
+            storage.CompleteKnownHistory(selection,now)==null,"Conflicted selection committed");
+        using(var db=new ReminderSqlConnection(path,2))
+        {
+            db.Exec("BEGIN IMMEDIATE;");
+            new ReminderSqlSyncJournal(db).DeleteConflict(id);
+            using(var update=db.Prepare("UPDATE sync_connection SET space_id=?1 WHERE id=1"))
+            { update.Bind(1,otherSpace); update.Run(); }
+            db.Exec("COMMIT;");
+        }
+        Assert(storage.CompleteKnownHistory(selection,now)==null,"Selection from old binding committed");
+        using(var db=new ReminderSqlConnection(path,2))
+        {
+            db.Exec("BEGIN IMMEDIATE;");
+            using(var update=db.Prepare("UPDATE sync_connection SET space_id=?1 WHERE id=1"))
+            { update.Bind(1,space); update.Run(); }
+            var journal=new ReminderSqlSyncJournal(db);
+            var local=journal.RecordLocal("reminder_occurrences",id,skipped.Payload);
+            db.Exec("COMMIT;");
+            Assert(local.Counter==12,"Unexpected synthetic clock");
+        }
+        Assert(storage.PreviewHistoryCompletion(row,loaded.StoreRevision,now)==null&&
+            storage.CompleteKnownHistory(selection,now)==null,"Pending authoritative write was overwritten");
+        ReminderSyncEnvelope acknowledged=storage.ReadPendingChanges(10)[0];
+        using(var db=new ReminderSqlConnection(path,2))
+        {
+            db.Exec("BEGIN IMMEDIATE;");
+            new ReminderSqlSyncJournal(db).Acknowledge(acknowledged);
+            db.Exec("COMMIT;");
+        }
+        Assert(storage.CompleteKnownHistory(selection,now)==null,"Stale accepted revision committed");
+        selection=storage.PreviewHistoryCompletion(row,loaded.StoreRevision,now);
+        Assert(selection!=null,"Fresh acknowledged selection was not eligible");
+
+        using(var db=new ReminderSqlConnection(path,2))
+            db.Exec("CREATE TRIGGER reject_correction BEFORE UPDATE ON metadata BEGIN SELECT RAISE(ABORT,'fixture rollback'); END;");
+        bool failure=false;
+        try { storage.CompleteKnownHistory(selection,now); }
+        catch(ReminderSqlException) { failure=true; }
+        long afterFailure;
+        var unchanged=storage.ReadSnapshot(out afterFailure);
+        Assert(failure&&afterFailure==loaded.StoreRevision&&unchanged.Reminders[1].SameState(row)&&
+            storage.ReadPendingChanges(10).Count==0,"Partial history correction escaped rollback");
+        using(var db=new ReminderSqlConnection(path,2))
+            db.Exec("DROP TRIGGER reject_correction;");
+
+        var corrected=storage.CompleteKnownHistory(selection,now);
+        Assert(corrected!=null&&corrected.StoreRevision==loaded.StoreRevision+1&&corrected.Reminders.Count==3,
+            "Correction was not committed once");
+        var result=corrected.Reminders[1];
+        Assert(result.Id==id&&result.ParentId==parent.Id&&result.OriginalDueLocal==row.OriginalDueLocal&&
+            result.DueLocal==ReminderStore.ToValue(previous)&&result.TaskCompleted==true&&
+            !result.TaskSkipped&&!result.Active&&!result.PendingAlert&&result.SkippedScheduledDueLocal==null&&
+            corrected.Reminders[0].SameState(parent)&&corrected.Reminders[2].SameState(sibling),
+            "Correction lost the exact effective time, replay guard or changed another row");
+        var pending=storage.ReadPendingChanges(10);
+        Assert(pending.Count==1&&pending[0].Collection=="reminder_occurrences"&&pending[0].Counter==13&&
+            pending[0].RecordId==id&&storage.CompleteKnownHistory(selection,now)==null,
+            "Correction wrote a duplicate occurrence, changed series, leaked clock or replayed");
+        var wire=ReminderSlotAction.Decode(ReminderSyncEnvelope.Decode(pending[0].ObjectName(),pending[0].Encode()));
+        Assert(wire!=null&&wire.State=="completed"&&wire.Effective==ReminderStore.ToValue(previous.AddSeconds(-previous.Second))&&
+            wire.BaseCounter==acknowledged.Counter.ToString(System.Globalization.CultureInfo.InvariantCulture)&&
+            wire.BaseDevice==acknowledged.DeviceId,"Usual v1 terminal reader lost the correction or causal head");
+
+        // A fresh v1 reader without the old history applies the same terminal
+        // occurrence without creating an active override or changing the root.
+        var peerDoc=new ReminderDocument();
+        var peerRoot=parent.Copy();
+        peerDoc.Reminders.Add(peerRoot);
+        Assert(wire.Install(peerDoc,peerRoot,null)&&peerDoc.Reminders.Count==2&&
+            peerDoc.Reminders[1].Id==id&&peerDoc.Reminders[1].TaskCompleted==true&&
+            !peerDoc.Reminders[1].Active&&!peerDoc.Reminders[1].PendingAlert&&peerRoot.SameState(parent),
+            "Fresh v1 client rearmed history or altered the parent");
+        var importedDoc=new ReminderDocument();
+        var importedRoot=parent.Copy();
+        importedDoc.Reminders.Add(importedRoot);
+        Assert(ReminderSlotAction.Decode(skipped).Install(importedDoc,importedRoot,null),
+            "Imported v1 skip fixture did not install");
+        var unknown=importedDoc.Reminders[1];
+        DateTime time;
+        Assert(unknown.DueLocal==unknown.OriginalDueLocal&&unknown.SkippedScheduledDueLocal==null&&
+            !ReminderStore.TryGetKnownHistoricalSkippedTime(unknown,now,out time),
+            "Imported v1 skip was treated as proof of the real scheduled time");
+        Console.WriteLine("PASS known history completion: exact v1 terminal, fresh peer, no replay, conflict/rebind, and atomic rollback");
+    }
+
+
     private static void MovedSkipHistory()
     {
         DateTime yesterday = new DateTime(2030, 2, 3, 22, 0, 0), today = yesterday.Date.AddDays(1);
@@ -3453,6 +3597,7 @@ public static class DueReminderTests
         ProjectedDeliveryAndRestart();
         ProjectedSnapshotLoad();
         MovedSkipHistory();
+        KnownHistoryCompletion();
         MovedSkipWriteback();
         HistoryRollover();
         IntegratedHistoryRollover();

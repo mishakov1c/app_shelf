@@ -1,4 +1,4 @@
-﻿# Windows PowerShell 5.1 -STA. Independent package audit: isolated storage, no monitors,
+# Windows PowerShell 5.1 -STA. Independent package audit: isolated storage, no monitors,
 # startup registry writes, audio, live websites, or production Program.Main.
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -eq 'Core' -or $PSVersionTable.PSVersion.Major -ne 5 -or
@@ -3190,11 +3190,26 @@ public static class IndependentAudit
             var historyRows = Controls<Border>(list).Where(x =>
                 System.Windows.Automation.AutomationProperties.GetName(x) == "Audit skipped" ||
                 System.Windows.Automation.AutomationProperties.GetName(x) == "Audit old").ToArray();
-            Assert(historyRows.Length == 2 && historyRows.All(x=>x.ContextMenu != null &&
-                x.ContextMenu.Items.OfType<MenuItem>().Count() == 2 &&
-                PlanMenuItem(x.ContextMenu, "details") != null) &&
+            Assert(historyRows.Length == 2 && historyRows.All(x=>x.ContextMenu != null) &&
                 Controls<Button>(list).Count(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x) == "plan-history-more") == 2,
-                "Compact history rows lost reversible actions or exposed unrelated commands");
+                "Compact history rows lost their action menus");
+            foreach (Border historyRow in historyRows)
+            {
+                ContextMenu menu = historyRow.ContextMenu;
+                var items = menu.Items.OfType<MenuItem>().ToArray();
+                MenuItem details = PlanMenuItem(menu, "details");
+                bool skipped = System.Windows.Automation.AutomationProperties.GetName(historyRow) == "Audit skipped";
+                Assert(items.Length == (skipped ? 3 : 2) && details != null &&
+                    items[1] == details && details.IsEnabled &&
+                    Object.Equals(items[0].Header, "Восстановить дело") && items[0].IsEnabled,
+                    "Compact history rows lost reversible actions or exposed unrelated commands");
+                Assert(PlanMenuItem(menu, "history-complete-known") == null,
+                    "Unproven or completed history row exposed the terminal completion command");
+                if (skipped)
+                    Assert(!items[2].IsEnabled && Object.Equals(items[2].Header,
+                        "Нельзя отметить выполненным: время не подтверждено или дата не прошла"),
+                        "An unproven skip must only explain unavailability, not provide another command");
+            }
             Assert(!Controls<Button>(list).Exists(delegate(Button b) { return Convert.ToString(b.Content) == "×" ||
                 Convert.ToString(b.Content).StartsWith("Очистить") || Convert.ToString(b.Content).StartsWith("Удалить"); }),
                 "History exposes deletion");
