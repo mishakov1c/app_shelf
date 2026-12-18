@@ -376,7 +376,14 @@ public static class DisplayModesProbe
 
     private static void EscapeMainSearch(TextBox field)
     {
-        Assert(field.IsVisible && KeyPress(field, Key.Escape, Keyboard.PreviewKeyDownEvent) &&
+        bool handled = field.IsVisible && KeyPress(field, Key.Escape, Keyboard.PreviewKeyDownEvent);
+        var deadline = DateTime.UtcNow.AddMilliseconds(280);
+        while (DateTime.UtcNow < deadline && field.IsVisible)
+        {
+            Thread.Sleep(10);
+            Drain();
+        }
+        Assert(handled &&
             field.Text == "" && !field.IsVisible && ((Button)Get(main, "_panelSearchButton")).IsKeyboardFocusWithin,
             "Escape did not consume the route, collapse the field or return focus to the toggle");
     }
