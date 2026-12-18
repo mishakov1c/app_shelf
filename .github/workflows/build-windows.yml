@@ -118,7 +118,7 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-beta-integration', 'fix/lists-mailru-paired')) {
             $env:APPSHELF_SHOPPING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-lists-stage-one'
           }
-          if ($env:GITHUB_REF_NAME -in @('feature/main-window-group-ux', 'feature/main-window-ux-integrated')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/main-window-group-ux', 'feature/main-window-ux-integrated', 'feature/ui2-integrated-20261218')) {
             $env:APPSHELF_GROUP_UX_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-group-ux'
           }
           $env:APPSHELF_DISPLAY_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-display-modes'
@@ -136,8 +136,11 @@ jobs:
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           $env:APPSHELF_REMINDER_CHIP_ARTIFACTS = Join-Path $env:RUNNER_TEMP 'reminder-indicator-ui'
           $env:APPSHELF_TABATA_STAGE_RENDERS = Join-Path $env:RUNNER_TEMP 'appshelf-tabata-stage-cards'
-          if ($env:GITHUB_REF_NAME -in @('feature/main-window-search-indicators', 'feature/main-window-ux-integrated')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/main-window-search-indicators', 'feature/main-window-ux-integrated', 'feature/ui2-integrated-20261218')) {
             $env:APPSHELF_MAIN_SEARCH_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-main-search'
+          }
+          if ($env:GITHUB_REF_NAME -eq 'feature/ui2-integrated-20261218') {
+            $env:APPSHELF_UI2_COLLECTION_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-ui2-collections'
           }
           if ($env:APPSHELF_CLOUD_SHOTS) {
             # The feature's expensive native UI gate runs first, once, with the full suite unchanged.
@@ -198,6 +201,14 @@ jobs:
               $images = @(Get-ChildItem -LiteralPath $env:APPSHELF_CLOUD_SHOTS -Filter '*.png')
               if ($images.Count -ne 14) { throw "Expected 14 synthetic cloud dialog images" }
               'APPSHELF_CLOUD_SHOTS_VERIFIED=yes' >> $env:GITHUB_ENV
+            }
+            if ($env:APPSHELF_UI2_COLLECTION_SHOTS -and $test.Name -eq 'Package6Ui.Tests.ps1') {
+              $collectionShot = Join-Path $env:APPSHELF_UI2_COLLECTION_SHOTS 'collection-editor-selected-cover.png'
+              if (!(Test-Path -LiteralPath $collectionShot -PathType Leaf) -or
+                  (Get-Item -LiteralPath $collectionShot).Length -lt 1024) {
+                throw 'Missing live WPF Collections editor screenshot'
+              }
+              'APPSHELF_UI2_COLLECTION_SHOT_VERIFIED=yes' >> $env:GITHUB_ENV
             }
             Write-Host "PASS $($test.Name)"
           }
@@ -276,7 +287,7 @@ jobs:
 
       - name: Upload AppShelf main search and indicators WPF screenshots
         if: >-
-          ${{ !cancelled() && (github.ref_name == 'feature/main-window-search-indicators' || github.ref_name == 'feature/main-window-ux-integrated') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'feature/main-window-search-indicators' || github.ref_name == 'feature/main-window-ux-integrated' || github.ref_name == 'feature/ui2-integrated-20261218') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Main-Search-WPF-${{ github.sha }}
@@ -296,11 +307,20 @@ jobs:
 
       - name: Upload actual WPF main group evidence
         if: >-
-          ${{ !cancelled() && (github.ref_name == 'feature/main-window-group-ux' || github.ref_name == 'feature/main-window-ux-integrated') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'feature/main-window-group-ux' || github.ref_name == 'feature/main-window-ux-integrated' || github.ref_name == 'feature/ui2-integrated-20261218') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Main-Group-WPF-${{ github.sha }}
           path: ${{ runner.temp }}/appshelf-group-ux/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload actual WPF Collections editor evidence
+        if: always() && github.ref_name == 'feature/ui2-integrated-20261218' && env.APPSHELF_UI2_COLLECTION_SHOT_VERIFIED == 'yes'
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Collections-Editor-WPF-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-ui2-collections/collection-editor-selected-cover.png
           if-no-files-found: error
           retention-days: 14
 
