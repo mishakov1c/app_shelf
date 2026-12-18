@@ -8474,7 +8474,7 @@ namespace AppShelf
                         string action = section.IsExpanded ? UiLanguage.T("Свернуть группу", "Collapse group") :
                             UiLanguage.T("Развернуть группу", "Expand group");
                         toggle.ToolTip = action;
-                        System.Windows.Automation.AutomationProperties.SetName(toggle, action + ": " + heading.Text);
+                        System.Windows.Automation.AutomationProperties.SetName(toggle, action + ": " + Convert.ToString(heading.ToolTip));
                     };
                     section.Loaded += delegate { updateGroupControl(); };
                     section.Expanded += delegate { updateGroupControl(); };
@@ -8506,6 +8506,24 @@ namespace AppShelf
                         if (selected) _mainHeaderRequestedWidths.Add(width);
                         if (selected && CanMountMainHeaderGroup(headerGroupUsed, width))
                         {
+                            // The tighter dock has a fixed one-line header.
+                            // Keep the item count visible when the name is long.
+                            string fullCaption = heading.Text;
+                            heading.Text = group;
+                            heading.TextWrapping = TextWrapping.NoWrap;
+                            heading.TextTrimming = TextTrimming.CharacterEllipsis;
+                            headerPanel.ToolTip = fullCaption;
+                            System.Windows.Automation.AutomationProperties.SetName(heading, fullCaption);
+                            TextBlock dockedCount = Text(inGroup.ToString(System.Globalization.CultureInfo.CurrentCulture),
+                                15, WhiteBrush);
+                            dockedCount.FontWeight = FontWeights.SemiBold;
+                            dockedCount.Margin = new Thickness(6, 0, 0, 4);
+                            dockedCount.TextWrapping = TextWrapping.NoWrap;
+                            dockedCount.Tag = "MainHeaderGroupCount";
+                            dockedCount.IsHitTestVisible = false;
+                            DockPanel.SetDock(dockedCount, Dock.Right);
+                            headerPanel.Children.Insert(0, dockedCount);
+
                             groupCard.Width = width;
                             groupCard.Margin = new Thickness(0, 0, MainHeaderGroupGap, 0);
                             _mainHeaderGroupHost.Children.Add(groupCard);
