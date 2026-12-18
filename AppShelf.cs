@@ -8474,7 +8474,9 @@ namespace AppShelf
                         string action = section.IsExpanded ? UiLanguage.T("Свернуть группу", "Collapse group") :
                             UiLanguage.T("Развернуть группу", "Expand group");
                         toggle.ToolTip = action;
-                        System.Windows.Automation.AutomationProperties.SetName(toggle, action + ": " + Convert.ToString(heading.ToolTip));
+                        string accessibleCaption = _mainHeaderMountedGroups.Contains(group)
+                            ? System.Windows.Automation.AutomationProperties.GetName(heading) : heading.Text;
+                        System.Windows.Automation.AutomationProperties.SetName(toggle, action + ": " + accessibleCaption);
                     };
                     section.Loaded += delegate { updateGroupControl(); };
                     section.Expanded += delegate { updateGroupControl(); };
@@ -8512,6 +8514,7 @@ namespace AppShelf
                             heading.Text = group;
                             heading.TextWrapping = TextWrapping.NoWrap;
                             heading.TextTrimming = TextTrimming.CharacterEllipsis;
+                            heading.ToolTip = fullCaption;
                             headerPanel.ToolTip = fullCaption;
                             System.Windows.Automation.AutomationProperties.SetName(heading, fullCaption);
                             TextBlock dockedCount = Text(inGroup.ToString(System.Globalization.CultureInfo.CurrentCulture),
