@@ -8595,16 +8595,34 @@ namespace AppShelf
             };
             DockPanel.SetDock(actions, Dock.Bottom);
             root.Children.Add(actions);
-            Button license = ActionButton(UiLanguage.T("Лицензия", "License"), false);
+            Func<string, string, string, Button> linkButton = delegate(string tag, string label, string vector)
+            {
+                Button button = ActionButton(label, false);
+                button.Tag = tag;
+                System.Windows.Automation.AutomationProperties.SetName(button, label);
+                StackPanel content = new StackPanel { Orientation = Orientation.Horizontal };
+                content.Children.Add(new System.Windows.Shapes.Path
+                {
+                    Data = Geometry.Parse(vector), Width = 15, Height = 15, Stretch = Stretch.Uniform,
+                    Stroke = WhiteBrush, StrokeThickness = 1.6, StrokeLineJoin = PenLineJoin.Round,
+                    StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0)
+                });
+                content.Children.Add(Text(label, 12, WhiteBrush));
+                button.Content = content;
+                return button;
+            };
+            Button license = linkButton("AboutLicense", UiLanguage.T("Лицензия", "License"),
+                "M 12,3 V 21 M 6,21 H 18 M 3,7 H 21 M 6,7 L 3,13 A 3,3 0 0 0 9,13 Z M 18,7 L 15,13 A 3,3 0 0 0 21,13 Z");
             license.Click += delegate
             {
-                try { Process.Start(new ProcessStartInfo(
-                    "https://github.com/mishakov1c/app_shelf/blob/main/LICENSE")
+                try { Process.Start(new ProcessStartInfo("https://github.com/mishakov1c/app_shelf/blob/main/LICENSE")
                     { UseShellExecute = true }); }
                 catch (Exception ex) { ShowError(UiLanguage.T("Не удалось открыть лицензию.", "Could not open license."), ex); }
             };
             actions.Children.Add(license);
-            Button repository = ActionButton("GitHub", false);
+            Button repository = linkButton("AboutRepository", "GitHub",
+                "M 9,19 C 4.7,20.4 4.7,16.5 3,16 M 15,22 V 18.2 C 15,17.1 14.6,16.3 14.1,15.9 C 17.1,15.6 20.2,14.4 20.2,9.2 C 20.2,7.8 19.7,6.7 18.9,5.8 C 19,5.4 19.4,4 18.8,2.2 C 18.8,2.2 17.7,1.9 15.2,3.5 C 13.3,3 10.9,3 9,3.5 C 6.5,1.9 5.4,2.2 5.4,2.2 C 4.8,4 5.2,5.4 5.3,5.8 C 4.5,6.7 4,7.8 4,9.2 C 4,14.4 7.1,15.6 10.1,15.9 C 9.7,16.3 9.2,17.2 9.2,18.2 V 22");
             repository.Click += delegate
             {
                 try { Process.Start(new ProcessStartInfo("https://github.com/mishakov1c/app_shelf")
@@ -8613,6 +8631,7 @@ namespace AppShelf
             };
             actions.Children.Add(repository);
             Button close = ActionButton(UiLanguage.T("Закрыть", "Close"), true);
+            close.IsCancel = true;
             close.Click += delegate { dialog.Close(); };
             actions.Children.Add(close);
 
@@ -8630,25 +8649,42 @@ namespace AppShelf
             notesScroll.Content = scrollContent;
             StackPanel header = new StackPanel();
             scrollContent.Children.Add(header);
+            header.HorizontalAlignment = HorizontalAlignment.Stretch;
+            ImageSource brand = FluentUi.BrandImageSource();
+            if (brand != null)
+            {
+                Image logo = new Image
+                {
+                    Source = brand, Width = 54, Height = 54, Stretch = Stretch.Uniform, Tag = "AboutBrand",
+                    HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 7)
+                };
+                System.Windows.Automation.AutomationProperties.SetName(logo, UiLanguage.T("Логотип AppShelf", "AppShelf logo"));
+                header.Children.Add(logo);
+            }
             TextBlock title = Text("AppShelf", 23, WhiteBrush);
             title.FontWeight = FontWeights.Bold;
+            title.TextAlignment = TextAlignment.Center;
             header.Children.Add(title);
             TextBlock number = Text(UiLanguage.T("Версия ", "Version ") + versionText, 14, AccentBrush);
-            number.Margin = new Thickness(0, 8, 0, 10);
+            number.Margin = new Thickness(0, 4, 0, 8);
+            number.TextAlignment = TextAlignment.Center;
             header.Children.Add(number);
             TextBlock description = Text(
                 UiLanguage.T("Панель быстрого запуска приложений с напоминаниями, таймерами и инструментами Windows.", "Quick application launcher with reminders, timers and Windows tools."),
                 12, MutedBrush);
             description.TextWrapping = TextWrapping.Wrap;
+            description.TextAlignment = TextAlignment.Center;
             header.Children.Add(description);
             TextBlock author = Text(UiLanguage.T("Автор: mishakov1c", "Author: mishakov1c"), 12, MutedBrush);
             author.Margin = new Thickness(0, 10, 0, 8);
+            author.TextAlignment = TextAlignment.Center;
             header.Children.Add(author);
             TextBlock licenseNotice = Text(
                 "© 2026 mishakov1c · GNU GPL v3 (GPL-3.0-only).\n" +
                 UiLanguage.T("Программа предоставляется без каких-либо гарантий. Полный текст — «Лицензия».", "This program is provided without warranty. See License for the full text."),
                 11, MutedBrush);
             licenseNotice.TextWrapping = TextWrapping.Wrap;
+            licenseNotice.TextAlignment = TextAlignment.Center;
             licenseNotice.Margin = new Thickness(0, 0, 0, 12);
             header.Children.Add(licenseNotice);
 
@@ -8677,6 +8713,17 @@ namespace AppShelf
                     notesContent.Children.Add(bullet);
                 }
             }
+            Button history = linkButton("AboutHistory", UiLanguage.T("Полная история изменений", "Full change history"),
+                "M 3,12 A 9,9 0 1 0 5.6,5.6 L 3,8 M 3,3 V 8 H 8 M 12,7 V 12 L 15,14");
+            history.HorizontalAlignment = HorizontalAlignment.Left;
+            history.Margin = new Thickness(0, 6, 0, 0);
+            history.Click += delegate
+            {
+                try { Process.Start(new ProcessStartInfo("https://github.com/mishakov1c/app_shelf/blob/main/CHANGELOG.md")
+                    { UseShellExecute = true }); }
+                catch (Exception ex) { ShowError(UiLanguage.T("Не удалось открыть историю изменений.", "Could not open change history."), ex); }
+            };
+            notesContent.Children.Add(history);
             dialog.ShowDialog();
         }
 

@@ -34,6 +34,11 @@ try {
             $anchor = 'Process.Start(new ProcessStartInfo("https://github.com/mishakov1c/app_shelf")'
             if (-not $text.Contains($anchor)) { throw 'Repository launch boundary missing.' }
             $text = $text.Replace($anchor, 'Package6Tests.OpenLink(new ProcessStartInfo("https://github.com/mishakov1c/app_shelf")')
+            foreach ($relative in @('LICENSE', 'CHANGELOG.md')) {
+                $anchor = 'Process.Start(new ProcessStartInfo("https://github.com/mishakov1c/app_shelf/blob/main/' + $relative + '")'
+                if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw "About launch boundary missing: $relative" }
+                $text = $text.Replace($anchor, $anchor.Replace('Process.Start(', 'Package6Tests.OpenLink('))
+            }
             $anchor = '            ContextMenu tools = new ContextMenu();'
             if ($text.Split(@($anchor), [StringSplitOptions]::None).Length -ne 2) { throw 'Overflow capture anchor missing.' }
             $text = $text.Replace($anchor, $anchor + ' Package6Tests.ToolsMenu = tools;')
@@ -4539,8 +4544,16 @@ public static class Package6Tests
                     }
                     Assert(notesLookup.Invoke(null, new object[] { "0.0.0" }) == null,
                         "Outdated release notes must not appear after a version bump");
-                    Inside(ButtonNamed(d, "GitHub"), (FrameworkElement)d.Content, "GitHub"); Inside(ButtonNamed(d, "Закрыть"), (FrameworkElement)d.Content, "Close");
-                    link = null; Click(ButtonNamed(d, "GitHub")); Assert(link != null && link.FileName == "https://github.com/mishakov1c/app_shelf" && link.UseShellExecute, "Repository launch incorrect");
+                    Image logo = Controls<Image>(d).Find(image => Object.Equals(image.Tag, "AboutBrand"));
+                    Assert(logo != null && Object.ReferenceEquals(logo.Source, FluentUi.BrandImageSource()) &&
+                        logo.HorizontalAlignment == HorizontalAlignment.Center, "About must use the embedded AppShelf logo");
+                    Assert(Controls<TextBlock>(d).Exists(t => t.Text.Contains("GPL-3.0-only") &&
+                        t.Text.Contains("без каких-либо гарантий")), "Legal notice missing");
+                    Button repository = ButtonWithTag(d, "AboutRepository");
+                    Inside(repository, (FrameworkElement)d.Content, "GitHub"); Inside(ButtonNamed(d, "Закрыть"), (FrameworkElement)d.Content, "Close");
+                    link = null; Click(repository); Assert(link != null && link.FileName == "https://github.com/mishakov1c/app_shelf" && link.UseShellExecute, "Repository launch incorrect");
+                    link = null; Click(ButtonWithTag(d, "AboutLicense")); Assert(link != null && link.FileName == "https://github.com/mishakov1c/app_shelf/blob/main/LICENSE" && link.UseShellExecute, "License launch incorrect");
+                    link = null; Click(ButtonWithTag(d, "AboutHistory")); Assert(link != null && link.FileName == "https://github.com/mishakov1c/app_shelf/blob/main/CHANGELOG.md" && link.UseShellExecute, "Complete history launch incorrect");
                     Click(ButtonNamed(d, "Закрыть")); Assert(!d.IsVisible, "Close button failed");
                 }; Call(w, "ShowAboutWindow");
             } finally { w.Close(); }
@@ -5280,7 +5293,8 @@ public static class Package6Tests
     $options.GenerateInMemory = $true
     $options.TreatWarningsAsErrors = $true
     $diskMark = Join-Path $root 'Assets\YandexDisk.png'
-    $options.CompilerOptions = '/resource:"' + $diskMark + '",AppShelf.YandexDisk.png'
+    $brand = Join-Path $root 'Assets\AppShelf.png'
+    $options.CompilerOptions = '/resource:"' + $diskMark + '",AppShelf.YandexDisk.png /resource:"' + $brand + '",AppShelf.Brand.png'
     $framework = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
     foreach ($ref in @('System.dll','System.Core.dll','System.Runtime.Serialization.dll','System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','System.Xml.dll','System.Xaml.dll','WPF\WindowsBase.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll','WPF\UIAutomationProvider.dll','WPF\UIAutomationTypes.dll')) { [void]$options.ReferencedAssemblies.Add((Join-Path $framework $ref)) }
     $result = $provider.CompileAssemblyFromSource($options, [string[]]$sources)
