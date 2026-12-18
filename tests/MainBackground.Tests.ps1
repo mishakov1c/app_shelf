@@ -210,6 +210,9 @@ public static class BackgroundTests
         }
         Assert(mute.Background == Brushes.Transparent && mute.BorderThickness == new Thickness(0),
             "Notification mute must use the shared backdrop");
+        FrameworkElement ink = (FrameworkElement)mute.Content;
+        Assert((ink.Effect != null) == (percent < 65),
+            "Readability effect must follow only low opacity and not change the backdrop");
         Assert(FluentUi.Surface.Opacity == 1 && FluentUi.SurfaceRaised.Opacity == 1,
             "Panel preview changed a shared brush");
     }
@@ -573,12 +576,40 @@ public static class BackgroundTests
                 Assert(bg[0] >= 230 && bg[1] >= 230 && bg[2] >= 230 &&
                     Math.Abs(footer.Background.Opacity - .05) < .0001 && Load().BottomPanelOpacity == 5,
                     "Bright artwork or a stored near-zero background alpha was overridden");
-                Color foreground = ((SolidColorBrush)((TextBlock)timers.Content).Foreground).Color;
+                TextBlock timerInk = (TextBlock)timers.Content;
+                var halo = timerInk.Effect as System.Windows.Media.Effects.DropShadowEffect;
+                Assert(halo != null && halo.ShadowDepth == 0 && halo.BlurRadius <= 3,
+                    "Low alpha brightness protection must apply only a small halo to text");
+                Color foreground = ((SolidColorBrush)timerInk.Foreground).Color;
                 double f = Luminance(foreground), b = Luminance(Color.FromRgb(bg[2], bg[1], bg[0]));
                 double contrast = (Math.Max(f,b)+.05) / (Math.Min(f,b)+.05);
                 Console.WriteLine("Main footer nominal foreground contrast over bright wallpaper at five-percent alpha: " +
                     contrast.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
                 MainUiProof(visual, "main-footer-bright-five-percent");
+                Point ink = timerInk.TranslatePoint(new Point(0, 0), visual);
+                int x = Math.Max(0, (int)Math.Floor(ink.X) - 2), y = Math.Max(0, (int)Math.Floor(ink.Y) - 2);
+                int width = Math.Min(rendered.PixelWidth - x, (int)Math.Ceiling(timerInk.ActualWidth) + 4);
+                int height = Math.Min(rendered.PixelHeight - y, (int)Math.Ceiling(timerInk.ActualHeight) + 4);
+                var inkRect = new Int32Rect(x, y, width, height);
+                int stride = width * 4;
+                byte[] withHalo = new byte[stride * height], noHalo = new byte[stride * height];
+                rendered.CopyPixels(inkRect, withHalo, stride, 0);
+                timerInk.Effect = null; Drain();
+                RenderMainUi(visual).CopyPixels(inkRect, noHalo, stride, 0);
+                MainUiProof(visual, "main-footer-bright-reference-no-halo");
+                timerInk.ClearValue(UIElement.EffectProperty); Drain();
+                int darker = 0;
+                for (int i = 0; i < withHalo.Length; i += 4)
+                    if (noHalo[i + 1] - withHalo[i + 1] >= 25) darker++;
+                Assert(darker >= 8 && ((SolidColorBrush)timerInk.Foreground).Color == foreground &&
+                    Math.Abs(footer.Background.Opacity - .05) < .0001 && Load().BottomPanelOpacity == 5,
+                    "Halo failed to add rendered edge contrast without changing text color or saved opacity");
+                Console.WriteLine("Bright wallpaper: readable dark halo is present at " + darker + " rendered pixels");
+                typeof(MainWindow).GetMethod("ApplyPanelOpacity", Private).Invoke(w, new object[] { (int?)88 });
+                Drain();
+                Assert(timerInk.Effect == null && ((SolidColorBrush)timerInk.Foreground).Color == foreground &&
+                    Math.Abs(footer.Background.Opacity - .88) < .0001 && Load().BottomPanelOpacity == 5,
+                    "Normal opacity leaves the foreground unchanged and does not save the preview");
             } finally { w.Close(); }
         });
         Case("ordinary wallpaper remains sharp and appearance has only the existing controls", delegate {

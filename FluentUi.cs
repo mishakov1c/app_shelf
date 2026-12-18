@@ -2186,7 +2186,32 @@ namespace AppShelf
         }
 
         private static ControlTemplate mainFooterButtonTemplate, mainFooterStretchButtonTemplate;
-        private static Style mainFooterPlateStyle;
+        private static Style mainFooterPlateStyle, mainFooterTextHalo, mainFooterIconHalo;
+
+        internal static void ApplyMainFooterReadability(FrameworkElement footerRow, bool subduedBackdrop)
+        {
+            Type text = typeof(TextBlock), icon = typeof(System.Windows.Shapes.Path);
+            ResourceDictionary local = footerRow.Resources;
+            if (!subduedBackdrop)
+            {
+                if (local.Contains(text)) local.Remove(text);
+                if (local.Contains(icon)) local.Remove(icon);
+                return;
+            }
+            if (mainFooterTextHalo == null)
+            {
+                // A small zero-offset halo follows only ink, not any surface or popup.
+                var halo = new System.Windows.Media.Effects.DropShadowEffect
+                { Color = Colors.Black, BlurRadius = 2.5, ShadowDepth = 0, Opacity = 1 };
+                halo.Freeze();
+                mainFooterTextHalo = new Style(text);
+                mainFooterTextHalo.Setters.Add(new Setter(UIElement.EffectProperty, halo));
+                mainFooterIconHalo = new Style(icon);
+                mainFooterIconHalo.Setters.Add(new Setter(UIElement.EffectProperty, halo));
+            }
+            if (!local.Contains(text)) local.Add(text, mainFooterTextHalo);
+            if (!local.Contains(icon)) local.Add(icon, mainFooterIconHalo);
+        }
 
         internal static void ApplyMainFooterButton(Button button, bool stretchContent = false)
         {

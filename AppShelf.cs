@@ -3844,6 +3844,7 @@ namespace AppShelf
         private Border _monitorBorder;
         private StackPanel _bottomPanelLayout;
         private AdaptiveFooterStrip _bottomCompactItems;
+        private DockPanel _bottomIndicatorRow;
         private Border _weatherChip;
         private Border _pomodoroChip;
         private Border _countdownChip;
@@ -4226,7 +4227,9 @@ namespace AppShelf
                 _panelAddButton.Background = PanelBackdrop(AccentBrush, 84 + opacity * 0.16);
             if (_panelMoreButton != null) _panelMoreButton.Background = _panelButtonBackdrop;
             if (_panelSearchButton != null) _panelSearchButton.Background = _panelButtonBackdrop;
-            // Individual footer plates do not paint over the shared footer background.
+            // Individual plates do not paint over the shared footer background.
+            // Keep text legible at low contrast without overriding that background.
+            if (_bottomIndicatorRow != null) FluentUi.ApplyMainFooterReadability(_bottomIndicatorRow, opacity < 65);
             if (_pluginWidgets != null)
             {
                 _pluginWidgets.ApplyIndicatorBackground(_panelPluginBackdrop, _panelPluginButtonBackdrop);
@@ -5954,6 +5957,8 @@ namespace AppShelf
             // compact slot before measuring the adaptive strip, so it stays
             // accessible when other indicators overflow.
             DockPanel footerRow = new DockPanel { LastChildFill = true };
+            _bottomIndicatorRow = footerRow;
+            FluentUi.ApplyMainFooterReadability(footerRow, NormalizeBottomPanelOpacity(_config.BottomPanelOpacity) < 65);
             _footerMuteButton = ActionButton("", false);
             FluentUi.ApplyMainFooterButton(_footerMuteButton);
             _footerMuteButton.Tag = "NotificationMute";
