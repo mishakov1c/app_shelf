@@ -3478,12 +3478,21 @@ public static class Package6Tests
                         return Object.Equals(block.Tag, "PluginState:example.hello");
                     });
                     Assert(process != null && process.Text == "Состояние процесса: Остановлен", "Disabled process state missing");
+                    var disclosures = Controls<Expander>(manager);
+                    Assert(disclosures.Count > 0 && disclosures.All(expander => !expander.IsExpanded), "Technical details are not collapsed by default");
+                    foreach (Expander expander in disclosures) expander.IsExpanded = true;
+                    Drain();
                     Assert(Controls<TextBlock>(manager).Exists(delegate(TextBlock block) {
                         return block.Text == "Возможности: собственные окна, виджеты";
                     }), "Capability not localized");
-                    Button disabledPlacement = Controls<Button>(manager).Find(button => Object.Equals(button.Tag, "PluginAddIndicator:example.hello"));
+                    Button more = ButtonWithTag(manager, "PluginActions:example.hello");
+                    Click(more); Drain();
+                    Assert(more.ContextMenu != null && more.ContextMenu.IsOpen, "Plugin action menu did not open");
+                    var beforeItems = more.ContextMenu.Items.OfType<MenuItem>();
+                    MenuItem disabledPlacement = beforeItems.FirstOrDefault(item => Object.Equals(item.Tag, "PluginAddIndicator:example.hello"));
                     Assert(disabledPlacement != null && !disabledPlacement.IsEnabled, "Disabled plugin offers widget placement");
-                    Assert(Controls<Button>(manager).Exists(button => Object.Equals(button.Tag, "PluginCheckUpdate:example.hello")), "GitHub check missing for declared source");
+                    Assert(beforeItems.Any(item => Object.Equals(item.Tag, "PluginCheckUpdate:example.hello")), "GitHub check missing for declared source");
+                    more.ContextMenu.IsOpen = false; Drain();
                     good.IsChecked = true;
                     good.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
                     // The enabled flag can reach disk before the manager refreshes its controls.
@@ -3502,11 +3511,17 @@ public static class Package6Tests
                         if (plugin.Id == "example.hello") enabled = plugin.Enabled;
                     Assert(enabled, "UI toggle did not persist enabled state");
                     Assert(commandButton != null && commandButton.IsEnabled, "Command button did not become enabled after the UI toggle");
-                    Button placeIndicator = Controls<Button>(manager).Find(button => Object.Equals(button.Tag, "PluginAddIndicator:example.hello"));
-                    Button placeWidget = Controls<Button>(manager).Find(button => Object.Equals(button.Tag, "PluginAddWidget:example.hello"));
-                    Assert(placeIndicator != null && placeWidget != null && placeIndicator.IsEnabled && placeWidget.IsEnabled, "Placement buttons missing");
-                    Click(placeIndicator); Assert(placements == 1 && chosenIndicator && placementId == "example.hello", "Wrong indicator route");
-                    Click(placeWidget); Assert(placements == 2 && !chosenIndicator && placementId == "example.hello", "Wrong widget route");
+                    more = ButtonWithTag(manager, "PluginActions:example.hello");
+                    Click(more); Drain();
+                    var afterItems = more.ContextMenu.Items.OfType<MenuItem>();
+                    MenuItem placeIndicator = afterItems.FirstOrDefault(item => Object.Equals(item.Tag, "PluginAddIndicator:example.hello"));
+                    MenuItem placeWidget = afterItems.FirstOrDefault(item => Object.Equals(item.Tag, "PluginAddWidget:example.hello"));
+                    Assert(placeIndicator != null && placeWidget != null && placeIndicator.IsEnabled && placeWidget.IsEnabled, "Placement actions missing");
+                    placeIndicator.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    Assert(placements == 1 && chosenIndicator && placementId == "example.hello", "Wrong indicator route");
+                    placeWidget.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    Assert(placements == 2 && !chosenIndicator && placementId == "example.hello", "Wrong widget route");
+                    more.ContextMenu.IsOpen = false; Drain();
                     CheckBox refreshed = Controls<CheckBox>(manager).Find(delegate(CheckBox check) {
                         return Object.Equals(check.Tag, "PluginEnabled:example.hello");
                     });
