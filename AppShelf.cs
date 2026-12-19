@@ -1262,6 +1262,8 @@ namespace AppShelf
             copy.BackgroundRotation = BackgroundRotationSettings.Normalize(BackgroundRotation);
             copy.Groups = new List<string>(Groups);
             copy.MainHeaderGroups = MainHeaderGroups == null ? null : new List<string>(MainHeaderGroups);
+            copy.MainHeaderWidths = MainHeaderWidths == null ? null :
+                new Dictionary<string, double>(MainHeaderWidths, StringComparer.OrdinalIgnoreCase);
             copy.GroupAlignmentOverrides = GroupAlignmentOverrides == null ? null :
                 new Dictionary<string, string>(GroupAlignmentOverrides, StringComparer.OrdinalIgnoreCase);
             copy.GroupZoneOverrides = GroupZoneOverrides == null ? null :
@@ -1322,6 +1324,7 @@ namespace AppShelf
         [DataMember(Name = "canvasPositions", EmitDefaultValue = false)]
         public Dictionary<string, FreeCanvasRect> CanvasPositions;
         [DataMember(Name = "mainHeaderGroups", EmitDefaultValue = false)] public List<string> MainHeaderGroups;
+        [DataMember(Name = "mainHeaderWidths", EmitDefaultValue = false)] public Dictionary<string, double> MainHeaderWidths;
 
         [DataMember(Name = "canvasMonitorPositions", EmitDefaultValue = false)]
         public Dictionary<string, Dictionary<string, FreeCanvasRect>> CanvasMonitorPositions;
@@ -4982,6 +4985,11 @@ namespace AppShelf
         private Grid _mainHeaderSearchReservation;
         private StackPanel _mainHeaderGroupHost;
         private const double MainHeaderGroupGap = 8;
+        private const double MinimumMainHeaderGroupWidth = 220;
+        private const string MainHeaderGroupDragFormat = "AppShelf.InternalMainHeaderGroup";
+        private string _mainHeaderDragSource;
+        private readonly Dictionary<string, Border> _mainHeaderCards =
+            new Dictionary<string, Border>(StringComparer.OrdinalIgnoreCase);
         private readonly List<double> _mainHeaderRequestedWidths = new List<double>();
         private readonly HashSet<string> _mainHeaderMountedGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private bool _mainHeaderLayoutQueued, _mainHeaderSuspended;
@@ -8107,6 +8115,151 @@ namespace AppShelf
             }), DispatcherPriority.Loaded);
         }
 
+        private double MainHeaderGroupWidth(string group, double defaultWidth)
+        {
+            double width;
+            if (_config.MainHeaderWidths != null && _config.MainHeaderWidths.TryGetValue(group, out width) &&
+                HeaderBandRect.Finite(width) && width >= MinimumMainHeaderGroupWidth && width <= 4096) return width;
+            return Math.Max(MinimumMainHeaderGroupWidth, defaultWidth);
+        }
+
+        private bool CanEditMainHeaderGroup(string group)
+        {
+            return _canSave && !_mainHeaderSuspended && _fullscreenRestore == null &&
+                _mainHeaderCards.ContainsKey(group) && (_search == null || String.IsNullOrWhiteSpace(_search.Text));
+        }
+
+        private void OrderMainHeaderCards()
+        {
+            if (_mainHeaderGroupHost == null || _config.MainHeaderGroups == null) return;
+            int position = 0;
+            foreach (string group in _config.MainHeaderGroups)
+            {
+                Border card;
+                if (group == null || !_mainHeaderCards.TryGetValue(group, out card)) continue;
+                int current = _mainHeaderGroupHost.Children.IndexOf(card);
+                if (current < position) continue;
+                if (current != position)
+                {
+                    _mainHeaderGroupHost.Children.RemoveAt(current);
+                    _mainHeaderGroupHost.Children.Insert(position, card);
+                }
+                position++;
+            }
+        }
+
+        private bool MoveMainHeaderGroup(string source, string target, bool after)
+        {
+            if (String.IsNullOrEmpty(source) || String.IsNullOrEmpty(target) ||
+                String.Equals(source, target, StringComparison.OrdinalIgnoreCase) ||
+                !CanEditMainHeaderGroup(source) || !CanEditMainHeaderGroup(target) ||
+                _config.MainHeaderGroups == null) return false;
+            AppConfig pending = _config.Copy();
+            List<string> order = pending.MainHeaderGroups;
+            int sourceIndex = order.FindIndex(item => String.Equals(item, source, StringComparison.OrdinalIgnoreCase));
+            if (sourceIndex < 0) return false;
+            string canonical = order[sourceIndex];
+            order.RemoveAt(sourceIndex);
+            int targetIndex = order.FindIndex(item => String.Equals(item, target, StringComparison.OrdinalIgnoreCase));
+            if (targetIndex < 0) return false;
+            int position = targetIndex + (after ? 1 : 0);
+            if (position == sourceIndex) return false;
+            order.Insert(position, canonical);
+            if (!SaveConfigChanges(pending)) return false;
+            OrderMainHeaderCards();
+            return true;
+        }
+
+        private bool FitsMainHeaderResize(string group, double width)
+        {
+            if (!CanEditMainHeaderGroup(group) || !HeaderBandRect.Finite(width) ||
+                width < MinimumMainHeaderGroupWidth || width > 4096) return false;
+            double otherWidths = Math.Max(0, _mainHeaderCards.Count - 1) * MainHeaderGroupGap;
+            foreach (KeyValuePair<string, Border> item in _mainHeaderCards)
+                if (!String.Equals(item.Key, group, StringComparison.OrdinalIgnoreCase)) otherWidths += item.Value.Width;
+            return CanMountMainHeaderGroup(otherWidths, width);
+        }
+
+        private void AttachMainHeaderGestures(string group, Border card, DockPanel title)
+        {
+            title.Cursor = Cursors.SizeWE;
+            card.AllowDrop = true;
+            DragEventHandler inspect = delegate(object sender, DragEventArgs e)
+            {
+                if (!e.Data.GetDataPresent(MainHeaderGroupDragFormat, false)) return;
+                e.Handled = true;
+                e.Effects = DragDropEffects.None;
+                string source = e.Data.GetData(MainHeaderGroupDragFormat, false) as string;
+                if (String.IsNullOrEmpty(source) || !String.Equals(source, _mainHeaderDragSource, StringComparison.OrdinalIgnoreCase) ||
+                    !CanEditMainHeaderGroup(source) || !CanEditMainHeaderGroup(group) ||
+                    String.Equals(source, group, StringComparison.OrdinalIgnoreCase)) return;
+                bool after = e.GetPosition(card).X >= card.ActualWidth / 2d;
+                if (e.RoutedEvent != DragDrop.DropEvent || MoveMainHeaderGroup(source, group, after))
+                    e.Effects = DragDropEffects.Move;
+            };
+            card.DragOver += inspect;
+            card.Drop += inspect;
+
+            var handle = new System.Windows.Controls.Primitives.Thumb
+            {
+                Width = 16, Height = 18, Focusable = false, Cursor = Cursors.SizeWE,
+                Margin = new Thickness(3, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Top,
+                ToolTip = UiLanguage.T("Изменить ширину верхней группы", "Resize the upper group")
+            };
+            handle.Tag = "MainHeaderGroupResize";
+            System.Windows.Automation.AutomationProperties.SetName(handle, Convert.ToString(handle.ToolTip));
+            var hit = new FrameworkElementFactory(typeof(Border));
+            hit.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            var mark = new FrameworkElementFactory(typeof(TextBlock));
+            mark.SetValue(TextBlock.TextProperty, "↔");
+            mark.SetValue(TextBlock.ForegroundProperty, MutedBrush);
+            mark.SetValue(TextBlock.FontSizeProperty, 12d);
+            mark.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Center);
+            hit.AppendChild(mark);
+            handle.Template = new ControlTemplate(typeof(System.Windows.Controls.Primitives.Thumb)) { VisualTree = hit };
+            DockPanel.SetDock(handle, Dock.Right);
+            title.Children.Insert(0, handle);
+            double initial = 0, candidate = 0;
+            bool active = false, allowed = false;
+            Action updateHandle = delegate { handle.Opacity = title.IsMouseOver || active ? 1 : 0; };
+            handle.Opacity = 0;
+            title.MouseEnter += delegate { updateHandle(); };
+            title.MouseLeave += delegate { updateHandle(); };
+            handle.DragStarted += delegate
+            {
+                active = CanEditMainHeaderGroup(group);
+                if (!active) return;
+                initial = candidate = card.Width;
+
+                allowed = false;
+                updateHandle();
+            };
+            handle.DragDelta += delegate(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+            {
+                if (!active) return;
+                // The Thumb can report displacement from its starting point
+                // on each callback. Keep the actual row stationary until drop.
+                candidate = Math.Max(MinimumMainHeaderGroupWidth, Math.Round(initial + e.HorizontalChange));
+                allowed = FitsMainHeaderResize(group, candidate);
+            };
+            handle.DragCompleted += delegate(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+            {
+                if (!active) return;
+                active = false;
+                updateHandle();
+                if (e.Canceled || !allowed || !FitsMainHeaderResize(group, candidate) ||
+                    Math.Abs(candidate - initial) < 0.5)
+                { card.Width = initial; return; }
+                AppConfig pending = _config.Copy();
+                if (pending.MainHeaderWidths == null)
+                    pending.MainHeaderWidths = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                pending.MainHeaderWidths[group] = candidate;
+                if (SaveConfigChanges(pending)) RenderTiles();
+                else card.Width = initial;
+            };
+        }
+
         private void SetMainHeaderGroup(string group)
         {
             if (!_canSave || _fullscreenRestore != null ||
@@ -8158,6 +8311,7 @@ namespace AppShelf
             _groupLayoutCards.Clear();
             _mainHeaderRequestedWidths.Clear();
             _mainHeaderMountedGroups.Clear();
+            _mainHeaderCards.Clear();
             if (_mainHeaderGroupHost != null) _mainHeaderGroupHost.Children.Clear();
             double headerGroupUsed = 0;
             _freeLayoutGrid = null;
@@ -8410,6 +8564,15 @@ namespace AppShelf
                         Point canvasDragStart = new Point();
                         headerPanel.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
                         {
+                            if (_mainHeaderMountedGroups.Contains(selectedGroup))
+                            {
+                                DependencyObject pointerNode = e.OriginalSource as DependencyObject;
+                                while (pointerNode != null && !Object.ReferenceEquals(pointerNode, headerPanel))
+                                {
+                                    if (pointerNode is System.Windows.Controls.Primitives.Thumb) return;
+                                    pointerNode = FindVisualAncestor(pointerNode);
+                                }
+                            }
                             if (!FluentUi.IsFreeGroupHeaderSource(headerPanel, e.OriginalSource)) return;
                             _groupDragStart = e.GetPosition(this);
                             if (_canvasBoard != null) canvasDragStart = e.GetPosition(_canvasBoard);
@@ -8440,7 +8603,19 @@ namespace AppShelf
                                 Math.Abs(current.Y - _groupDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
                             _groupDragCandidate = null;
                             if (headerPanel.IsMouseCaptured) headerPanel.ReleaseMouseCapture();
-                            if (!_canSave || _mainHeaderMountedGroups.Contains(selectedGroup) || (canvasMode && !CanEditCanvas())) return;
+                            if (_mainHeaderMountedGroups.Contains(selectedGroup))
+                            {
+                                if (!CanEditMainHeaderGroup(selectedGroup)) return;
+                                _groupDragInProgress = true;
+                                _mainHeaderDragSource = selectedGroup;
+                                try { DragDrop.DoDragDrop(headerPanel, new DataObject(MainHeaderGroupDragFormat, selectedGroup), DragDropEffects.Move); }
+                                catch (Exception ex)
+                                { ShowError(UiLanguage.T("Не удалось переместить верхнюю группу.", "Could not move the upper group."), ex); }
+                                finally { _mainHeaderDragSource = null; _groupDragInProgress = false; }
+                                e.Handled = true;
+                                return;
+                            }
+                            if (!_canSave || (canvasMode && !CanEditCanvas())) return;
                             _groupDragInProgress = true;
                             try
                             {
@@ -8504,7 +8679,7 @@ namespace AppShelf
                         int columns = (int)Math.Ceiling(NaturalGroupWidth(inGroup, 400) / _canvasBoard.CellStep);
                         FreeCanvasRect saved = CanvasPosition(key);
                         bool selected = !ignoreSearch && group.Length != 0 && IsMainHeaderGroup(group);
-                        double width = Math.Max(220, (saved == null ? columns : saved.Width) * _canvasBoard.CellStep);
+                        double width = MainHeaderGroupWidth(group, (saved == null ? columns : saved.Width) * _canvasBoard.CellStep);
                         if (selected) _mainHeaderRequestedWidths.Add(width);
                         if (selected && CanMountMainHeaderGroup(headerGroupUsed, width))
                         {
@@ -8531,7 +8706,8 @@ namespace AppShelf
                             groupCard.Margin = new Thickness(0, 0, MainHeaderGroupGap, 0);
                             _mainHeaderGroupHost.Children.Add(groupCard);
                             _mainHeaderMountedGroups.Add(group);
-                            headerPanel.Cursor = Cursors.Arrow;
+                            _mainHeaderCards.Add(group, groupCard);
+                            AttachMainHeaderGestures(group, groupCard, headerPanel);
                             headerGroupUsed += width + MainHeaderGroupGap;
                         }
                         else _canvasBoard.AddCard(key, groupCard, columns, saved);
@@ -8541,6 +8717,7 @@ namespace AppShelf
                     else legacyList.Children.Add(groupCard);
                 }
             }
+            OrderMainHeaderCards();
             if (WidgetsInFreeLayout() && _pluginWidgets != null)
             {
                 if (_canvasBoard != null)
@@ -9262,6 +9439,12 @@ namespace AppShelf
                 for (int i = 0; i < pending.MainHeaderGroups.Count; i++)
                     if (String.Equals(pending.MainHeaderGroups[i], name, StringComparison.OrdinalIgnoreCase))
                         pending.MainHeaderGroups[i] = newName;
+            double headerWidth;
+            if (pending.MainHeaderWidths != null && pending.MainHeaderWidths.TryGetValue(name, out headerWidth))
+            {
+                pending.MainHeaderWidths.Remove(name);
+                pending.MainHeaderWidths[newName] = headerWidth;
+            }
             for (int i = 0; i < pending.Groups.Count; i++)
                 if (String.Equals(pending.Groups[i], name, StringComparison.OrdinalIgnoreCase))
                     pending.Groups[i] = newName;
@@ -9316,6 +9499,11 @@ namespace AppShelf
             {
                 pending.MainHeaderGroups.RemoveAll(group => String.Equals(group, name, StringComparison.OrdinalIgnoreCase));
                 if (pending.MainHeaderGroups.Count == 0) pending.MainHeaderGroups = null;
+            }
+            if (pending.MainHeaderWidths != null)
+            {
+                pending.MainHeaderWidths.Remove(name);
+                if (pending.MainHeaderWidths.Count == 0) pending.MainHeaderWidths = null;
             }
             pending.Groups.RemoveAll(delegate(string group)
             { return String.Equals(group, name, StringComparison.OrdinalIgnoreCase); });
