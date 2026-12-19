@@ -1012,7 +1012,7 @@ namespace AppShelf
                     catch
                     {
                         if (resumePrevious != null && PriorCatalogPairVerified(target, data, older, repository, currentVersion, oldCode, verifiedData))
-                            try { resumePrevious(expectedId); } catch (Exception error) { ConfigStore.Log(error); }
+                            try { resumePrevious(expectedId); } catch (Exception error) { System.Diagnostics.Trace.TraceWarning("Catalog rollback recovery: " + error.GetType().Name); }
                         throw;
                     }
                 }
@@ -1051,7 +1051,7 @@ namespace AppShelf
                     return DataFingerprint(data) == dataHash;
                 }
             }
-            catch (Exception error) { ConfigStore.Log(error); return false; }
+            catch (Exception error) { System.Diagnostics.Trace.TraceWarning("Catalog rollback recovery: " + error.GetType().Name); return false; }
         }
 
         private void RecoverCatalogDowngrade(UpdateJournal journal, string marker)
@@ -1137,9 +1137,9 @@ namespace AppShelf
                     RollbackDirectoryPresent(candidateData) && DataFingerprint(candidateData) == journal.NewData))
                     DeleteTransactionTree(tx);
             }
-            catch (IOException error) { ConfigStore.Log(error); }
-            catch (UnauthorizedAccessException error) { ConfigStore.Log(error); }
-            catch (InvalidDataException error) { ConfigStore.Log(error); }
+            catch (IOException error) { System.Diagnostics.Trace.TraceWarning("Catalog rollback recovery: " + error.GetType().Name); }
+            catch (UnauthorizedAccessException error) { System.Diagnostics.Trace.TraceWarning("Catalog rollback recovery: " + error.GetType().Name); }
+            catch (InvalidDataException error) { System.Diagnostics.Trace.TraceWarning("Catalog rollback recovery: " + error.GetType().Name); }
         }
 
         private sealed class EmptyReservation : IDisposable { public void Dispose() { } }
