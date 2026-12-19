@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.36.0",
+      "body": "### Русский\r\n- В свободном размещении откройте меню заголовка группы и выберите «Привязка группы». Можно сохранить отступ снизу при F11 и отдельно закрепить группу слева или справа.\r\n- В быстрых настройках можно переключаться между общей раскладкой и своей для каждого экрана. Старые позиции сохраняются. Поиск открывается по кнопке с лупой и закрывается по Esc.\r\n- В личных списках можно указывать количество, менять порядок и отмечать покупки без интернета. Для обмена через Облако Mail.ru нужен совместимый PocketHub. Обмен между разными аккаунтами пока недоступен.\r\n- В дневнике тренировок можно задать повторы и вес для каждого подхода. В табате видны текущее и следующее упражнения.\r\n- Прогноз MET Norway сохраняет время последнего подтверждения сервером. Исправлена обработка ошибок записи напоминаний через WebDAV.\r\n\r\n### English\r\n- In free placement mode, open the group header menu and choose Group anchors. Keep a bottom margin in fullscreen mode and anchor the group to the left or right edge independently.\r\n- Switch between shared and per-display layouts in quick settings. Existing positions are preserved. Open search with the magnifying glass and close it with Esc.\r\n- Personal lists support quantities, manual sorting and checking off items offline. Sync through Mail.ru Cloud requires a compatible version of PocketHub. Sharing across accounts is not available yet.\r\n- Set reps and weight for each set in the workout journal. Tabata shows the current and upcoming exercises.\r\n- MET Norway forecasts retain their last server confirmation time. WebDAV write errors during reminder sync are now handled more reliably.",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2390528,
+          "digest": "sha256:8f8ea38fb121a48afb90436919cc3c880eacb38f480edcb88ca3262c99ee4019",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23679,
+          "digest": "sha256:755dfe78ce086cd9a4bb588275c796971d1b3e92f2014bc52660bb04d18cb8da",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21079,
+          "digest": "sha256:aab62d412cf80b1115126c5fd06cb21322fa74033a33c6ba18bc189168528378",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.36.0/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0-beta.23",
       "body": "- В свободном размещении откройте меню заголовка группы и выберите «Привязка группы». Для нижнего ряда укажите «По вертикали» → «Снизу». При переходе в F11 группы сохранят отступ от нижней панели, если на экране хватает места. По горизонтали можно отдельно выбрать левый или правый край.\r\n- В быстрых настройках можно переключаться между общей раскладкой и своей для этого экрана. Сохранённая индивидуальная раскладка остаётся доступной. Старые группы сохраняют прежние позиции до выбора привязки.\r\n- Прогноз MET Norway показывает время последнего подтверждения сервером. Повторное чтение из кеша не продлевает срок действия прогноза.\r\n- При синхронизации напоминаний через WebDAV точнее обрабатываются ошибки записи. Приложение подтверждает отправку после сверки содержимого.",
       "draft": false,
