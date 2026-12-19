@@ -1,5 +1,6 @@
 ﻿# Windows PowerShell 5.1 -STA. Independent package audit: isolated storage, no monitors,
 # startup registry writes, audio, live websites, or production Program.Main.
+param([switch]$OccurrencePair)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -eq 'Core' -or $PSVersionTable.PSVersion.Major -ne 5 -or
     [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'Use Windows PowerShell 5.1 -STA.' }
@@ -32,6 +33,11 @@ try {
             }
             $text = $text.Replace($settingsAnchor, 'bool? savedSettings = IndependentAudit.Modal(dialog);')
         }
+        if ($OccurrencePair -and $file -eq 'SqliteReminderStore.cs') {
+            # Freeze only the clock and synthetic client identity. Leave the wire codec intact.
+            $text = $text.Replace('deviceId=Guid.NewGuid().ToString("D");', 'deviceId=IndependentAudit.PairDevice;')
+            $text = $text.Replace('ReminderStore.ToValue(DateTime.Now)', 'ReminderStore.ToValue(IndependentAudit.Now)')
+        }
         if ($file -eq 'Reminders.cs') {
             $text = $text.Replace('DateTime.Now', 'IndependentAudit.Now')
             $pattern = 'MessageBox.Show\(this, UiLanguage\.T\("[^"\r\n]*\\n", "[^"\r\n]*\\n"\) \+ error.Message,\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
@@ -61,7 +67,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AppShelf;
 
-public static class IndependentAudit
+public static partial class IndependentAudit
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static int passed, failed;
@@ -3623,6 +3629,9 @@ public static class IndependentAudit
     }
 }
 '@
+    if ($OccurrencePair) {
+        $sources += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'OccurrencePairProbe.cs'))
+    }
     $options = New-Object CodeDom.Compiler.CompilerParameters
     $options.GenerateInMemory = $true
     $options.TreatWarningsAsErrors = $true
@@ -3633,6 +3642,11 @@ public static class IndependentAudit
     $result = $provider.CompileAssemblyFromSource($options, [string[]]$sources)
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }
     "Audit artifacts: $temp"
-    $result.CompiledAssembly.GetType('IndependentAudit').GetMethod('Run').Invoke($null, @())
+    if ($OccurrencePair) {
+        $result.CompiledAssembly.GetType('IndependentAudit').GetMethod('RunOccurrencePair').Invoke($null, @())
+        Copy-Item -LiteralPath (Join-Path $temp 'windows-occurrences.jsonl') -Destination (Join-Path $env:RUNNER_TEMP 'windows-occurrences.jsonl')
+    } else {
+        $result.CompiledAssembly.GetType('IndependentAudit').GetMethod('Run').Invoke($null, @())
+    }
 }
 finally { $provider.Dispose(); $env:APPSHELF_TEST_DATA = $previous }

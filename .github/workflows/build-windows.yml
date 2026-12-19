@@ -37,6 +37,20 @@ jobs:
             Write-Host "AppShelf candidate: $version, $($executable.Length) bytes, SHA-256 $digest"
           }
 
+      - name: Export synthetic reminder actions for the PocketHub round trip
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\ReminderPanelAudit.Tests.ps1 -OccurrencePair
+          if ($LASTEXITCODE -ne 0) { throw "Windows reminder round trip failed" }
+
+      - name: Upload only the synthetic Windows exchange
+        uses: actions/upload-artifact@v6
+        with:
+          name: AS048-Windows-Wire-${{ github.sha }}
+          path: ${{ runner.temp }}/windows-occurrences.jsonl
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Test adaptive footer capacity (Windows PowerShell 5.1 STA)
         shell: pwsh
         run: |
