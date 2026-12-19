@@ -149,7 +149,7 @@ public static partial class WorkoutJournalProbe
         menu.IsOpen = false;
         Modal(delegate { MenuClick(settings); }, delegate(Window dialog)
         {
-            Button section = Logical<Button>(dialog).Single(x => Object.Equals(x.Tag, "collections"));
+            Button section = SettingsLink(dialog, "collections");
             CheckBox check = Logical<CheckBox>(dialog).Single(x => Object.Equals(x.Tag, "ShowWorkoutJournal"));
             if (!check.IsVisible) Click(section);
             dialog.UpdateLayout();
@@ -647,12 +647,18 @@ public static partial class WorkoutJournalProbe
         Drain();
     }
 
+    private static Button SettingsLink(Window dialog, string key)
+    {
+        return Logical<Button>(dialog).Single(x => x.IsVisible && x.IsEnabled &&
+            (Object.Equals(x.Tag, key) || Object.Equals(x.Tag, "SettingsNav:" + key)));
+    }
+
     private static void SyncPage(Action enter, Action<Window> inspect, bool fromMainMenu = false)
     {
         Modal(enter, delegate(Window page)
         {
             if (fromMainMenu && !Tagged<StackPanel>(page,"Synchronization").IsVisible)
-                Click(Tagged<Button>(page, "sync"));
+                Click(SettingsLink(page, "sync"));
             Drain(); page.UpdateLayout();
             Check(Tagged<Border>(page,"ReminderSyncCard").IsVisible &&
                 Tagged<Border>(page,"WorkoutSyncCard").IsVisible &&

@@ -1869,32 +1869,38 @@ namespace AppShelf
         }
 
         // The configured root is shared by daily, pre-update and pre-restore backups.
-        private bool SelectBackupDirectory(Window owner)
+        private string PickBackupFolder(Window owner, string initial)
         {
             using (Forms.FolderBrowserDialog picker = new Forms.FolderBrowserDialog())
             {
                 picker.Description = UiLanguage.T("Выбери папку для резервных копий AppShelf (можно Dropbox или OneDrive).", "Choose an AppShelf backup folder (Dropbox or OneDrive can be used).");
                 picker.ShowNewFolderButton = true;
-                picker.SelectedPath = !String.IsNullOrWhiteSpace(_config.BackupDirectory) &&
-                    Directory.Exists(_config.BackupDirectory) ? _config.BackupDirectory :
+                picker.SelectedPath = !String.IsNullOrWhiteSpace(initial) &&
+                    Directory.Exists(initial) ? initial :
                     Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-                if (picker.ShowDialog() != Forms.DialogResult.OK) return false;
+                if (picker.ShowDialog() != Forms.DialogResult.OK) return null;
                 try
                 {
-                    string chosen = BackupAutomation.ValidateRoot(picker.SelectedPath);
-                    AppConfig pending = _config.Copy();
-                    pending.BackupDirectory = chosen;
-                    if (!SaveConfigChanges(pending)) return false;
-                    MigrateLegacyExeIfPossible();
-                    return true;
+                    return BackupAutomation.ValidateRoot(picker.SelectedPath);
                 }
                 catch (Exception error)
                 {
                     MessageBox.Show(owner, UiLanguage.T("Не удалось выбрать папку копий:\n", "Could not select backup folder:\n") + error.Message,
                         "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return false;
+                    return null;
                 }
             }
+        }
+
+        private bool SelectBackupDirectory(Window owner)
+        {
+            string chosen = PickBackupFolder(owner, _config.BackupDirectory);
+            if (chosen == null) return false;
+            AppConfig pending = _config.Copy();
+            pending.BackupDirectory = chosen;
+            if (!SaveConfigChanges(pending)) return false;
+            MigrateLegacyExeIfPossible();
+            return true;
         }
 
         private bool EnsureBackupDirectory(Window owner)
@@ -2098,6 +2104,140 @@ namespace AppShelf
             return choice.ShowDialog() == true ? (BackupComponents?)picker.Selected : null;
         }
 
+        private CheckBox BackupAutomaticSwitch()
+        {
+            return new CheckBox
+            {
+                Content = UiLanguage.T("Включить автоматическое резервное копирование", "Enable automatic backups"),
+                Tag = "BackupAutomaticEnabled",
+                IsChecked = BackupAutomation.AutomaticEnabled(_config),
+                Foreground = WhiteBrush, Margin = new Thickness(0, 6, 0, 8)
+            };
+        }
+
+        private Action<AppConfig> BackupSchedule(StackPanel options)
+        {
+            CheckBox beforeUpdate = new CheckBox
+            {
+                Content = UiLanguage.T("Создавать копии перед обновлением AppShelf и плагинов", "Create backups before AppShelf and plugin updates"),
+                Tag = "BackupBeforeUpdateEnabled", IsChecked = _config.BackupBeforeUpdateEnabled != false,
+                Foreground = WhiteBrush, Margin = new Thickness(0, 6, 0, 8)
+            };
+
+            TextBlock cadenceLabel = Text(UiLanguage.T("Периодичность", "Frequency"), 12, MutedBrush);
+            cadenceLabel.Margin = new Thickness(0, 3, 0, 4);
+
+            ComboBox cadence = new ComboBox { MinHeight = 30, Margin = new Thickness(0, 0, 0, 8) };
+            cadence.Items.Add(UiLanguage.T("Раз в сутки", "Once a day"));
+            cadence.Items.Add(UiLanguage.T("Раз в неделю", "Once a week"));
+            cadence.SelectedIndex = BackupAutomation.IntervalDays(_config) == 7 ? 1 : 0;
+
+            TextBlock countLabel = Text(UiLanguage.T("Количество ежедневных архивов", "Number of daily archives"), 12, MutedBrush);
+            countLabel.Margin = new Thickness(0, 3, 0, 4);
+
+            ComboBox count = new ComboBox { MinHeight = 30, Margin = new Thickness(0, 0, 0, 8) };
+            count.Items.Add("3"); count.Items.Add("7"); count.Items.Add("14");
+            count.SelectedIndex = BackupAutomation.KeepDaily(_config) == 3 ? 0 :
+                BackupAutomation.KeepDaily(_config) == 14 ? 2 : 1;
+
+            TextBlock quotaLabel = Text(UiLanguage.T("Лимит автоматических копий и копий перед обновлением", "Limit for automatic and pre-update backups"), 12, MutedBrush);
+            quotaLabel.TextWrapping = TextWrapping.Wrap;
+            quotaLabel.Margin = new Thickness(0, 3, 0, 4);
+
+            ComboBox quota = new ComboBox { MinHeight = 30, Margin = new Thickness(0, 0, 0, 8) };
+            quota.Items.Add(UiLanguage.T("512 МБ", "512 MB")); quota.Items.Add(UiLanguage.T("1 ГБ", "1 GB"));
+            quota.Items.Add(UiLanguage.T("2 ГБ", "2 GB")); quota.Items.Add(UiLanguage.T("4 ГБ", "4 GB"));
+            int currentQuota = BackupAutomation.QuotaMb(_config);
+            quota.SelectedIndex = currentQuota == 512 ? 0 : currentQuota == 2048 ? 2 :
+                currentQuota == 4096 ? 3 : 1;
+            foreach (ComboBox field in new[] { cadence, count, quota }) FluentUi.StyleComboBox(field);
+
+            foreach (UIElement item in new UIElement[] { beforeUpdate, cadenceLabel, cadence, countLabel, count, quotaLabel, quota })
+                options.Children.Add(item);
+            return delegate(AppConfig pending)
+            {
+                pending.BackupBeforeUpdateEnabled = beforeUpdate.IsChecked == true;
+                pending.AutomaticBackupDays = cadence.SelectedIndex == 1 ? 7 : 1;
+                pending.AutomaticBackupKeep = count.SelectedIndex == 0 ? 3 :
+                    count.SelectedIndex == 2 ? 14 : 7;
+                pending.AutomaticBackupQuotaMb = quota.SelectedIndex == 0 ? 512 :
+                    quota.SelectedIndex == 2 ? 2048 : quota.SelectedIndex == 3 ? 4096 : 1024;
+            };
+        }
+
+        private StackPanel SettingsBackups(Window owner, out Func<bool> validate, out Func<AppConfig, bool> apply)
+        {
+            // No file scans or directory writes when the user just opens Settings.
+            StackPanel panel = new StackPanel();
+            CheckBox automatic = BackupAutomaticSwitch();
+            panel.Children.Add(automatic);
+            StackPanel options = new StackPanel { Tag = "SettingsBackupOptions" };
+            TextBlock location = Text("", 12, MutedBrush);
+            location.TextWrapping = TextWrapping.Wrap;
+            location.Margin = new Thickness(0, 2, 0, 6);
+            string folder = _config.BackupDirectory;
+            BackupComponents selected = BackupStore.SelectedComponents(_config);
+            Button choose = ActionButton(UiLanguage.T("Выбрать папку копий…", "Choose backup folder…"), false);
+            choose.HorizontalAlignment = HorizontalAlignment.Left;
+            Action refresh = delegate {
+                options.Visibility = automatic.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                location.Text = String.IsNullOrWhiteSpace(folder) ? UiLanguage.T("Папка не выбрана", "No folder selected") : folder;
+            };
+            choose.Click += delegate {
+                string path = PickBackupFolder(owner, folder);
+                if (path != null) { folder = path; refresh(); }
+            };
+            options.Children.Add(location);
+            options.Children.Add(choose);
+            Action<AppConfig> applySchedule = BackupSchedule(options);
+            Button composition = ActionButton(UiLanguage.T("Состав архива…", "Backup contents…"), false);
+            composition.HorizontalAlignment = HorizontalAlignment.Left;
+            composition.Click += delegate {
+                BackupComponents? result = ChooseBackupComponents(owner, BackupComponents.All,
+                    selected, true, BackupStore.EstimateSizes(_config, _reminderDocument));
+                if (result.HasValue) selected = result.Value;
+            };
+            options.Children.Add(composition);
+            TextBlock warning = Text(UiLanguage.T("ZIP не шифруется. Проверьте состав архива, особенно данные приватных плагинов.",
+                "ZIP files are not encrypted. Review the contents, especially private plugin data."), 12, MutedBrush);
+            warning.TextWrapping = TextWrapping.Wrap;
+            warning.Margin = new Thickness(0, 4, 0, 12);
+            options.Children.Add(warning);
+            automatic.Checked += delegate { refresh(); };
+            automatic.Unchecked += delegate { refresh(); };
+            panel.Children.Add(options);
+            refresh();
+            bool dirty = false;
+            bool wasEnabled = automatic.IsChecked == true;
+            string oldFolder = folder;
+            BackupComponents oldSelection = selected;
+            foreach (UIElement item in options.Children)
+            {
+                ComboBox field = item as ComboBox;
+                if (field != null) field.SelectionChanged += delegate { dirty = true; };
+                CheckBox box = item as CheckBox;
+                if (box != null) { box.Checked += delegate { dirty = true; }; box.Unchecked += delegate { dirty = true; }; }
+            }
+            validate = delegate {
+                dirty = dirty || automatic.IsChecked != wasEnabled || oldFolder != folder || selected != oldSelection;
+                if (!dirty || automatic.IsChecked != true) return true;
+                if (String.IsNullOrWhiteSpace(folder)) folder = PickBackupFolder(owner, folder);
+                refresh();
+                if (String.IsNullOrWhiteSpace(folder)) return false;
+                try { folder = BackupAutomation.ValidateRoot(folder); return true; }
+                catch (Exception error) { ShowError(UiLanguage.T("Проверьте папку резервных копий.", "Check the backup folder."), error); return false; }
+            };
+            apply = delegate(AppConfig pending) {
+                if (!dirty) return false;
+                pending.AutomaticBackupsEnabled = automatic.IsChecked == true;
+                pending.BackupDirectory = folder;
+                applySchedule(pending);
+                BackupStore.ApplyPolicy(pending, selected);
+                return true;
+            };
+            return panel;
+        }
+
         private void ShowBackupMenuWindow() { ShowBackupMenuWindow(this, null); }
 
         private void ShowBackupMenuWindow(Window owner, Action<string> deferRestore)
@@ -2167,49 +2307,10 @@ namespace AppShelf
             Button chooseFolder = ActionButton(UiLanguage.T("Выбрать папку копий…", "Choose backup folder…"), false);
             chooseFolder.Click += delegate { if (SelectBackupDirectory(dialog)) refreshInfo(); };
 
-            CheckBox automatic = new CheckBox
-            {
-                Content = UiLanguage.T("Включить автоматическое резервное копирование", "Enable automatic backups"),
-                Tag = "BackupAutomaticEnabled",
-                IsChecked = BackupAutomation.AutomaticEnabled(_config),
-                Foreground = WhiteBrush, Margin = new Thickness(0, 6, 0, 8)
-            };
-
-            CheckBox beforeUpdate = new CheckBox
-            {
-                Content = UiLanguage.T("Создавать копии перед обновлением AppShelf и плагинов", "Create backups before AppShelf and plugin updates"),
-                Tag = "BackupBeforeUpdateEnabled", IsChecked = _config.BackupBeforeUpdateEnabled != false,
-                Foreground = WhiteBrush, Margin = new Thickness(0, 6, 0, 8)
-            };
-
-            TextBlock cadenceLabel = Text(UiLanguage.T("Периодичность", "Frequency"), 12, MutedBrush);
-            cadenceLabel.Margin = new Thickness(0, 3, 0, 4);
-
-            ComboBox cadence = new ComboBox { MinHeight = 30, Margin = new Thickness(0, 0, 0, 8) };
-            cadence.Items.Add(UiLanguage.T("Раз в сутки", "Once a day"));
-            cadence.Items.Add(UiLanguage.T("Раз в неделю", "Once a week"));
-            cadence.SelectedIndex = BackupAutomation.IntervalDays(_config) == 7 ? 1 : 0;
-
-            TextBlock countLabel = Text(UiLanguage.T("Количество ежедневных архивов", "Number of daily archives"), 12, MutedBrush);
-            countLabel.Margin = new Thickness(0, 3, 0, 4);
-
-            ComboBox count = new ComboBox { MinHeight = 30, Margin = new Thickness(0, 0, 0, 8) };
-            count.Items.Add("3"); count.Items.Add("7"); count.Items.Add("14");
-            count.SelectedIndex = BackupAutomation.KeepDaily(_config) == 3 ? 0 :
-                BackupAutomation.KeepDaily(_config) == 14 ? 2 : 1;
-
-            TextBlock quotaLabel = Text(UiLanguage.T("Лимит автоматических копий и копий перед обновлением", "Limit for automatic and pre-update backups"), 12, MutedBrush);
-            quotaLabel.TextWrapping = TextWrapping.Wrap;
-            quotaLabel.Margin = new Thickness(0, 3, 0, 4);
-
-            ComboBox quota = new ComboBox { MinHeight = 30, Margin = new Thickness(0, 0, 0, 8) };
-            quota.Items.Add(UiLanguage.T("512 МБ", "512 MB")); quota.Items.Add(UiLanguage.T("1 ГБ", "1 GB"));
-            quota.Items.Add(UiLanguage.T("2 ГБ", "2 GB")); quota.Items.Add(UiLanguage.T("4 ГБ", "4 GB"));
-            int currentQuota = BackupAutomation.QuotaMb(_config);
-            quota.SelectedIndex = currentQuota == 512 ? 0 : currentQuota == 2048 ? 2 :
-                currentQuota == 4096 ? 3 : 1;
-            foreach (ComboBox field in new[] { cadence, count, quota }) FluentUi.StyleComboBox(field);
-
+            CheckBox automatic = BackupAutomaticSwitch();
+            StackPanel automaticOptions = new StackPanel { Tag = "BackupAutomaticOptions" };
+            automaticOptions.Children.Add(chooseFolder);
+            Action<AppConfig> applySchedule = BackupSchedule(automaticOptions);
             TextBlock compositionTitle = Text(UiLanguage.T("Состав автоматических копий", "Automatic backup contents"), 13, WhiteBrush);
             compositionTitle.Margin = new Thickness(0, 6, 0, 4);
             BackupChoice automaticChoice = new BackupChoice(BackupComponents.All, BackupStore.SelectedComponents(_config),
@@ -2223,13 +2324,8 @@ namespace AppShelf
                 if (automatic.IsChecked == true && !EnsureBackupDirectory(dialog)) return;
                 AppConfig pending = _config.Copy();
                 pending.AutomaticBackupsEnabled = automatic.IsChecked == true;
-                pending.BackupBeforeUpdateEnabled = beforeUpdate.IsChecked == true;
+                applySchedule(pending);
                 BackupStore.ApplyPolicy(pending, automaticChoice.Selected);
-                pending.AutomaticBackupDays = cadence.SelectedIndex == 1 ? 7 : 1;
-                pending.AutomaticBackupKeep = count.SelectedIndex == 0 ? 3 :
-                    count.SelectedIndex == 2 ? 14 : 7;
-                pending.AutomaticBackupQuotaMb = quota.SelectedIndex == 0 ? 512 :
-                    quota.SelectedIndex == 2 ? 2048 : quota.SelectedIndex == 3 ? 4096 : 1024;
                 if (SaveConfigChanges(pending))
                 {
                     refreshInfo();
@@ -2465,9 +2561,7 @@ namespace AppShelf
                     headers[part.Key].Background = active ? (Brush)selectedHeading : Brushes.Transparent;
                 }
             };
-            StackPanel automaticOptions = new StackPanel { Tag = "BackupAutomaticOptions" };
-            foreach (UIElement element in new UIElement[] { chooseFolder, beforeUpdate, cadenceLabel, cadence,
-                countLabel, count, quotaLabel, quota, compositionTitle, automaticChoice.Panel, privateWarning, openBackupFolder, backupHelp })
+            foreach (UIElement element in new UIElement[] { compositionTitle, automaticChoice.Panel, privateWarning, openBackupFolder, backupHelp })
                 automaticOptions.Children.Add(element);
             Action updateAutomaticOptions = delegate
             {

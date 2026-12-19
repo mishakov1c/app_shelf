@@ -809,7 +809,7 @@ namespace AppShelf
             Button pluginsTab = UpdateCenterButton(UiLanguage.T("Плагины", "Plugins"), false);
             Button settingsTab = UpdateCenterButton(UiLanguage.T("Автопроверка", "Automatic checks"), false);
             tabs.Children.Add(coreTab); tabs.Children.Add(pluginsTab); tabs.Children.Add(settingsTab);
-            if (Object.Equals(owner.Tag, "AppShelfSettings")) settingsTab.Visibility = Visibility.Collapsed;
+            if (owner != null && Object.Equals(owner.Tag, "AppShelfSettings")) settingsTab.Visibility = Visibility.Collapsed;
             Action<string> selectSection = delegate(string section)
             {
                 currentSection = section;

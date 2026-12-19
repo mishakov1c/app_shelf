@@ -13345,12 +13345,15 @@ namespace AppShelf
             Action<AppConfig> applyUpdateSettings = BuildUpdatePreferences(automaticChecks, null, out unusedSnooze);
             AddSettingsSection(accordionRows, "updates", UiLanguage.T("Обновления", "Updates"),
                 new UIElement[] { updateActions, automaticChecks }, sections, arrows, headers, toggleSection);
-            TextBlock backupHint = Text(UiLanguage.T("Автоматические копии, восстановление из ZIP и перенос напоминаний. Дневник не входит в обычную резервную копию.",
-                "Automatic backups, ZIP restore and reminder transfer. The journal is excluded from the standard backup."), 12, MutedBrush);
+            Func<bool> validateBackups;
+            Func<AppConfig, bool> applyBackups;
+            StackPanel automaticBackups = SettingsBackups(dialog, out validateBackups, out applyBackups);
+            TextBlock backupHint = Text(UiLanguage.T("Восстановление из ZIP и перенос напоминаний. Дневник не входит в обычную резервную копию.",
+                "ZIP restore and reminder transfer. The journal is excluded from the standard backup."), 12, MutedBrush);
             backupHint.TextWrapping = TextWrapping.Wrap;
             backupHint.Margin = new Thickness(0, 0, 0, 12);
             AddSettingsSection(accordionRows, "data", UiLanguage.T("Данные и резервные копии", "Data and backups"),
-                new UIElement[] { backupHint, backupSettings }, sections, arrows, headers, toggleSection);
+                new UIElement[] { automaticBackups, backupHint, backupSettings }, sections, arrows, headers, toggleSection);
             if (String.IsNullOrEmpty(lastSection) || !sections.ContainsKey(lastSection)) lastSection = "appearance";
             refreshNavigation = SettingsNavigation(settingsHost, settingsScroll, accordionRows,
                 sections, headers, toggleSection, settingsTitle, settingsHint, expandAll, collapseAll);
@@ -13376,6 +13379,12 @@ namespace AppShelf
                     if (sections["appearance"].Visibility != Visibility.Visible) toggleSection("appearance");
                     if (appearanceBodies["appearance-background"].Visibility != Visibility.Visible) toggleAppearance("appearance-background");
                     rotationEditor.FocusInvalid();
+                    return;
+                }
+                if (!validateBackups())
+                {
+                    if (!sections["data"].IsVisible) toggleSection("data");
+                    automaticBackups.BringIntoView();
                     return;
                 }
                 if (_config.ShowWorkoutJournal && workoutSetting.IsChecked != true)
@@ -13473,6 +13482,7 @@ namespace AppShelf
                     pending.BottomPanelFavorites = legacyFavorites;
                 applyUpdateSettings(pending);
                 bool updatePolicyChanged = AutomaticPolicy(pending) != AutomaticPolicy(_config);
+                bool backupPolicyChanged = applyBackups(pending);
                 pending.MusicEnabled = musicModule.IsChecked == true;
                 pending.ShowWeather = weather.IsChecked == true;
                 pending.WeatherCity = city.Text.Trim();
@@ -13551,6 +13561,11 @@ namespace AppShelf
                 }
                 backgroundsSaved = backgroundSettingsCommitted = true;
                 if (updatePolicyChanged) AutomaticUpdatePolicyChanged();
+                if (backupPolicyChanged)
+                {
+                    QueueAutomaticBackup();
+                    MigrateLegacyExeIfPossible();
+                }
                 if (_weatherTimer != null) _weatherTimer.Interval = WeatherRefreshInterval();
                 _groupMenuItem.IsChecked = _config.GroupingEnabled;
                 _newGroupMenuItem.IsEnabled = _config.GroupingEnabled;

@@ -4017,6 +4017,12 @@ public static class Package6Tests
                                 Path.Combine(folder, shot + ".png"), true);
                         }
                     }
+                    var automatic = Controls<CheckBox>(d).Find(c => Object.Equals(c.Tag, "BackupAutomaticEnabled"));
+                    var options = Controls<StackPanel>(d).Find(p => Object.Equals(p.Tag, "SettingsBackupOptions"));
+                    Assert(automatic.IsVisible && !options.IsVisible, "Unexpected initial state of backup controls");
+                    automatic.IsChecked = true; Drain();
+                    Assert(options.IsVisible && Controls<ComboBox>(options).Count == 3, "Backup policy choices missing");
+                    Controls<ComboBox>(options)[0].SelectedIndex = 1;
                     d.Width = d.MinWidth; d.Height = d.MinHeight; Drain();
                     Inside(Section(d, "data"), Controls<ScrollViewer>(d)[0], "Last compact section header");
                     d.Width = 850; d.Height = 650; Drain();
@@ -4026,16 +4032,21 @@ public static class Package6Tests
                         "Narrow navigation discarded the open draft");
                     Click(ButtonNamed(d, "Отмена"));
                     Assert(Load().CloseToTrayEnabled == original, "Cancelled draft leaked");
+                    Assert(Load().AutomaticBackupsEnabled == config.AutomaticBackupsEnabled &&
+                        Load().AutomaticBackupDays == config.AutomaticBackupDays, "Cancel saved automatic backup policy");
                 };
                 Call(w, "ShowSettings");
                 settings = delegate(Window d) {
                     Assert(Body(d, "updates").IsVisible, "Update options are not accessible");
                     var beta = Controls<CheckBox>(d).Find(c => Object.Equals(c.Tag, "AutoUpdateBeta"));
                     beta.IsChecked = !config.CheckBetaUpdates;
+                    var options = Controls<StackPanel>(d).Find(p => Object.Equals(p.Tag, "SettingsBackupOptions"));
+                    Controls<ComboBox>(options)[0].SelectedIndex = 1;
                     Click(ButtonNamed(d,"Сохранить"));
                 };
                 Call(w, "ShowSettingsSection", "updates");
-                Assert(Load().CheckBetaUpdates != config.CheckBetaUpdates &&
+                Assert(Load().AutomaticBackupDays == 7 && Load().AutomaticBackupsEnabled == false &&
+                    Load().CheckBetaUpdates != config.CheckBetaUpdates &&
                     String.Join(",", Load().BottomIndicatorOrder.ToArray()) == "timers,updates,plugin:missing/card,weather,reminders,rdp" &&
                     String.Join(",", Load().BottomPanelFavorites.ToArray()) == "weather,timers,route",
                     "Changing the update channel must preserve unrelated hidden slots and favorite order");
