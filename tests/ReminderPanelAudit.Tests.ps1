@@ -509,6 +509,10 @@ public static partial class IndependentAudit
             double edge = 0;
             foreach (Button dateButton in rail.Children)
             {
+                var chrome = (Border)dateButton.Template.FindName("TabChrome", dateButton);
+                Assert(dateButton.Template.FindName("TabIndicator", dateButton) == null &&
+                    chrome.BorderThickness == new Thickness(2, 0, 0, 0) && chrome.BorderBrush == dateButton.BorderBrush,
+                    "Week sidebar must keep its own left selection border");
                 Rect cell = dateButton.TransformToAncestor(rail).TransformBounds(new Rect(dateButton.RenderSize));
                 Assert(cell.Top >= edge - 0.5 && cell.Left < 1 && cell.Right <= rail.ActualWidth + 0.5 &&
                     cell.Width >= 66 && cell.Height >= 32 && dateButton.Focusable && dateButton.IsEnabled,
@@ -2271,6 +2275,29 @@ public static partial class IndependentAudit
         finally { w.Close(); }
     }
 
+    private static void CheckReminderPageIndicators(Button selected)
+    {
+        var tabs = (WrapPanel)LogicalTreeHelper.GetParent(selected);
+        tabs.UpdateLayout();
+        Assert(tabs.Children.Count == 4, "Expected four reminder pages");
+        foreach (Button tab in tabs.Children)
+        {
+            CheckInteractionLayers(tab, "TabState", "Reminder tab lost hover, press or keyboard focus");
+            var chrome = (Border)tab.Template.FindName("TabChrome", tab);
+            var host = (Border)tab.Template.FindName("TabContentHost", tab);
+            var line = (Border)tab.Template.FindName("TabIndicator", tab);
+            Assert(chrome.CornerRadius == new CornerRadius(6) && chrome.BorderThickness == new Thickness(0) &&
+                host.BorderThickness == new Thickness(0, 0, 0, 3) && line != null &&
+                line.CornerRadius == new CornerRadius(0) && !line.IsHitTestVisible &&
+                line.Background == tab.BorderBrush && (line.Background != Brushes.Transparent) == (tab == selected),
+                "Only the selected reminder page should show a flat underline: " + tab.Content);
+            Rect bounds = line.TransformToAncestor(tab).TransformBounds(new Rect(line.RenderSize));
+            Assert(bounds.Height == 3 && Math.Abs(bounds.Bottom - tab.ActualHeight) < 0.01 &&
+                Math.Abs(bounds.Left) < 0.01 && Math.Abs(bounds.Right - tab.ActualWidth) < 0.01,
+                "Indicator must span the bottom three DIPs of the tab: " + tab.Content + " " + bounds);
+        }
+    }
+
     private static void ReminderManagementEvidence(string path)
     {
         DateTime previous = Now;
@@ -2309,6 +2336,7 @@ public static partial class IndependentAudit
                     Click(tab);
                     Assert(AutomationProperties.GetItemStatus(tab) == "Выбрано", "Wrong evidence view: " + tabs[index]);
                     list.UpdateLayout(); Drain();
+                    CheckReminderPageIndicators(tab);
                     if (names[index] == "week")
                     {
                         var title = Controls<TextBlock>(list).Single(x => x.Text == favorite.Title);
@@ -2368,7 +2396,12 @@ public static partial class IndependentAudit
             Button activeNav = Button(list, "Активные"), historyNav = Button(list, "История");
             Assert(System.Windows.Automation.AutomationProperties.GetItemStatus(Button(list, "Сегодня")) == "Выбрано",
                 "Today must open first");
+            CheckReminderPageIndicators(Button(list, "Сегодня"));
+            var weekNav = Button(list, "Неделя");
+            Click(weekNav);
+            CheckReminderPageIndicators(weekNav);
             Click(activeNav);
+            CheckReminderPageIndicators(activeNav);
             Assert(activeNav.IsEnabled && historyNav.IsEnabled &&
                 System.Windows.Automation.AutomationProperties.GetItemStatus(activeNav)=="Выбрано" &&
                 System.Windows.Automation.AutomationProperties.GetItemStatus(historyNav)==String.Empty &&
@@ -2387,6 +2420,7 @@ public static partial class IndependentAudit
             Assert(Controls<TextBlock>(list).Single(x => x.Text == "Audit future").Foreground == FluentUi.Foreground,
                 "Active row text must use the foreground of the reminder window, even with a light OS theme");
             Click(Button(list, "История"));
+            CheckReminderPageIndicators(historyNav);
             Assert(activeNav.IsEnabled && historyNav.IsEnabled &&
                 System.Windows.Automation.AutomationProperties.GetItemStatus(historyNav)=="Выбрано" &&
                 System.Windows.Automation.AutomationProperties.GetItemStatus(activeNav)==String.Empty &&
@@ -3244,7 +3278,7 @@ public static partial class IndependentAudit
             Assert(!floatingTip.IsOpen, "An ordinary tooltip stayed open after leaving the control");
 
             var factory = typeof(MainWindow).GetMethod("ReminderNavigationTab", BindingFlags.Static | BindingFlags.NonPublic);
-            var tab = factory.Invoke(null, new object[] { "Тестовая вкладка", false }) as Button;
+            var tab = factory.Invoke(null, new object[] { "Тестовая вкладка", false, false }) as Button;
             CheckInteractionLayers(tab, "TabState", "Reminder navigation lost its selection-safe states");
             var menuStyle = Application.Current.TryFindResource(typeof(ContextMenu)) as Style;
             Assert(menuStyle != null, "Context menu theme is missing");

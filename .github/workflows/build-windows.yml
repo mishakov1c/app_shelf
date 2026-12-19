@@ -135,7 +135,7 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/main-window-group-ux', 'feature/main-window-ux-integrated', 'feature/ui2-integrated-20261218')) {
             $env:APPSHELF_GROUP_UX_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-group-ux'
           }
-          if ($env:GITHUB_REF_NAME -in @('feature/reminder-occurrence-actions', 'feature/reminders-integrated-20261218', 'codex/as-048-occurrences', 'codex/as-048-pair')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/reminder-occurrence-actions', 'feature/reminders-integrated-20261218', 'codex/as-048-occurrences', 'codex/as-048-pair', 'codex/reminder-tab-indicator')) {
             $env:APPSHELF_REMINDER_MANAGEMENT_CI = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-management'
           }
           if ($env:GITHUB_REF_NAME -in @('feature/reminder-provenance-windows', 'feature/reminders-integrated-20261218', 'codex/as-048-occurrences', 'codex/as-048-pair')) {
@@ -376,7 +376,7 @@ jobs:
 
       - name: Upload reminder management WPF screenshots
         if: >-
-          ${{ !cancelled() && (github.ref_name == 'feature/reminder-occurrence-actions' || github.ref_name == 'feature/reminders-integrated-20261218' || github.ref_name == 'codex/as-048-occurrences' || github.ref_name == 'codex/as-048-pair') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'feature/reminder-occurrence-actions' || github.ref_name == 'feature/reminders-integrated-20261218' || github.ref_name == 'codex/as-048-occurrences' || github.ref_name == 'codex/as-048-pair' || github.ref_name == 'codex/reminder-tab-indicator') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Reminder-Management-WPF-${{ github.sha }}

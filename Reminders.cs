@@ -3495,7 +3495,7 @@ namespace AppShelf
             return dialog.ShowDialog() == true;
         }
 
-        private static Button ReminderNavigationTab(string label, bool stretch = false)
+        private static Button ReminderNavigationTab(string label, bool stretch = false, bool pageIndicator = false)
         {
             // The active page is a navigation state, not a disabled command.
             Button tab = new Button { Content = label, Background = Brushes.Transparent,
@@ -3512,11 +3512,28 @@ namespace AppShelf
             frame.SetValue(UIElement.IsHitTestVisibleProperty, false);
             frame.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") {
                 RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
-            frame.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush") {
-                RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
-            frame.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding("BorderThickness") {
-                RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
             root.AppendChild(frame);
+            if (pageIndicator)
+            {
+                // Keep the rounded background separate from the flat underline.
+                // TabContentHost still reserves the original bottom border space.
+                FrameworkElementFactory line = new FrameworkElementFactory(typeof(Border));
+                line.Name = "TabIndicator";
+                line.SetValue(FrameworkElement.HeightProperty, tab.BorderThickness.Bottom);
+                line.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Bottom);
+                line.SetValue(UIElement.IsHitTestVisibleProperty, false);
+                line.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
+                line.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("BorderBrush") {
+                    RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+                root.AppendChild(line);
+            }
+            else
+            {
+                frame.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush") {
+                    RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+                frame.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding("BorderThickness") {
+                    RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            }
             FrameworkElementFactory state = new FrameworkElementFactory(typeof(Border));
             state.Name = "TabState";
             state.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
@@ -3596,10 +3613,10 @@ namespace AppShelf
             toolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             header.Children.Add(toolbar);
             WrapPanel tabs = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-            Button todayTab = ReminderNavigationTab(UiLanguage.T("Сегодня", "Today"));
-            Button weekTab = ReminderNavigationTab(UiLanguage.T("Неделя", "Week"));
-            Button activeTab = ReminderNavigationTab(UiLanguage.T("Активные", "Active"));
-            Button historyTab = ReminderNavigationTab(UiLanguage.T("История", "History"));
+            Button todayTab = ReminderNavigationTab(UiLanguage.T("Сегодня", "Today"), pageIndicator: true);
+            Button weekTab = ReminderNavigationTab(UiLanguage.T("Неделя", "Week"), pageIndicator: true);
+            Button activeTab = ReminderNavigationTab(UiLanguage.T("Активные", "Active"), pageIndicator: true);
+            Button historyTab = ReminderNavigationTab(UiLanguage.T("История", "History"), pageIndicator: true);
             foreach (Button tab in new[] { todayTab, weekTab, activeTab, historyTab })
             {
                 tab.Padding = new Thickness(6, 5, 6, 5);
