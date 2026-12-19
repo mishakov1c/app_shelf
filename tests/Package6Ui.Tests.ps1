@@ -3988,7 +3988,7 @@ public static class Package6Tests
             config.SettingsLastSection = "language";
             config.BottomPanelMode = "compact";
             config.BottomPanelFavorites = new List<string> { "weather", "timers", "route" };
-            config.BottomIndicatorOrder = new List<string> { "timers", "updates", "weather", "reminders", "rdp" };
+            config.BottomIndicatorOrder = new List<string> { "timers", "updates", "plugin:missing/card", "weather", "reminders", "rdp" };
             ConfigStore.Save(config);
             MainWindow w = Open();
             try {
@@ -4017,6 +4017,9 @@ public static class Package6Tests
                                 Path.Combine(folder, shot + ".png"), true);
                         }
                     }
+                    d.Width = d.MinWidth; d.Height = d.MinHeight; Drain();
+                    Inside(Section(d, "data"), Controls<ScrollViewer>(d)[0], "Last compact section header");
+                    d.Width = 850; d.Height = 650; Drain();
                     Click(Section(d, "SettingsNav:windows"));
                     d.Width = d.MinWidth; Drain();
                     Assert(!nav.IsVisible && Section(d, "windows").IsVisible && tray.IsChecked != original,
@@ -4025,6 +4028,17 @@ public static class Package6Tests
                     Assert(Load().CloseToTrayEnabled == original, "Cancelled draft leaked");
                 };
                 Call(w, "ShowSettings");
+                settings = delegate(Window d) {
+                    Assert(Body(d, "updates").IsVisible, "Update options are not accessible");
+                    var beta = Controls<CheckBox>(d).Find(c => Object.Equals(c.Tag, "AutoUpdateBeta"));
+                    beta.IsChecked = !config.CheckBetaUpdates;
+                    Click(ButtonNamed(d,"Сохранить"));
+                };
+                Call(w, "ShowSettingsSection", "updates");
+                Assert(Load().CheckBetaUpdates != config.CheckBetaUpdates &&
+                    String.Join(",", Load().BottomIndicatorOrder.ToArray()) == "timers,updates,plugin:missing/card,weather,reminders,rdp" &&
+                    String.Join(",", Load().BottomPanelFavorites.ToArray()) == "weather,timers,route",
+                    "Changing the update channel must preserve unrelated hidden slots and favorite order");
                 settings = delegate(Window d) {
                     var list = Controls<ListBox>(Body(d,"appearance-panel"))[0];
                     var timers = (CheckBox)((ListBoxItem)list.Items[0]).Content;
@@ -4035,7 +4049,7 @@ public static class Package6Tests
                 };
                 Call(w, "ShowSettingsSection", "panel");
                 var saved = Load();
-                Assert(String.Join(",", saved.BottomIndicatorOrder.ToArray()) == "weather,updates,timers,reminders,rdp" &&
+                Assert(String.Join(",", saved.BottomIndicatorOrder.ToArray()) == "weather,updates,plugin:missing/card,timers,reminders,rdp" &&
                     !saved.BottomPanelFavorites.Contains("timers") && saved.BottomPanelFavorites.Contains("route"),
                     "Hidden slot, update position or legacy setting lost");
                 settings = delegate(Window d) {
@@ -4047,7 +4061,7 @@ public static class Package6Tests
                 };
                 Call(w, "ShowSettings");
                 Assert(Load().BottomPanelFavorites.Contains("timers") &&
-                    Load().BottomIndicatorOrder.IndexOf("timers") == 2, "Re-enabling changed the order");
+                    Load().BottomIndicatorOrder.IndexOf("timers") == 3, "Re-enabling changed the order");
             } finally { w.Close(); }
         });
         Case("settings accordion and saved navigation", delegate {

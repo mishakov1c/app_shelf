@@ -159,7 +159,7 @@ jobs:
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           $env:APPSHELF_REMINDER_CHIP_ARTIFACTS = Join-Path $env:RUNNER_TEMP 'reminder-indicator-ui'
           $env:APPSHELF_TABATA_STAGE_RENDERS = Join-Path $env:RUNNER_TEMP 'appshelf-tabata-stage-cards'
-          if ($env:GITHUB_REF_NAME -in @('feature/main-window-search-indicators', 'feature/main-window-ux-integrated', 'feature/ui2-integrated-20261218')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/main-window-search-indicators', 'feature/main-window-ux-integrated', 'feature/ui2-integrated-20261218', 'codex/as-003-settings')) {
             $env:APPSHELF_MAIN_SEARCH_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-main-search'
           }
           if ($env:GITHUB_REF_NAME -eq 'feature/ui2-integrated-20261218') {
@@ -337,7 +337,7 @@ jobs:
 
       - name: Upload AppShelf main search and indicators WPF screenshots
         if: >-
-          ${{ !cancelled() && (github.ref_name == 'feature/main-window-search-indicators' || github.ref_name == 'feature/main-window-ux-integrated' || github.ref_name == 'feature/ui2-integrated-20261218') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'feature/main-window-search-indicators' || github.ref_name == 'feature/main-window-ux-integrated' || github.ref_name == 'feature/ui2-integrated-20261218' || github.ref_name == 'codex/as-003-settings') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Main-Search-WPF-${{ github.sha }}

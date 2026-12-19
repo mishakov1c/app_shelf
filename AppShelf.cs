@@ -4173,6 +4173,7 @@ namespace AppShelf
         private Grid _mainContentGrid;
         private DockPanel _mainBackgroundHost;
         private Border _headerBorder;
+        private Border _headerLeftPlate, _headerRightPlate;
         private Border _footerBorder;
         private TextBlock _empty;
         private TextBlock _status;
@@ -4556,7 +4557,8 @@ namespace AppShelf
         private void ApplyPanelOpacity(int? value)
         {
             int opacity = NormalizeBottomPanelOpacity(value);
-            if (_headerBorder != null) _headerBorder.Background = PanelBackdrop(TopPanelBrush, opacity);
+            if (_headerLeftPlate != null && _headerRightPlate != null)
+                _headerLeftPlate.Background = _headerRightPlate.Background = PanelBackdrop(TopPanelBrush, opacity);
             if (_footerBorder != null) _footerBorder.Background = PanelBackdrop(HeaderBrush, opacity);
 
             // Keep a contrast floor over bright or patterned wallpapers. The
@@ -4616,10 +4618,19 @@ namespace AppShelf
             // Keep the existing spacing without drawing an edge across the wallpaper.
             Border header = new Border
             {
+                Background = Brushes.Transparent,
                 BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0, 0, 0, 1),
                 Padding = new Thickness(14, 9, 14, 8)
             };
             _headerBorder = header;
+            header.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+            {
+                // The transparent header receives only clicks on unoccupied wallpaper.
+                if (e.OriginalSource != header || _fullscreenRestore != null || _fullscreenTransition ||
+                    WindowState != WindowState.Normal || e.LeftButton != MouseButtonState.Pressed) return;
+                e.Handled = true;
+                try { DragMove(); } catch (InvalidOperationException) { }
+            };
             DockPanel.SetDock(header, Dock.Top);
             backgroundArea.Children.Add(header);
             Grid commandRow = new Grid();
@@ -4628,6 +4639,19 @@ namespace AppShelf
             commandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             commandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.Child = commandRow;
+
+            // Paint behind the two command groups without changing the grid's
+            // measured slots, search reservation or the height of docked groups.
+            _headerLeftPlate = new Border { Name = "MainHeaderLeftPlate", IsHitTestVisible = false,
+                Height = 45, VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(12),
+                Margin = new Thickness(-8, -5, 2, -5) };
+            Grid.SetColumnSpan(_headerLeftPlate, 2);
+            commandRow.Children.Add(_headerLeftPlate);
+            _headerRightPlate = new Border { Name = "MainHeaderRightPlate", IsHitTestVisible = false,
+                Height = 45, VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(12),
+                Margin = new Thickness(-6, -5, -6, -5) };
+            Grid.SetColumn(_headerRightPlate, 3);
+            commandRow.Children.Add(_headerRightPlate);
 
             StackPanel brand = new StackPanel
             {
@@ -12338,6 +12362,7 @@ namespace AppShelf
                 links.Add(key, link);
                 rail.Children.Add(link);
             }
+            bool wasWide = false;
             Action update = delegate
             {
                 int open = 0;
@@ -12362,6 +12387,17 @@ namespace AppShelf
                 }
                 foreach (UIElement item in rows.Children)
                     if (item is Border) item.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+                if (wide != wasWide)
+                {
+                    wasWide = wide;
+                    if (wide) scroll.ScrollToHome();
+                    else if (open == 1) scroll.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(delegate
+                    {
+                        if (!wasWide && headers[current].IsVisible && sections[current].IsVisible)
+                            scroll.ScrollToVerticalOffset(Math.Max(0, headers[current].TranslatePoint(new Point(),
+                                (UIElement)scroll.Content).Y - 5));
+                    }));
+                }
             };
             host.SizeChanged += delegate { update(); };
             update();
@@ -12386,7 +12422,7 @@ namespace AppShelf
             }
             Window dialog = new Window
             {
-                Title = UiLanguage.T("AppShelf — настройки", "AppShelf — settings"), Owner = this,
+                Title = UiLanguage.T("AppShelf — настройки", "AppShelf — settings"), Owner = this, Tag = "AppShelfSettings",
                 Width = Math.Min(850, SystemParameters.WorkArea.Width - 32),
                 Height = Math.Min(670, SystemParameters.WorkArea.Height - 32),
                 MinWidth = 490, MinHeight = 430,
@@ -12438,6 +12474,7 @@ namespace AppShelf
             List<string> settingsOrder = MergeBottomOrder(_config.BottomIndicatorOrder, KnownBottomOrder(true));
             if (!settingsOrder.Contains("music")) settingsOrder.Add("music");
             List<string> originalRows = new List<string>();
+            List<string> originalChecked = new List<string>();
             foreach (string key in settingsOrder)
             {
                 if (Array.IndexOf(BottomPanelKeys, key) < 0 || IsLegacyNetworkKey(key)) continue;
@@ -12452,9 +12489,11 @@ namespace AppShelf
                 if (key == "music")
                 {
                     int slot = favoriteList.Items.Count;
+                    bool firstEnable = musicModule.IsChecked != true;
                     musicModule.Checked += delegate
                     {
-                        check.IsChecked = true;
+                        if (firstEnable) check.IsChecked = true;
+                        firstEnable = false;
                         if (!favoriteList.Items.Contains(row)) favoriteList.Items.Insert(Math.Min(slot, favoriteList.Items.Count), row);
                     };
                     musicModule.Unchecked += delegate
@@ -12465,6 +12504,7 @@ namespace AppShelf
                     if (musicModule.IsChecked != true) continue;
                 }
                 originalRows.Add(key);
+                if (check.IsChecked == true) originalChecked.Add(key);
                 favoriteList.Items.Add(row);
             }
             layout.Children.Add(favoriteList);
@@ -13298,16 +13338,13 @@ namespace AppShelf
             coreUpdates.Click += delegate { ShowUpdateCenter(dialog, "core"); };
             Button pluginUpdates = ActionButton(UiLanguage.T("Плагины", "Plugins"), false);
             pluginUpdates.Click += delegate { ShowUpdateCenter(dialog, "plugins"); };
-            Button updateSettings = ActionButton(UiLanguage.T("Автопроверка", "Automatic checks"), false);
-            updateSettings.Click += delegate { ShowUpdateCenter(dialog, "settings"); };
             updateActions.Children.Add(coreUpdates);
             updateActions.Children.Add(pluginUpdates);
-            updateActions.Children.Add(updateSettings);
-            TextBlock updateHint = Text(UiLanguage.T("Каналы и уведомления настраиваются в автопроверке. Установка вручную.",
-                "Choose channels and notifications in Automatic checks. Updates are installed manually."), 12, MutedBrush);
-            updateHint.TextWrapping = TextWrapping.Wrap;
+            StackPanel automaticChecks = new StackPanel();
+            Func<bool> unusedSnooze;
+            Action<AppConfig> applyUpdateSettings = BuildUpdatePreferences(automaticChecks, null, out unusedSnooze);
             AddSettingsSection(accordionRows, "updates", UiLanguage.T("Обновления", "Updates"),
-                new UIElement[] { updateActions, updateHint }, sections, arrows, headers, toggleSection);
+                new UIElement[] { updateActions, automaticChecks }, sections, arrows, headers, toggleSection);
             TextBlock backupHint = Text(UiLanguage.T("Автоматические копии, восстановление из ZIP и перенос напоминаний. Дневник не входит в обычную резервную копию.",
                 "Automatic backups, ZIP restore and reminder transfer. The journal is excluded from the standard backup."), 12, MutedBrush);
             backupHint.TextWrapping = TextWrapping.Wrap;
@@ -13394,7 +13431,7 @@ namespace AppShelf
                 bool changedProvider = _config.WeatherProvider != selectedProvider;
                 if (rdp.IsChecked == true && !_config.RdpKeepAwake)
                 {
-                    if (!ConfirmCompactAction(dialog, UiLanguage.T("Антипростой RDP", "RDP keep-awake"), "monitor-check",
+                    if (!ConfirmCompactAction(this, UiLanguage.T("Антипростой RDP", "RDP keep-awake"), "monitor-check",
                         UiLanguage.T("AppShelf будет отправлять F15 при бездействии только внутри RDP-сеанса. Это может влиять на приложения и не отменяет серверные политики.",
                             "AppShelf sends F15 during inactivity only within an RDP session. This may affect applications and does not override server policies."),
                         UiLanguage.T("Включить", "Enable")))
@@ -13416,10 +13453,15 @@ namespace AppShelf
                 }
                 // Never turn an unrelated Save into an order reset. A visibility
                 // change also needs a full order when migrating a favorites-only profile.
-                if (!System.Linq.Enumerable.SequenceEqual(originalRows, editedRows) ||
-                    !System.Linq.Enumerable.SequenceEqual(configuredFavorites.FindAll(k => !IsLegacyNetworkKey(k)), pending.BottomPanelFavorites))
+                bool editedIndicators = !System.Linq.Enumerable.SequenceEqual(originalRows, editedRows) ||
+                    !System.Linq.Enumerable.SequenceEqual(originalChecked, pending.BottomPanelFavorites);
+                if (editedIndicators)
                 {
-                    List<string> currentOrder = MergeBottomOrder(_config.BottomIndicatorOrder, KnownBottomOrder(true));
+                    List<string> known = KnownBottomOrder(true);
+                    if (_config.BottomIndicatorOrder != null)
+                        foreach (string id in _config.BottomIndicatorOrder)
+                            if (id.StartsWith("plugin:", StringComparison.Ordinal) && !known.Contains(id)) known.Add(id);
+                    List<string> currentOrder = MergeBottomOrder(_config.BottomIndicatorOrder, known);
                     pending.BottomIndicatorOrder = ReplaceBottomSlots(currentOrder, editedRows);
                 }
                 // Keep hidden legacy selections in their original relative slots.
@@ -13427,6 +13469,10 @@ namespace AppShelf
                 for (int i = 0; i < legacyFavorites.Count; i++)
                     if (IsLegacyNetworkKey(legacyFavorites[i]))
                         pending.BottomPanelFavorites.Insert(Math.Min(i, pending.BottomPanelFavorites.Count), legacyFavorites[i]);
+                if (!editedIndicators && _config.BottomPanelMode == "compact" && _config.BottomPanelFavorites != null)
+                    pending.BottomPanelFavorites = legacyFavorites;
+                applyUpdateSettings(pending);
+                bool updatePolicyChanged = AutomaticPolicy(pending) != AutomaticPolicy(_config);
                 pending.MusicEnabled = musicModule.IsChecked == true;
                 pending.ShowWeather = weather.IsChecked == true;
                 pending.WeatherCity = city.Text.Trim();
@@ -13504,6 +13550,7 @@ namespace AppShelf
                     return;
                 }
                 backgroundsSaved = backgroundSettingsCommitted = true;
+                if (updatePolicyChanged) AutomaticUpdatePolicyChanged();
                 if (_weatherTimer != null) _weatherTimer.Interval = WeatherRefreshInterval();
                 _groupMenuItem.IsChecked = _config.GroupingEnabled;
                 _newGroupMenuItem.IsEnabled = _config.GroupingEnabled;

@@ -679,6 +679,90 @@ namespace AppShelf
             return body;
         }
 
+        // Use the same controls and defaults in both windows. The caller owns
+        // the Save transaction, so cancelling Settings never changes channels.
+        private Action<AppConfig> BuildUpdatePreferences(StackPanel settingsPanel, Action onChanged,
+            out Func<bool> canSnooze)
+        {
+            settingsPanel.Margin = new Thickness(0, 6, 0, 0);
+            StackPanel checkSettings = UpdateSettingsCard(settingsPanel, "UpdateSettingsChecks", "refresh",
+                UiLanguage.T("Автоматическая проверка", "Automatic checks"));
+            Style switchStyle = UpdateSwitchStyle();
+            Func<StackPanel, string, bool, string, CheckBox> option = delegate(StackPanel parent, string label, bool value, string tag)
+            {
+                CheckBox box = new CheckBox { Content = new TextBlock { Text = label, FontSize = 13,
+                        Foreground = WhiteBrush, TextWrapping = TextWrapping.Wrap },
+                    IsChecked = value, Style = switchStyle, Tag = tag, MinHeight = 30,
+                    Margin = new Thickness(0, 2, 0, 3) };
+                System.Windows.Automation.AutomationProperties.SetName(box, label);
+                parent.Children.Add(box); return box;
+            };
+            CheckBox core = option(checkSettings, UiLanguage.T("Обновления AppShelf", "AppShelf updates"), _config.AutoCheckCoreUpdates != false, "AutoUpdateCore");
+            CheckBox plugins = option(checkSettings, UiLanguage.T("Обновления плагинов", "Plugin updates"), _config.AutoCheckPluginUpdates != false, "AutoUpdatePlugins");
+            checkSettings.Children.Add(new Border { Height = 1, Background = UpdateCardBorder, Margin = new Thickness(0, 6, 0, 8) });
+            DockPanel cadence = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 4) };
+            TextBlock intervalLabel = Text(UiLanguage.T("Периодичность", "Check interval"), 13, WhiteBrush);
+            intervalLabel.TextWrapping = TextWrapping.Wrap;
+            intervalLabel.Margin = new Thickness(0, 0, 8, 0);
+            ComboBox interval = new ComboBox { Tag = "AutoUpdateInterval", MinHeight = 30, Width = 150 };
+            System.Windows.Automation.AutomationProperties.SetName(interval, intervalLabel.Text);
+            foreach (int hours in new[] { 1, 3, 6, 12, 24 })
+            {
+                ComboBoxItem item = new ComboBoxItem { Content = hours == 24 ? UiLanguage.T("Раз в сутки", "Once a day") : hours == 1 ? UiLanguage.T("Каждый час", "Every hour") : UiLanguage.T("Каждые ", "Every ") + hours + UiLanguage.T(" ч.", " h"), Tag = hours };
+                interval.Items.Add(item);
+                if (hours == AppUpdate.AutoState.Interval(_config.AutoUpdateIntervalHours)) interval.SelectedItem = item;
+            }
+            FluentUi.StyleComboBox(interval);
+            DockPanel.SetDock(interval, Dock.Right); cadence.Children.Add(interval); cadence.Children.Add(intervalLabel);
+            checkSettings.Children.Add(cadence);
+            StackPanel extra = onChanged == null ? new StackPanel() : settingsPanel;
+            CheckBox startup = option(checkSettings, UiLanguage.T("Проверять при запуске", "Check at startup"), _config.AutoCheckUpdatesAtStartup != false, "AutoUpdateStartup");
+            startup.ToolTip = UiLanguage.T("Первая фоновая проверка через минуту после запуска; повторный запуск не создаёт запросы чаще пяти минут.", "The first background check runs a minute after startup; restarting does not trigger requests more often than every five minutes.");
+            StackPanel notificationSettings = UpdateSettingsCard(extra, "UpdateSettingsNotifications", "bell",
+                UiLanguage.T("Уведомления", "Notifications"));
+            CheckBox notify = option(notificationSettings, UiLanguage.T("Уведомлять о новых версиях", "Notify about new versions"), _config.AutoNotifyUpdates != false, "AutoUpdateNotify");
+            CheckBox newPlugins = option(notificationSettings, UiLanguage.T("Уведомлять о новых плагинах в каталоге", "Notify about new plugins in the catalog"), NotifyNewPlugins(_config), "AutoNotifyNewPlugins");
+            newPlugins.ToolTip = UiLanguage.T("В рамках автоматической проверки плагинов.", "During automatic plugin checks.");
+            StackPanel previewSettings = UpdateSettingsCard(extra, "UpdateSettingsPreviews", "preview",
+                UiLanguage.T("Предварительные версии", "Pre-releases"));
+            CheckBox beta = option(previewSettings, UiLanguage.T("Бета-версии AppShelf", "AppShelf beta releases"), _config.CheckBetaUpdates, "AutoUpdateBeta");
+            CheckBox previews = option(previewSettings, UiLanguage.T("Предварительные версии плагинов", "Plugin previews"), _config.AutoCheckPluginPreviews, "AutoUpdatePreviews");
+            TextBlock previewHelp = Text(UiLanguage.T("Предварительные версии могут содержать ошибки.", "Pre-releases may contain bugs."), 12, MutedBrush);
+            previewHelp.TextWrapping = TextWrapping.Wrap; previewHelp.Margin = new Thickness(0, 6, 0, 0);
+            previewSettings.Children.Add(previewHelp);
+            DockPanel helpRow = new DockPanel { Margin = new Thickness(0, 2, 0, 8), LastChildFill = true };
+            TextBlock helpIcon = Text("ⓘ", 16, MutedBrush);
+            helpIcon.Margin = new Thickness(0, 0, 8, 0);
+            DockPanel.SetDock(helpIcon, Dock.Left); helpRow.Children.Add(helpIcon);
+            TextBlock help = Text(UiLanguage.T("Обновления устанавливаются только вручную.", "Updates are installed manually only."), 12, MutedBrush);
+            help.TextWrapping = TextWrapping.Wrap;
+            help.ToolTip = UiLanguage.T("«Проверить сейчас» проверяет ядро и все установленные плагины по сохранённым каналам.", "Check now checks the core and all installed plugins using the saved channels.");
+            helpRow.Children.Add(help); settingsPanel.Children.Add(helpRow);
+            if (extra != settingsPanel) settingsPanel.Children.Add(AdvancedSettings(new UIElement[] { extra }, false));
+            Action refreshOptions = delegate
+            {
+                interval.IsEnabled = startup.IsEnabled = notify.IsEnabled = core.IsChecked == true || plugins.IsChecked == true;
+                newPlugins.IsEnabled = plugins.IsChecked == true;
+            };
+            refreshOptions();
+            RoutedEventHandler changed = delegate
+            {
+                refreshOptions();
+                if (onChanged != null) onChanged();
+            };
+            core.Checked += changed; core.Unchecked += changed; plugins.Checked += changed; plugins.Unchecked += changed;
+            notify.Checked += changed; notify.Unchecked += changed;
+            canSnooze = delegate { return notify.IsEnabled && notify.IsChecked == true; };
+            return delegate(AppConfig next)
+            {
+                next.AutoCheckCoreUpdates = core.IsChecked == true; next.AutoCheckPluginUpdates = plugins.IsChecked == true;
+                next.AutoCheckUpdatesAtStartup = startup.IsChecked == true; next.AutoNotifyUpdates = notify.IsChecked == true;
+                next.AutoNotifyNewPlugins = newPlugins.IsChecked == true;
+                next.AutoUpdateIntervalHours = (int)((ComboBoxItem)interval.SelectedItem).Tag;
+                next.CheckBetaUpdates = beta.IsChecked == true; next.AutoCheckPluginPreviews = previews.IsChecked == true;
+            };
+        }
+
         private void ShowUpdateCenter(Window owner, string initialSection)
         {
             if (_automaticUpdateWindow != null) { _automaticUpdateWindow.Activate(); return; }
@@ -725,6 +809,7 @@ namespace AppShelf
             Button pluginsTab = UpdateCenterButton(UiLanguage.T("Плагины", "Plugins"), false);
             Button settingsTab = UpdateCenterButton(UiLanguage.T("Автопроверка", "Automatic checks"), false);
             tabs.Children.Add(coreTab); tabs.Children.Add(pluginsTab); tabs.Children.Add(settingsTab);
+            if (Object.Equals(owner.Tag, "AppShelfSettings")) settingsTab.Visibility = Visibility.Collapsed;
             Action<string> selectSection = delegate(string section)
             {
                 currentSection = section;
@@ -890,59 +975,8 @@ namespace AppShelf
                 }
                 catch (Exception error) { ConfigStore.Log(error); pluginStatus.Text = error.Message; }
             };
-            settingsPanel.Margin = new Thickness(0, 6, 0, 0);
-            StackPanel checkSettings = UpdateSettingsCard(settingsPanel, "UpdateSettingsChecks", "refresh",
-                UiLanguage.T("Автоматическая проверка", "Automatic checks"));
-            Style switchStyle = UpdateSwitchStyle();
-            Func<StackPanel, string, bool, string, CheckBox> option = delegate(StackPanel parent, string label, bool value, string tag)
-            {
-                CheckBox box = new CheckBox { Content = new TextBlock { Text = label, FontSize = 13,
-                        Foreground = WhiteBrush, TextWrapping = TextWrapping.Wrap },
-                    IsChecked = value, Style = switchStyle, Tag = tag, MinHeight = 30,
-                    Margin = new Thickness(0, 2, 0, 3) };
-                System.Windows.Automation.AutomationProperties.SetName(box, label);
-                parent.Children.Add(box); return box;
-            };
-            CheckBox core = option(checkSettings, UiLanguage.T("Обновления AppShelf", "AppShelf updates"), _config.AutoCheckCoreUpdates != false, "AutoUpdateCore");
-            CheckBox plugins = option(checkSettings, UiLanguage.T("Обновления плагинов", "Plugin updates"), _config.AutoCheckPluginUpdates != false, "AutoUpdatePlugins");
-            checkSettings.Children.Add(new Border { Height = 1, Background = UpdateCardBorder, Margin = new Thickness(0, 6, 0, 8) });
-            DockPanel cadence = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 4) };
-            TextBlock intervalLabel = Text(UiLanguage.T("Периодичность", "Check interval"), 13, WhiteBrush);
-            intervalLabel.TextWrapping = TextWrapping.Wrap;
-            intervalLabel.Margin = new Thickness(0, 0, 8, 0);
-            ComboBox interval = new ComboBox { Tag = "AutoUpdateInterval", MinHeight = 30, Width = 150 };
-            System.Windows.Automation.AutomationProperties.SetName(interval, intervalLabel.Text);
-            foreach (int hours in new[] { 1, 3, 6, 12, 24 })
-            {
-                ComboBoxItem item = new ComboBoxItem { Content = hours == 24 ? UiLanguage.T("Раз в сутки", "Once a day") : hours == 1 ? UiLanguage.T("Каждый час", "Every hour") : UiLanguage.T("Каждые ", "Every ") + hours + UiLanguage.T(" ч.", " h"), Tag = hours };
-                interval.Items.Add(item);
-                if (hours == AppUpdate.AutoState.Interval(_config.AutoUpdateIntervalHours)) interval.SelectedItem = item;
-            }
-            FluentUi.StyleComboBox(interval);
-            DockPanel.SetDock(interval, Dock.Right); cadence.Children.Add(interval); cadence.Children.Add(intervalLabel);
-            checkSettings.Children.Add(cadence);
-            CheckBox startup = option(checkSettings, UiLanguage.T("Проверять при запуске", "Check at startup"), _config.AutoCheckUpdatesAtStartup != false, "AutoUpdateStartup");
-            startup.ToolTip = UiLanguage.T("Первая фоновая проверка через минуту после запуска; повторный запуск не создаёт запросы чаще пяти минут.", "The first background check runs a minute after startup; restarting does not trigger requests more often than every five minutes.");
-            StackPanel notificationSettings = UpdateSettingsCard(settingsPanel, "UpdateSettingsNotifications", "bell",
-                UiLanguage.T("Уведомления", "Notifications"));
-            CheckBox notify = option(notificationSettings, UiLanguage.T("Уведомлять о новых версиях", "Notify about new versions"), _config.AutoNotifyUpdates != false, "AutoUpdateNotify");
-            CheckBox newPlugins = option(notificationSettings, UiLanguage.T("Уведомлять о новых плагинах в каталоге", "Notify about new plugins in the catalog"), NotifyNewPlugins(_config), "AutoNotifyNewPlugins");
-            newPlugins.ToolTip = UiLanguage.T("В рамках автоматической проверки плагинов.", "During automatic plugin checks.");
-            StackPanel previewSettings = UpdateSettingsCard(settingsPanel, "UpdateSettingsPreviews", "preview",
-                UiLanguage.T("Предварительные версии", "Pre-releases"));
-            CheckBox beta = option(previewSettings, UiLanguage.T("Бета-версии AppShelf", "AppShelf beta releases"), _config.CheckBetaUpdates, "AutoUpdateBeta");
-            CheckBox previews = option(previewSettings, UiLanguage.T("Предварительные версии плагинов", "Plugin previews"), _config.AutoCheckPluginPreviews, "AutoUpdatePreviews");
-            TextBlock previewHelp = Text(UiLanguage.T("Предварительные версии могут содержать ошибки.", "Pre-releases may contain bugs."), 12, MutedBrush);
-            previewHelp.TextWrapping = TextWrapping.Wrap; previewHelp.Margin = new Thickness(0, 6, 0, 0);
-            previewSettings.Children.Add(previewHelp);
-            DockPanel helpRow = new DockPanel { Margin = new Thickness(0, 2, 0, 8), LastChildFill = true };
-            TextBlock helpIcon = Text("ⓘ", 16, MutedBrush);
-            helpIcon.Margin = new Thickness(0, 0, 8, 0);
-            DockPanel.SetDock(helpIcon, Dock.Left); helpRow.Children.Add(helpIcon);
-            TextBlock help = Text(UiLanguage.T("Обновления устанавливаются только вручную.", "Updates are installed manually only."), 12, MutedBrush);
-            help.TextWrapping = TextWrapping.Wrap;
-            help.ToolTip = UiLanguage.T("«Проверить сейчас» проверяет ядро и все установленные плагины по сохранённым каналам.", "Check now checks the core and all installed plugins using the saved channels.");
-            helpRow.Children.Add(help); settingsPanel.Children.Add(helpRow);
+            Func<bool> canSnooze;
+            Action<AppConfig> applyPreferences = BuildUpdatePreferences(settingsPanel, delegate { refresh(); }, out canSnooze);
             DockPanel summaryBody = new DockPanel { LastChildFill = true };
             System.Windows.Shapes.Path summaryIcon = new System.Windows.Shapes.Path {
                 Width = 24, Height = 24, Stretch = Stretch.Uniform, StrokeThickness = 1.6,
@@ -990,9 +1024,6 @@ namespace AppShelf
                 corePanel.IsEnabled = !_automaticUpdateBusy && !pluginBusy;
                 pluginPanel.IsEnabled = !_automaticUpdateBusy && !coreBusy && !pluginBusy;
                 settingsPanel.IsEnabled = !coreBusy && !pluginBusy;
-                bool enabled = core.IsChecked == true || plugins.IsChecked == true;
-                interval.IsEnabled = startup.IsEnabled = notify.IsEnabled = enabled;
-                newPlugins.IsEnabled = plugins.IsChecked == true;
                 DateTime? last = AppUpdate.AutoState.Time(_automaticUpdateState.LastSuccessTicks);
                 string checkedAt = UiLanguage.T("Последняя успешная проверка: ", "Last successful check: ") + (last.HasValue ? last.Value.ToLocalTime().ToString("g") : UiLanguage.T("ещё не было", "not yet"));
                 status.Text = checkedAt;
@@ -1060,19 +1091,12 @@ namespace AppShelf
                     }
                 bool hasUpdates = _automaticUpdateBatch != null && _automaticUpdateBatch.Available.Count > 0;
                 details.Visibility = hasUpdates ? Visibility.Visible : Visibility.Collapsed;
-                snooze.IsEnabled = _canSave && enabled && notify.IsChecked == true && !_automaticUpdateBusy && hasUpdates;
+                snooze.IsEnabled = _canSave && canSnooze() && !_automaticUpdateBusy && hasUpdates;
             };
-            RoutedEventHandler changed = delegate { refresh(); };
-            core.Checked += changed; core.Unchecked += changed; plugins.Checked += changed; plugins.Unchecked += changed;
-            notify.Checked += changed; notify.Unchecked += changed;
             save.Click += delegate
             {
                 AppConfig next = _config.Copy();
-                next.AutoCheckCoreUpdates = core.IsChecked == true; next.AutoCheckPluginUpdates = plugins.IsChecked == true;
-                next.AutoCheckUpdatesAtStartup = startup.IsChecked == true; next.AutoNotifyUpdates = notify.IsChecked == true;
-                next.AutoNotifyNewPlugins = newPlugins.IsChecked == true;
-                next.AutoUpdateIntervalHours = (int)((ComboBoxItem)interval.SelectedItem).Tag;
-                next.CheckBetaUpdates = beta.IsChecked == true; next.AutoCheckPluginPreviews = previews.IsChecked == true;
+                applyPreferences(next);
                 bool changedPolicy = AutomaticPolicy(next) != AutomaticPolicy(_config);
                 bool changedChannel = next.CheckBetaUpdates != _config.CheckBetaUpdates;
                 if (!SaveConfigChanges(next)) return;

@@ -167,12 +167,15 @@ public static class BackgroundTests
         Assert(host.Background != null && host.Background.Opacity == 1 &&
             top.Parent == host && bottom.Parent == host && ((FrameworkElement)Get(w, "_mainContentGrid")).Parent == host,
             "Wallpaper must span the header, content and footer");
-        Assert(top.Background is LinearGradientBrush && bottom.Background is SolidColorBrush,
-            "Original panel styles were lost");
-        foreach (Border panel in new Border[] { top, bottom }) {
+        Border leftPlate = (Border)Get(w, "_headerLeftPlate"), rightPlate = (Border)Get(w, "_headerRightPlate");
+        Assert(top.Background == Brushes.Transparent && leftPlate.Background is LinearGradientBrush &&
+            rightPlate.Background == leftPlate.Background && bottom.Background is SolidColorBrush &&
+            !leftPlate.IsHitTestVisible && !rightPlate.IsHitTestVisible && top.Opacity == 1 && top.Child.Opacity == 1,
+            "Header must paint only the two command groups over the wallpaper");
+        foreach (Border panel in new Border[] { leftPlate, rightPlate, bottom }) {
             Assert(panel.Background.IsFrozen && Math.Abs(panel.Background.Opacity - percent / 100.0) < 0.0001,
                 "Unexpected panel background at " + percent);
-            Assert(panel.Opacity == 1 && panel.Child.Opacity == 1, "Panel controls faded with their background");
+            Assert(panel.Opacity == 1 && bottom.Child.Opacity == 1, "Panel controls faded with their background");
         }
         TextBox input = (TextBox)Get(w, "_search");
         Border search = (Border)Get(w, "_panelSearchCard");
@@ -663,6 +666,13 @@ public static class BackgroundTests
             Assert(Math.Abs(reservation.ActualWidth - 290) < 0.5 && freeWidth > 80,
                 "Wide header did not retain a distinct search reservation and central free space");
             double toggleLeft = toggle.TranslatePoint(new Point(), Content(w)).X;
+            Border top = (Border)Get(w, "_headerBorder");
+            Border leftPlate = (Border)Get(w, "_headerLeftPlate"), rightPlate = (Border)Get(w, "_headerRightPlate");
+            double endLeft = leftPlate.TranslatePoint(new Point(leftPlate.ActualWidth, 0), top).X;
+            double startRight = rightPlate.TranslatePoint(new Point(), top).X;
+            Assert(startRight - endLeft >= freeWidth && top.Background == Brushes.Transparent &&
+                top.InputHitTest(new Point((endLeft + startRight) / 2, 18)) == top,
+                "The wallpaper gap should stay available for dragging the window");
 
             toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); WaitSearchMotion();
             Assert(search.IsVisible && input.IsKeyboardFocusWithin, "Opening search did not focus the input");
@@ -887,7 +897,7 @@ public static class BackgroundTests
                 w.UpdateLayout();
                 int gap = (int)footer.TranslatePoint(new Point(0,0),host).Y-15;
                 Assert(WallpaperEdge(host, gap) > 200, "The ordinary wallpaper edge was blurred");
-                string headerBrush = System.Windows.Markup.XamlWriter.Save(header.Background);
+                string headerBrush = System.Windows.Markup.XamlWriter.Save(((Border)Get(w, "_headerLeftPlate")).Background);
                 settings = delegate(Window d) {
                     Assert(!Controls<FrameworkElement>(d).Exists(e =>
                         e.Tag is string && ((string)e.Tag).StartsWith("MainAcrylic", StringComparison.Ordinal)),
@@ -896,7 +906,9 @@ public static class BackgroundTests
                 };
                 Call(w, "ShowSettings");
                 Assert(Object.ReferenceEquals(host.Background, brush) &&
-                    System.Windows.Markup.XamlWriter.Save(header.Background) == headerBrush &&
+                    header.Background == Brushes.Transparent &&
+                    System.Windows.Markup.XamlWriter.Save(((Border)Get(w, "_headerLeftPlate")).Background) == headerBrush &&
+                    System.Windows.Markup.XamlWriter.Save(((Border)Get(w, "_headerRightPlate")).Background) == headerBrush &&
                     host.Effect == null && header.Effect == null && footer.Effect == null &&
                     WallpaperEdge(host,gap) > 200, "Settings cancel changed the ordinary wallpaper or blurred controls");
                 Assert(Load().BottomPanelOpacity == 67 && Load().GroupOpacity == 72,
