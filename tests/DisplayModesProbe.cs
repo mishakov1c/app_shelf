@@ -689,6 +689,59 @@ public static class DisplayModesProbe
         ConfigStore.Save(config);
     }
 
+    private static void AssertCornerGaps(string stage)
+    {
+        main.UpdateLayout();
+        object board = Get(main, "_canvasBoard");
+        Rect first = GroupOnCanvas("Group A"), last = GroupOnCanvas("Group B");
+        double right = (double)Get(board, "viewportWidth") - last.Right;
+        double bottom = (double)Get(board, "viewportHeight") - last.Bottom;
+        Assert(Math.Abs(first.Left) < 1 && Math.Abs(first.Top) < 1 && !first.IntersectsWith(last),
+            stage + " moved or overlapped the upper left group");
+        Assert(Math.Abs(right - 13) <= 1 && Math.Abs(bottom - 9) <= 1,
+            stage + " lost corner margins: " + right + ", " + bottom);
+    }
+
+    private static void FullscreenAnchors()
+    {
+        SeedFullscreenLayout("fullscreen-anchors", "en-US");
+        string warning; bool safe;
+        AppConfig config = ConfigStore.Load(out warning, out safe);
+        Assert(safe && warning == null, "Could not load anchor fixture");
+        config.CanvasViewportMode = "scroll";
+        config.Groups.RemoveRange(2, config.Groups.Count - 2);
+        config.Items.RemoveAll(item => !config.Groups.Contains(item.Group));
+        config.CanvasPositions.Clear();
+        config.CanvasPositions["app:Group A"] = new FreeCanvasRect(0, 0, 16, 8);
+        config.CanvasPositions["app:Group B"] = new FreeCanvasRect(22, 12, 16, 8)
+            { AnchorX = "right", RightGap = 13, AnchorY = "auto", BottomGap = 9 };
+        ConfigStore.Save(config);
+        string settings = Path.Combine(ConfigStore.DirectoryPath, "plugins-settings.json");
+        string before = File.ReadAllText(settings);
+        Open();
+        Drain(); Drain();
+        AssertCornerGaps("Normal");
+        Rect original = GroupOnCanvas("Group B");
+        for (int i = 0; i < 2; ++i)
+        {
+            TextBox search = (TextBox)Get(main, "_search");
+            Assert(KeyPress(VisibleSearchControl(search), Key.F11, Keyboard.PreviewKeyDownEvent), "F11 entry failed");
+            Drain(); Drain();
+            VerifyFull(main.Content, Handle(main));
+            AssertCornerGaps("F11");
+            search = OpenMainSearch();
+            search.Text = "Group A"; Drain();
+            EscapeMainSearch(search);
+            Drain(); Drain();
+            AssertCornerGaps("Search closed");
+            Assert(KeyPress(VisibleSearchControl(search), Key.F11, Keyboard.PreviewKeyDownEvent), "F11 exit failed");
+            Drain(); Drain();
+            AssertCornerGaps("Restored");
+            Assert(GroupOnCanvas("Group B") == original, "Anchor drift after F11");
+        }
+        Assert(File.ReadAllText(settings) == before, "F11 or search persisted projected coordinates");
+    }
+
     private static void FullscreenLayout()
     {
         SeedFullscreenLayout("fullscreen-layout", "ru-RU");
@@ -1298,6 +1351,7 @@ public static class DisplayModesProbe
         RunCase("routed F11, Escape, actual Settings modal, both menus, exact geometry and maximized restore", FullscreenAndDialogs);
         RunCase("plain wallpaper: F11, resize, exclusive Mini and Compact modes", FullscreenWithPlainWallpaper);
         RunCase("fullscreen layout: stacked adaptive groups stay ordered, reachable and restore after repeated F11", FullscreenLayout);
+        RunCase("group anchors preserve the real viewport margins across F11 and search", FullscreenAnchors);
         RunCase("fullscreen settings: save/cancel viewport policy live and restore Compact/Mini/Main", FullscreenLayoutSettings);
         RunCase("fullscreen search: preserve filtered group order and capture a monitor layout after reconstruction", FullscreenSearchAndMonitorLayout);
         RunCase("fullscreen collapse: preserve temporary expansion through re-measure after search", FullscreenCollapseDoesNotReset);
