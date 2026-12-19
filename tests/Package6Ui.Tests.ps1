@@ -4073,6 +4073,29 @@ public static class Package6Tests
                 Call(w, "ShowSettings");
                 Assert(Load().BottomPanelFavorites.Contains("timers") &&
                     Load().BottomIndicatorOrder.IndexOf("timers") == 3, "Re-enabling changed the order");
+                settings = delegate(Window d) {
+                    var options = Controls<StackPanel>(d).Find(p => Object.Equals(p.Tag, "SettingsBackupOptions"));
+                    Controls<ComboBox>(options)[2].SelectedIndex = 3;
+                    var openBackup = ButtonNamed(d, "Экспорт / импорт данных…");
+                    backup = delegate(Window b) { };
+                    Click(openBackup);
+                    Assert(Controls<ComboBox>(options)[2].SelectedIndex == 3 && Controls<StackPanel>(d).Contains(options),
+                        "Opening backup tools discarded an unsaved policy");
+                    backup = delegate(Window b) {
+                        Click(Section(b, "backup-automatic"));
+                        Controls<ComboBox>(b)[0].SelectedIndex = 0;
+                        Controls<ComboBox>(b)[2].SelectedIndex = 2;
+                        Click(ButtonNamed(b, "Сохранить настройки бэкапа"));
+                    };
+                    Click(openBackup);
+                    var refreshed = Controls<StackPanel>(d).Find(p => Object.Equals(p.Tag, "SettingsBackupOptions"));
+                    Assert(Controls<ComboBox>(refreshed)[0].SelectedIndex == 0 &&
+                        Controls<ComboBox>(refreshed)[2].SelectedIndex == 2, "Stale settings after explicit backup save");
+                    Click(ButtonNamed(d, "Сохранить"));
+                };
+                Call(w, "ShowSettingsSection", "data");
+                Assert(Load().AutomaticBackupDays == 1 && Load().AutomaticBackupQuotaMb == 2048,
+                    "Settings overwrote an explicit backup policy save");
             } finally { w.Close(); }
         });
         Case("settings accordion and saved navigation", delegate {

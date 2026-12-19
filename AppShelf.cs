@@ -13114,15 +13114,6 @@ namespace AppShelf
             string pendingZipRestore = null;
             Button backupSettings = ActionButton(UiLanguage.T("Экспорт / импорт данных…", "Export / import data…"), false);
             backupSettings.HorizontalAlignment = HorizontalAlignment.Left;
-            backupSettings.Click += delegate
-            {
-                ShowBackupMenuWindow(dialog, delegate(string filename)
-                {
-                    pendingZipRestore = filename;
-                    dialog.DialogResult = false;
-                });
-            };
-
             TextBlock languageLabel = Text(UiLanguage.T("Язык интерфейса", "Interface language"), 12, MutedBrush);
             ComboBox languageSetting = new ComboBox { Tag = "InterfaceLanguage", MinHeight = 34, Margin = new Thickness(0, 5, 0, 9) };
             foreach (string code in new string[] { UiLanguage.Russian, UiLanguage.English, UiLanguage.Automatic })
@@ -13347,7 +13338,24 @@ namespace AppShelf
                 new UIElement[] { updateActions, automaticChecks }, sections, arrows, headers, toggleSection);
             Func<bool> validateBackups;
             Func<AppConfig, bool> applyBackups;
-            StackPanel automaticBackups = SettingsBackups(dialog, out validateBackups, out applyBackups);
+            StackPanel automaticBackups = new StackPanel();
+            automaticBackups.Children.Add(SettingsBackups(dialog, out validateBackups, out applyBackups));
+            backupSettings.Click += delegate
+            {
+                AppConfig before = _config;
+                ShowBackupMenuWindow(dialog, delegate(string filename)
+                {
+                    pendingZipRestore = filename;
+                    dialog.DialogResult = false;
+                });
+                // The standalone backup dialog can save its own policy. Never
+                // overwrite that explicit save with a stale Settings draft.
+                if (pendingZipRestore == null && !SameBackupPolicy(before, _config))
+                {
+                    automaticBackups.Children.Clear();
+                    automaticBackups.Children.Add(SettingsBackups(dialog, out validateBackups, out applyBackups));
+                }
+            };
             TextBlock backupHint = Text(UiLanguage.T("Восстановление из ZIP и перенос напоминаний. Дневник не входит в обычную резервную копию.",
                 "ZIP restore and reminder transfer. The journal is excluded from the standard backup."), 12, MutedBrush);
             backupHint.TextWrapping = TextWrapping.Wrap;

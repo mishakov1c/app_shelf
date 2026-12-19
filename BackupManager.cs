@@ -2165,6 +2165,17 @@ namespace AppShelf
             };
         }
 
+        private static bool SameBackupPolicy(AppConfig a, AppConfig b)
+        {
+            return a.BackupDirectory == b.BackupDirectory &&
+                a.AutomaticBackupsEnabled == b.AutomaticBackupsEnabled &&
+                a.BackupBeforeUpdateEnabled == b.BackupBeforeUpdateEnabled &&
+                a.AutomaticBackupDays == b.AutomaticBackupDays &&
+                a.AutomaticBackupKeep == b.AutomaticBackupKeep &&
+                a.AutomaticBackupQuotaMb == b.AutomaticBackupQuotaMb &&
+                BackupStore.SelectedComponents(a) == BackupStore.SelectedComponents(b);
+        }
+
         private StackPanel SettingsBackups(Window owner, out Func<bool> validate, out Func<AppConfig, bool> apply)
         {
             // No file scans or directory writes when the user just opens Settings.
