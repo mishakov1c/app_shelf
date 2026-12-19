@@ -36,7 +36,7 @@ try {
         if ($OccurrencePair -and $file -eq 'SqliteReminderStore.cs') {
             # Freeze only the clock and synthetic client identity. Leave the wire codec intact.
             $text = $text.Replace('deviceId=Guid.NewGuid().ToString("D");', 'deviceId=IndependentAudit.PairDevice;')
-            $text = $text.Replace('ReminderStore.ToValue(DateTime.Now)', 'ReminderStore.ToValue(IndependentAudit.Now)')
+            $text = $text.Replace('DateTime.Now', 'IndependentAudit.Now')
         }
         if ($file -eq 'Reminders.cs') {
             $text = $text.Replace('DateTime.Now', 'IndependentAudit.Now')
@@ -3643,7 +3643,8 @@ public static partial class IndependentAudit
     if ($result.Errors.Count) { throw ($result.Errors | Out-String) }
     "Audit artifacts: $temp"
     if ($OccurrencePair) {
-        $result.CompiledAssembly.GetType('IndependentAudit').GetMethod('RunOccurrencePair').Invoke($null, @())
+        [string]$reply = Join-Path $PSScriptRoot 'fixtures\as048-android-return.jsonl'
+        $result.CompiledAssembly.GetType('IndependentAudit').GetMethod('RunOccurrencePair').Invoke($null, [object[]]@($reply))
         Copy-Item -LiteralPath (Join-Path $temp 'windows-occurrences.jsonl') -Destination (Join-Path $env:RUNNER_TEMP 'windows-occurrences.jsonl')
     } else {
         $result.CompiledAssembly.GetType('IndependentAudit').GetMethod('Run').Invoke($null, @())

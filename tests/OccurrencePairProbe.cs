@@ -9,8 +9,26 @@ public static partial class IndependentAudit
 {
     public const string PairDevice = "04800000-0000-4000-8000-000000000001";
 
+    private static string PairDigest(byte[] bytes)
+    {
+        using (var sha=System.Security.Cryptography.SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","");
+    }
+
+    public static void RunOccurrencePair(string replyFile)
+    {
+        // PocketHub CI 50498408273, commit 6f839f593c559adeaa021728c84b3800f4a56b65, android-return.jsonl.
+        Assert(PairDigest(File.ReadAllBytes(replyFile))=="F7542FD90C3FF49BBA0A7BA9068CD11A09EBEFBF3E9E59E52D43FB77C613BF8F",
+            "Expected the original PocketHub reply, including final LF");
+        var reply=File.ReadAllLines(replyFile,new UTF8Encoding(false,true));
+        Assert(reply.Length==3,"Expected three Android actions");
+        PairExchange(reply,false);
+        PairExchange(reply,true);
+        Console.WriteLine("PASS AS-048 Windows -> PocketHub -> Windows: move, snooze, skip, conflict, replay");
+    }
+
     // Use the actual SQLite outbox and v1 sync client against a private in-memory object store.
-    public static void RunOccurrencePair()
+    private static void PairExchange(string[] reply,bool collide)
     {
         DateTime first = new DateTime(2032,4,10,18,0,0);
         DateTime shared = first.AddDays(1).AddHours(2);
@@ -18,12 +36,13 @@ public static partial class IndependentAudit
         var seed = new ReminderDocument();
         var series = Item("as048-pair",true,"daily",first);
         seed.Reminders.Add(series);
-        string db = Path.Combine(Artifacts,"pair.sqlite");
+        string prefix = collide ? "competing" : "pair";
+        string db = Path.Combine(Artifacts,prefix+".sqlite");
         SqliteReminderStore.Create(db,seed);
         var store = new SqliteReminderStore(db);
         var cloud = new PlanningCloud();
         var client = new ReminderSyncClient(store,cloud);
-        client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(Artifacts,"before-pair.sqlite")));
+        client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(Artifacts,"before-"+prefix+".sqlite")));
         client.Synchronize();
         var names = cloud.ListNames();
         Assert(names.Count==2,"Expected a room marker and the initial series");
@@ -40,11 +59,13 @@ public static partial class IndependentAudit
         {
             DateTime slot = first.AddDays(i);
             bool skip = i==2;
-            var row = Item(ReminderStore.OccurrenceId(series,slot),!skip,"once",skip?slot:shared);
-            row.Title=series.Title; row.ParentId=series.Id; row.OccurrenceRepeat=series.Repeat;
-            row.OriginalDueLocal=ReminderStore.ToValue(slot);
-            row.Snoozed=!skip; row.MovedByUser=i==0;
-            row.TaskCompleted=false; row.TaskSkipped=skip; row.SkipReason=skip?"manual":null;
+            int index=doc.Reminders.FindIndex(r=>r.Id==series.Id);
+            ReminderItem advanced;
+            var row=MainWindow.DetachFutureSlot(doc.Reminders[index],slot,skip?"skip":"reschedule",shared,out advanced);
+            Assert(row!=null && advanced!=null,"Windows could not detach "+states[i]);
+            doc.Reminders[index]=advanced;
+            row.MovedByUser=i==0;
+            if(skip) row.SkipReason="manual";
             doc.Reminders.Add(row);
         }
         store.Save(doc);
@@ -70,8 +91,95 @@ public static partial class IndependentAudit
         var replay = client.Synchronize();
         Assert(replay.Uploaded==0 && replay.ConflictCount==0 && !replay.MorePending &&
             cloud.ListNames().Count==5,"Windows replay created a duplicate");
-        string file = Path.Combine(Artifacts,"windows-occurrences.jsonl");
-        File.WriteAllText(file,String.Join("\n",output)+"\n",new UTF8Encoding(false,true));
-        Console.WriteLine("PASS AS-048 Windows v1: one daily rule, move, snooze, skip, stable replay");
+        // Exact input consumed by PocketHub, from Windows Actions run 50498126897.
+        byte[] wire = new UTF8Encoding(false,true).GetBytes(String.Join("\n",output)+"\n");
+        Assert(PairDigest(wire)=="545E9BCE754BADC8E858BE7E660280601A4B3EDCA88CF8696EE9277D251B51E2",
+            "Windows export changed; refresh both halves of the paired exchange");
+        if(!collide) File.WriteAllBytes(Path.Combine(Artifacts,"windows-occurrences.jsonl"),wire);
+
+        var before = store.ReadSnapshot(out revision);
+        var slots = MainWindow.BuildReminderPlan(before,shared.Date,null,Now).Days[0].Slots;
+        Assert(slots.Count==2 && slots.All(s=>s.Due==shared) &&
+            slots.Select(s=>MainWindow.PlanOriginalSlot(s)).OrderBy(d=>d)
+                .SequenceEqual(new DateTime?[] {first,first.AddDays(1)}),
+            "Two occurrences with a shared deadline must be independently selectable");
+        string[] ids = Enumerable.Range(0,4).Select(i=>ReminderStore.OccurrenceId(series,first.AddDays(i))).ToArray();
+        var unchanged = before.Reminders.Single(r=>r.Id==ids[2]).Copy();
+        string competing = ReminderStore.ToValue(shared.AddMinutes(15));
+        if(collide)
+        {
+            before.Reminders.Single(r=>r.Id==ids[1]).DueLocal=competing;
+            store.Save(before);
+        }
+
+        // Recover the immutable object name, then let the Windows client read the original bytes.
+        var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(ReminderSyncEnvelope));
+        string remoteSecond = null;
+        foreach(string line in reply)
+        {
+            string name;
+            using(var input=new MemoryStream(new UTF8Encoding(false,true).GetBytes(line)))
+                name=((ReminderSyncEnvelope)serializer.ReadObject(input)).ObjectName();
+            var remote=ReminderSyncEnvelope.Decode(name,line);
+            var action=ReminderSlotAction.Decode(remote);
+            Assert(remote.DeviceId=="04800000-0000-4000-8000-000000000002" &&
+                action!=null && action.Series==series.Id,"Invalid PocketHub occurrence");
+            string previous;
+            if(objects.TryGetValue(remote.RecordId,out previous))
+            {
+                var parent=ReminderSyncEnvelope.Decode(previous,cloud.Read(previous));
+                Assert(action.BaseDevice==PairDevice &&
+                    action.BaseCounter==parent.Counter.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    "Android did not reference the specific prior Windows action");
+            }
+            else Assert(remote.RecordId==ids[3] && !action.HasOrigin,"Unexpected new Android occurrence");
+            if(remote.RecordId==ids[1]) remoteSecond=name;
+            cloud.CreateIfAbsent(name,line);
+        }
+        var imported = client.Synchronize();
+        Assert(imported.Applied==(collide?2:3) && imported.Uploaded==0 && imported.SkippedOccurrences==0 &&
+            imported.ConflictCount==(collide?1:0),"Unexpected Android import counts");
+        if(collide)
+        {
+            var pending=store.ReadSnapshot(out revision);
+            Assert(imported.Conflicts[0].RecordId==ids[1] && pending.Reminders.Single(r=>r.Id==ids[1]).DueLocal==competing &&
+                pending.Reminders.Single(r=>r.Id==ids[0]).TaskSkipped && pending.Reminders.Single(r=>r.Id==ids[3]).Snoozed,
+                "Conflict must preserve the local edit and allow the two independent changes");
+            var accepted=client.ResolveConflict(ids[1],false,remoteSecond);
+            Assert(accepted.Status=="resolved" && accepted.Pass.ConflictCount==0 && accepted.Pass.Uploaded==0,
+                "Could not adopt the chosen Android move");
+        }
+
+        var reopened = new SqliteReminderStore(db);
+        var restarted = new ReminderSyncClient(reopened,cloud);
+        for(int attempt=0;attempt<2;attempt++)
+        {
+            var idle=restarted.Synchronize();
+            Assert(idle.Applied==0 && idle.Uploaded==0 && idle.SkippedOccurrences==0 && idle.ConflictCount==0 &&
+                !idle.MorePending && reopened.ReadPendingChanges(1).Count==0 && cloud.ListNames().Count==8,
+                "Android replay produced extra objects, pending changes, or a conflict");
+        }
+        var after=reopened.ReadSnapshot(out revision);
+        var rule=after.Reminders.Single(r=>r.Id==series.Id);
+        Assert(after.Reminders.Count==5 && rule.Repeat=="daily" && rule.Title==series.Title &&
+            rule.DueLocal==ReminderStore.ToValue(first.AddDays(4)) &&
+            ReminderSyncSeries.Project(rule).DueLocal==ReminderStore.ToValue(first) &&
+            unchanged.SameState(after.Reminders.Single(r=>r.Id==ids[2])),
+            "Android altered the anchor, unrelated skip, or row count");
+        DateTime moved=first.AddDays(2).AddHours(2).AddMinutes(30);
+        DateTime snoozed=first.AddDays(3).AddMinutes(10);
+        DateTime[] deadlines={first,moved,first.AddDays(2),snoozed};
+        for(int i=0;i<ids.Length;i++)
+        {
+            var row=after.Reminders.Single(r=>r.Id==ids[i]);
+            bool skip=i==0||i==2;
+            Assert(row.ParentId==series.Id && row.OriginalDueLocal==ReminderStore.ToValue(first.AddDays(i)) &&
+                row.DueLocal==ReminderStore.ToValue(deadlines[i]) && row.TaskSkipped==skip && row.Snoozed==!skip &&
+                row.MovedByUser==(i==1) && row.Active==!skip && !row.PendingAlert,"Wrong returned state for "+ids[i]);
+        }
+        var day=MainWindow.BuildReminderPlan(after,moved.Date,null,Now).Days[0];
+        var next=MainWindow.BuildReminderPlan(after,snoozed.Date,null,Now).Days[0];
+        Assert(day.Slots.Count==2 && day.Slots.Single(s=>!s.Skipped).Due==moved &&
+            next.Slots.Single().Due==snoozed,"Plan duplicated or lost a returned occurrence");
     }
 }
