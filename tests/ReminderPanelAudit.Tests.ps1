@@ -1179,6 +1179,9 @@ public static class IndependentAudit
                 "Two changes across midnight must retain the scheduled slot, not the intermediate deadline");
             again.TaskSkipped = true;
             DateTime effective;
+            Assert(MainWindow.TryPlanEffectiveTime(twice, out effective) && effective == day.AddHours(21),
+                "An exact retained change must confirm a skipped deadline even without a separate skipped date");
+            again.TimeChanges = null;
             Assert(!MainWindow.TryPlanEffectiveTime(twice, out effective),
                 "An imported skip with no effective time must not invent a deadline");
             again.SkippedScheduledDueLocal = again.DueLocal;

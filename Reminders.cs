@@ -4250,7 +4250,12 @@ namespace AppShelf
         internal static bool TryPlanEffectiveTime(PlanSlot slot, out DateTime due)
         {
             if (slot.Expected.TaskSkipped)
-                return ReminderStore.TryParse(slot.Expected.SkippedScheduledDueLocal, out due);
+            {
+                if (ReminderStore.TryParse(slot.Expected.SkippedScheduledDueLocal, out due)) return true;
+                // Same-day skips have no separate skipped date. Only an exact
+                // retained change can independently confirm the last deadline.
+                if (PlanTimeChanges(slot).Length == 0) return false;
+            }
             due = slot.Due;
             return true;
         }
