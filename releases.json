@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.37.0-beta.1",
+      "body": "- В планах на сегодня и на неделю можно перенести, отложить или пропустить отдельное срабатывание. Если два напоминания назначены на одно время, каждое можно изменить отдельно.\r\n- У повторяющегося напоминания можно пропустить оставшиеся срабатывания за выбранный день. Перед подтверждением видно, сколько срабатываний изменится.\r\n- В подробностях видны исходный срок и сохранённая история переносов. При обмене с PocketHub передаётся итоговое состояние срабатывания. История переносов остаётся на устройстве.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2423296,
+          "digest": "sha256:f9ab56422320aa2738e93528936c2e500fc595e2344b88405baed84d3400270e",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.37.0-beta.1/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23679,
+          "digest": "sha256:f059c991d46f63c80f994fdbeb47cddeba2c66ae9f474ca6ca088fa725a880eb",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.37.0-beta.1/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21083,
+          "digest": "sha256:71342c5e5e9b0c1dd53b0b223c4eb3bf5df8481eea735b99c685bc869c4b1110",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.37.0-beta.1/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.36.0",
       "body": "### Русский\r\n- В свободном размещении откройте меню заголовка группы и выберите «Привязка группы». Можно сохранить отступ снизу при F11 и отдельно закрепить группу слева или справа.\r\n- В быстрых настройках можно переключаться между общей раскладкой и своей для каждого экрана. Старые позиции сохраняются. Поиск открывается по кнопке с лупой и закрывается по Esc.\r\n- В личных списках можно указывать количество, менять порядок и отмечать покупки без интернета. Для обмена через Облако Mail.ru нужен совместимый PocketHub. Обмен между разными аккаунтами пока недоступен.\r\n- В дневнике тренировок можно задать повторы и вес для каждого подхода. В табате видны текущее и следующее упражнения.\r\n- Прогноз MET Norway сохраняет время последнего подтверждения сервером. Исправлена обработка ошибок записи напоминаний через WebDAV.\r\n\r\n### English\r\n- In free placement mode, open the group header menu and choose Group anchors. Keep a bottom margin in fullscreen mode and anchor the group to the left or right edge independently.\r\n- Switch between shared and per-display layouts in quick settings. Existing positions are preserved. Open search with the magnifying glass and close it with Esc.\r\n- Personal lists support quantities, manual sorting and checking off items offline. Sync through Mail.ru Cloud requires a compatible version of PocketHub. Sharing across accounts is not available yet.\r\n- Set reps and weight for each set in the workout journal. Tabata shows the current and upcoming exercises.\r\n- MET Norway forecasts retain their last server confirmation time. WebDAV write errors during reminder sync are now handled more reliably.",
       "draft": false,
