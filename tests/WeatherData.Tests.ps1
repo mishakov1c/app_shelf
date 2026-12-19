@@ -158,7 +158,18 @@ public static class WeatherTests
         foreach (DependencyObject item in Controls(dialog))
         {
             Assert(!(item is PasswordBox), "Removed API-key control is still present");
-            if (item is ComboBox && ((ComboBox)item).Items.Count == 2) provider = (ComboBox)item;
+            // Other sections, including automatic backups, also have two choices.
+            ComboBox candidate = item as ComboBox;
+            if (candidate != null)
+            {
+                foreach (object value in candidate.Items)
+                {
+                    ComboBoxItem option = value as ComboBoxItem;
+                    if (option == null || !Object.Equals(option.Tag, "metno")) continue;
+                    Assert(provider == null, "More than one weather provider selector");
+                    provider = candidate;
+                }
+            }
             Button button = item as Button;
             if (button != null) Assert(!Convert.ToString(button.Content).Contains("Яндекс"), "Removed site button is still present");
         }
