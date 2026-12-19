@@ -10,11 +10,19 @@ AppShelf is a native Windows desktop launcher and productivity workspace, writte
 
 **Stable releases: [GitHub Releases](https://github.com/mishakov1c/app_shelf/releases/latest).** Download the executable from [GitHub Releases](https://github.com/mishakov1c/app_shelf/releases). This project is licensed under GPL-3.0-only.
 
+## New in [2.36.0](https://github.com/mishakov1c/app_shelf/releases/tag/2.36.0)
+
+In free placement mode, open the group header menu and choose **Group anchors → Vertical → Bottom**. When you toggle fullscreen with F11, the group keeps its distance from the bottom panel if space allows. Add **Horizontal → Right** to anchor the group to the bottom right corner.
+
+Quick settings let you switch between **Shared layout** and **Individual layout for this display**. Switching back to the shared layout preserves your individual layout. Existing groups keep their positions until you set anchors.
+
+[Release history](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+
 ## Getting started
 
 1. Download and run `AppShelf.exe` on Windows 10 or 11 with .NET Framework 4.8.
 2. Add applications, folders or websites with the Add menu or by dragging shortcuts into the window.
-3. Organize tiles into groups. Use the search box or Ctrl+F to find a shortcut.
+3. Organize tiles into groups. Click the magnifying glass or press Ctrl+F to search. Press Esc to clear the filter and close search.
 
 The 2.26 series adds Russian and English interface languages. Open **Settings → Language**, choose English, Russian or the Windows language, save, then exit AppShelf completely and restart it. Existing profiles default to Russian. User-created names, reminder text and collection data are not translated. The host localizes plugin display names; independently installed plugins provide their own window and command translations.
 
@@ -25,7 +33,9 @@ To update, open **⋯ → Updates** (AppShelf, Plugins, Automatic checks). The A
 - **Launcher:** application, folder and website shortcuts; grouped tiles; search; drag and drop; free-canvas layouts with separate monitor layouts and adaptive behavior.
 - **Appearance:** dark interface, custom wallpapers, adjustable tile size, group opacity and a shared background opacity slider for the top and bottom panels, compact and detailed indicators.
 - **Reminders:** one-time and recurring reminders, selected weekdays, quiet hours, snooze, completion history, JSON import/export. AppShelf must be running, including in the tray.
-- **Timers:** countdown timer and Pomodoro focus/break intervals.
+- **Timers** include countdown, Pomodoro and Tabata with the current and upcoming exercise.
+- **Personal lists** support quantities, manual sorting and offline check marks. Sync your own devices via Mail.ru Cloud with a compatible [PocketHub](https://github.com/mishakov1c/PocketHub/releases) release. Sharing across accounts is not available yet.
+- **Workout journal** tracks reps and weight per set, workout history and progress.
 - **Cloud sync (beta):** [cloud setup](docs/cloud-connection.md) for reminders and the workout journal, with Mail.ru Cloud, WebDAV, or <img src="Assets/YandexDisk.png" alt="" width="24"> Yandex Disk.
 - **Collections:** customizable fields, tags, images, random selection, confirmation history, shopping lists and wishlists; local storage and JSON import/export.
 - **Weather:** 7-day forecasts from MET Norway or Open-Meteo, with local caching and attribution.
