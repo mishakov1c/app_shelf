@@ -2176,6 +2176,41 @@ namespace AppShelf
             return style;
         }
 
+        // Only the advanced rows in Settings use this full-width disclosure.
+        internal static readonly Lazy<ControlTemplate> AdvancedSettingsTemplate =
+            new Lazy<ControlTemplate>(() => (ControlTemplate)XamlReader.Parse(@"
+<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+ xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Expander'>
+ <StackPanel>
+  <ToggleButton x:Name='HeaderSite' Cursor='Hand' MinHeight='34' HorizontalAlignment='Stretch'
+    AutomationProperties.Name='{Binding Header, RelativeSource={RelativeSource TemplatedParent}}'
+    Content='{TemplateBinding Header}'
+    IsChecked='{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}'>
+   <ToggleButton.Template><ControlTemplate TargetType='ToggleButton'>
+    <Border x:Name='Hit' Background='Transparent' CornerRadius='6' BorderThickness='1' Padding='9,5'>
+     <DockPanel VerticalAlignment='Center'>
+      <Path x:Name='Chevron' Width='10' Height='10' Margin='0,0,10,0' VerticalAlignment='Center'
+        Stretch='Uniform' Data='M2,1 L7,5 L2,9' Stroke='#AABAD0' StrokeThickness='1.6'
+        StrokeLineJoin='Round' StrokeStartLineCap='Round' StrokeEndLineCap='Round'/>
+      <TextBlock Text='{Binding Content, RelativeSource={RelativeSource TemplatedParent}}'
+        TextWrapping='Wrap' FontSize='13' FontWeight='SemiBold' Foreground='#F4F7FD'/>
+     </DockPanel>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property='IsChecked' Value='True'><Setter TargetName='Chevron' Property='Data' Value='M1,2 L5,7 L9,2'/></Trigger>
+     <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Hit' Property='Background' Value='#18FFFFFF'/></Trigger>
+     <Trigger Property='IsPressed' Value='True'><Setter TargetName='Hit' Property='Background' Value='#26FFFFFF'/></Trigger>
+     <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Hit' Property='BorderBrush' Value='#88B8FF'/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></ToggleButton.Template>
+  </ToggleButton>
+  <ContentPresenter x:Name='ExpandSite' ContentSource='Content' Visibility='Collapsed'/>
+ </StackPanel>
+ <ControlTemplate.Triggers>
+  <Trigger Property='IsExpanded' Value='True'><Setter TargetName='ExpandSite' Property='Visibility' Value='Visible'/></Trigger>
+ </ControlTemplate.Triggers>
+</ControlTemplate>"));
+
         private static readonly Lazy<ControlTemplate> MainGroupExpanderTemplateValue =
             new Lazy<ControlTemplate>(BuildMainGroupExpanderTemplate);
 

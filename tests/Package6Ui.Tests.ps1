@@ -381,6 +381,43 @@ public static class Package6Tests
         Assert(element.IsVisible && r.Left >= -0.5 && r.Top >= -0.5 && r.Right <= root.RenderSize.Width + 0.5 && r.Bottom <= root.RenderSize.Height + 0.5,
             name + " clipped: " + r + " in " + root.RenderSize);
     }
+    private static void CheckAdvancedRow(Window dialog, string page, string folder)
+    {
+        const string title = "Расширенные настройки";
+        var row = Controls<Expander>(Body(dialog, page)).Find(e => Object.Equals(e.Header, title));
+        Assert(row != null && row.IsVisible, page + ": missing advanced settings");
+        var toggle = (System.Windows.Controls.Primitives.ToggleButton)row.Template.FindName("HeaderSite", row);
+        Assert(toggle != null && toggle.Focusable && toggle.IsTabStop &&
+            System.Windows.Automation.AutomationProperties.GetName(row) == title &&
+            System.Windows.Automation.AutomationProperties.GetName(toggle) == title, page + ": inaccessible header");
+        var peer = new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(toggle);
+        var action = (System.Windows.Automation.Provider.IToggleProvider)peer.GetPattern(
+            System.Windows.Automation.Peers.PatternInterface.Toggle);
+        var arrow = (System.Windows.Shapes.Path)toggle.Template.FindName("Chevron", toggle);
+        var label = Visual<TextBlock>(toggle);
+        Assert(arrow != null && label != null && label.Text == title &&
+            arrow.TranslatePoint(new Point(arrow.ActualWidth, 0), toggle).X <= label.TranslatePoint(new Point(), toggle).X,
+            page + ": chevron must precede the caption");
+        bool initial = row.IsExpanded;
+        for (int i = 0; i < 2; i++) {
+            bool open = i == 0 ? initial : !initial;
+            toggle.BringIntoView(); Drain();
+            Assert(toggle.ActualWidth >= row.ActualWidth - 1 &&
+                toggle.InputHitTest(new Point(toggle.ActualWidth - 4, toggle.ActualHeight / 2)) != null,
+                page + ": right edge of header is not clickable");
+            Rect shape = arrow.Data.Bounds;
+            Assert(row.IsExpanded == open && toggle.IsChecked == open && ((UIElement)row.Content).IsVisible == open &&
+                (open ? shape.Width > shape.Height : shape.Width < shape.Height), page + ": wrong disclosure state");
+            if (!String.IsNullOrEmpty(folder)) {
+                string shot = "display-settings-" + page + "-advanced-" + (open ? "open" : "closed");
+                Picture(dialog, shot);
+                File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), shot + ".png"),
+                    Path.Combine(folder, shot + ".png"), true);
+            }
+            action.Toggle(); Drain();
+        }
+        Assert(row.IsExpanded == initial, page + ": header did not toggle back");
+    }
     private static T Visual<T>(DependencyObject root) where T : DependencyObject
     {
         if (root is T) return (T)root;
@@ -4016,6 +4053,8 @@ public static class Package6Tests
                             File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), shot + ".png"),
                                 Path.Combine(folder, shot + ".png"), true);
                         }
+                        if (page == "windows" || page == "weather" || page == "time" || page == "updates")
+                            CheckAdvancedRow(d, page, folder);
                     }
                     var automatic = Controls<CheckBox>(d).Find(c => Object.Equals(c.Tag, "BackupAutomaticEnabled"));
                     var options = Controls<StackPanel>(d).Find(p => Object.Equals(p.Tag, "SettingsBackupOptions"));

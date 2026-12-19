@@ -12312,9 +12312,12 @@ namespace AppShelf
         {
             StackPanel content = new StackPanel { Margin = new Thickness(4, 10, 4, 0) };
             foreach (UIElement item in items) content.Children.Add(item);
-            return new Expander { Header = UiLanguage.T("Расширенные настройки", "Advanced settings"),
+            string title = UiLanguage.T("Расширенные настройки", "Advanced settings");
+            var row = new Expander { Header = title, Template = FluentUi.AdvancedSettingsTemplate.Value,
                 IsExpanded = expanded, Content = content, Margin = new Thickness(0, 8, 0, 4),
                 Foreground = AccentBrush, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            System.Windows.Automation.AutomationProperties.SetName(row, title);
+            return row;
         }
 
         // The rail and the compact accordion navigate the same controls and draft.
