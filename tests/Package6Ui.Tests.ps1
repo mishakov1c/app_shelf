@@ -3445,7 +3445,7 @@ public static class Package6Tests
                         d.Width = d.MinWidth * s; d.Height = d.MinHeight * s;
                         ((FrameworkElement)d.Content).LayoutTransform = new ScaleTransform(s, s); Drain();
                         ScrollViewer scroll = Controls<ScrollViewer>(d)[0];
-                        string[] keys = new string[] { "appearance", "weather", "time", "sync", "windows", "collections", "plugins", "data" };
+                        string[] keys = new string[] { "appearance", "weather", "time", "sync", "windows", "collections", "updates", "data" };
                         Click(ButtonNamed(d, "Свернуть всё"));
                         foreach (string key in keys)
                             Assert(Body(d, key).Visibility == Visibility.Collapsed, "Collapse all missed " + key);
@@ -3859,7 +3859,7 @@ public static class Package6Tests
                     Picture(manager, "plugin-manager");
                 } finally { manager.Close(); }
                 settings = delegate(Window d) {
-                    Button section = Controls<Button>(d).Find(delegate(Button button) { return Object.Equals(button.Tag, "plugins"); });
+                    Button section = Controls<Button>(d).Find(delegate(Button button) { return Object.Equals(button.Tag, "collections"); });
                     Assert(section != null, "Plugin settings section missing");
                     Button manage = ButtonNamed(d, "Управление плагинами…");
                     if (!manage.IsVisible) Click(section);
@@ -3982,15 +3982,86 @@ public static class Package6Tests
                 Assert(Load().InterfaceLanguage == "ru-RU", "Cannot switch back");
             } finally { w.Close(); UiLanguage.BeginSession("ru-RU", "ru-RU"); }
         });
+        Case("AS-003: one draft across eight destinations, compact layout and historical routes", delegate {
+            Seed("normal", 1);
+            AppConfig config = Load();
+            config.SettingsLastSection = "language";
+            config.BottomPanelMode = "compact";
+            config.BottomPanelFavorites = new List<string> { "weather", "timers", "route" };
+            config.BottomIndicatorOrder = new List<string> { "timers", "updates", "weather", "reminders", "rdp" };
+            ConfigStore.Save(config);
+            MainWindow w = Open();
+            try {
+                settings = delegate(Window d) {
+                    d.Width = 850; d.Height = 650; Drain();
+                    string[] pages = { "windows", "appearance", "weather", "time", "sync", "collections", "updates", "data" };
+                    var nav = Controls<StackPanel>(d).Find(p => Object.Equals(p.Tag, "SettingsNavigation"));
+                    Assert(nav != null && nav.IsVisible && Controls<Button>(nav).Count == pages.Length &&
+                        Body(d, "windows").IsVisible, "Old language route did not open the wide startup page");
+                    CheckBox tray = Check(d, "При закрытии окна сворачивать в трей");
+                    bool original = tray.IsChecked == true;
+                    tray.IsChecked = !original;
+                    foreach (string page in pages) {
+                        Button link = Section(d, "SettingsNav:" + page);
+                        Inside(link, (FrameworkElement)d.Content, "Navigation " + page);
+                        Click(link);
+                        foreach (string key in pages)
+                            Assert(Body(d, key).IsVisible == (page == key), "Wrong active page: " + key);
+                        if (page == "appearance") Click(Section(d, "appearance-panel"));
+                        string folder = Environment.GetEnvironmentVariable("APPSHELF_DISPLAY_SHOTS");
+                        if (!String.IsNullOrEmpty(folder)) {
+                            Directory.CreateDirectory(folder);
+                            string shot = "display-settings-" + page;
+                            Picture(d, shot);
+                            File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), shot + ".png"),
+                                Path.Combine(folder, shot + ".png"), true);
+                        }
+                    }
+                    Click(Section(d, "SettingsNav:windows"));
+                    d.Width = d.MinWidth; Drain();
+                    Assert(!nav.IsVisible && Section(d, "windows").IsVisible && tray.IsChecked != original,
+                        "Narrow navigation discarded the open draft");
+                    Click(ButtonNamed(d, "Отмена"));
+                    Assert(Load().CloseToTrayEnabled == original, "Cancelled draft leaked");
+                };
+                Call(w, "ShowSettings");
+                settings = delegate(Window d) {
+                    var list = Controls<ListBox>(Body(d,"appearance-panel"))[0];
+                    var timers = (CheckBox)((ListBoxItem)list.Items[0]).Content;
+                    Assert((string)timers.Tag == "timers", "Saved footer order ignored by Settings");
+                    timers.IsChecked = false;
+                    list.SelectedIndex = 0; Click(ButtonNamed(d,"↓ Ниже"));
+                    Click(ButtonNamed(d,"Сохранить"));
+                };
+                Call(w, "ShowSettingsSection", "panel");
+                var saved = Load();
+                Assert(String.Join(",", saved.BottomIndicatorOrder.ToArray()) == "weather,updates,timers,reminders,rdp" &&
+                    !saved.BottomPanelFavorites.Contains("timers") && saved.BottomPanelFavorites.Contains("route"),
+                    "Hidden slot, update position or legacy setting lost");
+                settings = delegate(Window d) {
+                    var list = Controls<ListBox>(Body(d,"appearance-panel"))[0];
+                    var timers = (CheckBox)((ListBoxItem)list.Items[1]).Content;
+                    Assert((string)timers.Tag == "timers" && timers.IsChecked == false, "Hidden timer did not keep its slot");
+                    timers.IsChecked = true;
+                    Click(ButtonNamed(d, "Сохранить"));
+                };
+                Call(w, "ShowSettings");
+                Assert(Load().BottomPanelFavorites.Contains("timers") &&
+                    Load().BottomIndicatorOrder.IndexOf("timers") == 2, "Re-enabling changed the order");
+            } finally { w.Close(); }
+        });
         Case("settings accordion and saved navigation", delegate {
             Seed("normal", 1); MainWindow w = Open(); try {
                 settings = delegate(Window d) {
-                    string[] main = { "appearance", "weather", "time", "sync", "windows", "collections", "plugins", "updates", "language", "data" };
+                    string[] main = { "windows", "appearance", "weather", "time", "sync", "collections", "updates", "data" };
                     string[] nested = { "appearance-tiles", "appearance-background", "appearance-panel" };
                     Dictionary<string, Button> headers = new Dictionary<string, Button>();
                     foreach (Button b in Controls<Button>(d))
                         if (b.Tag is string && ((string)b.Tag) != "")
                             headers[(string)b.Tag] = b;
+                    Assert(!headers.ContainsKey("language") && !headers.ContainsKey("plugins") &&
+                        Controls<ComboBox>(Body(d, "windows")).Exists(x => Object.Equals(x.Tag, "InterfaceLanguage")),
+                        "Expected language and plugins in their merged destinations");
                     foreach (string key in main) Assert(headers.ContainsKey(key), "Missing main section " + key);
                     foreach (string key in nested) Assert(headers.ContainsKey(key), "Missing nested subsection " + key);
                     Assert(!headers.ContainsKey("panel"), "Standalone Bottom panel section unexpectedly remains");
@@ -4010,9 +4081,9 @@ public static class Package6Tests
                         "Main accordion is not using the reference dark fill");
                     StackPanel rows = frames[0].Child as StackPanel;
                     StackPanel nestedRows = subframes.Count == 1 ? subframes[0].Child as StackPanel : null;
-                    Assert(rows != null && rows.Children.Count == 19 && nestedRows != null &&
-                        nestedRows.Children.Count == 5 && dividers.Count == 11,
-                        "Expected ten main sections and three nested Appearance subsections");
+                    Assert(rows != null && rows.Children.Count == 15 && nestedRows != null &&
+                        nestedRows.Children.Count == 5 && dividers.Count == 9,
+                        "Expected eight main sections and three nested Appearance subsections");
                     foreach (string key in main) {
                         StackPanel caption = Section(d, key).Content as StackPanel;
                         System.Windows.Shapes.Path chevron = caption == null ? null :
@@ -4026,17 +4097,17 @@ public static class Package6Tests
                             "Nested subsection chevron missing: " + key);
                     }
                     Assert(AccordionHeader(d, "appearance").Background != Brushes.Transparent &&
-                        AccordionHeader(d, "plugins").Background == Brushes.Transparent &&
+                        AccordionHeader(d, "collections").Background == Brushes.Transparent &&
                         Body(d, "appearance-tiles").Visibility == Visibility.Visible &&
                         Body(d, "appearance-panel").Visibility == Visibility.Collapsed,
                         "Initial Appearance section/subsection selection is wrong");
-                    Click(headers["plugins"]);
-                    Assert(AccordionHeader(d, "plugins").Background != Brushes.Transparent &&
+                    Click(headers["collections"]);
+                    Assert(AccordionHeader(d, "collections").Background != Brushes.Transparent &&
                         Body(d, "appearance").Visibility == Visibility.Collapsed,
                         "Main accordion did not switch to Plugins");
                     Click(headers["appearance"]);
                     Assert(AccordionHeader(d, "appearance").Background != Brushes.Transparent &&
-                        Body(d, "plugins").Visibility == Visibility.Collapsed,
+                        Body(d, "collections").Visibility == Visibility.Collapsed,
                         "Main accordion did not return to Appearance");
                     Click(headers["appearance-panel"]);
                     Assert(Body(d, "appearance-panel").Visibility == Visibility.Visible &&
@@ -4067,12 +4138,12 @@ public static class Package6Tests
                     "Nested Bottom panel navigation was not persisted");
                 settings = delegate(Window d) {
                     Assert(Body(d, "appearance").Visibility == Visibility.Visible &&
-                        Body(d, "plugins").Visibility == Visibility.Collapsed &&
+                        Body(d, "collections").Visibility == Visibility.Collapsed &&
                         Body(d, "appearance-panel").Visibility == Visibility.Visible,
                         "Reopen ignored the saved Bottom panel subsection");
                     Assert(Controls<CheckBox>(Body(d, "appearance-tiles")).Contains(Check(d, "Группировка приложений")) &&
                         Controls<CheckBox>(Body(d, "windows")).Contains(Check(d, "Не давать простаивать")) &&
-                        Controls<Button>(Body(d, "plugins")).Contains(ButtonNamed(d, "Управление плагинами…")) &&
+                        Controls<Button>(Body(d, "collections")).Contains(ButtonNamed(d, "Управление плагинами…")) &&
                         Controls<CheckBox>(Body(d, "weather")).Contains(Check(d, "Показывать погоду")) &&
                         Controls<CheckBox>(Body(d, "time")).Contains(Check(d, "Включить звуки")) &&
                         Controls<CheckBox>(Body(d, "collections")).Contains(Check(d, "Включить модуль «Подборки»")) &&
@@ -4289,16 +4360,16 @@ public static class Package6Tests
             ConfigStore.Save(config);
             MainWindow w = Open(); try {
                 settings = delegate(Window d) {
-                    Assert(Body(d, "plugins").Visibility == Visibility.Visible, "Legacy saved Network section must open Plugins");
+                    Assert(Body(d, "collections").IsVisible && ButtonNamed(d, "Управление плагинами…").IsVisible, "Legacy saved Network section must open Plugins");
                 };
                 Call(w, "ShowSettings");
                 settings = delegate(Window d) {
-                    Assert(Body(d, "plugins").Visibility == Visibility.Visible, "Legacy Network route must open Plugins");
+                    Assert(Body(d, "collections").IsVisible && ButtonNamed(d, "Управление плагинами…").IsVisible, "Legacy Network route must open Plugins");
                 };
                 Call(w, "ShowSettingsSection", "network");
                 settings = delegate(Window d) {
                     Assert(Body(d, "weather").Visibility == Visibility.Visible &&
-                        Body(d, "plugins").Visibility == Visibility.Collapsed &&
+                        Body(d, "collections").Visibility == Visibility.Collapsed &&
                         Body(d, "windows").Visibility == Visibility.Collapsed,
                         "Weather entry point opened a stale settings section");
                 };

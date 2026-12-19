@@ -5931,6 +5931,19 @@ namespace AppShelf
             return result;
         }
 
+        // Settings edits only the built-in rows. Swap their slots, leaving
+        // plugin, update and temporarily unavailable indicators in place.
+        internal static List<string> ReplaceBottomSlots(List<string> order, List<string> rows)
+        {
+            List<string> result = new List<string>(order);
+            foreach (string key in rows)
+                if (!result.Contains(key)) result.Add(key);
+            int next = 0;
+            for (int i = 0; i < result.Count; i++)
+                if (rows.Contains(result[i])) result[i] = rows[next++];
+            return result;
+        }
+
         private void SortBottomIndicatorPanel(WrapPanel panel, bool compact)
         {
             if (panel == null || _config == null || panel.Children.Count < 2) return;
@@ -11859,6 +11872,7 @@ namespace AppShelf
             caption.Children.Add(label);
             header.Content = caption;
             header.Tag = key;
+            System.Windows.Automation.AutomationProperties.SetName(header, title);
             header.ToolTip = UiLanguage.T("Развернуть или свернуть раздел ", "Expand or collapse section ") + title;
             header.Click += delegate { toggle(key); };
             Border heading = new Border
@@ -12259,6 +12273,101 @@ namespace AppShelf
             dialog.ShowDialog();
         }
 
+        private static string SettingsDestination(string key)
+        {
+            switch (key)
+            {
+                case "network": case "plugins": return "collections";
+                case "language": return "windows";
+                case "panel": return "appearance-panel";
+                default: return key;
+            }
+        }
+
+        private static Expander AdvancedSettings(IEnumerable<UIElement> items, bool expanded)
+        {
+            StackPanel content = new StackPanel { Margin = new Thickness(4, 10, 4, 0) };
+            foreach (UIElement item in items) content.Children.Add(item);
+            return new Expander { Header = UiLanguage.T("Расширенные настройки", "Advanced settings"),
+                IsExpanded = expanded, Content = content, Margin = new Thickness(0, 8, 0, 4),
+                Foreground = AccentBrush, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        }
+
+        // The rail and the compact accordion navigate the same controls and draft.
+        private static Action SettingsNavigation(Grid host, ScrollViewer scroll, StackPanel rows,
+            Dictionary<string, Border> sections, Dictionary<string, Border> headers,
+            Action<string> select, TextBlock title, TextBlock hint, Button expandAll, Button collapseAll)
+        {
+            string[] keys = { "windows", "appearance", "weather", "time", "sync", "collections", "updates", "data" };
+            string[] icons = { "app-window", "layout-dashboard", "cloud-sun", "timer", "cloud", "puzzle", "refresh-cw", "archive" };
+            StackPanel rail = new StackPanel { Width = 225, HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(14, 20, 0, 0), Tag = "SettingsNavigation" };
+            TextBlock caption = Text(UiLanguage.T("Настройки", "Settings"), 20, WhiteBrush);
+            caption.FontWeight = FontWeights.SemiBold;
+            caption.Margin = new Thickness(10, 0, 0, 18);
+            rail.Children.Add(caption);
+            host.Children.Add(rail);
+            Dictionary<string, Button> links = new Dictionary<string, Button>();
+            for (int i = 0; i < keys.Length; i++)
+            {
+                string key = keys[i];
+                string label = System.Windows.Automation.AutomationProperties.GetName(headers[key].Child);
+                Button link = ActionButton("", false);
+                link.Tag = "SettingsNav:" + key;
+                link.Style = FluentUi.BottomCategoryButtonStyle();
+                link.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                link.Padding = new Thickness(10, 9, 8, 9);
+                link.Margin = new Thickness(0, 0, 0, 4);
+                link.MinHeight = 40;
+                link.BorderBrush = Brushes.Transparent;
+                System.Windows.Automation.AutomationProperties.SetName(link, label);
+                DockPanel row = new DockPanel();
+                FrameworkElement icon = LucideIcons.Icon(icons[i], 17, AccentBrush);
+                icon.Margin = new Thickness(0, 0, 10, 0);
+                row.Children.Add(icon);
+                TextBlock text = Text(label, 13, WhiteBrush);
+                text.TextWrapping = TextWrapping.Wrap;
+                text.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.Add(text);
+                link.Content = row;
+                link.Click += delegate
+                {
+                    if (sections[key].Visibility != Visibility.Visible) select(key);
+                    scroll.ScrollToHome();
+                };
+                links.Add(key, link);
+                rail.Children.Add(link);
+            }
+            Action update = delegate
+            {
+                int open = 0;
+                string current = null;
+                foreach (string key in keys)
+                    if (sections[key].Visibility == Visibility.Visible) { open++; current = key; }
+                bool wide = host.ActualWidth >= 760 && host.ActualHeight >= 480 && open == 1;
+                rail.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
+                scroll.Margin = new Thickness(wide ? 239 : 0, 0, 0, 0);
+                title.Text = wide ? System.Windows.Automation.AutomationProperties.GetName(links[current])
+                    : UiLanguage.T("Настройки", "Settings");
+                title.TextWrapping = TextWrapping.Wrap;
+                hint.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+                collapseAll.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+                expandAll.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+                foreach (string key in keys)
+                {
+                    headers[key].Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+                    links[key].Background = current == key ? (Brush)TileBrush : Brushes.Transparent;
+                    System.Windows.Automation.AutomationProperties.SetItemStatus(links[key],
+                        current == key ? UiLanguage.T("Выбрано", "Selected") : "");
+                }
+                foreach (UIElement item in rows.Children)
+                    if (item is Border) item.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+            };
+            host.SizeChanged += delegate { update(); };
+            update();
+            return update;
+        }
+
         private void ShowSettings()
         {
             ShowSettingsSection(null);
@@ -12277,7 +12386,9 @@ namespace AppShelf
             }
             Window dialog = new Window
             {
-                Title = UiLanguage.T("AppShelf — настройки", "AppShelf — settings"), Owner = this, Width = 555, Height = 555,
+                Title = UiLanguage.T("AppShelf — настройки", "AppShelf — settings"), Owner = this,
+                Width = Math.Min(850, SystemParameters.WorkArea.Width - 32),
+                Height = Math.Min(670, SystemParameters.WorkArea.Height - 32),
                 MinWidth = 490, MinHeight = 430,
                 ResizeMode = ResizeMode.CanResize, WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
@@ -12289,7 +12400,9 @@ namespace AppShelf
             FluentUi.StyleSettingsScroll(settingsScroll);
             StackPanel layout = new StackPanel { Margin = new Thickness(22, 19, 22, 12) };
             settingsScroll.Content = layout;
-            settingsRoot.Children.Add(settingsScroll);
+            Grid settingsHost = new Grid();
+            settingsHost.Children.Add(settingsScroll);
+            settingsRoot.Children.Add(settingsHost);
             TextBlock settingsTitle = Text(UiLanguage.T("Настройки", "Settings"), 24, WhiteBrush);
             settingsTitle.FontWeight = FontWeights.Bold;
             settingsTitle.Margin = new Thickness(0, 0, 0, 2);
@@ -12322,12 +12435,12 @@ namespace AppShelf
             };
             FluentUi.StyleBottomPanelInputs(panelMode, favoriteList);
             List<string> configuredFavorites = BottomPanelFavorites(_config);
-            List<string> orderedKeys = new List<string>(configuredFavorites);
-            foreach (string key in BottomPanelKeys)
-                if (!orderedKeys.Contains(key)) orderedKeys.Add(key);
-            foreach (string key in orderedKeys)
+            List<string> settingsOrder = MergeBottomOrder(_config.BottomIndicatorOrder, KnownBottomOrder(true));
+            if (!settingsOrder.Contains("music")) settingsOrder.Add("music");
+            List<string> originalRows = new List<string>();
+            foreach (string key in settingsOrder)
             {
-                if (IsLegacyNetworkKey(key)) continue;
+                if (Array.IndexOf(BottomPanelKeys, key) < 0 || IsLegacyNetworkKey(key)) continue;
                 CheckBox check = new CheckBox
                 {
                     Content = BottomIndicatorName(key), Tag = key,
@@ -12335,16 +12448,23 @@ namespace AppShelf
                     Padding = new Thickness(2, 3, 0, 3)
                 };
                 ListBoxItem row = new ListBoxItem { Content = check };
+                check.Click += delegate { favoriteList.SelectedItem = row; };
                 if (key == "music")
                 {
+                    int slot = favoriteList.Items.Count;
                     musicModule.Checked += delegate
                     {
                         check.IsChecked = true;
-                        if (!favoriteList.Items.Contains(row)) favoriteList.Items.Add(row);
+                        if (!favoriteList.Items.Contains(row)) favoriteList.Items.Insert(Math.Min(slot, favoriteList.Items.Count), row);
                     };
-                    musicModule.Unchecked += delegate { favoriteList.Items.Remove(row); };
+                    musicModule.Unchecked += delegate
+                    {
+                        slot = favoriteList.Items.IndexOf(row);
+                        favoriteList.Items.Remove(row);
+                    };
                     if (musicModule.IsChecked != true) continue;
                 }
+                originalRows.Add(key);
                 favoriteList.Items.Add(row);
             }
             layout.Children.Add(favoriteList);
@@ -12358,6 +12478,7 @@ namespace AppShelf
                 favoriteList.Items.RemoveAt(i);
                 favoriteList.Items.Insert(i - 1, row);
                 favoriteList.SelectedIndex = i - 1;
+                favoriteList.ScrollIntoView(row);
             };
             favoriteActions.Children.Add(favoriteUp);
             Button favoriteDown = ActionButton(UiLanguage.T("↓ Ниже", "↓ Down"), false);
@@ -12369,6 +12490,7 @@ namespace AppShelf
                 favoriteList.Items.RemoveAt(i);
                 favoriteList.Items.Insert(i + 1, row);
                 favoriteList.SelectedIndex = i + 1;
+                favoriteList.ScrollIntoView(row);
             };
             favoriteActions.Children.Add(favoriteDown);
             layout.Children.Add(favoriteActions);
@@ -13003,8 +13125,10 @@ namespace AppShelf
                 (Color)ColorConverter.ConvertFromString("#2B4162"),
                 (Color)ColorConverter.ConvertFromString("#263A59"), 0);
             selectedHeading.Freeze();
+            Action refreshNavigation = delegate { };
             Action refreshHeadings = delegate
             {
+                refreshNavigation();
                 foreach (KeyValuePair<string, Border> part in sections)
                     headers[part.Key].Background = part.Value.Visibility == Visibility.Visible
                         ? (Brush)selectedHeading : Brushes.Transparent;
@@ -13012,29 +13136,11 @@ namespace AppShelf
             // Old profiles used a separate main "panel" section. Keep the
             // user's last destination, now nested under "appearance".
             string savedSection = _config.SettingsLastSection;
-            string lastAppearance = savedSection == "panel" || savedSection == "appearance-panel"
-                ? "appearance-panel" : savedSection == "appearance-background"
-                ? "appearance-background" : "appearance-tiles";
-            string lastSection = savedSection == "panel" ||
-                savedSection == "appearance-panel" ||
-                savedSection == "appearance-background" || savedSection == "appearance-tiles"
-                ? "appearance" : savedSection;
-            // Preserve navigation from profiles and callers that used the retired Network section.
-            if (lastSection == "network") lastSection = "plugins";
-            if (requestedSection == "network") requestedSection = "plugins";
-            if (lastSection != "weather" &&
-                lastSection != "time" && lastSection != "sync" && lastSection != "windows" &&
-                lastSection != "appearance" && lastSection != "data" && lastSection != "collections" && lastSection != "plugins" && lastSection != "updates" && lastSection != "language")
-                lastSection = "appearance";
-            if (requestedSection == "appearance-panel")
-            {
-                lastSection = "appearance";
-                lastAppearance = "appearance-panel";
-            }
-            else if (requestedSection == "weather" ||
-                requestedSection == "time" || requestedSection == "sync" || requestedSection == "windows" ||
-                requestedSection == "appearance" || requestedSection == "data" || requestedSection == "collections" || requestedSection == "plugins" || requestedSection == "updates" || requestedSection == "language")
-                lastSection = requestedSection;
+            string destination = SettingsDestination(requestedSection ?? savedSection);
+            string lastAppearance = destination == "appearance-panel" || destination == "appearance-background"
+                ? destination : "appearance-tiles";
+            string lastSection = destination == "appearance-panel" || destination == "appearance-background" ||
+                destination == "appearance-tiles" ? "appearance" : destination;
             Action<string> toggleSection = delegate(string key)
             {
                 bool expand = sections[key].Visibility != Visibility.Visible;
@@ -13159,48 +13265,58 @@ namespace AppShelf
             };
             expandActions.Children.Add(collapseAll);
 
-            // Appearance replaces the former first-level Bottom panel entry.
+            List<UIElement> windowsItems = SettingsRange(originalSettings, startupTitle, startupNote);
+            windowsItems.AddRange(new UIElement[] { tray, topmostSetting, languageLabel, languageSetting, languageHint,
+                AdvancedSettings(new UIElement[] { sessionTitle, rdp, rdpNote, note }, requestedSection == "windows") });
+            AddSettingsSection(accordionRows, "windows", UiLanguage.T("Запуск и язык", "Startup and language"),
+                windowsItems, sections, arrows, headers, toggleSection);
             AddSettingsSection(accordionRows, "appearance", UiLanguage.T("Внешний вид", "Appearance"),
-                new List<UIElement> { appearanceFrame },
-                sections, arrows, headers, toggleSection);
+                new List<UIElement> { appearanceFrame }, sections, arrows, headers, toggleSection);
             List<UIElement> weatherItems = new List<UIElement> { weather };
-            weatherItems.AddRange(SettingsRange(originalSettings, weatherTitle, providerNote));
+            weatherItems.AddRange(SettingsRange(originalSettings, weatherTitle, weatherProvider));
+            weatherItems.Add(AdvancedSettings(new UIElement[] { weatherHighlights, providerNote }, false));
             AddSettingsSection(accordionRows, "weather", UiLanguage.T("Погода", "Weather"),
                 weatherItems, sections, arrows, headers, toggleSection);
-            List<UIElement> timeItems = new List<UIElement> { pomodoro, countdown };
-            timeItems.AddRange(SettingsRange(originalSettings, soundsTitle, soundNote));
+            List<UIElement> soundItems = SettingsRange(originalSettings, soundsTitle, soundNote);
+            soundItems.Remove(soundsTitle);
+            soundItems.Remove(sounds);
             AddSettingsSection(accordionRows, "time", UiLanguage.T("Таймеры и напоминания", "Timers and reminders"),
-                timeItems, sections, arrows, headers, toggleSection);
+                new UIElement[] { pomodoro, countdown, soundsTitle, sounds, AdvancedSettings(soundItems, false) },
+                sections, arrows, headers, toggleSection);
             AddSettingsSection(accordionRows, "sync", UiLanguage.T("Синхронизация", "Synchronization"),
-                new List<UIElement> { SyncSettings(dialog) }, sections, arrows, headers, toggleSection);
-            List<UIElement> windowsItems = SettingsRange(originalSettings, sessionTitle, rdpNote);
-            windowsItems.Add(tray);
-            windowsItems.AddRange(SettingsRange(originalSettings, startupTitle, startupNote));
-            windowsItems.Add(topmostSetting);
-            windowsItems.Add(note);
-            AddSettingsSection(accordionRows, "windows", UiLanguage.T("Поведение Windows", "Windows behavior"),
-                windowsItems, sections, arrows, headers, toggleSection);
-            // Keep the historical section key so saved navigation continues to work.
-            AddSettingsSection(accordionRows, "collections", UiLanguage.T("Встроенные модули", "Built-in modules"),
-                new List<UIElement> { collectionsSetting, workoutSetting, workoutHint, shoppingSetting, shoppingHint }, sections, arrows, headers, toggleSection);
+                new UIElement[] { SyncSettings(dialog) }, sections, arrows, headers, toggleSection);
             Button pluginSettings = ActionButton(UiLanguage.T("Управление плагинами…", "Manage plugins…"), true);
             pluginSettings.Click += delegate { ShowPluginManager(dialog); };
-            TextBlock pluginHint = Text(UiLanguage.T("Установка, обновление, удаление и резервирование данных плагинов.", "Install, update, remove and back up plugin data."), 12, MutedBrush);
-            pluginHint.TextWrapping = TextWrapping.Wrap;
-            AddSettingsSection(accordionRows, "plugins", UiLanguage.T("Плагины", "Plugins"),
-                new List<UIElement> { pluginSettings, pluginHint }, sections, arrows, headers, toggleSection);
-            Button updateSettings = ActionButton(UiLanguage.T("Настройки проверки обновлений…", "Update check settings…"), false);
+            pluginSettings.HorizontalAlignment = HorizontalAlignment.Left;
+            pluginSettings.Margin = new Thickness(0, 14, 0, 0);
+            AddSettingsSection(accordionRows, "collections", UiLanguage.T("Модули и плагины", "Modules and plugins"),
+                new UIElement[] { collectionsSetting, workoutSetting, workoutHint, shoppingSetting, shoppingHint, pluginSettings },
+                sections, arrows, headers, toggleSection);
+
+            WrapPanel updateActions = new WrapPanel();
+            Button coreUpdates = ActionButton("AppShelf", false);
+            coreUpdates.Click += delegate { ShowUpdateCenter(dialog, "core"); };
+            Button pluginUpdates = ActionButton(UiLanguage.T("Плагины", "Plugins"), false);
+            pluginUpdates.Click += delegate { ShowUpdateCenter(dialog, "plugins"); };
+            Button updateSettings = ActionButton(UiLanguage.T("Автопроверка", "Automatic checks"), false);
             updateSettings.Click += delegate { ShowUpdateCenter(dialog, "settings"); };
-            TextBlock updateHint = Text(UiLanguage.T("Фоновые проверки AppShelf и плагинов, периодичность, каналы и уведомления. Установка только вручную.", "Background checks for AppShelf and plugins, intervals, channels and notifications. Installation is manual only."), 12, MutedBrush);
+            updateActions.Children.Add(coreUpdates);
+            updateActions.Children.Add(pluginUpdates);
+            updateActions.Children.Add(updateSettings);
+            TextBlock updateHint = Text(UiLanguage.T("Каналы и уведомления настраиваются в автопроверке. Установка вручную.",
+                "Choose channels and notifications in Automatic checks. Updates are installed manually."), 12, MutedBrush);
             updateHint.TextWrapping = TextWrapping.Wrap;
             AddSettingsSection(accordionRows, "updates", UiLanguage.T("Обновления", "Updates"),
-                new List<UIElement> { updateHint, updateSettings }, sections, arrows, headers, toggleSection);
-            AddSettingsSection(accordionRows, "language", "Язык / Language",
-                new List<UIElement> { languageLabel, languageSetting, languageHint },
-                sections, arrows, headers, toggleSection);
-            AddSettingsSection(accordionRows, "data", UiLanguage.T("Резервные копии", "Backups"),
-                new List<UIElement> { backupSettings },
-                sections, arrows, headers, toggleSection);
+                new UIElement[] { updateActions, updateHint }, sections, arrows, headers, toggleSection);
+            TextBlock backupHint = Text(UiLanguage.T("Автоматические копии, восстановление из ZIP и перенос напоминаний. Дневник не входит в обычную резервную копию.",
+                "Automatic backups, ZIP restore and reminder transfer. The journal is excluded from the standard backup."), 12, MutedBrush);
+            backupHint.TextWrapping = TextWrapping.Wrap;
+            backupHint.Margin = new Thickness(0, 0, 0, 12);
+            AddSettingsSection(accordionRows, "data", UiLanguage.T("Данные и резервные копии", "Data and backups"),
+                new UIElement[] { backupHint, backupSettings }, sections, arrows, headers, toggleSection);
+            if (String.IsNullOrEmpty(lastSection) || !sections.ContainsKey(lastSection)) lastSection = "appearance";
+            refreshNavigation = SettingsNavigation(settingsHost, settingsScroll, accordionRows,
+                sections, headers, toggleSection, settingsTitle, settingsHint, expandAll, collapseAll);
             sections[lastSection].Visibility = Visibility.Visible;
             SetSettingsArrow(arrows[lastSection], true);
             refreshHeadings();
@@ -13238,12 +13354,11 @@ namespace AppShelf
             cancel.Click += delegate { dialog.DialogResult = false; };
             buttons.Children.Add(ok);
             buttons.Children.Add(cancel);
-            if (lastSection == "sync")
-                dialog.ContentRendered += delegate
-                {
-                    if (sections["sync"].Visibility == Visibility.Visible)
-                        settingsScroll.ScrollToVerticalOffset(Math.Max(0, headers["sync"].TranslatePoint(new Point(), layout).Y - 5));
-                };
+            dialog.ContentRendered += delegate
+            {
+                if (headers[lastSection].IsVisible)
+                    settingsScroll.ScrollToVerticalOffset(Math.Max(0, headers[lastSection].TranslatePoint(new Point(), layout).Y - 5));
+            };
             BackgroundRotationSettings previousRotation = _config.BackgroundRotation;
             PauseBackgroundForSettings();
             bool backgroundSettingsCommitted = false;
@@ -13290,11 +13405,22 @@ namespace AppShelf
                 pending.WeatherHighlights = weatherHighlights.IsChecked == true ? (bool?)null : false;
                 pending.BottomPanelMode = "compact";
                 pending.BottomPanelFavorites = new List<string>();
+                List<string> editedRows = new List<string>();
                 foreach (ListBoxItem row in favoriteList.Items)
                 {
                     CheckBox check = row.Content as CheckBox;
-                    if (check != null && check.IsChecked == true)
+                    if (check == null) continue;
+                    editedRows.Add((string)check.Tag);
+                    if (check.IsChecked == true)
                         pending.BottomPanelFavorites.Add((string)check.Tag);
+                }
+                // Never turn an unrelated Save into an order reset. A visibility
+                // change also needs a full order when migrating a favorites-only profile.
+                if (!System.Linq.Enumerable.SequenceEqual(originalRows, editedRows) ||
+                    !System.Linq.Enumerable.SequenceEqual(configuredFavorites.FindAll(k => !IsLegacyNetworkKey(k)), pending.BottomPanelFavorites))
+                {
+                    List<string> currentOrder = MergeBottomOrder(_config.BottomIndicatorOrder, KnownBottomOrder(true));
+                    pending.BottomIndicatorOrder = ReplaceBottomSlots(currentOrder, editedRows);
                 }
                 // Keep hidden legacy selections in their original relative slots.
                 List<string> legacyFavorites = BottomPanelFavorites(_config);
