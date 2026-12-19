@@ -252,6 +252,15 @@ public static class PluginRuntimeTests {
             try { runtime.GetWidgetsAsync(fg,"1.0.0").GetAwaiter().GetResult(); throw new Exception("idle widget read accepted"); }
             catch(InvalidOperationException) { count++; }
             Assert(!File.Exists(Path.Combine(fgData,"pid")),"widget refresh did not start foreground");
+            string beforeAbortPid=File.ReadAllText(Path.Combine(data,"pid"));
+            bool wasRunningForAbort;
+            using (runtime.BeforeCatalogDowngrade(bg,"1.0.0",out wasRunningForAbort))
+            {
+                Assert(wasRunningForAbort && runtime.State(bg).Status=="idle","prior executable was not stopped under the rollback lease");
+                runtime.ResumePriorCatalogPluginWithinReservation(bg,"1.0.0");
+                State(runtime,bg,"running");
+                Assert(File.ReadAllText(Path.Combine(data,"pid"))!=beforeAbortPid,"same-version abort did not launch the prior executable");
+            }
             System.Threading.Tasks.Task queuedDisable;
             using (runtime.BeforeCatalogDowngrade(fg))
             {

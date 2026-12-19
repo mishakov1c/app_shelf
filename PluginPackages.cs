@@ -908,6 +908,13 @@ namespace AppShelf
             string repository, string currentVersion, string expectedSha256,
             Func<PluginManifest, bool> confirm, Func<string, IDisposable> beforeCommit)
         {
+            return InstallOlderCatalogWithRecovery(package, expectedId, expectedVersion, repository, currentVersion, expectedSha256, confirm, beforeCommit, null);
+        }
+
+        internal PluginManifest InstallOlderCatalogWithRecovery(string package, string expectedId, string expectedVersion,
+            string repository, string currentVersion, string expectedSha256, Func<PluginManifest, bool> confirm,
+            Func<string, IDisposable> beforeCommit, Action<string> resumePrevious)
+        {
             if (confirm == null || beforeCommit == null) throw new ArgumentNullException("confirm");
             ValidateId(expectedId);
             if (!IsTreeDigest(expectedSha256, false) || expectedVersion == null || currentVersion == null ||
@@ -941,61 +948,72 @@ namespace AppShelf
                 using (IDisposable reservation = ConfirmCommit(older, confirm, beforeCommit))
                 {
                     if (reservation == null) return null;
-                    lock (CommitGate)
+                    string verifiedData = null;
+                    try
                     {
-                        RecoverOrThrow(expectedId);
-                        CheckCatalogDowngradeCurrent(target, older, repository, currentVersion, oldCode);
-                        if (CodeFingerprint(stage) != newCode)
-                            Reject(LocalizeText("Проверенный пакет старой версии изменился.", "The verified older package changed."));
-                        PlainIfPresent(DataRoot);
-                        int items;
-                        string oldData = CurrentRollbackDataFingerprint(data, out items);
-                        string backupDigest = null;
-                        string matched = FindCatalogRollbackData(older, repository, newCode, out backupDigest);
-                        if (items != 0 && matched == null)
-                            Reject(LocalizeText("Данные изменились, а подходящая копия не найдена. Откат отменён.", "The data changed and no matching snapshot is available. Rollback canceled."));
-                        string home = RollbackHome(expectedId, true);
-                        CheckRollbackQuota(home, matched != null ? MaxRollbackTreeBytes + 16L * 1024 * 1024 : 0);
-                        string tx = Child(home, "retained-" + token);
-                        if (Directory.Exists(tx) || File.Exists(tx))
-                            Reject(LocalizeText("Каталог операции отката уже существует.", "Rollback transaction directory already exists."));
-                        Directory.CreateDirectory(tx);
-                        stagingRetention = tx;
-                        string newDataPath = Child(tx, "candidate-data");
-                        string newData = "-";
-                        if (matched != null)
-                        {
-                            int copyItems;
-                            newData = DataFingerprint(matched, newDataPath, out copyItems);
-                            if (newData != backupDigest || DataFingerprint(newDataPath) != newData || DataFingerprint(matched) != newData)
-                                Reject(LocalizeText("Проверенная копия данных изменилась.", "The verified data snapshot changed."));
-                        }
-                        if (CurrentRollbackDataFingerprint(data, out items) != oldData)
-                            Reject(LocalizeText("Текущие данные плагина изменились.", "The current plugin data changed."));
-                        WriteApproval(stage, older.Version); // Never inherit the enable flag for older code.
-                        var journal = new UpdateJournal { Id = expectedId, Token = token, Format = 2,
-                            OldVersion = currentVersion, NewVersion = older.Version, OldCode = oldCode, NewCode = newCode,
-                            OldData = oldData, NewData = newData };
-                        WriteJournal(journal);
-                        pending = true;
-                        try
-                        {
-                            Directory.Move(target, Child(tx, "package"));
-                            if (oldData != "-") Directory.Move(data, Child(tx, "data"));
-                            if (newData != "-")
-                            {
-                                EnsurePlainDirectory(DataRoot);
-                                Directory.Move(newDataPath, data);
-                            }
-                            Directory.Move(stage, target);
-                        }
-                        catch
+                        lock (CommitGate)
                         {
                             RecoverOrThrow(expectedId);
-                            throw;
+                            CheckCatalogDowngradeCurrent(target, older, repository, currentVersion, oldCode);
+                            if (CodeFingerprint(stage) != newCode)
+                                Reject(LocalizeText("Проверенный пакет старой версии изменился.", "The verified older package changed."));
+                            PlainIfPresent(DataRoot);
+                            int items;
+                            string oldData = CurrentRollbackDataFingerprint(data, out items);
+                            verifiedData = oldData;
+                            string backupDigest = null;
+                            string matched = FindCatalogRollbackData(older, repository, newCode, out backupDigest);
+                            if (items != 0 && matched == null)
+                                Reject(LocalizeText("Данные изменились, а подходящая копия не найдена. Откат отменён.", "The data changed and no matching snapshot is available. Rollback canceled."));
+                            string home = RollbackHome(expectedId, true);
+                            CheckRollbackQuota(home, matched != null ? MaxRollbackTreeBytes + 16L * 1024 * 1024 : 0);
+                            string tx = Child(home, "retained-" + token);
+                            if (Directory.Exists(tx) || File.Exists(tx))
+                                Reject(LocalizeText("Каталог операции отката уже существует.", "Rollback transaction directory already exists."));
+                            Directory.CreateDirectory(tx);
+                            stagingRetention = tx;
+                            string newDataPath = Child(tx, "candidate-data");
+                            string newData = "-";
+                            if (matched != null)
+                            {
+                                int copyItems;
+                                newData = DataFingerprint(matched, newDataPath, out copyItems);
+                                if (newData != backupDigest || DataFingerprint(newDataPath) != newData || DataFingerprint(matched) != newData)
+                                    Reject(LocalizeText("Проверенная копия данных изменилась.", "The verified data snapshot changed."));
+                            }
+                            if (CurrentRollbackDataFingerprint(data, out items) != oldData)
+                                Reject(LocalizeText("Текущие данные плагина изменились.", "The current plugin data changed."));
+                            WriteApproval(stage, older.Version); // Never inherit the enable flag for older code.
+                            var journal = new UpdateJournal { Id = expectedId, Token = token, Format = 2,
+                                OldVersion = currentVersion, NewVersion = older.Version, OldCode = oldCode, NewCode = newCode,
+                                OldData = oldData, NewData = newData };
+                            WriteJournal(journal);
+                            pending = true;
+                            try
+                            {
+                                Directory.Move(target, Child(tx, "package"));
+                                if (oldData != "-") Directory.Move(data, Child(tx, "data"));
+                                if (newData != "-")
+                                {
+                                    EnsurePlainDirectory(DataRoot);
+                                    Directory.Move(newDataPath, data);
+                                }
+                                Directory.Move(stage, target);
+                            }
+                            catch
+                            {
+                                RecoverOrThrow(expectedId);
+                                throw;
+                            }
+                            RecoverOrThrow(expectedId);
+                            return older;
                         }
-                        RecoverOrThrow(expectedId);
-                        return older;
+                    }
+                    catch
+                    {
+                        if (resumePrevious != null && PriorCatalogPairVerified(target, data, older, repository, currentVersion, oldCode, verifiedData))
+                            try { resumePrevious(expectedId); } catch (Exception error) { ConfigStore.Log(error); }
+                        throw;
                     }
                 }
             }
@@ -1015,6 +1033,25 @@ namespace AppShelf
                         TryRemoveStage(stagingRetention);
                 }
             }
+        }
+
+        private bool PriorCatalogPairVerified(string target, string data, PluginManifest candidate, string source,
+            string version, string code, string dataHash)
+        {
+            if (dataHash == null) return false;
+            try
+            {
+                lock (CommitGate)
+                {
+                    string marker = JournalPath(candidate.Id);
+                    PlainIfPresent(marker);
+                    if (File.Exists(marker) || Directory.Exists(marker) || !File.Exists(Child(target, "enabled.flag"))) return false;
+                    CheckCatalogDowngradeCurrent(target, candidate, source, version, code);
+                    PlainIfPresent(DataRoot);
+                    return DataFingerprint(data) == dataHash;
+                }
+            }
+            catch (Exception error) { ConfigStore.Log(error); return false; }
         }
 
         private void RecoverCatalogDowngrade(UpdateJournal journal, string marker)
@@ -1088,7 +1125,21 @@ namespace AppShelf
                     Reject(LocalizeText("Промежуточный пакет отката изменён; файлы сохранены.", "Staged rollback package changed; files retained."));
                 DeleteTransactionTree(stage); // Only downloaded candidate code, never data.
             }
+            CheckedVersion(target, journal.Id, journal.OldVersion, true);
+            if (CodeFingerprint(target) != journal.OldCode || DataFingerprint(data) != journal.OldData)
+                Reject(LocalizeText("Не удалось подтвердить восстановление прежнего плагина.", "Could not verify the restored plugin."));
             File.Delete(marker);
+            try
+            {
+                string[] entries = Directory.GetFileSystemEntries(tx);
+                if (entries.Length == 0 || (entries.Length == 1 &&
+                    String.Equals(entries[0], candidateData, StringComparison.Ordinal) &&
+                    RollbackDirectoryPresent(candidateData) && DataFingerprint(candidateData) == journal.NewData))
+                    DeleteTransactionTree(tx);
+            }
+            catch (IOException error) { ConfigStore.Log(error); }
+            catch (UnauthorizedAccessException error) { ConfigStore.Log(error); }
+            catch (InvalidDataException error) { ConfigStore.Log(error); }
         }
 
         private sealed class EmptyReservation : IDisposable { public void Dispose() { } }

@@ -211,8 +211,13 @@ public static class PluginPackageTests {
         bool stagingFailure=false;
         failBeforeCatalogJournal=true;
         try {
-            store.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
-                delegate { return true; },reserve);
+            bool resumed = false;
+            try {
+                store.InstallOlderCatalogWithRecovery(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
+                    delegate { return true; },reserve, delegate(string resumedId) {
+                        resumed=resumedId==id && store.IsEnabled(id) && store.ReadInstalled(id).Version=="2.0.0";
+                    });
+            } finally { Assert(resumed,"verified previous package was not offered for runtime restart"); }
         } catch(IOException error) { stagingFailure=error.Message=="synthetic pre-journal failure"; }
         finally { failBeforeCatalogJournal=false; }
         Assert(stagingFailure && Directory.GetDirectories(home,"retained-*").Length==0 &&
@@ -327,7 +332,7 @@ public static class PluginPackageTests {
             "recovery paired wrong version with data at "+step);
         if(step==4) Assert(File.Exists(Path.Combine(retainedPackage,"bin","two.txt")) &&
             File.ReadAllText(Path.Combine(retainedData,"history.txt"))=="before-"+step,"commit must retain old coherent pair");
-        else Assert(File.ReadAllText(Path.Combine(candidateData,"history.txt"))=="candidate-"+step,"rollback must retain staged data");
+        else Assert(!Directory.Exists(tx),"aborted replay leaked a verified candidate-only transaction");
         Assert(!File.Exists(marker)&&recovered.List()[0].Manifest.Version==row.Manifest.Version,"idempotent recovery at "+step);
     }
 

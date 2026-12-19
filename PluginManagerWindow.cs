@@ -730,8 +730,8 @@ namespace AppShelf
                 checkpoint.Click += delegate
                 {
                     if (busy || AppDialog.Show(this,
-                        UiLanguage.T("Сохранить проверенную локальную копию пакета и всех файлов данных этого плагина? Копия не отправляется в облако и не шифруется. На время копирования плагин будет остановлен. Может потребоваться до 400 МиБ свободного места.",
-                            "Save a verified local copy of the plugin package and all its data? The copy is not uploaded or encrypted. The plugin will stop during copying. Up to 400 MiB of free space may be required."),
+                        UiLanguage.T("Сохранить проверенную локальную копию пакета и файлов из папки данных плагина в профиле AppShelf? Внешние папки не копируются. Копия не отправляется в облако и не шифруется. На время копирования плагин будет остановлен. Может потребоваться до 400 МиБ свободного места.",
+                            "Save a verified local copy of the plugin package and files in its AppShelf profile data folder? External folders are not copied. The copy is not uploaded or encrypted. The plugin will stop during copying. Up to 400 MiB of free space may be required."),
                         UiLanguage.T("AppShelf — Точка возврата", "AppShelf — Rollback point"),
                         MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
                     RunAction(delegate { return CaptureRollbackPointAsync(plugin); },
@@ -1021,7 +1021,8 @@ namespace AppShelf
                 {
                     PluginManifest older = await Task.Run(delegate
                     {
-                        return store.InstallOlderCatalog(path, expectedId, chosen.Version, chosen.Repository, olderCurrentVersion, chosen.Sha256,
+                        bool wasRunning = false;
+                        return store.InstallOlderCatalogWithRecovery(path, expectedId, chosen.Version, chosen.Repository, olderCurrentVersion, chosen.Sha256,
                             delegate(PluginManifest candidate)
                             {
                                 ValidateReleaseManifest(candidate, chosen);
@@ -1031,14 +1032,18 @@ namespace AppShelf
                                         "\nID: " + candidate.Id + "\nGitHub: " + chosen.Repository +
                                         UiLanguage.T("\nИздатель не проверен: ", "\nUnverified publisher: ") + (candidate.Publisher ?? "—") +
                                         UiLanguage.T("\nВозможности: ", "\nCapabilities: ") + CapabilityLabels(candidate.Capabilities) +
-                                        UiLanguage.T("\n\nБудут использованы данные этой версии, если проверенная копия найдена. Текущий пакет и данные сохранятся отдельно на этом компьютере. Старая версия останется выключенной.",
-                                            "\n\nA verified data snapshot for this version will be used if required. The current package and its data stay in a separate local copy. The older plugin stays disabled.") +
+                                        UiLanguage.T("\n\nБудут использованы данные этой версии, если проверенная копия найдена. Текущий пакет и данные из папки плагина в профиле AppShelf сохранятся на этом компьютере. Внешние папки не копируются. Старая версия останется выключенной.",
+                                            "\n\nA verified data snapshot for this version will be used if required. The current package and data in its AppShelf profile folder stay in a separate local copy. External folders are not copied. The older plugin stays disabled.") +
                                         UiLanguage.T("\n\nПлагин — сторонняя программа с правами вашей учётной записи. Установить именно эту старую версию?",
                                             "\n\nA plugin is third-party software running with your account permissions. Install this specific older version?"),
                                         UiLanguage.T("AppShelf — Установка старой версии", "AppShelf — Install older version"),
                                         MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
                                 }));
-                            }, runtime.BeforeCatalogDowngrade);
+                            }, delegate(string id) { return runtime.BeforeCatalogDowngrade(id, olderCurrentVersion, out wasRunning); },
+                            delegate(string id)
+                            {
+                                if (wasRunning) runtime.ResumePriorCatalogPluginWithinReservation(id, olderCurrentVersion);
+                            });
                     });
                     if (older == null) return UiLanguage.T("Установка старой версии отменена.", "Older version installation canceled.");
                     if (installed != null) installed(older);

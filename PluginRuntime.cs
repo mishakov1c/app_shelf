@@ -1770,6 +1770,11 @@ namespace AppShelf
 
         internal IDisposable BeforeCatalogDowngrade(string id, out bool wasRunning)
         {
+            return BeforeCatalogDowngrade(id, null, out wasRunning);
+        }
+
+        internal IDisposable BeforeCatalogDowngrade(string id, string expectedVersion, out bool wasRunning)
+        {
             wasRunning = false;
             operations.Wait(lifetime.Token);
             Reservation reservation = new Reservation(operations);
@@ -1777,12 +1782,20 @@ namespace AppShelf
             {
                 CheckOpen();
                 Slot slot = GetSlot(id);
-                lock (sync) wasRunning = slot.Status == "running" && slot.Child != null && !slot.Child.HasExited;
+                lock (sync) wasRunning = slot.Status == "running" && slot.Child != null && !slot.Child.HasExited &&
+                    (expectedVersion == null || slot.Child.Manifest.Version == expectedVersion);
                 StopSlot(slot);
                 lock (sync) slot.RestartPending = false;
                 return reservation;
             }
             catch { reservation.Dispose(); throw; }
+        }
+
+        // Called by the verified store failure path while the operation reservation is still held.
+        internal void ResumePriorCatalogPluginWithinReservation(string id, string version)
+        {
+            CheckActionVersion(id, version);
+            StartCore(id, false, false);
         }
 
         // After a successful update, restore the user's pre-update enable state.
