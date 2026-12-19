@@ -252,6 +252,29 @@ public static class PluginRuntimeTests {
             try { runtime.GetWidgetsAsync(fg,"1.0.0").GetAwaiter().GetResult(); throw new Exception("idle widget read accepted"); }
             catch(InvalidOperationException) { count++; }
             Assert(!File.Exists(Path.Combine(fgData,"pid")),"widget refresh did not start foreground");
+            string beforeAbortPid=File.ReadAllText(Path.Combine(data,"pid"));
+            bool wasRunningForAbort;
+            using (runtime.BeforeCatalogDowngrade(bg,"1.0.0",out wasRunningForAbort))
+            {
+                Assert(wasRunningForAbort && runtime.State(bg).Status=="idle","prior executable was not stopped under the rollback lease");
+                runtime.ResumePriorCatalogPluginWithinReservation(bg,"1.0.0");
+                State(runtime,bg,"running");
+                Assert(File.ReadAllText(Path.Combine(data,"pid"))!=beforeAbortPid,"same-version abort did not launch the prior executable");
+            }
+            System.Threading.Tasks.Task queuedDisable;
+            using (runtime.BeforeCatalogDowngrade(fg))
+            {
+                var gate=(SemaphoreSlim)typeof(PluginRuntime).GetField("operations",
+                    System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(runtime);
+                queuedDisable=runtime.SetEnabledAsync(fg,false);
+                Assert(gate.CurrentCount==0 && !queuedDisable.IsCompleted && store.IsEnabled(fg) &&
+                    !runtime.State(fg).RestartPending,
+                    "downgrade reservation did not block concurrent write or scheduled a restart");
+            }
+            queuedDisable.GetAwaiter().GetResult();
+            Assert(!store.IsEnabled(fg) && !File.Exists(Path.Combine(fgData,"pid")),
+                "queued management action did not wait for downgrade reservation");
+            store.SetEnabled(fg,true);
             try { runtime.GetWidgetsAsync(bg,"1.0.0").GetAwaiter().GetResult(); throw new Exception("legacy plugin widgets accepted"); }
             catch(InvalidOperationException) { count++; }
             int first=Pid(data);

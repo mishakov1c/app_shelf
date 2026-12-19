@@ -5,11 +5,19 @@ $root = Split-Path $PSScriptRoot -Parent
 $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
 try {
     $source = [IO.File]::ReadAllText((Join-Path $root 'PluginPackages.cs'))
+    $preJournal = 'WriteApproval(stage, older.Version); // Never inherit the enable flag for older code.'
+    if ($source.Split(@($preJournal), [StringSplitOptions]::None).Length -ne 2) { throw 'Rollback pre-journal test boundary missing.' }
+    $source = $source.Replace($preJournal, 'PluginPackageTests.BeforeCatalogJournal(); ' + $preJournal)
     $harness = @'
 using System;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
+using System.Reflection;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 namespace AppShelf {
 public static class PluginPackageTests {
     static int count;
@@ -83,6 +91,251 @@ public static class PluginPackageTests {
         }
         Assert(File.ReadAllText(data)=="keep","recovery preserved user data "+scenario);
     }
+    // The UpdateJournal DTO and ReadJournal below are verbatim from beta.21,
+    // eee8090e4b9ad5c45d9dae74b0e3c3b70506ad0d PluginPackages.cs.
+    sealed class LegacyBeta21
+    {
+        readonly string root;
+        internal LegacyBeta21(string folder) { root=folder; }
+        static readonly Regex VersionPattern = new Regex(@"\A(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\z", RegexOptions.CultureInvariant);
+        static void Reject(string reason) { throw new InvalidDataException(reason); }
+        static string LocalizeText(string ru, string en) { return en; }
+        string JournalPath(string id) { return Path.Combine(root, ".update-" + id + ".json"); }
+        internal void Read(string id) { ReadJournal(id); }
+        [DataContract]
+        private sealed class UpdateJournal
+        {
+            [DataMember(Name = "id", IsRequired = true)] public string Id { get; set; }
+            [DataMember(Name = "token", IsRequired = true)] public string Token { get; set; }
+            [DataMember(Name = "oldVersion", IsRequired = true)] public string OldVersion { get; set; }
+            [DataMember(Name = "newVersion", IsRequired = true)] public string NewVersion { get; set; }
+            [DataMember(Name = "reinstall", EmitDefaultValue = false)] public bool Reinstall { get; set; }
+        }
+
+        private UpdateJournal ReadJournal(string id)
+        {
+            string path = JournalPath(id);
+            FileInfo file = new FileInfo(path);
+            if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length < 1 || file.Length > 4096)
+                Reject(LocalizeText("Некорректный журнал обновления плагина.", "Invalid plugin update journal."));
+            UpdateJournal journal;
+            using (FileStream input = File.OpenRead(path))
+                journal = (UpdateJournal)new DataContractJsonSerializer(typeof(UpdateJournal)).ReadObject(input);
+            if (journal == null || journal.Id != id || journal.Token == null ||
+                !Regex.IsMatch(journal.Token, @"\A[0-9a-f]{32}\z", RegexOptions.CultureInvariant) ||
+                journal.OldVersion == null || journal.NewVersion == null ||
+                !VersionPattern.IsMatch(journal.OldVersion) || !VersionPattern.IsMatch(journal.NewVersion) ||
+                new Version(journal.NewVersion).CompareTo(new Version(journal.OldVersion)) < 0 ||
+                (new Version(journal.NewVersion).CompareTo(new Version(journal.OldVersion)) == 0) != journal.Reinstall)
+                Reject(LocalizeText("Некорректный журнал обновления плагина.", "Invalid plugin update journal."));
+            return journal;
+        }
+
+    }
+    const string CatalogRepository = "example/rollback";
+    static bool failBeforeCatalogJournal;
+    public static void BeforeCatalogJournal() {
+        if(failBeforeCatalogJournal) throw new IOException("synthetic pre-journal failure");
+    }
+    static string ReleaseManifest(string version, string id) {
+        return Manifest(version,id,1).Replace("\"capabilities\"", "\"update\":{\"provider\":\"github\",\"repository\":\""+CatalogRepository+"\"},\"capabilities\"");
+    }
+    static string HashFile(string file) {
+        using(var sha=SHA256.Create())
+        using(var input=File.OpenRead(file))
+            return BitConverter.ToString(sha.ComputeHash(input)).Replace("-","").ToLowerInvariant();
+    }
+    sealed class CatalogLease : IDisposable
+    {
+        readonly Action done;
+        internal CatalogLease(Action done) {this.done=done;}
+        public void Dispose() {if(done!=null)done();}
+    }
+    static object StoreCall(string name, params object[] args) {
+        return typeof(PluginPackageStore).GetMethod(name, BindingFlags.Static|BindingFlags.NonPublic,
+            null,new Type[] {typeof(string)},null).Invoke(null,args);
+    }
+    static void CatalogDowngradeChecks(string root) {
+        string profile=Path.Combine(root,"catalog-pair"), id="example.downgrade";
+        var store=new PluginPackageStore(profile);
+        string one=Package(root,ReleaseManifest("1.0.0",id),"bin/one.txt",true);
+        string two=Package(root,ReleaseManifest("2.0.0",id),"bin/two.txt",true);
+        string three=Package(root,ReleaseManifest("3.0.0",id),"bin/three.txt",true);
+        Install(store,one);
+        string data=store.GetDataDirectory(id);
+        File.WriteAllText(Path.Combine(data,"history.txt"),"older private fixture");
+        Directory.CreateDirectory(Path.Combine(data,"sub"));
+        File.WriteAllText(Path.Combine(data,"sub","unlisted.txt"),"older nested fixture");
+        int reservations=0, releases=0, confirmations=0;
+        Func<string,IDisposable> reserve=delegate(string chosen) {
+            Assert(chosen==id && reservations==releases,"catalog operation used wrong or overlapping lease");
+            reservations++;
+            return new CatalogLease(delegate { releases++; });
+        };
+        store.CreateCatalogRollbackPoint(id,"1.0.0",reserve);
+        Assert(reservations==1 && releases==1 && File.ReadAllText(Path.Combine(data,"history.txt"))=="older private fixture",
+            "explicit checkpoint neither mutates data nor leaves lease held");
+        string home=Path.Combine(profile,"Plugins","CatalogRollback-v2",id);
+        string[] points=Directory.GetDirectories(home,"point-*");
+        Assert(points.Length==1 && File.Exists(Path.Combine(points[0],"package.asplugin")) &&
+            File.ReadAllText(Path.Combine(points[0],"data","sub","unlisted.txt"))=="older nested fixture","complete actual pair");
+        Install(store,two);
+        store.SetEnabled(id,true);
+        File.WriteAllText(Path.Combine(data,"history.txt"),"newer private fixture");
+        Reject(delegate { Install(store,one); },"ordinary install still rejects downgrade");
+        Reject(delegate { store.InstallOlderCatalog(one,id,"1.0.0","other/wrong","2.0.0",HashFile(one),
+            delegate { confirmations++; return true; },reserve); },"foreign repository");
+        Reject(delegate { store.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",new string('0',64),
+            delegate { confirmations++; return true; },reserve); },"wrong artifact digest");
+        string altered=Package(root,ReleaseManifest("1.0.0",id),"bin/alternate.txt",true);
+        Reject(delegate { store.InstallOlderCatalog(altered,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(altered),
+            delegate { confirmations++; return true; },reserve); },"same version but different bytes");
+        string checkpointData=Path.Combine(points[0],"data","history.txt");
+        File.WriteAllText(checkpointData,"synthetic tampering");
+        Reject(delegate { store.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
+            delegate { confirmations++; return true; },reserve); },"corrupt paired data");
+        File.WriteAllText(checkpointData,"older private fixture");
+        bool locked=false;
+        using (var userLock=new FileStream(Path.Combine(data,"history.txt"),FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+        {
+            try { store.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
+                delegate { confirmations++; return true; },reserve); }
+            catch (IOException error) { locked=error.Message.Contains("locked") || error.Message.Contains("\u0437\u0430\u043d\u044f\u0442"); }
+        }
+        Assert(locked && File.ReadAllText(Path.Combine(data,"history.txt"))=="newer private fixture",
+            "externally open data must block without modification");
+        Assert(confirmations==0 && reservations==1 && store.IsEnabled(id),"invalid candidates changed confirmation/enable");
+        Assert(store.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
+            delegate { confirmations++; return false; },reserve)==null && reservations==1 && store.IsEnabled(id),
+            "decline did not stop or change active plugin");
+        bool stagingFailure=false;
+        failBeforeCatalogJournal=true;
+        try {
+            bool resumed = false;
+            try {
+                store.InstallOlderCatalogWithRecovery(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
+                    delegate { return true; },reserve, delegate(string resumedId) {
+                        resumed=resumedId==id && store.IsEnabled(id) && store.ReadInstalled(id).Version=="2.0.0";
+                    });
+            } finally { Assert(resumed,"verified previous package was not offered for runtime restart"); }
+        } catch(IOException error) { stagingFailure=error.Message=="synthetic pre-journal failure"; }
+        finally { failBeforeCatalogJournal=false; }
+        Assert(stagingFailure && Directory.GetDirectories(home,"retained-*").Length==0 &&
+            store.IsEnabled(id) && store.ReadInstalled(id).Version=="2.0.0" &&
+            File.ReadAllText(Path.Combine(data,"history.txt"))=="newer private fixture" &&
+            File.ReadAllText(checkpointData)=="older private fixture","pre-journal failure leaked staging or changed active/backup data");
+        Assert(store.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
+            delegate { confirmations++; Assert(store.ReadInstalled(id).Version=="2.0.0","confirmation before swap"); return true; },reserve).Version=="1.0.0",
+            "matching package plus data point is actionable");
+        Assert(reservations==releases && !store.IsEnabled(id),"older package auto-started or leaked reservation");
+        Assert(File.ReadAllText(Path.Combine(data,"history.txt"))=="older private fixture" &&
+            File.ReadAllText(Path.Combine(data,"sub","unlisted.txt"))=="older nested fixture",
+            "matched private data did not restore byte-for-byte");
+        string retained=Directory.GetDirectories(home,"retained-*")[0];
+        Assert(File.Exists(Path.Combine(retained,"point.json")) &&
+            File.Exists(Path.Combine(retained,"package","bin","two.txt")) &&
+            File.ReadAllText(Path.Combine(retained,"data","history.txt"))=="newer private fixture" &&
+            File.ReadAllText(Path.Combine(points[0],"data","history.txt"))=="older private fixture","both coherent pairs retained");
+
+        Install(store,three); // Normal newer-version treatment stays in place.
+        File.WriteAllText(Path.Combine(data,"history.txt"),"third private fixture");
+        Assert(store.InstallOlderCatalog(two,id,"2.0.0",CatalogRepository,"3.0.0",HashFile(two),
+            delegate { return true; },reserve).Version=="2.0.0" &&
+            File.ReadAllText(Path.Combine(data,"history.txt"))=="newer private fixture",
+            "verified retained pair must be usable on a later, separate downgrade");
+        Assert(File.ReadAllText(Path.Combine(retained,"data","history.txt"))=="newer private fixture" &&
+            File.Exists(Path.Combine(retained,"package","bin","two.txt")) && reservations==releases,
+            "reuse must not consume the previous coherent pair");
+
+        var other=new PluginPackageStore(Path.Combine(root,"catalog-empty"));
+        Install(other,two);
+        Assert(other.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
+            delegate { return true; },reserve)!=null && !other.IsEnabled(id),"empty/absent data allows verified downgrade");
+        var stale=new PluginPackageStore(Path.Combine(root,"catalog-stale"));
+        Install(stale,two);
+        Reject(delegate { stale.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(one),
+            delegate { Install(stale,three); return true; },reserve); },"installed version changed after explicit approval");
+        Assert(stale.ReadInstalled(id).Version=="3.0.0" && reservations==releases,"stale offer overwrote current package");
+        string staleData=stale.GetDataDirectory(id);
+        File.WriteAllText(Path.Combine(staleData,"keep.txt"),"preserve unpaired");
+        int before=confirmations;
+        Reject(delegate { stale.InstallOlderCatalog(one,id,"1.0.0",CatalogRepository,"3.0.0",HashFile(one),
+            delegate { confirmations++; return true; },reserve); },"nonempty without verified pair");
+        Assert(confirmations==before && File.ReadAllText(Path.Combine(staleData,"keep.txt"))=="preserve unpaired" &&
+            stale.ReadInstalled(id).Version=="3.0.0","unpaired case modified data or called confirmation");
+        for(int step=0;step<=4;step++) CatalogInterrupted(root,step);
+        CatalogInterrupted(root,3,true);
+    }
+
+    public static void ReparseCheck(string root) {
+        string profile=Path.Combine(root,"profile"), id="example.reparse";
+        var store=new PluginPackageStore(profile);
+        Install(store,Package(root,ReleaseManifest("2.0.0",id),"bin/two.txt",true));
+        string older=Package(root,ReleaseManifest("1.0.0",id),"bin/one.txt",true);
+        bool confirmed=false, reserved=false;
+        Reject(delegate {
+            store.InstallOlderCatalog(older,id,"1.0.0",CatalogRepository,"2.0.0",HashFile(older),
+                delegate { confirmed=true; return true; },
+                delegate { reserved=true; return new CatalogLease(null); });
+        },"linked plugin data");
+        Assert(!confirmed && !reserved && store.ReadInstalled(id).Version=="2.0.0" &&
+            File.ReadAllText(Path.Combine(root,"other","keep.txt"))=="outside fixture",
+            "linked data was touched or allowed process shutdown");
+    }
+
+    static void CatalogInterrupted(string root,int step,bool corrupt=false) {
+        string id="example.weartest", token=Guid.NewGuid().ToString("N");
+        string profile=Path.Combine(root,"catalog-interrupted-"+step+(corrupt?"-corrupt":""));
+        var store=new PluginPackageStore(profile);
+        var other=new PluginPackageStore(Path.Combine(profile,"fixture"));
+        Install(store,Package(root,ReleaseManifest("2.0.0",id),"bin/two.txt",true));
+        store.SetEnabled(id,true);
+        Install(other,Package(root,ReleaseManifest("1.0.0",id),"bin/one.txt",true));
+        string plugins=Path.Combine(profile,"Plugins"), installed=Path.Combine(plugins,"Installed");
+        string target=Path.Combine(installed,id), stage=Path.Combine(installed,".stage-"+token);
+        Directory.Move(Path.Combine(profile,"fixture","Plugins","Installed",id),stage);
+        string activeData=store.GetDataDirectory(id);
+        File.WriteAllText(Path.Combine(activeData,"history.txt"),"before-"+step);
+        string tx=Path.Combine(plugins,"CatalogRollback-v2",id,"retained-"+token);
+        string retainedPackage=Path.Combine(tx,"package"), retainedData=Path.Combine(tx,"data");
+        string candidateData=Path.Combine(tx,"candidate-data");
+        Directory.CreateDirectory(candidateData);
+        File.WriteAllText(Path.Combine(candidateData,"history.txt"),"candidate-"+step);
+        string oldCode=(string)StoreCall("CodeFingerprint",target), newCode=(string)StoreCall("CodeFingerprint",stage);
+        string oldData=(string)StoreCall("DataFingerprint",activeData), newData=(string)StoreCall("DataFingerprint",candidateData);
+        string marker=Path.Combine(installed,".update-"+id+".json");
+        File.WriteAllText(marker,"{\"id\":\""+id+"\",\"token\":\""+token+
+            "\",\"oldVersion\":\"2.0.0\",\"newVersion\":\"1.0.0\",\"format\":2,"+
+            "\"oldCode\":\""+oldCode+"\",\"newCode\":\""+newCode+"\",\"oldData\":\""+oldData+
+            "\",\"newData\":\""+newData+"\"}");
+        if(step>=1)Directory.Move(target,retainedPackage);
+        if(step>=2)Directory.Move(activeData,retainedData);
+        if(step>=3)Directory.Move(candidateData,activeData);
+        if(step>=4)Directory.Move(stage,target);
+        Reject(delegate { new LegacyBeta21(installed).Read(id); },"exact beta21 reader must reject pending format 2 at "+step);
+        Assert(File.Exists(marker),"legacy reader touched pending update");
+        if(corrupt) File.WriteAllText(Path.Combine(activeData,"history.txt"), "unrecognized current data");
+        var recovered=new PluginPackageStore(profile);
+        var row=recovered.List()[0];
+        if(corrupt) {
+            Assert(row.Error!=null && !row.Enabled && File.Exists(marker) &&
+                File.Exists(Path.Combine(retainedPackage,"bin","two.txt")) &&
+                File.ReadAllText(Path.Combine(retainedData,"history.txt"))=="before-"+step &&
+                File.ReadAllText(Path.Combine(activeData,"history.txt"))=="unrecognized current data",
+                "ambiguous recovery must preserve all files and remain unavailable");
+            Reject(delegate { string executable; recovered.ReadEnabled(id,out executable); },"unknown crash state executable");
+            return;
+        }
+        Assert(row.Error==null && row.Enabled==(step<4) && row.Manifest.Version==(step<4?"2.0.0":"1.0.0"),
+            "recovery selected wrong package at "+step);
+        Assert(File.ReadAllText(Path.Combine(activeData,"history.txt"))==(step<4?"before-":"candidate-")+step,
+            "recovery paired wrong version with data at "+step);
+        if(step==4) Assert(File.Exists(Path.Combine(retainedPackage,"bin","two.txt")) &&
+            File.ReadAllText(Path.Combine(retainedData,"history.txt"))=="before-"+step,"commit must retain old coherent pair");
+        else Assert(!Directory.Exists(tx),"aborted replay leaked a verified candidate-only transaction");
+        Assert(!File.Exists(marker)&&recovered.List()[0].Manifest.Version==row.Manifest.Version,"idempotent recovery at "+step);
+    }
+
     static void BackupChecks(string root) {
         string profile=Path.Combine(root,"backup-profile"), safety=Path.Combine(root,"backup-safety");
         Directory.CreateDirectory(profile); Directory.CreateDirectory(safety);
@@ -250,6 +503,7 @@ public static class PluginPackageTests {
             foreach(string scenario in new[]{"before","between","after","cleanup","missing","badjournal"}) Recovery(root,scenario);
             foreach(string scenario in new[]{"before","between","after","cleanup","cleaned","missing","badjournal"}) Recovery(root,"reinstall-"+scenario);
             BackupChecks(root);
+            CatalogDowngradeChecks(root);
             DisplayNameChecks(root);
             Reject(delegate { Install(store,Package(root,Manifest("1.1.0-beta.1","example.numeric",1),null,true)); },"plugin manifest versions stay numeric");
             Console.WriteLine("PASS: " + count + " package checks");
@@ -264,5 +518,30 @@ public static class PluginPackageTests {
     }
     $result = $provider.CompileAssemblyFromSource($parameters, [string[]]@($source,$harness))
     if ($result.Errors.HasErrors) { throw ($result.Errors | Out-String) }
-    $result.CompiledAssembly.GetType('AppShelf.PluginPackageTests').GetMethod('Run').Invoke($null,@())
+    $type = $result.CompiledAssembly.GetType('AppShelf.PluginPackageTests')
+    $type.GetMethod('Run').Invoke($null,@())
+    $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+    $fixture = Join-Path $tempBase ('AppShelf-RollbackReparse-' + [Guid]::NewGuid().ToString('N'))
+    $resolved = [IO.Path]::GetFullPath($fixture)
+    if (!$resolved.StartsWith($tempBase, [StringComparison]::OrdinalIgnoreCase) -or
+        [IO.Path]::GetFileName($resolved) -notmatch '^AppShelf-RollbackReparse-[a-f0-9]{32}$') {
+        throw 'Refuse to create rollback junction outside isolated test directory.'
+    }
+    $other = Join-Path $resolved 'other'
+    $data = Join-Path $resolved 'profile\Plugins\Data'
+    $link = Join-Path $data 'example.reparse'
+    try {
+        [void][IO.Directory]::CreateDirectory($other)
+        [IO.File]::WriteAllText((Join-Path $other 'keep.txt'), 'outside fixture')
+        [void][IO.Directory]::CreateDirectory($data)
+        $null = New-Item -ItemType Junction -Path $link -Target $other -ErrorAction Stop
+        if (([IO.File]::GetAttributes($link) -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+            throw 'Rollback junction fixture is not a reparse point.'
+        }
+        $type.GetMethod('ReparseCheck').Invoke($null,@($resolved))
+    } finally {
+        # Unlink the checked isolated junction without traversing it.
+        if ([IO.Directory]::Exists($link)) { [IO.Directory]::Delete($link, $false) }
+        if ([IO.Directory]::Exists($resolved)) { [IO.Directory]::Delete($resolved, $true) }
+    }
 } finally { $provider.Dispose() }
