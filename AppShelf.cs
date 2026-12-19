@@ -773,8 +773,8 @@ namespace AppShelf
         {
             FreeCanvasRect old = entry.Preferred;
             FreeCanvasRect current = entry.Effective;
-            if (result.AnchorX == null) result.AnchorX = old == null ? "auto" : old.AnchorX;
-            if (result.AnchorY == null) result.AnchorY = old == null ? "auto" : old.AnchorY;
+            if (String.IsNullOrEmpty(result.AnchorX)) result.AnchorX = old == null ? "auto" : old.AnchorX;
+            if (String.IsNullOrEmpty(result.AnchorY)) result.AnchorY = old == null ? "auto" : old.AnchorY;
             bool sameX = current != null && result.X == current.X && result.Width == current.Width;
             bool sameY = current != null && result.Y == current.Y && result.Height == current.Height;
             Rect bounds = PixelRect(result);
@@ -837,10 +837,11 @@ namespace AppShelf
             RecordAnchors(entry, result);
             // An axis menu command supplies exactly one mode. The other axis
             // may be temporarily displaced on a smaller screen.
-            if (entry.Preferred != null && (candidate.AnchorX != null) != (candidate.AnchorY != null))
+            bool changeX = !String.IsNullOrEmpty(candidate.AnchorX), changeY = !String.IsNullOrEmpty(candidate.AnchorY);
+            if (entry.Preferred != null && changeX != changeY)
             {
                 FreeCanvasRect saved = entry.Preferred.Copy();
-                if (candidate.AnchorX != null)
+                if (changeX)
                 {
                     saved.X = result.X;
                     saved.AnchorX = result.AnchorX;

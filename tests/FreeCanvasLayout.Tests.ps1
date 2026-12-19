@@ -524,10 +524,14 @@ $axisEdit = ($capture.Invoke($anchors,$null))['widget:2']
 $axisEdit.AnchorX = 'left'
 $changed = $edit.Invoke($anchors,[object[]]@('widget:2',$axisEdit.PSObject.BaseObject))
 Assert ($changed.Y -eq 24 -and $changed.AnchorY -eq 'auto' -and $changed.BottomGap -eq 8) 'axis change captured temporary displacement'
-$axisEdit.AnchorX = $null
+Assert ($views[1].DisplayRect.Bottom -gt 200) 'test fixture must put the corner beyond the visible viewport'
+# Like a second menu command, start with an independent copy of the effective
+# rectangle. PowerShell coerces assignment of $null to a string field to "".
+$axisEdit = ($capture.Invoke($anchors,$null))['widget:2']
 $axisEdit.AnchorY = 'bottom'
 $changed = $edit.Invoke($anchors,[object[]]@('widget:2',$axisEdit.PSObject.BaseObject))
-Assert ($changed.X -eq 30 -and $changed.BottomGap -eq 0) 'explicit offscreen anchor did not close the negative gap'
+Assert ($changed.X -eq 30 -and $changed.AnchorX -eq 'right' -and $changed.RightGap -eq 8) "vertical edit changed X: $($changed.X)"
+Assert ($changed.BottomGap -eq 0) "explicit offscreen anchor did not close the negative gap: $($changed.BottomGap)"
 $cornerCard.MinHeight = 100
 FullscreenBoardLayout $anchors 1000 600 'scroll'
 $views = BoardEntries $anchors
