@@ -1160,6 +1160,17 @@ namespace AppShelf
         void CreateIfAbsent(string name, string content);
     }
 
+    // Keep only the status, never a disposed response or server-supplied error text.
+    internal sealed class ReminderWebDavException : IOException
+    {
+        internal readonly int Status;
+        internal ReminderWebDavException(int status)
+            : base("WebDAV HTTP " + status.ToString(CultureInfo.InvariantCulture) + ".")
+        {
+            Status = status;
+        }
+    }
+
     internal sealed class ReminderWebDavObjectStore : IReminderSyncObjectStore
     {
         private const int MaxInventoryBytes = 8 * 1024 * 1024;
@@ -1197,8 +1208,7 @@ namespace AppShelf
             byte[] body = new UTF8Encoding(false).GetBytes(
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/></d:prop></d:propfind>");
             request.ContentLength = body.Length;
-            using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
-            string xml = ReadResponse(request, MaxInventoryBytes, new[] { 207 });
+            string xml = ReadResponse(request, MaxInventoryBytes, new[] { 207 }, body);
             var document = new System.Xml.XmlDocument { XmlResolver = null };
             var settings = new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null };
             using (var reader = System.Xml.XmlReader.Create(new StringReader(xml), settings))
@@ -1278,25 +1288,22 @@ namespace AppShelf
             request.ReadWriteTimeout = 30000;
             request.AllowAutoRedirect = false;
             request.ContentLength = body.Length;
-            using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
             try
             {
+                using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
                 using (var response = (HttpWebResponse)request.GetResponse())
                 {
                     int status = (int)response.StatusCode;
-                    if (status != 201 && status != 412) throw new IOException("Unexpected WebDAV write status " + status + ".");
+                    if (status != 201 && status != 412) throw new ReminderWebDavException(status);
                 }
             }
             catch (WebException error)
             {
-                var response = error.Response as HttpWebResponse;
-                if (response != null && (int)response.StatusCode == 412)
-                {
-                    response.Dispose();
-                    return;
-                }
-                if (response != null) response.Dispose();
-                throw new IOException("Cloud write failed.", error);
+                var failure = RequestFailure(error);
+                // An existing object still has to pass the caller's read-back check.
+                var http = failure as ReminderWebDavException;
+                if (http != null && http.Status == 412) return;
+                throw failure;
             }
         }
 
@@ -1307,14 +1314,16 @@ namespace AppShelf
             return new Uri(folder, Uri.EscapeDataString(name));
         }
 
-        private static string ReadResponse(HttpWebRequest request, int limit, int[] expected)
+        private static string ReadResponse(HttpWebRequest request, int limit, int[] expected, byte[] body = null)
         {
             try
             {
+                if (body != null)
+                    using (var upload = request.GetRequestStream()) upload.Write(body, 0, body.Length);
                 using (var response = (HttpWebResponse)request.GetResponse())
                 {
                     int status = (int)response.StatusCode;
-                    if (Array.IndexOf(expected, status) < 0) throw new IOException("Unexpected WebDAV status " + status + ".");
+                    if (Array.IndexOf(expected, status) < 0) throw new ReminderWebDavException(status);
                     if (response.ContentLength > limit) throw new InvalidDataException("Cloud response is too large.");
                     using (var stream = response.GetResponseStream())
                     using (var reader = new StreamReader(stream, new UTF8Encoding(false, true), true))
@@ -1331,18 +1340,18 @@ namespace AppShelf
                     }
                 }
             }
-            catch (WebException error)
+            catch (WebException error) { throw RequestFailure(error); }
+        }
+
+        private static IOException RequestFailure(WebException error)
+        {
+            using (var owned = error.Response)
             {
-                var response = error.Response as HttpWebResponse;
-                if (response != null)
-                {
-                    int status = (int)response.StatusCode;
-                    response.Dispose();
-                    throw new IOException("WebDAV HTTP " + status + ".");
-                }
-                throw new IOException(error.Status == WebExceptionStatus.Timeout
-                    ? "Cloud request timed out." : "Cloud network request failed.");
+                var response = owned as HttpWebResponse;
+                if (response != null) return new ReminderWebDavException((int)response.StatusCode);
             }
+            return new IOException(error.Status == WebExceptionStatus.Timeout
+                ? "Cloud request timed out." : "Cloud network request failed.");
         }
     }
 

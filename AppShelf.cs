@@ -2785,6 +2785,8 @@ namespace AppShelf
     [DataContract]
     public sealed class WeatherSnapshot
     {
+        // Transient provenance. The disk cache already stores its own UTC timestamp.
+        internal DateTime? CacheSavedUtc;
         [DataMember(Name = "city")] public string City;
         [DataMember(Name = "source")] public string Source;
         [DataMember(Name = "temperature")] public double Temperature;
@@ -2947,8 +2949,16 @@ namespace AppShelf
                 token.ThrowIfCancellationRequested();
                 // Never send a request while Expires (or the three-hour minimum)
                 // prevents repeating the same locationforecast query.
-                if (DateTime.UtcNow.Ticks < cachedMet.ExpiresUtcTicks)
-                    return ParseMetCachedJson<T>(cachedMet.Body, stage);
+                DateTime now = DateTime.UtcNow;
+                if (now.Ticks < cachedMet.ExpiresUtcTicks)
+                {
+                    DateTime saved = new DateTime(cachedMet.SavedUtcTicks, DateTimeKind.Utc);
+                    if (!WeatherDiskCache.IsFresh(saved, now)) throw new WeatherCacheExpiredException();
+                    T result = ParseMetCachedJson<T>(cachedMet.Body, stage);
+                    var local = (object)result as MetResponse;
+                    if (local != null) local.CacheSavedUtc = saved;
+                    return result;
+                }
                 DateTimeOffset modified;
                 if (!String.IsNullOrWhiteSpace(cachedMet.LastModified) &&
                     DateTimeOffset.TryParse(cachedMet.LastModified, CultureInfo.InvariantCulture,
@@ -6531,6 +6541,8 @@ namespace AppShelf
             bool invalid = false;
             foreach (Exception current in WeatherCauses(error))
             {
+                if (current is WeatherCacheExpiredException)
+                { reason = "cache-expired"; return UiLanguage.T("сохранённые данные устарели", "cached data expired"); }
                 if (current is TimeoutException)
                 { reason = "timeout"; return UiLanguage.T("тайм-аут запроса", "request timed out"); }
                 if (current is OperationCanceledException)
@@ -6918,8 +6930,10 @@ namespace AppShelf
                 if (current == null) throw new InvalidDataException("Weather forecast missing.");
                 if (WeatherRequestIsCurrent(revision))
                 {
-                    DateTime savedUtc = DateTime.UtcNow;
-                    SetWeatherSnapshot(current, savedUtc, false);
+                    DateTime now = DateTime.UtcNow;
+                    DateTime savedUtc = current.CacheSavedUtc ?? now;
+                    if (!WeatherDiskCache.IsFresh(savedUtc, now)) throw new WeatherCacheExpiredException();
+                    SetWeatherSnapshot(current, savedUtc, current.CacheSavedUtc.HasValue);
                     _lastWeatherCity = city;
                     _lastWeatherProvider = provider;
                     _lastWeatherError = null;

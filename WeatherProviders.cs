@@ -16,6 +16,8 @@ namespace AppShelf
     public sealed class MetResponse
     {
         [DataMember(Name = "properties")] public MetProperties Properties;
+        // Local reuse only. A server-confirmed 304 starts a new validity interval.
+        internal DateTime? CacheSavedUtc;
     }
     [DataContract]
     public sealed class MetProperties
@@ -233,6 +235,8 @@ namespace AppShelf
         [DataMember(Name = "version")] public int Version;
         [DataMember(Name = "entries")] public List<WeatherCacheEntry> Entries;
     }
+
+    internal sealed class WeatherCacheExpiredException : IOException { }
 
     public static class WeatherDiskCache
     {
@@ -512,7 +516,8 @@ namespace AppShelf
                 City = city, Source = "MET Norway",
                 Temperature = current.Temperature.Value, ApparentTemperature = current.FeelsLike,
                 DailyRangeNote = "Диапазоны — по точкам прогноза за местный день города, не измеренные суточные экстремумы.",
-                Condition = DescribeMet(currentCode), UpdatedAt = DateTime.Now
+                Condition = DescribeMet(currentCode), CacheSavedUtc = data.CacheSavedUtc,
+                UpdatedAt = data.CacheSavedUtc.HasValue ? data.CacheSavedUtc.Value.ToLocalTime() : DateTime.Now
             };
             for (int i = 0; i < 7; i++)
             {
