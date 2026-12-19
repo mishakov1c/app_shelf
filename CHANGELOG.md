@@ -3,6 +3,22 @@
 Проект использует версионирование `MAJOR.MINOR.PATCH`. История версий приложения в этом CHANGELOG начинается с 2.6.1. Git-история нового чистого репозитория начинается с переноса исходников 2.19.0: прежние коммиты и обсуждения PR остались в приватном архивном репозитории и не реконструируются.
 
 
+## [2.36.0] — 2026-12-19
+
+### Русский
+- В свободном размещении откройте меню заголовка группы и выберите «Привязка группы». Можно сохранить отступ снизу при F11 и отдельно закрепить группу слева или справа.
+- В быстрых настройках можно переключаться между общей раскладкой и своей для каждого экрана. Старые позиции сохраняются. Поиск открывается по кнопке с лупой и закрывается по Esc.
+- В личных списках можно указывать количество, менять порядок и отмечать покупки без интернета. Для обмена через Облако Mail.ru нужен совместимый PocketHub. Обмен между разными аккаунтами пока недоступен.
+- В дневнике тренировок можно задать повторы и вес для каждого подхода. В табате видны текущее и следующее упражнения.
+- Прогноз MET Norway сохраняет время последнего подтверждения сервером. Исправлена обработка ошибок записи напоминаний через WebDAV.
+
+### English
+- In free placement mode, open the group header menu and choose Group anchors. Keep a bottom margin in fullscreen mode and anchor the group to the left or right edge independently.
+- Switch between shared and per-display layouts in quick settings. Existing positions are preserved. Open search with the magnifying glass and close it with Esc.
+- Personal lists support quantities, manual sorting and checking off items offline. Sync through Mail.ru Cloud requires a compatible version of PocketHub. Sharing across accounts is not available yet.
+- Set reps and weight for each set in the workout journal. Tabata shows the current and upcoming exercises.
+- MET Norway forecasts retain their last server confirmation time. WebDAV write errors during reminder sync are now handled more reliably.
+
 ## [2.36.0-beta.23] — 2026-12-19
 
 - В свободном размещении откройте меню заголовка группы и выберите «Привязка группы». Для нижнего ряда укажите «По вертикали» → «Снизу». При переходе в F11 группы сохранят отступ от нижней панели, если на экране хватает места. По горизонтали можно отдельно выбрать левый или правый край.
