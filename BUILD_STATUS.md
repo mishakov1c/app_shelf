@@ -6,7 +6,7 @@
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
 | AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50484177448) · release-beta: AppShelf 2.36.0-beta.23 · 2026-12-19 11:54 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — stable | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/50486933817) · release: AppShelf 2.36.0 · 2026-12-19 12:23 UTC | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — stable | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50486933817) · release: AppShelf 2.36.0 · 2026-12-19 12:23 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50436488965) · test: run full regression for UI2 gestures and protected plugin rollb… · 2026-12-19 03:15 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | Мой день — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47999651840) · release-preview: MyDayPlugin 0.2.4 · 2026-12-08 06:07 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
