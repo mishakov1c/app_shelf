@@ -230,12 +230,18 @@ namespace AppShelf
         [DataMember(Name = "width")] public int Width;
         [DataMember(Name = "height")] public int Height;
         [DataMember(Name = "manualHeight", EmitDefaultValue = false)] public int ManualHeight;
+        // Old files have neither anchor. The near edges are already represented
+        // by X/Y. Far-edge distances are in DIPs and survive a grid step change.
+        [DataMember(Name = "anchorX", EmitDefaultValue = false)] public string AnchorX;
+        [DataMember(Name = "anchorY", EmitDefaultValue = false)] public string AnchorY;
+        [DataMember(Name = "rightGap", EmitDefaultValue = false)] public double? RightGap;
+        [DataMember(Name = "bottomGap", EmitDefaultValue = false)] public double? BottomGap;
 
         public FreeCanvasRect(int x, int y, int width, int height)
         { X = x; Y = y; Width = width; Height = height; }
 
         public FreeCanvasRect Copy()
-        { return new FreeCanvasRect(X, Y, Width, Height) { ManualHeight = ManualHeight }; }
+        { return (FreeCanvasRect)MemberwiseClone(); }
     }
 
     // BEGIN HEADER BAND GEOMETRY
@@ -529,7 +535,8 @@ namespace AppShelf
             int height = Math.Max(1, Snap((double)rect.Height * oldStep, newStep));
             return new FreeCanvasRect(Math.Min(MaxCells - width, Snap((double)rect.X * oldStep, newStep)),
                 Math.Min(MaxCells - height, Snap((double)rect.Y * oldStep, newStep)), width, height)
-            { ManualHeight = Math.Min(height, Snap((double)rect.ManualHeight * oldStep, newStep)) };
+            { ManualHeight = Math.Min(height, Snap((double)rect.ManualHeight * oldStep, newStep)),
+              AnchorX = rect.AnchorX, AnchorY = rect.AnchorY, RightGap = rect.RightGap, BottomGap = rect.BottomGap };
         }
 
         public static int Snap(double dip, int step)
@@ -753,6 +760,73 @@ namespace AppShelf
                 Math.Ceiling((entry.Card.DesiredSize.Height + Gap) / CellStep)));
         }
 
+        private double? EdgeGap(string anchor, string side, double distance)
+        {
+            if (Double.IsInfinity(distance) || Double.IsNaN(distance)) return null;
+            return anchor == side || (anchor == "auto" && distance >= -0.5 && distance <= CellStep + 0.5)
+                ? (double?)Math.Max(0, distance) : null;
+        }
+
+        // Resolve Auto once, at the user's chosen position. Measuring another
+        // display or entering F11 must never redefine which edge was near.
+        private void RecordAnchors(Entry entry, FreeCanvasRect result)
+        {
+            FreeCanvasRect old = entry.Preferred;
+            FreeCanvasRect current = entry.Effective;
+            if (result.AnchorX == null) result.AnchorX = old == null ? "auto" : old.AnchorX;
+            if (result.AnchorY == null) result.AnchorY = old == null ? "auto" : old.AnchorY;
+            bool sameX = current != null && result.X == current.X && result.Width == current.Width;
+            bool sameY = current != null && result.Y == current.Y && result.Height == current.Height;
+            Rect bounds = PixelRect(result);
+            result.RightGap = sameX && old != null && result.AnchorX == old.AnchorX && old.RightGap.HasValue ? old.RightGap :
+                EdgeGap(result.AnchorX, "right", viewportWidth - (sameX ? entry.DisplayRect.Right : bounds.Right));
+            result.BottomGap = sameY && old != null && result.AnchorY == old.AnchorY && old.BottomGap.HasValue ? old.BottomGap :
+                EdgeGap(result.AnchorY, "bottom", viewportHeight - (sameY ? entry.DisplayRect.Bottom : bounds.Bottom));
+        }
+
+        internal MenuItem AnchorMenu(string key)
+        {
+            MenuItem menu = new MenuItem { Header = UiLanguage.T("Привязка группы", "Group anchors") };
+            menu.Items.Add(AnchorAxis(key, true));
+            menu.Items.Add(AnchorAxis(key, false));
+            return menu;
+        }
+
+        private MenuItem AnchorAxis(string key, bool horizontal)
+        {
+            MenuItem axis = new MenuItem { Header = horizontal ? UiLanguage.T("По горизонтали", "Horizontal") :
+                UiLanguage.T("По вертикали", "Vertical") };
+            foreach (string value in new[] { "auto", horizontal ? "left" : "top", horizontal ? "right" : "bottom", "none" })
+            {
+                string option = value;
+                string label = option == "auto" ? UiLanguage.T("Авто", "Auto") :
+                    option == "left" ? UiLanguage.T("Слева", "Left") : option == "right" ? UiLanguage.T("Справа", "Right") :
+                    option == "top" ? UiLanguage.T("Сверху", "Top") : option == "bottom" ? UiLanguage.T("Снизу", "Bottom") :
+                    UiLanguage.T("Без привязки", "No anchor");
+                MenuItem choice = new MenuItem { Header = label, Tag = option, IsCheckable = true };
+                choice.Click += delegate {
+                    Entry entry = Find(key);
+                    if (entry == null || entry.Effective == null || CommitPlacement == null || IsTemporaryLayout ||
+                        (CanEdit != null && !CanEdit())) return;
+                    FreeCanvasRect candidate = entry.Effective.Copy();
+                    if (horizontal) candidate.AnchorX = option; else candidate.AnchorY = option;
+                    CommitPlacement(key, candidate);
+                };
+                axis.Items.Add(choice);
+            }
+            axis.SubmenuOpened += delegate {
+                Entry entry = Find(key);
+                FreeCanvasRect saved = entry == null ? null : entry.Preferred;
+                string current = saved == null ? "auto" : (horizontal ? saved.AnchorX : saved.AnchorY) ?? "none";
+                foreach (MenuItem choice in axis.Items)
+                {
+                    choice.IsChecked = (string)choice.Tag == current;
+                    choice.IsEnabled = entry != null && entry.Effective != null && !IsTemporaryLayout && (CanEdit == null || CanEdit());
+                }
+            };
+            return axis;
+        }
+
         // Effective collapsed geometry must remain valid for collision detection,
         // while the expanded manual height stays in the persisted preference.
         internal FreeCanvasRect PreferenceForEdit(string key, FreeCanvasRect candidate)
@@ -760,6 +834,26 @@ namespace AppShelf
             Entry entry = Find(key);
             if (entry == null || !FreeCanvasLayout.IsValid(candidate)) return null;
             FreeCanvasRect result = candidate.Copy();
+            RecordAnchors(entry, result);
+            // An axis menu command supplies exactly one mode. The other axis
+            // may be temporarily displaced on a smaller screen.
+            if (entry.Preferred != null && (candidate.AnchorX != null) != (candidate.AnchorY != null))
+            {
+                FreeCanvasRect saved = entry.Preferred.Copy();
+                if (candidate.AnchorX != null)
+                {
+                    saved.X = result.X;
+                    saved.AnchorX = result.AnchorX;
+                    saved.RightGap = result.RightGap;
+                }
+                else
+                {
+                    saved.Y = result.Y;
+                    saved.AnchorY = result.AnchorY;
+                    saved.BottomGap = result.BottomGap;
+                }
+                return FreeCanvasLayout.IsValid(saved) ? saved : null;
+            }
             if (CardCollapsed(entry) && entry.Preferred != null)
             {
                 result.ManualHeight = entry.Preferred.ManualHeight;
@@ -779,9 +873,63 @@ namespace AppShelf
             return MeasureRegularLayout(availableSize);
         }
 
-        private List<FreeCanvasRect> MeasureEffectiveLayout()
+        private static bool FarEdge(string mode, string edge, double? gap)
+        {
+            return (mode == edge || mode == "auto") && gap.HasValue && gap.Value >= 0 && !Double.IsInfinity(gap.Value);
+        }
+
+        private Rect Project(FreeCanvasRect saved, FreeCanvasRect geometry, double width, double height)
+        {
+            Rect rect = PixelRect(geometry);
+            if (saved == null || geometry == null) return rect;
+            if (!Double.IsInfinity(width) && width > 0 && FarEdge(saved.AnchorX, "right", saved.RightGap))
+                rect.X = Math.Max(0, width - rect.Width - saved.RightGap.Value);
+            if (height > 0 && FarEdge(saved.AnchorY, "bottom", saved.BottomGap))
+                rect.Y = Math.Max(0, height - rect.Height - saved.BottomGap.Value);
+            return rect;
+        }
+
+        private int FitCells(double extent)
+        {
+            return extent <= 0 || Double.IsInfinity(extent) ? FreeCanvasLayout.MaxCells :
+                (int)Math.Min(FreeCanvasLayout.MaxCells, Math.Floor((extent + Gap + 0.5) / CellStep));
+        }
+
+        // Keep editing and collision tests on the grid. Apply the sub-cell
+        // remainder to the visuals only if all measured cards still fit.
+        private void ResolveDisplayBounds(bool adapted, double width, double height)
+        {
+            bool shifted = false;
+            foreach (Entry entry in entries)
+            {
+                FreeCanvasRect geometry = adapted ? entry.DisplayGeometry : entry.Effective;
+                Rect grid = PixelRect(geometry);
+                Rect target = Project(entry.Preferred, geometry, width, height);
+                if (!adapted)
+                {
+                    // A collision may already have moved this card elsewhere.
+                    if (Math.Abs(target.X - grid.X) >= CellStep) target.X = grid.X;
+                    if (Math.Abs(target.Y - grid.Y) >= CellStep) target.Y = grid.Y;
+                }
+                entry.DisplayRect = target;
+                if (target != grid) shifted = true;
+            }
+            if (!shifted) return;
+            for (int i = 0; i < entries.Count; ++i)
+                for (int j = 0; j < i; ++j)
+                    if (entries[i].DisplayRect.IntersectsWith(entries[j].DisplayRect))
+                    {
+                        foreach (Entry entry in entries)
+                            entry.DisplayRect = PixelRect(adapted ? entry.DisplayGeometry : entry.Effective);
+                        return;
+                    }
+        }
+
+        private void MeasureEffectiveLayout()
         {
             List<FreeCanvasRect> occupied = new List<FreeCanvasRect>();
+            var anchored = new List<Entry>();
+            int columns = FitCells(viewportWidth), rows = FitCells(viewportHeight);
             foreach (Entry entry in entries)
             {
                 int width = WidthFor(entry), manual = entry.Preferred == null || CardCollapsed(entry) ? 0 : entry.Preferred.ManualHeight;
@@ -791,11 +939,41 @@ namespace AppShelf
                 entry.DisplayGeometry = null;
                 if (entry.Preferred == null) continue;
                 FreeCanvasRect candidate = new FreeCanvasRect(entry.Preferred.X, entry.Preferred.Y, width, height) { ManualHeight = manual };
+                Rect target = Project(entry.Preferred, candidate, viewportWidth, viewportHeight);
+                if (target != PixelRect(candidate))
+                {
+                    if (target.X != candidate.X * CellStep)
+                        candidate.X = Math.Max(0, Math.Min(columns - width, FreeCanvasLayout.Snap(target.X, CellStep)));
+                    if (target.Y != candidate.Y * CellStep)
+                        candidate.Y = Math.Max(0, Math.Min(rows - height, FreeCanvasLayout.Snap(target.Y, CellStep)));
+                    entry.Effective = candidate;
+                    anchored.Add(entry);
+                    continue;
+                }
                 if (FreeCanvasLayout.CanPlace(candidate, occupied))
                 {
                     entry.Effective = candidate;
                     occupied.Add(candidate);
                 }
+            }
+            // Fixed groups take precedence. Reserve every unobstructed target
+            // before trying to close gaps around a displaced group.
+            var blocked = new List<Entry>();
+            foreach (Entry entry in anchored)
+            {
+                if (FreeCanvasLayout.CanPlace(entry.Effective, occupied)) occupied.Add(entry.Effective);
+                else blocked.Add(entry);
+            }
+            foreach (Entry entry in blocked)
+            {
+                FreeCanvasRect target = entry.Effective;
+                FreeCanvasRect fitted = FreeCanvasLayout.FindNearestFree(target, columns, rows, occupied);
+                if (fitted != null)
+                {
+                    fitted.ManualHeight = target.ManualHeight;
+                    occupied.Add(fitted);
+                }
+                entry.Effective = fitted;
             }
             foreach (Entry entry in entries)
             {
@@ -810,23 +988,25 @@ namespace AppShelf
                     occupied.Add(entry.Effective);
                 }
             }
-            return occupied;
+            ResolveDisplayBounds(false, viewportWidth, viewportHeight);
         }
 
         private Size MeasureRegularLayout(Size availableSize)
         {
             temporaryStacked = false;
             temporaryOrder = null;
-            int columns = 0, rows = 0;
-            foreach (FreeCanvasRect rect in MeasureEffectiveLayout())
+            MeasureEffectiveLayout();
+            int rows = 0;
+            double contentWidth = 0, contentHeight = 0;
+            foreach (Entry entry in entries)
             {
-                columns = Math.Max(columns, rect.X + rect.Width);
-                rows = Math.Max(rows, rect.Y + rect.Height);
+                if (entry.Effective == null) continue;
+                rows = Math.Max(rows, entry.Effective.Y + entry.Effective.Height);
+                contentWidth = Math.Max(contentWidth, entry.DisplayRect.Right);
+                contentHeight = Math.Max(contentHeight, entry.DisplayRect.Bottom);
             }
             // The trailing grid gap and four extra cells are not visible content.
             // Fill the viewport for dragging, but do not invent scrollable space.
-            double contentWidth = Math.Max(0, columns * CellStep - Gap);
-            double contentHeight = Math.Max(0, rows * CellStep - Gap);
             bool finite = !Double.IsInfinity(viewportWidth);
             bool overflow = finite && contentWidth > viewportWidth + 0.5;
             string next = overflow ? viewportMode : "scroll";
@@ -912,6 +1092,7 @@ namespace AppShelf
                 }
                 if (activeMode == "adaptive" && displayScale >= 0.999)
                 {
+                    ResolveDisplayBounds(true, fullWidth, fullHeight);
                     double right = 0, bottom = 0;
                     foreach (Entry entry in entries)
                     {
@@ -1015,7 +1196,10 @@ namespace AppShelf
                 entry.Grip.Visibility = Visibility.Hidden;
                 entry.CompactRect = new Rect(0, 0, 0, 0);
                 entry.DisplayGeometry = positions[entry].Copy();
-                entry.DisplayRect = PixelRect(positions[entry]);
+            }
+            ResolveDisplayBounds(true, width, viewportHeight);
+            foreach (Entry entry in entries)
+            {
                 bottom = Math.Max(bottom, entry.DisplayRect.Bottom);
             }
             return FillViewportOnArrange ? new Size(0, bottom) :
@@ -1096,7 +1280,7 @@ namespace AppShelf
             bool stacked = activeMode == "adaptive" || activeMode == "collapse";
             foreach (Entry entry in entries)
             {
-                Rect rect = PixelRect(entry.Effective);
+                Rect rect = entry.DisplayRect;
                 // Scale only the visual tree; the saved geometry stays in unscaled cells.
                 entry.Card.RenderTransform = displayScale < 0.999
                     ? (Transform)new ScaleTransform(displayScale, displayScale) : Transform.Identity;
@@ -1275,6 +1459,7 @@ namespace AppShelf
                     if (FreeCanvasLayout.IsValid(item.Value)) copy.CanvasPositions[item.Key] = item.Value.Copy();
             }
             copy.CanvasMonitorPositions = FreeCanvasLayout.CopyMonitorPositions(CanvasMonitorPositions, null);
+            copy.CanvasSharedMonitors = CanvasSharedMonitors == null ? null : new List<string>(CanvasSharedMonitors);
             copy.WidgetGroups = WidgetGroups == null ? null : WidgetGroups.ConvertAll(delegate(PluginWidgetGroupConfig g) { return g == null ? null : g.Copy(); });
             copy.WidgetIndicators = WidgetIndicators == null ? null : WidgetIndicators.ConvertAll(delegate(PluginWidgetPlacementConfig p) { return p == null ? null : p.Copy(); });
             copy.SnoozeQuickMinutes = SnoozeQuickMinutes == null ? null : (int[])SnoozeQuickMinutes.Clone();
@@ -1328,6 +1513,8 @@ namespace AppShelf
 
         [DataMember(Name = "canvasMonitorPositions", EmitDefaultValue = false)]
         public Dictionary<string, Dictionary<string, FreeCanvasRect>> CanvasMonitorPositions;
+        [DataMember(Name = "canvasSharedMonitors", EmitDefaultValue = false)]
+        public List<string> CanvasSharedMonitors;
 
         internal IEnumerable<Dictionary<string, FreeCanvasRect>> AllCanvasLayouts()
         {
@@ -1626,6 +1813,7 @@ namespace AppShelf
         public int Version = 1;
         [DataMember(Name = "canvasPositions", EmitDefaultValue = false)] public Dictionary<string, FreeCanvasRect> CanvasPositions;
         [DataMember(Name = "canvasMonitorPositions", EmitDefaultValue = false)] public Dictionary<string, Dictionary<string, FreeCanvasRect>> CanvasMonitorPositions;
+        [DataMember(Name = "canvasSharedMonitors", EmitDefaultValue = false)] public List<string> CanvasSharedMonitors;
         [DataMember(Name = "canvasGridStep", EmitDefaultValue = false)] public int? CanvasGridStep;
         [DataMember(Name = "canvasViewportMode", EmitDefaultValue = false)] public string CanvasViewportMode;
         [DataMember(Name = "canvasInitialized", EmitDefaultValue = false)] public bool CanvasInitialized;
@@ -1656,6 +1844,7 @@ namespace AppShelf
                 CanvasPositions = c.CanvasPositions, CanvasGridStep = c.CanvasGridStep, CanvasViewportMode = c.CanvasViewportMode,
                 CanvasInitialized = c.CanvasInitialized,
                 CanvasMonitorPositions = FreeCanvasLayout.CopyMonitorPositions(c.CanvasMonitorPositions, null),
+                CanvasSharedMonitors = c.CanvasSharedMonitors == null ? null : new List<string>(c.CanvasSharedMonitors),
                 WidgetGroups = c.WidgetGroups, WidgetIndicators = c.WidgetIndicators,
                 BackupExecutable = c.BackupExecutable, BackupPluginPackages = c.BackupPluginPackages,
                 BackupReminders = c.BackupReminders, BackupCollections = c.BackupCollections,
@@ -1671,6 +1860,7 @@ namespace AppShelf
             c.CanvasPositions = FreeCanvasLayout.MergePositions(CanvasPositions, FreeCanvasLayout.NormalizeStep(CanvasGridStep),
                 CanvasPositions, FreeCanvasLayout.NormalizeStep(CanvasGridStep), FreeCanvasLayout.NormalizeStep(CanvasGridStep));
             c.CanvasMonitorPositions = FreeCanvasLayout.CopyMonitorPositions(CanvasMonitorPositions, null);
+            c.CanvasSharedMonitors = CanvasSharedMonitors == null ? null : new List<string>(CanvasSharedMonitors);
             c.CanvasGridStep = CanvasGridStep; c.CanvasViewportMode = CanvasViewportMode;
             c.CanvasInitialized = CanvasInitialized;
             c.WidgetGroups = WidgetGroups; c.WidgetIndicators = WidgetIndicators;
@@ -4721,7 +4911,12 @@ namespace AppShelf
             tileModes.Items.Add(_tileModeLabeledMenuItem);
             quick.Items.Add(tileModes);
             UpdateTileModeMenu();
-            MenuItem configureMonitor = new MenuItem { Header = UiLanguage.T("Настроить раскладку для этого экрана", "Configure layout for this display"), Icon = FluentUi.MenuGlyph("monitor-check") };
+            MenuItem sharedMonitor = new MenuItem { Header = UiLanguage.T("Общая раскладка", "Shared layout"), IsCheckable = true,
+                ToolTip = UiLanguage.T("Перемещения сохраняются для всех экранов с общей раскладкой. Своя раскладка сохранится.", "Edits apply to displays using the shared layout. The individual layout is retained.") };
+            sharedMonitor.Click += delegate { UseSharedCanvasLayout(); };
+            quick.Items.Add(sharedMonitor);
+            MenuItem configureMonitor = new MenuItem { Header = UiLanguage.T("Своя для этого экрана", "Individual layout for this display"), IsCheckable = true,
+                ToolTip = UiLanguage.T("Перемещения сохраняются только для этого экрана.", "Edits apply only to this display.") };
             configureMonitor.Click += delegate { ConfigureCanvasMonitor(); };
             quick.Items.Add(configureMonitor);
             string individualLayoutStatus = UiLanguage.T("Индивидуальная раскладка этого экрана активна", "Individual layout is active for this display");
@@ -4756,7 +4951,9 @@ namespace AppShelf
                 bool enabled = _canSave && _canvasBoard != null && (_search == null || String.IsNullOrWhiteSpace(_search.Text));
                 bool individual = HasCanvasMonitorLayout(_config);
                 resetCanvas.IsEnabled = enabled;
-                configureMonitor.Visibility = individual ? Visibility.Collapsed : Visibility.Visible;
+                sharedMonitor.IsChecked = !individual;
+                sharedMonitor.IsEnabled = enabled && individual;
+                configureMonitor.IsChecked = individual;
                 configureMonitor.IsEnabled = enabled && _canvasMonitorKey != null && !individual;
                 layoutStatus.Visibility = individual ? Visibility.Visible : Visibility.Collapsed;
             };
@@ -6897,10 +7094,16 @@ namespace AppShelf
             return DragDropEffects.None;
         }
 
+        private bool UsingSharedOverride(AppConfig config)
+        {
+            return _canvasMonitorKey != null && config.CanvasSharedMonitors != null &&
+                config.CanvasSharedMonitors.Exists(key => String.Equals(key, _canvasMonitorKey, StringComparison.OrdinalIgnoreCase));
+        }
+
         private bool HasCanvasMonitorLayout(AppConfig config)
         {
             return _canvasMonitorKey != null && config.CanvasMonitorPositions != null &&
-                config.CanvasMonitorPositions.ContainsKey(_canvasMonitorKey);
+                config.CanvasMonitorPositions.ContainsKey(_canvasMonitorKey) && !UsingSharedOverride(config);
         }
 
         private Dictionary<string, FreeCanvasRect> ActiveCanvasPositions(AppConfig config)
@@ -6908,15 +7111,36 @@ namespace AppShelf
             return HasCanvasMonitorLayout(config) ? config.CanvasMonitorPositions[_canvasMonitorKey] : config.CanvasPositions;
         }
 
+        private void UseSharedCanvasLayout()
+        {
+            if (!_canSave || _canvasBoard == null || (_search != null && !String.IsNullOrWhiteSpace(_search.Text))) return;
+            RefreshCanvasMonitor();
+            if (!HasCanvasMonitorLayout(_config)) return;
+            AppConfig pending = _config.Copy();
+            if (pending.CanvasSharedMonitors == null) pending.CanvasSharedMonitors = new List<string>();
+            pending.CanvasSharedMonitors.Add(_canvasMonitorKey);
+            if (SaveConfigChanges(pending)) RenderTiles();
+        }
+
         private void ConfigureCanvasMonitor()
         {
             if (!_canSave || _canvasBoard == null || (_search != null && !String.IsNullOrWhiteSpace(_search.Text))) return;
             RefreshCanvasMonitor();
             if (_canvasMonitorKey == null || _canvasBoard == null || HasCanvasMonitorLayout(_config)) return;
+            AppConfig pending = _config.Copy();
+            if (UsingSharedOverride(pending))
+            {
+                pending.CanvasSharedMonitors.RemoveAll(key => String.Equals(key, _canvasMonitorKey, StringComparison.OrdinalIgnoreCase));
+                if (pending.CanvasSharedMonitors.Count == 0) pending.CanvasSharedMonitors = null;
+                if (HasCanvasMonitorLayout(pending))
+                {
+                    if (SaveConfigChanges(pending)) RenderTiles();
+                    return;
+                }
+            }
             _tilesScroller.UpdateLayout();
             var positions = _canvasBoard.CaptureEditableLayout();
             if (positions == null) { ShowStatusMessage(UiLanguage.T("Не удалось подготовить раскладку экрана.", "Could not prepare the screen layout."), true); return; }
-            AppConfig pending = _config.Copy();
             if (pending.CanvasMonitorPositions == null)
                 pending.CanvasMonitorPositions = new Dictionary<string, Dictionary<string, FreeCanvasRect>>(StringComparer.OrdinalIgnoreCase);
             pending.CanvasMonitorPositions[_canvasMonitorKey] = positions;
@@ -8472,6 +8696,8 @@ namespace AppShelf
                             headerPlacement.IsEnabled = _canSave;
                             groupMenu.Items.Add(headerPlacement);
                         }
+                        if (canvasMode && !IsMainHeaderGroup(selectedGroup))
+                            groupMenu.Items.Add(_canvasBoard.AnchorMenu("app:" + selectedGroup));
                         groupMenu.Items.Add(new Separator());
                         groupMenu.Items.Add(ContextAction(UiLanguage.T("Переименовать группу", "Rename group"), "pencil", delegate { RenameGroup(selectedGroup); }));
                         groupMenu.Items.Add(ContextAction(UiLanguage.T("Удалить группу", "Delete group"), "trash-2", delegate { DeleteGroup(selectedGroup); }, true));

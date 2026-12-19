@@ -1339,6 +1339,9 @@ namespace AppShelf
                     location.Items.Add(choice);
                 }
                 menu.Items.Add(location);
+                FreeCanvasBoard canvas = group.Card.Parent as FreeCanvasBoard;
+                if (canvas != null)
+                    menu.Items.Add(canvas.AnchorMenu("widget:" + group.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
             };
             group.Header.ContextMenu = menu;
             group.Heading.ContextMenu = menu;

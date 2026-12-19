@@ -484,3 +484,59 @@ EdgeLayout 1000 800 'scroll'
 $scrollSnapshot = $captureLayout.Invoke($edgeBoard,$null)
 Assert ($null -eq $scrollSnapshot) 'scroll mode produced an unnecessary fullscreen snapshot'
 Write-Host 'PASS fullscreen collapse snapshot and null snapshots for empty/scroll canvases'
+
+# Use non-grid viewport deltas to catch drift and rounding of edge distances.
+$anchors = [Activator]::CreateInstance($type,$true)
+$fixedCard = New-Object System.Windows.Controls.Border
+$cornerCard = New-Object System.Windows.Controls.Border
+$fixedCard.MinHeight = 100
+$cornerCard.MinHeight = 100
+$legacy = Rect 0 0 20 6
+$corner = Rect 30 24 20 6
+[void]$add.Invoke($anchors,[object[]]@('app:fixed',$fixedCard.PSObject.BaseObject,20,$legacy.PSObject.BaseObject))
+[void]$add.Invoke($anchors,[object[]]@('widget:2',$cornerCard.PSObject.BaseObject,20,$corner.PSObject.BaseObject))
+FullscreenBoardLayout $anchors 1000 600 'scroll'
+$corner.AnchorX = 'right'
+$corner.AnchorY = 'auto'
+$edit = $type.GetMethod('PreferenceForEdit',$flags)
+$pref = $edit.Invoke($anchors,[object[]]@('widget:2',$corner.PSObject.BaseObject))
+Assert ($pref.RightGap -eq 8 -and $pref.BottomGap -eq 8) 'did not record actual edge distances'
+[void]$set.Invoke($anchors,[object[]]@('widget:2',$pref.PSObject.BaseObject))
+$converted = [AppShelf.FreeCanvasLayout]::ConvertStep($pref,20,10)
+Assert ($converted.RightGap -eq 8 -and $converted.BottomGap -eq 8 -and $converted.AnchorY -eq 'auto') 'grid change lost anchors'
+foreach ($cycle in 1..3) {
+    foreach ($size in @(@(1193,673),@(931,501),@(1000,600))) {
+        FullscreenBoardLayout $anchors $size[0] $size[1] 'scroll'
+        $views = BoardEntries $anchors
+        $rect = [System.Windows.Controls.Primitives.LayoutInformation]::GetLayoutSlot($cornerCard)
+        Assert ($rect.Right -eq ($size[0]-8) -and $rect.Bottom -eq ($size[1]-8)) 'corner margins drifted during F11 or monitor resize'
+        Assert ($views[0].DisplayRect.X -eq 0 -and $views[0].DisplayRect.Y -eq 0) 'legacy group moved'
+    }
+}
+$cornerCard.MinHeight = 164
+FullscreenBoardLayout $anchors 1173 717 'scroll'
+$views = BoardEntries $anchors
+Assert ($views[1].DisplayRect.Bottom -eq 709 -and $views[1].DisplayRect.Height -gt 112) 'content growth lost bottom edge'
+FullscreenBoardLayout $anchors 550 200 'scroll'
+$views = BoardEntries $anchors
+Assert (-not ($views[0].DisplayRect.IntersectsWith($views[1].DisplayRect))) 'small viewport caused overlap'
+$axisEdit = ($capture.Invoke($anchors,$null))['widget:2']
+$axisEdit.AnchorX = 'left'
+$changed = $edit.Invoke($anchors,[object[]]@('widget:2',$axisEdit.PSObject.BaseObject))
+Assert ($changed.Y -eq 24 -and $changed.AnchorY -eq 'auto' -and $changed.BottomGap -eq 8) 'axis change captured temporary displacement'
+$axisEdit.AnchorX = $null
+$axisEdit.AnchorY = 'bottom'
+$changed = $edit.Invoke($anchors,[object[]]@('widget:2',$axisEdit.PSObject.BaseObject))
+Assert ($changed.X -eq 30 -and $changed.BottomGap -eq 0) 'explicit offscreen anchor did not close the negative gap'
+$cornerCard.MinHeight = 100
+FullscreenBoardLayout $anchors 1000 600 'scroll'
+$views = BoardEntries $anchors
+Assert ($views[1].DisplayRect.X -eq 600 -and $views[1].DisplayRect.Y -eq 480) 'small viewport overwrote original positions'
+$corner.AnchorX = 'none'
+$corner.AnchorY = 'top'
+$unpin = $edit.Invoke($anchors,[object[]]@('widget:2',$corner.PSObject.BaseObject))
+[void]$set.Invoke($anchors,[object[]]@('widget:2',$unpin.PSObject.BaseObject))
+FullscreenBoardLayout $anchors 1200 735 'scroll'
+$views = BoardEntries $anchors
+Assert ($views[1].DisplayRect.X -eq 600 -and $views[1].DisplayRect.Y -eq 480) 'disabled anchors still followed the far edge'
+Write-Host 'PASS independent group anchors, F11 margins, monitor resize, content growth and collision recovery'

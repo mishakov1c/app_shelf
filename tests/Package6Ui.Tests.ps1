@@ -5095,6 +5095,16 @@ public static class Package6Tests
                 Assert(scroller.ComputedVerticalScrollBarVisibility != Visibility.Visible,
                     "Vertical bar from another monitor layout stuck after switching");
                 Call(w, "ApplyCanvasMonitorKey", actual);
+                Call(w, "UseSharedCanvasLayout"); Drain();
+                saved = Load();
+                Assert(saved.CanvasSharedMonitors.Contains(actual) &&
+                    ((FreeCanvasRect)Call(w, "CanvasPosition", "app:Первая")).X == 55 &&
+                    saved.CanvasMonitorPositions[actual]["app:Первая"].Y == 45, "Switch to shared deleted the personal layout");
+                Call(w, "ConfigureCanvasMonitor"); Drain();
+                saved = Load();
+                Assert(saved.CanvasSharedMonitors == null &&
+                    ((FreeCanvasRect)Call(w, "CanvasPosition", "app:Первая")).Y == 45 &&
+                    saved.CanvasPositions["app:Первая"].X == 55, "Re-enable replaced a saved personal profile");
                 Call(w, "ArrangeCanvas", "reset"); Drain();
                 saved = Load();
                 Assert(saved.CanvasMonitorPositions[actual].Count == 0 && saved.CanvasPositions["app:Первая"].X == 55 &&

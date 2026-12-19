@@ -1195,11 +1195,15 @@ public static class BackupTests
         const string monitor = "DISPLAY1|1920x1080|96x96", emptyMonitor = "DISPLAY2|1280x720|96x96";
         source.CanvasMonitorPositions = new Dictionary<string, Dictionary<string, FreeCanvasRect>> {
             { monitor, new Dictionary<string, FreeCanvasRect> {
-                { "app:Work", new FreeCanvasRect(4, 3, 12, 8) },
+                { "app:Work", new FreeCanvasRect(4, 3, 12, 8) { AnchorX = "right", RightGap = 15.5 } },
                 { "widget:1", new FreeCanvasRect(22, 3, 20, 10) } } },
             { emptyMonitor, new Dictionary<string, FreeCanvasRect>() }
         };
+        source.CanvasSharedMonitors = new List<string> { monitor };
         ConfigStore.Save(source);
+        Assert(Loaded().CanvasSharedMonitors.Contains(monitor) &&
+            Loaded().CanvasMonitorPositions[monitor]["app:Work"].RightGap == 15.5, "Sidecar lost profile switch or anchor distance");
+        Assert(!File.ReadAllText(ConfigStore.FilePath).Contains("canvasSharedMonitors"), "Monitor selection leaked into shared file");
         Assert(Loaded().CanvasMonitorPositions[monitor]["app:Work"].X == 4 &&
             Loaded().CanvasMonitorPositions[emptyMonitor].Count == 0, "Monitor profiles lost on roundtrip");
         Assert(!File.ReadAllText(ConfigStore.FilePath).Contains("canvasMonitorPositions"), "Monitor geometry leaked into shared file");
@@ -1214,11 +1218,13 @@ public static class BackupTests
             { "widget:1", new FreeCanvasRect(50, 9, 40, 20) }
         };
         current.CanvasMonitorPositions[monitor]["app:Work"].X = 11;
+        current.CanvasSharedMonitors = null;
         current.CanvasMonitorPositions[monitor]["widget:1"].X = 55;
         ConfigStore.Save(current);
         BackupStore.RestoreSelected(archive, null, BackupComponents.WidgetLayout);
         AppConfig after = Loaded();
         Assert(after.CanvasMonitorPositions[monitor]["app:Work"].X == 11 &&
+            after.CanvasSharedMonitors == null &&
             after.CanvasMonitorPositions[monitor]["widget:1"].X == 44 &&
             after.CanvasMonitorPositions[emptyMonitor].Count == 0, "Widget-only restore changed monitor app geometry");
         Assert(after.CanvasGridStep == 10 && after.CanvasPositions["app:Work"].X == 7 &&
@@ -1232,6 +1238,9 @@ public static class BackupTests
         Assert(after.CanvasGridStep == 20 && after.CanvasPositions["app:Work"].X == 2 &&
             after.CanvasPositions["widget:1"].X == 30, "Settings-only restore did not preserve widget coordinates");
         Assert(after.CanvasMonitorPositions[monitor]["app:Work"].X == 4 &&
+            after.CanvasSharedMonitors.Contains(monitor) &&
+            after.CanvasMonitorPositions[monitor]["app:Work"].AnchorX == "right" &&
+            after.CanvasMonitorPositions[monitor]["app:Work"].RightGap == 15.5 &&
             after.CanvasMonitorPositions[monitor]["widget:1"].X == 33 &&
             after.CanvasMonitorPositions[emptyMonitor].Count == 0, "Settings-only restore changed monitor widget geometry");
         BackupStore.RestoreSelected(archive, null, BackupComponents.Settings | BackupComponents.WidgetLayout);

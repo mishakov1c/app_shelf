@@ -959,6 +959,7 @@ namespace AppShelf
                     string background = restored.MainBackgroundPreset;
                     Dictionary<string, FreeCanvasRect> archivePositions = restored.CanvasPositions;
                     var archiveMonitorPositions = restored.CanvasMonitorPositions;
+                    var archiveSharedMonitors = restored.CanvasSharedMonitors;
                     int? archiveGridStep = restored.CanvasGridStep;
                     bool canvasInitialized = restoreSettings ? restored.CanvasInitialized : current.CanvasInitialized;
                     int archiveStep = FreeCanvasLayout.NormalizeStep(archiveGridStep);
@@ -977,6 +978,7 @@ namespace AppShelf
                         restoreWidgets ? archiveMonitorPositions : current.CanvasMonitorPositions,
                         restoreWidgets ? archivePositions : current.CanvasPositions, restoreWidgets ? archiveStep : currentStep, targetStep);
                     restored.CanvasGridStep = restoreSettings ? archiveGridStep : current.CanvasGridStep;
+                    if (restoreSettings) restored.CanvasSharedMonitors = archiveSharedMonitors;
                     restored.CanvasInitialized = canvasInitialized;
                     restored.CanvasViewportMode = viewportMode;
                     restored.MainBackgroundPreset = restoreBackgrounds ? background : current.MainBackgroundPreset;
