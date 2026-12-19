@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.36.0.0")]
 [assembly: AssemblyFileVersion("2.36.0.0")]
-[assembly: AssemblyInformationalVersion("2.36.0-beta.21")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.21")]
+[assembly: AssemblyInformationalVersion("2.36.0-beta.22")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.36.0-beta.22")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Поиск раскрывается по кнопке и закрывается по Esc. Группы перетаскиваются за заголовок, виджеты можно переставлять и переносить между группами. Обновлено оформление нижней панели.")]
+    "Закреплённые группы можно переставлять и менять их ширину. Обновлены коллекции, настройки фона и менеджер плагинов. Старую версию плагина можно установить из того же источника после проверки и подтверждения.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Search opens on demand and closes with Esc. Drag groups by their headers and reorder or move widgets between groups. The bottom indicator bar has a simpler appearance.")]
+    "Reorder and resize pinned groups. Collections, backgrounds and the plugin manager have been refreshed. Installing an older plugin from its original source requires verification and confirmation.")]
