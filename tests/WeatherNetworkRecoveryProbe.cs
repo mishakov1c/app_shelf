@@ -33,7 +33,7 @@ internal sealed class WeatherNetworkRecoveryProbe
         private Exception error;
         internal readonly string Url;
 
-        internal Server(string status, string body)
+        internal Server(string status, string body, string method = "GET")
         {
             listener.Start();
             Url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/";
@@ -45,9 +45,26 @@ internal sealed class WeatherNetworkRecoveryProbe
                     using (NetworkStream stream = socket.GetStream())
                     {
                         socket.ReceiveTimeout = 4000;
-                        string line;
                         using (var input = new StreamReader(stream, Encoding.ASCII, false, 1024, true))
-                            do { line = input.ReadLine(); } while (!String.IsNullOrEmpty(line));
+                        {
+                            Check(input.ReadLine().StartsWith(method + " "), "Wrong HTTP method.");
+                            string line;
+                            int length = 0;
+                            bool conditional = false;
+                            while (!String.IsNullOrEmpty(line = input.ReadLine()))
+                            {
+                                if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                                    length = Int32.Parse(line.Substring(15));
+                                if (line.Equals("If-None-Match: *", StringComparison.OrdinalIgnoreCase)) conditional = true;
+                                if (line.Equals("Expect: 100-continue", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    byte[] ready = Encoding.ASCII.GetBytes("HTTP/1.1 100 Continue\r\n\r\n");
+                                    stream.Write(ready, 0, ready.Length);
+                                }
+                            }
+                            if (method == "PUT") Check(conditional && length > 0, "Expected conditional PUT.");
+                            for (int i = 0; i < length; ++i) Check(input.Read() != -1, "Incomplete request.");
+                        }
                         byte[] bytes = Encoding.UTF8.GetBytes(body);
                         byte[] header = Encoding.ASCII.GetBytes("HTTP/1.1 " + status + "\r\nContent-Type: application/json\r\nContent-Length: " +
                             bytes.Length + "\r\nConnection: close\r\n\r\n");
@@ -115,6 +132,138 @@ internal sealed class WeatherNetworkRecoveryProbe
         Check(!(bool)Value(window, "_weatherPending"), "Refresh remained pending after terminating request.");
     }
 
+    // Remap just the synthetic HTTPS origin inside this disposable probe.
+    // Production URL validation and HTTP handling stay in place.
+    private sealed class Routes : IWebRequestCreate
+    {
+        internal readonly System.Collections.Generic.Queue<string> Targets =
+            new System.Collections.Generic.Queue<string>();
+
+        public WebRequest Create(Uri uri)
+        {
+            return WebRequest.Create(Targets.Dequeue());
+        }
+    }
+
+    private static void TestWebDav()
+    {
+        const string root = "https://fixture.invalid/reminders/";
+        var routes = new Routes();
+        Check(WebRequest.RegisterPrefix(root, routes), "Could not isolate the DAV fixture.");
+        var store = new ReminderWebDavObjectStore(root, "test-login", "test-only");
+        var transport = new ReminderImmutableSyncTransport(store);
+        var entry = new ReminderSyncEnvelope { Collection = "reminders", RecordId = "sample",
+            DeviceId = "test", Counter = 1, SchemaVersion = 1, Payload = null };
+        string name = entry.ObjectName();
+        string inventory = "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/reminders/</d:href>" +
+            "<d:status>HTTP/1.1 200 OK</d:status><d:propstat><d:prop><d:resourcetype><d:collection/>" +
+            "</d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>";
+        using (var list = new Server("207 Multi-Status", inventory, "PROPFIND"))
+        {
+            routes.Targets.Enqueue(list.Url);
+            Check(store.ListNames().Count == 0, "WebDAV inventory failed.");
+        }
+        using (var read = new Server("200 OK", entry.Encode()))
+        {
+            routes.Targets.Enqueue(read.Url);
+            Check(store.Read(name) == entry.Encode(), "GET should be allowed.");
+        }
+        foreach (int code in new[] { 401, 403, 503 })
+        using (var put = new Server(code + " Denied", "private-response", "PUT"))
+        {
+            routes.Targets.Enqueue(put.Url);
+            var error = Capture(delegate { transport.PutImmutable(entry); }) as ReminderWebDavException;
+            Check(error != null && error.Status == code && error.InnerException == null, "PUT status was lost.");
+            string text = MainWindow.SafeReminderSyncError(error);
+            Check(text.Contains("HTTP " + code) && !text.Contains("private-response") &&
+                !text.Contains("fixture.invalid") && !text.Contains("test-only"), "Incorrect or unsafe user message.");
+            Check(MainWindow.ShouldRetryReminderSync(error) == (code == 503), "Wrong quick retry decision.");
+        }
+        Check(MainWindow.ShouldRetryReminderSync(new IOException("offline")), "Lost transient network retry.");
+        foreach (string scenario in new[] { "created", "same", "conflict" })
+        {
+            bool conflict = scenario == "conflict";
+            int code = scenario == "created" ? 201 : 412;
+            using (var put = new Server(code + " Result", "", "PUT"))
+            using (var read = new Server("200 OK", conflict ? "different" : entry.Encode()))
+            {
+                routes.Targets.Enqueue(put.Url);
+                routes.Targets.Enqueue(read.Url);
+                if (conflict)
+                    Check(Capture(delegate { transport.PutImmutable(entry); }) is InvalidDataException,
+                        "Conflicting immutable object accepted.");
+                else transport.PutImmutable(entry);
+                Check(routes.Targets.Count == 0, "Missing read-back.");
+            }
+        }
+        Console.WriteLine("PASS WebDAV loopback GET/PROPFIND, PUT 401/403/503, 201/412 exact read-back.");
+    }
+
+    private static WeatherSnapshot TestMetCache()
+    {
+        const string url = "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=55.3333&lon=86.0833";
+        DateTime now = DateTime.UtcNow;
+        DateTime saved = now.AddHours(-3).AddMinutes(-1);
+        var entry = new MetHttpCacheEntry {
+            Url = url, SavedUtcTicks = saved.Ticks, ExpiresUtcTicks = saved.AddHours(6).Ticks,
+            Body = Encoding.UTF8.GetBytes("{\"properties\":{\"timeseries\":[{\"time\":\"" +
+                now.AddHours(1).ToString("o") + "\",\"data\":{\"instant\":{\"details\":{\"air_temperature\":7}}}}]}}")
+        };
+        Action seed = delegate {
+            var doc = new MetHttpCacheDocument { Version = 1,
+                Entries = new System.Collections.Generic.List<MetHttpCacheEntry> { entry } };
+            using (var stream = File.Create(MetHttpResponseCache.FilePath))
+                new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(MetHttpCacheDocument))
+                    .WriteObject(stream, doc);
+        };
+        Directory.CreateDirectory(ConfigStore.DirectoryPath);
+        Func<WeatherSnapshot> read = delegate {
+            return WeatherClient.GetForecast("Kemerovo", "metno").GetAwaiter().GetResult();
+        };
+        // Block external requests even if the cache lookup regresses.
+        WebRequest.DefaultWebProxy = new WebProxy("http://127.0.0.1:1");
+        try
+        {
+            seed();
+            WeatherSnapshot hit = read();
+            Check(hit.CacheSavedUtc == saved && hit.UpdatedAt.ToUniversalTime() == saved &&
+                hit.Temperature == 7, "Local MET read reset the observation time.");
+            Check(MetHttpResponseCache.Get(url).SavedUtcTicks == saved.Ticks, "Reading refreshed HTTP metadata.");
+            entry.SavedUtcTicks = now.AddHours(-25).Ticks;
+            seed();
+            Check(Capture(delegate { read(); }) is WeatherCacheExpiredException,
+                "Long Expires allowed a stale MET body.");
+            Check(MetHttpResponseCache.Get(url).ExpiresUtcTicks == entry.ExpiresUtcTicks,
+                "Expiry shortened the provider request interval.");
+            // Same metadata update used after a validated 304 with an existing body.
+            MetHttpResponseCache.Save(url, entry.Body, null, null, entry);
+            Check(read().CacheSavedUtc >= now, "Revalidation did not renew the cached response.");
+            return hit;
+        }
+        finally { WebRequest.DefaultWebProxy = null; }
+    }
+
+    private static void TestMetView(MainWindow window, AppConfig config, WeatherSnapshot hit)
+    {
+        config.WeatherCity = "Kemerovo";
+        config.WeatherProvider = "metno";
+        Field("_weatherForecastFetcher").SetValue(window,
+            new Func<string, string, Task<WeatherSnapshot>>((city, provider) => Task.FromResult(hit)));
+        Refresh(window);
+        DateTime saved = hit.CacheSavedUtc.Value;
+        Check((bool)Value(window, "_lastWeatherIsCached") && (DateTime)Value(window, "_lastWeatherSavedUtc") == saved &&
+            (DateTime)Value(window, "_lastWeatherSuccessUtc") == saved, "Cached forecast marked fresh in UI.");
+        WeatherSnapshot loaded;
+        DateTime stamp;
+        DateTime limit = saved.AddHours(24);
+        Check(WeatherDiskCache.TryLoad("Kemerovo", "metno", limit.AddSeconds(-1), out loaded, out stamp) &&
+            stamp == saved && loaded.Temperature == 7, "Lost the original age on disk.");
+        foreach (DateTime time in new[] { limit, limit.AddSeconds(1) })
+            Check(!WeatherDiskCache.TryLoadWithLastSuccess("Kemerovo", "metno", time, out loaded, out stamp) &&
+                loaded == null && stamp == saved, "Forecast survived 24-hour cutoff.");
+        Console.WriteLine("PASS MET HTTP cache age, long Expires, revalidation metadata, UI and 24-hour cutoff.");
+    }
+
     [STAThread]
     public static int Main()
     {
@@ -138,14 +287,16 @@ internal sealed class WeatherNetworkRecoveryProbe
             }
             Check(!String.IsNullOrWhiteSpace(Text(new Exception("outer", RawDisposed429()))),
                 "Pre-disposed response without snapshot lost bounded fallback.");
-            TestRefresh(unavailable, throttled);
+            Check(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_WEATHER_NETWORK_TEST_DATA"), "AppShelf"), "Profile isolation failed.");
+            TestWebDav();
+            TestRefresh(unavailable, throttled, TestMetCache());
             Console.WriteLine("PASS weather real loopback HTTP, disposed nested errors, forecast recovery, no dispatcher failure or modal.");
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }
     }
 
-    private static void TestRefresh(Exception unavailable, Exception throttled)
+    private static void TestRefresh(Exception unavailable, Exception throttled, WeatherSnapshot hit)
     {
         Check(ConfigStore.DirectoryPath == Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_WEATHER_NETWORK_TEST_DATA"), "AppShelf"), "Profile isolation failed.");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -215,6 +366,7 @@ internal sealed class WeatherNetworkRecoveryProbe
             Check(Object.ReferenceEquals(Value(window, "_lastWeather"), recovered) &&
                 Value(window, "_lastWeatherError") == null && !(bool)Value(window, "_lastWeatherIsCached"),
                 "Automatic retry did not replace stale data with the recovered snapshot.");
+            TestMetView(window, config, hit);
             Check(dispatcherError == null && app.Windows.Count <= 1, "Dispatcher or modal regression.");
         }
         finally { window.Close(); app.Shutdown(); }

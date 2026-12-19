@@ -2952,8 +2952,21 @@ public static class DueReminderTests
         var pending=store.ReadPendingChanges(10);
         Assert(pending.Count==1&&pending[0].RecordId==daily.Id&&pending[0].Payload.Contains("Local edited title"),
             "Local edit did not enter the durable outbox");
-        client.Synchronize();
-        Assert(!store.HasPendingChanges()&&cloud.ChangeCount()==3,"Local edit was not uploaded");
+        foreach(int status in new[]{401,403,503})
+        {
+            cloud.WriteStatus=status;
+            bool rejected=false;
+            try { client.Synchronize(); }
+            catch(ReminderWebDavException ex) { rejected=ex.Status==status; }
+            var retained=store.ReadPendingChanges(10);
+            Assert(rejected&&cloud.ChangeCount()==2&&retained.Count==1&&retained[0].SameEnvelope(pending[0]),
+                "Failed PUT lost the original outbox entry or created a duplicate");
+        }
+        cloud.WriteStatus=0;
+        var recoveredWrite=client.Synchronize();
+        Assert(recoveredWrite.Uploaded==1&&!store.HasPendingChanges()&&cloud.ChangeCount()==3,"Local edit was not uploaded");
+        Assert(client.Synchronize().Uploaded==0&&cloud.ChangeCount()==3,"Recovered PUT was replayed");
+        Console.WriteLine("PASS: WebDAV 401/403/503 retained the queue and recovery acknowledged one write");
 
         // Delivery never syncs. Completion is reconciled after reading the cloud, not as a series edit.
         live=store.ReadSnapshot(out ignoredRevision);
@@ -3040,6 +3053,7 @@ public static class DueReminderTests
         }
         public void CreateIfAbsent(string name,string content)
         {
+            if(WriteStatus!=0) throw new ReminderWebDavException(WriteStatus);
             string existing;
             if(files.TryGetValue(name,out existing))
             {
@@ -3049,6 +3063,7 @@ public static class DueReminderTests
             files[name]=content;
             if(LoseReceipt) throw new IOException("Receipt lost");
         }
+        public int WriteStatus;
         public bool LoseReceipt;
         public void Put(ReminderSyncEnvelope envelope) { files[envelope.ObjectName()]=envelope.Encode(); }
         public void PutRaw(string name,string content) { files[name]=content; }

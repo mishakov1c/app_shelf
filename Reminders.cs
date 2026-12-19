@@ -5267,7 +5267,7 @@ namespace AppShelf
                 {
                     ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
                     SetReminderSyncStatus(UiLanguage.T("Синхронизация не выполнена: ", "Synchronization failed: ") + SafeReminderSyncError(error), false);
-                    if (error is IOException && ++_reminderSyncRetries <= 2)
+                    if (ShouldRetryReminderSync(error) && ++_reminderSyncRetries <= 2)
                         Dispatcher.BeginInvoke(new Action(delegate {
                             if (_remindersShuttingDown) return;
                             _reminderSyncDebounce.Stop();
@@ -5292,6 +5292,12 @@ namespace AppShelf
                 _remindersCanSave = true;
                 RefreshReminderViewsAfterMutation();
             }));
+        }
+
+        internal static bool ShouldRetryReminderSync(Exception error)
+        {
+            var http = error as ReminderWebDavException;
+            return error is IOException && (http == null || (http.Status != 401 && http.Status != 403));
         }
 
         internal static string SafeReminderSyncError(Exception error)
