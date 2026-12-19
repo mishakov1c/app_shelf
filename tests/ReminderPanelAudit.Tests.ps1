@@ -510,9 +510,17 @@ public static partial class IndependentAudit
             foreach (Button dateButton in rail.Children)
             {
                 var chrome = (Border)dateButton.Template.FindName("TabChrome", dateButton);
-                Assert(dateButton.Template.FindName("TabIndicator", dateButton) == null &&
-                    chrome.BorderThickness == new Thickness(2, 0, 0, 0) && chrome.BorderBrush == dateButton.BorderBrush,
-                    "Week sidebar must keep its own left selection border");
+                var dayLine = (Border)dateButton.Template.FindName("TabIndicator", dateButton);
+                var dayHost = (Border)dateButton.Template.FindName("TabContentHost", dateButton);
+                bool chosenDay = System.Windows.Automation.AutomationProperties.GetAutomationId(dateButton) == "plan-day-20261214";
+                Assert(chrome.CornerRadius == new CornerRadius(6) && chrome.BorderThickness == new Thickness(0) &&
+                    dayHost.BorderThickness == new Thickness(2, 0, 0, 0) && dayLine != null &&
+                    dayLine.CornerRadius == new CornerRadius(0) && !dayLine.IsHitTestVisible &&
+                    dayLine.Background == dateButton.BorderBrush && (dayLine.Background != Brushes.Transparent) == chosenDay,
+                    "Only the selected day should have a straight left indicator");
+                Rect dayStripe = dayLine.TransformToAncestor(dateButton).TransformBounds(new Rect(dayLine.RenderSize));
+                Assert(dayStripe.Width == 2 && Math.Abs(dayStripe.Left) < 0.01 && Math.Abs(dayStripe.Top) < 0.01 &&
+                    Math.Abs(dayStripe.Bottom - dateButton.ActualHeight) < 0.01, "Day indicator geometry: " + dayStripe);
                 Rect cell = dateButton.TransformToAncestor(rail).TransformBounds(new Rect(dateButton.RenderSize));
                 Assert(cell.Top >= edge - 0.5 && cell.Left < 1 && cell.Right <= rail.ActualWidth + 0.5 &&
                     cell.Width >= 66 && cell.Height >= 32 && dateButton.Focusable && dateButton.IsEnabled,
@@ -3278,7 +3286,7 @@ public static partial class IndependentAudit
             Assert(!floatingTip.IsOpen, "An ordinary tooltip stayed open after leaving the control");
 
             var factory = typeof(MainWindow).GetMethod("ReminderNavigationTab", BindingFlags.Static | BindingFlags.NonPublic);
-            var tab = factory.Invoke(null, new object[] { "Тестовая вкладка", false, false }) as Button;
+            var tab = factory.Invoke(null, new object[] { "Тестовая вкладка", false, null }) as Button;
             CheckInteractionLayers(tab, "TabState", "Reminder navigation lost its selection-safe states");
             var menuStyle = Application.Current.TryFindResource(typeof(ContextMenu)) as Style;
             Assert(menuStyle != null, "Context menu theme is missing");
