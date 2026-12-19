@@ -673,7 +673,15 @@ public static partial class WorkoutJournalProbe
         string previous = Read().SettingsLastSection;
         Check(!Logical<CheckBox>(reminders).Any(x=>Object.Equals(x.Tag,"ReminderSyncAuto")),
             "no duplicate switch on reminder list");
-        SyncPage(delegate { Click(Tagged<Button>(reminders,"ReminderSyncSettingsLink")); },delegate(Window settings)
+        SyncPage(delegate {
+            Button status = Tagged<Button>(reminders,"ReminderSyncSettingsLink");
+            Click(status);
+            Check(status.ContextMenu.IsOpen && status.ContextMenu.Items.OfType<MenuItem>()
+                .Any(x => Object.Equals(x.Tag,"ReminderHeaderSyncNow") && !x.IsEnabled),
+                "unbound cloud does not offer a transfer");
+            MenuClick(status.ContextMenu.Items.OfType<MenuItem>()
+                .Single(x => Object.Equals(x.Tag,"ReminderHeaderSyncSettings")));
+        },delegate(Window settings)
         {
             Check(!Tagged<CheckBox>(settings,"ReminderSyncAuto").IsEnabled &&
                 !Tagged<Button>(settings,"ReminderSyncNow").IsEnabled &&
