@@ -4516,15 +4516,29 @@ namespace AppShelf
                 row.Children.Add(more);
                 card.ContextMenu = more.ContextMenu;
             }
-            // At the minimum Week width the day rail and fixed hit targets
-            // otherwise leave almost no column for even a short title.
+            // Use the viewport before scrollbar subtraction so hiding two shortcuts
+            // cannot cause the scrollbar and row layout to oscillate. PlanMore
+            // already offers both commands for this exact occurrence.
+            ScrollViewer viewport = _reminderScroll;
             row.SizeChanged += delegate
             {
+                bool compact = more != null && (viewport == null ? row.ActualWidth : viewport.ActualWidth) < 390;
+                row.ColumnDefinitions[3].Width = row.ColumnDefinitions[4].Width =
+                    new GridLength(compact ? 0 : 34);
+                // Keep the second line when the Week day rail leaves very little title space.
                 bool narrow = row.ActualWidth < 320;
                 Grid.SetColumnSpan(info, narrow ? 5 : 1);
                 foreach (UIElement child in row.Children)
-                    if (Grid.GetColumn(child) >= 2)
-                        Grid.SetRow(child, narrow ? 1 : 0);
+                {
+                    int column = Grid.GetColumn(child);
+                    if (column < 2) continue;
+                    if (column == 3 || column == 4)
+                    {
+                        if (compact && child.IsKeyboardFocusWithin) more.Focus();
+                        child.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+                    }
+                    Grid.SetRow(child, narrow ? 1 : 0);
+                }
             };
             return card;
         }

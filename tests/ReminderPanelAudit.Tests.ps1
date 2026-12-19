@@ -2306,6 +2306,89 @@ public static partial class IndependentAudit
         }
     }
 
+    private static void CheckPlanShortcuts(Window list, string task, bool compact)
+    {
+        var check = PlanControl<CheckBox>(list, "check", task);
+        var more = PlanControl<Button>(list, "more", task);
+        var row = (Grid)LogicalTreeHelper.GetParent(more);
+        Assert(check.IsVisible && more.IsVisible && more.IsTabStop && check.IsTabStop &&
+            Object.ReferenceEquals(LogicalTreeHelper.GetParent(check), row),
+            "Completion and menu must stay on the selected task");
+        foreach (string id in new[] { "snooze-button", "skip-button" })
+        {
+            var shortcut = PlanControl<Button>(row, id);
+            Assert(shortcut.Visibility == (compact ? Visibility.Collapsed : Visibility.Visible) &&
+                Math.Abs(row.ColumnDefinitions[Grid.GetColumn(shortcut)].ActualWidth - (compact ? 0 : 34)) < 1,
+                "Wrong shortcut or reserved space after resizing: " + id);
+        }
+        Assert(PlanMenuItem(more.ContextMenu, "snooze") != null && PlanMenuItem(more.ContextMenu, "skip") != null,
+            "Occurrence menu lost a shortcut");
+    }
+    private static void CompactPlanActions()
+    {
+        DateTime previous = Now, day = new DateTime(2026, 12, 14);
+        MainWindow w = null;
+        try
+        {
+            Now = day.AddHours(8);
+            w = Open();
+            var series = Item("compact-series", true, "hourly", day.AddHours(9));
+            series.Title = "Проверить документы"; series.RepeatHours = 2;
+            var original = series.Copy();
+            Live(w).Reminders.Add(series); ReminderStore.Save(Live(w));
+            Call(w, "ShowRemindersWindow"); Drain();
+            var list = (Window)Get(w, "_remindersWindow");
+            string selection = series.Title + " · 11:00";
+            string id = ReminderStore.OccurrenceId(series, day.AddHours(11));
+            foreach (bool compact in new[] { true, false, true })
+            {
+                list.Width = compact ? list.MinWidth : 680; Drain(); list.UpdateLayout();
+                CheckPlanShortcuts(list, selection, compact);
+            }
+            string path = Environment.GetEnvironmentVariable("APPSHELF_REMINDER_MANAGEMENT_CI");
+            var actions = OpenPlanMenu(list, selection);
+            Assert(Object.ReferenceEquals(actions, SelectedDayPlanMenu(list, id)),
+                "Today menu opened for another occurrence");
+            if (!String.IsNullOrEmpty(path)) PictureReminderPopup(list, actions, path, "today-narrow-menu");
+            actions.IsOpen = false;
+            PlanMenuItem(actions, "snooze").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
+            ContextMenu intervals = null;
+            foreach (PresentationSource source in PresentationSource.CurrentSources)
+            {
+                intervals = OpenPopupInside(source.RootVisual, "plan-snooze-date");
+                if (intervals != null) break;
+            }
+            Assert(intervals != null && PlanMenuItem(intervals, "snooze-10") != null &&
+                Object.ReferenceEquals(intervals.PlacementTarget, PlanControl<Button>(list, "more", selection)),
+                "Compact snooze popup lost its task button or interval");
+            intervals.IsOpen = false;
+            PlanMenuItem(intervals, "snooze-10").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
+            var changed = Live(w).Reminders.Single(x => x.Id == id);
+            Assert(changed.DueLocal == ReminderStore.ToValue(day.AddHours(11).AddMinutes(10)) &&
+                changed.OriginalDueLocal == ReminderStore.ToValue(day.AddHours(11)) && !changed.MovedByUser &&
+                series.DueLocal == original.DueLocal && series.ExcludedSlots.SequenceEqual(new[] { changed.OriginalDueLocal }),
+                "Snoozing a later occurrence shifted the series or a neighboring slot");
+            Click(Button(list, "Неделя"));
+            selection = series.Title + " · 11:10";
+            CheckPlanShortcuts(list, selection, true);
+            var weekly = OpenPlanMenu(list, selection);
+            Assert(Object.ReferenceEquals(weekly, SelectedDayPlanMenu(list, id)) &&
+                Object.Equals(PlanMenuItem(weekly, "skip").Header, "Пропустить это срабатывание") &&
+                weekly.Items.IndexOf(PlanMenuItem(weekly, "skip")) < weekly.Items.IndexOf(PlanMenuItem(weekly, "skip-day")),
+                "Week lost the individual skip or changed its order");
+            if (!String.IsNullOrEmpty(path)) PictureReminderPopup(list, weekly, path, "week-narrow-menu");
+            weekly.IsOpen = false;
+            PlanMenuItem(weekly, "skip").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
+            string warning; bool writable;
+            var saved = ReminderStore.Load(out warning, out writable);
+            Assert(writable && saved.Reminders.Count == 2 && saved.Reminders.Single(x => x.Id == id).TaskSkipped &&
+                saved.Reminders.Single(x => x.Id == series.Id).DueLocal == original.DueLocal &&
+                PlanControl<CheckBox>(list, "check", series.Title + " · 09:00").IsVisible &&
+                PlanControl<CheckBox>(list, "check", series.Title + " · 13:00").IsVisible,
+                "Skipping the snoozed task duplicated data, skipped another slot or changed the series");
+        }
+        finally { if (w != null) w.Close(); Now = previous; }
+    }
     private static void ReminderManagementEvidence(string path)
     {
         DateTime previous = Now;
@@ -2345,6 +2428,8 @@ public static partial class IndependentAudit
                     Assert(AutomationProperties.GetItemStatus(tab) == "Выбрано", "Wrong evidence view: " + tabs[index]);
                     list.UpdateLayout(); Drain();
                     CheckReminderPageIndicators(tab);
+                    if (names[index] == "today" || names[index] == "week")
+                        CheckPlanShortcuts(list, favorite.Title, narrow);
                     if (names[index] == "week")
                     {
                         var title = Controls<TextBlock>(list).Single(x => x.Text == favorite.Title);
@@ -3624,6 +3709,7 @@ public static partial class IndependentAudit
         if (!String.IsNullOrEmpty(reminderEvidence))
             Case("Reminder management: capture four real WPF views at wide and narrow sizes and the actual menu",
                 delegate { ReminderManagementEvidence(reminderEvidence); });
+        Case("Compact Today and Week: resize, snooze then skip only the selected occurrence", CompactPlanActions);
         Case("Active reminders sort fired unfinished due dates before upcoming, without changing favorites or identity", ReminderAttentionOrder);
         Case("My Day: projection, rollover, empty versus 0%, quiet time, moved slots and weekday masks", MyDayProjection);
         Case("My Day: Today/Week, completion, undo, isolation and narrow layout (RU)", delegate { MyDay(UiLanguage.Russian); });
