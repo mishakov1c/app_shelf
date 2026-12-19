@@ -1681,7 +1681,8 @@ namespace AppShelf
             _reminderSyncHealthText.Text = UiLanguage.T("Последний успешный обмен: ", "Last successful sync: ") + last;
             if (state.LastFailed) _reminderSyncHealthText.Text += UiLanguage.T(" · ошибка", " · error");
             else if (state.Incomplete) _reminderSyncHealthText.Text += UiLanguage.T(" · есть необработанные изменения", " · incomplete");
-            _reminderSyncErrors.Text = String.Join("\n", state.Errors ?? new string[0]);
+            _reminderSyncErrors.Text = state.Errors == null || state.Errors.Length == 0
+                ? UiLanguage.T("Нет записей об ошибках.", "No errors recorded.") : String.Join("\n", state.Errors);
         }
         private DispatcherTimer _reminderSyncTimer;
         private DispatcherTimer _reminderSyncInitialTimer;
@@ -6157,16 +6158,15 @@ namespace AppShelf
             return label;
         }
 
-        private static StackPanel SyncCard(StackPanel host, string tag, string caption)
+        private static StackPanel SyncCard(StackPanel host, string tag, string caption, out Expander section)
         {
-            var card = new StackPanel();
-            var title = Text(caption, 14, WhiteBrush);
-            title.FontWeight = FontWeights.SemiBold;
-            title.Margin = new Thickness(0, 0, 0, 6);
-            card.Children.Add(title);
+            var card = new StackPanel { Margin = new Thickness(10, 4, 10, 4) };
+            section = SettingsDisclosure(caption, card, false);
+            section.Margin = new Thickness(0);
+            section.Foreground = WhiteBrush;
             host.Children.Add(new Border { Tag = tag, Background = TileBrush, BorderBrush = StrokeBrush,
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12, 10, 12, 6), Margin = new Thickness(0, 6, 0, 2), Child = card });
+                Padding = new Thickness(4), Margin = new Thickness(0, 6, 0, 2), Child = section });
             return card;
         }
 
@@ -6214,7 +6214,12 @@ namespace AppShelf
             panel.Children.Add(boundary);
             Button manage = SyncButton("SyncManage", UiLanguage.T("Настроить облако…", "Cloud connection…"));
             panel.Children.Add(manage);
-            var reminder = SyncCard(panel, "ReminderSyncCard", UiLanguage.T("Напоминания", "Reminders"));
+            var immediate = SyncCaption(UiLanguage.T("Настройки обмена применяются сразу, отдельно от кнопки «Сохранить».",
+                "Sync changes apply immediately, independently of Save."));
+            panel.Children.Add(immediate);
+            System.Windows.Automation.AutomationProperties.SetHelpText(manage, immediate.Text);
+            Expander remindersSection, journalSection;
+            var reminder = SyncCard(panel, "ReminderSyncCard", UiLanguage.T("Напоминания", "Reminders"), out remindersSection);
             var automatic = new CheckBox {
                 Content = UiLanguage.T("Автообмен напоминаний", "Automatic reminder sync"),
                 Tag = "ReminderSyncAuto", Foreground = WhiteBrush, Margin = new Thickness(0, 1, 0, 5)
@@ -6239,16 +6244,15 @@ namespace AppShelf
             actions.Children.Add(now);
             actions.Children.Add(resolve);
             reminder.Children.Add(actions);
-            var errors = SyncCaption("");
-            reminder.Children.Add(new Expander { Header = UiLanguage.T("Последние ошибки", "Recent errors"),
-                Foreground = WhiteBrush, Content = errors, Margin = new Thickness(0, 2, 0, 6) });
-            var journal = SyncCard(panel, "WorkoutSyncCard", UiLanguage.T("Дневник тренировок", "Workout Journal"));
+            var journal = SyncCard(panel, "WorkoutSyncCard", UiLanguage.T("Дневник тренировок", "Workout Journal"), out journalSection);
             Action refreshJournal = null;
             AddWorkoutSyncControls(owner, journal, ref refreshJournal);
-            panel.Children.Add(SyncCaption(UiLanguage.T("Настройки обмена применяются сразу, отдельно от кнопки «Сохранить».",
-                "Sync changes apply immediately, independently of Save.")));
+            var errors = SyncCaption("");
+            errors.Margin = new Thickness(30, 2, 0, 6);
+            panel.Children.Add(SettingsDisclosure(UiLanguage.T("Последние ошибки", "Recent errors"), errors, false));
 
             bool bound = false;
+            bool? displayedBinding = null;
             Action commands = delegate
             {
                 bool idle = Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) == 0;
@@ -6276,6 +6280,15 @@ namespace AppShelf
                 }
                 manage.Content = bound ? UiLanguage.T("Управление облаком…", "Manage cloud…") :
                     UiLanguage.T("Настроить облако…", "Cloud connection…");
+                manage.Background = bound ? TileBrush : AccentBrush;
+                manage.Foreground = bound ? WhiteBrush : BackgroundBrush;
+                manage.BorderBrush = bound ? StrokeBrush : AccentBrush;
+                // Preserve manual expansion across navigation and cancelled setup.
+                if (displayedBinding != bound)
+                {
+                    remindersSection.IsExpanded = journalSection.IsExpanded = bound;
+                    displayedBinding = bound;
+                }
                 account.Text = configured ? SyncFolderSummary(config) : UiLanguage.T("Облако не подключено", "No cloud connected");
                 boundary.Text = bound ? UiLanguage.T("Одно облако, два независимых режима обмена.",
                     "One cloud, with separate sync controls.") : UiLanguage.T(

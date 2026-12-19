@@ -12312,12 +12312,30 @@ namespace AppShelf
         {
             StackPanel content = new StackPanel { Margin = new Thickness(4, 10, 4, 0) };
             foreach (UIElement item in items) content.Children.Add(item);
-            string title = UiLanguage.T("Расширенные настройки", "Advanced settings");
-            var row = new Expander { Header = title, Template = FluentUi.AdvancedSettingsTemplate.Value,
+            return SettingsDisclosure(UiLanguage.T("Расширенные настройки", "Advanced settings"), content, expanded);
+        }
+
+        private static Expander SettingsDisclosure(string title, UIElement content, bool expanded)
+        {
+            var row = new Expander { Header = title, Template = FluentUi.SettingsDisclosureTemplate.Value,
                 IsExpanded = expanded, Content = content, Margin = new Thickness(0, 8, 0, 4),
                 Foreground = AccentBrush, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             System.Windows.Automation.AutomationProperties.SetName(row, title);
             return row;
+        }
+
+        private static Border BackupSettingsCard(string title, params UIElement[] controls)
+        {
+            var body = new StackPanel();
+            TextBlock heading = Text(title, 15, WhiteBrush);
+            heading.TextWrapping = TextWrapping.Wrap;
+            heading.FontWeight = FontWeights.SemiBold;
+            heading.Margin = new Thickness(0, 0, 0, 8);
+            body.Children.Add(heading);
+            foreach (UIElement control in controls) body.Children.Add(control);
+            var card = UpdateCard(body);
+            System.Windows.Automation.AutomationProperties.SetName(card, title);
+            return card;
         }
 
         // The rail and the compact accordion navigate the same controls and draft.
@@ -12570,16 +12588,14 @@ namespace AppShelf
             rdpNote.TextWrapping = TextWrapping.Wrap;
             rdpNote.Margin = new Thickness(16, 0, 0, 10);
             layout.Children.Add(rdpNote);
-            TextBlock weatherTitle = Text(UiLanguage.T("ПОГОДА", "WEATHER"), 11, AccentBrush);
-            weatherTitle.FontWeight = FontWeights.SemiBold;
-            weatherTitle.Margin = new Thickness(0, 2, 0, 9);
-            layout.Children.Add(weatherTitle);
-            layout.Children.Add(Text(UiLanguage.T("Город для погоды:", "Weather city:"), 12, MutedBrush));
+            TextBlock cityLabel = Text(UiLanguage.T("Город", "City"), 12, MutedBrush);
+            layout.Children.Add(cityLabel);
             TextBox city = new TextBox
             {
                 Text = _config.WeatherCity ?? "", Height = 29,
                 Padding = new Thickness(5, 3, 5, 3), Margin = new Thickness(0, 5, 0, 12)
             };
+            System.Windows.Automation.AutomationProperties.SetLabeledBy(city, cityLabel);
             layout.Children.Add(city);
             layout.Children.Add(Text(UiLanguage.T("Источник прогноза:", "Forecast provider:"), 12, MutedBrush));
             ComboBox weatherProvider = new ComboBox { Height = 30, Margin = new Thickness(0, 5, 0, 8) };
@@ -13088,32 +13104,34 @@ namespace AppShelf
             };
             CheckBox collectionsSetting = new CheckBox
             {
-                Content = UiLanguage.T("Включить модуль «Подборки»", "Enable Collections module"),
+                Content = UiLanguage.T("Подборки", "Collections"),
                 IsChecked = _config.ShowCollections != false,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 10)
             };
             CheckBox workoutSetting = new CheckBox
             {
                 Tag = "ShowWorkoutJournal",
-                Content = UiLanguage.T("Включить модуль «Дневник тренировок»", "Enable Workout Journal module"),
+                Content = UiLanguage.T("Дневник тренировок", "Workout Journal"),
                 IsChecked = _config.ShowWorkoutJournal,
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 5)
             };
             TextBlock workoutHint = Text(UiLanguage.T(
-                "Отключение не удаляет записи. Облачный обмен настраивается в «Синхронизации». Обычные резервные копии AppShelf не включают дневник.",
-                "Disabling keeps your entries. Cloud sync is optional under Synchronization. Standard AppShelf backups exclude the journal."),
+                "Обмен дневником настраивается в «Синхронизации». Обычные резервные копии AppShelf не включают дневник.",
+                "Set up journal sync under Synchronization. Standard AppShelf backups exclude the journal."),
                 12, MutedBrush);
             workoutHint.TextWrapping = TextWrapping.Wrap;
+            workoutHint.Margin = new Thickness(27, 0, 0, 0);
+            System.Windows.Automation.AutomationProperties.SetHelpText(workoutSetting, workoutHint.Text);
             CheckBox shoppingSetting = new CheckBox {
                 Tag = "ShowShoppingLists",
-                Content = UiLanguage.T("Включить модуль «Списки»", "Enable Lists module"),
+                Content = UiLanguage.T("Списки", "Lists"),
                 IsChecked = _config.ShowShoppingLists, Foreground = WhiteBrush,
                 Margin = new Thickness(0, 10, 0, 5)
             };
-            TextBlock shoppingHint = Text(UiLanguage.T(
-                "Выключение модуля не удаляет сохранённые списки.",
-                "Disabling the module keeps your saved lists."), 12, MutedBrush);
-            shoppingHint.TextWrapping = TextWrapping.Wrap;
+            TextBlock moduleHint = Text(UiLanguage.T("При отключении модуля его данные сохраняются.",
+                "Turning off a module keeps its data."), 12, MutedBrush);
+            moduleHint.TextWrapping = TextWrapping.Wrap;
+            moduleHint.Margin = new Thickness(0, 6, 0, 0);
             string pendingZipRestore = null;
             Button backupSettings = ActionButton(UiLanguage.T("Экспорт / импорт данных…", "Export / import data…"), false);
             backupSettings.HorizontalAlignment = HorizontalAlignment.Left;
@@ -13307,7 +13325,7 @@ namespace AppShelf
             AddSettingsSection(accordionRows, "appearance", UiLanguage.T("Внешний вид", "Appearance"),
                 new List<UIElement> { appearanceFrame }, sections, arrows, headers, toggleSection);
             List<UIElement> weatherItems = new List<UIElement> { weather };
-            weatherItems.AddRange(SettingsRange(originalSettings, weatherTitle, weatherProvider));
+            weatherItems.AddRange(SettingsRange(originalSettings, cityLabel, weatherProvider));
             weatherItems.Add(AdvancedSettings(new UIElement[] { weatherHighlights, providerNote }, false));
             AddSettingsSection(accordionRows, "weather", UiLanguage.T("Погода", "Weather"),
                 weatherItems, sections, arrows, headers, toggleSection);
@@ -13324,7 +13342,7 @@ namespace AppShelf
             pluginSettings.HorizontalAlignment = HorizontalAlignment.Left;
             pluginSettings.Margin = new Thickness(0, 14, 0, 0);
             AddSettingsSection(accordionRows, "collections", UiLanguage.T("Модули и плагины", "Modules and plugins"),
-                new UIElement[] { collectionsSetting, workoutSetting, workoutHint, shoppingSetting, shoppingHint, pluginSettings },
+                new UIElement[] { collectionsSetting, workoutSetting, workoutHint, shoppingSetting, moduleHint, pluginSettings },
                 sections, arrows, headers, toggleSection);
 
             WrapPanel updateActions = new WrapPanel();
@@ -13364,7 +13382,10 @@ namespace AppShelf
             backupHint.TextWrapping = TextWrapping.Wrap;
             backupHint.Margin = new Thickness(0, 0, 0, 12);
             AddSettingsSection(accordionRows, "data", UiLanguage.T("Данные и резервные копии", "Data and backups"),
-                new UIElement[] { automaticBackups, backupHint, backupSettings }, sections, arrows, headers, toggleSection);
+                new UIElement[] {
+                    BackupSettingsCard(UiLanguage.T("По расписанию", "Scheduled backups"), automaticBackups),
+                    BackupSettingsCard(UiLanguage.T("Экспорт и восстановление", "Export and restore"), backupHint, backupSettings)
+                }, sections, arrows, headers, toggleSection);
             if (String.IsNullOrEmpty(lastSection) || !sections.ContainsKey(lastSection)) lastSection = "appearance";
             refreshNavigation = SettingsNavigation(settingsHost, settingsScroll, accordionRows,
                 sections, headers, toggleSection, settingsTitle, settingsHint, expandAll, collapseAll);

@@ -46,8 +46,8 @@ namespace AppShelf
                     details.Text = session == null ? "" : session.SettingsSummary();
                     if (!_config.ShowWorkoutJournal)
                     {
-                        mode.Text = UiLanguage.T("Модуль выключен. Включите его во «Встроенных модулях» и сохраните настройки.",
-                            "Module off. Enable it in Built-in modules and save settings first.");
+                        mode.Text = UiLanguage.T("Включите дневник в разделе «Модули и плагины» и сохраните настройки.",
+                            "Enable the journal under Modules and plugins and save your settings.");
                         return;
                     }
                     WorkoutEndpoint target = session == null ? _workoutCloudProvider() : session.SettingsEndpoint();

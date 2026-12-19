@@ -2176,8 +2176,8 @@ namespace AppShelf
             return style;
         }
 
-        // Only the advanced rows in Settings use this full-width disclosure.
-        internal static readonly Lazy<ControlTemplate> AdvancedSettingsTemplate =
+        // Full-width row for advanced settings and the independent cloud sections.
+        internal static readonly Lazy<ControlTemplate> SettingsDisclosureTemplate =
             new Lazy<ControlTemplate>(() => (ControlTemplate)XamlReader.Parse(@"
 <ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
  xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Expander'>

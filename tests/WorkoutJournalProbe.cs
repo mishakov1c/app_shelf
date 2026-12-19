@@ -660,6 +660,16 @@ public static partial class WorkoutJournalProbe
             if (fromMainMenu && !Tagged<StackPanel>(page,"Synchronization").IsVisible)
                 Click(SettingsLink(page, "sync"));
             Drain(); page.UpdateLayout();
+            foreach (string tag in new[] { "ReminderSyncCard", "WorkoutSyncCard" })
+            {
+                var section = (Expander)Tagged<Border>(page, tag).Child;
+                Check(section.IsVisible && !section.IsExpanded, "unbound sync section should start collapsed: " + tag);
+                var header = (System.Windows.Controls.Primitives.ToggleButton)section.Template.FindName("HeaderSite", section);
+                Check(header.IsEnabled && header.IsVisible && header.IsTabStop, "inaccessible sync section: " + tag);
+                typeof(System.Windows.Controls.Primitives.ToggleButton).GetMethod("OnClick", Private).Invoke(header, null);
+                Drain();
+                Check(section.IsExpanded && ((FrameworkElement)section.Content).IsVisible, "sync section did not expand: " + tag);
+            }
             Check(Tagged<Border>(page,"ReminderSyncCard").IsVisible &&
                 Tagged<Border>(page,"WorkoutSyncCard").IsVisible &&
                 Tagged<Button>(page,"ReminderSyncNow").Content.ToString() == T("Синхронизировать","Sync now") &&

@@ -418,6 +418,75 @@ public static class Package6Tests
         }
         Assert(row.IsExpanded == initial, page + ": header did not toggle back");
     }
+    private static void CheckSettingsSections(Window d, bool en)
+    {
+        d.Width = 850; d.Height = 650; Drain();
+        Action<string> capture = delegate(string section) {
+            string folder = Environment.GetEnvironmentVariable("APPSHELF_DISPLAY_SHOTS");
+            if (String.IsNullOrEmpty(folder)) return;
+            Directory.CreateDirectory(folder);
+            string name = "display-settings-" + section + (en ? "-en" : "-ru");
+            Picture(d, name);
+            File.Copy(Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), name + ".png"),
+                Path.Combine(folder, name + ".png"), true);
+        };
+        var weather = Body(d, "weather");
+        var city = Controls<TextBox>(weather).Single();
+        var caption = System.Windows.Automation.AutomationProperties.GetLabeledBy(city) as TextBlock;
+        Assert(caption != null && caption.Text == (en ? "City" : "Город") &&
+            !Controls<TextBlock>(weather).Any(t => t.Text == (en ? "WEATHER" : "ПОГОДА")) &&
+            city.IsVisible && city.IsEnabled && !city.IsReadOnly && Check(d, en ? "Show weather" : "Показывать погоду").IsChecked == false,
+            "City must be editable before weather is enabled, with one accessible caption");
+        city.Text = en ? "Test city" : "Тестовый город";
+        capture("weather");
+        Click(Section(d, "SettingsNav:sync"));
+        var reminders = (Expander)CloudTag<Border>(d, "ReminderSyncCard").Child;
+        var journal = (Expander)CloudTag<Border>(d, "WorkoutSyncCard").Child;
+        var errors = Controls<Expander>(Body(d, "sync")).Single(x => Object.Equals(x.Header, en ? "Recent errors" : "Последние ошибки"));
+        var manage = CloudTag<Button>(d, "SyncManage");
+        var panel = CloudTag<StackPanel>(d, "Synchronization");
+        var immediate = panel.Children[panel.Children.IndexOf(manage) + 1] as TextBlock;
+        Assert(!reminders.IsExpanded && !journal.IsExpanded && errors.IsVisible &&
+            manage.IsEnabled && manage.Background == FluentUi.Accent && immediate != null && immediate.IsVisible &&
+            immediate.Text.Contains(en ? "immediately" : "сразу") &&
+            System.Windows.Automation.AutomationProperties.GetHelpText(manage) == immediate.Text,
+            "Unbound sync needs collapsed sections, visible errors and an adjacent immediate-apply notice");
+        capture("sync");
+        errors.IsExpanded = true; Drain();
+        var history = (TextBlock)errors.Content;
+        Assert(history.IsVisible && history.Text.Contains("synthetic-offline") &&
+            !reminders.IsExpanded && !journal.IsExpanded, "Disconnected error history is not independently accessible");
+        capture("sync-errors");
+        reminders.IsExpanded = true; Drain();
+        Assert(!journal.IsExpanded && CloudTag<CheckBox>(d, "ReminderSyncAuto").IsVisible &&
+            !CloudTag<Button>(d, "ReminderSyncNow").IsEnabled, "Expanding one section enabled transfer or opened another");
+        Click(Section(d, "SettingsNav:collections"));
+        var modules = Body(d, "collections");
+        Assert(Controls<CheckBox>(modules).Select(x => Convert.ToString(x.Content)).SequenceEqual(
+            en ? new[] { "Collections", "Workout Journal", "Lists" } : new[] { "Подборки", "Дневник тренировок", "Списки" }) &&
+            Controls<TextBlock>(modules).Count(x => x.Text.Contains(en ? "keeps its data" : "данные сохраняются")) == 1 &&
+            Controls<TextBlock>(modules).Any(x => x.Text.Contains(en ? "Synchronization" : "Синхронизации") &&
+                x.Text.Contains(en ? "backups exclude" : "не включают дневник")), "Module descriptions are missing or duplicated");
+        capture("collections");
+        Click(Section(d, "SettingsNav:sync"));
+        Assert(reminders.IsExpanded && !journal.IsExpanded && errors.IsExpanded, "Navigation lost manual disclosure choices");
+        Click(Section(d, "SettingsNav:data"));
+        var data = Body(d, "data");
+        var schedule = Controls<Border>(data).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) ==
+            (en ? "Scheduled backups" : "По расписанию"));
+        var transfer = Controls<Border>(data).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) ==
+            (en ? "Export and restore" : "Экспорт и восстановление"));
+        var automatic = Controls<CheckBox>(schedule).Single(c => Object.Equals(c.Tag, "BackupAutomaticEnabled"));
+        Assert(automatic.IsVisible && Controls<Button>(transfer).Contains(ButtonNamed(d, en ? "Export / import data…" : "Экспорт / импорт данных…")) &&
+            Controls<TextBlock>(transfer).Any(x => x.Text.Contains(en ? "journal is excluded" : "Дневник не входит")),
+            "Schedule and export controls must be separate and retain the journal warning");
+        capture("data");
+        automatic.IsChecked = true; Drain();
+        Assert(Controls<TextBlock>(schedule).Any(t => t.IsVisible && t.Text.Contains(en ? "not encrypted" : "не шифруется")),
+            "Scheduled backups lost the unencrypted ZIP warning");
+        capture("data-enabled");
+        Click(ButtonNamed(d, en ? "Cancel" : "Отмена"));
+    }
     private static T Visual<T>(DependencyObject root) where T : DependencyObject
     {
         if (root is T) return (T)root;
@@ -4019,6 +4088,29 @@ public static class Package6Tests
                 Assert(Load().InterfaceLanguage == "ru-RU", "Cannot switch back");
             } finally { w.Close(); UiLanguage.BeginSession("ru-RU", "ru-RU"); }
         });
+        Case("AS-003: weather, independent sync sections, modules and backup cards (RU/EN)", delegate {
+            Seed("normal", 1);
+            string statusFile = Path.Combine(ConfigStore.DirectoryPath, "reminders-sync-status.json");
+            byte[] prior = File.Exists(statusFile) ? File.ReadAllBytes(statusFile) : null;
+            try {
+                File.WriteAllText(statusFile, "{\"Errors\":[\"synthetic-offline\"]}");
+                foreach (bool en in new[] { false, true }) {
+                    var config = Load();
+                    config.InterfaceLanguage = en ? UiLanguage.English : UiLanguage.Russian;
+                    ConfigStore.Save(config);
+                    MainWindow w = Open();
+                    try {
+                        settings = delegate(Window d) { CheckSettingsSections(d, en); };
+                        Call(w, "ShowSettingsSection", "weather"); Drain();
+                        Assert(Load().WeatherCity == config.WeatherCity && Load().AutomaticBackupsEnabled == config.AutomaticBackupsEnabled &&
+                            File.ReadAllText(statusFile) == "{\"Errors\":[\"synthetic-offline\"]}", "Cancel or inspection mutated the draft or sync history");
+                    } finally { w.Close(); }
+                }
+            } finally {
+                if (prior == null) File.Delete(statusFile); else File.WriteAllBytes(statusFile, prior);
+                UiLanguage.BeginSession("ru-RU", "ru-RU");
+            }
+        });
         Case("AS-003: one draft across eight destinations, compact layout and historical routes", delegate {
             Seed("normal", 1);
             AppConfig config = Load();
@@ -4233,8 +4325,8 @@ public static class Package6Tests
                         Controls<Button>(Body(d, "collections")).Contains(ButtonNamed(d, "Управление плагинами…")) &&
                         Controls<CheckBox>(Body(d, "weather")).Contains(Check(d, "Показывать погоду")) &&
                         Controls<CheckBox>(Body(d, "time")).Contains(Check(d, "Включить звуки")) &&
-                        Controls<CheckBox>(Body(d, "collections")).Contains(Check(d, "Включить модуль «Подборки»")) &&
-                        !Controls<CheckBox>(Body(d, "data")).Contains(Check(d, "Включить модуль «Подборки»")) &&
+                        Controls<CheckBox>(Body(d, "collections")).Contains(Check(d, "Подборки")) &&
+                        !Controls<CheckBox>(Body(d, "data")).Contains(Check(d, "Подборки")) &&
                         Controls<Button>(Body(d, "data")).Contains(ButtonNamed(d, "Экспорт / импорт данных…")),
 
                         "Settings assigned to the wrong main/nested section");
@@ -5721,8 +5813,10 @@ public static class Package6Tests
                     var syncNow = Controls<Button>(d).Find(x=>Object.Equals(x.Tag,"ReminderSyncNow"));
                     var mode = Controls<TextBlock>(d).Find(x=>Object.Equals(x.Tag,"ReminderSyncMode"));
                     var status = Controls<TextBlock>(d).Find(x=>Object.Equals(x.Tag,"ReminderSyncStatus"));
-                    Assert(Body(d,"sync").IsVisible && toggle.IsEnabled && toggle.IsChecked == false &&
-                        syncNow.IsEnabled && mode.Text.Contains("вручную"), "A pause must not disable explicit sync");
+                    Assert(Body(d,"sync").IsVisible && toggle.IsVisible && toggle.IsEnabled && toggle.IsChecked == false &&
+                        syncNow.IsVisible && syncNow.IsEnabled && mode.Text.Contains("вручную") &&
+                        ((Expander)CloudTag<Border>(d, "WorkoutSyncCard").Child).IsExpanded,
+                        "Bound sync sections should start open and a pause must not disable explicit sync");
                     Assert(accountNote.Text=="WebDAV · папка …/AppShelf Tests" &&
                         !accountNote.Text.Contains("hidden") && !accountNote.Text.Contains("invalid"),
                         "Cloud summary exposed account, prefix, query or credential");
