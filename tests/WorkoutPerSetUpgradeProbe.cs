@@ -86,7 +86,7 @@ public static partial class WorkoutJournalProbe
         Action wait = delegate { PumpUntil(() => running.GetValue(editor) == null); w.UpdateLayout(); };
         wait();
         Click(w, "CloudTab");
-        if (legacy) SetCloud(w, true);
+        if (legacy) SetCloud(w, true, pinnedPeer: true);
         else Click(w, "CloudNow");
         wait();
         Check(cloud.Uploads == 0 && File.ReadAllText(FilePath).Contains("\"weightGrams\":12125"),

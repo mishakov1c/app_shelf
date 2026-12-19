@@ -653,7 +653,7 @@ public static partial class WorkoutJournalProbe
             (Object.Equals(x.Tag, key) || Object.Equals(x.Tag, "SettingsNav:" + key)));
     }
 
-    private static void SyncPage(Action enter, Action<Window> inspect, bool fromMainMenu = false)
+    private static void SyncPage(Action enter, Action<Window> inspect, bool fromMainMenu = false, bool pinnedPeer = false)
     {
         Modal(enter, delegate(Window page)
         {
@@ -662,7 +662,13 @@ public static partial class WorkoutJournalProbe
             Drain(); page.UpdateLayout();
             foreach (string tag in new[] { "ReminderSyncCard", "WorkoutSyncCard" })
             {
-                var section = (Expander)Tagged<Border>(page, tag).Child;
+                var content = Tagged<Border>(page, tag).Child;
+                if (pinnedPeer)
+                {
+                    Check(content is StackPanel && content.IsVisible, "beta.12 peer must show the original sync section: " + tag);
+                    continue;
+                }
+                var section = (Expander)content;
                 Check(section.IsVisible && !section.IsExpanded, "unbound sync section should start collapsed: " + tag);
                 var header = (System.Windows.Controls.Primitives.ToggleButton)section.Template.FindName("HeaderSite", section);
                 Check(header.IsEnabled && header.IsVisible && header.IsTabStop, "inaccessible sync section: " + tag);
@@ -722,7 +728,7 @@ public static partial class WorkoutJournalProbe
         reminders.Close(); Drain();
     }
 
-    private static void SetCloud(Window journal, bool? approval)
+    private static void SetCloud(Window journal, bool? approval, bool pinnedPeer = false)
     {
         SyncPage(delegate { Click(journal,"CloudToggle"); },delegate(Window page)
         {
@@ -735,7 +741,7 @@ public static partial class WorkoutJournalProbe
                 !Tagged<CheckBox>(page,"ReminderSyncAuto").IsEnabled &&
                 !File.Exists(Path.Combine(Folder,"reminders-sync-status.json")),
                 "journal decision leaves reminder preferences alone");
-        });
+        }, pinnedPeer: pinnedPeer);
     }
 
     private static void ClosedJournalSync(MainWindow main, SyntheticCloud cloud)
