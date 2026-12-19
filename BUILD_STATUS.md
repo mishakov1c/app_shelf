@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/50484177448) · release-beta: AppShelf 2.36.0-beta.23 · 2026-12-19 11:54 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50439459816) · release-beta: AppShelf 2.36.0-beta.22 · 2026-12-19 03:46 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50484177448) · release-beta: AppShelf 2.36.0-beta.23 · 2026-12-19 11:54 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50436488965) · test: run full regression for UI2 gestures and protected plugin rollb… · 2026-12-19 03:15 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
