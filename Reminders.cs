@@ -4417,6 +4417,10 @@ namespace AppShelf
                 BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 1, 0, 1) };
             System.Windows.Automation.AutomationProperties.SetAutomationId(card, "plan-task-row");
             Grid row = new Grid { MinHeight = 34 };
+            // Use the viewport before scrollbar subtraction so hiding shortcuts
+            // cannot make the scrollbar and compact layout oscillate.
+            ScrollViewer viewport = _reminderScroll;
+            Func<bool> compactLayout = () => (viewport == null ? row.ActualWidth : viewport.ActualWidth) < 390;
             row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             card.Child = row;
@@ -4466,7 +4470,9 @@ namespace AppShelf
                             provenance.FlowDirection,new Typeface(provenance.FontFamily,provenance.FontStyle,
                             provenance.FontWeight,provenance.FontStretch),provenance.FontSize,provenance.Foreground,
                             VisualTreeHelper.GetDpi(provenance).PixelsPerDip);
-                        string next = measure.WidthIncludingTrailingWhitespace > words.ActualWidth ? numericOrigin : origin;
+                        // Keep compact dates even when the removed shortcuts free extra title space.
+                        string next = compactLayout() || measure.WidthIncludingTrailingWhitespace > words.ActualWidth
+                            ? numericOrigin : origin;
                         if (provenance.Text != next) provenance.Text = next;
                     };
                 words.Children.Add(provenance);
@@ -4516,13 +4522,10 @@ namespace AppShelf
                 row.Children.Add(more);
                 card.ContextMenu = more.ContextMenu;
             }
-            // Use the viewport before scrollbar subtraction so hiding two shortcuts
-            // cannot cause the scrollbar and row layout to oscillate. PlanMore
-            // already offers both commands for this exact occurrence.
-            ScrollViewer viewport = _reminderScroll;
+            // PlanMore already offers both commands for this exact occurrence.
             row.SizeChanged += delegate
             {
-                bool compact = more != null && (viewport == null ? row.ActualWidth : viewport.ActualWidth) < 390;
+                bool compact = more != null && compactLayout();
                 row.ColumnDefinitions[3].Width = row.ColumnDefinitions[4].Width =
                     new GridLength(compact ? 0 : 34);
                 // Keep the second line when the Week day rail leaves very little title space.
