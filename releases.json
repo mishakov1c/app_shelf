@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.37.0-beta.2",
+      "body": "- Верхняя панель разделена на два блока. Между кнопками слева и справа виден фон рабочего поля.\r\n- Настройки запоминают последний раздел. Расширенные параметры раскрываются нажатием на всю строку. Упрощены разделы погоды, синхронизации, модулей и резервных копий.\r\n- В узких окнах «Сегодня» и «Неделя» у дела остаются галочка и меню. В нём можно отложить, перенести или пропустить нужное срабатывание. Дни недели остаются слева.\r\n- Исправлены скруглённые края индикаторов выбранной вкладки и дня недели.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2439680,
+          "digest": "sha256:2381be37ae9c856541839a5942eb9d1cb3f0cd4df3d2779fa00ffcc1675d8817",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.37.0-beta.2/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23679,
+          "digest": "sha256:a7893ab4841f9c0aed7ac38a6f42d003bc6c9ea537c8b0f8fea99ec9ef9c32e8",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.37.0-beta.2/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21082,
+          "digest": "sha256:5c4d62b66a58705d54f867856d8d4a643aeafb5e5b563c046cc353f6d02efa74",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.37.0-beta.2/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.37.0-beta.1",
       "body": "- В планах на сегодня и на неделю можно перенести, отложить или пропустить отдельное срабатывание. Если два напоминания назначены на одно время, каждое можно изменить отдельно.\r\n- У повторяющегося напоминания можно пропустить оставшиеся срабатывания за выбранный день. Перед подтверждением видно, сколько срабатываний изменится.\r\n- В подробностях видны исходный срок и сохранённая история переносов. При обмене с PocketHub передаётся итоговое состояние срабатывания. История переносов остаётся на устройстве.",
       "draft": false,
