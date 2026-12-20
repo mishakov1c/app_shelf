@@ -918,7 +918,8 @@ namespace AppShelf.Shopping
                     panel.Children.Add(Button(T("Синхронизировать", "Sync now"), () => SharedAction(() => shared.Sync(expected))));
             }
             if (shared != null && shared.Configure != null)
-                panel.Children.Add(Button(T("Настроить общую папку…", "Set up shared folder…"), () => SharedAction(() => shared.Configure(dialog))));
+                panel.Children.Add(Button(SharedReady ? T("Настроить общую папку…", "Set up shared folder…") :
+                    T("Проверить вдвоём · Mail.ru", "Check with a partner · Mail.ru"), () => SharedAction(() => shared.Configure(dialog))));
             if (shared != null && shared.ReadNotifications != null && shared.SaveNotifications != null)
             {
                 var settings = Button(T("Настройки уведомлений…", "Notification settings…"), () => NoticeSettings(dialog));

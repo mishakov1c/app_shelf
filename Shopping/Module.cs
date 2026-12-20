@@ -37,9 +37,14 @@ namespace AppShelf
                 light = mode is int && (int)mode != 0;
             }
             catch (Exception) { }
+            Action<System.Windows.Window> prepare = dialog =>
+                FluentUi.PrepareWindow(dialog, !light && !System.Windows.SystemParameters.HighContrast, false);
+            var shared = new Shopping.SharedShoppingUi {
+                Configure = owner => new Shopping.PairCheckDialog(owner, UiLanguage.T("ru", "en") == "en", prepare).ShowDialog()
+            };
             shoppingWindow = new Shopping.PersonalWindow(ConfigStore.DirectoryPath,
                 UiLanguage.T("ru", "en") == "en", light, null, Shopping.ShoppingConnection.Capture, shoppingSync, owner => ShowCloudConnection(owner), ShoppingProviderDisplay,
-                dialog => FluentUi.PrepareWindow(dialog, !light && !System.Windows.SystemParameters.HighContrast, false)) { Owner = this };
+                prepare, shared) { Owner = this };
             shoppingWindow.Closed += delegate { shoppingWindow = null; };
             shoppingWindow.Show();
         }
