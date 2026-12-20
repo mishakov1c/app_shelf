@@ -180,6 +180,25 @@ public static partial class DisplayModesProbe
             "Fullscreen check or shortcut not synchronized with both menus");
     }
 
+    private static void DefaultWindow()
+    {
+        string path = Path.Combine(data, "empty-first-run");
+        Directory.CreateDirectory(path);
+        ProductCall("AppProfile", "Configure", path);
+        ProductCall("ConfigStore", "UseDataDirectory", path);
+        var backend = Activator.CreateInstance(Product.GetType("AppShelf.JsonReminderStore", true), Instance,
+            null, new object[] { Path.Combine(path, "reminders.json") }, null);
+        ProductCall("ReminderStore", "SelectBackend", backend);
+        Assert(!File.Exists(ConfigStore.FilePath), "Profile is not empty");
+        Thread.CurrentThread.CurrentUICulture = new System.Globalization.CultureInfo("ru-RU");
+        Open();
+        Drain();
+        var config = (AppConfig)Get(main, "_config");
+        Assert(config.Items.Count == 0 && !config.WindowPlacementSaved, "Unexpected seed data");
+        Console.WriteLine("First launch " + main.Width + " x " + main.Height + ", preset " + config.MainBackgroundPreset);
+        Picture(main, "display-default");
+    }
+
     private static void PrimaryAndDesktop()
     {
         NewProfile("modes", "ru-RU");
@@ -747,7 +766,7 @@ public static partial class DisplayModesProbe
 
     private static void UpperCanvas()
     {
-        SeedFullscreenLayout("upper-canvas", "en-US");
+        SeedFullscreenLayout("upper-canvas", "ru-RU");
         string warning; bool safe;
         AppConfig config = ConfigStore.Load(out warning, out safe);
         Assert(safe && warning == null, "Could not seed the upper canvas");
@@ -802,6 +821,7 @@ public static partial class DisplayModesProbe
         Assert(KeyPress(VisibleSearchControl((TextBox)Get(main, "_search")), Key.F11, Keyboard.PreviewKeyDownEvent), "F11 exit failed");
         Drain(); Drain();
         CheckRaisedCard(widget.Value, "Widget after F11");
+        Picture(main, "display-example");
         Assert(MainGroupCard("Group A").TranslatePoint(new Point(), main) == fixedOrigin, "F11 shifted the untouched group");
         DisposeMain(); Open(); Drain();
         widgets = (List<KeyValuePair<string, Border>>)Call(Get(main, "_pluginWidgets"), "CanvasCards");
@@ -1453,6 +1473,7 @@ public static partial class DisplayModesProbe
         data = directory; published = exactPublishedExe;
         var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         ProductCall("FluentUi", "Install", app);
+        RunCase("default Russian first run without a config file", DefaultWindow);
         RunCase("native Main/Compact/Mini commands, tray hide, ordinary minimize and shared data", PrimaryAndDesktop);
         RunCase("persisted last mode, no startup flash, independent geometry and tray entry", StartupRestore);
         RunCase("routed F11, Escape, actual Settings modal, both menus, exact geometry and maximized restore", FullscreenAndDialogs);

@@ -1,7 +1,7 @@
 name: Upper canvas and F11
 on:
   push:
-    branches: [codex/as-top-canvas]
+    branches: [codex/as-top-canvas, codex/as-top-preview]
 permissions:
   contents: read
 jobs:
@@ -18,7 +18,16 @@ jobs:
       - name: Check the real window and canvas in disposable profiles
         shell: pwsh
         run: |
+          $env:APPSHELF_DISPLAY_SHOTS = Join-Path $env:RUNNER_TEMP 'preview'
           foreach ($test in 'DisplayModes', 'HeaderBandPlacement', 'FreeCanvasLayout', 'MainBackground') {
             & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "tests\$test.Tests.ps1"
             if ($LASTEXITCODE) { throw "Failed $test" }
           }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-First-Run
+          path: |
+            ${{ runner.temp }}/preview/display-default.png
+            ${{ runner.temp }}/preview/display-example.png
+          if-no-files-found: error
+          retention-days: 1
