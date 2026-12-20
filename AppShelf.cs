@@ -236,6 +236,8 @@ namespace AppShelf
         [DataMember(Name = "anchorY", EmitDefaultValue = false)] public string AnchorY;
         [DataMember(Name = "rightGap", EmitDefaultValue = false)] public double? RightGap;
         [DataMember(Name = "bottomGap", EmitDefaultValue = false)] public double? BottomGap;
+        // Explicit drag above row zero, in DIPs. Older readers still get a valid body position.
+        [DataMember(Name = "headerLift", EmitDefaultValue = false)] public int HeaderLift;
 
         public FreeCanvasRect(int x, int y, int width, int height)
         { X = x; Y = y; Width = width; Height = height; }
@@ -536,7 +538,8 @@ namespace AppShelf
             return new FreeCanvasRect(Math.Min(MaxCells - width, Snap((double)rect.X * oldStep, newStep)),
                 Math.Min(MaxCells - height, Snap((double)rect.Y * oldStep, newStep)), width, height)
             { ManualHeight = Math.Min(height, Snap((double)rect.ManualHeight * oldStep, newStep)),
-              AnchorX = rect.AnchorX, AnchorY = rect.AnchorY, RightGap = rect.RightGap, BottomGap = rect.BottomGap };
+              AnchorX = rect.AnchorX, AnchorY = rect.AnchorY, RightGap = rect.RightGap, BottomGap = rect.BottomGap,
+              HeaderLift = rect.HeaderLift };
         }
 
         public static int Snap(double dip, int step)
@@ -590,6 +593,9 @@ namespace AppShelf
         private Vector dragOffset;
         private double viewportWidth = Double.PositiveInfinity;
         private double viewportHeight;
+        private Rect headerLane = Rect.Empty;
+        internal readonly List<Rect> HeaderRects = new List<Rect>();
+        internal bool ScrolledDown;
         private string viewportMode = "scroll";
         private string activeMode = "scroll";
         private double displayScale = 1;
@@ -634,6 +640,33 @@ namespace AppShelf
             if (Double.IsNaN(height) || Double.IsInfinity(height) || height <= 0 || Math.Abs(viewportHeight - height) < 0.5) return;
             viewportHeight = height;
             InvalidateMeasure();
+        }
+
+        // Coordinates stay relative to the original body. Only a deliberate
+        // upward drag may use the measured gap between the header controls.
+        internal void SetHeaderLane(Rect lane)
+        {
+            if (headerLane == lane) return;
+            headerLane = lane;
+            ClipToBounds = lane.IsEmpty;
+            InvalidateMeasure();
+        }
+
+        private bool FitsHeader(FreeCanvasRect rect)
+        {
+            if (headerLane.IsEmpty || rect.Y != 0 || rect.HeaderLift <= 0) return false;
+            Rect card = PixelRect(rect);
+            return card.Left >= headerLane.Left && card.Right <= headerLane.Right &&
+                card.Top >= headerLane.Top && card.Top < headerLane.Bottom &&
+                card.Bottom <= viewportHeight + 0.5;
+        }
+
+        // Only occupy the rows actually used below the header. Reserve at
+        // least one row so that two collapsed groups cannot share a slot.
+        private FreeCanvasRect BodyFootprint(FreeCanvasRect rect)
+        {
+            if (rect.HeaderLift <= 0) return rect;
+            return new FreeCanvasRect(rect.X, rect.Y, rect.Width, Math.Max(1, rect.Height - rect.HeaderLift / CellStep));
         }
 
         internal void AddCard(string key, Border card, int columns, FreeCanvasRect saved)
@@ -775,6 +808,7 @@ namespace AppShelf
             FreeCanvasRect current = entry.Effective;
             if (String.IsNullOrEmpty(result.AnchorX)) result.AnchorX = old == null ? "auto" : old.AnchorX;
             if (String.IsNullOrEmpty(result.AnchorY)) result.AnchorY = old == null ? "auto" : old.AnchorY;
+            if (result.HeaderLift > 0 && result.AnchorY == "bottom") result.AnchorY = "top";
             bool sameX = current != null && result.X == current.X && result.Width == current.Width;
             bool sameY = current != null && result.Y == current.Y && result.Height == current.Height;
             Rect bounds = PixelRect(result);
@@ -782,6 +816,7 @@ namespace AppShelf
                 EdgeGap(result.AnchorX, "right", viewportWidth - (sameX ? entry.DisplayRect.Right : bounds.Right));
             result.BottomGap = sameY && old != null && result.AnchorY == old.AnchorY && old.BottomGap.HasValue ? old.BottomGap :
                 EdgeGap(result.AnchorY, "bottom", viewportHeight - (sameY ? entry.DisplayRect.Bottom : bounds.Bottom));
+            if (result.HeaderLift > 0) result.BottomGap = null;
         }
 
         internal MenuItem AnchorMenu(string key)
@@ -809,7 +844,12 @@ namespace AppShelf
                     if (entry == null || entry.Effective == null || CommitPlacement == null || IsTemporaryLayout ||
                         (CanEdit != null && !CanEdit())) return;
                     FreeCanvasRect candidate = entry.Effective.Copy();
-                    if (horizontal) candidate.AnchorX = option; else candidate.AnchorY = option;
+                    if (horizontal) candidate.AnchorX = option;
+                    else
+                    {
+                        candidate.AnchorY = option;
+                        if (option == "bottom") candidate.HeaderLift = 0;
+                    }
                     CommitPlacement(key, candidate);
                 };
                 axis.Items.Add(choice);
@@ -850,6 +890,7 @@ namespace AppShelf
                 else
                 {
                     saved.Y = result.Y;
+                    saved.HeaderLift = result.HeaderLift;
                     saved.AnchorY = result.AnchorY;
                     saved.BottomGap = result.BottomGap;
                 }
@@ -885,7 +926,7 @@ namespace AppShelf
             if (saved == null || geometry == null) return rect;
             if (!Double.IsInfinity(width) && width > 0 && FarEdge(saved.AnchorX, "right", saved.RightGap))
                 rect.X = Math.Max(0, width - rect.Width - saved.RightGap.Value);
-            if (height > 0 && FarEdge(saved.AnchorY, "bottom", saved.BottomGap))
+            if (geometry.HeaderLift == 0 && height > 0 && FarEdge(saved.AnchorY, "bottom", saved.BottomGap))
                 rect.Y = Math.Max(0, height - rect.Height - saved.BottomGap.Value);
             return rect;
         }
@@ -941,12 +982,22 @@ namespace AppShelf
                 if (entry.Preferred == null) continue;
                 FreeCanvasRect candidate = new FreeCanvasRect(entry.Preferred.X, entry.Preferred.Y, width, height) { ManualHeight = manual };
                 Rect target = Project(entry.Preferred, candidate, viewportWidth, viewportHeight);
-                if (target != PixelRect(candidate))
+                bool projected = target != PixelRect(candidate);
+                if (projected)
                 {
                     if (target.X != candidate.X * CellStep)
                         candidate.X = Math.Max(0, Math.Min(columns - width, FreeCanvasLayout.Snap(target.X, CellStep)));
                     if (target.Y != candidate.Y * CellStep)
                         candidate.Y = Math.Max(0, Math.Min(rows - height, FreeCanvasLayout.Snap(target.Y, CellStep)));
+                }
+                if (entry.Preferred.HeaderLift > 0 && entry.Preferred.Y == 0 && !headerLane.IsEmpty)
+                {
+                    candidate.HeaderLift = Math.Min(entry.Preferred.HeaderLift, (int)Math.Floor(-headerLane.Top));
+                    if (!FitsHeader(candidate) || target.Left < headerLane.Left || target.Right > headerLane.Right)
+                        candidate.HeaderLift = 0;
+                }
+                if (projected || entry.Preferred.HeaderLift > 0)
+                {
                     entry.Effective = candidate;
                     anchored.Add(entry);
                     continue;
@@ -962,12 +1013,14 @@ namespace AppShelf
             var blocked = new List<Entry>();
             foreach (Entry entry in anchored)
             {
-                if (FreeCanvasLayout.CanPlace(entry.Effective, occupied)) occupied.Add(entry.Effective);
+                FreeCanvasRect footprint = BodyFootprint(entry.Effective);
+                if (FreeCanvasLayout.CanPlace(footprint, occupied)) occupied.Add(footprint);
                 else blocked.Add(entry);
             }
             foreach (Entry entry in blocked)
             {
                 FreeCanvasRect target = entry.Effective;
+                target.HeaderLift = 0;
                 FreeCanvasRect fitted = FreeCanvasLayout.FindNearestFree(target, columns, rows, occupied);
                 if (fitted != null)
                 {
@@ -1273,15 +1326,17 @@ namespace AppShelf
         private Rect PixelRect(FreeCanvasRect rect)
         {
             return rect == null ? new Rect(0, 0, 0, 0) :
-                new Rect(rect.X * CellStep, rect.Y * CellStep, rect.Width * CellStep - Gap, rect.Height * CellStep - Gap);
+                new Rect(rect.X * CellStep, rect.Y * CellStep - rect.HeaderLift, rect.Width * CellStep - Gap, rect.Height * CellStep - Gap);
         }
 
         protected override Size ArrangeOverride(Size finalSize)
         {
+            HeaderRects.Clear();
             bool stacked = activeMode == "adaptive" || activeMode == "collapse";
             foreach (Entry entry in entries)
             {
                 Rect rect = entry.DisplayRect;
+                if (!stacked && rect.Y < 0) HeaderRects.Add(rect);
                 // Scale only the visual tree; the saved geometry stays in unscaled cells.
                 entry.Card.RenderTransform = displayScale < 0.999
                     ? (Transform)new ScaleTransform(displayScale, displayScale) : Transform.Identity;
@@ -1292,6 +1347,7 @@ namespace AppShelf
                     new Rect(rect.Right - 18, rect.Bottom - 18, 18, 18));
             }
             Rect target = IsTemporaryLayout ? new Rect(0, 0, 0, 0) : PixelRect(previewRect);
+            if (target.Y < 0) HeaderRects.Add(target);
             preview.Measure(target.Size);
             preview.Arrange(target);
             return finalSize;
@@ -1304,8 +1360,9 @@ namespace AppShelf
         {
             List<FreeCanvasRect> occupied = new List<FreeCanvasRect>();
             foreach (Entry other in entries)
-                if (other != entry && other.Effective != null) occupied.Add(other.Effective);
-            return FreeCanvasLayout.CanPlace(rect, occupied);
+                if (other != entry && other.Effective != null) occupied.Add(BodyFootprint(other.Effective));
+            return FreeCanvasLayout.IsValid(rect) && (rect.HeaderLift == 0 || FitsHeader(rect)) &&
+                FreeCanvasLayout.CanPlace(BodyFootprint(rect), occupied);
         }
 
         internal void BeginGroupDrag(string key, Point point)
@@ -1313,7 +1370,7 @@ namespace AppShelf
             Entry entry = Find(key);
             if (IsTemporaryLayout || entry == null || entry.Effective == null) return;
             dragKey = key;
-            dragOffset = point - new Point(entry.Effective.X * CellStep, entry.Effective.Y * CellStep);
+            dragOffset = point - entry.DisplayRect.TopLeft;
             ShowGrid(true);
         }
 
@@ -1323,12 +1380,21 @@ namespace AppShelf
         internal FreeCanvasRect MoveCandidate(string key, Point point)
         {
             Entry entry = Find(key);
-            if (IsTemporaryLayout || entry == null || entry.Effective == null || point.X < 0 || point.Y < 0 ||
+            if (IsTemporaryLayout || entry == null || entry.Effective == null || point.X < 0 ||
+                (point.Y < 0 && (headerLane.IsEmpty || point.Y < headerLane.Top)) ||
                 point.X > ActualWidth || point.Y > ActualHeight) return null;
             if (String.Equals(key, dragKey, StringComparison.OrdinalIgnoreCase)) point -= dragOffset;
             FreeCanvasRect rect = new FreeCanvasRect(FreeCanvasLayout.Snap(point.X, CellStep),
                 FreeCanvasLayout.Snap(point.Y, CellStep), entry.Effective.Width, entry.Effective.Height)
             { ManualHeight = entry.Effective.ManualHeight };
+            if (!headerLane.IsEmpty && point.Y < headerLane.Bottom)
+            {
+                if (ScrolledDown) return null;
+                int maxLift = (int)Math.Floor(-headerLane.Top);
+                rect.HeaderLift = Math.Min(maxLift, FreeCanvasLayout.Snap(-point.Y, CellStep) * CellStep);
+                if (-rect.HeaderLift >= headerLane.Bottom)
+                    rect.HeaderLift = Math.Min(maxLift, ((int)(-headerLane.Bottom / CellStep) + 1) * CellStep);
+            }
             // In non-scroll strategies an edit must not create horizontal overflow and
             // unexpectedly switch every group into a temporary layout.
             if (viewportMode != "scroll" && !Double.IsInfinity(viewportWidth) &&
@@ -1354,7 +1420,7 @@ namespace AppShelf
             int height = HeightFor(entry, width, manual);
             HeightFor(entry, entry.Effective.Width, entry.Effective.ManualHeight);
             FreeCanvasRect rect = new FreeCanvasRect(entry.Effective.X, entry.Effective.Y, width, height)
-            { ManualHeight = manual };
+            { ManualHeight = manual, HeaderLift = entry.Effective.HeaderLift };
             if (viewportMode != "scroll" && !Double.IsInfinity(viewportWidth) &&
                 (rect.X + rect.Width) * CellStep > viewportWidth + 0.5) return null;
             return CanPlace(entry, rect) ? rect : null;
@@ -5208,6 +5274,7 @@ namespace AppShelf
             // Match Settings and About without affecting nested tile/group controls.
             FluentUi.StyleSettingsScroll(scroller);
             _tilesScroller = scroller;
+            scroller.LayoutUpdated += delegate { UpdateCanvasHeader(); };
             scroller.SizeChanged += delegate { UpdateGroupWidths(); };
             scroller.ScrollChanged += delegate(object sender, ScrollChangedEventArgs e)
             {
@@ -8295,6 +8362,69 @@ namespace AppShelf
             }
         }
 
+        // Extend the scroll viewport only for raised cards. Matching inner
+        // space keeps the old board origin, scroll range and bottom anchors.
+        // Clip all other parts of the extension so the empty header still
+        // receives window drags and the command islands stay interactive.
+        private void UpdateCanvasHeader()
+        {
+            if (_tilesScroller == null || !_tilesScroller.IsVisible || !_tilesScroller.IsArrangeValid) return;
+            FreeCanvasBoard board = _canvasBoard;
+            double extra = 0;
+            if (board != null)
+            {
+                if (!board.IsArrangeValid || !_headerBorder.IsArrangeValid) return;
+                Point middle = _mainHeaderMiddle.TranslatePoint(new Point(), board);
+                double left = middle.X + _mainHeaderGroupHost.ActualWidth + 6;
+                double right = (_panelSearchCard.IsVisible ? _mainHeaderSearchReservation : (FrameworkElement)_headerRightPlate)
+                    .TranslatePoint(new Point(), board).X - 6;
+                double height = _headerBorder.ActualHeight;
+                double padding = _tilesScroller.Padding.Top;
+                double lift = height + padding - 4;
+                board.ScrolledDown = _tilesScroller.VerticalOffset > 0;
+                board.SetHeaderLane(right > left && height > 4 ?
+                    new Rect(left, -lift, right - left, height - 4) : Rect.Empty);
+                if (board.HeaderRects.Count > 0) extra = Math.Max(0, lift);
+            }
+            if (_tileHost.Margin.Top != extra)
+            {
+                _tileHost.Margin = new Thickness(0, extra, 0, 0);
+                _tilesScroller.Margin = new Thickness(0, -extra, 0, 0);
+                var bar = _tilesScroller.Template.FindName("PART_VerticalScrollBar", _tilesScroller) as FrameworkElement;
+                if (bar != null) bar.Margin = new Thickness(0, extra, 0, 0);
+                if (extra == 0) _tilesScroller.Clip = null;
+                return;
+            }
+            if (extra == 0) return;
+            Point origin = board.TranslatePoint(new Point(), _tilesScroller);
+            GeometryGroup clip = _tilesScroller.Clip as GeometryGroup;
+            if (clip == null)
+            {
+                clip = new GeometryGroup { FillRule = FillRule.Nonzero };
+                _tilesScroller.Clip = clip;
+            }
+            SetCanvasClipRect(clip, 0, new Rect(0, extra, _tilesScroller.ActualWidth,
+                Math.Max(0, _tilesScroller.ActualHeight - extra)));
+            for (int i = 0; i < board.HeaderRects.Count; i++)
+            {
+                Rect rect = board.HeaderRects[i];
+                rect.Offset(origin.X, origin.Y);
+                SetCanvasClipRect(clip, i + 1, rect);
+            }
+            while (clip.Children.Count > board.HeaderRects.Count + 1)
+                clip.Children.RemoveAt(clip.Children.Count - 1);
+        }
+
+        private static void SetCanvasClipRect(GeometryGroup clip, int index, Rect rect)
+        {
+            if (clip.Children.Count <= index) clip.Children.Add(new RectangleGeometry(rect));
+            else
+            {
+                var part = (RectangleGeometry)clip.Children[index];
+                if (part.Rect != rect) part.Rect = rect;
+            }
+        }
+
         private void UpdateGroupWidths()
         {
             if (_canvasBoard != null)
@@ -8310,7 +8440,7 @@ namespace AppShelf
                 _canvasBoard.SetViewport(Math.Max(1, viewport), mode);
                 double height = _tilesScroller.ViewportHeight;
                 if (height <= 0 || Double.IsInfinity(height)) height = _tilesScroller.ActualHeight - _tilesScroller.Padding.Top - _tilesScroller.Padding.Bottom;
-                _canvasBoard.SetViewportHeight(height);
+                _canvasBoard.SetViewportHeight(height - _tileHost.Margin.Top);
                 _canvasBoard.InvalidateMeasure();
                 return;
             }
