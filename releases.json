@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.37.0-beta.4",
+      "body": "- В разделе «Списки → Общие» можно проверить обмен между двумя аккаунтами Mail.ru. Нажмите значок «Общая папка» и выберите «Проверить вдвоём · Mail.ru».\r\n- Создайте в корне Облака отдельную пустую папку с именем из окна и пригласите второго участника по почте. Для проверки на телефоне нужен PocketHub 1.0.0-beta.4.\r\n- Доступны три тестовых товара. Нажмите «Обновить», чтобы увидеть отметки второго участника. Личные списки остаются отдельно. После проверки тестовую папку можно удалить вручную.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2460672,
+          "digest": "sha256:24629edfcca026c22b3c26125be969f6724246f4360ce793dfd346f8d21965ed",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.37.0-beta.4/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23678,
+          "digest": "sha256:7a31a688a8fb042117dbacb40dd88ac471c511be33d558bab724bda4c839f15e",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.37.0-beta.4/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21082,
+          "digest": "sha256:9fe87dc5dd1b6aa034e74651d5dfd80902e26ef01469316e91775f45840dba6b",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.37.0-beta.4/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.37.0-beta.3",
       "body": "- В режиме «Свободное полотно» группы приложений и виджетов можно перетаскивать между блоками верхней панели, в том числе в F11. Если раскрытый поиск мешает группе, она временно опускается и возвращается после закрытия поиска.\r\n- AppShelf подбирает размер постоянного фона в памяти под разрешение монитора. Это снижает расход памяти на экранах с меньшим разрешением. Повторно добавлять фон не нужно.\r\n- При импорте фона можно выбрать «До 4K» или «Исходное разрешение». По умолчанию действует ограничение 4K. Для оригинала допустимы до 8192 пикселей по каждой стороне, 36 Мп и 20 МиБ.",
       "draft": false,
