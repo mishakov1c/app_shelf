@@ -43,9 +43,9 @@ jobs:
             & "$fx\csc.exe" /nologo /codepage:65001 /optimize+ /platform:anycpu /warnaserror+ "/out:$probe" "/r:$app" @refs tests\DisplayModesProbe.cs tests\MemoryAuditProbe.cs
             if ($LASTEXITCODE) { throw "Probe compile failed for $version" }
           }
-          Write-Host 'AS007,version,scenario,phase,cycles,elapsedMs,cpuMs,privateWorkingSet,privateBytes,workingSet,managedBytes,handles,gen2,closed,alive'
+          Write-Host 'AS007,version,scenario,phase,cycles,elapsedMs,cpuMs,privateWorkingSet,privateBytes,workingSet,managedBytes,handles,gen2,closed,alive,imageWidth,bitmaps,aliveBitmaps'
           $failures = @()
-          foreach ($scenario in 'settings','reminders','f11','tray','wallpaper') {
+          foreach ($scenario in 'settings','reminders','f11','tray','wallpaper','wallpaperSame','wallpaperPaced','wallpaperHD','rotation') {
             foreach ($version in $versions.Keys) {
               $dir = Join-Path $root $version
               $profile = New-Item -ItemType Directory -Path (Join-Path $dir $scenario)
