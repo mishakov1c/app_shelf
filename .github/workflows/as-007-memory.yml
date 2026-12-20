@@ -15,6 +15,12 @@ jobs:
   compare:
     runs-on: windows-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [desktop, isolated, images]
+    env:
+      SUITE: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -45,7 +51,13 @@ jobs:
           }
           Write-Host 'AS007,version,scenario,phase,cycles,elapsedMs,cpuMs,privateWorkingSet,privateBytes,workingSet,managedBytes,handles,gen2,closed,alive,imageWidth,bitmaps,aliveBitmaps'
           $failures = @()
-          foreach ($scenario in 'settings','reminders','f11','tray','wallpaper','wallpaperSame','wallpaperPaced','wallpaperHD','rotation') {
+          $scenarios = @{
+            desktop = 'desktopPlain','desktopHD','desktop4K'
+            isolated = 'settings','reminders','f11','tray','wallpaper'
+            images = 'wallpaperSame','wallpaperPaced','wallpaperHD','rotation'
+          }
+          if (!$scenarios.ContainsKey($env:SUITE)) { throw 'Unknown suite' }
+          foreach ($scenario in $scenarios[$env:SUITE]) {
             foreach ($version in $versions.Keys) {
               $dir = Join-Path $root $version
               $profile = New-Item -ItemType Directory -Path (Join-Path $dir $scenario)

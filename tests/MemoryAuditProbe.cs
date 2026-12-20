@@ -95,7 +95,7 @@ public static partial class DisplayModesProbe
     private static void WallpaperFixture()
     {
         backgrounds = new string[2];
-        int scale = scenario == "wallpaperHD" ? 1 : 2;
+        int scale = scenario.EndsWith("HD", StringComparison.Ordinal) ? 1 : 2;
         for (int i = 0; i < backgrounds.Length; ++i)
         {
             string file = Path.Combine(data, "image-" + i + ".png");
@@ -108,6 +108,75 @@ public static partial class DisplayModesProbe
             backgrounds[i] = (string)ProductCall("CustomBackgroundStore", "Import", file);
         }
         Assert(backgrounds[0] != backgrounds[1], "Expected two different wallpapers");
+    }
+
+    private static void DesktopProfile()
+    {
+        SeedFullscreenLayout("profile", "en-US");
+        string warning;
+        bool safe;
+        var config = ConfigStore.Load(out warning, out safe);
+        Assert(safe && warning == null, "Cannot read synthetic desktop");
+        config.WindowWidth = 1100;
+        config.WindowHeight = 680;
+        config.CloseToTray = true;
+        config.MainBackgroundPreset = "graphite";
+        if (scenario != "desktopPlain")
+        {
+            WallpaperFixture();
+            config.MainBackgroundPreset = backgrounds[0];
+        }
+        ConfigStore.Save(config);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CheckFixedImage()
+    {
+        var host = (System.Windows.Controls.DockPanel)Get(main, "_mainBackgroundHost");
+        var brush = host.Background as ImageBrush;
+        if (scenario == "desktopPlain") { Assert(brush == null, "Expected plain background"); return; }
+        Assert(brush != null, "Fixed image missing");
+        var source = (System.Windows.Media.Imaging.BitmapSource)brush.ImageSource;
+        imageWidth = source.PixelWidth;
+        Assert(imageWidth == (scenario == "desktopHD" ? 1920 : 3840), "Unexpected desktop image size");
+        if (bitmaps.Count == 0) bitmaps.Add(new WeakReference(source));
+        Assert(ReferenceEquals(bitmaps[0].Target, source), "Fixed image was reloaded");
+    }
+
+    // No forced GC between actions. The same window and bitmap survive each round.
+    private static void DesktopSession()
+    {
+        CheckFixedImage();
+        Settle(5000);
+        Sample("unchanged", 0);
+        for (int i = 1; i <= 8; i++)
+        {
+            SettingsCycle();
+            Settle(250);
+            Sample("settings", i);
+            ReminderCycle();
+            Settle(250);
+            Sample("reminders", i);
+            Assert(KeyPress(main, Key.F11, Keyboard.PreviewKeyDownEvent) && View("Fullscreen").IsChecked, "Desktop F11");
+            Settle(250);
+            Sample("full", i);
+            Assert(KeyPress(main, Key.F11, Keyboard.PreviewKeyDownEvent) && !View("Fullscreen").IsChecked, "Desktop restore");
+            Settle(250);
+            Sample("window", i);
+            main.Close();
+            Drain();
+            Assert(!main.IsVisible, "Desktop not hidden");
+            Settle(250);
+            ChooseTray("Open");
+            Assert(main.IsVisible, "Desktop not restored");
+            Settle(250);
+            CheckFixedImage();
+            Sample("restored", i);
+        }
+        Settle(10000);
+        Sample("rest", 8);
+        AfterCollection(8);
+        CheckFixedImage();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -191,7 +260,9 @@ public static partial class DisplayModesProbe
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             ProductCall("FluentUi", "Install", app);
-            NewProfile("profile", "en-US");
+            bool desktop = scenario.StartsWith("desktop", StringComparison.Ordinal);
+            if (desktop) DesktopProfile();
+            else NewProfile("profile", "en-US");
             if (Images) WallpaperFixture();
             try
             {
@@ -200,6 +271,12 @@ public static partial class DisplayModesProbe
                 Sample("opened", 0);
                 Settle(600);
                 Sample("idle", 0);
+                if (desktop)
+                {
+                    DesktopSession();
+                    Console.WriteLine("PASS AS-007 " + version + " " + scenario);
+                    return 0;
+                }
                 for (int i = 1; i <= 16; ++i)
                 {
                     Cycle(i);
