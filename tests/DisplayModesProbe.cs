@@ -766,12 +766,25 @@ public static partial class DisplayModesProbe
         var card = MainGroupCard("Group B");
         const string key = "app:Group B";
         Assert(!DropOnCanvas(key, card, new Point(20, -60)), "Accepted a drop over the left commands");
+        Assert(!DropOnCanvas(key, card, new Point(740, -60)), "Accepted a drop over the right commands");
         Assert(DropOnCanvas(key, card, new Point(300, -60)), "Normal window rejected the free space between command blocks");
         CheckRaisedCard(card, "Normal window");
         Assert(MainGroupCard("Group A").TranslatePoint(new Point(), main) == fixedOrigin, "Raising a group shifted its neighbour");
+        var top = (Border)Get(main, "_headerBorder");
+        var blank = top.TranslatePoint(new Point(590, 20), main);
+        Assert(main.InputHitTest(blank) == top, "The upper canvas intercepted a window drag on empty wallpaper");
+        Assert(DropOnCanvas(key, card, new Point(560, -60)), "Closed search blocked free space");
+        CheckRaisedCard(card, "Closed search");
+        Rect beforeSearch = GroupOnCanvas("Group B");
         var search = OpenMainSearch();
-        Assert(search.IsKeyboardFocusWithin, "Search did not open above the canvas");
+        Assert(search.IsKeyboardFocusWithin && GroupOnCanvas("Group B").Top >= 0, "A raised group covered search");
         EscapeMainSearch(search); Drain();
+        Assert(GroupOnCanvas("Group B") == beforeSearch, "Closing search lost the raised position");
+        main.Width = 740; Drain(); Drain();
+        Assert(GroupOnCanvas("Group B").Top >= 0, "Narrow window placed a card over the right controls");
+        main.Width = 1000; Drain(); Drain();
+        Assert(GroupOnCanvas("Group B") == beforeSearch, "Widening the window lost the raised position");
+        Assert(DropOnCanvas(key, MainGroupCard("Group B"), new Point(300, -60)), "Could not move back to the centre");
         DisposeMain(); Open(); Drain();
         CheckRaisedCard(MainGroupCard("Group B"), "Restart");
         Assert(KeyPress(VisibleSearchControl((TextBox)Get(main, "_search")), Key.F11, Keyboard.PreviewKeyDownEvent), "F11 entry failed");
@@ -790,6 +803,10 @@ public static partial class DisplayModesProbe
         Drain(); Drain();
         CheckRaisedCard(widget.Value, "Widget after F11");
         Assert(MainGroupCard("Group A").TranslatePoint(new Point(), main) == fixedOrigin, "F11 shifted the untouched group");
+        DisposeMain(); Open(); Drain();
+        widgets = (List<KeyValuePair<string, Border>>)Call(Get(main, "_pluginWidgets"), "CanvasCards");
+        CheckRaisedCard(widgets.Single(w => w.Key == widget.Key).Value, "Widget after restart");
+        Assert(GroupOnCanvas("Group B").Top == 220, "Moving a widget changed the saved body group");
     }
 
     private static void FullscreenAnchors()

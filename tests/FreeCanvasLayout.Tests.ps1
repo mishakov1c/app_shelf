@@ -132,6 +132,41 @@ Assert ($null -ne $moved -and $moved.X -eq 4 -and $moved.Y -eq 17) 'drag anchor 
 [void]$finish.Invoke($board,$null)
 Write-Host 'PASS resize, grid conversion and drag anchor'
 
+# Raising the top card must really free its lower rows. Reducing the free
+# header width temporarily must not move the saved neighbour underneath.
+$upper = [Activator]::CreateInstance($type, $true)
+$lifted = New-Object System.Windows.Controls.Border
+$lower = New-Object System.Windows.Controls.Border
+$lifted.MinHeight = 110
+$lower.MinHeight = 100
+[void]$add.Invoke($upper,[object[]]@('widget:1',$lifted.PSObject.BaseObject,10,(Rect 0 8 10 6).PSObject.BaseObject))
+[void]$add.Invoke($upper,[object[]]@('app:fixed',$lower.PSObject.BaseObject,10,(Rect 15 3 10 6).PSObject.BaseObject))
+[void]$type.GetMethod('SetViewport',$flags).Invoke($upper,[object[]]@(900.0,'scroll'))
+[void]$type.GetMethod('SetViewportHeight',$flags).Invoke($upper,[object[]]@(600.0))
+$lane = $type.GetMethod('SetHeaderLane',$flags)
+$range = New-Object System.Windows.Rect -ArgumentList 240,-66,440,49
+[void]$lane.Invoke($upper,[object[]]@($range.PSObject.BaseObject))
+function ArrangeUpperCanvas {
+    $upper.Measure((New-Object System.Windows.Size -ArgumentList 900,600))
+    $upper.Arrange((New-Object System.Windows.Rect -ArgumentList 0,0,900,600))
+}
+ArrangeUpperCanvas
+$raise = $candidate.Invoke($upper,[object[]]@('widget:1',(New-Object System.Windows.Point -ArgumentList 300,-60).PSObject.BaseObject))
+Assert ($null -ne $raise -and $raise.HeaderLift -eq 60 -and $raise.Y -eq 0) 'upper drag did not free lower rows'
+Assert (([AppShelf.FreeCanvasLayout]::ConvertStep($raise,20,10)).HeaderLift -eq 60) 'grid step lost header lift'
+[void]$set.Invoke($upper,[object[]]@('widget:1',$raise.PSObject.BaseObject))
+ArrangeUpperCanvas
+Assert ($lifted.TranslatePoint([Windows.Point]::new(),$upper).Y -eq -60 -and $lower.TranslatePoint([Windows.Point]::new(),$upper).Y -eq 60) 'unexpected top-card placement'
+Assert ($null -eq $resize.Invoke($upper,[object[]]@('widget:1',400.0,120.0))) 'resize covered header commands'
+Assert ($null -eq $resize.Invoke($upper,[object[]]@('widget:1',200.0,140.0))) 'resize covered the next body row'
+[void]$lane.Invoke($upper,[object[]]@([Windows.Rect]::Empty))
+ArrangeUpperCanvas
+Assert ($lifted.TranslatePoint([Windows.Point]::new(),$upper).Y -ge 0 -and $lower.TranslatePoint([Windows.Point]::new(),$upper).Y -eq 60) 'fallback moved the lower card'
+[void]$lane.Invoke($upper,[object[]]@($range.PSObject.BaseObject))
+ArrangeUpperCanvas
+Assert ($lifted.TranslatePoint([Windows.Point]::new(),$upper).Y -eq -60) 'top card not restored'
+Write-Host 'PASS upper canvas releases body rows, checks resize and restores after narrowing'
+
 # Narrow-window strategies are view-only and never persist altered positions.
 $viewport = $type.GetMethod('SetViewport',$flags)
 $temp = $type.GetProperty('IsTemporaryLayout',$flags)

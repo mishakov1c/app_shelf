@@ -595,7 +595,7 @@ namespace AppShelf
         private double viewportHeight;
         private Rect headerLane = Rect.Empty;
         internal readonly List<Rect> HeaderRects = new List<Rect>();
-        internal bool ScrolledDown;
+        internal double VerticalOffset;
         private string viewportMode = "scroll";
         private string activeMode = "scroll";
         private double displayScale = 1;
@@ -967,7 +967,7 @@ namespace AppShelf
                     }
         }
 
-        private void MeasureEffectiveLayout()
+        private void MeasureEffectiveLayout(bool useHeader = true)
         {
             List<FreeCanvasRect> occupied = new List<FreeCanvasRect>();
             var anchored = new List<Entry>();
@@ -990,7 +990,7 @@ namespace AppShelf
                     if (target.Y != candidate.Y * CellStep)
                         candidate.Y = Math.Max(0, Math.Min(rows - height, FreeCanvasLayout.Snap(target.Y, CellStep)));
                 }
-                if (entry.Preferred.HeaderLift > 0 && entry.Preferred.Y == 0 && !headerLane.IsEmpty)
+                if (useHeader && entry.Preferred.HeaderLift > 0 && entry.Preferred.Y == 0 && !headerLane.IsEmpty)
                 {
                     candidate.HeaderLift = Math.Min(entry.Preferred.HeaderLift, (int)Math.Floor(-headerLane.Top));
                     if (!FitsHeader(candidate) || target.Left < headerLane.Left || target.Right > headerLane.Right)
@@ -1045,16 +1045,18 @@ namespace AppShelf
             ResolveDisplayBounds(false, viewportWidth, viewportHeight);
         }
 
-        private Size MeasureRegularLayout(Size availableSize)
+        private Size MeasureRegularLayout(Size availableSize, bool useHeader = true)
         {
             temporaryStacked = false;
             temporaryOrder = null;
-            MeasureEffectiveLayout();
+            MeasureEffectiveLayout(useHeader);
             int rows = 0;
+            bool raised = false;
             double contentWidth = 0, contentHeight = 0;
             foreach (Entry entry in entries)
             {
                 if (entry.Effective == null) continue;
+                if (entry.Effective.HeaderLift > 0) raised = true;
                 rows = Math.Max(rows, entry.Effective.Y + entry.Effective.Height);
                 contentWidth = Math.Max(contentWidth, entry.DisplayRect.Right);
                 contentHeight = Math.Max(contentHeight, entry.DisplayRect.Bottom);
@@ -1064,6 +1066,9 @@ namespace AppShelf
             bool finite = !Double.IsInfinity(viewportWidth);
             bool overflow = finite && contentWidth > viewportWidth + 0.5;
             string next = overflow ? viewportMode : "scroll";
+            // A temporary fit may move or scale cards horizontally. Return
+            // them to the body until their original positions fit again.
+            if (raised && next != "scroll") return MeasureRegularLayout(availableSize, false);
             if (activeMode == "collapse" && next != "collapse")
                 foreach (Entry entry in entries) entry.TemporarilyExpanded = false;
             activeMode = next;
@@ -1383,13 +1388,14 @@ namespace AppShelf
             if (IsTemporaryLayout || entry == null || entry.Effective == null || point.X < 0 ||
                 (point.Y < 0 && (headerLane.IsEmpty || point.Y < headerLane.Top)) ||
                 point.X > ActualWidth || point.Y > ActualHeight) return null;
+            if (VerticalOffset > 0 && point.Y < VerticalOffset) return null;
             if (String.Equals(key, dragKey, StringComparison.OrdinalIgnoreCase)) point -= dragOffset;
             FreeCanvasRect rect = new FreeCanvasRect(FreeCanvasLayout.Snap(point.X, CellStep),
                 FreeCanvasLayout.Snap(point.Y, CellStep), entry.Effective.Width, entry.Effective.Height)
             { ManualHeight = entry.Effective.ManualHeight };
             if (!headerLane.IsEmpty && point.Y < headerLane.Bottom)
             {
-                if (ScrolledDown) return null;
+                if (VerticalOffset > 0) return null;
                 int maxLift = (int)Math.Floor(-headerLane.Top);
                 rect.HeaderLift = Math.Min(maxLift, FreeCanvasLayout.Snap(-point.Y, CellStep) * CellStep);
                 if (-rect.HeaderLift >= headerLane.Bottom)
@@ -1448,8 +1454,9 @@ namespace AppShelf
             {
                 FreeCanvasRect rect = entry.DisplayGeometry ?? entry.Effective;
                 if (rect == null) return null;
-                if (rect.X + rect.Width <= columns && FreeCanvasLayout.CanPlace(rect, occupied))
-                { occupied.Add(rect); result[entry.Key] = PreferenceForEdit(entry.Key, rect); }
+                FreeCanvasRect footprint = BodyFootprint(rect);
+                if (rect.X + rect.Width <= columns && FreeCanvasLayout.CanPlace(footprint, occupied))
+                { occupied.Add(footprint); result[entry.Key] = PreferenceForEdit(entry.Key, rect); }
                 else displaced.Add(entry);
             }
             foreach (Entry entry in displaced)
@@ -8381,7 +8388,7 @@ namespace AppShelf
                 double height = _headerBorder.ActualHeight;
                 double padding = _tilesScroller.Padding.Top;
                 double lift = height + padding - 4;
-                board.ScrolledDown = _tilesScroller.VerticalOffset > 0;
+                board.VerticalOffset = _tilesScroller.VerticalOffset;
                 board.SetHeaderLane(right > left && height > 4 ?
                     new Rect(left, -lift, right - left, height - 4) : Rect.Empty);
                 if (board.HeaderRects.Count > 0) extra = Math.Max(0, lift);
