@@ -69,12 +69,12 @@ namespace AppShelf.Shopping
 
         private byte[] Bytes(string label) { return Encoding.ASCII.GetBytes("AS-TEST-1 " + code + " " + label); }
 
-        private bool Read(string file, string label)
+        private bool Read(string file, string label, Failure mismatch = Failure.Unexpected)
         {
             var reply = Request("GET", file, null, null);
             if (reply.Status == 404) return false;
             if (reply.Status != 200 || reply.Data == null || !Bytes(label).SequenceEqual(reply.Data))
-                throw new Problem(Failure.Unexpected);
+                throw new Problem(mismatch);
             return true;
         }
 
@@ -98,7 +98,7 @@ namespace AppShelf.Shopping
             string second = Stage("probe");
             string scratch = "c-" + Guid.NewGuid().ToString("N") + ".txt";
             if (Request("MOVE", first, scratch, null).Status != 201 ||
-                Request("MOVE", second, scratch, null).Status != 412 || !Read(scratch, label))
+                Request("MOVE", second, scratch, null).Status != 412 || !Read(scratch, label, Failure.Collision))
                 throw new Problem(Failure.Collision);
             if (file != Marker) MarkerRequired();
             int result = Request("MOVE", scratch, file, null).Status;
