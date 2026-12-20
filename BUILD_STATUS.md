@@ -7,7 +7,7 @@
 |---|---|---|---|
 | AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50606940055) · release-beta: AppShelf 2.37.0-beta.4 · 2026-12-20 09:21 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50489083376) · Merge pull request #60 from mishakov1c/codex/appshelf-236-docs · 2026-12-19 12:46 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | Мой день — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47999651840) · release-preview: MyDayPlugin 0.2.4 · 2026-12-08 06:07 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Мой день — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47999651840) · release-preview: MyDayPlugin 0.2.4 · 2026-12-08 06:07 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
