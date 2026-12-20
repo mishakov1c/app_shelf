@@ -79,6 +79,19 @@ public static partial class DisplayModesProbe
         return Pixels((Brush)ProductCall("FluentUi", "MainWindowBackground", key, (double)width, (double)height));
     }
 
+    private static void LargeSource(int width, int height)
+    {
+        string key = ImportPicture(width, height);
+        string copy = (string)ProductCall("CustomBackgroundStore", "FilePath", key);
+        string source = Path.Combine(data, width + "x" + height + "." + fileType);
+        Assert(File.ReadAllBytes(source).SequenceEqual(File.ReadAllBytes(copy)),
+            "Import changed the " + width + "x" + height + " source inside archive limits");
+        CheckPixels(ForDisplay(key, 1920, 1080), 1920, 1080);
+        CheckPixels(ForDisplay(key, width, height), width, height);
+        CheckPixels(ForDisplay(key, 1920, 1080), 1920, 1080);
+        Console.WriteLine("PASS fixed original " + width + "x" + height + " -> Full HD -> native -> Full HD");
+    }
+
     private static void SettingsCancel()
     {
         var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromMilliseconds(100) };
@@ -136,6 +149,9 @@ public static partial class DisplayModesProbe
         string stored = (string)ProductCall("CustomBackgroundStore", "FilePath", preset);
         using (var original = Drawing.Image.FromFile(stored))
             Assert(original.Width == 3840 && original.Height == 2160, "Stored wallpaper resized");
+        Console.WriteLine("PASS fixed monitor sizing, F11, centered edge, preview cancel and no upscaling");
+        LargeSource(5120, 2880);
+        LargeSource(7680, 4320);
     }
 
     [STAThread]

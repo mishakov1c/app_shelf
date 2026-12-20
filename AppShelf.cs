@@ -4172,6 +4172,7 @@ namespace AppShelf
         private bool _updatingGroupWidths;
         private Grid _mainContentGrid;
         private DockPanel _mainBackgroundHost;
+        private Drawing.Size _wallpaperScreenPixels;
         private Border _headerBorder;
         private Border _headerLeftPlate, _headerRightPlate;
         private Border _footerBorder;
@@ -4592,9 +4593,35 @@ namespace AppShelf
         private void ApplyMainBackground(string preset)
         {
             if (_mainBackgroundHost == null) return;
-            SetMainWallpaper(FluentUi.MainWindowBackground(preset,
+            SetMainWallpaper(BackgroundForDisplay(preset,
                 Math.Max(1, _mainBackgroundHost.ActualWidth),
                 Math.Max(1, _mainBackgroundHost.ActualHeight)));
+        }
+
+        private Brush BackgroundForDisplay(string preset, double width, double height)
+        {
+            if (!CustomBackgroundStore.IsCustomPreset(preset))
+                return FluentUi.MainWindowBackground(preset, width, height);
+            // The HWND determines the monitor. Do not decode at a guessed
+            // resolution while constructing the window or its settings preview.
+            if (_wallpaperScreenPixels.IsEmpty) return FluentUi.MainWindowBackground("graphite");
+            return FluentUi.MainWindowBackground(preset, _wallpaperScreenPixels.Width, _wallpaperScreenPixels.Height);
+        }
+
+        private void RefreshWallpaperMonitor()
+        {
+            if (_backgroundClosed || _backgroundSettings || WindowState == WindowState.Minimized) return;
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            Drawing.Rectangle screen, work;
+            if (!ShelfDisplayNative.GetBounds(ShelfDisplayNative.MonitorFor(hwnd), out screen, out work))
+                screen = Forms.Screen.FromHandle(hwnd).Bounds;
+            // Native bounds already include DPI scaling. Keep the bitmap through
+            // resize and F11, changing it only when physical resolution changes.
+            if (screen.Width <= 0 || screen.Height <= 0 || screen.Size == _wallpaperScreenPixels) return;
+            _wallpaperScreenPixels = screen.Size;
+            if (_backgroundImage == null && CustomBackgroundStore.IsCustomPreset(_config.MainBackgroundPreset))
+                ApplyMainBackground(_config.MainBackgroundPreset);
         }
 
         // UI 2.0: updated visual composition. Launch, persistence, DnD and monitors are unchanged.
@@ -4603,7 +4630,7 @@ namespace AppShelf
             // One wallpaper spans the header, tiles and footer, even during preview.
             DockPanel backgroundArea = new DockPanel
             {
-                Background = FluentUi.MainWindowBackground(
+                Background = BackgroundForDisplay(
                     _config.MainBackgroundPreset, 850, 520)
             };
             _mainBackgroundHost = backgroundArea;
@@ -5635,6 +5662,7 @@ namespace AppShelf
         private void RefreshCanvasMonitor()
         {
             if (!_windowPlacementTrackingReady) return;
+            RefreshWallpaperMonitor();
             ApplyCanvasMonitorKey(CurrentCanvasMonitorKey());
         }
 
@@ -13086,7 +13114,7 @@ namespace AppShelf
                 ComboBoxItem selectedBackground = backgroundSetting.SelectedItem as ComboBoxItem;
                 string preset = selectedBackground == null ? activeBackgroundPreset :
                     (string)selectedBackground.Tag;
-                previewBackdrop.Background = FluentUi.MainWindowBackground(preset, 360, 104);
+                previewBackdrop.Background = BackgroundForDisplay(preset, 360, 104);
                 previewGroup.Background = FluentUi.MainGroupBackground(preset, opacity);
                 previewGroup.BorderBrush = FluentUi.MainGroupBorder(preset);
                 if (!dialog.IsVisible) return;
@@ -13654,6 +13682,7 @@ namespace AppShelf
                 if (!backgroundSettingsCommitted && _mainBackgroundHost != null)
                     SetMainWallpaper(previousMainBackground);
                 RestoreBackgroundAfterSettings(previousRotation, backgroundSettingsCommitted);
+                RefreshWallpaperMonitor();
             }
             // Run only after the settings dialog and all preview cleanup have completed.
             if (pendingZipRestore != null) CompleteZipRestore(pendingZipRestore, this);

@@ -1589,7 +1589,7 @@ namespace AppShelf
         {
             preset = NormalizeMainBackground(preset);
             if (preset == "blue-arcs") return BlueArcBackground(850, 440);
-            if (CustomBackgroundStore.IsCustomPreset(preset)) return UserBackground(preset);
+            if (CustomBackgroundStore.IsCustomPreset(preset)) return UserBackground(preset, 0, 0);
 
             // The only remaining non-arc built-in is graphite.
             string baseStart = "#131921";
@@ -1641,7 +1641,8 @@ namespace AppShelf
         // Keep only one decoded custom image cached. Cycling through large 4K
         // wallpapers in Settings must not retain every preview in memory.
         private static string _cachedCustomPreset;
-        private static Brush _cachedCustomBrush;
+        private static WeakReference _cachedCustomBrush;
+        private static int _cachedScreenWidth, _cachedScreenHeight;
 
         internal static void ForgetCustomBackground(string preset)
         {
@@ -1650,20 +1651,36 @@ namespace AppShelf
             _cachedCustomBrush = null;
         }
 
-        private static Brush UserBackground(string preset)
+        private static Brush UserBackground(string preset, int screenWidth, int screenHeight)
         {
-            if (_cachedCustomPreset == preset && _cachedCustomBrush != null)
-                return _cachedCustomBrush;
+            if (_cachedCustomPreset == preset && _cachedCustomBrush != null &&
+                _cachedScreenWidth == screenWidth && _cachedScreenHeight == screenHeight)
+            {
+                Brush cached = _cachedCustomBrush.Target as Brush;
+                if (cached != null) return cached;
+            }
             string path = CustomBackgroundStore.FilePath(preset);
             if (path == null || !File.Exists(path)) return MainWindowBackground("graphite");
             try
             {
                 using (FileStream stream = File.OpenRead(path))
                 {
+                    BitmapDecoder decoder = BitmapDecoder.Create(stream,
+                        BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                    int width = decoder.Frames[0].PixelWidth, height = decoder.Frames[0].PixelHeight;
+                    stream.Position = 0;
                     BitmapImage bitmap = new BitmapImage();
                     bitmap.BeginInit();
                     bitmap.CacheOption = BitmapCacheOption.OnLoad;
                     bitmap.StreamSource = stream;
+                    // UniformToFill crops the longer edge. Size by the larger scale
+                    // factor to cover the whole monitor without enlarging a small source.
+                    if (screenWidth > 0 && screenHeight > 0 && screenWidth < width && screenHeight < height)
+                    {
+                        if ((long)screenWidth * height >= (long)screenHeight * width)
+                            bitmap.DecodePixelWidth = screenWidth;
+                        else bitmap.DecodePixelHeight = screenHeight;
+                    }
                     bitmap.EndInit();
                     bitmap.Freeze();
                     ImageBrush brush = new ImageBrush(bitmap);
@@ -1672,7 +1689,9 @@ namespace AppShelf
                     brush.AlignmentY = AlignmentY.Center;
                     brush.Freeze();
                     _cachedCustomPreset = preset;
-                    _cachedCustomBrush = brush;
+                    _cachedScreenWidth = screenWidth;
+                    _cachedScreenHeight = screenHeight;
+                    _cachedCustomBrush = new WeakReference(brush);
                     return brush;
                 }
             }
@@ -1687,6 +1706,8 @@ namespace AppShelf
         // were stretched to the aspect ratio of the window, turning curves into wedges.
         public static Brush MainWindowBackground(string preset, double width, double height)
         {
+            if (CustomBackgroundStore.IsCustomPreset(preset))
+                return UserBackground(preset, (int)Math.Ceiling(width), (int)Math.Ceiling(height));
             if (NormalizeMainBackground(preset) != "blue-arcs")
                 return MainWindowBackground(preset);
             return BlueArcBackground(width, height);
