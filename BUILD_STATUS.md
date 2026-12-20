@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50586182721) · release-beta: AppShelf 2.37.0-beta.3 · 2026-12-20 05:29 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/50606940055) · release-beta: AppShelf 2.37.0-beta.4 · 2026-12-20 09:21 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50586182721) · release-beta: AppShelf 2.37.0-beta.3 · 2026-12-20 05:29 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50489083376) · Merge pull request #60 from mishakov1c/codex/appshelf-236-docs · 2026-12-19 12:46 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
