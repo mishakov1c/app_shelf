@@ -3,6 +3,32 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.37.0-beta.5",
+      "body": "- Исправлено отображение миниатюр в галерее фонов. Встроенные и добавленные изображения снова заполняют плитки, а галочка выбора отображается в правом верхнем углу.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2459648,
+          "digest": "sha256:9f9117abf1e0d4e7651f747bdae9a66f99cff8dddf64225bdc5ba8d8bdbbba81",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.37.0-beta.5/AppShelf.exe"
+        },
+        {
+          "name": "NotesPlugin-1.0.1.asplugin",
+          "size": 23676,
+          "digest": "sha256:21689fb81966b0f2ca4f5d27526afe54562edf0c141fe24596253c7cd72e3a24",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.37.0-beta.5/NotesPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "StocksPlugin-1.0.0.asplugin",
+          "size": 21080,
+          "digest": "sha256:f10ca8c4846c7b290fc48c2da5211498591c7b482546fb9d7d0d77b704f1d271",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.37.0-beta.5/StocksPlugin-1.0.0.asplugin"
+        }
+      ]
+    },
+    {
       "tag_name": "2.37.0-beta.4",
       "body": "- В разделе «Списки → Общие» можно проверить обмен между двумя аккаунтами Mail.ru. Нажмите значок «Общая папка» и выберите «Проверить вдвоём · Mail.ru».\r\n- Создайте в корне Облака отдельную пустую папку с именем из окна и пригласите второго участника по почте. Для проверки на телефоне нужен PocketHub 1.0.0-beta.4.\r\n- Доступны три тестовых товара. Нажмите «Обновить», чтобы увидеть отметки второго участника. Личные списки остаются отдельно. После проверки тестовую папку можно удалить вручную.",
       "draft": false,
