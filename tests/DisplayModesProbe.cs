@@ -21,7 +21,7 @@ using AppShelf;
 using Drawing = System.Drawing;
 using Forms = System.Windows.Forms;
 
-public static class DisplayModesProbe
+public static partial class DisplayModesProbe
 {
     private static readonly Assembly Product = typeof(MainWindow).Assembly;
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;

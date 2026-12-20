@@ -1,0 +1,56 @@
+name: AS-007 memory audit
+
+on:
+  push:
+    branches: [codex/as-007-memory-audit]
+    paths:
+      - .github/workflows/as-007-memory.yml
+      - tests/DisplayModesProbe.cs
+      - tests/MemoryAuditProbe.cs
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Compare pinned public binaries on the same runner
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $versions = [ordered]@{
+            '2.37.0-beta.1' = 'f9ab56422320aa2738e93528936c2e500fc595e2344b88405baed84d3400270e'
+            '2.37.0-beta.2' = '2381be37ae9c856541839a5942eb9d1cb3f0cd4df3d2779fa00ffcc1675d8817'
+          }
+          $root = Join-Path $env:RUNNER_TEMP ('AS007-' + [guid]::NewGuid().ToString('N'))
+          $fx = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
+          $refs = 'System','System.Core','System.Drawing','System.Xaml','System.Windows.Forms',
+            'WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework' |
+            ForEach-Object { '/r:' + (Join-Path $fx "$_.dll") }
+          foreach ($version in $versions.Keys) {
+            $dir = New-Item -ItemType Directory -Path (Join-Path $root $version)
+            $app = Join-Path $dir.FullName 'AppShelf.exe'
+            & curl.exe -fsSL --retry 2 --max-time 60 --proto '=https' --proto-redir '=https' -o $app "https://github.com/mishakov1c/app_shelf/releases/download/$version/AppShelf.exe"
+            if ($LASTEXITCODE -or (Get-FileHash $app).Hash -ne $versions[$version] -or
+                (Get-Item $app).VersionInfo.ProductVersion -ne $version) { throw "Unverified $version" }
+            Write-Host "Verified $version $($versions[$version])"
+            $probe = Join-Path $dir.FullName 'AS007Probe.exe'
+            & "$fx\csc.exe" /nologo /codepage:65001 /optimize+ /platform:anycpu /warnaserror+ "/out:$probe" "/r:$app" @refs tests\DisplayModesProbe.cs tests\MemoryAuditProbe.cs
+            if ($LASTEXITCODE) { throw "Probe compile failed for $version" }
+          }
+          Write-Host 'AS007,version,scenario,phase,cycles,elapsedMs,cpuMs,privateWorkingSet,privateBytes,workingSet,managedBytes,handles,gen2,closed,alive'
+          $failures = @()
+          foreach ($scenario in 'settings','reminders','f11','tray','wallpaper') {
+            foreach ($version in $versions.Keys) {
+              $dir = Join-Path $root $version
+              $profile = New-Item -ItemType Directory -Path (Join-Path $dir $scenario)
+              & "$dir\AS007Probe.exe" $profile.FullName $scenario $version
+              if ($LASTEXITCODE) { $failures += "$version $scenario" }
+            }
+          }
+          if ($failures.Count) { throw "Failed scenarios: $($failures -join ', ')" }

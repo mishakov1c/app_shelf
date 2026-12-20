@@ -1,0 +1,195 @@
+// AS-007. Reuse the isolated real-window fixture, never a running user's process.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using AppShelf;
+
+public static partial class DisplayModesProbe
+{
+    private static readonly List<WeakReference> closed = new List<WeakReference>();
+    private static readonly Process self = Process.GetCurrentProcess();
+    private static PerformanceCounter privateSet;
+    private static readonly Stopwatch elapsed = new Stopwatch();
+    private static string version, scenario;
+    private static string[] backgrounds;
+
+    private static void Settle(int ms)
+    {
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) };
+        timer.Tick += delegate { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        Dispatcher.PushFrame(frame);
+        Drain();
+    }
+
+    private static void Sample(string phase, int count)
+    {
+        long managed = GC.GetTotalMemory(false);
+        long resident = privateSet.RawValue;
+        self.Refresh();
+        Console.WriteLine("AS007,{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13}",
+            version, scenario, phase, count, elapsed.ElapsedMilliseconds, (long)self.TotalProcessorTime.TotalMilliseconds,
+            resident, self.PrivateMemorySize64, self.WorkingSet64, managed, self.HandleCount,
+            GC.CollectionCount(2), closed.Count, closed.Count(r => r.IsAlive));
+    }
+
+    private static void AfterCollection(int count)
+    {
+        // Only in the disposable runner. Allow WPF to process finalizer callbacks.
+        for (int i = 0; i < 2; ++i)
+        {
+            Drain();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Settle(100);
+        }
+        Sample("collected", count);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void SettingsCycle()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromMilliseconds(60) };
+        int seen = closed.Count;
+        timer.Tick += delegate
+        {
+            var dialog = Application.Current.Windows.Cast<Window>().FirstOrDefault(w => w.Owner == main && w.IsVisible);
+            if (dialog == null) return;
+            timer.Stop();
+            Assert(dialog.Title.IndexOf("settings", StringComparison.OrdinalIgnoreCase) >= 0, "Wrong modal");
+            closed.Add(new WeakReference(dialog));
+            dialog.Close();
+        };
+        timer.Start();
+        try { Call(main, "ShowSettings"); }
+        finally { timer.Stop(); }
+        Assert(closed.Count == seen + 1, "Settings not shown");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ReminderCycle()
+    {
+        Call(main, "ShowRemindersWindow");
+        Drain();
+        Window dialog = (Window)Get(main, "_remindersWindow");
+        Assert(dialog != null && dialog.IsVisible, "Reminders not shown");
+        closed.Add(new WeakReference(dialog));
+        dialog.Close();
+        Drain();
+        Assert(Get(main, "_remindersWindow") == null, "Closed reminder window still registered");
+    }
+
+    private static void WallpaperFixture()
+    {
+        backgrounds = new string[2];
+        for (int i = 0; i < backgrounds.Length; ++i)
+        {
+            string file = Path.Combine(data, "image-" + i + ".png");
+            using (var image = new System.Drawing.Bitmap(3840, 2160))
+            using (var g = System.Drawing.Graphics.FromImage(image))
+            {
+                g.Clear(i == 0 ? System.Drawing.Color.Navy : System.Drawing.Color.Teal);
+                image.Save(file, ImageFormat.Png);
+            }
+            backgrounds[i] = (string)ProductCall("CustomBackgroundStore", "Import", file);
+        }
+        Assert(backgrounds[0] != backgrounds[1], "Expected two different wallpapers");
+    }
+
+    private static void Cycle(int n)
+    {
+        if (scenario == "settings") SettingsCycle();
+        else if (scenario == "reminders") ReminderCycle();
+        else if (scenario == "f11")
+        {
+            Assert(KeyPress(main, Key.F11, Keyboard.PreviewKeyDownEvent) && View("Fullscreen").IsChecked, "F11 entry");
+            Assert(KeyPress(main, Key.F11, Keyboard.PreviewKeyDownEvent) && !View("Fullscreen").IsChecked, "F11 exit");
+        }
+        else if (scenario == "wallpaper")
+        {
+            Call(main, "ApplyMainBackground", backgrounds[n % 2]);
+            Drain();
+            var host = (System.Windows.Controls.DockPanel)Get(main, "_mainBackgroundHost");
+            var image = host.Background as ImageBrush;
+            Assert(image != null && ((System.Windows.Media.Imaging.BitmapSource)image.ImageSource).PixelWidth == 3840,
+                "Missing 4K wallpaper");
+        }
+        else if (scenario == "tray")
+        {
+            ((AppConfig)Get(main, "_config")).CloseToTray = true;
+            main.Close();
+            Drain();
+            Assert(!main.IsVisible, "Not hidden");
+            if (n == 1)
+            {
+                Sample("tray-start", n);
+                Settle(5000);
+                Sample("tray-end", n);
+            }
+            ChooseTray("Open");
+            Assert(main.IsVisible, "Tray restore failed");
+        }
+        else throw new ArgumentException("Unknown scenario");
+        Drain();
+    }
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        try { return Measure(args); }
+        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+    }
+
+    private static int Measure(string[] args)
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted") return 2;
+        data = args[0];
+        scenario = args[1];
+        version = FileVersionInfo.GetVersionInfo(Product.Location).ProductVersion;
+        Assert(version == args[2], "Unexpected binary");
+        using (var pid = new PerformanceCounter("Process", "ID Process", self.ProcessName, true))
+            Assert(pid.RawValue == self.Id, "Counter belongs to a different process");
+        using (privateSet = new PerformanceCounter("Process", "Working Set - Private", self.ProcessName, true))
+        {
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            ProductCall("FluentUi", "Install", app);
+            NewProfile("profile", "en-US");
+            if (scenario == "wallpaper") WallpaperFixture();
+            try
+            {
+                elapsed.Start();
+                Open();
+                Sample("opened", 0);
+                Settle(600);
+                Sample("idle", 0);
+                for (int i = 1; i <= 16; ++i)
+                {
+                    Cycle(i);
+                    if (i != 1 && i != 4 && i != 10 && i != 16) continue;
+                    Settle(180);
+                    Sample("natural", i);
+                    if (i != 1) AfterCollection(i);
+                }
+                if (scenario == "wallpaper")
+                {
+                    Call(main, "ApplyMainBackground", "graphite");
+                    Settle(200);
+                    AfterCollection(17);
+                }
+                Console.WriteLine("PASS AS-007 " + version + " " + scenario);
+            }
+            finally { DisposeMain(); app.Shutdown(); }
+        }
+        return 0;
+    }
+}
