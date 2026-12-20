@@ -1,0 +1,55 @@
+name: AS-007 fixed wallpaper
+on:
+  push:
+    branches: [codex/as-007-memory-audit]
+    paths:
+      - .github/workflows/as-007-wallpaper.yml
+      - tests/StaticWallpaperProbe.cs
+      - tests/DisplayModesProbe.cs
+      - AppShelf.cs
+      - FluentUi.cs
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build candidate
+        shell: cmd
+        run: Build-AppShelf.cmd --no-start --no-pause
+      - name: Measure the published beta and candidate on the same display
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('fixed-' + [guid]::NewGuid().ToString('N'))
+          $fx = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
+          $refs = 'System','System.Core','System.Drawing','System.Xaml','System.Windows.Forms',
+            'WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework' |
+            ForEach-Object { '/r:' + (Join-Path $fx "$_.dll") }
+          $failures = @()
+          foreach ($kind in 'baseline','candidate') {
+            $dir = New-Item -ItemType Directory -Path (Join-Path $root $kind)
+            $app = Join-Path $dir.FullName 'AppShelf.exe'
+            if ($kind -eq 'baseline') {
+              & curl.exe -fsSL --retry 2 --max-time 60 --proto '=https' --proto-redir '=https' -o $app 'https://github.com/mishakov1c/app_shelf/releases/download/2.37.0-beta.2/AppShelf.exe'
+              if ($LASTEXITCODE -or (Get-FileHash $app).Hash -ne '2381be37ae9c856541839a5942eb9d1cb3f0cd4df3d2779fa00ffcc1675d8817') { throw 'Unverified baseline' }
+            } else {
+              Copy-Item -LiteralPath AppShelf.exe -Destination $app
+            }
+            Write-Host "$kind SHA-256 $((Get-FileHash $app).Hash)"
+            $probe = Join-Path $dir.FullName 'ASFixed.exe'
+            & "$fx\csc.exe" /nologo /codepage:65001 /optimize+ /platform:anycpu /warnaserror+ "/out:$probe" "/r:$app" @refs tests\DisplayModesProbe.cs tests\StaticWallpaperProbe.cs
+            if ($LASTEXITCODE) { throw "Probe compile failed for $kind" }
+            foreach ($format in 'jpg','png') {
+              $profile = New-Item -ItemType Directory -Path (Join-Path $dir.FullName $format)
+              & $probe $profile.FullName $kind $format
+              if ($LASTEXITCODE) { $failures += "$kind $format" }
+            }
+          }
+          if ($failures.Count) { throw "Failed: $($failures -join ', ')" }
