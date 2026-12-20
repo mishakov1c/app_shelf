@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/as-007-wallpaper.yml
       - tests/StaticWallpaperProbe.cs
+      - tests/Ui218Probe.cs
+      - tests/BackupReliability.Tests.ps1
       - tests/DisplayModesProbe.cs
       - AppShelf.cs
       - FluentUi.cs
@@ -53,3 +55,10 @@ jobs:
             }
           }
           if ($failures.Count) { throw "Failed: $($failures -join ', ')" }
+      - name: Check settings, gallery and wallpaper archive compatibility
+        shell: powershell
+        run: |
+          foreach ($case in 'Ui218','BackupReliability') {
+            & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "tests\$case.Tests.ps1"
+            if ($LASTEXITCODE) { throw "$case failed" }
+          }

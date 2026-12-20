@@ -4604,9 +4604,14 @@ namespace AppShelf
         {
             if (!CustomBackgroundStore.IsCustomPreset(preset))
                 return FluentUi.MainWindowBackground(preset, width, height);
-            // The HWND determines the monitor. Do not decode at a guessed
-            // resolution while constructing the window or its settings preview.
-            if (_wallpaperScreenPixels.IsEmpty) return FluentUi.MainWindowBackground("graphite");
+            // The wallpaper is part of the initial layout, even before Show().
+            // Use the sole monitor immediately. On a multi-monitor desktop keep
+            // the initial preview small until the HWND identifies its display.
+            if (_wallpaperScreenPixels.IsEmpty)
+            {
+                Forms.Screen[] screens = Forms.Screen.AllScreens;
+                _wallpaperScreenPixels = screens.Length == 1 ? screens[0].Bounds.Size : new Drawing.Size(850, 520);
+            }
             return FluentUi.MainWindowBackground(preset, _wallpaperScreenPixels.Width, _wallpaperScreenPixels.Height);
         }
 
