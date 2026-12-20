@@ -156,15 +156,16 @@ Assert ($null -ne $raise -and $raise.HeaderLift -eq 60 -and $raise.Y -eq 0) 'upp
 Assert (([AppShelf.FreeCanvasLayout]::ConvertStep($raise,20,10)).HeaderLift -eq 60) 'grid step lost header lift'
 [void]$set.Invoke($upper,[object[]]@('widget:1',$raise.PSObject.BaseObject))
 ArrangeUpperCanvas
-Assert ($lifted.TranslatePoint([Windows.Point]::new(),$upper).Y -eq -60 -and $lower.TranslatePoint([Windows.Point]::new(),$upper).Y -eq 60) 'unexpected top-card placement'
+$origin = [System.Windows.Point]::new(0,0)
+Assert ($lifted.TranslatePoint($origin,$upper).Y -eq -60 -and $lower.TranslatePoint($origin,$upper).Y -eq 60) 'unexpected top-card placement'
 Assert ($null -eq $resize.Invoke($upper,[object[]]@('widget:1',400.0,120.0))) 'resize covered header commands'
 Assert ($null -eq $resize.Invoke($upper,[object[]]@('widget:1',200.0,140.0))) 'resize covered the next body row'
 [void]$lane.Invoke($upper,[object[]]@([Windows.Rect]::Empty))
 ArrangeUpperCanvas
-Assert ($lifted.TranslatePoint([Windows.Point]::new(),$upper).Y -ge 0 -and $lower.TranslatePoint([Windows.Point]::new(),$upper).Y -eq 60) 'fallback moved the lower card'
+Assert ($lifted.TranslatePoint($origin,$upper).Y -ge 0 -and $lower.TranslatePoint($origin,$upper).Y -eq 60) 'fallback moved the lower card'
 [void]$lane.Invoke($upper,[object[]]@($range.PSObject.BaseObject))
 ArrangeUpperCanvas
-Assert ($lifted.TranslatePoint([Windows.Point]::new(),$upper).Y -eq -60) 'top card not restored'
+Assert ($lifted.TranslatePoint($origin,$upper).Y -eq -60) 'top card not restored'
 Write-Host 'PASS upper canvas releases body rows, checks resize and restores after narrowing'
 
 # Narrow-window strategies are view-only and never persist altered positions.

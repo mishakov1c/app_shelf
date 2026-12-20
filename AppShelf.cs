@@ -971,6 +971,7 @@ namespace AppShelf
         {
             List<FreeCanvasRect> occupied = new List<FreeCanvasRect>();
             var anchored = new List<Entry>();
+            var headerEntries = new List<Entry>();
             int columns = FitCells(viewportWidth), rows = FitCells(viewportHeight);
             foreach (Entry entry in entries)
             {
@@ -999,7 +1000,8 @@ namespace AppShelf
                 if (projected || entry.Preferred.HeaderLift > 0)
                 {
                     entry.Effective = candidate;
-                    anchored.Add(entry);
+                    if (entry.Preferred.HeaderLift > 0) headerEntries.Add(entry);
+                    else anchored.Add(entry);
                     continue;
                 }
                 if (FreeCanvasLayout.CanPlace(candidate, occupied))
@@ -1011,6 +1013,9 @@ namespace AppShelf
             // Fixed groups take precedence. Reserve every unobstructed target
             // before trying to close gaps around a displaced group.
             var blocked = new List<Entry>();
+            // A card falling back from the header must yield to existing
+            // side/bottom anchors, even if it came first in the config.
+            anchored.AddRange(headerEntries);
             foreach (Entry entry in anchored)
             {
                 FreeCanvasRect footprint = BodyFootprint(entry.Effective);
