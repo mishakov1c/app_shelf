@@ -81,15 +81,19 @@ public static partial class DisplayModesProbe
 
     private static void LargeSource(int width, int height)
     {
-        string key = ImportPicture(width, height);
-        string copy = (string)ProductCall("CustomBackgroundStore", "FilePath", key);
+        string normal = ImportPicture(width, height);
+        string limited = (string)ProductCall("CustomBackgroundStore", "FilePath", normal);
+        using (var stored = Drawing.Image.FromFile(limited))
+            Assert(stored.Width == 3840 && stored.Height == 2160, "Default import did not preserve the 4K cap");
         string source = Path.Combine(data, width + "x" + height + "." + fileType);
+        string key = (string)ProductCall("CustomBackgroundStore", "ImportWithResolution", source, true);
+        string copy = (string)ProductCall("CustomBackgroundStore", "FilePath", key);
         Assert(File.ReadAllBytes(source).SequenceEqual(File.ReadAllBytes(copy)),
             "Import changed the " + width + "x" + height + " source inside archive limits");
         CheckPixels(ForDisplay(key, 1920, 1080), 1920, 1080);
         CheckPixels(ForDisplay(key, width, height), width, height);
         CheckPixels(ForDisplay(key, 1920, 1080), 1920, 1080);
-        Console.WriteLine("PASS fixed original " + width + "x" + height + " -> Full HD -> native -> Full HD");
+        Console.WriteLine("PASS fixed default 4K and original " + width + "x" + height + " -> Full HD -> native -> Full HD");
     }
 
     private static void SettingsCancel()

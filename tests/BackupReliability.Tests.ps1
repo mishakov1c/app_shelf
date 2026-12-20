@@ -568,6 +568,10 @@ public static class BackupTests
         Assert(Directory.GetFiles(CustomBackgroundStore.DirectoryPath).Length == count, "Rejected image left a file");
         string oversized = ImageFile(".png", 8193, 1);
         string originalBytes = Convert.ToBase64String(File.ReadAllBytes(oversized));
+        Throws(delegate { CustomBackgroundStore.ImportWithResolution(oversized, true); });
+        Throws(delegate { CustomBackgroundStore.ImportWithResolution(ImageFile(".png", 6001, 6000), true); });
+        Assert(Directory.GetFiles(CustomBackgroundStore.DirectoryPath).Length == count,
+            "Original mode silently converted or stored an image outside the archive limits");
         string resized = CustomBackgroundStore.Import(oversized);
         using (FileStream input = File.OpenRead(CustomBackgroundStore.FilePath(resized)))
         {
@@ -616,8 +620,9 @@ public static class BackupTests
     private static void ImageRestore(string kind)
     {
         string extension = kind == "jpg" || kind == "corrupt-jpg" ? ".jpg" : kind == "jpeg" ? ".jpeg" : ".png";
-        bool valid = kind == "valid" || kind == "jpg" || kind == "jpeg";
+        bool valid = kind == "valid" || kind == "jpg" || kind == "jpeg" || kind == "8k";
         string image = kind == "empty" ? null : ImageFile(extension, 16, 12);
+        if (kind == "8k") image = ImageFile(".png", 7680, 4320);
         if (kind == "text") File.WriteAllText(image, "not a PNG");
         if (kind == "corrupt-jpg") File.WriteAllText(image, "not a JPEG");
         if (kind == "dimensions") image = ImageFile(".png", 8193, 1);
@@ -658,6 +663,10 @@ public static class BackupTests
                 string exported = Path.Combine(Root, "wallpaper-roundtrip.zip");
                 BackupStore.ExportAll(exported, Loaded(), Reminders("A"));
                 BackupStore.RestoreAll(exported);
+                if (kind == "8k")
+                    Assert(File.ReadAllBytes(image).SequenceEqual(File.ReadAllBytes(
+                        CustomBackgroundStore.FilePath(Loaded().MainBackgroundPreset))),
+                        "8K wallpaper changed in ZIP roundtrip");
                 return;
             }
             try { Throws(delegate { BackupStore.RestoreAll(zip); }); }
@@ -1484,7 +1493,7 @@ public static class BackupTests
         Case("unknown entry rejected", delegate { UnsafeImport("unexpected.txt"); });
         Case("image import: valid, repeated, partial write, access failure and invalid image", ImageImport);
         foreach (string kind in new string[] { "empty", "text", "corrupt-jpg", "mismatch", "dimensions", "pixels",
-            "truncated", "bytes", "valid", "jpg", "jpeg", "copy-failure", "save-failure", "conflict" })
+            "truncated", "bytes", "valid", "jpg", "jpeg", "8k", "copy-failure", "save-failure", "conflict" })
         {
             string scenario = kind;
             Case("wallpaper ZIP " + scenario, delegate { ImageRestore(scenario); });

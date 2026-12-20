@@ -82,6 +82,12 @@ namespace AppShelf
             return presets;
         }
 
+        private static bool FitsStoredImage(int width, int height)
+        {
+            return width > 0 && height > 0 && width <= 8192 && height <= 8192 &&
+                (long)width * height <= 36000000;
+        }
+
         internal static void ValidateImage(Stream stream, string extension, long maxBytes)
         {
             extension = extension.ToLowerInvariant();
@@ -94,9 +100,7 @@ namespace AppShelf
             if (decoder.Frames.Count < 1)
                 throw new InvalidDataException(UiLanguage.T("В файле нет изображения.", "File contains no image."));
             BitmapFrame frame = decoder.Frames[0];
-            long pixelCount = (long)frame.PixelWidth * frame.PixelHeight;
-            if (pixelCount == 0 || frame.PixelWidth > 8192 ||
-                frame.PixelHeight > 8192 || pixelCount > 36000000)
+            if (!FitsStoredImage(frame.PixelWidth, frame.PixelHeight))
                 throw new InvalidDataException(UiLanguage.T("Разрешение изображения слишком большое.", "Image resolution is too high."));
             bool isJpeg = decoder is JpegBitmapDecoder;
             bool isPng = decoder is PngBitmapDecoder;
@@ -209,6 +213,11 @@ namespace AppShelf
 
         internal static string Import(string source)
         {
+            return ImportWithResolution(source, false);
+        }
+
+        internal static string ImportWithResolution(string source, bool keepResolution)
+        {
             if (!File.Exists(source)) throw new FileNotFoundException(UiLanguage.T("Изображение не найдено.", "Image not found."), source);
             FileInfo details = new FileInfo(source);
             string extension = details.Extension.ToLowerInvariant();
@@ -239,6 +248,11 @@ namespace AppShelf
                     throw new InvalidDataException(UiLanguage.T("Исходное изображение слишком большое для безопасной обработки.", "Source image is too large for safe processing."));
             }
 
+            if (keepResolution && !FitsStoredImage(sourceWidth, sourceHeight))
+                throw new InvalidDataException(UiLanguage.T(
+                    "Для исходного разрешения допустимы до 8192 пикселей по каждой стороне и до 36 Мп. Выберите «До 4K».",
+                    "Original resolution allows up to 8192 pixels per side and 36 MP. Select “Up to 4K”."));
+
             // FileInfo already points to a valid local filename. Preserve its
             // original characters (including spaces, punctuation and Cyrillic).
             // Limit only the stored basename length to keep backup paths bounded.
@@ -249,7 +263,7 @@ namespace AppShelf
             Directory.CreateDirectory(DirectoryPath);
             string fileName = Guid.NewGuid().ToString("N") + "_" + displayName + extension;
             string destination = Path.Combine(DirectoryPath, fileName);
-            if (sourceWidth > MaxWallpaperWidth || sourceHeight > MaxWallpaperHeight)
+            if (!keepResolution && (sourceWidth > MaxWallpaperWidth || sourceHeight > MaxWallpaperHeight))
                 ImportResizedImage(source, destination, extension, sourceWidth, sourceHeight);
             else
                 CopyImageFile(source, destination, true);

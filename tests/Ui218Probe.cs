@@ -430,6 +430,35 @@ public static class Ui218Probe
             File.WriteAllText(Path.Combine(root, "AppShelf", "window-sizes.json"), "not JSON");
             RestartAt(root, "damaged");
         });
+        Case("static import defaults to 4K, supports cancel and shares the saved choice with the gallery", delegate {
+            Seed();
+            MainWindow w = Open();
+            try {
+                Func<Window, ComboBox> resolution = delegate(Window d) {
+                    return Controls<ComboBox>(d).Find(c => Object.Equals(c.Tag, "WallpaperImportResolution"));
+                };
+                Settings(w, delegate(Window d) {
+                    Assert(resolution(d).SelectedIndex == 0, "Legacy profile did not default to 4K");
+                    resolution(d).SelectedIndex = 1;
+                    Click(d, "Отмена");
+                });
+                Assert(!Load().KeepWallpaperResolution, "Cancel persisted the import resolution");
+                Settings(w, delegate(Window d) {
+                    resolution(d).SelectedIndex = 1;
+                    Click(d, "Сохранить");
+                });
+                Assert(Load().KeepWallpaperResolution, "Original import setting was not persisted");
+                Gallery(w, delegate(Window d) {
+                    ComboBox choice = resolution(d);
+                    Assert(choice.SelectedIndex == 1, "Gallery ignored Settings");
+                    choice.SelectedIndex = 0;
+                    Assert(!Load().KeepWallpaperResolution && !Live(w).KeepWallpaperResolution, "Gallery failed to save 4K");
+                    using (FileStream locked = new FileStream(ConfigStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        choice.SelectedIndex = 1;
+                    Assert(choice.SelectedIndex == 0 && !Live(w).KeepWallpaperResolution, "Failed save left the wrong resolution");
+                });
+            } finally { w.Close(); }
+        });
         Case("gallery JPG/PNG thumbnails, instant apply, settings sync, save failure and restart", delegate {
             Seed(); string png = Image("Оригинал.png", false), jpg = Image("Original.jpg", true);
             string pngBefore = Convert.ToBase64String(File.ReadAllBytes(png)), jpgBefore = Convert.ToBase64String(File.ReadAllBytes(jpg));

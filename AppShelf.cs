@@ -1607,6 +1607,8 @@ namespace AppShelf
         // Main window content background only; independent of the dark control theme.
         [DataMember(Name = "mainBackgroundPreset", EmitDefaultValue = false)]
         public string MainBackgroundPreset = "blue-arcs";
+        [DataMember(Name = "keepWallpaperResolution", EmitDefaultValue = false)]
+        public bool KeepWallpaperResolution;
 
         [DataMember(Name = "backgroundRotation", EmitDefaultValue = false)]
         internal BackgroundRotationSettings BackgroundRotation;
@@ -12031,6 +12033,23 @@ namespace AppShelf
             }
         }
 
+        private ComboBox WallpaperImportChoice()
+        {
+            var choice = new ComboBox {
+                Tag = "WallpaperImportResolution", MinHeight = 33, IsEnabled = _canSave,
+                ToolTip = UiLanguage.T(
+                    "Только для новых фонов. Исходное разрешение — до 8192 пикселей по каждой стороне, 36 Мп и 20 МБ.",
+                    "New backgrounds only. Original resolution supports up to 8192 pixels per side, 36 MP and 20 MB.")
+            };
+            choice.Items.Add(UiLanguage.T("До 4K", "Up to 4K"));
+            choice.Items.Add(UiLanguage.T("Исходное разрешение", "Original resolution"));
+            choice.SelectedIndex = _config.KeepWallpaperResolution ? 1 : 0;
+            System.Windows.Automation.AutomationProperties.SetName(choice,
+                UiLanguage.T("Разрешение при импорте фона", "Background import resolution"));
+            FluentUi.StyleComboBox(choice);
+            return choice;
+        }
+
         private void ShowBackgroundGallery()
         {
             if (!_canSave) { ShowSaveDisabled(); return; }
@@ -12092,6 +12111,19 @@ namespace AppShelf
             import.Content = importLabel;
             System.Windows.Automation.AutomationProperties.SetName(import, addName);
             actions.Children.Add(import);
+            ComboBox resolution = WallpaperImportChoice();
+            resolution.Width = 215;
+            resolution.Margin = new Thickness(6, 0, 0, 4);
+            actions.Children.Add(resolution);
+            resolution.SelectionChanged += delegate
+            {
+                bool keep = resolution.SelectedIndex == 1;
+                if (keep == _config.KeepWallpaperResolution) return;
+                AppConfig pending = _config.Copy();
+                pending.KeepWallpaperResolution = keep;
+                if (!SaveConfigChanges(pending))
+                    resolution.SelectedIndex = _config.KeepWallpaperResolution ? 1 : 0;
+            };
             TextBlock loading = Text(UiLanguage.T("Загрузка пользовательских фонов…", "Loading custom backgrounds…"), 12, MutedBrush);
             loading.Tag = "BackgroundGalleryLoading";
             loading.Margin = new Thickness(0, 5, 0, 0);
@@ -12260,7 +12292,9 @@ namespace AppShelf
                 import.IsEnabled = false;
                 try
                 {
-                    string preset = await Task.Run(delegate { return CustomBackgroundStore.Import(galleryPicker.FileName); });
+                    string file = galleryPicker.FileName;
+                    bool keep = _config.KeepWallpaperResolution;
+                    string preset = await Task.Run(delegate { return CustomBackgroundStore.ImportWithResolution(file, keep); });
                     if (closed) return;
                     Brush preview;
                     await BackgroundGalleryDecodeGate.WaitAsync();
@@ -12909,6 +12943,8 @@ namespace AppShelf
             {
                 Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10)
             };
+            ComboBox importChoice = WallpaperImportChoice();
+            importChoice.Margin = new Thickness(0, 4, 0, 10);
             Button addBackgroundButton = ActionButton(UiLanguage.T("Добавить фон…", "Add background…"), false);
             Button removeBackgroundButton = ActionButton(UiLanguage.T("Удалить фон", "Remove background"), false);
             addBackgroundButton.IsEnabled = _canSave;
@@ -12934,7 +12970,7 @@ namespace AppShelf
                 if (picker.ShowDialog(dialog) != true) return;
                 try
                 {
-                    string preset = CustomBackgroundStore.Import(picker.FileName);
+                    string preset = CustomBackgroundStore.ImportWithResolution(picker.FileName, importChoice.SelectedIndex == 1);
                     addedBackgrounds.Add(preset);
                     ComboBoxItem choice = new ComboBoxItem
                     {
@@ -12982,6 +13018,8 @@ namespace AppShelf
             StackPanel staticBackgroundFields = new StackPanel();
             staticBackgroundFields.Children.Add(backgroundSettingLabel);
             staticBackgroundFields.Children.Add(backgroundSetting);
+            staticBackgroundFields.Children.Add(Text(UiLanguage.T("Разрешение при импорте", "Import resolution"), 12, MutedBrush));
+            staticBackgroundFields.Children.Add(importChoice);
             staticBackgroundFields.Children.Add(backgroundActions);
             BackgroundRotationEditor rotationEditor = new BackgroundRotationEditor(this, dialog,
                 staticBackgroundFields, _config.BackgroundRotation);
@@ -13570,6 +13608,7 @@ namespace AppShelf
                 pending.TileDisplayMode = (string)((ComboBoxItem)tileSetting.SelectedItem).Tag;
                 pending.TileScalePercent = FluentUi.NormalizeTileScale((int)Math.Round(tileScaleSlider.Value));
                 pending.MainBackgroundPreset = (string)((ComboBoxItem)backgroundSetting.SelectedItem).Tag;
+                pending.KeepWallpaperResolution = importChoice.SelectedIndex == 1;
                 pending.BackgroundRotation = pendingRotation;
                 pending.GroupOpacity = FluentUi.NormalizeGroupOpacity((int)Math.Round(groupOpacitySlider.Value));
                 pending.BottomPanelOpacity = NormalizeBottomPanelOpacity(
