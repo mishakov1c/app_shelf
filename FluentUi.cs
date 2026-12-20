@@ -2116,7 +2116,8 @@ namespace AppShelf
             catch (Exception ex) { ConfigStore.Log(ex); }
         }
 
-        internal static ControlTemplate ButtonTemplate(bool stretchContent = false, double cornerRadius = 9, bool borderless = false)
+        internal static ControlTemplate ButtonTemplate(bool stretchContent = false, double cornerRadius = 9,
+            bool borderless = false, bool stretchVertically = false)
         {
             ControlTemplate template = new ControlTemplate(typeof(Button));
             FrameworkElementFactory root = new FrameworkElementFactory(typeof(Grid));
@@ -2148,7 +2149,8 @@ namespace AppShelf
             FrameworkElementFactory presenter = new FrameworkElementFactory(typeof(ContentPresenter));
             presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty,
                 stretchContent ? HorizontalAlignment.Stretch : HorizontalAlignment.Center);
-            presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            presenter.SetValue(ContentPresenter.VerticalAlignmentProperty,
+                stretchVertically ? VerticalAlignment.Stretch : VerticalAlignment.Center);
             presenter.SetValue(ContentPresenter.RecognizesAccessKeyProperty, true);
             content.AppendChild(presenter);
             root.AppendChild(content);

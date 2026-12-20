@@ -220,6 +220,22 @@ public static class Ui218Probe
         }
         Assert(ready(), message);
     }
+    private static void AssertGalleryLayout(Window dialog, List<Button> choices, string selected)
+    {
+        dialog.UpdateLayout();
+        foreach (Button tile in choices) {
+            Grid content = (Grid)tile.Content;
+            Border picture = (Border)content.Children[0];
+            FrameworkElement mark = (FrameworkElement)content.Children[1];
+            Assert(mark.IsVisible == Object.Equals(tile.Tag, selected), "Wrong selection mark: " + tile.Tag);
+            // A decoded brush can still be invisible when the presenter measures
+            // only the selection mark. Check the actual WPF layout on both axes.
+            Assert(picture.IsVisible && tile.ActualWidth > 100 && tile.ActualHeight > 100 &&
+                picture.ActualWidth >= tile.ActualWidth - 12 && picture.ActualHeight >= tile.ActualHeight - 12,
+                String.Format("Preview {0} is {1}x{2} within a {3}x{4} tile", tile.Tag,
+                    picture.ActualWidth, picture.ActualHeight, tile.ActualWidth, tile.ActualHeight));
+        }
+    }
     private static void WaitGallery(Window d)
     {
         TextBlock status = Controls<TextBlock>(d).Find(t => Object.Equals(t.Tag, "BackgroundGalleryLoading") ||
@@ -478,8 +494,10 @@ public static class Ui218Probe
                             Assert(image != null && image.IsFrozen && ((BitmapSource)image.ImageSource).PixelWidth <= 320, "Raster thumbnail not decoded");
                         }
                     }
+                    AssertGalleryLayout(d, choices, "blue-arcs");
                     Button custom = choices.Find(b => Convert.ToString(b.ToolTip) == "Оригинал.png");
                     Click(custom); Assert(Live(w).MainBackgroundPreset == p && Load().MainBackgroundPreset == p, "Selection not persisted");
+                    AssertGalleryLayout(d, choices, p);
                     Assert(((DockPanel)Get(w, "_mainBackgroundHost")).Background is ImageBrush, "Selection not applied live");
                     int errors = SaveErrors;
                     using (FileStream locked = new FileStream(ConfigStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -496,6 +514,7 @@ public static class Ui218Probe
                 });
                 Gallery(w, delegate(Window d) {
                     Button selected = Choices(d).Find(b => Convert.ToString(b.ToolTip) == "Original.jpg");
+                    AssertGalleryLayout(d, Choices(d), j);
                     Assert(Object.ReferenceEquals(selected.BorderBrush, FluentUi.Accent), "Gallery does not reflect settings");
                 });
             } finally { w.Close(); }

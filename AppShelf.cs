@@ -12337,6 +12337,9 @@ namespace AppShelf
                 refreshSelection();
                 return true;
             };
+            // A brush has no desired size. Stretch the presenter so the preview
+            // fills the tile even when the selection mark is collapsed.
+            ControlTemplate previewTemplate = FluentUi.ButtonTemplate(stretchContent: true, stretchVertically: true);
             Action<string, Brush> addChoice = delegate(string preset, Brush thumbnail)
             {
                 string selectedPreset = preset;
@@ -12347,8 +12350,7 @@ namespace AppShelf
                 choice.Height = 118;
                 choice.Padding = new Thickness(3);
                 choice.Margin = new Thickness(0, 0, 8, 8);
-                choice.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                choice.VerticalContentAlignment = VerticalAlignment.Stretch;
+                choice.Template = previewTemplate;
                 System.Windows.Automation.AutomationProperties.SetName(choice, label);
                 choice.ToolTip = label;
                 choice.Tag = preset;
