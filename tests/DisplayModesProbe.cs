@@ -702,6 +702,96 @@ public static partial class DisplayModesProbe
             stage + " lost corner margins: " + right + ", " + bottom);
     }
 
+    private static bool DropOnCanvas(string key, Border card, Point destination)
+    {
+        var board = (FrameworkElement)Get(main, "_canvasBoard");
+        bool widget = key.StartsWith("widget:", StringComparison.Ordinal);
+        var dataObject = new DataObject(widget ? "AppShelf.WidgetGroup" : "AppShelf.InternalGroupName",
+            key.Substring(key.IndexOf(':') + 1));
+        var workspace = Get(main, "_pluginWidgets");
+        if (widget) Set(workspace, "draggingGroup", ((IList)Get(workspace, "groups"))[0]);
+        var grab = new Point(32, 15);
+        Call(board, "BeginGroupDrag", key, card.TranslatePoint(grab, board));
+        try
+        {
+            var constructor = typeof(DragEventArgs).GetConstructor(Instance, null,
+                new[] { typeof(IDataObject), typeof(DragDropKeyStates), typeof(DragDropEffects), typeof(DependencyObject), typeof(Point) }, null);
+            foreach (var route in new[] { DragDrop.PreviewDragOverEvent, DragDrop.PreviewDropEvent })
+            {
+                Point pointer = board.TranslatePoint(destination + (Vector)grab, main);
+                var gesture = (DragEventArgs)constructor.Invoke(new object[] { dataObject, DragDropKeyStates.LeftMouseButton,
+                    DragDropEffects.Move, main, pointer });
+                gesture.RoutedEvent = route;
+                main.RaiseEvent(gesture);
+                Drain();
+                if (gesture.Effects != DragDropEffects.Move) return false;
+            }
+            return true;
+        }
+        finally
+        {
+            Call(board, "EndGroupDrag");
+            if (widget) Set(workspace, "draggingGroup", null);
+            Drain();
+        }
+    }
+
+    private static void CheckRaisedCard(Border card, string stage)
+    {
+        var header = (Border)Get(main, "_headerBorder");
+        Point at = card.TranslatePoint(new Point(35, 15), header);
+        Assert(at.Y >= 0 && at.Y < header.ActualHeight, stage + " did not use the transparent strip: " + at);
+        var hit = main.InputHitTest(header.TranslatePoint(at, main)) as DependencyObject;
+        Assert(hit == card || (hit != null && card.IsAncestorOf(hit)), stage + " clipped the group or lost input");
+    }
+
+    private static void UpperCanvas()
+    {
+        SeedFullscreenLayout("upper-canvas", "en-US");
+        string warning; bool safe;
+        AppConfig config = ConfigStore.Load(out warning, out safe);
+        Assert(safe && warning == null, "Could not seed the upper canvas");
+        config.CanvasViewportMode = "scroll";
+        config.Groups.RemoveRange(2, config.Groups.Count - 2);
+        config.Items.RemoveAll(item => !config.Groups.Contains(item.Group));
+        config.CanvasPositions.Clear();
+        config.CanvasPositions["app:Group A"] = new FreeCanvasRect(0, 0, 10, 8);
+        config.CanvasPositions["app:Group B"] = new FreeCanvasRect(14, 11, 10, 8);
+        config.ShowPomodoro = true;
+        ConfigStore.Save(config);
+        Open();
+        main.Width = 1000;
+        Drain(); Drain();
+        var fixedOrigin = MainGroupCard("Group A").TranslatePoint(new Point(), main);
+        var card = MainGroupCard("Group B");
+        const string key = "app:Group B";
+        Assert(!DropOnCanvas(key, card, new Point(20, -60)), "Accepted a drop over the left commands");
+        Assert(DropOnCanvas(key, card, new Point(300, -60)), "Normal window rejected the free space between command blocks");
+        CheckRaisedCard(card, "Normal window");
+        Assert(MainGroupCard("Group A").TranslatePoint(new Point(), main) == fixedOrigin, "Raising a group shifted its neighbour");
+        var search = OpenMainSearch();
+        Assert(search.IsKeyboardFocusWithin, "Search did not open above the canvas");
+        EscapeMainSearch(search); Drain();
+        DisposeMain(); Open(); Drain();
+        CheckRaisedCard(MainGroupCard("Group B"), "Restart");
+        Assert(KeyPress(VisibleSearchControl((TextBox)Get(main, "_search")), Key.F11, Keyboard.PreviewKeyDownEvent), "F11 entry failed");
+        Drain();
+        CheckRaisedCard(MainGroupCard("Group B"), "F11");
+        Assert(DropOnCanvas(key, MainGroupCard("Group B"), new Point(280, 220)), "Could not return the raised card to the body");
+        Assert(GroupOnCanvas("Group B").Top == 220, "Drag offset changed when leaving the strip");
+        Assert((bool)Call(Get(main, "_pluginWidgets"), "AddCore", "pomodoro"), "Could not create the widget group");
+        Drain(); Drain();
+        var widgets = (List<KeyValuePair<string, Border>>)Call(Get(main, "_pluginWidgets"), "CanvasCards");
+        var widget = widgets.First();
+        Assert(DropOnCanvas(widget.Key, widget.Value, new Point(300, -60)), "F11 rejected a widget group");
+        CheckRaisedCard(widget.Value, "F11 widget");
+        Assert(!DropOnCanvas(key, MainGroupCard("Group B"), new Point(300, -60)), "Accepted overlapping groups");
+        Assert(KeyPress(VisibleSearchControl((TextBox)Get(main, "_search")), Key.F11, Keyboard.PreviewKeyDownEvent), "F11 exit failed");
+        Drain(); Drain();
+        CheckRaisedCard(widget.Value, "Widget after F11");
+        Assert(MainGroupCard("Group A").TranslatePoint(new Point(), main) == fixedOrigin, "F11 shifted the untouched group");
+    }
+
     private static void FullscreenAnchors()
     {
         SeedFullscreenLayout("fullscreen-anchors", "en-US");
@@ -1352,6 +1442,7 @@ public static partial class DisplayModesProbe
         RunCase("plain wallpaper: F11, resize, exclusive Mini and Compact modes", FullscreenWithPlainWallpaper);
         RunCase("fullscreen layout: stacked adaptive groups stay ordered, reachable and restore after repeated F11", FullscreenLayout);
         RunCase("group anchors preserve the real viewport margins across F11 and search", FullscreenAnchors);
+        RunCase("upper canvas: free group and widget drops, input, collisions, restart and F11", UpperCanvas);
         RunCase("fullscreen settings: save/cancel viewport policy live and restore Compact/Mini/Main", FullscreenLayoutSettings);
         RunCase("fullscreen search: preserve filtered group order and capture a monitor layout after reconstruction", FullscreenSearchAndMonitorLayout);
         RunCase("fullscreen collapse: preserve temporary expansion through re-measure after search", FullscreenCollapseDoesNotReset);

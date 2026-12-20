@@ -1,0 +1,24 @@
+name: Upper canvas and F11
+on:
+  push:
+    branches: [codex/as-top-canvas]
+permissions:
+  contents: read
+jobs:
+  canvas:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build AppShelf
+        shell: cmd
+        run: Build-AppShelf.cmd --no-start --no-pause
+      - name: Check the real window and canvas in disposable profiles
+        shell: pwsh
+        run: |
+          foreach ($test in 'DisplayModes', 'HeaderBandPlacement', 'FreeCanvasLayout', 'MainBackground') {
+            & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "tests\$test.Tests.ps1"
+            if ($LASTEXITCODE) { throw "Failed $test" }
+          }
