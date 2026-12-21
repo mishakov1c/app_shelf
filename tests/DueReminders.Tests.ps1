@@ -220,12 +220,40 @@ public static class DueReminderTests
         finally { window.Close(); }
         Console.WriteLine("PASS: restart before write recovery preserves all overdue reminders");
     }
+    private static DateTime TodayOverdue(DateTime now)
+    {
+        DateTime candidate=now.AddMinutes(-40);
+        return candidate.Date==now.Date ? candidate : now.Date;
+    }
+
+    private static void SameDayLateStartBoundary()
+    {
+        DateTime noon=new DateTime(2030,3,12,12,0,0);
+        DateTime due=TodayOverdue(noon);
+        Assert(noon-due==TimeSpan.FromMinutes(40)&&due.Date==noon.Date,"Expected a 40-minute late start");
+        Assert(TodayOverdue(noon.Date)==noon.Date&&TodayOverdue(noon.Date.AddMinutes(2))==noon.Date&&
+            TodayOverdue(noon.Date.AddMinutes(40))==noon.Date&&
+            TodayOverdue(noon.Date.AddMinutes(41))==noon.Date.AddMinutes(1),
+            "Late-start fixture crossed the history rollover boundary");
+        var doc=new ReminderDocument { HistoryStartedLocal=ReminderStore.ToValue(noon.Date) };
+        var row=HistoryItem("same-day-late","daily",due);
+        doc.Reminders.Add(row);
+        ReminderDocument staged; bool caughtUp;
+        Assert(!ReminderStore.PrepareHistoryRollover(doc,noon,4096,out staged,out caughtUp)&&caughtUp&&
+            staged.Reminders.Count==1&&staged.Reminders[0].Active&&!staged.Reminders[0].TaskSkipped,
+            "A reminder 40 minutes late was closed as yesterday's history");
+        var plan=MainWindow.BuildReminderPlan(staged,noon.Date,null,noon);
+        Assert(plan.Days[0].Slots.Exists(x=>x.Expected.Id==row.Id&&x.Due==due)&&
+            ReminderStore.AfterOccurrence(row,noon).DueLocal==ReminderStore.ToValue(due.AddDays(1)),
+            "Late-start planning or recurrence lost the original time");
+    }
+
     private static void HiddenStartupAfterDueShowsAlert()
     {
-        // Regression: the PC/AppShelf starts 40 minutes after today's due time.
+        // Keep the real overdue alert on today's side of midnight.
         // Unlike older persistence tests, this checks the actual WPF alert window.
         ReminderDocument seeded = new ReminderDocument();
-        DateTime overdue = DateTime.Now.AddMinutes(-40);
+        DateTime overdue = TodayOverdue(DateTime.Now);
         seeded.Reminders.Add(new ReminderItem { Id = "late-start-daily",
             Title = "Тренировка", Repeat = "daily", Active = true,
             DueLocal = ReminderStore.ToValue(overdue) });
@@ -258,7 +286,7 @@ public static class DueReminderTests
             alert.Close();
             Assert(Load().Reminders[1].PendingAlert,
                 "Closing the shared alert silently acknowledged an unfinished occurrence");
-            Console.WriteLine("PASS: hidden startup 40 minutes late shows actual WPF notification");
+            Console.WriteLine("PASS: hidden startup after today's due time shows actual WPF notification");
         }
         finally { window.Close(); }
     }
@@ -268,7 +296,7 @@ public static class DueReminderTests
         seeded.Reminders.Add(new ReminderItem
         {
             Id = "restart-daily", Title = "Тренировка", Active = true, Repeat = "daily",
-            DueLocal = ReminderStore.ToValue(DateTime.Now.AddMinutes(-40))
+            DueLocal = ReminderStore.ToValue(TodayOverdue(DateTime.Now))
         });
         ReminderStore.Save(seeded);
         MainWindow first = new MainWindow(true);
@@ -1746,6 +1774,137 @@ public static class DueReminderTests
         Console.WriteLine("PASS: profile sync pause, bounded safe errors and successful exchange timestamp");
     }
 
+    private static void CloudExchangeDiagnostics()
+    {
+        long ms = 500;
+        var schedule = new ReminderExchangeSchedule(delegate { return ms; });
+        schedule.Completed(true);
+        Assert(schedule.Suppress(ReminderSyncTrigger.Activate) && schedule.Suppress(ReminderSyncTrigger.Periodic) &&
+            !schedule.Suppress(ReminderSyncTrigger.Manual) && !schedule.Suppress(ReminderSyncTrigger.Local),
+            "Fresh exchange must coalesce idle signals, never edits");
+        ms += 15000;
+        Assert(!schedule.Suppress(ReminderSyncTrigger.Activate),"Freshness never expired");
+        foreach (int delay in new[] {30,60,120,240,300,300})
+        {
+            schedule.Failed();
+            Assert(schedule.Remaining()==delay*1000 && schedule.Suppress(ReminderSyncTrigger.Periodic) &&
+                !schedule.Suppress(ReminderSyncTrigger.Network) && !schedule.Suppress(ReminderSyncTrigger.Manual),
+                "Invalid retry window");
+            ms+=delay*1000;
+            Assert(!schedule.Suppress(ReminderSyncTrigger.Retry),"Retry starved");
+        }
+        schedule.Completed(false);
+        schedule.Failed();
+        Assert(schedule.Remaining()==30000,"Retry did not reset");
+        schedule.ResetFailure();
+        Assert(schedule.Remaining()==0,"Reconnect waited for obsolete backoff");
+
+        var pass=new ReminderSyncPassResult { PendingCount=0 };
+        ReminderSyncHealth.Begin(ReminderSyncTrigger.Manual);
+        var start=ReminderSyncHealth.Read();
+        Assert(start.Operations[0].Outcome==ReminderSyncOutcome.Running &&
+            ReminderSyncHealth.IsRunning(start.Operations[0].Id),"No live operation");
+        ReminderTransferMetrics.Emit("read",0);
+        ReminderTransferMetrics.Emit("requests",4);
+        ReminderTransferMetrics.Emit("found",9);
+        ReminderTransferMetrics.Emit("downloaded",2);
+        ReminderTransferMetrics.Emit("cached",7);
+        ReminderSyncHealth.Record(pass,null);
+        var ok=ReminderSyncHealth.Read();
+        Assert(ok.LastCloudUtc==ok.LastSuccessUtc && ok.LastAttemptUtc==ok.LastSuccessUtc &&
+            !ok.LastCloudPartial && ok.Operations[0].Started==start.Operations[0].Started &&
+            ok.Operations[0].Id==start.Operations[0].Id && ok.Operations[0].Cached==7 &&
+            ok.Operations[0].Found==9 && ok.Operations[0].Downloaded==2 &&
+            ok.Operations[0].Requests==4 && ok.Operations[0].Outcome==ReminderSyncOutcome.Complete,
+            "Progress was not correlated");
+        Assert(ok.Operations[0].CurrentSummary(1)!=ok.Operations[0].Summary() &&
+            ok.Operations[0].CurrentSummary(0)==ok.Operations[0].Summary() &&
+            ok.Operations[0].Outcome==ReminderSyncOutcome.Complete,
+            "Live queue hidden by previous success or historical result changed");
+        pass.SkippedOccurrences=1;
+        ReminderSyncHealth.Begin(ReminderSyncTrigger.Local);
+        ReminderSyncHealth.Record(pass,null);
+        var partial=ReminderSyncHealth.Read();
+        Assert(partial.Incomplete && partial.LastCloudPartial && partial.LastSuccessUtc==ok.LastSuccessUtc &&
+            partial.LastCloudUtc>=ok.LastCloudUtc && partial.Operations[0].Outcome==ReminderSyncOutcome.Partial &&
+            MainWindow.ReminderPassMessage(pass)!=MainWindow.ReminderPassMessage(new ReminderSyncPassResult()),
+            "Partial pass displayed as complete");
+        ReminderSyncHealth.Begin(ReminderSyncTrigger.Network);
+        ReminderTransferMetrics.Emit("read",0);
+        ReminderTransferMetrics.Emit("requests",2);
+        ReminderSyncHealth.Record(null,new IOException("private.invalid/secret",new TimeoutException()));
+        var error=ReminderSyncHealth.Read();
+        Assert(error.Operations[0].CurrentSummary(1)==error.Operations[0].Summary(),
+            "Live queue hid latest failure");
+        string reportFile=Path.Combine(ConfigStore.DirectoryPath,"test-report.txt");
+        error.SaveReport(reportFile);
+        Assert(File.ReadAllText(reportFile)==error.Report() && error.LastCloudPartial &&
+            error.Operations[0].Ended==error.LastErrorUtc && error.LastAttemptUtc==error.LastErrorUtc &&
+            error.LastAttemptUtc>=error.Operations[0].Started,"Timeline or exported summary diverged");
+        Assert(error.Operations[0].Id!=partial.Operations[0].Id && error.LastFailed &&
+            error.LastErrorUtc>0 && error.LastCloudUtc==partial.LastCloudUtc &&
+            error.Operations[0].Outcome==ReminderSyncOutcome.Failed && error.Operations[0].Timeout &&
+            error.Operations[0].Phase==ReminderSyncPhase.Read &&
+            !error.Report().Contains("private.invalid") && !error.Report().Contains("secret") &&
+            error.Report().Contains("error=timeout") && ReminderTransferMetrics.Report==null,
+            "Failed transfer lost phase, reused success or leaked credentials");
+        pass.SkippedOccurrences=0;
+        pass.PendingCount=1;
+        for(int i=0;i<22;i++) ReminderSyncHealth.Record(pass,null);
+        var waiting=ReminderSyncHealth.Read();
+        Assert(!waiting.LastFailed && waiting.LastErrorUtc==error.LastErrorUtc && waiting.Incomplete &&
+            waiting.Operations[0].Outcome==ReminderSyncOutcome.Pending && waiting.Operations.Length==20,
+            "Stale failure or unbounded log");
+        Console.WriteLine("PASS: exchange correlation, four clocks, safe history, partial, retry and coalescing");
+    }
+
+    private sealed class ValidatedStore : IReminderSyncObjectStore, IReminderInventoryStore
+    {
+        internal string Name,Body,Tag;
+        internal int Reads;
+        public string CacheScope { get { return "test-synthetic"; } }
+        public string Validator(string name) { return ReminderHistoryCache.StrongTag(Tag); }
+        public string ReadHistory(string name) { Reads++; return Body; }
+        public string Read(string name) { throw new InvalidOperationException("unexpected GET"); }
+        public void CreateIfAbsent(string name,string content) { throw new InvalidOperationException("unexpected PUT"); }
+        public IList<string> ListNames() { return new List<string>{Name}; }
+    }
+
+    private static void CloudHistoryCache()
+    {
+        var item=new ReminderSyncEnvelope { Collection="reminders",RecordId="synthetic",DeviceId="pc",
+            Counter=1,SchemaVersion=1,Payload=null };
+        var store=new ValidatedStore {Name=item.ObjectName(),Body=item.Encode(),Tag="\"v1\""};
+        string space=Guid.NewGuid().ToString("D");
+        Action load=delegate { new ReminderImmutableSyncTransport(store).ReadListed(store.ListNames(),space); };
+        load(); load();
+        Assert(store.Reads==1,"Strong validator did not survive reopen");
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"reminder-cache-v1");
+        string path=Path.Combine(folder,ReminderHistoryCache.Digest(System.Text.Encoding.UTF8.GetBytes(space+"\n"+store.CacheScope))+".bin");
+        var data=File.ReadAllBytes(path);
+        data[data.Length-1]^=1;
+        File.WriteAllBytes(path,data);
+        load();
+        Assert(store.Reads==2,"Damaged cache was trusted");
+        bool refused=false;
+        try {new ReminderImmutableSyncTransport(store).ReadListed(new List<string>(),space);}
+        catch(IOException) {refused=true;}
+        Assert(refused,"Partial listing lost known history");
+        store.Tag="W/\"v1\"";
+        load(); load();
+        store.Tag=null; load();
+        Assert(store.Reads==5,"Weak or absent tag served cached bytes");
+        store.Tag="\"v2\""; load();
+        item.RecordId="replaced";store.Body=item.Encode();store.Tag="\"v3\"";
+        refused=false;
+        try{load();}catch(InvalidDataException){refused=true;}
+        Assert(refused,"Changed immutable payload accepted");
+        space=Guid.NewGuid().ToString("D");
+        load();
+        Assert(store.Reads==8,"Cross-space cache reuse");
+        Console.WriteLine("PASS: strong validator, cold cache recovery, weak tag, incomplete list, overwrite and rebind");
+    }
+
     private static void CloudSyncFieldClocks()
     {
         var item=HistoryItem("field-clock","daily",new DateTime(2027,6,1,9,0,0));
@@ -2629,11 +2788,12 @@ public static class DueReminderTests
             "A reply based on the local revision was not applied");
 
         // Equal counters from different devices are independent branches too.
+        var baseline=CurrentJournalRecord(path,"reminder_occurrences",id);
         var equalLive=store.ReadSnapshot(out revision);
         equalLive.Reminders.Find(delegate(ReminderItem row){return row.Id==id;}).DueLocal="2026-12-13T21:50:00";
         store.Save(equalLive);
-        var baseline=CurrentJournalRecord(path,"reminder_occurrences",id);
-        long expectedCounter=Math.Max(baseline.Counter,120)+1;
+        long expectedCounter=CurrentJournalRecord(path,"reminder_occurrences",id).Counter;
+        Assert(expectedCounter>baseline.Counter,"Independent local action did not advance the journal during Save");
         var twin=new ReminderSlotAction { Id=id,Series=book.Id,Original=book.DueLocal,State="completed",
             Effective="2026-12-13T21:45:00",BaseCounter=baseline.Counter.ToString(),
             BaseDevice=baseline.DeviceId,ChangedLocal=changed };
@@ -2665,7 +2825,8 @@ public static class DueReminderTests
         Assert(restored.Reminders.Exists(delegate(ReminderItem row){return row.Id==id;}),
             "Restored snapshot lost the occurrence action");
 
-        // A lost receipt keeps an enriched action pending and resends it.
+        // A lost receipt keeps an enriched action pending until a direct
+        // read-back verifies the identical object, without a second PUT.
         string resendFolder=Path.Combine(ConfigStore.DirectoryPath,"action-resend");
         Directory.CreateDirectory(resendFolder);
         var resendBook=HistoryItem("book","daily",morning);
@@ -2690,8 +2851,11 @@ public static class DueReminderTests
         try { resendClient.Synchronize(); } catch(IOException) { failed=true; }
         Assert(failed,"Lost receipt did not fail the pass");
         resendCloud.LoseReceipt=false;
+        int attempts=resendCloud.WriteAttempts;
+        resendCloud.WriteStatus=503;
         var resendPass=resendClient.Synchronize();
-        Assert(resendPass.Uploaded==1&&resendPass.ConflictCount==0,"Resend did not confirm the pending action");
+        Assert(resendPass.Uploaded==0&&resendPass.PendingCount==0&&resendPass.ConflictCount==0&&
+            resendCloud.WriteAttempts==attempts,"Recovery did not confirm the pending action by read-back alone");
         string resendName=resendCloud.FindObjectForRecord(resendRow.Id,true);
         var resendEnvelope=ReminderSyncEnvelope.Decode(resendName,resendCloud.Read(resendName));
         var resendAction=ReminderSlotAction.Decode(resendEnvelope);
@@ -3236,6 +3400,330 @@ public static class DueReminderTests
         Console.WriteLine("PASS: safe disconnect keeps local favorite and remote data, blocks pending uploads");
     }
 
+    private static void DurableOccurrenceQueue()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"durable-actions");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"sender.sqlite"), peerPath=Path.Combine(folder,"receiver.sqlite");
+        DateTime due=DateTime.Today.AddDays(2).AddHours(9);
+        var once=HistoryItem("durable-once","once",due);
+        once.ExplicitlyActive=true;
+        var daily=HistoryItem("durable-daily","daily",due);
+        var doc=new ReminderDocument { HistoryStartedLocal=ReminderStore.ToValue(due.Date) };
+        doc.Reminders.Add(once);
+        doc.Reminders.Add(daily);
+        SqliteReminderStore.Create(path,doc);
+        SqliteReminderStore.Create(peerPath,new ReminderDocument());
+        var cloud=new FakeSyncStore();
+        var sender=new SqliteReminderStore(path);
+        var peer=new SqliteReminderStore(peerPath);
+        var a=new ReminderSyncClient(sender,cloud);
+        var b=new ReminderSyncClient(peer,cloud);
+        a.ConfirmFirstSync(a.PrepareFirstSync(Path.Combine(folder,"a.sqlite")));
+        Assert(a.Synchronize().Uploaded==2,"Initial durable series upload");
+        b.ConfirmFirstSync(b.PrepareFirstSync(Path.Combine(folder,"b.sqlite")));
+        b.Synchronize();
+        long revision,after;
+        var live=sender.ReadSnapshot(out revision);
+        var row=live.Reminders.Find(x=>x.Id==once.Id);
+        row.Snoozed=true; row.SyncAnchorLocal=row.OriginalDueLocal=once.DueLocal;
+        row.DueLocal=ReminderStore.ToValue(due.AddMinutes(25).AddSeconds(42));
+        using(var db=new ReminderSqlConnection(path,2))
+            db.Exec("CREATE TRIGGER reject_slot BEFORE INSERT ON sync_outbox WHEN NEW.collection='reminder_occurrences' BEGIN SELECT RAISE(ABORT,'reject slot'); END;");
+        bool rejected=false;
+        try { sender.Save(live); } catch(IOException) { rejected=true; }
+        Assert(rejected&&!sender.HasPendingChanges()&&sender.ReadSnapshot(out after).Reminders.Find(x=>x.Id==once.Id)
+            .DueLocal==once.DueLocal&&revision==after,"Snooze survived rollback without its outbox row");
+        using(var db=new ReminderSqlConnection(path,2)) db.Exec("DROP TRIGGER reject_slot;");
+        sender.Save(live);
+        var first=sender.ReadPendingChanges(10);
+        string id=ReminderStore.OccurrenceId(once,due);
+        Assert(first.Count==1&&first[0].RecordId==id&&ReminderSlotAction.Decode(first[0]).State=="snoozed"&&
+            ReminderSlotAction.Decode(first[0]).Effective==ReminderStore.ToValue(due.AddMinutes(25))&&
+            ReminderSlotAction.Decode(first[0]).ChangedLocal!=null,"Snooze was not durable before network I/O");
+        cloud.FailList=true;
+        for(int i=0;i<2;i++)
+        {
+            bool failed=false;
+            try { a.Synchronize(); } catch(IOException) { failed=true; }
+            Assert(failed&&cloud.ChangeCount()==2,"Unavailable inventory did not prevent upload");
+            sender=new SqliteReminderStore(path);
+            string warning; bool safe;
+            live=sender.Load(out warning,out safe);
+            a=new ReminderSyncClient(sender,cloud);
+            Assert(safe&&sender.PendingChangeCount()==1&&sender.ReadPendingChanges(1)[0].SameEnvelope(first[0]),
+                "Restart or read failure changed the original queued envelope");
+        }
+        cloud.FailList=false;
+        Assert(b.Synchronize().Applied==0&&peer.ReadSnapshot(out after).Reminders.Find(x=>x.Id==once.Id)
+            .DueLocal==once.DueLocal,"Receiver observed a private snooze");
+        Assert(a.Synchronize().Uploaded==1&&b.Synchronize().Applied==1&&peer.ReadSnapshot(out after)
+            .Reminders.Find(x=>x.Id==once.Id).DueLocal==ReminderStore.ToValue(due.AddMinutes(25)),
+            "Snooze did not reach a second PC");
+        row=live.Reminders.Find(x=>x.Id==once.Id);
+        row.DueLocal=ReminderStore.ToValue(due.AddHours(1)); row.MovedByUser=true;
+        sender.Save(live);
+        row.Active=false; row.TaskSkipped=true; row.SkipReason="manual"; row.MovedByUser=false;
+        sender.Save(live);
+        row.Active=true; row.TaskSkipped=false; row.SkipReason=null; row.RestoredLocal=ReminderStore.ToValue(DateTime.Now);
+        sender.Save(live);
+        row.Active=false; row.TaskCompleted=true; row.RestoredLocal=null; row.CompletedLocal=ReminderStore.ToValue(DateTime.Now);
+        sender.Save(live);
+        var chain=sender.ReadPendingChanges(20);
+        var expected=new[]{"moved","skipped","moved","completed"};
+        Assert(chain.Count==expected.Length,"Subsequent offline actions were lost or duplicated");
+        var parent=first[0];
+        for(int i=0;i<chain.Count;i++)
+        {
+            var action=ReminderSlotAction.Decode(chain[i]);
+            Assert(action.Id==id&&action.Original==once.DueLocal&&action.State==expected[i]&&
+                action.BaseCounter==parent.Counter.ToString()&&action.BaseDevice==parent.DeviceId&&
+                action.ChangedLocal!=null,"Broken occurrence origin at step "+i);
+            parent=chain[i];
+        }
+        cloud.LoseReceipt=true;
+        bool lost=false;
+        try { a.Synchronize(); } catch(IOException) { lost=true; }
+        Assert(lost&&cloud.ChangeCount()==4&&sender.PendingChangeCount()==4,"Lost write receipt discarded a link");
+        cloud.LoseReceipt=false;
+        // A conflicting older pending revision must be detected even though
+        // sync_records points at the newer completed action.
+        string name=chain[0].ObjectName();
+        string exact=cloud.Read(name);
+        int attempts=cloud.WriteAttempts;
+        cloud.PutRaw(name,exact.Replace("moved","snoozed"));
+        bool mismatch=false;
+        try { a.Synchronize(); } catch(InvalidDataException) { mismatch=true; }
+        Assert(mismatch&&cloud.WriteAttempts==attempts&&sender.PendingChangeCount()==4,
+            "Mismatched intermediate receipt allowed publication or discarded pending work");
+        cloud.PutRaw(name,exact);
+        var pass=a.Synchronize();
+        Assert(pass.Uploaded==3&&cloud.WriteAttempts==attempts+3&&pass.PendingCount==0&&pass.ConflictCount==0&&cloud.ChangeCount()==7,
+            "Receipt recovery duplicated or rejected causal offline actions");
+        var received=b.Synchronize();
+        Assert(received.Applied==1&&received.ConflictCount==0&&b.Synchronize().Applied==0&&a.Synchronize().Uploaded==0&&
+            ReminderStore.IsTaskCompleted(peer.ReadSnapshot(out after).Reminders.Find(x=>x.Id==once.Id)),
+            "Second PC did not receive the final completion exactly once");
+
+        // Simulate an edit committed after merge but before PUT selection.
+        string slotId=ReminderStore.OccurrenceId(daily,due);
+        var race=new ReminderSyncClient(sender,cloud,delegate(Func<SqliteReminderStore,object> operation) {
+            object result=operation(sender);
+            if(result is ReminderSyncApplyResult)
+            {
+                var changed=sender.ReadSnapshot(out revision);
+                int index=changed.Reminders.FindIndex(x=>x.Id==daily.Id);
+                changed.Reminders[index]=ReminderStore.AfterOccurrence(changed.Reminders[index],due);
+                var detached=HistoryItem(slotId,"once",due.AddMinutes(10));
+                detached.ParentId=daily.Id; detached.OriginalDueLocal=daily.DueLocal;
+                detached.OccurrenceRepeat="daily"; detached.Snoozed=true;
+                changed.Reminders.Add(detached);
+                sender.Save(changed);
+            }
+            return result;
+        });
+        var deferred=race.Synchronize();
+        Assert(deferred.Uploaded==0&&deferred.PendingCount==1&&cloud.ChangeCount()==7,
+            "A mutation after merge bypassed the inventory check");
+        var queued=sender.ReadPendingChanges(1)[0];
+        ReminderDocument rolled; bool caughtUp;
+        Assert(ReminderStore.PrepareHistoryRollover(sender.ReadSnapshot(out revision),due.AddDays(1),4096,
+            out rolled,out caughtUp)&&caughtUp,"Rollover did not close the offline snooze");
+        sender.Save(rolled);
+        Assert(sender.PendingChangeCount()==1&&sender.ReadPendingChanges(1)[0].SameEnvelope(queued)&&
+            sender.ReadSnapshot(out revision).Reminders.Find(x=>x.Id==slotId).SkipReason=="dayEnded",
+            "Automatic accounting replaced the queued user action");
+        Assert(a.Synchronize().Uploaded==1&&b.Synchronize().Applied==1&&a.Synchronize().Uploaded==0&&
+            peer.ReadSnapshot(out after).Reminders.Find(x=>x.Id==slotId).DueLocal==ReminderStore.ToValue(due.AddMinutes(10))&&
+            sender.ReadSnapshot(out revision).Reminders.Find(x=>x.Id==slotId).SkipReason=="dayEnded",
+            "Rollover lost a postponed recurring occurrence or rewrote local history");
+        Console.WriteLine("PASS: atomic offline actions, restart, causal retry, checked batch, rollover and a second Windows peer");
+    }
+
+    private static void DurableSeriesDecisions()
+    {
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"queued-actions");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"sender.sqlite"), peerPath=Path.Combine(folder,"peer.sqlite");
+        DateTime due=DateTime.Today.AddDays(4).AddHours(8);
+        var first=HistoryItem("snoozed","once",due);
+        var second=HistoryItem("deleted","once",due);
+        var third=HistoryItem("decision","once",due);
+        var doc=new ReminderDocument();
+        foreach(var item in new[]{first,second,third}) { item.ExplicitlyActive=true; doc.Reminders.Add(item); }
+        SqliteReminderStore.Create(path,doc);
+        SqliteReminderStore.Create(peerPath,new ReminderDocument());
+        var sender=new SqliteReminderStore(path);
+        var receiver=new SqliteReminderStore(peerPath);
+        var cloud=new FakeSyncStore();
+        var a=new ReminderSyncClient(sender,cloud);
+        var b=new ReminderSyncClient(receiver,cloud);
+        a.ConfirmFirstSync(a.PrepareFirstSync(Path.Combine(folder,"a.sqlite")));
+        a.Synchronize();
+        b.ConfirmFirstSync(b.PrepareFirstSync(Path.Combine(folder,"b.sqlite")));
+        b.Synchronize();
+        long rev;
+        var live=sender.ReadSnapshot(out rev);
+        var row=live.Reminders.Find(x=>x.Id==first.Id);
+        row.OriginalDueLocal=row.SyncAnchorLocal=row.DueLocal; row.Snoozed=true;
+        row.DueLocal=ReminderStore.ToValue(due.AddMinutes(20));
+        sender.Save(live);
+        int index=live.Reminders.IndexOf(row);
+        live.Reminders[index]=ReminderStore.WithReminderEnabled(row,false);
+        sender.Save(live);
+        live.Reminders[index].Favorite=true;
+        live.Reminders[index].Title="New title";
+        sender.Save(live);
+        Assert(sender.PendingChangeCount()==3&&a.Synchronize().Uploaded==3&&b.Synchronize().ConflictCount==0,
+            "An explicit change to an existing snoozed one-off did not enter the queue");
+        var disabled=receiver.ReadSnapshot(out rev).Reminders.Find(x=>x.Id==first.Id);
+        Assert(disabled.Favorite&&disabled.Title=="New title"&&!disabled.Active&&disabled.ExplicitlyActive==false&&
+            disabled.DueLocal==row.DueLocal&&disabled.SyncAnchorLocal==first.DueLocal,
+            "Snoozed one-off fields lost or reanchored");
+        live.Reminders[index]=ReminderStore.WithReminderEnabled(live.Reminders[index],true);
+        sender.Save(live);
+        Assert(a.Synchronize().Uploaded==1&&b.Synchronize().Applied==1&&
+            receiver.ReadSnapshot(out rev).Reminders.Find(x=>x.Id==first.Id).Active,
+            "A disabled future snooze was treated as already delivered");
+
+        live=sender.ReadSnapshot(out rev);
+        var removed=live.Reminders.Find(x=>x.Id==second.Id);
+        removed.OriginalDueLocal=removed.SyncAnchorLocal=removed.DueLocal;
+        removed.Snoozed=true; removed.DueLocal=ReminderStore.ToValue(due.AddMinutes(40));
+        sender.Save(live);
+        live.Reminders.Remove(removed);
+        sender.Save(live);
+        Assert(sender.PendingChangeCount()==2,"Delete discarded the prior move before review");
+        cloud.WriteStatus=503;
+        bool failed=false;
+        try { a.Synchronize(); } catch(IOException) { failed=true; }
+        cloud.WriteStatus=0;
+        Assert(failed&&sender.PendingChangeCount()==2,"Deletion failure erased the earlier occurrence");
+        var deleted=a.Synchronize();
+        Assert(deleted.Uploaded==1&&deleted.PendingCount==0&&
+            cloud.FindObjectForRecord(ReminderStore.OccurrenceId(second,due),true)==null&&
+            cloud.FindObjectForRecord(second.Id,false)!=null,"Confirmed future deletion left a stranded move");
+        live=sender.ReadSnapshot(out rev);
+        var completed=live.Reminders.Find(x=>x.Id==third.Id);
+        completed.Active=false; completed.TaskCompleted=true;
+        completed.CompletedLocal=ReminderStore.ToValue(DateTime.Now);
+        sender.Save(live);
+        cloud.Put(new ReminderSyncEnvelope {Collection="reminders",RecordId=third.Id,
+            DeviceId="phone",Counter=200,SchemaVersion=1,Payload=null});
+        var held=a.Synchronize();
+        Assert(held.PendingCount==1&&held.Uploaded==0&&held.ConflictCount==1&&a.Synchronize().PendingCount==1,
+            "Conflicting deletion lost or uploaded the pending action");
+        var decision=a.ResolveSeriesConflict(third.Id,true,sender.ReadSyncConflicts()[0].RemoteObject);
+        var kept=sender.ReadSnapshot(out rev).Reminders.Find(x=>x.Id==third.Id);
+        Assert(decision.Status=="resolved"&&decision.Pass.PendingCount==0&&decision.Pass.Uploaded==0&&kept.SyncLocalOnly&&
+            ReminderStore.IsTaskCompleted(kept)&&kept.CompletedLocal==completed.CompletedLocal&&
+            a.Synchronize().ConflictCount==0,"Explicit local-only decision lost history or stranded an action");
+        Console.WriteLine("PASS: activation and favorite on snoozed one-offs, checked deletion and explicit local-only history");
+    }
+
+    private static void UpgradePendingRollover()
+    {
+        foreach(string mode in new[]{"offline","published","received","foreign-space","competing","completed"})
+        {
+            string folder=Path.Combine(ConfigStore.DirectoryPath,"upgrade-rollover-"+mode);
+            Directory.CreateDirectory(folder);
+            string path=Path.Combine(folder,"live.sqlite");
+            DateTime due=DateTime.Today.AddDays(3).AddHours(8);
+            var once=HistoryItem("upgrade-once","once",due);
+            once.ExplicitlyActive=true;
+            var doc=new ReminderDocument { HistoryStartedLocal=ReminderStore.ToValue(due.Date) };
+            doc.Reminders.Add(once);
+            SqliteReminderStore.Create(path,doc);
+            var store=new SqliteReminderStore(path);
+            var cloud=new FakeSyncStore();
+            var client=new ReminderSyncClient(store,cloud);
+            client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder,"backup.sqlite")));
+            client.Synchronize();
+            string id=ReminderStore.OccurrenceId(once,due);
+            string dueLater=ReminderStore.ToValue(due.AddMinutes(30));
+            string changed=ReminderStore.ToValue(due.AddMinutes(4));
+            var remote=new ReminderSlotAction { Id=id,Series=once.Id,Original=once.DueLocal,
+                State=mode=="completed"?"completed":"snoozed",Effective=ReminderStore.ToValue(due.AddHours(2)) };
+            var foreign=new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=id,DeviceId="phone",
+                Counter=70,SchemaVersion=1,Payload=remote.Encode() };
+            long revision;
+            if(mode=="received")
+            {
+                cloud.Put(foreign);
+                Assert(client.Synchronize().Applied==1,"Missing initial incoming snooze");
+            }
+            else
+            {
+                var live=store.ReadSnapshot(out revision);
+                var row=live.Reminders[0];
+                row.OriginalDueLocal=row.SyncAnchorLocal=once.DueLocal;
+                row.Snoozed=true; row.DueLocal=dueLater;
+                if(mode=="foreign-space")
+                    row.TimeChanges=new[]{new ReminderTimeChange("snoozed",once.DueLocal,dueLater,changed,false,Guid.NewGuid().ToString("D"))};
+                else row.RecordTimeChange("snoozed",once.DueLocal,due.AddMinutes(4));
+                store.Save(live);
+                if(mode=="published") Assert(client.Synchronize().Uploaded==1,"Missing initial snooze");
+                else
+                {
+                    // The old writer saved the sealed local time change, but
+                    // allocated no action revision until a successful listing.
+                    using(var db=new ReminderSqlConnection(path,2))
+                    {
+                        db.Exec("BEGIN IMMEDIATE;");
+                        var journal=new ReminderSqlSyncJournal(db);
+                        journal.DeleteOutboxEntry("reminder_occurrences",id);
+                        journal.DeleteRecord("reminder_occurrences",id);
+                        db.Exec("COMMIT;");
+                    }
+                }
+            }
+            store=new SqliteReminderStore(path);
+            client=new ReminderSyncClient(store,cloud);
+            string warning; bool safe,caught;
+            var loaded=store.Load(out warning,out safe);
+            ReminderDocument rolled;
+            Assert(safe&&!store.HasPendingChanges(),"Unexpected pre-upgrade outbox "+mode);
+            Assert(ReminderStore.PrepareHistoryRollover(loaded,due.AddDays(1),4096,out rolled,out caught)&&caught,
+                "Expected rollover "+mode);
+            store.Save(rolled);
+            bool recover=mode=="offline"||mode=="competing"||mode=="completed";
+            var queue=store.ReadPendingChanges(10);
+            Assert(queue.Count==(recover?1:0)&&rolled.Reminders[0].SkipReason=="dayEnded",
+                "Inferred a foreign action or lost local intent "+mode);
+            if(recover)
+            {
+                var action=ReminderSlotAction.Decode(queue[0]);
+                Assert(action.State=="snoozed"&&action.Id==id&&action.Effective==dueLater&&action.ChangedLocal==changed&&
+                    !action.HasOrigin,"Recovered old action fabricated an origin or lost its author time");
+            }
+            if(mode=="competing"||mode=="completed") cloud.Put(foreign);
+            int writes=cloud.WriteAttempts;
+            var pass=client.Synchronize();
+            if(mode=="competing"||mode=="completed")
+            {
+                Assert(pass.ConflictCount==1&&pass.Uploaded==0&&pass.PendingCount==1&&
+                    client.Synchronize().ConflictCount==1&&cloud.WriteAttempts==writes,
+                    "Old snooze overwrote a competing device "+mode);
+                var conflict=store.ReadSyncConflicts()[0];
+                var decision=client.ResolveConflict(id,mode=="competing",conflict.RemoteObject);
+                Assert(decision.Status=="resolved"&&decision.Pass.PendingCount==0,"Stuck rollover conflict "+mode);
+                if(mode=="competing")
+                {
+                    var kept=ReminderSlotAction.Decode(CurrentJournalRecord(path,"reminder_occurrences",id));
+                    Assert(kept.BaseCounter=="70"&&kept.BaseDevice=="phone"&&kept.Effective==dueLater,
+                        "Explicit post-rollover decision lost its causal origin");
+                }
+                else Assert(ReminderStore.IsTaskCompleted(store.ReadSnapshot(out revision).Reminders[0])&&
+                    cloud.WriteAttempts==writes,"Accepting the phone completion overwrote it");
+            }
+            else Assert(pass.ConflictCount==0&&pass.PendingCount==0&&pass.Uploaded==(mode=="offline"?1:0)&&
+                store.ReadSnapshot(out revision).Reminders[0].SkipReason=="dayEnded","Rollover changed history "+mode);
+            var replay=client.Synchronize();
+            Assert(replay.ConflictCount==0&&replay.Uploaded==0&&replay.Applied==0,"Rollover replay "+mode);
+        }
+        Console.WriteLine("PASS: sealed pre-upgrade local snooze, delivery from another device and explicit conflict decisions");
+    }
+
     private static void CloudSyncCore()
     {
         string folder=Path.Combine(ConfigStore.DirectoryPath,"cloud-sync-core");
@@ -3286,7 +3774,8 @@ public static class DueReminderTests
         Assert(client.Synchronize().Uploaded==0&&cloud.ChangeCount()==3,"Recovered PUT was replayed");
         Console.WriteLine("PASS: WebDAV 401/403/503 retained the queue and recovery acknowledged one write");
 
-        // Delivery never syncs. Completion is reconciled after reading the cloud, not as a series edit.
+        // Delivery never syncs. Completion is queued atomically as an occurrence,
+        // but cannot be uploaded before a successful inventory and conflict check.
         live=store.ReadSnapshot(out ignoredRevision);
         int index=live.Reminders.FindIndex(delegate(ReminderItem row){ return row.Id==once.Id; });
         live.Reminders[index]=ReminderStore.AfterOccurrence(live.Reminders[index],due.AddHours(2));
@@ -3296,7 +3785,10 @@ public static class DueReminderTests
         index=live.Reminders.FindIndex(delegate(ReminderItem row){ return row.Id==once.Id; });
         live.Reminders[index].TaskCompleted=true; live.Reminders[index].CompletedLocal=ReminderStore.ToValue(due.AddHours(2));
         store.Save(live);
-        Assert(!store.HasPendingChanges(),"Task completion was queued before conflict detection");
+        var queuedCompletion=store.ReadPendingChanges(10);
+        Assert(queuedCompletion.Count==1&&queuedCompletion[0].Collection=="reminder_occurrences"&&
+            ReminderSlotAction.Decode(queuedCompletion[0]).State=="completed"&&cloud.ChangeCount()==3,
+            "Completion was not queued locally or was sent before inventory validation");
 
         // A newer remote edit changes only the shared fields and preserves the
         // local delivery state of the same one-off reminder.
@@ -3376,6 +3868,7 @@ public static class DueReminderTests
         }
         public void CreateIfAbsent(string name,string content)
         {
+            WriteAttempts++;
             if(WriteStatus!=0) throw new ReminderWebDavException(WriteStatus);
             string existing;
             if(files.TryGetValue(name,out existing))
@@ -3386,7 +3879,7 @@ public static class DueReminderTests
             files[name]=content;
             if(LoseReceipt) throw new IOException("Receipt lost");
         }
-        public int WriteStatus;
+        public int WriteStatus,WriteAttempts;
         public bool LoseReceipt;
         public void Put(ReminderSyncEnvelope envelope) { files[envelope.ObjectName()]=envelope.Encode(); }
         public void PutRaw(string name,string content) { files[name]=content; }
@@ -3773,6 +4266,7 @@ public static class DueReminderTests
         }
         Scenario(true, "once", "daily", "weekly");
         RestartBeforeRecovery();
+        SameDayLateStartBoundary();
         HiddenStartupAfterDueShowsAlert();
         ReopenUnacknowledgedAlertAfterShutdown();
         TaskCompletion();
@@ -3814,12 +4308,17 @@ public static class DueReminderTests
         ProtectedOneOffConflicts();
         CloudScheduleWithPendingTitle();
         CloudSyncHealthState();
+        CloudExchangeDiagnostics();
+        CloudHistoryCache();
         CloudDisconnectSafety();
         CloudSyncFieldClocks();
         UpgradeDeleteOutbox();
         RestoreDeliveryCheck();
         CloudSyncDeleteWins();
         CloudSyncPocketHubWire();
+        DurableOccurrenceQueue();
+        DurableSeriesDecisions();
+        UpgradePendingRollover();
         CloudSyncCore();
         ExplicitReminderEnableIntent();
         CommonSyncScheduleProjection();

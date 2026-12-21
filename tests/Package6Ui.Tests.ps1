@@ -5808,7 +5808,7 @@ public static class Package6Tests
                 Assert(Get(w, "_reminderSyncDebounce") == null, "Automatic requests must be off in this fixture");
                 settings = delegate(Window d)
                 {
-                    CheckBox toggle = Check(d,"Автообмен напоминаний");
+                    CheckBox toggle = Check(d,"Автосинхронизация");
                     var accountNote = Controls<TextBlock>(d).Find(x=>Object.Equals(x.Tag,"SyncAccount"));
                     var syncNow = Controls<Button>(d).Find(x=>Object.Equals(x.Tag,"ReminderSyncNow"));
                     var mode = Controls<TextBlock>(d).Find(x=>Object.Equals(x.Tag,"ReminderSyncMode"));
