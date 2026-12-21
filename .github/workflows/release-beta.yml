@@ -242,18 +242,52 @@ jobs:
             }
             Write-Host "Publishing verified beta.11 EXE SHA-256: $publishHash"
           }
-          if ($version -in @('2.36.0-beta.7', '2.36.0-beta.8', '2.36.0-beta.9', '2.36.0-beta.10', '2.36.0-beta.11')) {
+          $paired = $version -eq '2.37.0-beta.6'
+          if ($paired -or $version -in @('2.36.0-beta.7', '2.36.0-beta.8', '2.36.0-beta.9', '2.36.0-beta.10', '2.36.0-beta.11')) {
             $existing = @(git ls-remote --refs origin "refs/tags/$version")
             if ($LASTEXITCODE -ne 0 -or $existing.Count -ne 0) {
               throw "Refusing to publish over an existing or unverifiable $version tag."
             }
           }
-          gh release create "$version" @assets `
+          $options = @()
+          if ($paired) { $options += '--draft' }
+          gh release create "$version" @assets @options `
             --prerelease --latest=false `
             --title "AppShelf $version" `
             --notes-file "release-notes.md" `
             --target "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { throw "Beta release publication failed" }
+          if ($paired) {
+            $draft = gh release view "$version" --json isDraft,isPrerelease,targetCommitish,assets | ConvertFrom-Json
+            if (!$draft.isDraft -or !$draft.isPrerelease -or $draft.targetCommitish -ne $env:GITHUB_SHA -or
+                $draft.assets.Count -ne $assets.Count) { throw 'Unexpected paired draft' }
+            foreach ($path in $assets) {
+              $file = Get-Item -LiteralPath $path
+              $asset = @($draft.assets | Where-Object name -eq $file.Name)
+              $digest = 'sha256:' + (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()
+              if ($asset.Count -ne 1 -or $asset[0].digest -ne $digest -or $asset[0].size -ne $file.Length) {
+                throw "Draft asset mismatch: $path"
+              }
+              Write-Host "$path $digest"
+            }
+          }
+
+      - name: Wait for coordinated publication with PocketHub 1.0.1-beta.2
+        if: env.APP_RELEASE_VERSION == '2.37.0-beta.6'
+        timeout-minutes: 30
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The release coordinator publishes both verified drafts together.
+          $version = $env:APP_RELEASE_VERSION
+          do {
+            $info = gh release view "$version" --json isDraft,isPrerelease | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or !$info.isPrerelease) { throw 'Invalid paired release' }
+            if ($info.isDraft) { Start-Sleep -Seconds 20 }
+          } while ($info.isDraft)
+          $sha = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$version" --jq .object.sha
+          if ($sha -ne $env:GITHUB_SHA) { throw 'Published tag does not match tested commit' }
 
       - name: Refresh and verify public update manifest
         shell: pwsh

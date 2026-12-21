@@ -627,6 +627,7 @@ namespace AppShelf
                 string directory=Path.Combine(root,"before-reminder-import-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,6));
                 ReminderStore.CreateProfileSnapshot(Path.Combine(directory,"reminders.sqlite"));
             }
+            document.HoldRestoredReminders();
             ReminderStore.Save(document);
         }
 
@@ -1172,6 +1173,7 @@ namespace AppShelf
                         restored.AutomaticBackupQuotaMb = current.AutomaticBackupQuotaMb;
                     }
                     if (restoreConfig) ConfigStore.Save(restored, false);
+                    if (reminders != null) reminders.HoldRestoredReminders();
                     if (reminders != null&&!repairDatabase)
                     {
                         ReminderStore.Save(reminders);

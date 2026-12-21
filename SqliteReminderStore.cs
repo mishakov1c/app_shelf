@@ -129,6 +129,9 @@ namespace AppShelf
         [System.Runtime.Serialization.DataMember(Name="schemaVersion")] public int SchemaVersion;
         [System.Runtime.Serialization.DataMember(Name="payload")] public string Payload;
 
+        // Local outbox provenance, never part of the v1 envelope.
+        internal bool UnreviewedDelete;
+
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false,true);
 
         private void Validate()
@@ -2209,7 +2212,7 @@ namespace AppShelf
             if(pending==null) return selected;
             foreach(var envelope in pending)
             {
-                if(Blocked(conflicts,envelope)) continue;
+                if(envelope.UnreviewedDelete||Blocked(conflicts,envelope)) continue;
                 selected.Add(envelope);
                 if(selected.Count>=limit) break;
             }
@@ -2648,6 +2651,13 @@ namespace AppShelf
             WriteClock(deviceId,counter);
         }
 
+        internal bool AuthoredHere(ReminderSyncEnvelope value)
+        {
+            string device;
+            Clock(out device);
+            return device==value.DeviceId;
+        }
+
         internal bool HasHistory()
         {
             using(var read=db.Prepare("SELECT (SELECT COUNT(*) FROM sync_clock)+(SELECT COUNT(*) FROM sync_records)+(SELECT COUNT(*) FROM sync_outbox)"))
@@ -2720,9 +2730,23 @@ namespace AppShelf
             value.ObjectName();
             using(var write=db.Prepare("INSERT OR REPLACE INTO sync_records(collection,record_id,device_id,counter,schema_version,payload) VALUES(?1,?2,?3,?4,?5,?6)"))
                 BindAndRun(write,value);
-            if(enqueue)
-            using(var write=db.Prepare("INSERT INTO sync_outbox(collection,record_id,device_id,counter,schema_version,payload) VALUES(?1,?2,?3,?4,?5,?6)"))
+            if(!enqueue) return;
+            // Older writers name their columns explicitly. Their deletes must
+            // remain unverified even when they reopen an upgraded database.
+            if(value.Payload==null&&!HasDeleteReviewColumn())
+                db.Exec("ALTER TABLE sync_outbox ADD COLUMN reviewed_delete INTEGER NOT NULL DEFAULT 0;");
+            string columns=value.Payload==null?",reviewed_delete":"";
+            string values=value.Payload==null?",1":"";
+            using(var write=db.Prepare("INSERT INTO sync_outbox(collection,record_id,device_id,counter,schema_version,payload"+
+                columns+") VALUES(?1,?2,?3,?4,?5,?6"+values+")"))
                 BindAndRun(write,value);
+        }
+
+        private bool HasDeleteReviewColumn()
+        {
+            using(var read=db.Prepare("PRAGMA table_info(sync_outbox)"))
+                while(read.Next()) if(read.StringValue(1)=="reviewed_delete") return true;
+            return false;
         }
 
         private static void BindAndRun(ReminderSqlStatement write,ReminderSyncEnvelope value)
@@ -2771,10 +2795,17 @@ namespace AppShelf
         {
             if(limit<1) throw new ArgumentOutOfRangeException("limit");
             var result=new List<ReminderSyncEnvelope>();
-            using(var read=db.Prepare("SELECT collection,record_id,device_id,counter,schema_version,payload FROM sync_outbox ORDER BY counter,device_id LIMIT ?1"))
+            string reviewed=HasDeleteReviewColumn()?"reviewed_delete":"0";
+            using(var read=db.Prepare("SELECT collection,record_id,device_id,counter,schema_version,payload,"+
+                reviewed+" FROM sync_outbox ORDER BY counter,device_id LIMIT ?1"))
             {
                 read.Bind(1,limit);
-                while(read.Next()) result.Add(Read(read));
+                while(read.Next())
+                {
+                    var entry=Read(read);
+                    entry.UnreviewedDelete=entry.Payload==null&&read.Number(6)!=1;
+                    result.Add(entry);
+                }
             }
             return result.AsReadOnly();
         }
@@ -2783,6 +2814,11 @@ namespace AppShelf
         // provider read-back. A lost response leaves the row durable.
         internal void Acknowledge(ReminderSyncEnvelope receipt)
         {
+            RemoveExactPending(receipt);
+        }
+
+        internal bool RemoveExactPending(ReminderSyncEnvelope receipt)
+        {
             db.RequireTransaction(); receipt.ObjectName();
             ReminderSyncEnvelope stored;
             using(var read=db.Prepare("SELECT collection,record_id,device_id,counter,schema_version,payload FROM sync_outbox WHERE device_id=?1 AND counter=?2"))
@@ -2790,10 +2826,11 @@ namespace AppShelf
                 read.Bind(1,receipt.DeviceId); read.Bind(2,receipt.Counter);
                 stored=read.Next()?Read(read):null;
             }
-            if(stored==null) return;
+            if(stored==null) return false;
             if(!stored.SameEnvelope(receipt)) throw new InvalidDataException("Receipt does not match outbox.");
             using(var delete=db.Prepare("DELETE FROM sync_outbox WHERE device_id=?1 AND counter=?2"))
             { delete.Bind(1,receipt.DeviceId); delete.Bind(2,receipt.Counter); delete.Run(); }
+            return true;
         }
     }
 
@@ -3160,7 +3197,7 @@ namespace AppShelf
         // Restore logical data through the current writer transaction. Do not
         // replace the live database file or rewind its revision: other loaded
         // writers must continue to detect stale state after rollback.
-        internal void RestoreSnapshot(string filename)
+        internal void RestoreSnapshot(string filename,bool rollback=false)
         {
             filename=Path.GetFullPath(filename);
             if(String.Equals(filename,path,StringComparison.OrdinalIgnoreCase))
@@ -3179,6 +3216,7 @@ namespace AppShelf
             // not an edit based on a stale live snapshot. The active writer
             // still checks its own current revision and advances it on commit.
             restored.StoreRevision=null;
+            if(!rollback) restored.HoldRestoredReminders();
             Save(restored);
         }
 
@@ -3514,7 +3552,7 @@ namespace AppShelf
                 if(remote!=null&&remote.Payload!=null&&incoming==null)
                 { result.SkippedOccurrences++; continue; }
                 var identity=incoming??local??prior;
-                if(identity==null||blocked.Contains(identity.Series)) continue;
+                if(identity==null||blocked.Contains(identity.Series)||blocked.Contains(id)) continue;
                 ReminderItem root,row;
                 rows.TryGetValue(id,out row);
                 var series=journal.Current("reminders",identity.Series);
@@ -3644,6 +3682,62 @@ namespace AppShelf
             });
         }
 
+        // A pre-upgrade deletion may predate the history checks. Keep the exact
+        // outbox rows until a fresh inventory and an explicit choice agree.
+        private static HashSet<string> ReviewQueuedChanges(ReminderSqlSyncJournal journal,
+            Dictionary<string,ReminderSyncEnvelope> all,Dictionary<string,List<ReminderSyncEnvelope>> groups,
+            ReminderSyncApplyResult result,HashSet<string> edits)
+        {
+            var held=new HashSet<string>(StringComparer.Ordinal);
+            var pending=journal.Pending(Int32.MaxValue);
+            var acted=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var group in groups.Values)
+            {
+                if(group[0].Collection!="reminder_occurrences") continue;
+                var action=ReminderSlotAction.Decode(ReminderFieldMerge.Latest(group));
+                if(action!=null) acted.Add(action.Series);
+            }
+            foreach(var item in pending)
+            {
+                ReminderSyncEnvelope receipt;
+                if(all.TryGetValue(item.ObjectName(),out receipt))
+                {
+                    if(!receipt.SameEnvelope(item)) throw new InvalidDataException("Conflicting immutable revision.");
+                    if(item.UnreviewedDelete) journal.Acknowledge(receipt);
+                    continue;
+                }
+                bool series=item.Collection=="reminders";
+                if(item.Payload!=null)
+                {
+                    if(series) edits.Add(item.RecordId);
+                    continue;
+                }
+                if(!series&&!item.UnreviewedDelete) continue;
+                List<ReminderSyncEnvelope> group;
+                groups.TryGetValue(item.Collection+"\n"+item.RecordId,out group);
+                var remote=group==null?null:ReminderFieldMerge.Latest(group);
+                if(!item.UnreviewedDelete)
+                {
+                    if(remote!=null&&remote.Payload==null) continue;
+                    // A delete cannot have observed an edit at the same or
+                    // a later logical counter, even if that edit is uploaded.
+                    if(!acted.Contains(item.RecordId)&&(remote==null||remote.Counter<item.Counter)) continue;
+                }
+                held.Add(item.RecordId);
+                var old=journal.FindSeriesConflict(item.RecordId);
+                string name=remote==null?"":remote.ObjectName();
+                string kind=series?"queued-delete":"queued-occurrence";
+                journal.SaveSeriesConflict(new ReminderSqlSyncJournal.ReminderSeriesConflictRow {
+                    Kind=kind,RecordId=item.RecordId,LocalDevice=item.DeviceId,LocalCounter=item.Counter,
+                    RemoteDevice=remote==null?item.DeviceId:remote.DeviceId,RemoteCounter=remote==null?0:remote.Counter,
+                    RemoteObject=name,RemotePayload=remote==null?null:remote.Payload,
+                    Detected=old!=null&&old.RemoteObject==name&&old.LocalCounter==item.Counter?old.Detected:DateTime.UtcNow.Ticks
+                });
+                result.Conflicts.Add(new ReminderSyncConflict(item.RecordId,kind,"Deletion requires review."));
+            }
+            return held;
+        }
+
         internal ReminderSyncApplyResult ApplyRemoteSeries(IEnumerable<ReminderSyncEnvelope> records,string spaceId)
         {
             var all=ValidateInventory(records);
@@ -3668,10 +3762,12 @@ namespace AppShelf
                 }
                 var result=new ReminderSyncApplyResult();
                 var before=Capture(current,null);
+                var edits=new HashSet<string>(StringComparer.Ordinal);
+                var held=ReviewQueuedChanges(journal,all,groups,result,edits);
                 foreach(var group in groups.Values)
                 {
                     var entry=group[0];
-                    if(entry.Collection=="reminder_occurrences") continue;
+                    if(entry.Collection=="reminder_occurrences"||held.Contains(entry.RecordId)) continue;
                     Entry existing;
                     if(before.TryGetValue(entry.RecordId,out existing)&&existing.Item.SyncLocalOnly) continue;
                     // A pending local title can have a higher revision than the
@@ -3685,6 +3781,10 @@ namespace AppShelf
                     bool changed=false;
                     try
                     {
+                        if(entry.Payload==null&&before.ContainsKey(entry.RecordId)&&
+                            (edits.Contains(entry.RecordId)||(local!=null&&local.Payload!=null&&
+                            local.Counter>=entry.Counter&&journal.AuthoredHere(local))))
+                            throw new ReminderSyncConflictException("delete","Remote deletion conflicts with a pending local edit.");
                         if(derived)
                         {
                             changed=MergeRemoteSeries(current,entry,result);
@@ -3702,6 +3802,18 @@ namespace AppShelf
                     }
                 }
                 MergeSlots(db,current,journal,groups,result);
+                // First-sync confirmation imports schedules before occurrences.
+                // Never arm a restored row in that gap or after an incomplete pass.
+                if(result.SkippedOccurrences==0&&result.Conflicts.Count==0)
+                    foreach(var row in current.Reminders)
+                    {
+                        if(!row.AwaitingRestoreCheck) continue;
+                        string root=String.IsNullOrEmpty(row.ParentId)?row.Id:row.ParentId;
+                        var accepted=journal.Current("reminders",root);
+                        if(accepted==null||accepted.Payload==null) continue;
+                        row.AwaitingRestoreCheck=false;
+                        result.Applied++;
+                    }
                 PruneUnboundOccurrenceAudits(current,journal,result,spaceId);
                 foreach(var row in journal.Conflicts())
                     if(!result.Conflicts.Exists(delegate(ReminderSyncConflict c) { return c.RecordId==row.RecordId; }))
@@ -3943,6 +4055,10 @@ namespace AppShelf
                 foreach(var row in journal.SeriesConflicts())
                 {
                     string seriesTitle=null;
+                    if(row.Kind=="queued-delete"&&row.RemotePayload!=null)
+                        seriesTitle=ReminderSyncPayload.DecodeSeries(new ReminderSyncEnvelope {
+                            Collection="reminders",RecordId=row.RecordId,Payload=row.RemotePayload,
+                            DeviceId=row.RemoteDevice,Counter=row.RemoteCounter,SchemaVersion=1 }).Title;
                     using(var read=db.Prepare("SELECT payload FROM reminders WHERE id=?1"))
                     {
                         read.Bind(1,row.RecordId);
@@ -4095,6 +4211,47 @@ namespace AppShelf
                 if(counter!=stored.LocalCounter||
                     !String.Equals(device,stored.LocalDevice,StringComparison.Ordinal))
                 { db.Exec("COMMIT;"); return "stale"; }
+                if(stored.Kind=="queued-delete"||stored.Kind=="queued-occurrence")
+                {
+                    if(keepLocal||stored.Kind!="queued-delete"||remote==null||remote.Payload==null||
+                        current==null||current.Payload!=null||stored.RemotePayload!=remote.Payload||
+                        document.Reminders.Exists(row=>row.Id==recordId||row.ParentId==recordId))
+                    { db.Exec("COMMIT;"); return "unsupported"; }
+                    RequireCompleteHistory(journal,all);
+                    // An offline rename can precede the tombstone in the same
+                    // queue. Undo only that exact delete; retain every edit.
+                    ReminderSyncEnvelope prior=null;
+                    foreach(var pending in journal.Pending(Int32.MaxValue))
+                    {
+                        if(pending.Collection!="reminders"||pending.RecordId!=recordId||pending.SameEnvelope(current)) continue;
+                        if(pending.Payload==null||pending.Counter>=current.Counter)
+                        { db.Exec("COMMIT;"); return "stale"; }
+                        prior=pending;
+                    }
+                    if(!journal.RemoveExactPending(current)) { db.Exec("COMMIT;"); return "stale"; }
+                    journal.DeleteRecord("reminders",recordId);
+                    journal.DeleteSeriesConflict(recordId);
+                    if(prior!=null)
+                    {
+                        var previous=Capture(document,null);
+                        var restored=ReminderSyncPayload.DecodeSeries(prior).ToLocalCandidate();
+                        // Reconcile the schedule and its cloud actions together
+                        // before the restored cursor can fire.
+                        restored.AwaitingRestoreCheck=true;
+                        document.Reminders.Add(restored);
+                        journal.ApplyRemote(prior,delegate { });
+                        var restoredRows=Capture(document,previous);
+                        WriteChanges(db,previous,restoredRows);
+                        long restoredRevision=checked(actualRevision+1);
+                        using(var update=db.Prepare("UPDATE metadata SET revision=?1 WHERE id=1"))
+                        { update.Bind(1,restoredRevision); update.Run(); }
+                        db.Exec("COMMIT;");
+                        snapshot=restoredRows; revision=restoredRevision; version=document.Version; boundary=document.HistoryStartedLocal;
+                        return "resolved";
+                    }
+                    db.Exec("COMMIT;");
+                    return "resolved";
+                }
                 if(current!=null) mergeGroup.Add(current);
                 bool derived;
                 var merged=ReminderFieldMerge.Merge(mergeGroup,out derived);
@@ -4665,7 +4822,8 @@ namespace AppShelf
             lock(gate)
             {
                 if(writer==null) throw new InvalidOperationException("Load a valid reminder profile before restoring.");
-                transition.WithActiveProfile(delegate { writer.RestoreSnapshot(filename); return true; });
+                // Only used for the atomic rollback of a failed profile import.
+                transition.WithActiveProfile(delegate { writer.RestoreSnapshot(filename,true); return true; });
             }
         }
         public bool CanRecover()

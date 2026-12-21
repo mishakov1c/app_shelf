@@ -336,6 +336,10 @@ namespace AppShelf
         [DataMember(Name = "syncLocalOnly", EmitDefaultValue = false)]
         public bool SyncLocalOnly;
 
+        // Local backup state only. ReminderSyncSeries deliberately omits it.
+        [DataMember(Name = "awaitingRestoreCheck", EmitDefaultValue = false)]
+        internal bool AwaitingRestoreCheck;
+
         internal static bool EqualSlots(string[] left, string[] right)
         {
             if (Object.ReferenceEquals(left, right)) return true;
@@ -366,7 +370,7 @@ namespace AppShelf
                 TaskCompleted == other.TaskCompleted && TaskSkipped == other.TaskSkipped &&
                 OriginalDueLocal == other.OriginalDueLocal && SkippedScheduledDueLocal == other.SkippedScheduledDueLocal && CompletedLocal == other.CompletedLocal &&
                 SkipReason == other.SkipReason && RestoredLocal == other.RestoredLocal && OccurrenceRepeat == other.OccurrenceRepeat &&
-                SyncLocalOnly == other.SyncLocalOnly &&
+                SyncLocalOnly == other.SyncLocalOnly && AwaitingRestoreCheck == other.AwaitingRestoreCheck &&
                 EqualSlots(ExcludedSlots, other.ExcludedSlots) && TimeAuditKey == other.TimeAuditKey &&
                 TimeAuditSpace == other.TimeAuditSpace &&
                 EqualTimeChanges(TimeChanges, other.TimeChanges);
@@ -386,6 +390,7 @@ namespace AppShelf
             OriginalDueLocal = other.OriginalDueLocal; SkippedScheduledDueLocal = other.SkippedScheduledDueLocal; CompletedLocal = other.CompletedLocal;
             SkipReason = other.SkipReason; RestoredLocal = other.RestoredLocal; OccurrenceRepeat = other.OccurrenceRepeat;
             SyncLocalOnly = other.SyncLocalOnly;
+            AwaitingRestoreCheck = other.AwaitingRestoreCheck;
             ExcludedSlots = other.ExcludedSlots == null ? null : (string[])other.ExcludedSlots.Clone();
             TimeChanges = other.TimeChanges == null ? null : (ReminderTimeChange[])other.TimeChanges.Clone();
             TimeAuditKey = other.TimeAuditKey; TimeAuditSpace = other.TimeAuditSpace;
@@ -568,6 +573,12 @@ namespace AppShelf
                 Reminders = new List<ReminderItem>(Reminders),
                 StoreRevision = StoreRevision, stageOrigin = this
             };
+        }
+
+        internal void HoldRestoredReminders()
+        {
+            foreach (var row in Reminders)
+                if (!ReminderStore.IsTaskClosed(row)) row.AwaitingRestoreCheck = true;
         }
     }
 
@@ -868,6 +879,7 @@ namespace AppShelf
         // tracked delivered one-off stays consumed on a title-only edit.
         internal static void PreserveReminderIntent(ReminderItem edited, ReminderItem existing)
         {
+            edited.AwaitingRestoreCheck = existing != null && existing.AwaitingRestoreCheck;
             if (!String.IsNullOrEmpty(edited.ParentId)) return;
             // A series kept here after rejecting a remote deletion must stay
             // local-only across ordinary title, schedule and plugin edits.
@@ -1071,6 +1083,7 @@ namespace AppShelf
             for (int i = 0; i < live.Reminders.Count; i++)
             {
                 ReminderItem item = live.Reminders[i];
+                if (item.AwaitingRestoreCheck) continue;
                 // Disabled reminders are neither delivered nor implicitly skipped.
                 if (item.ExplicitlyActive == false && !IsTaskClosed(item)) continue;
                 // Correct previously stored skips even when the postponed due date is today.
@@ -1576,6 +1589,16 @@ namespace AppShelf
 
         internal static string SeriesDetail(SqliteReminderStore.ReminderSyncConflictDisplay row)
         {
+            if (row.SeriesKind == "queued-delete" || row.SeriesKind == "queued-occurrence")
+                return Title(row.Title ?? row.RecordId) + "\n" +
+                    UiLanguage.T("Удаление с этого ПК приостановлено. В облаке могут быть срабатывания, которых нет на этом устройстве. ",
+                        "Deletion from this PC is on hold. Other devices may have occurrence history missing here. ") +
+                    (row.SeriesKind == "queued-delete" && row.SeriesRemotePayload != null
+                        ? UiLanguage.T("«Принять облачный вариант» отменит местное удаление. Более ранние правки останутся в очереди синхронизации.\n",
+                            "Accept cloud to cancel the local deletion. Earlier edits will stay queued for sync.\n") +
+                          SeriesSchedule(row, row.SeriesRemotePayload)
+                        : UiLanguage.T("Без подтверждённой версии из облака операция останется в очереди.",
+                            "The operation will stay in the queue until a cloud version can be verified."));
             string local=SeriesSchedule(row,row.SeriesLocalPayload);
             string remote=SeriesSchedule(row,row.SeriesRemotePayload);
             string counts=row.OpenOccurrences+row.ClosedOccurrences==0?"":
@@ -2119,7 +2142,7 @@ namespace AppShelf
                 {
                     ReminderItem item = _reminderDocument.Reminders[i];
                     DateTime date;
-                    if (!item.Active || !ReminderStore.TryParse(item.DueLocal, out date) || date > now) continue;
+                    if (item.AwaitingRestoreCheck || !item.Active || !ReminderStore.TryParse(item.DueLocal, out date) || date > now) continue;
                     // A manually snoozed hourly occurrence is now repeat=once,
                     // but it must still respect its parent's quiet period.
                     if (item.Repeat == "once" && !String.IsNullOrWhiteSpace(item.ParentId))
@@ -2234,7 +2257,7 @@ namespace AppShelf
             DateTime now = DateTime.Now;
             foreach (ReminderItem item in _reminderDocument.Reminders)
             {
-                if (!item.PendingAlert || SnoozedAlertInQuietHours(item, now)) continue;
+                if (item.AwaitingRestoreCheck || !item.PendingAlert || SnoozedAlertInQuietHours(item, now)) continue;
                 DateTime due;
                 if (_reminderDocument.HistoryStartedLocal != null && ReminderStore.TryParse(item.DueLocal,out due) && due.Date < now.Date) continue;
                 if (_openReminderAlertIds.Contains(item.Id) || _pendingReminderIds.Contains(item.Id) ||
@@ -2951,7 +2974,7 @@ namespace AppShelf
         {
             if (_reminderDocument == null) return false;
             ReminderItem item = _reminderDocument.Reminders.Find(delegate(ReminderItem row) { return row.Id == id; });
-            if (item == null || !item.PendingAlert || ReminderStore.IsTaskClosed(item)) return false;
+            if (item == null || item.AwaitingRestoreCheck || !item.PendingAlert || ReminderStore.IsTaskClosed(item)) return false;
             if (!wholeDay) return ApplyReminderTaskActions(new[] { item.Copy() }, "skip", DateTime.MinValue);
             DateTime now = DateTime.Now;
             PluginReminderSnapshot snapshot = CreatePluginReminderSnapshot(now);
@@ -3107,7 +3130,7 @@ namespace AppShelf
             {
                 string id = _pendingReminderIds[i];
                 ReminderItem item = _reminderDocument.Reminders.Find(delegate(ReminderItem row) { return row.Id == id; });
-                if (item != null && item.PendingAlert && !ReminderStore.IsTaskCompleted(item))
+                if (item != null && !item.AwaitingRestoreCheck && item.PendingAlert && !ReminderStore.IsTaskCompleted(item))
                 {
                     _pendingReminderNames[i] = item.Title;
                     continue;
@@ -3252,7 +3275,7 @@ namespace AppShelf
                     delegate(ReminderItem item) { return item != null && item.Id == id; });
                 if (_dismissedReminderAlertIds.Contains(id)) continue;
                 if (SnoozedAlertInQuietHours(occurrence, now)) continue;
-                if (occurrence == null || !occurrence.PendingAlert || ReminderStore.IsTaskCompleted(occurrence)) continue;
+                if (occurrence == null || occurrence.AwaitingRestoreCheck || !occurrence.PendingAlert || ReminderStore.IsTaskCompleted(occurrence)) continue;
                 if (SuppressHourlyAlert(occurrence, now)) suppressed.Add(id);
                 else
                 {
@@ -5384,6 +5407,9 @@ namespace AppShelf
             if (!ReminderStore.TryParse(value, out date))
                 return completed ? UiLanguage.T("Выполнено · время неизвестно", "Completed · time unknown") :
                     UiLanguage.T("Дата неизвестна", "Unknown date");
+            if (!completed && (root.AwaitingRestoreCheck || shown.AwaitingRestoreCheck))
+                return UiLanguage.T("Уведомления приостановлены до сверки с облаком",
+                    "Alerts paused until checked against the cloud");
             // Only a recurring rule has a configured hour independent of its
             // next day. A one-off would lose its only scheduled date here.
             if (disabled && !completed && root.Repeat != "once")
@@ -6290,6 +6316,10 @@ namespace AppShelf
             string reason = "";
             switch (result.Conflicts[0].Code)
             {
+                case "queued-delete":
+                case "queued-occurrence":
+                    reason = UiLanguage.T("Удаление с этого ПК приостановлено.", "Deletion from this PC is on hold.");
+                    break;
                 case "schedule":
                     reason = UiLanguage.T("Изменено расписание, локальные исключения сохранены.", "Schedule changed; local exclusions were preserved.");
                     break;
@@ -6364,7 +6394,7 @@ namespace AppShelf
                 list.Items.Add(new ListBoxItem {
                     Content = ReminderConflictText.Title(row.Title) + " — " +
                         (row.Kind=="series"
-                            ? (row.SeriesKind=="delete"
+                            ? (row.SeriesKind!="schedule"
                                 ? UiLanguage.T("удаление","deletion")
                                 : UiLanguage.T("расписание","schedule"))
                             : ReminderConflictText.Slot(row.Original)),
@@ -6397,8 +6427,10 @@ namespace AppShelf
                 var item = list.SelectedItem as ListBoxItem;
                 selected = item == null ? null : item.Tag as SqliteReminderStore.ReminderSyncConflictDisplay;
                 bool has = selected != null;
-                keep.IsEnabled = has;
-                accept.IsEnabled = has;
+                bool queued = has && (selected.SeriesKind == "queued-delete" || selected.SeriesKind == "queued-occurrence");
+                keep.IsEnabled = has && !queued;
+                accept.IsEnabled = has && (!queued ||
+                    (selected.SeriesKind == "queued-delete" && selected.SeriesRemotePayload != null));
                 if (selected != null) keep.Content = ReminderConflictText.KeepLabel(selected);
                 detail.Text = !has ? "" : selected.Kind=="series"
                     ? ReminderConflictText.SeriesDetail(selected)
@@ -6419,7 +6451,7 @@ namespace AppShelf
                         list.Items.Add(new ListBoxItem {
                             Content = ReminderConflictText.Title(row.Title) + " — " +
                                 (row.Kind=="series"
-                                    ? (row.SeriesKind=="delete"
+                                    ? (row.SeriesKind!="schedule"
                                         ? UiLanguage.T("удаление","deletion")
                                         : UiLanguage.T("расписание","schedule"))
                                     : ReminderConflictText.Slot(row.Original)),

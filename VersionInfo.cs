@@ -5,6 +5,6 @@ using System.Reflection;
 [assembly: AssemblyInformationalVersion("2.37.0-beta.6")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.37.0-beta.6")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "В напоминаниях появились поиск по названию и вкладки со счётчиками. Нажмите строку для правки, звезду для избранного. Удаление с риском потери истории и повторное включение выполненных разовых дел ограничены. Перед удалением обновите оба приложения на всех устройствах.")]
+    "Перед обновлением сохраните резервные копии на всех устройствах и обновите их вместе с PocketHub 1.0.1-beta.2. Старые версии могут удалить историю. В списке напоминаний появились поиск по названию и вкладки со счётчиками. Восстановленные напоминания ждут сверки с облаком.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Search reminders by title and filter by tabs with counts. Click a row to edit or the star to favorite it. Deletion that could erase history and reactivating completed one-time reminders are restricted. Update both apps on every device before deleting reminders.")]
+    "Back up each device before updating. Update all devices together with PocketHub 1.0.1-beta.2. Older clients may erase history. Search reminders by title and filter by tabs with counts. Restored reminders wait for cloud verification.")]

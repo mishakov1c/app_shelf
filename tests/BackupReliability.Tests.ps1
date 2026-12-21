@@ -1290,13 +1290,19 @@ public static class BackupTests
             var rollback=error as BackupRestoreException;
             Assert(rollback!=null&&rollback.RollbackErrors.Count==0,"Database rollback incomplete");
             Assert(ReminderStore.ReadPersisted(out warning,out safe).Reminders[0].Title=="New"&&safe,"SQLite rollback lost current rows");
+            Assert(!ReminderStore.ReadPersisted(out warning,out safe).Reminders[0].AwaitingRestoreCheck,
+                "Failed restore paused the original offline reminder");
             Assert(Loaded().WeatherCity=="B","Settings rollback failed");
             string safety=BackupStore.RestoreAll(zip);
             Assert(File.Exists(Path.Combine(safety,"reminders.sqlite")),"Raw safety snapshot missing");
             Assert(ReminderStore.ReadPersisted(out warning,out safe).Reminders[0].Title=="A"&&safe,"ZIP restore failed");
+            Assert(ReminderStore.ReadPersisted(out warning,out safe).Reminders[0].AwaitingRestoreCheck,
+                "ZIP restore left alerts armed before cloud verification");
             Assert(File.ReadAllText(ReminderStore.FilePath)==legacy,"ZIP restore changed old JSON");
             BackupStore.SaveImportedReminders(Reminders("Imported"));
             Assert(ReminderStore.ReadPersisted(out warning,out safe).Reminders[0].Title=="Imported"&&safe,"JSON import failed");
+            Assert(ReminderStore.ReadPersisted(out warning,out safe).Reminders[0].AwaitingRestoreCheck,
+                "JSON import left alerts armed before cloud verification");
             Assert(Directory.GetFiles(Path.Combine(Root,"Backups"),"reminders.sqlite",SearchOption.AllDirectories).Length>=3,"Safety snapshots absent");
             // An old app changing the source must not be overwritten by a
             // still-running SQLite writer or read for an automatic backup.
@@ -1346,6 +1352,7 @@ public static class BackupTests
             Assert(File.ReadAllText(ReminderStore.FilePath)==legacy,"Repair changed legacy source");
             Throws(delegate { ReminderStore.Save(Reminders("Stale")); });
             var loaded=ReminderStore.Load(out warning,out safe);
+            Assert(loaded.Reminders[0].AwaitingRestoreCheck,"Repair armed unverified backup alerts");
             Assert(safe&&loaded.Reminders[0].Title=="A","Recovered database not readable after restart");
             Assert(Loaded().WeatherCity=="A","Recovered archive settings mismatch");
         }

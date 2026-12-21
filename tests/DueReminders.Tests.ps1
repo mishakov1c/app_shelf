@@ -1806,6 +1806,192 @@ public static class DueReminderTests
         Console.WriteLine("PASS: independent logical field clocks merge offline edits without echoes");
     }
 
+    private static void UpgradeDeleteOutbox()
+    {
+        foreach(string mode in new[]{"old","old-column","old-rename","unsent","edit","published-edit","peer-edit","completed","skipped","normal"})
+        {
+            string folder=Path.Combine(ConfigStore.DirectoryPath,"upgrade-delete-"+mode);
+            Directory.CreateDirectory(folder);
+            string path=Path.Combine(folder,"live.sqlite");
+            DateTime due=DateTime.Today.AddDays(2).AddHours(9);
+            var item=HistoryItem("queued","once",due);
+            item.ExplicitlyActive=true;
+            var initial=new ReminderDocument();
+            initial.Reminders.Add(item);
+            SqliteReminderStore.Create(path,initial);
+            var store=new SqliteReminderStore(path);
+            var cloud=new FakeSyncStore();
+            var client=new ReminderSyncClient(store,cloud);
+            client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder,"before.sqlite")));
+            if(mode!="unsent") client.Synchronize();
+            long rev;
+            var document=store.ReadSnapshot(out rev);
+            if(mode=="old-rename")
+            {
+                document.Reminders[0].Title="Preserved rename";
+                store.Save(document);
+                document=store.ReadSnapshot(out rev);
+            }
+            if(mode=="edit"||mode=="published-edit") document.Reminders[0].Title="Local title";
+            else document.Reminders.Clear();
+            if(mode=="published-edit")
+            {
+                store.Save(document);
+                Assert(client.Synchronize().Uploaded==1,"Local rename not published");
+                document=store.ReadSnapshot(out rev);
+            }
+            document.Reminders.Add(HistoryItem("other","daily",due));
+            store.Save(document);
+            if(mode=="old"||mode=="old-rename"||mode=="unsent"||mode=="old-column")
+            {
+                using(var db=new ReminderSqlConnection(path,2))
+                {
+                    // The legacy writer omits the local column, including on downgrade.
+                    if(mode=="old-column") db.Exec("UPDATE sync_outbox SET reviewed_delete=0;");
+                    else db.Exec("BEGIN IMMEDIATE; ALTER TABLE sync_outbox RENAME TO upgraded; "+
+                        "CREATE TABLE sync_outbox(device_id TEXT NOT NULL,counter INTEGER NOT NULL,collection TEXT NOT NULL,"+
+                        "record_id TEXT NOT NULL,schema_version INTEGER NOT NULL,payload TEXT,PRIMARY KEY(device_id,counter));"+
+                        "INSERT INTO sync_outbox SELECT device_id,counter,collection,record_id,schema_version,payload FROM upgraded;"+
+                        "DROP TABLE upgraded; COMMIT;");
+                }
+            }
+            if(mode=="edit"||mode=="published-edit")
+                cloud.Put(new ReminderSyncEnvelope {Collection="reminders",RecordId=item.Id,DeviceId="phone",
+                    Counter=mode=="edit"?30:2,SchemaVersion=1,Payload=null});
+            if(mode=="peer-edit")
+            {
+                var edited=item.Copy(); edited.Title="Cloud title";
+                cloud.Put(new ReminderSyncEnvelope {Collection="reminders",RecordId=item.Id,DeviceId="phone",
+                    Counter=2,SchemaVersion=1,Payload=ReminderSyncSeries.Project(edited).Encode()});
+            }
+            if(mode=="completed"||mode=="skipped")
+            {
+                var action=new ReminderSlotAction { Id=ReminderStore.OccurrenceId(item,due), Series=item.Id,
+                    Original=item.DueLocal,Effective=mode=="completed"?item.DueLocal:null,State=mode };
+                cloud.Put(new ReminderSyncEnvelope {Collection="reminder_occurrences",RecordId=action.Id,
+                    DeviceId="phone",Counter=30,SchemaVersion=1,Payload=action.Encode()});
+            }
+            store=new SqliteReminderStore(path);
+            client=new ReminderSyncClient(store,cloud);
+            var before=store.ReadPendingChanges(10);
+            var pass=client.Synchronize();
+            if(mode=="normal")
+            {
+                Assert(pass.Uploaded==2&&pass.ConflictCount==0&&!store.HasPendingChanges()&&
+                    cloud.FindObjectForRecord(item.Id,false)!=null,"A checked deletion was blocked");
+                continue;
+            }
+            Assert(pass.Uploaded==1&&pass.ConflictCount==1&&cloud.FindObjectForRecord("other",true)!=null,
+                "A held deletion blocked an unrelated live change or escaped: "+mode);
+            var rows=store.ReadSyncConflicts();
+            Assert(rows.Count==1,"Missing durable conflict "+mode);
+            var conflict=rows[0];
+            store=new SqliteReminderStore(path);
+            client=new ReminderSyncClient(store,cloud);
+            Assert(client.Synchronize().ConflictCount==1&&store.ReadSyncConflicts()[0].Detected==conflict.Detected,
+                "Restart lost the held change "+mode);
+            var pending=store.ReadPendingChanges(10);
+            Assert(pending.Count==before.Count-1&&(pending.Count==0||pending[0].SameEnvelope(before[0])),
+                "Outbox content changed "+mode);
+            if(mode=="edit"||mode=="published-edit")
+            {
+                Assert(store.ReadSnapshot(out rev).Reminders[0].Title=="Local title"&&
+                    client.ResolveSeriesConflict(item.Id,true,conflict.RemoteObject).Status=="resolved"&&
+                    store.ReadSnapshot(out rev).Reminders[0].SyncLocalOnly,"Lost pending local edit");
+                continue;
+            }
+            Assert(cloud.FindObjectForRecord(item.Id,false)==null,"Deletion escaped to cloud "+mode);
+            if(mode=="unsent")
+            {
+                Assert(client.ResolveSeriesConflict(item.Id,false,conflict.RemoteObject).Status=="unsupported"&&
+                    store.ReadPendingChanges(10).Count==2,"Missing cloud version erased an offline operation");
+                continue;
+            }
+            if(mode=="old-rename")
+            {
+                cloud.WriteStatus=503;
+                bool failed=false;
+                try { client.ResolveSeriesConflict(item.Id,false,conflict.RemoteObject); }
+                catch(ReminderWebDavException) { failed=true; }
+                var retained=store.ReadPendingChanges(10);
+                Assert(failed&&retained.Count==1&&retained[0].SameEnvelope(before[0])&&
+                    store.ReadSnapshot(out rev).Reminders.Exists(row=>row.Title=="Preserved rename"),
+                    "Cancelling a deletion dropped an earlier pending rename");
+                cloud.WriteStatus=0;
+                Assert(client.Synchronize().Uploaded==1,"Retained rename was not retried");
+            }
+            else Assert(client.ResolveSeriesConflict(item.Id,false,conflict.RemoteObject).Status=="resolved",
+                "Cannot undo an unverified deletion "+mode);
+            var restored=store.ReadSnapshot(out rev).Reminders.Find(row=>row.Id==item.Id);
+            Assert(restored!=null&&!store.HasPendingChanges()&&cloud.FindObjectForRecord(item.Id,false)==null,
+                "Undo failed to restore the cloud schedule "+mode);
+            if(mode=="peer-edit") Assert(restored.Title=="Cloud title","Concurrent rename was lost");
+            if(mode=="completed"||mode=="skipped")
+                Assert(!restored.Active&&(mode=="completed"?restored.TaskCompleted==true:restored.TaskSkipped),
+                    "Late occurrence was lost or rearmed "+mode);
+        }
+        Console.WriteLine("PASS: durable upgrade holds, independent writes, late actions, local edit and reviewed deletion");
+    }
+
+    private static void RestoreDeliveryCheck()
+    {
+        var due=DateTime.Today.AddMinutes(-1);
+        var initial=new ReminderDocument();
+        var once=HistoryItem("restored","once",due);
+        once.ExplicitlyActive=true;
+        initial.Reminders.Add(once);
+        string folder=Path.Combine(ConfigStore.DirectoryPath,"restore-delivery");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"live.sqlite");
+        SqliteReminderStore.Create(path,initial);
+        var store=new SqliteReminderStore(path);
+        string backup=Path.Combine(folder,"backup.sqlite");
+        store.CreateSnapshot(backup);
+        string warning; bool safe;
+        store.Load(out warning,out safe);
+        store.RestoreSnapshot(backup);
+        store=new SqliteReminderStore(path);
+        var cloud=new FakeSyncStore();
+        var client=new ReminderSyncClient(store,cloud);
+        var deletion=new ReminderSyncEnvelope {Collection="reminders",RecordId=once.Id,DeviceId="phone",
+            Counter=2,SchemaVersion=1,Payload=null};
+        cloud.Put(deletion);
+        Assert(!client.PrepareFirstSync(Path.Combine(folder,"blocked.sqlite")).CanProceed,
+            "First sync accepted a deleted backup reminder");
+        var previous=ReminderStore.SelectBackend(store);
+        try
+        {
+            var docs=Load();
+            Assert(docs.Reminders[0].AwaitingRestoreCheck,"Restore check was lost across restart");
+            var pending=HistoryItem("stale-alert","once",due);
+            pending.Active=false; pending.PendingAlert=true; pending.AwaitingRestoreCheck=true;
+            docs.Reminders.Add(pending);
+            docs.Reminders.Add(HistoryItem("new-offline","once",due));
+            store.Save(docs);
+            var window=Open();
+            try
+            {
+                Check(window);
+                typeof(MainWindow).GetMethod("RecoverUnacknowledgedReminders",Private).Invoke(window,null);
+                Assert(PendingIds(window).Count==1&&PendingIds(window)[0]=="new-offline",
+                    "Restored rows fired or a new offline reminder did not fire");
+            }
+            finally { window.Close(); }
+        }
+        finally { ReminderStore.SelectBackend(previous); }
+        store.Load(out warning,out safe);
+        store.RestoreSnapshot(backup);
+        cloud.Remove(deletion.ObjectName());
+        cloud.Put(new ReminderSyncEnvelope {Collection="reminders",RecordId=once.Id,DeviceId="phone",
+            Counter=1,SchemaVersion=1,Payload=ReminderSyncSeries.Project(once).Encode()});
+        client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder,"live-preview.sqlite")));
+        long rev;
+        Assert(store.ReadSnapshot(out rev).Reminders[0].AwaitingRestoreCheck,"Preview armed a restored row too early");
+        client.Synchronize();
+        Assert(!store.ReadSnapshot(out rev).Reminders[0].AwaitingRestoreCheck,"Confirmed cloud schedule stayed blocked");
+        Console.WriteLine("PASS: restore survives restart, rejected preview and alert recovery, local offline still fires");
+    }
+
     private static void CloudSyncDeleteWins()
     {
         foreach(bool deleteFirst in new[]{true,false})
@@ -3611,6 +3797,8 @@ public static class DueReminderTests
         CloudSyncHealthState();
         CloudDisconnectSafety();
         CloudSyncFieldClocks();
+        UpgradeDeleteOutbox();
+        RestoreDeliveryCheck();
         CloudSyncDeleteWins();
         CloudSyncPocketHubWire();
         CloudSyncCore();
