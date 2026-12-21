@@ -1678,9 +1678,13 @@ public static class DueReminderTests
 
         still.Reminders.Find(delegate(ReminderItem row){return row.Id==a.Id;}).ExcludedSlots=null;
         store.Save(still);
+        Assert(client.Synchronize().ConflictCount==1,"A competing live revision lost its deletion conflict");
+        var decision=store.ReadSyncConflicts()[0];
+        Assert(client.ResolveSeriesConflict(a.Id,false,decision.RemoteObject).Status=="resolved",
+            "Explicit deletion was refused after removing the local exclusions");
         var resolved=client.Synchronize();
         long afterResolved; var resolvedLive=store.ReadSnapshot(out afterResolved);
-        Assert(resolved.ConflictCount==0&&resolved.Applied==1&&
+        Assert(resolved.ConflictCount==0&&resolved.Applied==0&&
             resolvedLive.Reminders.Find(delegate(ReminderItem row){return row.Id==a.Id;})==null,
             "Resolved conflict did not allow explicit remote deletion");
         Console.WriteLine("PASS: per-record conflict isolation, repeated exchange and explicit deletion resolution");
@@ -1808,7 +1812,7 @@ public static class DueReminderTests
 
     private static void UpgradeDeleteOutbox()
     {
-        foreach(string mode in new[]{"old","old-column","old-rename","unsent","edit","published-edit","peer-edit","completed","skipped","normal"})
+        foreach(string mode in new[]{"old","old-column","old-rename","unsent","edit","published-edit","skew","peer-edit","completed","skipped","normal"})
         {
             string folder=Path.Combine(ConfigStore.DirectoryPath,"upgrade-delete-"+mode);
             Directory.CreateDirectory(folder);
@@ -1832,9 +1836,9 @@ public static class DueReminderTests
                 store.Save(document);
                 document=store.ReadSnapshot(out rev);
             }
-            if(mode=="edit"||mode=="published-edit") document.Reminders[0].Title="Local title";
+            if(mode=="edit"||mode=="published-edit"||mode=="skew") document.Reminders[0].Title="Local title";
             else document.Reminders.Clear();
-            if(mode=="published-edit")
+            if(mode=="published-edit"||mode=="skew")
             {
                 store.Save(document);
                 Assert(client.Synchronize().Uploaded==1,"Local rename not published");
@@ -1855,9 +1859,15 @@ public static class DueReminderTests
                         "DROP TABLE upgraded; COMMIT;");
                 }
             }
-            if(mode=="edit"||mode=="published-edit")
+            if(mode=="skew")
+            {
+                var other=item.Copy(); other.Title="Peer title";
                 cloud.Put(new ReminderSyncEnvelope {Collection="reminders",RecordId=item.Id,DeviceId="phone",
-                    Counter=mode=="edit"?30:2,SchemaVersion=1,Payload=null});
+                    Counter=2,SchemaVersion=1,Payload=ReminderSyncSeries.Project(other).Encode()});
+            }
+            if(mode=="edit"||mode=="published-edit"||mode=="skew")
+                cloud.Put(new ReminderSyncEnvelope {Collection="reminders",RecordId=item.Id,DeviceId="phone",
+                    Counter=mode=="published-edit"?2:30,SchemaVersion=1,Payload=null});
             if(mode=="peer-edit")
             {
                 var edited=item.Copy(); edited.Title="Cloud title";
@@ -1893,11 +1903,13 @@ public static class DueReminderTests
             var pending=store.ReadPendingChanges(10);
             Assert(pending.Count==before.Count-1&&(pending.Count==0||pending[0].SameEnvelope(before[0])),
                 "Outbox content changed "+mode);
-            if(mode=="edit"||mode=="published-edit")
+            if(mode=="edit"||mode=="published-edit"||mode=="skew")
             {
                 Assert(store.ReadSnapshot(out rev).Reminders[0].Title=="Local title"&&
                     client.ResolveSeriesConflict(item.Id,true,conflict.RemoteObject).Status=="resolved"&&
                     store.ReadSnapshot(out rev).Reminders[0].SyncLocalOnly,"Lost pending local edit");
+                Assert(client.Synchronize().ConflictCount==0&&store.ReadSnapshot(out rev).Reminders[0].Title=="Local title",
+                    "Replaying a resolved delete lost the kept rename "+mode);
                 continue;
             }
             Assert(cloud.FindObjectForRecord(item.Id,false)==null,"Deletion escaped to cloud "+mode);
@@ -2016,7 +2028,9 @@ public static class DueReminderTests
             var deletion=new ReminderSyncEnvelope { Collection="reminders",RecordId=item.Id,DeviceId="deleting",
                 Counter=20,SchemaVersion=1,Payload=null };
             cloud.Put(deleteFirst?deletion:edit);
-            client.Synchronize();
+            var first=client.Synchronize();
+            if(deleteFirst) Assert(first.ConflictCount==0&&first.Applied==1,
+                "Creation without a local edit blocked ordinary deletion");
             bool staleRejected=false;
             try { store.Save(stale); }
             catch(IOException) { staleRejected=true; }
@@ -3298,11 +3312,16 @@ public static class DueReminderTests
         Assert(onceRow.Title=="Phone title"&&!onceRow.Active&&onceRow.OnceDeliveryConsumed==true&&onceRow.TaskCompleted==true,
             "Remote title edit replayed a delivered one-off reminder");
 
-        // A newer remote tombstone removes the local series explicitly.
+        // A higher counter alone cannot establish that the peer saw the rename.
         var remoteDelete=new ReminderSyncEnvelope { Collection="reminders",RecordId=daily.Id,DeviceId="phone",
             Counter=51,SchemaVersion=1,Payload=null };
         cloud.Put(remoteDelete);
-        client.Synchronize();
+        Assert(client.Synchronize().ConflictCount==1&&
+            store.ReadSnapshot(out ignoredRevision).Reminders.Exists(row=>row.Id==daily.Id&&row.Title=="Local edited title"),
+            "A higher-counter deletion silently discarded a published rename");
+        var deletionConflict=store.ReadSyncConflicts()[0];
+        Assert(client.ResolveSeriesConflict(daily.Id,false,deletionConflict.RemoteObject).Status=="resolved"&&
+            client.Synchronize().ConflictCount==0,"Explicit deletion left a conflict on replay");
         live=store.ReadSnapshot(out ignoredRevision);
         Assert(live.Reminders.Find(delegate(ReminderItem row){ return row.Id==daily.Id; })==null,
             "Remote deletion did not remove the local reminder");

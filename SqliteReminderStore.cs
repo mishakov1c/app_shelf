@@ -3781,10 +3781,18 @@ namespace AppShelf
                     bool changed=false;
                     try
                     {
-                        if(entry.Payload==null&&before.ContainsKey(entry.RecordId)&&
-                            (edits.Contains(entry.RecordId)||(local!=null&&local.Payload!=null&&
-                            local.Counter>=entry.Counter&&journal.AuthoredHere(local))))
-                            throw new ReminderSyncConflictException("delete","Remote deletion conflicts with a pending local edit.");
+                        if(entry.Payload==null&&before.ContainsKey(entry.RecordId))
+                        {
+                            // A higher counter may come from unrelated edits on
+                            // the deleting peer. V1 has no causal base for deletes.
+                            // A lone creation appears twice after adding local,
+                            // so compare revisions, not the size of the group.
+                            bool publishedEdit=local!=null&&local.Payload!=null&&journal.AuthoredHere(local)&&
+                                (local.Counter>=entry.Counter||group.Exists(other=>
+                                    other.Payload!=null&&!other.SameEnvelope(local)));
+                            if(edits.Contains(entry.RecordId)||publishedEdit)
+                                throw new ReminderSyncConflictException("delete","Remote deletion conflicts with a local edit.");
+                        }
                         if(derived)
                         {
                             changed=MergeRemoteSeries(current,entry,result);
