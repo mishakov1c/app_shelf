@@ -126,6 +126,8 @@ public static partial class IndependentAudit
     {
         if (seed)
         {
+            string settings = Path.Combine(ConfigStore.DirectoryPath, "reminders-list-ui.json");
+            if (File.Exists(settings)) File.Delete(settings);
             AppConfig config = new AppConfig { InterfaceLanguage = language, ShowNetwork = false, ShowWeather = false,
                 MinimizeToTray = false, RdpKeepAwake = false };
             if (canvas) { config.GroupingEnabled = true; config.GroupLayoutMode = "canvas"; config.BottomPanelOpacity = 70; }
@@ -190,7 +192,7 @@ public static partial class IndependentAudit
     private static void Case(string name, Action action)
     {
         try { action(); passed++; Console.WriteLine("PASS " + name); }
-        catch (Exception ex) { failed++; Console.WriteLine("FAIL " + name + ": " + ex.Message); }
+        catch (Exception ex) { failed++; Console.WriteLine("FAIL " + name + ": " + ex); }
     }
     private static bool HasTitle(Window window, string title)
     {
@@ -230,16 +232,16 @@ public static partial class IndependentAudit
 
             Call(w, "ToggleBottomModuleWindow", "reminders"); Drain();
             Window list = (Window)Get(w, "_remindersWindow");
-            Click(Button(list, UiLanguage.T("Активные", "Active")));
+            Click(Button(list, UiLanguage.T("Все", "All")));
             StackPanel rows = (StackPanel)Get(w, "_remindersList");
-            Assert(rows.Children.Count == 10 && RepeatIcons(rows).Count == 8, "Unexpected number of recurrence markers");
+            Assert(ManagedCards(rows).Count == 9 && RepeatIcons(rows).Count == 0, "Unexpected number of recurrence markers");
             foreach (double scale in new[] { 1.0, 1.5 })
             {
                 list.Width = (scale == 1 ? 680 : list.MinWidth) * scale;
                 list.Height = 440 * scale;
                 ((FrameworkElement)list.Content).LayoutTransform = new ScaleTransform(scale, scale);
                 Drain(); list.UpdateLayout();
-                foreach (Border card in rows.Children)
+                foreach (Border card in ManagedCards(rows))
                 {
                     List<TextBlock> labels = Controls<TextBlock>(card);
                     TextBlock title = labels.Find(t => t.Text.StartsWith("Audit ", StringComparison.Ordinal));
@@ -251,42 +253,249 @@ public static partial class IndependentAudit
                         "every 3 h · quiet hours 22:00–07:00"), "Hour interval or quiet hours missing");
                     if (item.Repeat == "custom_weekdays") Assert(rule == UiLanguage.T("по дням недели: Пн, Пт",
                         "on weekdays: Mon, Fri"), "Weekday selection missing");
-                    string expected = UiLanguage.T("Повтор: ", "Repeat: ") + rule;
-                    Image icon = icons[0];
-                    var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(icon);
-                    Assert(icons.Count == 1 && icon.Source is DrawingImage && icon.Source.IsFrozen && icon.IsVisible &&
-                        icon.ActualWidth >= 14 && icon.ActualHeight >= 14 && !icon.Focusable && icon.IsHitTestVisible &&
-                        (string)icon.ToolTip == expected && peer != null && peer.GetName() == expected,
-                        "Repeat icon missing or inaccessible: " + item.Id);
-                    TextBlock summary = labels.Find(t => t.Text.Contains(" · " + rule));
-                    Assert(summary != null && summary.TextWrapping == TextWrapping.NoWrap &&
-                        summary.TextTrimming == TextTrimming.CharacterEllipsis &&
+                    string shortName = item.Repeat == "hourly" ? UiLanguage.T("Каждые 3 ч", "Every 3 h") :
+                        item.Repeat == "custom_weekdays" ? UiLanguage.T("Пн, Пт", "Mon, Fri") :
+                        Char.ToUpperInvariant(rule[0]) + rule.Substring(1);
+                    TextBlock summary = labels.Single(t => AutomationProperties.GetAutomationId(t) == "reminder-summary");
+                    Assert(icons.Count == 0 && summary.Text.EndsWith(" · " + shortName) &&
+                        summary.Text.Contains(item.DueLocal.Substring(11, 5)) &&
+                        AutomationProperties.GetName(summary) == summary.Text &&
                         Convert.ToString(card.ToolTip) == summary.Text &&
-                        summary.Text.Contains(item.DueLocal.Substring(11, 5)),
-                        "Compact schedule did not preserve visible text, time and full details");
-                    Rect marker = icon.TransformToAncestor(card).TransformBounds(new Rect(icon.RenderSize));
+                        (item.Repeat != "hourly" || (!summary.Text.Contains("22:00–07:00") &&
+                            !summary.Text.Contains(UiLanguage.T("тихие часы", "quiet hours")) &&
+                            !Convert.ToString(title.ToolTip).Contains("22:00–07:00"))),
+                        "Expected readable schedule for " + item.Id + ", got " + summary.Text);
                     Rect text = summary.TransformToAncestor(card).TransformBounds(new Rect(summary.RenderSize));
-                    Assert(marker.Right <= text.Left && text.Right <= card.ActualWidth && text.Bottom <= card.ActualHeight,
-                        "Repeat icon or label overlapped/clipped");
+                    Assert(text.Right <= card.ActualWidth + .5 && text.Bottom <= card.ActualHeight + .5 &&
+                        summary.TextWrapping == TextWrapping.Wrap, "Schedule overlaps the edge of a row");
                     if (item.Repeat == "hourly" && scale > 1)
-                        Assert(title.ActualHeight > 0 && title.ActualHeight <= title.FontSize * 2 &&
-                            title.TextWrapping == TextWrapping.NoWrap &&
+                        Assert(title.ActualHeight > title.LineHeight && title.ActualHeight <= 2 * title.LineHeight + 1 &&
+                            title.TextWrapping == TextWrapping.Wrap &&
                             title.TextTrimming == TextTrimming.CharacterEllipsis &&
-                            Convert.ToString(title.ToolTip).StartsWith(item.Title + Environment.NewLine, StringComparison.Ordinal),
-                            "Compact long title clipped without an accessible full tooltip");
-                    foreach (Button b in Controls<Button>(card))
-                        Assert(b.TranslatePoint(new Point(), card).X >= text.Right - 0.5, "Schedule overlaps an action");
+                            Convert.ToString(title.ToolTip).StartsWith(item.Title, StringComparison.Ordinal),
+                            "Long title must have two lines and an accessible tooltip");
+                    var favorite = Controls<Button>(card).Single();
+                    Assert(AutomationProperties.GetAutomationId(favorite) == "reminder-favorite" &&
+                        favorite.TranslatePoint(new Point(), card).X + favorite.ActualWidth <= text.Left + .5 &&
+                        Controls<CheckBox>(card).Count == 0, "Favorite overlaps the schedule or row controls duplicated");
                 }
                 ButtonsInside(list);
             }
             Click(Button(list, UiLanguage.T("История", "History")));
             Assert(HasTitle(list, history.Title) && RepeatIcons(rows).Count == 0, "History slot treated as live series");
-            Click(Button(list, UiLanguage.T("Активные", "Active")));
-            Assert(RepeatIcons(rows).Count == 8 && File.ReadAllText(ReminderStore.FilePath) == before,
+            Click(Button(list, UiLanguage.T("Все", "All")));
+            Assert(RepeatIcons(rows).Count == 0 && ManagedCards(rows).Count == 9 && File.ReadAllText(ReminderStore.FilePath) == before,
                 "Rebuilding the list lost markers or changed data");
         }
         finally { w.Close(); }
     }
+    private static List<Border> ManagedCards(DependencyObject rows)
+    {
+        return Controls<Border>(rows).Where(b => AutomationProperties.GetAutomationId(b) == "reminder-row").ToList();
+    }
+    private static MenuItem ManagedAction(Border row, string action)
+    {
+        return row.ContextMenu.Items.OfType<MenuItem>().Single(m =>
+            AutomationProperties.GetAutomationId(m) == "reminder-" + action);
+    }
+    private static void MainListTools(bool dark)
+    {
+        MainWindow w = Open();
+        try
+        {
+            DateTime future = DateTime.Today.AddDays(1).AddHours(8);
+            var first = Item("tea", true, "once", future);
+            first.Title = "Оплатить интернет"; first.Favorite = true;
+            var off = Item("off", false, "daily", future.AddHours(1));
+            off.Title = "Оплатить счёт"; off.ExplicitlyActive = false; off.TaskCompleted = false;
+            var other = Item("other", true, "once", future.AddHours(2));
+            other.Title = "Позвонить";
+            Live(w).Reminders.AddRange(new[] { first, off, other });
+            ReminderStore.Save(Live(w));
+            string snapshot = File.ReadAllText(ReminderStore.FilePath);
+            Call(w, "ShowRemindersWindow");
+            Window list = (Window)Get(w, "_remindersWindow");
+            typeof(MainWindow).GetField("_reminderListDark", Private).SetValue(w, dark);
+            Func<string,Button> find = id => Controls<Button>(list).Single(b =>
+                AutomationProperties.GetAutomationId(b) == "reminder-" + id);
+            Assert(!find("search-open").IsVisible && !find("filter-all").IsVisible,
+                "List controls leaked onto Today");
+            Click(Button(list, "Все"));
+            var rows = (StackPanel)Get(w, "_remindersList");
+            var search = (TextBox)Get(w, "_reminderSearch");
+            Assert(!search.IsVisible && find("search-open").IsVisible && ManagedCards(rows).Count == 3,
+                "Default list must include disabled entries and start with a collapsed search");
+            if (!SystemParameters.HighContrast)
+                Assert((((SolidColorBrush)list.Background).Color.R < 128) == dark, "Incorrect list theme");
+            Assert(!Controls<TextBlock>(rows).Any(x => x.Text.Contains("один раз") || x.Text.Contains("Без повтора")),
+                "One-off schedule noise returned");
+            Click(find("search-open"));
+            Assert(search.IsVisible, "Search did not open");
+            Action<string> filter = key => { Click(find("filter-" + key)); Drain(); };
+            Func<string,string> count = key => Controls<TextBlock>(find("filter-" + key)).Last().Text;
+            search.Text = "ОПЛАТИТЬ"; Drain();
+            Assert(ManagedCards(rows).Count == 2 && !HasTitle(list, other.Title), "Live title search failed");
+            foreach (string key in new[] { "favorites", "disabled" })
+            {
+                filter(key);
+                Assert(ManagedCards(rows).Count == 1 && HasTitle(list, key == "disabled" ? off.Title : first.Title) &&
+                    count("all") == "3" && count("favorites") == "1" && count("disabled") == "1",
+                    "Query changed totals or selected wrong activity: " + key);
+            }
+            filter("all");
+            Assert(ManagedCards(rows).Count == 2 && search.Text == "ОПЛАТИТЬ", "All dropped the query");
+            search.Text = "нет совпадений"; Drain();
+            Assert(!HasTitle(list, first.Title) && !HasTitle(list, off.Title) && !HasTitle(list, other.Title) &&
+                HasTitle(list, "Ничего не найдено"), "Empty results lack feedback");
+            Click(find("search-clear"));
+            Assert(search.Text.Length == 0 && search.IsVisible && ManagedCards(rows).Count == 3, "Clear did not restore rows");
+            list.Width = list.MinWidth; list.Height = 440; Drain();
+            filter("disabled"); ButtonsInside(list);
+            Assert(search.ActualWidth >= 72 && search.IsVisible, "Search unusable at minimum width");
+            Click(find("search-clear"));
+            Assert(!search.IsVisible && find("search-open").IsVisible, "Empty search did not close");
+            Assert(File.ReadAllText(ReminderStore.FilePath) == snapshot, "Filtering changed stored reminders");
+            var disabledCard = ManagedCards(rows).Single();
+            Assert(disabledCard.ContextMenu.Items.Count == 4 && disabledCard.ContextMenu.Items[2] is Separator &&
+                disabledCard.ContextMenu.Items.OfType<MenuItem>().Select(AutomationProperties.GetAutomationId)
+                    .SequenceEqual(new[] { "reminder-edit", "reminder-toggle", "reminder-delete" }),
+                "Main menu must contain only edit, enabled and delete commands in order");
+            var toggle = ManagedAction(disabledCard, "toggle");
+            Assert(toggle.IsEnabled && Convert.ToString(toggle.Header) == "Включить", "Disabled menu cannot enable");
+            toggle.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
+            Assert(ReminderStore.IsReminderEnabled(off) && !HasTitle(list, off.Title) && count("disabled") == "0" &&
+                HasTitle(list, "Нет выключенных напоминаний"), "Menu did not refresh the disabled tab");
+            filter("all");
+            Assert(ManagedCards(rows).Count == 3, "Enabled row did not rejoin active results");
+            filter("favorites");
+            Click(find("favorite"));
+            Assert(!first.Favorite && !HasTitle(list, first.Title) && HasTitle(list, "Нет избранных напоминаний"), "Star did not refresh favorites");
+            string warning; bool writable;
+            var saved = ReminderStore.Load(out warning, out writable);
+            Assert(writable && !saved.Reminders.Single(x => x.Id == first.Id).Favorite &&
+                ReminderStore.IsReminderEnabled(saved.Reminders.Single(x => x.Id == off.Id)),
+                "Changes did not persist in the isolated profile");
+            Click(Button(list, "Сегодня"));
+            Assert(!find("search-open").IsVisible && !find("filter-all").IsVisible && !search.IsVisible,
+                "Leaving the main list did not hide its tools");
+        }
+        finally { w.Close(); }
+    }
+    private static void ManagedListLifecycle()
+    {
+        DateTime previous = Now;
+        MainWindow w = null;
+        try
+        {
+            Now = new DateTime(2026,12,21,23,54,0);
+            w = Open();
+            var doc = Live(w);
+            var due = Item("soon", true, "daily", Now.AddMinutes(2));
+            var off = Item("disabled", false, "once", Now.AddHours(2));
+            off.ExplicitlyActive = false; off.TaskCompleted = false; off.Favorite = true;
+            var done = Item("done", false, "once", Now.AddHours(-3));
+            done.TaskCompleted = true; done.CompletedLocal = ReminderStore.ToValue(Now.AddMinutes(-4));
+            doc.Reminders.AddRange(new[] { off, due, done });
+            for (int i = 0; i < 24; i++)
+            {
+                var sample = Item("future-" + i, true, "once", Now.AddHours(i + 1));
+                sample.Favorite = true;
+                doc.Reminders.Add(sample);
+            }
+            ReminderStore.Save(doc);
+            Call(w, "ShowRemindersWindow"); Drain();
+            var list = (Window)Get(w, "_remindersWindow");
+            Click(Button(list, "Все"));
+            Func<string,Button> tool = key => Controls<Button>(list).Single(x =>
+                AutomationProperties.GetAutomationId(x) == "reminder-" + key);
+            Func<string, Border> card = id => ManagedCards(list).Single(x => Object.Equals(x.Tag, id));
+            Func<string,TextBlock> summary = id => Controls<TextBlock>(card(id)).Single(x =>
+                AutomationProperties.GetAutomationId(x) == "reminder-summary");
+            Assert(summary("soon").Text == "Сегодня, 23:56 · Ежедневно" &&
+                summary("done").Text == "Сегодня, 23:50" && summary("disabled").Text == "22.12.2026, 01:54",
+                "Incorrect completed, active or configured time");
+            Assert(ManagedCards(list).Last().Tag.Equals(done.Id) && !ManagedAction(card(done.Id),"delete").IsEnabled,
+                "Disabled entries must be alphabetical with protected history");
+            var stable = card("future-0");
+            var before = card("soon");
+            Now = Now.AddMinutes(3);
+            Call(w, "RenderManagedReminders", Now); Drain();
+            Assert(Object.ReferenceEquals(stable, card("future-0")) && !Object.ReferenceEquals(before,card("soon")),
+                "Clock refresh rebuilt stable rows or failed to update expired time");
+            var runs = summary("soon").Inlines.OfType<System.Windows.Documents.Run>().ToArray();
+            Assert(runs.Length == 2 && runs[0].Text == "Сегодня, 23:56" && runs[1].Text == " · Ежедневно" &&
+                (SystemParameters.HighContrast || runs[0].Foreground.ToString() != runs[1].Foreground.ToString()),
+                "Only the actual overdue time may be red");
+            Now = Now.AddMinutes(5);
+            Call(w, "RenderManagedReminders", Now); Drain();
+            Assert(summary("soon").Text == "21.12.2026, 23:56 · Ежедневно" &&
+                summary("future-0").Text == "Сегодня, 00:54", "Midnight failed to refresh absolute and relative times");
+            Click(tool("disabled-group"));
+            Assert(!HasTitle(list, off.Title) && ManagedCards(list).Count == 25, "Disabled group did not collapse");
+            Click(tool("filter-favorites"));
+            Assert(ManagedCards(list).Count == 25 && HasTitle(list, off.Title), "Disabled favorite is missing");
+            var scroll = (ScrollViewer)Get(w, "_reminderScroll");
+            list.Height = 440; list.UpdateLayout(); Drain();
+            scroll.ScrollToVerticalOffset(150); Drain(); list.UpdateLayout();
+            double offset = scroll.VerticalOffset;
+            Assert(offset > 0, "List did not scroll");
+            var popup = card("future-4").ContextMenu;
+            popup.PlacementTarget = card("future-4"); popup.IsOpen = true; Drain();
+            doc.Reminders.Single(x => x.Id == "future-4").Title = "Переименовано на другом устройстве";
+            Call(w, "UpdateReminderList"); Drain();
+            Assert(popup.IsOpen && Math.Abs(scroll.VerticalOffset - offset) < 2, "Refresh closed menu or reset scroll");
+            popup.IsOpen = false; Drain();
+            // ContextMenu.Closed follows the native popup's fade-out. Pump WPF
+            // until the queued update has run, with a bounded failure deadline.
+            var timeout = System.Diagnostics.Stopwatch.StartNew();
+            while (!HasTitle(list, "Переименовано на другом устройстве") && timeout.ElapsedMilliseconds < 2500)
+            {
+                var frame = new DispatcherFrame();
+                var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+                tick.Tick += delegate { tick.Stop(); frame.Continue = false; };
+                tick.Start();
+                Dispatcher.PushFrame(frame);
+            }
+            Assert(HasTitle(list, "Переименовано на другом устройстве"), "Deferred refresh ignored a new title");
+            Click(tool("search-open"));
+            var query = (TextBox)Get(w, "_reminderSearch");
+            query.Text = "переименовано"; Drain();
+            Assert(ManagedCards(list).Count == 1, "Filtered cloud title unavailable");
+            int editorCount = 0;
+            modal = delegate(Window editor)
+            {
+                Assert(Controls<TextBox>(editor).Any(x => x.Text == "Переименовано на другом устройстве"),
+                    "Single click opened the wrong reminder");
+                editorCount++;
+                Click(Button(editor, "Отмена"));
+            };
+            var click = new System.Windows.Input.MouseButtonEventArgs(
+                System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left);
+            click.RoutedEvent = UIElement.MouseLeftButtonUpEvent;
+            card("future-4").RaiseEvent(click); Drain();
+            Assert(editorCount == 1 && query.IsVisible && query.Text == "переименовано" &&
+                ManagedCards(list).Count == 1 && Get(w, "_reminderListFilter").ToString() == "Favorites" &&
+                doc.Reminders.Single(x => x.Id == "future-4").Active,
+                "Editor return changed the query, activity or active tab");
+            modal = null;
+            list.Close(); Drain();
+            Call(w,"ShowRemindersWindow"); Drain();
+            list = (Window)Get(w, "_remindersWindow");
+            list.Height = 440; list.UpdateLayout(); Drain();
+            var reopened = (TextBox)Get(w, "_reminderSearch");
+            var restored = (ScrollViewer)Get(w, "_reminderScroll");
+            Assert(!reopened.IsVisible && reopened.Text == "" && !popup.IsOpen &&
+                Get(w, "_reminderListFilter").ToString() == "Favorites" && ManagedCards(list).Count == 25 &&
+                Math.Abs(restored.VerticalOffset - offset) < 2,
+                "Reopen must restore tab and pre-search offset only: " + restored.VerticalOffset + " vs " + offset);
+            Click(tool("filter-all"));
+            Assert(!HasTitle(list, off.Title), "Lost collapsed preference");
+            Click(tool("disabled-group"));
+            Assert(HasTitle(list, off.Title), "Could not show disabled entries again");
+        }
+        finally { modal = null; if (w != null) w.Close(); Now = previous; }
+    }
+
     private static void ReminderAttentionOrder()
     {
         MainWindow w = Open(UiLanguage.English);
@@ -308,11 +517,11 @@ public static partial class IndependentAudit
             Live(w).Reminders.AddRange(new[] { future, disabled, child, done, skipped, snoozed, first });
             Call(w, "ToggleBottomModuleWindow", "reminders"); Drain();
             Window list = (Window)Get(w, "_remindersWindow");
-            Click(Button(list, "Active")); Drain();
+            Click(Button(list, "All")); Drain();
             StackPanel rows = (StackPanel)Get(w, "_remindersList");
             var visible = Controls<TextBlock>(rows).Where(t => t.Text.StartsWith("Audit ", StringComparison.Ordinal))
                 .Select(t => t.Text).ToArray();
-            Assert(visible.SequenceEqual(new[] { first.Title, child.Title, future.Title, snoozed.Title, disabled.Title }),
+            Assert(visible.SequenceEqual(new[] { first.Title, future.Title, snoozed.Title, disabled.Title, done.Title }),
                 "Active must not put future armed rows ahead of fired unfinished rows: " + String.Join(", ", visible));
             Assert(Live(w).Reminders.Find(x => x.Id == future.Id).Favorite && child.ParentId == future.Id,
                 "Presentation changed the favorite or occurrence identity");
@@ -602,10 +811,14 @@ public static partial class IndependentAudit
             Now = Now.AddDays(-1);
             Mark(PlanControl<CheckBox>(list, "check", once.Title));
             Assert(PlanControl<TextBlock>(list, "progress").Text == "2 / 2 · 100%", "Completion total wrong");
-            Click(Button(list, UiLanguage.T("Активные", "Active")));
-            Assert(HasTitle(list, future.Title) && !HasTitle(list, once.Title), "Could not return to the existing list");
+            Click(Button(list, UiLanguage.T("Все", "All")));
+            Assert(HasTitle(list, future.Title) && HasTitle(list, once.Title) &&
+                !ManagedAction(ManagedCards(list).Single(x => Object.Equals(x.Tag, once.Id)), "toggle").IsEnabled,
+                "Completed one-off must remain in the protected disabled group");
             list.Close(); Call(w, "ToggleBottomModuleWindow", "reminders"); Drain();
             list = (Window)Get(w, "_remindersWindow");
+            Assert(ManagedCards(list).Count > 0, "Closing the list forgot the selected section");
+            Click(Button(list, today));
             string warning; bool safe;
             var persisted = ReminderStore.Load(out warning, out safe);
             Assert(safe && persisted.Reminders.Find(x => x.Id == id).Active &&
@@ -1722,18 +1935,20 @@ public static partial class IndependentAudit
                 ((List<string>)Get(w,"_pendingReminderIds")).Count==0,
                 "Another period lost a notification or an overdue/earlier slot was written");
 
-            Click(Button(reminders,UiLanguage.T("Активные","Active")));
+            Click(Button(reminders,UiLanguage.T("Все","All")));
             var activeMenus=Controls<Border>(reminders).Select(x=>x.ContextMenu).Where(x=>x!=null).Distinct().ToList();
-            var activeMenu=activeMenus.Single(x=>x.Items.OfType<MenuItem>().Any(i=>AutomationProperties.GetAutomationId(i)=="plan-skip-day"&&
-                Convert.ToString(i.Header).Contains("09:00")));
+            Assert(!activeMenus.Any(x=>x.Items.OfType<MenuItem>().Any(i=>AutomationProperties.GetAutomationId(i)=="plan-skip-day")),
+                "An occurrence command leaked into list management");
+            Click(Button(reminders,UiLanguage.T("Сегодня","Today")));
+            var activeMenu=SelectedDayPlanMenu(reminders,ReminderStore.OccurrenceId(series,monday.AddHours(9)));
             var activeCommand=SelectedDayCommand(activeMenu);
-            Assert(activeCommand.IsEnabled,"Active does not expose the same command");
+            Assert(activeCommand.IsEnabled,"Today lost its skip command");
             modal=delegate(Window confirm) { Click(Button(confirm,UiLanguage.T("Пропустить","Skip"))); };
             activeCommand.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
             Assert(Controls<CheckBox>(card).Count==1&&Controls<CheckBox>(card).Any(x=>
                 Convert.ToString(x.ToolTip).Contains(earlierToday.Title))&&
                 Live(w).Reminders.Single(x=>x.Id==series.Id).DueLocal.StartsWith("2026-12-15",StringComparison.Ordinal),
-                "Active action must refresh the real Today widget and keep the next day's recurrence");
+                "Today action must refresh the real Today widget and keep the next day's recurrence");
             Click(Button(reminders,UiLanguage.T("Сегодня","Today")));
             Assert(HasTitle(reminders,earlierToday.Title)&&Get(w,"_reminderAlertWindow")==null,
                 "Today did not refresh or the skip replayed an alert");
@@ -1862,7 +2077,7 @@ public static partial class IndependentAudit
             var list = (Window)Get(w, "_remindersWindow");
             Assert(PlanControl<TextBlock>(list, "progress").Text == "2 / 19 · 11%" && !HasTitle(list, "Audit overdue-1"),
                 "Window and widget plans diverged");
-            Click(Button(list, UiLanguage.T("Активные", "Active")));
+            Click(Button(list, UiLanguage.T("Все", "All")));
             Click(WidgetControl<Button>(card, "overdue"));
             Assert(Object.ReferenceEquals(list, Get(w, "_remindersWindow")) && HasTitle(list, "Audit overdue-1") &&
                 HasTitle(list, "Audit overdue-6"), "Overdue command failed to expand a collapsed list");
@@ -2015,7 +2230,8 @@ public static partial class IndependentAudit
                 Assert(time.Text == "23:51" && time.TextAlignment == TextAlignment.Right &&
                     Math.Abs(timeRect.Top - titleRect.Top) < 3 && titleRect.Right <= timeRect.Left + 1 &&
                     Math.Abs(timeRect.Right - firstRow.ActualWidth) <= 2 &&
-                    time.Foreground == FluentUi.Amber && AutomationProperties.GetItemStatus(firstRow) == UiLanguage.T("Просрочено", "Overdue") &&
+                    time.Foreground.ToString() == (SystemParameters.HighContrast ? SystemColors.WindowTextBrush.ToString() : "#FFFFB0AD") &&
+                    firstTitle.Foreground.ToString() == secondTitle.Foreground.ToString() && AutomationProperties.GetItemStatus(firstRow) == UiLanguage.T("Просрочено", "Overdue") &&
                     message.Opacity == 0 && !message.IsHitTestVisible && message.Focusable,
                     "Trailing clock, overdue style or the hidden action was clipped at " + size.Item1);
                 mark.ApplyTemplate(); mark.UpdateLayout();
@@ -2157,8 +2373,11 @@ public static partial class IndependentAudit
             Live(w).Reminders.Add(item); ReminderStore.Save(Live(w));
             Call(w, "ShowRemindersWindow");
             Window list = (Window)Get(w, "_remindersWindow");
-            Click(Button(list, "Активные"));
-            Assert(!HasTitle(list, item.Title), "Completed task visible in active list");
+            Click(Button(list, "Все"));
+            var completedCard = ManagedCards(list).Single();
+            Assert(HasTitle(list, item.Title) && !ManagedAction(completedCard, "toggle").IsEnabled &&
+                !ManagedAction(completedCard, "delete").IsEnabled &&
+                HasTitle(list, "Выполнено · время неизвестно"), "Completed row lost its history protection");
             Click(Button(list, "История"));
             Assert(HasTitle(list, item.Title), "Completed task missing in history");
             Assert((bool)Call(w, "ApplyReminderTaskActions", new ReminderItem[] { item.Copy() }, "restore", DateTime.MinValue),
@@ -2166,7 +2385,7 @@ public static partial class IndependentAudit
             Assert(!HasTitle(list, item.Title), "Restored task remained in history");
             Assert((bool)Call(w, "ApplyReminderTaskActions", new ReminderItem[] { item.Copy() }, "reschedule", Now.AddMinutes(10)),
                 "Reschedule failed");
-            Click(Button(list, "Активные"));
+            Click(Button(list, "Все"));
             Assert(HasTitle(list, item.Title) && Live(w).Reminders.Contains(item) && item.Active, "Active occurrence lost");
         }
         finally { w.Close(); }
@@ -2416,7 +2635,7 @@ public static partial class IndependentAudit
 
             Call(w, "ShowRemindersWindow");
             Window list = (Window)Get(w, "_remindersWindow");
-            var tabs = new[] { "Сегодня", "Неделя", "Активные", "История" };
+            var tabs = new[] { "Сегодня", "Неделя", "Все", "История" };
             var names = new[] { "today", "week", "active", "history" };
             foreach (bool narrow in new[] { false, true })
             {
@@ -2448,14 +2667,11 @@ public static partial class IndependentAudit
                     Picture(visual, list.Background, path, names[index] + (narrow ? "-narrow" : "-wide"));
                     if (!narrow && names[index] == "active")
                     {
-                        Button more = PlanControl<Button>(list, "active-more", favorite.Title);
-                        more.BringIntoView(); Drain();
-                        DependencyObject owner = LogicalTreeHelper.GetParent(more);
-                        while (owner != null && (!(owner is Border) || ((Border)owner).ContextMenu == null))
-                            owner = LogicalTreeHelper.GetParent(owner);
-                        Assert(owner is Border, "Active menu has no owning row");
-                        ContextMenu menu = ((Border)owner).ContextMenu;
-                        Click(more);
+                        Border owner = ManagedCards(list).Single(x => Object.Equals(x.Tag, favorite.Id));
+                        owner.BringIntoView(); Drain();
+                        ContextMenu menu = owner.ContextMenu;
+                        menu.PlacementTarget = owner;
+                        menu.IsOpen = true; Drain();
                         try
                         {
                             menu.UpdateLayout(); Drain();
@@ -2486,7 +2702,7 @@ public static partial class IndependentAudit
             ReminderStore.Save(Live(w)); string before = File.ReadAllText(ReminderStore.FilePath);
             Call(w, "ShowRemindersWindow");
             Window list = (Window)Get(w, "_remindersWindow");
-            Button activeNav = Button(list, "Активные"), historyNav = Button(list, "История");
+            Button activeNav = Button(list, "Все"), historyNav = Button(list, "История");
             Assert(System.Windows.Automation.AutomationProperties.GetItemStatus(Button(list, "Сегодня")) == "Выбрано",
                 "Today must open first");
             CheckReminderPageIndicators(Button(list, "Сегодня"));
@@ -2501,7 +2717,9 @@ public static partial class IndependentAudit
                 activeNav.BorderBrush!=historyNav.BorderBrush,"Active navigation styling");
             Button refresh = Controls<Button>(list).Find(b=>Object.Equals(b.Tag, "ReminderSyncSettingsLink"));
             Assert(refresh!=null && refresh.Content is System.Windows.Shapes.Path &&
-                ((System.Windows.Shapes.Path)refresh.Content).Stroke == FluentUi.Secondary &&
+                ((System.Windows.Shapes.Path)refresh.Content).Stroke.ToString() ==
+                    (SystemParameters.HighContrast ? SystemColors.WindowTextBrush.ToString() :
+                    (bool)Get(w, "_reminderListDark") ? FluentUi.Secondary.ToString() : "#FF44566F") &&
                 System.Windows.Automation.AutomationProperties.GetItemStatus(refresh)=="Облако не подключено" &&
                 refresh.ContextMenu.Items.OfType<MenuItem>().Any(x=>Object.Equals(x.Tag,"ReminderHeaderSyncNow") && !x.IsEnabled),
                 "Compact cloud action unavailable or claiming a disconnected profile is synchronized");
@@ -2509,8 +2727,8 @@ public static partial class IndependentAudit
             WrapPanel actions = (WrapPanel)LogicalTreeHelper.GetParent(refresh);
             Assert(Grid.GetRow(actions)==0,"Wide toolbar should share a row");
             Assert(HasTitle(list, "Audit future") && HasTitle(list, "Audit parent") &&
-                !HasTitle(list, "Audit old") && !HasTitle(list, "Audit skipped"), "Active filter incorrect");
-            Assert(Controls<TextBlock>(list).Single(x => x.Text == "Audit future").Foreground == FluentUi.Foreground,
+                HasTitle(list, "Audit old") && !HasTitle(list, "Audit skipped"), "Active filter incorrect");
+            Assert(Controls<TextBlock>(list).Single(x => x.Text == "Audit future").Foreground.ToString() == list.Foreground.ToString(),
                 "Active row text must use the foreground of the reminder window, even with a light OS theme");
             Click(Button(list, "История"));
             CheckReminderPageIndicators(historyNav);
@@ -2562,7 +2780,7 @@ public static partial class IndependentAudit
             list = (Window)Get(w, "_remindersWindow");
             Assert(System.Windows.Automation.AutomationProperties.GetItemStatus(Button(list, "Сегодня")) == "Выбрано",
                 "Window did not reopen on Today");
-            Click(Button(list, "Активные"));
+            Click(Button(list, "Все"));
             Assert(HasTitle(list, "Audit future") && !HasTitle(list, "Audit skipped"), "Window lost active tasks on reopen");
             Assert(Live(w).Reminders.Count == 4 && File.ReadAllText(ReminderStore.FilePath) == before,
                 "Browsing changed history on disk");
@@ -3710,6 +3928,9 @@ public static partial class IndependentAudit
             Case("Reminder management: capture four real WPF views at wide and narrow sizes and the actual menu",
                 delegate { ReminderManagementEvidence(reminderEvidence); });
         Case("Compact Today and Week: resize, snooze then skip only the selected occurrence", CompactPlanActions);
+        Case("Main list: midnight, keyed refresh, open popup, disabled favorites and restored position", ManagedListLifecycle);
+        Case("Main list: search, filters, toggles, persistence and bounds in light mode", delegate { MainListTools(false); });
+        Case("Main list: search, filters, toggles, persistence and bounds in dark mode", delegate { MainListTools(true); });
         Case("Active reminders sort fired unfinished due dates before upcoming, without changing favorites or identity", ReminderAttentionOrder);
         Case("My Day: projection, rollover, empty versus 0%, quiet time, moved slots and weekday masks", MyDayProjection);
         Case("My Day: Today/Week, completion, undo, isolation and narrow layout (RU)", delegate { MyDay(UiLanguage.Russian); });
@@ -3730,8 +3951,8 @@ public static partial class IndependentAudit
         Case("Reminders widget: actual Add, all sizes, scroll, completion, editor, overdue, reload (EN)", delegate { WidgetDay(UiLanguage.English); });
         Case("Reminders widget: one-line rows, narrow to wide, hover/keyboard and exact occurrence (RU)", delegate { CompactWidgetLayout(UiLanguage.Russian); });
         Case("Reminders widget: one-line rows, narrow to wide, hover/keyboard and exact occurrence (EN)", delegate { CompactWidgetLayout(UiLanguage.English); });
-        Case("recurrence icons: eight rules, quiet time, one-offs and narrow rows (RU)", delegate { RepeatIndicators(UiLanguage.Russian); });
-        Case("recurrence icons: eight rules, quiet time, one-offs and narrow rows (EN)", delegate { RepeatIndicators(UiLanguage.English); });
+        Case("compact schedules without repeat icons: eight rules, quiet time, one-offs and narrow rows (RU)", delegate { RepeatIndicators(UiLanguage.Russian); });
+        Case("compact schedules without repeat icons: eight rules, quiet time, one-offs and narrow rows (EN)", delegate { RepeatIndicators(UiLanguage.English); });
         Case("adaptive panel settings order, visibility and save failure", PanelSettings);
         Case("reminder indicator: count, full tooltip, keyboard and completion (RU, 150%)", delegate { ReminderChipToday(UiLanguage.Russian); });
         Case("reminder indicator: count, full tooltip, keyboard and completion (EN, 150%)", delegate { ReminderChipToday(UiLanguage.English); });

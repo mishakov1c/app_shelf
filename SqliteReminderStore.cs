@@ -3272,8 +3272,25 @@ namespace AppShelf
             foreach(var pair in next)
             {
                 ReminderItem item=pair.Value.Item;
-                if(!String.IsNullOrEmpty(item.ParentId)||ReminderStore.IsTaskClosed(item)||
-                    ReminderSyncSeries.IsLocalOnly(item)) continue;
+                if(!String.IsNullOrEmpty(item.ParentId)||item.SyncLocalOnly) continue;
+                if(ReminderStore.IsTaskClosed(item))
+                {
+                    // A completed one-off doubles as its history row. Change only
+                    // the favorite field of an existing schedule, never project
+                    // the closed row as a new schedule or an occurrence action.
+                    Entry old;
+                    if(!ReminderStore.IsTaskCompleted(item)||!previous.TryGetValue(pair.Key,out old)||
+                        old.Item.Favorite==item.Favorite) continue;
+                    var known=journal.Current("reminders",item.Id);
+                    if(known==null||known.Payload==null) continue;
+                    var schedule=ReminderSyncPayload.DecodeSeries(known);
+                    if(schedule.Repeat!="once"||schedule.Favorite==item.Favorite) continue;
+                    schedule.Favorite=item.Favorite;
+                    schedule.FieldRevisions=null; // Stamp derives the fourth field clock from the previous revision.
+                    journal.RecordLocal("reminders",item.Id,schedule.Encode(),true);
+                    continue;
+                }
+                if(ReminderSyncSeries.IsLocalOnly(item)) continue;
                 string payload;
                 try { payload=ReminderSyncSeries.Project(item).Encode(); }
                 catch(InvalidDataException) { continue; }
@@ -3964,6 +3981,19 @@ namespace AppShelf
             }
         }
 
+        // The completion of a one-off lives on the schedule row itself. Never
+        // project it as a fresh open reminder just to display or keep a conflict.
+        private static string LocalConflictSchedule(ReminderItem local, ReminderSyncEnvelope current)
+        {
+            if(local==null) return null;
+            try { return ReminderSyncSeries.Project(local).Encode(); }
+            catch(InvalidDataException)
+            {
+                return current!=null && local.Repeat=="once" && ReminderStore.HasRecordedOccurrence(local,DateTime.Now)
+                    ? current.Payload : null;
+            }
+        }
+
         private static void AddSeriesConflict(ReminderSqlSyncJournal journal,ReminderDocument document,
             ReminderSyncEnvelope entry,ReminderSyncEnvelope remote,string code)
         {
@@ -3971,12 +4001,9 @@ namespace AppShelf
             ReminderItem local=document.Reminders.Find(delegate(ReminderItem row) {
                 return row.Id==entry.RecordId&&String.IsNullOrEmpty(row.ParentId);
             });
-            string localPayload=null;
-            if(local!=null)
-                try { localPayload=ReminderSyncSeries.Project(local).Encode(); }
-                catch(InvalidDataException) { localPayload=null; }
-            if(kind!="delete"&&localPayload==null) return;
             var current=journal.Current("reminders",entry.RecordId);
+            string localPayload=LocalConflictSchedule(local,current);
+            if(kind!="delete"&&localPayload==null) return;
             string objectName=remote.ObjectName();
             long counter=current==null?0:current.Counter;
             string device=current==null?null:current.DeviceId;
@@ -4077,14 +4104,21 @@ namespace AppShelf
                 ReminderItem local=document.Reminders.Find(delegate(ReminderItem row) {
                     return row.Id==recordId&&String.IsNullOrEmpty(row.ParentId);
                 });
-                string localPayload=null;
-                if(local!=null)
-                {
-                    try { localPayload=ReminderSyncSeries.Project(local).Encode(); }
-                    catch(InvalidDataException) { localPayload=null; }
-                }
+                string localPayload=LocalConflictSchedule(local,current);
                 if(!String.Equals(localPayload,stored.LocalPayload,StringComparison.Ordinal))
                 { db.Exec("COMMIT;"); return "stale"; }
+                // Recheck inside the writer transaction. A delivery or completion
+                // may have arrived since the conflict window was opened.
+                if(!keepLocal)
+                {
+                    DateTime now=DateTime.Now;
+                    foreach(var row in document.Reminders)
+                    {
+                        bool wouldRemove=row.Id==recordId || (mergedPayload==null && row.ParentId==recordId);
+                        if(wouldRemove&&ReminderStore.HasRecordedOccurrence(row,now))
+                        { db.Exec("COMMIT;"); return "history-protected"; }
+                    }
+                }
                 var before=Capture(document,null);
                 if(keepLocal)
                 {
@@ -4098,8 +4132,7 @@ namespace AppShelf
                     }
                     else
                     {
-                        journal.RecordLocal("reminders",recordId,
-                            ReminderSyncSeries.Project(local).Encode(),true,true);
+                        journal.RecordLocal("reminders",recordId,localPayload,true,true);
                     }
                 }
                 else
@@ -4174,6 +4207,7 @@ namespace AppShelf
             foreach(ReminderItem row in document.Reminders)
             {
                 if(row.ParentId==seriesId) return true;
+                if(row.Id==seriesId&&ReminderStore.HasRecordedOccurrence(row,DateTime.Now)) return true;
                 if(row.Id==seriesId&&row.ExcludedSlots!=null&&row.ExcludedSlots.Length!=0) return true;
                 if(row.Id==seriesId&&ReminderSyncSeries.IsLocalOnly(row)) return true;
             }
@@ -4225,7 +4259,8 @@ namespace AppShelf
             if(!String.IsNullOrEmpty(existing.ParentId))
                 throw new ReminderSyncConflictException("occurrence","Remote series conflicts with a local occurrence.");
             bool sameSchedule=SameWireSchedule(existing,candidate);
-            if(!sameSchedule&&(ReminderSyncSeries.IsLocalOnly(existing)||
+            if(!sameSchedule&&(ReminderStore.HasRecordedOccurrence(existing,DateTime.Now)||
+                ReminderSyncSeries.IsLocalOnly(existing)||
                 (existing.ExcludedSlots!=null&&existing.ExcludedSlots.Length!=0)))
                 throw new ReminderSyncConflictException("schedule","Remote schedule change conflicts with local occurrence actions.");
             // Closed history is not part of the series state and must survive a

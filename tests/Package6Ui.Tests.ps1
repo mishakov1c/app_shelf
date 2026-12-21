@@ -5017,7 +5017,7 @@ public static class Package6Tests
                 Call(window, "ShowRemindersWindow");
                 Window reminders = (Window)Get(window, "_remindersWindow");
                 Assert(reminders != null && reminders.IsVisible, "Reminder window not visible");
-                Click(ButtonNamed(reminders, "Активные")); // All 16 records are scheduled after today.
+                Click(ButtonNamed(reminders, "Все")); // All 16 records are scheduled after today.
                 reminders.Width = reminders.MinWidth; reminders.Height = reminders.MinHeight; Drain();
                 List<ScrollViewer> views = Controls<ScrollViewer>(reminders);
                 Assert(views.Count == 1, "Reminders list scroll viewport not found");
@@ -5033,7 +5033,7 @@ public static class Package6Tests
                 Assert(scroll.VerticalOffset > 0, "Reminders scrollbar cannot scroll");
                 ScrollInput(scroll, "Reminders list");
                 Click(ButtonNamed(reminders, "История"));
-                Click(ButtonNamed(reminders, "Активные"));
+                Click(ButtonNamed(reminders, "Все"));
                 scroll.UpdateLayout(); Drain();
                 ScrollInput(scroll, "Reminders list after switching history tab");
                 reminders.Close();

@@ -900,6 +900,19 @@ namespace AppShelf
             return IsTaskCompleted(item) || (item != null && item.TaskSkipped);
         }
 
+        internal static bool HasRecordedOccurrence(ReminderItem item, DateTime now)
+        {
+            if (IsTaskClosed(item) || item.PendingAlert || item.OnceDeliveryConsumed == true ||
+                item.RestoredLocal != null) return true;
+            // A disabled schedule can have a past date without ever having fired.
+            // A detached occurrence may have been acknowledged without completion.
+            DateTime date;
+            if ((item.Snoozed || item.MovedByUser) && TryParse(item.OriginalDueLocal, out date) && date <= now)
+                return true;
+            return !String.IsNullOrEmpty(item.ParentId) &&
+                (!item.Active || !TryParse(item.DueLocal, out date) || date <= now);
+        }
+
         // Advance on the original recurrence cadence, then skip detached slots
         // and prune exclusions older than the new cursor. Bounded by IsValid.
         internal static ReminderItem AfterOccurrence(ReminderItem item, DateTime now)
@@ -1576,8 +1589,8 @@ namespace AppShelf
                 UiLanguage.T("В облаке: ","In the cloud: ")+remote+"\n"+
                 counts+Common(row)+"\n"+
                 (row.SeriesKind=="delete"
-                    ? UiLanguage.T("Принять удаление: напоминание и его история будут удалены на всех устройствах. Оставить здесь: напоминание останется только на этом устройстве и перестанет синхронизироваться.",
-                        "Accept the deletion: the reminder and its history are removed on every device. Keep here: it stays only on this device and stops synchronizing.")
+                    ? UiLanguage.T("Удаление можно принять, если на этом устройстве нет истории срабатываний. «Оставить здесь» сохранит напоминание только на этом устройстве и отключит его синхронизацию.",
+                        "You can accept deletion if this device has no occurrence history. Keep here preserves the reminder on this device only and stops syncing it.")
                     : UiLanguage.T("Принять облачное расписание: незавершённые срабатывания вне нового расписания будут отменены, закрытая история сохранится. Оставить местное: расписание и история останутся, изменение уйдёт на другие устройства.",
                         "Accept the cloud schedule: unfinished occurrences outside the new schedule are cancelled and closed history is kept. Keep local: the schedule and history stay and the change is sent to other devices."));
         }
@@ -1649,6 +1662,19 @@ namespace AppShelf
         private bool _remindersShuttingDown;
         private enum ReminderView { Active, History, Today, Week }
         private ReminderView _reminderView;
+        // "Active" is the existing list of open records, including disabled ones.
+        // Its filters are local to this window and never change the reminder document.
+        private enum ReminderListFilter { All, Favorites, Disabled }
+        private ReminderListFilter _reminderListFilter;
+        private TextBox _reminderSearch;
+        private bool _reminderListDark = true;
+        private bool _reminderDisabledExpanded = true;
+        private double _reminderListOffset;
+        private Action<int, int, int> _updateReminderCounts;
+        private DateTime _reminderListDay, _reminderListNext;
+        private Button _reminderDisabledGroup;
+        private readonly Dictionary<string, ReminderListRow> _reminderRows =
+            new Dictionary<string, ReminderListRow>(StringComparer.Ordinal);
         private bool _showReminderHistory { get { return _reminderView == ReminderView.History; } }
         private DateTime _planToday;
         private DateTime? _planWeek;
@@ -1749,6 +1775,9 @@ namespace AppShelf
             if (_remindersList != null && _planToday != now.Date &&
                 (_reminderView == ReminderView.Today || _reminderView == ReminderView.Week))
                 UpdateReminderList();
+            if (_remindersList != null && _reminderView == ReminderView.Active &&
+                (_reminderListDay != now.Date || now >= _reminderListNext))
+                RenderReminderList();
             if (_widgetPlanDate != now.Date) RefreshReminderWidget();
             // A date boundary or the passage of the next slot can change the
             // footer even if today's persistent snapshot did not need a write.
@@ -2543,6 +2572,12 @@ namespace AppShelf
             internal DateTime Due;
             internal DateTime ShownOn;
             internal bool Overdue;
+            // Overdue identifies a carried one-off. Colour also follows today's
+            // clock and the effective deadline of a moved occurrence.
+            internal bool IsLateAt(DateTime now)
+            {
+                return ReminderAttentionRank(Due, now, Completed, Skipped, Expected.ExplicitlyActive == false) == 0;
+            }
             internal bool Completed { get { return ReminderStore.IsTaskCompleted(Expected); } }
             internal bool Skipped { get { return Expected.TaskSkipped && !Overdue; } }
         }
@@ -3464,9 +3499,11 @@ namespace AppShelf
 
         private bool ConfirmReminderAction(Window owner, string message, string buttonText)
         {
-            Window dialog = NewReminderWindow(UiLanguage.T("Подтверждение", "Confirmation"), 440, 255);
+            bool deleting = buttonText == UiLanguage.T("Удалить", "Delete");
+            Window dialog = NewReminderWindow(UiLanguage.T("Подтверждение", "Confirmation"), deleting ? 480 : 440, deleting ? 350 : 255);
             dialog.Owner = owner ?? this;
             dialog.MinWidth = 390;
+            if (deleting) dialog.MinHeight = 330;
             DockPanel body = new DockPanel { Margin = new Thickness(21) };
             dialog.Content = body;
             WrapPanel actions = new WrapPanel();
@@ -3481,6 +3518,7 @@ namespace AppShelf
             FluentUi.StyleSettingsScroll(promptScroll);
             body.Children.Add(promptScroll);
             Button confirm = ActionButton(buttonText, true);
+            if (deleting) confirm.Background = confirm.BorderBrush = FluentUi.Brush("#FFB0AD");
             confirm.Width = 96;
             confirm.Height = 38;
             confirm.Margin = new Thickness(0, 0, 8, 0);
@@ -3591,6 +3629,185 @@ namespace AppShelf
                 ? UiLanguage.T("Выбрано", "Selected") : String.Empty);
         }
 
+        // View preferences live beside window-sizes.json. No search text, IDs or reminder
+        // contents belong here, in the document or in the sync journal.
+        [DataContract]
+        private sealed class ReminderListPreferences
+        {
+            [DataMember] public string Tab;
+            [DataMember] public bool? Expanded;
+            [DataMember] public double Offset;
+            [DataMember] public bool ReopenList;
+
+            private static string FileName { get { return Path.Combine(ConfigStore.DirectoryPath, "reminders-list-ui.json"); } }
+
+            internal static ReminderListPreferences Load()
+            {
+                try
+                {
+                    if (File.Exists(FileName) && new FileInfo(FileName).Length < 4096)
+                    {
+                        using (var stream = File.OpenRead(FileName))
+                        {
+                            var serializer = new DataContractJsonSerializer(typeof(ReminderListPreferences));
+                            var state = (ReminderListPreferences)serializer.ReadObject(stream);
+                            if (state != null && state.Offset >= 0 && !Double.IsInfinity(state.Offset)) return state;
+                        }
+                    }
+                }
+                catch (Exception error) { ConfigStore.Log(error); }
+                return new ReminderListPreferences();
+            }
+
+            internal void Save()
+            {
+                try
+                {
+                    Directory.CreateDirectory(ConfigStore.DirectoryPath);
+                    string temp = FileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
+                    {
+                        using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                            new DataContractJsonSerializer(typeof(ReminderListPreferences)).WriteObject(file, this);
+                        if (File.Exists(FileName)) File.Replace(temp, FileName, null);
+                        else File.Move(temp, FileName);
+                    }
+                    finally { if (File.Exists(temp)) File.Delete(temp); }
+                }
+                catch (Exception error) { ConfigStore.Log(error); }
+            }
+        }
+
+        private void RefreshReminderFilter()
+        {
+            if (_reminderView != ReminderView.Active || _reminderScroll == null) return;
+            RenderReminderList();
+            _reminderScroll.ScrollToTop();
+        }
+
+        private Action<CloudPalette> AddReminderListTools(DockPanel heading, TextBlock title, WrapPanel filters)
+        {
+            var preferences = ReminderListPreferences.Load();
+            _reminderView = preferences.ReopenList ? ReminderView.Active : ReminderView.Today;
+            _reminderListFilter = preferences.Tab == "Disabled" ? ReminderListFilter.Disabled :
+                preferences.Tab == "Favorites" ? ReminderListFilter.Favorites : ReminderListFilter.All;
+            _reminderDisabledExpanded = preferences.Expanded ?? true;
+            _reminderListOffset = preferences.Offset;
+            _reminderListDark = CloudDarkTheme();
+            string[] names = { UiLanguage.T("Все", "All"), UiLanguage.T("Избранные", "Favorites"),
+                UiLanguage.T("Выключенные", "Disabled") };
+            var tabs = new Button[names.Length];
+            var counts = new TextBlock[names.Length];
+            for (int i = 0; i < names.Length; i++)
+            {
+                var value = (ReminderListFilter)i;
+                Button tab = tabs[i] = ReminderNavigationTab("", indicator: Dock.Bottom);
+                tab.Margin = new Thickness(0, 0, 2, 0);
+                tab.Padding = new Thickness(6, 3, 6, 3);
+                var label = new StackPanel { Orientation = Orientation.Horizontal };
+                label.Children.Add(new TextBlock { Text = names[i], VerticalAlignment = VerticalAlignment.Center });
+                counts[i] = Text("", 12, MutedBrush);
+                counts[i].FontWeight = FontWeights.Normal;
+                counts[i].Margin = new Thickness(5, 0, 0, 0);
+                label.Children.Add(counts[i]);
+                tab.Content = label;
+                System.Windows.Automation.AutomationProperties.SetAutomationId(tab,
+                    "reminder-filter-" + value.ToString().ToLowerInvariant());
+                tab.Click += delegate
+                {
+                    if (_reminderListFilter == value) return;
+                    _reminderListFilter = value;
+                    _reminderListOffset = 0;
+                    RefreshReminderFilter();
+                };
+                filters.Children.Add(tab);
+            }
+            CloudPalette colors = null;
+            _updateReminderCounts = delegate(int total, int favorites, int disabled)
+            {
+                int[] values = { total, favorites, disabled };
+                for (int i = 0; i < tabs.Length; i++)
+                {
+                    bool selected = (int)_reminderListFilter == i;
+                    counts[i].Text = values[i].ToString(CultureInfo.CurrentCulture);
+                    counts[i].Foreground = colors.Secondary;
+                    SetReminderNavigationTab(tabs[i], selected);
+                    tabs[i].Foreground = selected ? colors.Accent : colors.Secondary;
+                    if (selected) tabs[i].BorderBrush = colors.Accent;
+                    System.Windows.Automation.AutomationProperties.SetName(tabs[i], names[i] + " " + counts[i].Text);
+                }
+            };
+            string find = UiLanguage.T("Поиск по названию", "Search by title");
+            Button open = ReminderPlanIcon("search", find, "search");
+            System.Windows.Automation.AutomationProperties.SetAutomationId(open, "reminder-search-open");
+            TextBox search = _reminderSearch = new TextBox { ToolTip = find };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(search, "reminder-search");
+            Button clear = ReminderNavigationTab("");
+            clear.Width = 32;
+            clear.Padding = clear.Margin = clear.BorderThickness = new Thickness(0);
+            clear.Content = FluentUi.MenuGlyph("close");
+            System.Windows.Automation.AutomationProperties.SetAutomationId(clear, "reminder-search-clear");
+            Grid editor = new Grid { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 4, 0) };
+            editor.Children.Add(search);
+            clear.HorizontalAlignment = HorizontalAlignment.Right;
+            editor.Children.Add(clear);
+
+            DockPanel.SetDock(open, Dock.Right);
+            heading.Children.Add(open);
+            heading.Children.Add(title);
+            heading.Children.Add(editor);
+            Action layout = delegate
+            {
+                bool all = _reminderView == ReminderView.Active;
+                bool editing = all && editor.Visibility == Visibility.Visible;
+                filters.Visibility = all ? Visibility.Visible : Visibility.Collapsed;
+                open.Visibility = all && !editing ? Visibility.Visible : Visibility.Collapsed;
+                title.Visibility = editing && heading.ActualWidth < 500 ? Visibility.Collapsed : Visibility.Visible;
+                title.Margin = editing ? new Thickness(0, 0, 14, 0) : new Thickness(0);
+            };
+            heading.SizeChanged += delegate { layout(); };
+            Action<bool> show = delegate(bool visible)
+            {
+                editor.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+                layout();
+                if (visible) search.Focus();
+                else { search.Clear(); open.Focus(); }
+            };
+            open.Click += delegate { show(true); };
+            clear.Click += delegate
+            {
+                if (search.Text.Length == 0) show(false);
+                else { search.Clear(); search.Focus(); }
+            };
+            editor.PreviewKeyDown += delegate(object sender, KeyEventArgs args)
+            {
+                if (args.Key == Key.Escape) { args.Handled = true; show(false); }
+            };
+            Action describeClear = delegate
+            {
+                string label = search.Text.Length == 0 ? UiLanguage.T("Закрыть поиск", "Close search") :
+                    UiLanguage.T("Очистить поиск", "Clear search");
+                clear.ToolTip = label;
+                System.Windows.Automation.AutomationProperties.SetName(clear, label);
+            };
+            describeClear();
+            search.TextChanged += delegate { describeClear(); RefreshReminderFilter(); };
+            return delegate(CloudPalette palette)
+            {
+                colors = palette;
+                if (_reminderView != ReminderView.Active) editor.Visibility = Visibility.Collapsed;
+                else
+                {
+                    if (search.Text.Length != 0) editor.Visibility = Visibility.Visible;
+                    palette.StyleInput(search, find);
+                    search.Padding = new Thickness(9, 4, 32, 4);
+                    ((System.Windows.Shapes.Path)clear.Content).Stroke = palette.Secondary;
+                    open.Content = LucideIcons.Icon("search", 18, palette.Text);
+                }
+                layout();
+            };
+        }
+
         private void ShowRemindersWindow()
         {
             if (_remindersWindow != null)
@@ -3612,8 +3829,10 @@ namespace AppShelf
             root.Children.Add(header);
             TextBlock title = Text(UiLanguage.T("Напоминания", "Reminders"), 23, WhiteBrush);
             title.FontWeight = FontWeights.Bold;
-            header.Children.Add(title);
-            _reminderView = ReminderView.Today;
+            var heading = new DockPanel();
+            header.Children.Add(heading);
+            var filters = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
+            Action<CloudPalette> styleList = AddReminderListTools(heading, title, filters);
             _reminderHistoryFilter = 0;
             _reminderHistoryLimit = 100;
             Grid toolbar = new Grid { Margin = new Thickness(0, 10, 0, 0) };
@@ -3625,7 +3844,8 @@ namespace AppShelf
             WrapPanel tabs = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
             Button todayTab = ReminderNavigationTab(UiLanguage.T("Сегодня", "Today"), indicator: Dock.Bottom);
             Button weekTab = ReminderNavigationTab(UiLanguage.T("Неделя", "Week"), indicator: Dock.Bottom);
-            Button activeTab = ReminderNavigationTab(UiLanguage.T("Активные", "Active"), indicator: Dock.Bottom);
+            Button activeTab = ReminderNavigationTab(UiLanguage.T("Все", "All"), indicator: Dock.Bottom);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(activeTab, "reminder-all");
             Button historyTab = ReminderNavigationTab(UiLanguage.T("История", "History"), indicator: Dock.Bottom);
             foreach (Button tab in new[] { todayTab, weekTab, activeTab, historyTab })
             {
@@ -3651,7 +3871,7 @@ namespace AppShelf
             historyFilter.Items.Add(UiLanguage.T("Пропущенные", "Skipped"));
             historyFilter.SelectedIndex = 0;
             actions.Children.Add(historyFilter);
-            // The reminder window uses the AppShelf palette, not the Windows app theme.
+            // The planning and history views keep their original AppShelf palette.
             var syncPalette = new CloudPalette(true);
             Button sync = ActionButton(String.Empty, false);
             sync.Padding = new Thickness(7, 6, 7, 6);
@@ -3784,21 +4004,47 @@ namespace AppShelf
                 actions.Margin = wrap ? new Thickness(0, 6, 0, 0) : new Thickness(12, 0, 0, 0);
             };
             toolbar.SizeChanged += delegate { arrangeToolbar(); };
+            header.Children.Add(filters);
             Border separator = new Border { Height = 1, Background = StrokeBrush,
                 Margin = new Thickness(0, 8, 0, 0) };
             header.Children.Add(separator);
+            bool viewedList = false;
             Action switchTab = delegate
             {
                 SetReminderNavigationTab(todayTab, _reminderView == ReminderView.Today);
                 SetReminderNavigationTab(weekTab, _reminderView == ReminderView.Week);
                 SetReminderNavigationTab(activeTab, _reminderView == ReminderView.Active);
                 SetReminderNavigationTab(historyTab, _showReminderHistory);
+                bool light = _reminderView == ReminderView.Active && !_reminderListDark;
+                var palette = new CloudPalette(!light);
+                var syncIcon = (System.Windows.Shapes.Path)sync.Content;
+                syncIcon.Stroke = syncIcon.Stroke == syncPalette.Wrong ? palette.Wrong :
+                    syncIcon.Stroke == syncPalette.Accent ? palette.Accent : palette.Secondary;
+                syncPalette = palette;
+                FluentUi.ApplyMenuTheme(syncMenu, palette.Surface, palette.Text, palette.Line,
+                    palette.Secondary, palette.Accent, palette.Hover);
+                // Other tabs use the original window brushes, even if the system
+                // palette changed while the All tab was open.
+                dialog.Background = light ? palette.Back : BackgroundBrush;
+                dialog.Foreground = title.Foreground = light ? palette.Text : WhiteBrush;
+                separator.Background = sync.BorderBrush = light ? palette.Line : StrokeBrush;
+                sync.Background = light ? palette.Surface : TileBrush;
+                add.Background = add.BorderBrush = light ? palette.Accent : AccentBrush;
+                add.Foreground = light ? palette.AccentText : BackgroundBrush;
+                if (light)
+                {
+                    todayTab.Foreground = weekTab.Foreground = historyTab.Foreground = palette.Secondary;
+                    activeTab.BorderBrush = activeTab.Foreground = palette.Accent;
+                }
+                styleList(palette);
+                if (_reminderView == ReminderView.Active) viewedList = true;
                 add.Visibility = _showReminderHistory || _reminderView == ReminderView.Week ?
                     Visibility.Collapsed : Visibility.Visible;
                 historyFilter.Visibility = _showReminderHistory ? Visibility.Visible : Visibility.Collapsed;
                 arrangeToolbar();
                 UpdateReminderList();
-                _reminderScroll.ScrollToTop();
+                if (_reminderView == ReminderView.Active) _reminderScroll.ScrollToVerticalOffset(_reminderListOffset);
+                else _reminderScroll.ScrollToTop();
             };
             _openReminderToday = delegate { _reminderView = ReminderView.Today; switchTab(); };
             todayTab.Click += delegate { _openReminderToday(); };
@@ -3842,10 +4088,25 @@ namespace AppShelf
             _remindersList = new StackPanel { Margin = new Thickness(0, 2, 0, 0) };
             scroll.Content = _remindersList;
             _reminderScroll = scroll;
+            scroll.ScrollChanged += delegate
+            {
+                if (_reminderView == ReminderView.Active && _reminderSearch != null &&
+                    String.IsNullOrWhiteSpace(_reminderSearch.Text))
+                    _reminderListOffset = scroll.VerticalOffset;
+            };
             dialog.Closed += delegate
             {
+                if (viewedList)
+                    new ReminderListPreferences { Tab = _reminderListFilter.ToString(), Expanded = _reminderDisabledExpanded,
+                        Offset = _reminderListOffset, ReopenList = _reminderView == ReminderView.Active }.Save();
+                foreach (var row in _reminderRows.Values) row.Card.ContextMenu.IsOpen = false;
+                _updateReminderCounts = null;
+                _reminderDisabledGroup = null;
+                _reminderRows.Clear();
                 _remindersWindow = null;
                 _remindersList = null;
+                _reminderSearch = null;
+                _reminderListFilter = ReminderListFilter.All;
                 _reminderScroll = null;
                 _weekNavigation = null;
                 _reminderContent = null;
@@ -4409,6 +4670,14 @@ namespace AppShelf
             return more;
         }
 
+        private static readonly Brush LateTimeDark = FluentUi.Brush("#FFB0AD");
+        private static readonly Brush LateTimeLight = FluentUi.Brush("#9B221B");
+
+        private static Brush LateTimeBrush(bool light)
+        {
+            return SystemParameters.HighContrast ? SystemColors.WindowTextBrush : light ? LateTimeLight : LateTimeDark;
+        }
+
         private Border PlanCard(PlanSlot slot)
         {
             string time = slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture);
@@ -4434,13 +4703,14 @@ namespace AppShelf
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
 
             StackPanel clock = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 6, 0) };
-            TextBlock hour = Text(time, 13, slot.Overdue ? FluentUi.Amber : MutedBrush);
+            Brush timeBrush = slot.IsLateAt(DateTime.Now) ? LateTimeBrush(false) : MutedBrush;
+            TextBlock hour = Text(time, 13, timeBrush);
             System.Windows.Automation.AutomationProperties.SetAutomationId(hour, "plan-time");
             System.Windows.Automation.AutomationProperties.SetName(hour, fullTime);
             hour.ToolTip = fullTime;
             clock.Children.Add(hour);
             if (slot.Overdue)
-                clock.Children.Add(Text(slot.Due.ToString("dd.MM.yy", CultureInfo.InvariantCulture), 10, MutedBrush));
+                clock.Children.Add(Text(slot.Due.ToString("dd.MM.yy", CultureInfo.InvariantCulture), 10, timeBrush));
             row.Children.Add(clock);
 
             DockPanel info = new DockPanel { Margin = new Thickness(0, 3, 5, 3), VerticalAlignment = VerticalAlignment.Center };
@@ -4944,9 +5214,20 @@ namespace AppShelf
         private void UpdateReminderList()
         {
             RefreshReminderWidget();
+            RenderReminderList();
+        }
+
+        private void RenderReminderList()
+        {
             if (_remindersList == null || _reminderDocument == null) return;
-            _remindersList.Children.Clear();
             UpdateWeekChrome();
+            if (_reminderView == ReminderView.Active)
+            {
+                RenderManagedReminders(DateTime.Now);
+                return;
+            }
+            _reminderRows.Clear();
+            _remindersList.Children.Clear();
             if (_reminderView == ReminderView.Today || _reminderView == ReminderView.Week)
             {
                 RenderReminderPlan(DateTime.Now.Date);
@@ -4954,42 +5235,32 @@ namespace AppShelf
             }
             List<ReminderItem> reminders = _reminderDocument.Reminders.FindAll(delegate(ReminderItem item)
             {
-                bool closed = ReminderStore.IsTaskClosed(item);
-                if (closed != _showReminderHistory) return false;
-                return !_showReminderHistory || _reminderHistoryFilter == 0 ||
-                    (_reminderHistoryFilter == 1 && !item.TaskSkipped) ||
-                    (_reminderHistoryFilter == 2 && item.TaskSkipped);
+                return ReminderStore.IsTaskClosed(item) && (_reminderHistoryFilter == 0 ||
+                    (_reminderHistoryFilter == 1 && !item.TaskSkipped) || (_reminderHistoryFilter == 2 && item.TaskSkipped));
             });
-            DateTime attentionNow = DateTime.Now;
             reminders.Sort(delegate(ReminderItem x, ReminderItem y)
             {
-                if (_showReminderHistory)
-                {
-                    int order = String.CompareOrdinal(y.DueLocal, x.DueLocal);
-                    return order != 0 ? order : String.CompareOrdinal(x.Id, y.Id);
-                }
-                return CompareActiveReminders(x, y, attentionNow);
+                int order = String.CompareOrdinal(y.DueLocal, x.DueLocal);
+                return order != 0 ? order : String.CompareOrdinal(x.Id, y.Id);
             });
+            var rowPalette = new CloudPalette(true);
             if (reminders.Count == 0)
             {
-                TextBlock none = Text(_showReminderHistory
-                    ? UiLanguage.T("Нет записей истории.", "No history records.")
-                    : UiLanguage.T("Пока нет напоминаний. Нажми «Добавить напоминание».", "No reminders yet. Click Add reminder."), 14, MutedBrush);
+                TextBlock none = Text(UiLanguage.T("Нет записей истории.", "No history records."), 14, MutedBrush);
                 none.Margin = new Thickness(6, 16, 0, 0);
                 _remindersList.Children.Add(none);
             }
             DateTime? previousHistoryDay = null;
             bool previousUnknownDay = false;
-            var rowPalette = new CloudPalette(true);
             var reminderCulture = CultureInfo.GetCultureInfo(UiLanguage.Current);
             int visibleCount = 0;
             foreach (ReminderItem item in reminders)
             {
-                if (_showReminderHistory && visibleCount >= _reminderHistoryLimit) break;
+                if (visibleCount >= _reminderHistoryLimit) break;
                 visibleCount++;
                 DateTime due;
                 bool hasDue = ReminderStore.TryParse(item.DueLocal, out due);
-                if (_showReminderHistory && (hasDue ? previousHistoryDay != due.Date : !previousUnknownDay))
+                if (hasDue ? previousHistoryDay != due.Date : !previousUnknownDay)
                 {
                     TextBlock group = Text(hasDue ? due.ToString("d MMMM yyyy, dddd", reminderCulture) :
                         UiLanguage.T("Дата неизвестна", "Unknown date"), 13, rowPalette.Secondary);
@@ -5006,40 +5277,21 @@ namespace AppShelf
                 {
                     Background = Brushes.Transparent,
                     BorderBrush = rowPalette.Line, BorderThickness = new Thickness(0, 0, 0, 1),
-                    Padding = new Thickness(4, 4, 4, 4), Margin = new Thickness(0, 0, 0, 0),
-                    MinHeight = _showReminderHistory ? 32 : 46
+                    Padding = new Thickness(4),
+                    MinHeight = 32
                 };
                 card.MouseEnter += delegate { card.Background = rowPalette.Hover; };
                 card.MouseLeave += delegate { card.Background = Brushes.Transparent; };
                 _remindersList.Children.Add(card);
                 ReminderItem expected = item.Copy();
                 ContextMenu taskMenu = ReminderPlanMenu();
-                bool isDone = ReminderStore.IsTaskClosed(item);
-                MenuItem taskAction = new MenuItem { Header = isDone
-                    ? UiLanguage.T("Восстановить дело", "Restore task")
-                    : UiLanguage.T("Выполнить дело", "Complete task"), IsEnabled = _remindersCanSave };
+                MenuItem taskAction = new MenuItem { Header = UiLanguage.T("Восстановить дело", "Restore task"),
+                    IsEnabled = _remindersCanSave };
                 taskAction.Click += delegate
                 {
-                    ApplyReminderTaskActions(new ReminderItem[] { expected }, isDone ? "restore" : "complete", DateTime.MinValue);
+                    ApplyReminderTaskActions(new ReminderItem[] { expected }, "restore", DateTime.MinValue);
                 };
                 taskMenu.Items.Add(taskAction);
-                if (!isDone)
-                {
-                    MenuItem skipTask = new MenuItem { Header = UiLanguage.T("Пропустить срабатывание", "Skip occurrence"), IsEnabled = _remindersCanSave };
-                    skipTask.Click += delegate { ApplyReminderTaskActions(new[] { expected }, "skip", DateTime.MinValue); };
-                    taskMenu.Items.Add(skipTask);
-                    MenuItem move = new MenuItem { Header = UiLanguage.T("Перенести срабатывание…", "Reschedule occurrence…"), IsEnabled = _remindersCanSave };
-                    move.Click += delegate { ShowReminderTaskReschedule(expected); };
-                    taskMenu.Items.Add(move);
-                }
-                if (!_showReminderHistory && hasDue)
-                {
-                    PlanSlot detail = new PlanSlot { Expected = expected, Due = due, ShownOn = DateTime.Now.Date };
-                    AddSelectedDaySkipMenuItem(taskMenu,detail);
-                    if (taskMenu.Items.Count > 0) taskMenu.Items.Add(new Separator());
-                    AddPlanMenuItem(taskMenu, "details", UiLanguage.T("Сведения о напоминании", "Reminder details"),
-                        delegate { ShowPlanDetails(detail); });
-                }
                 card.ContextMenu = taskMenu;
                 DockPanel body = new DockPanel { LastChildFill = true };
                 card.Child = body;
@@ -5047,52 +5299,19 @@ namespace AppShelf
                     VerticalAlignment = VerticalAlignment.Center };
                 DockPanel.SetDock(commands, Dock.Right);
                 body.Children.Add(commands);
-                if (!isDone)
-                {
-                    AddActiveReminderActions(commands, taskMenu, item, expected);
-                }
-                string repeat = ReminderStore.RepeatLabel(item);
-                string state = item.TaskSkipped ? UiLanguage.T("Пропущено", "Skipped") :
-                    ReminderStore.IsTaskCompleted(item) ? UiLanguage.T("Выполнено", "Completed") :
-                    item.ExplicitlyActive == false ? UiLanguage.T("Выключено", "Disabled") :
-                    !item.Active ? UiLanguage.T("Сработало, не выполнено", "Fired, not completed") : String.Empty;
+                string state = item.TaskSkipped ? UiLanguage.T("Пропущено", "Skipped") : UiLanguage.T("Выполнено", "Completed");
                 string dateText = hasDue ? due.ToString("dd.MM.yyyy HH:mm", CultureInfo.CurrentCulture) :
                     UiLanguage.T("Дата неизвестна", "Unknown date");
-                string details = dateText + " · " + repeat + (state.Length == 0 ? String.Empty : " · " + state);
+                string details = dateText + " · " + ReminderStore.RepeatLabel(item) + " · " + state;
                 card.ToolTip = details;
                 TextBlock title = Text(item.Title, 14, rowPalette.Text);
                 title.FontWeight = FontWeights.SemiBold;
                 title.TextTrimming = TextTrimming.CharacterEllipsis;
                 title.VerticalAlignment = VerticalAlignment.Center;
                 title.ToolTip = item.Title + Environment.NewLine + details;
-                if (_showReminderHistory)
-                {
-                    BuildCompactReminderHistoryRow(card, body, commands, taskMenu, title, hasDue, due, item, state, rowPalette);
-                }
-                else
-                {
-                    StackPanel info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent };
-                    info.MouseLeftButtonDown += delegate(object sender, System.Windows.Input.MouseButtonEventArgs e)
-                    {
-                        if (e.ClickCount != 2 || !IsActiveReminderSnapshotCurrent(item, expected)) return;
-                        e.Handled = true;
-                        EditReminder(item);
-                    };
-                    body.Children.Add(info);
-                    info.Children.Add(title);
-                    TextBlock summary = Text(details, 11.5, rowPalette.Secondary);
-                    summary.TextTrimming = TextTrimming.CharacterEllipsis;
-                    if (item.Repeat == "once") info.Children.Add(summary);
-                    else
-                    {
-                        DockPanel schedule = new DockPanel();
-                        schedule.Children.Add(ReminderRepeatIcon(repeat));
-                        schedule.Children.Add(summary);
-                        info.Children.Add(schedule);
-                    }
-                }
+                BuildCompactReminderHistoryRow(card, body, commands, taskMenu, title, hasDue, due, item, state, rowPalette);
             }
-            if (_showReminderHistory && visibleCount < reminders.Count)
+            if (visibleCount < reminders.Count)
             {
                 Button more = ActionButton(UiLanguage.T("Показать ещё", "Show more"), false);
                 more.Click += delegate
@@ -5104,13 +5323,6 @@ namespace AppShelf
             }
         }
 
-        private bool IsActiveReminderSnapshotCurrent(ReminderItem item, ReminderItem expected)
-        {
-            return _remindersCanSave && _reminderDocument != null &&
-                _reminderDocument.Reminders.IndexOf(item) >= 0 &&
-                !ReminderStore.IsTaskClosed(item) && item.SameState(expected);
-        }
-
         private MenuItem ActiveReminderMenuItem(string id, string text, Action action)
         {
             MenuItem item = new MenuItem { Header = text, IsEnabled = _remindersCanSave };
@@ -5120,66 +5332,426 @@ namespace AppShelf
             return item;
         }
 
-        private void AddActiveReminderActions(StackPanel commands, ContextMenu menu, ReminderItem item, ReminderItem expected)
+        private sealed class ReminderListRow
         {
-            menu.Items.Insert(0, ActiveReminderMenuItem("reminder-edit", UiLanguage.T("Изменить", "Edit"), delegate
+            internal ReminderItem Root, Shown;
+            internal Border Card;
+            internal string Time;
+            internal bool Overdue, Dark, CanSave, Protected;
+        }
+
+        private static bool ReminderListDisabled(ReminderItem item)
+        {
+            return ReminderStore.IsTaskCompleted(item) || !ReminderStore.IsReminderEnabled(item);
+        }
+
+        private static string ReminderListRepeat(ReminderItem item)
+        {
+            if (item.Repeat == "once") return String.Empty;
+            if (item.Repeat == "hourly")
             {
-                if (IsActiveReminderSnapshotCurrent(item, expected)) EditReminder(item);
-            }));
-            if (ReminderStore.CanChangeReminderEnabled(item))
-            {
-                bool enabled = ReminderStore.IsReminderEnabled(item);
-                menu.Items.Insert(1, ActiveReminderMenuItem("reminder-toggle",
-                    enabled ? UiLanguage.T("Выключить", "Disable") : UiLanguage.T("Включить", "Enable"),
-                    delegate { ChangeReminderEnabled(expected, !enabled); }));
+                int hours = ReminderStore.HourlyInterval(item);
+                return hours == 1 ? UiLanguage.T("Каждый час", "Every hour") :
+                    String.Format(UiLanguage.T("Каждые {0} ч", "Every {0} h"), hours);
             }
-            if (String.IsNullOrEmpty(item.ParentId))
+            if (item.Repeat == "custom_weekdays")
             {
-                Button star = ReminderActionIcon(item.Favorite ? UiLanguage.T("Убрать из избранного", "Unfavorite") :
-                    UiLanguage.T("В избранное", "Favorite"), "M10,1 L13,7 19,8 14.5,12.5 15.5,19 10,16 4.5,19 5.5,12.5 1,8 7,7 Z");
-                System.Windows.Automation.AutomationProperties.SetAutomationId(star, "reminder-favorite");
-                star.IsEnabled = _remindersCanSave;
-                if (item.Favorite) star.Background = new SolidColorBrush(Color.FromRgb(154,108,19));
-                star.Click += delegate {
-                    if (!IsActiveReminderSnapshotCurrent(item, expected)) return;
-                    int index = _reminderDocument.Reminders.IndexOf(item);
-                    var changed = item.Copy();
-                    changed.Favorite = !item.Favorite;
-                    var staged = _reminderDocument.Stage();
-                    staged.Reminders[index] = changed;
-                    if (!SaveReminders(staged)) return;
-                    item.ApplyFrom(changed);
-                    RefreshReminderViewsAfterMutation();
-                };
-                commands.Children.Add(star);
+                int mask = ReminderStore.WeekdayMask(item.Repeat, item.RepeatWeekdays);
+                string[] weekdays = { UiLanguage.T("Пн", "Mon"), UiLanguage.T("Вт", "Tue"),
+                    UiLanguage.T("Ср", "Wed"), UiLanguage.T("Чт", "Thu"), UiLanguage.T("Пт", "Fri"),
+                    UiLanguage.T("Сб", "Sat"), UiLanguage.T("Вс", "Sun") };
+                var days = new List<string>();
+                for (int i = 0; i < weekdays.Length; i++)
+                {
+                    if (mask == (1 << i))
+                        return new[] { UiLanguage.T("По понедельникам", "Mondays"), UiLanguage.T("По вторникам", "Tuesdays"),
+                            UiLanguage.T("По средам", "Wednesdays"), UiLanguage.T("По четвергам", "Thursdays"),
+                            UiLanguage.T("По пятницам", "Fridays"), UiLanguage.T("По субботам", "Saturdays"),
+                            UiLanguage.T("По воскресеньям", "Sundays") }[i];
+                    if ((mask & (1 << i)) != 0) days.Add(weekdays[i]);
+                }
+                return String.Join(", ", days.ToArray());
             }
-            menu.Items.Add(new Separator());
-            menu.Items.Add(ActiveReminderMenuItem("reminder-delete", UiLanguage.T("Удалить", "Delete"), delegate
+            string label = ReminderStore.RepeatLabel(item);
+            return Char.ToUpperInvariant(label[0]) + label.Substring(1);
+        }
+
+        private static string ReminderListTime(ReminderItem root, ReminderItem shown, DateTime now, out DateTime date)
+        {
+            bool completed = ReminderStore.IsTaskCompleted(root);
+            bool disabled = ReminderListDisabled(root);
+            string value = completed ? root.CompletedLocal : disabled ? root.SyncAnchorLocal ?? root.DueLocal : shown.DueLocal;
+            if (!ReminderStore.TryParse(value, out date))
+                return completed ? UiLanguage.T("Выполнено · время неизвестно", "Completed · time unknown") :
+                    UiLanguage.T("Дата неизвестна", "Unknown date");
+            // Only a recurring rule has a configured hour independent of its
+            // next day. A one-off would lose its only scheduled date here.
+            if (disabled && !completed && root.Repeat != "once")
+                return date.ToString("HH:mm", CultureInfo.InvariantCulture);
+            return date.Date == now.Date ? UiLanguage.T("Сегодня, ", "Today, ") + date.ToString("HH:mm", CultureInfo.InvariantCulture)
+                : date.ToString("dd.MM.yyyy, HH:mm", CultureInfo.InvariantCulture);
+        }
+
+        private void RenderManagedReminders(DateTime now)
+        {
+            _reminderListDay = now.Date;
+            _reminderListNext = DateTime.MaxValue;
+            var palette = new CloudPalette(_reminderListDark);
+            string query = _reminderSearch == null ? "" : _reminderSearch.Text.Trim();
+            var open = new List<ReminderItem>();
+            var disabled = new List<ReminderItem>();
+            // One row per schedule. A detached occurrence may be due before its
+            // parent's cursor. Keep its time and status separate from the rule.
+            var nearest = new Dictionary<string, ReminderItem>(StringComparer.Ordinal);
+            var protectedIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in _reminderDocument.Reminders)
             {
-                if (!IsActiveReminderSnapshotCurrent(item, expected)) return;
-                if (!ConfirmReminderAction(_remindersWindow,
-                    UiLanguage.T("Удалить напоминание «", "Delete reminder «") + item.Title + "»?", UiLanguage.T("Удалить", "Delete")) ||
-                    !IsActiveReminderSnapshotCurrent(item, expected)) return;
-                ReminderDocument pending = _reminderDocument.Stage();
-                if (!pending.Reminders.Remove(item) || !SaveReminders(pending)) return;
-                _reminderDocument.Reminders.Remove(item);
-                _dismissedReminderAlertIds.Remove(item.Id);
-                RefreshReminderViewsAfterMutation();
-            }));
-            Button more = ReminderPlanIcon("ellipsis", UiLanguage.T("Действия для ", "Actions for ") + item.Title,
-                "active-more");
-            more.Click += delegate
+                if (ReminderStore.HasRecordedOccurrence(item, now))
+                    protectedIds.Add(String.IsNullOrEmpty(item.ParentId) ? item.Id : item.ParentId);
+                if (String.IsNullOrEmpty(item.ParentId) || ReminderStore.IsTaskClosed(item) ||
+                    item.ExplicitlyActive == false) continue;
+                ReminderItem previous;
+                if (!nearest.TryGetValue(item.ParentId, out previous) || CompareActiveReminders(item, previous, now) < 0)
+                    nearest[item.ParentId] = item;
+            }
+            Func<ReminderItem, ReminderItem> occurrence = delegate(ReminderItem root)
             {
-                menu.PlacementTarget = more;
-                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-                menu.IsOpen = true;
+                ReminderItem child;
+                return nearest.TryGetValue(root.Id, out child) && CompareActiveReminders(child, root, now) < 0 ? child : root;
             };
+            int total = 0, favorites = 0, inactive = 0;
+            foreach (var item in _reminderDocument.Reminders)
+            {
+                if (!String.IsNullOrEmpty(item.ParentId) || item.TaskSkipped) continue;
+                bool off = ReminderListDisabled(item);
+                total++;
+                if (item.Favorite) favorites++;
+                if (off) inactive++;
+                if ((_reminderListFilter == ReminderListFilter.Favorites && !item.Favorite) ||
+                    (_reminderListFilter == ReminderListFilter.Disabled && !off) ||
+                    (query.Length > 0 && item.Title.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) < 0)) continue;
+                (off ? disabled : open).Add(item);
+            }
+            if (_updateReminderCounts != null) _updateReminderCounts(total, favorites, inactive);
+            open.Sort(delegate(ReminderItem a, ReminderItem b)
+            {
+                return CompareActiveReminders(occurrence(a), occurrence(b), now);
+            });
+            disabled.Sort(delegate(ReminderItem a, ReminderItem b)
+            {
+                int order = StringComparer.CurrentCultureIgnoreCase.Compare(a.Title, b.Title);
+                return order == 0 ? String.CompareOrdinal(a.Id, b.Id) : order;
+            });
+            var elements = new List<UIElement>();
+            var current = new Dictionary<string, ReminderListRow>(StringComparer.Ordinal);
+            bool group = disabled.Count > 0 && _reminderListFilter == ReminderListFilter.All;
+            bool expanded = _reminderDisabledExpanded || query.Length > 0;
+            if (group)
+            {
+                if (_reminderDisabledGroup == null)
+                {
+                    _reminderDisabledGroup = ReminderNavigationTab("", true);
+                    _reminderDisabledGroup.Padding = new Thickness(6, 4, 6, 4);
+                    _reminderDisabledGroup.BorderThickness = new Thickness(0);
+                    System.Windows.Automation.AutomationProperties.SetAutomationId(_reminderDisabledGroup, "reminder-disabled-group");
+                    _reminderDisabledGroup.Click += delegate
+                    {
+                        _reminderDisabledExpanded = !_reminderDisabledExpanded;
+                        RenderReminderList();
+                    };
+                }
+                _reminderDisabledGroup.Content = (expanded ? "⌄  " : "›  ") +
+                    UiLanguage.T("Выключенные", "Disabled") + " " + disabled.Count;
+                _reminderDisabledGroup.Foreground = palette.Secondary;
+                _reminderDisabledGroup.IsEnabled = query.Length == 0;
+                System.Windows.Automation.AutomationProperties.SetItemStatus(_reminderDisabledGroup,
+                    expanded ? UiLanguage.T("Развёрнуто", "Expanded") : UiLanguage.T("Свёрнуто", "Collapsed"));
+            }
+            foreach (var section in new[] { open, disabled })
+            {
+                if (section == disabled && group)
+                {
+                    elements.Add(_reminderDisabledGroup);
+                    if (!expanded) break;
+                }
+                foreach (var item in section)
+                {
+                    var shown = section == open ? occurrence(item) : item;
+                    DateTime time;
+                    string label = ReminderListTime(item, shown, now, out time);
+                    bool overdue = section == open && time != DateTime.MinValue && time <= now;
+                    if (section == open && time > now && time < _reminderListNext) _reminderListNext = time;
+                    bool protect = protectedIds.Contains(item.Id);
+                    ReminderListRow row;
+                    if (!_reminderRows.TryGetValue(item.Id, out row) || !row.Root.SameState(item) ||
+                        !row.Shown.SameState(shown) || row.Time != label || row.Overdue != overdue ||
+                        row.Dark != _reminderListDark || row.CanSave != _remindersCanSave || row.Protected != protect)
+                    {
+                        row = new ReminderListRow { Root = item.Copy(), Shown = shown.Copy(), Time = label,
+                            Overdue = overdue, Dark = _reminderListDark, CanSave = _remindersCanSave, Protected = protect };
+                        row.Card = CreateManagedReminder(row, palette);
+                    }
+                    elements.Add(row.Card);
+                    current.Add(item.Id, row);
+                }
+            }
+            if (elements.Count == 0) elements.Add(EmptyReminderList(query.Length != 0, palette));
+
+            // Keep a live popup attached to its original row until the user closes it.
+            // Commands re-check their snapshots, including after cloud replacement.
+            foreach (var row in _reminderRows.Values)
+            {
+                if (!row.Card.ContextMenu.IsOpen) continue;
+                ReminderListRow replacement;
+                if (current.TryGetValue(row.Root.Id, out replacement)) elements.Remove(replacement.Card);
+                int position = _remindersList.Children.IndexOf(row.Card);
+                if (position >= 0) elements.Insert(Math.Min(position, elements.Count), row.Card);
+                current[row.Root.Id] = row;
+            }
+            _reminderRows.Clear();
+            foreach (var pair in current) _reminderRows.Add(pair.Key, pair.Value);
+            var children = _remindersList.Children;
+            var desired = new HashSet<UIElement>(elements);
+            for (int i = children.Count - 1; i >= 0; i--)
+                if (!desired.Contains(children[i])) children.RemoveAt(i);
+            for (int i = 0; i < elements.Count; i++)
+            {
+                if (i < children.Count && children[i] == elements[i]) continue;
+                var owner = elements[i] as Border;
+                if (owner != null && owner.ContextMenu != null && owner.ContextMenu.IsOpen && children.Contains(owner))
+                {
+                    // Move other rows around the popup anchor, never detach the anchor.
+                    while (children[i] != owner) children.RemoveAt(i);
+                    continue;
+                }
+                if (children.Contains(elements[i])) children.Remove(elements[i]);
+                children.Insert(i, elements[i]);
+            }
+        }
+
+        private UIElement EmptyReminderList(bool searching, CloudPalette palette)
+        {
+            bool favorites = _reminderListFilter == ReminderListFilter.Favorites;
+            bool disabled = _reminderListFilter == ReminderListFilter.Disabled;
+            var body = new StackPanel { Margin = new Thickness(6, 28, 6, 0) };
+            var icon = searching ? LucideIcons.Icon("search", 24, palette.Secondary) : favorites
+                ? (FrameworkElement)ReminderListStar(palette.Secondary, false, 24)
+                : LucideIcons.Icon(disabled ? "bell-off" : "bell", 24, palette.Secondary);
+            icon.HorizontalAlignment = HorizontalAlignment.Center;
+            body.Children.Add(icon);
+            var message = Text(searching ? UiLanguage.T("Ничего не найдено", "Nothing found") :
+                favorites ? UiLanguage.T("Нет избранных напоминаний", "No favorite reminders") :
+                disabled ? UiLanguage.T("Нет выключенных напоминаний", "No disabled reminders") :
+                UiLanguage.T("Нет напоминаний", "No reminders"), 14, palette.Secondary);
+            message.Margin = new Thickness(0, 8, 0, 4);
+            message.TextAlignment = TextAlignment.Center;
+            System.Windows.Automation.AutomationProperties.SetAutomationId(message, "reminder-empty");
+            body.Children.Add(message);
+            if (!searching && !disabled)
+            {
+                var hint = Text(favorites ? UiLanguage.T("Нажми на звезду рядом с названием.", "Click the star beside a title.") :
+                    UiLanguage.T("Нажми «Добавить», чтобы создать первое напоминание.", "Click Add to create your first reminder."),
+                    12, palette.Secondary);
+                hint.TextWrapping = TextWrapping.Wrap;
+                hint.TextAlignment = TextAlignment.Center;
+                body.Children.Add(hint);
+            }
+            return body;
+        }
+
+        private static System.Windows.Shapes.Path ReminderListStar(Brush color, bool filled, double size)
+        {
+            return new System.Windows.Shapes.Path {
+                Data = Geometry.Parse("M12,2 L15,8.5 22,9.5 17,14.5 18.2,21.5 12,18 5.8,21.5 7,14.5 2,9.5 9,8.5 Z"),
+                Stroke = color, Fill = filled ? color : Brushes.Transparent, StrokeThickness = 1.5,
+                StrokeLineJoin = PenLineJoin.Round, Stretch = Stretch.Uniform, Width = size, Height = size };
+        }
+
+        private static FrameworkElement ReminderListMarker(ReminderListRow row, CloudPalette palette)
+        {
+            bool completed = ReminderStore.IsTaskCompleted(row.Root);
+            bool moved = row.Shown.MovedByUser;
+            if (!completed && (ReminderListDisabled(row.Root) || (!moved && !row.Shown.Snoozed))) return null;
+            string label = completed ? UiLanguage.T("Выполнено", "Completed") :
+                moved ? UiLanguage.T("Перенесено", "Rescheduled") : UiLanguage.T("Отложено", "Snoozed");
+            var icon = new System.Windows.Shapes.Path {
+                Data = Geometry.Parse(completed ? "M4,12 L9,17 20,6" : moved ?
+                    "M9,20 H5 Q3,20 3,18 V6 Q3,4 5,4 H19 Q21,4 21,6 V10 M7,2 V6 M17,2 V6 M3,9 H21 " +
+                    "M22,17 A5,5 0 1 0 12,17 A5,5 0 1 0 22,17 M17,14 V17 L19,18" :
+                    "M20,13 A8,8 0 1 0 4,13 A8,8 0 1 0 20,13 M12,8 V13 L15,15 M2,6 L6,2 M18,2 L22,6 M7,19 L5,22 M17,19 L19,22"),
+                Stroke = palette.Secondary, StrokeThickness = 1.4, StrokeLineJoin = PenLineJoin.Round,
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+                Stretch = Stretch.Uniform, Width = 14, Height = 14, ToolTip = label,
+                Margin = new Thickness(0, 2, 5, 0), VerticalAlignment = VerticalAlignment.Top };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(icon,
+                completed ? "reminder-completed" : moved ? "reminder-rescheduled" : "reminder-snoozed");
+            System.Windows.Automation.AutomationProperties.SetName(icon, label);
+            return icon;
+        }
+
+        private ReminderItem CurrentReminder(ReminderItem expected)
+        {
+            if (!_remindersCanSave || _reminderDocument == null) return null;
+            var current = _reminderDocument.Reminders.Find(delegate(ReminderItem row) { return row.Id == expected.Id; });
+            return current != null && current.SameState(expected) ? current : null;
+        }
+
+        private void ToggleReminderFavorite(ReminderItem expected)
+        {
+            var item = CurrentReminder(expected);
+            if (item == null) return;
+            var changed = item.Copy();
+            changed.Favorite = !item.Favorite;
+            var staged = _reminderDocument.Stage();
+            staged.Reminders[_reminderDocument.Reminders.IndexOf(item)] = changed;
+            if (!SaveReminders(staged)) return;
+            item.ApplyFrom(changed);
+            RefreshReminderViewsAfterMutation();
+        }
+
+        private void DeleteManagedReminder(ReminderItem expected)
+        {
+            DateTime now = DateTime.Now;
+            if (CurrentReminder(expected) == null || ReminderStore.HasRecordedOccurrence(expected, now)) return;
+            var children = _reminderDocument.Reminders.FindAll(x => x.ParentId == expected.Id);
+            if (children.Exists(x => ReminderStore.HasRecordedOccurrence(x, now))) return;
+            var snapshots = children.ConvertAll(x => x.Copy());
+            if (!ConfirmReminderAction(_remindersWindow,
+                UiLanguage.T("Удалить напоминание «", "Delete reminder «") + expected.Title +
+                UiLanguage.T("»?\n\nРасписание и будущие срабатывания будут удалены на всех синхронизируемых устройствах.\n\nЗдесь нет прошлых срабатываний. Проверьте другие устройства. История на них может быть потеряна.",
+                    "»?\n\nThe schedule and future occurrences will be deleted on all synced devices.\n\nNo past occurrences here. Check your other devices. Their history may be lost."),
+                UiLanguage.T("Удалить", "Delete"))) return;
+            // The modal dialog can run concurrently with a delivery or a cloud refresh.
+            now = DateTime.Now;
+            if (CurrentReminder(expected) == null || ReminderStore.HasRecordedOccurrence(expected, now) ||
+                _reminderDocument.Reminders.FindAll(x => x.ParentId == expected.Id).Count != snapshots.Count ||
+                snapshots.Exists(x => CurrentReminder(x) == null || ReminderStore.HasRecordedOccurrence(x, now))) return;
+            var pending = _reminderDocument.Stage();
+            pending.Reminders.RemoveAll(x => x.Id == expected.Id || x.ParentId == expected.Id);
+            if (!SaveReminders(pending)) return;
+            _reminderDocument.Reminders.RemoveAll(x => x.Id == expected.Id || x.ParentId == expected.Id);
+            _dismissedReminderAlertIds.Remove(expected.Id);
+            foreach (var child in snapshots) _dismissedReminderAlertIds.Remove(child.Id);
+            RefreshReminderViewsAfterMutation();
+        }
+
+        private Border CreateManagedReminder(ReminderListRow row, CloudPalette palette)
+        {
+            ReminderItem expected = row.Root;
+            bool disabled = ReminderListDisabled(expected);
+            bool completed = ReminderStore.IsTaskCompleted(expected);
+            string protection = completed
+                ? UiLanguage.T("Редактирование, включение и удаление недоступны, так как они заменят или удалят запись о выполнении.",
+                    "Editing, enabling or deleting this reminder would replace or remove its completion record.")
+                : UiLanguage.T("Удаление недоступно, так как у напоминания есть прошлые срабатывания.",
+                    "This reminder cannot be deleted because it has past occurrences.");
+            var card = new Border { Tag = expected.Id, Background = Brushes.Transparent, BorderBrush = palette.Line,
+                BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 3, 0, 3),
+                MinHeight = 44, Focusable = true, FocusVisualStyle = FluentUi.FocusVisualStyleFor(palette.Accent, 6),
+                Cursor = completed ? Cursors.Arrow : Cursors.Hand };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(card, "reminder-row");
+            System.Windows.Automation.AutomationProperties.SetName(card, expected.Title);
+            card.MouseEnter += delegate { card.Background = palette.Hover; };
+            card.MouseLeave += delegate { card.Background = Brushes.Transparent; };
+            var body = new DockPanel();
+            card.Child = body;
+            string favorite = expected.Favorite ? UiLanguage.T("Убрать из избранного", "Unfavorite") :
+                UiLanguage.T("В избранное", "Favorite");
+            Button star = ReminderNavigationTab("");
+            star.Padding = star.BorderThickness = new Thickness(0);
+            star.Width = star.Height = 32;
+            star.MinHeight = 32;
+            star.Margin = new Thickness(0, 0, 4, 0);
+            star.ToolTip = favorite;
+            Brush gold = SystemParameters.HighContrast ? palette.Text :
+                row.Dark ? FluentUi.Amber : FluentUi.Brush("#9A6200");
+            star.Content = ReminderListStar(expected.Favorite ? gold : palette.Secondary, expected.Favorite, 15);
+            System.Windows.Automation.AutomationProperties.SetName(star, favorite + ": " + expected.Title);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(star, "reminder-favorite");
+            star.IsEnabled = row.CanSave;
+            star.Click += delegate { ToggleReminderFavorite(expected); };
+            body.Children.Add(star);
+
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent };
+            body.Children.Add(info);
+            var title = Text(expected.Title, 14, disabled ? palette.Secondary : palette.Text);
+            title.FontWeight = disabled ? FontWeights.Normal : FontWeights.SemiBold;
+            title.TextWrapping = TextWrapping.Wrap;
+            title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            title.LineHeight = 19;
+            title.MaxHeight = 2 * title.LineHeight;
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            title.ToolTip = completed ? expected.Title + Environment.NewLine + protection : expected.Title;
+            System.Windows.Automation.AutomationProperties.SetAutomationId(title, "reminder-title");
+            info.Children.Add(title);
+            var schedule = new DockPanel();
+            var marker = ReminderListMarker(row, palette);
+            if (marker != null) schedule.Children.Add(marker);
+            string repeat = ReminderListRepeat(expected);
+            string details = row.Time + (repeat.Length == 0 ? "" : " · " + repeat);
+            var summary = Text(details, 12, palette.Secondary);
+            summary.TextWrapping = TextWrapping.Wrap;
+            if (row.Overdue)
+            {
+                if (repeat.Length == 0) summary.Foreground = palette.Wrong;
+                else
+                {
+                    summary.Inlines.Clear();
+                    summary.Inlines.Add(new System.Windows.Documents.Run(row.Time) { Foreground = palette.Wrong });
+                    summary.Inlines.Add(new System.Windows.Documents.Run(" · " + repeat) { Foreground = palette.Secondary });
+                }
+            }
+            System.Windows.Automation.AutomationProperties.SetAutomationId(summary, "reminder-summary");
+            System.Windows.Automation.AutomationProperties.SetName(summary, details);
+            schedule.Children.Add(summary);
+            info.Children.Add(schedule);
+            card.ToolTip = completed ? protection : details;
+
+            Action edit = delegate
+            {
+                var live = CurrentReminder(expected);
+                if (live != null && !ReminderStore.IsTaskClosed(live)) EditReminder(live);
+            };
+            card.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
+            {
+                if (star.IsMouseOver || e.Handled) return;
+                e.Handled = true;
+                edit();
+            };
+            card.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (card.IsKeyboardFocused && e.Key == Key.Enter) { e.Handled = true; edit(); }
+            };
+            var menu = new ContextMenu();
+            FluentUi.ApplyMenuTheme(menu, palette.Surface, palette.Text, palette.Line,
+                palette.Secondary, palette.Accent, palette.Hover);
+            card.ContextMenu = menu;
+            var editAction = ActiveReminderMenuItem("reminder-edit", UiLanguage.T("Редактировать", "Edit"), edit);
+            var toggle = ActiveReminderMenuItem("reminder-toggle", disabled ?
+                UiLanguage.T("Включить", "Enable") : UiLanguage.T("Выключить", "Disable"),
+                delegate { if (!completed) ChangeReminderEnabled(expected, disabled); });
+            var remove = ActiveReminderMenuItem("reminder-delete", UiLanguage.T("Удалить", "Delete"),
+                delegate { if (!row.Protected) DeleteManagedReminder(expected); });
+            remove.Foreground = palette.Wrong;
+            foreach (var command in new[] { editAction, toggle, remove })
+            {
+                if (!completed && !(command == remove && row.Protected)) continue;
+                command.IsEnabled = false;
+                command.ToolTip = protection;
+                ToolTipService.SetShowOnDisabled(command, true);
+            }
+            menu.Items.Add(editAction);
+            menu.Items.Add(toggle);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(remove);
             menu.Closed += delegate
             {
-                menu.ClearValue(ContextMenu.PlacementTargetProperty);
-                menu.ClearValue(ContextMenu.PlacementProperty);
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (_reminderView == ReminderView.Active && _remindersList != null) RenderReminderList();
+                }));
             };
-            commands.Children.Add(more);
+            return card;
         }
 
         private void BuildCompactReminderHistoryRow(Border row, DockPanel body, StackPanel commands,
@@ -5894,6 +6466,9 @@ namespace AppShelf
                                 : UiLanguage.T("Принят облачный вариант. ", "The cloud variant is applied. ")) +
                             UiLanguage.T("Получено: ", "Received: ") + (result.Pass == null ? 0 : result.Pass.Applied) +
                             UiLanguage.T(", отправлено: ", ", uploaded: ") + (result.Pass == null ? 0 : result.Pass.Uploaded) + ".";
+                    else if (result.Status == "history-protected")
+                        text = UiLanguage.T("Облачное изменение затронет историю срабатываний на этом устройстве. Выберите местный вариант или решите позже.",
+                            "The cloud change would remove local occurrence history. Keep the local version or decide later.");
                     else if (result.Status == "unsupported")
                         text = UiLanguage.T("Это изменение нельзя сохранить местным. Примите облачный вариант.",
                             "This change cannot be kept locally. Accept the cloud variant.");

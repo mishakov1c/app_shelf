@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.37.0.0")]
 [assembly: AssemblyFileVersion("2.37.0.0")]
-[assembly: AssemblyInformationalVersion("2.37.0-beta.5")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.37.0-beta.5")]
+[assembly: AssemblyInformationalVersion("2.37.0-beta.6")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.37.0-beta.6")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Исправлено отображение миниатюр в галерее фонов. Встроенные и добавленные изображения снова заполняют плитки, а галочка выбора отображается в правом верхнем углу.")]
+    "В напоминаниях появились поиск по названию и вкладки со счётчиками. Нажмите строку для правки, звезду для избранного. Удаление с риском потери истории и повторное включение выполненных разовых дел ограничены. Перед удалением обновите оба приложения на всех устройствах.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Fixed thumbnails in the background gallery. Built-in and custom images fill their tiles again, with the selection checkmark in the upper-right corner.")]
+    "Search reminders by title and filter by tabs with counts. Click a row to edit or the star to favorite it. Deletion that could erase history and reactivating completed one-time reminders are restricted. Update both apps on every device before deleting reminders.")]

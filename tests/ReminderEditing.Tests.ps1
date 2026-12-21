@@ -313,14 +313,10 @@ public static class ReminderEditingTests
             Call(window, "UpdateReminderList");
             StackPanel list = (StackPanel)Get(window, "_remindersList");
             Border row = (Border)list.Children[0];
-            StackPanel commands = (StackPanel)((DockPanel)row.Child).Children[0];
-            Button more = commands.Children[commands.Children.Count-1] as Button;
-            Assert(more != null && System.Windows.Automation.AutomationProperties.GetAutomationId(more) ==
-                "plan-active-more" && more.Width == more.Height,
-                "Active row is missing the compact square More button");
-            Assert(commands.Children.Count <= 2 && !Controls<Button>(row).Exists(delegate(Button button) {
-                return System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "reminder-delete";
-            }), "Active row still exposes inline destructive controls");
+            List<Button> actions = Controls<Button>(row);
+            Assert(row.ContextMenu != null && actions.Count == 1 &&
+                System.Windows.Automation.AutomationProperties.GetAutomationId(actions[0]) == "reminder-favorite" &&
+                Controls<CheckBox>(row).Count == 0, "Only the favorite action should appear inline on desktop");
             MenuItem remove = null;
             foreach (object child in row.ContextMenu.Items)
             {

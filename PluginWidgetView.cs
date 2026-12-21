@@ -2420,7 +2420,7 @@ namespace AppShelf
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
                 AutomationProperties.SetAutomationId(row, "reminder-widget-row");
                 string time = slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture);
-                bool late = slot.Due <= now;
+                bool late = slot.IsLateAt(now);
                 string description = time + " · " + slot.Expected.Title;
                 string lateStatus = late ? UiLanguage.T("Просрочено", "Overdue") : "";
                 AutomationProperties.SetName(row, description);
@@ -2448,7 +2448,7 @@ namespace AppShelf
                 };
                 row.Children.Add(mark);
 
-                TextBlock title = Text(RowTitle(slot.Expected.Title), 13, late ? FluentUi.Amber : WhiteBrush);
+                TextBlock title = Text(RowTitle(slot.Expected.Title), 13, WhiteBrush);
                 title.TextWrapping = TextWrapping.NoWrap;
                 title.TextTrimming = TextTrimming.CharacterEllipsis;
                 title.Margin = new Thickness(2, 0, 1, 0);
@@ -2467,7 +2467,7 @@ namespace AppShelf
                 AutomationProperties.SetName(title, slot.Expected.Title);
                 Grid.SetColumn(title, 1);
                 row.Children.Add(title);
-                TextBlock clock = Text(time, 11, late ? FluentUi.Amber : QuietTime);
+                TextBlock clock = Text(time, 11, late ? LateTimeBrush(false) : QuietTime);
                 clock.TextAlignment = TextAlignment.Right;
                 clock.Margin = new Thickness(0, 0, 1, 0);
                 Grid.SetColumn(clock, 3);
@@ -5001,7 +5001,7 @@ namespace AppShelf
                 taskProgress.ColumnDefinitions[1].Width = new GridLength(Math.Max(day.Slots.Count - day.Completed, day.Slots.Count == 0 ? 1 : 0), GridUnitType.Star);
                 var open = day.Slots.FindAll(x => !x.Completed && !x.Skipped);
                 string key = home._remindersCanSave + "|" + String.Join("|", open.ConvertAll(x => ReminderWidgetEntryId(x) +
-                    ":" + x.Due.Ticks + ":" + (x.Expected.Title ?? "").Length + ":" + x.Expected.Title));
+                    ":" + x.Due.Ticks + ":" + x.IsLateAt(now) + ":" + (x.Expected.Title ?? "").Length + ":" + x.Expected.Title));
                 if (key == snapshot) return;
                 snapshot = key; tasks.Children.Clear();
                 if (open.Count == 0) tasks.Children.Add(Text(UiLanguage.T("На сегодня дел нет", "Nothing left today"), 12, muted));
@@ -5023,7 +5023,8 @@ namespace AppShelf
                         home.UpdateFloatingShelves("today");
                     };
                     DockPanel.SetDock(mark, Dock.Left); row.Children.Add(mark);
-                    var time = Text(slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture), 11, muted);
+                    var time = Text(slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture), 11,
+                        slot.IsLateAt(now) ? LateTimeBrush(light) : muted);
                     DockPanel.SetDock(time, Dock.Right); row.Children.Add(time);
                     var title = BaseButton(label, delegate { home.OpenReminderWidgetOccurrence(slot); });
                     title.Template = FlatReminderLink(false);

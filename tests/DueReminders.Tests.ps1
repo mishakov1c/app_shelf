@@ -2756,14 +2756,127 @@ public static class DueReminderTests
         Assert(acceptDeleteRow.SeriesKind=="delete"&&
             acceptDeleteRow.RemoteObject==acceptDeleteCloud.FindObjectForRecord("book",false),
             "Higher counter picked a live edit instead of the cloud deletion");
-        Assert(acceptDeleteClient.ResolveSeriesConflict("book",false,acceptDeleteRow.RemoteObject).Status=="resolved",
-            "Accept deletion decision failed");
+        Assert(acceptDeleteClient.ResolveSeriesConflict("book",false,acceptDeleteRow.RemoteObject).Status=="history-protected",
+            "Explicit cloud deletion would erase recorded history");
         long goneRevision;
         var gone=acceptDeleteStore.ReadSnapshot(out goneRevision);
-        Assert(gone.Reminders.Find(delegate(ReminderItem row){return row.Id=="book";})==null&&
-            gone.Reminders.Find(delegate(ReminderItem row){return row.ParentId=="book";})==null,
-            "Accepted deletion left the series or its history");
+        Assert(gone.Reminders.Exists(row=>row.Id=="book")&&gone.Reminders.Exists(row=>row.SameState(goneClosed))&&
+            gone.Reminders.Exists(row=>row.Id==gonePending.Id)&&acceptDeleteStore.ReadSyncConflicts().Count==1,
+            "Declined deletion lost the series, pending occurrence, history or conflict");
+        Assert(acceptDeleteClient.ResolveSeriesConflict("book",true,acceptDeleteRow.RemoteObject).Status=="resolved",
+            "History protection blocked the explicit keep-local decision");
+        // Only an unconsumed future exception. This conflict is still safe to accept.
+        string safeFolder=Path.Combine(ConfigStore.DirectoryPath,"series-delete-future-only");
+        Directory.CreateDirectory(safeFolder);
+        string safePath=Path.Combine(safeFolder,"live.sqlite");
+        ReminderItem safeBook,safeClosed,safePending;
+        var safeDoc=SeriesConflictDocument(DateTime.Today.AddDays(7).AddHours(8),out safeBook,out safeClosed,out safePending);
+        safeDoc.Reminders.Remove(safeClosed);
+        SqliteReminderStore.Create(safePath,safeDoc);
+        var safeStore=new SqliteReminderStore(safePath);
+        var safeCloud=new FakeSyncStore();
+        var safeClient=new ReminderSyncClient(safeStore,safeCloud);
+        safeClient.ConfirmFirstSync(safeClient.PrepareFirstSync(Path.Combine(safeFolder,"before.sqlite")));
+        safeClient.Synchronize();
+        safeCloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId="book",DeviceId="phone",
+            Counter=300,SchemaVersion=1,Payload=null });
+        Assert(safeClient.Synchronize().ConflictCount==1,"Future exception should require an explicit decision");
+        var safeConflict=safeStore.ReadSyncConflicts()[0];
+        Assert(safeClient.ResolveSeriesConflict("book",false,safeConflict.RemoteObject).Status=="resolved"&&
+            safeStore.ReadSnapshot(out goneRevision).Reminders.Count==0,"Safe deletion left a dangling exception");
+        safeCloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId="book",DeviceId="tablet",
+            Counter=999,SchemaVersion=1,Payload=ReminderSyncSeries.Project(safeBook).Encode() });
+        safeClient.Synchronize();
+        Assert(safeStore.ReadSnapshot(out goneRevision).Reminders.Count==0,"Replayed schedule resurrected deleted series");
         Console.WriteLine("PASS: series conflicts keep or accept schedules and deletions without silent loss");
+    }
+
+    private static void ProtectedOneOffConflicts()
+    {
+        foreach(bool completed in new[]{true,false})
+        foreach(bool deletion in new[]{true,false})
+        {
+            string folder=Path.Combine(ConfigStore.DirectoryPath,"one-off-history-"+completed+"-"+deletion);
+            Directory.CreateDirectory(folder);
+            string path=Path.Combine(folder,"live.sqlite");
+            var date=DateTime.Today.AddDays(-1).AddHours(8);
+            var initial=new ReminderDocument();
+            var once=HistoryItem("once-history","once",date);
+            once.ExplicitlyActive=true;
+            once.Favorite=deletion;
+            initial.Reminders.Add(once);
+            SqliteReminderStore.Create(path,initial);
+            var store=new SqliteReminderStore(path);
+            var cloud=new FakeSyncStore();
+            var client=new ReminderSyncClient(store,cloud);
+            client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder,"before.sqlite")));
+            client.Synchronize();
+            long revision;
+            var document=store.ReadSnapshot(out revision);
+            var local=document.Reminders[0];
+            local.Active=false;
+            local.OnceDeliveryConsumed=true;
+            local.TaskCompleted=completed;
+            local.OriginalDueLocal=local.SyncAnchorLocal=local.DueLocal;
+            if(completed) local.CompletedLocal=ReminderStore.ToValue(date.AddMinutes(8));
+            store.Save(document);
+            client.Synchronize();
+            var previous=store.ReadSnapshot(out revision).Reminders[0].Copy();
+            Assert(previous.Favorite==deletion&&previous.CompletedLocal==local.CompletedLocal&&previous.TaskCompleted==completed,
+                "A completed or delivered one-off lost its original metadata");
+            if(completed)
+            {
+                string slot=ReminderStore.OccurrenceId(once,date);
+                var priorSlot=CurrentJournalRecord(path,"reminder_occurrences",slot);
+                var priorSchedule=ReminderSyncPayload.DecodeSeries(CurrentJournalRecord(path,"reminders",once.Id));
+                Assert(priorSlot!=null,"Completion was not synchronized before changing the star");
+                var starred=store.ReadSnapshot(out revision);
+                starred.Reminders[0].Favorite=!deletion;
+                store.Save(starred);
+                var queued=store.ReadPendingChanges(10);
+                Assert(queued.Count==1&&queued[0].Collection=="reminders"&&queued[0].Payload!=null,
+                    "Changing the star on a completed reminder should queue only a schedule field edit");
+                var nextSchedule=ReminderSyncPayload.DecodeSeries(queued[0]);
+                Assert(nextSchedule.Favorite!=deletion&&nextSchedule.Active==priorSchedule.Active&&
+                    nextSchedule.DueLocal==priorSchedule.DueLocal&&nextSchedule.Title==priorSchedule.Title,
+                    "Favorite changed the original schedule");
+                Assert(client.Synchronize().Uploaded==1&&
+                    CurrentJournalRecord(path,"reminder_occurrences",slot).SameEnvelope(priorSlot),
+                    "Favorite replayed the completion or created an occurrence");
+                previous=store.ReadSnapshot(out revision).Reminders[0].Copy();
+                Assert(previous.Favorite!=deletion&&!previous.Active&&previous.TaskCompleted==true&&
+                    previous.CompletedLocal==local.CompletedLocal,"Changing the star rearmed a completed reminder");
+            }
+            var replacement=HistoryItem(once.Id,"once",date.AddDays(5));
+            var remote=new ReminderSyncEnvelope { Collection="reminders",RecordId=once.Id,DeviceId="phone",
+                Counter=300,SchemaVersion=1,Payload=deletion?null:ReminderSyncSeries.Project(replacement).Encode() };
+            cloud.Put(remote);
+            Assert(client.Synchronize().ConflictCount==1&&store.ReadSyncConflicts().Count==1,
+                "Missing conflict for a delivered root with no child");
+            var conflict=store.ReadSyncConflicts()[0];
+            Assert(conflict.SeriesKind==(deletion?"delete":"schedule")&&
+                store.ReadSnapshot(out revision).Reminders[0].SameState(previous),"Incoming revision replaced delivery history");
+            Assert(client.ResolveSeriesConflict(once.Id,false,conflict.RemoteObject).Status=="history-protected"&&
+                store.ReadSnapshot(out revision).Reminders[0].SameState(previous),"Forced resolution removed the one-off history");
+            Assert(client.ResolveSeriesConflict(once.Id,true,conflict.RemoteObject).Status=="resolved",
+                "Keep-local resolution failed for delivered root");
+            cloud.Put(remote);
+            Assert(client.Synchronize().ConflictCount==0,"An old cloud object reopened a resolved conflict");
+            var kept=store.ReadSnapshot(out revision).Reminders[0];
+            Assert(kept.SyncLocalOnly==deletion&&kept.Favorite==previous.Favorite&&!kept.Active&&kept.TaskCompleted==completed&&
+                kept.DueLocal==once.DueLocal&&kept.CompletedLocal==previous.CompletedLocal,
+                "Old replay rearmed or overwrote the local one-off");
+            if(deletion && completed)
+            {
+                var keptDocument=store.ReadSnapshot(out revision);
+                keptDocument.Reminders[0].Favorite=!kept.Favorite;
+                store.Save(keptDocument);
+                Assert(client.Synchronize().Uploaded==0&&CurrentJournalRecord(path,"reminders",once.Id).Payload==null&&
+                    !store.ReadSnapshot(out revision).Reminders[0].Active,
+                    "A local favorite after an accepted tombstone recreated the deleted cloud reminder");
+            }
+        }
+        Console.WriteLine("PASS: delivered and completed one-offs survive deletion, rescheduling and replay");
     }
 
     private static void CloudSyncOccurrenceHistory()
@@ -3493,6 +3606,7 @@ public static class DueReminderTests
         CloudActionCausality();
         CloudActionCausalityBenchmark();
         CloudSeriesConflicts();
+        ProtectedOneOffConflicts();
         CloudScheduleWithPendingTitle();
         CloudSyncHealthState();
         CloudDisconnectSafety();
