@@ -27,7 +27,7 @@ for /d %%D in ("%~dp0samples\*") do (
   if exist "%%~fD\plugin.json" if exist "%%~fD\Build.ps1" (
     set "FOUND=1"
     echo Building %%~nxD...
-    "%PS%" -NoProfile -ExecutionPolicy Bypass -File "%%~fD\Build.ps1" -OutputDirectory "%OUTPUT%"
+    "%PS%" -NoProfile -File "%%~fD\Build.ps1" -OutputDirectory "%OUTPUT%"
     if errorlevel 1 goto failed
   )
 )

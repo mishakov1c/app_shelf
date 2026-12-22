@@ -105,7 +105,7 @@ $temp = Join-Path $env:RUNNER_TEMP ('AppShelf-Transition-' + [Guid]::NewGuid().T
 $stable = Join-Path $temp 'AppShelf.exe'
 $ps = Join-Path $PSHOME 'powershell.exe'
 function Run-Worker([string]$phase, [string]$exe) {
-    & $ps -NoProfile -STA -ExecutionPolicy Bypass -File $PSCommandPath -Worker $phase -Binary $exe -ExpectedProfile $profileRoot
+    & $ps -NoProfile -STA -File $PSCommandPath -Worker $phase -Binary $exe -ExpectedProfile $profileRoot
     if ($LASTEXITCODE -ne 0) { throw "Worker failed: $phase" }
 }
 function Run-RealApp([string]$exe) {
