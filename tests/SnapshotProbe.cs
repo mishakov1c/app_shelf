@@ -1,0 +1,327 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using AppShelf;
+
+internal static class SnapshotProbe
+{
+    private sealed class Cloud : IReminderSnapshotFolder
+    {
+        internal Dictionary<string,string> Files=new Dictionary<string,string>();
+        internal Cloud Child;
+        internal bool Lose, FailDelete, FailRead;
+        internal IList<string> DelayedListing;
+        internal int Requests;
+        public IList<string> ListNames() { Requests++; return DelayedListing??Files.Keys.ToList(); }
+        public IList<string> ListIfPresent() { return ListNames(); }
+        public IReminderSnapshotFolder SnapshotFolder() { return Child; }
+        public void EnsureFolder() {}
+        public void Retire(string name)
+        {
+            Requests++;
+            if(FailDelete) throw new IOException("delete");
+            Files.Remove(name);
+        }
+        public string Read(string name)
+        {
+            Requests++;
+            if(FailRead) throw new IOException("read");
+            return Files[name];
+        }
+        public void CreateIfAbsent(string name,string body)
+        {
+            Requests++;
+            if(Files.ContainsKey(name)&&Files[name]!=body) throw new IOException("collision");
+            Files[name]=body;
+            if(Lose) throw new IOException("timeout");
+        }
+    }
+    private static Cloud root = new Cloud { Child=new Cloud() };
+    private static string dir;
+    private static int Count() { int n=root.Requests+root.Child.Requests; root.Requests=root.Child.Requests=0; return n; }
+    private static void Check(bool ok,string label) { if(!ok) throw new Exception(label); }
+    private static void Fails(Action action)
+    {
+        try { action(); } catch(IOException) { return; } catch(InvalidDataException) { return; }
+        throw new Exception("Expected failure");
+    }
+    private static ReminderDocument Read(SqliteReminderStore db)
+    {
+        long revision; return db.ReadSnapshot(out revision);
+    }
+    private static SqliteReminderStore Join(string id,bool seed)
+    {
+        var doc=new ReminderDocument();
+        if(seed) for(int i=0;i<4;i++) doc.Reminders.Add(new ReminderItem { Id="item-"+i,Title="Test "+i,Active=true,
+            Repeat="daily",DueLocal=ReminderStore.ToValue(new DateTime(2035,2,8,10,0,0)) });
+        var path=Path.Combine(dir,id+".sqlite");
+        SqliteReminderStore.Create(path,doc);
+        var db=new SqliteReminderStore(path);
+        var client=new ReminderSyncClient(db,root);
+        client.ConfirmFirstSync(client.PrepareFirstSync(path+".backup"));
+        client.Synchronize();
+        return db;
+    }
+    private static void Edit(SqliteReminderStore db,string title,int n)
+    {
+        var doc=Read(db);
+        foreach(var row in doc.Reminders.Take(n)) row.Title=title+row.Id;
+        db.Save(doc);
+    }
+    public static int Main()
+    {
+        try { Run(); return 0; } catch(Exception e) { Console.Error.WriteLine(e); return 1; }
+    }
+    private static void Stress(ReminderSnapshotV2 seed)
+    {
+        var value=seed.Records.First(e=>e.Collection=="reminders");
+        var held=new HashSet<string>();
+        var disk=new Cloud();
+        string last=null;
+        var started=System.Diagnostics.Stopwatch.StartNew();
+        for(int i=1;i<=10000;i++)
+        {
+            var series=ReminderSyncPayload.DecodeSeries(value);
+            series.Title="Change "+i;
+            var update=new ReminderSyncEnvelope { Collection=value.Collection,RecordId=value.RecordId,
+                Counter=value.Counter+1,DeviceId=value.DeviceId,SchemaVersion=1,Payload=series.Encode() };
+            update.Payload=ReminderFieldMerge.Stamp(update,value);
+            var records=ReminderSnapshotV2.Compact(new[]{value,update},DateTime.Today,held);
+            var next=ReminderSnapshotV2.Create(seed.Space,value.DeviceId,i,records);
+            string raw=next.Encode(),name=next.Name(raw);
+            disk.CreateIfAbsent(name,raw);
+            var read=ReminderSnapshotV2.Decode(seed.Space,name,disk.Read(name));
+            Check(read.Records.Single().SameEnvelope(update),"stale revision");
+            if(last!=null) disk.Retire(last);
+            last=name;
+            value=update;
+        }
+        Check(disk.Files.Count==1&&ReminderSyncPayload.DecodeSeries(value).Title=="Change 10000","stress final");
+        Console.WriteLine("PASS codec + immutable mock, 10000 sequential changes, one head, {0} ms",started.ElapsedMilliseconds);
+    }
+    private sealed class Legacy : IReminderSyncObjectStore
+    {
+        public IList<string> ListNames() { return root.ListNames(); }
+        public string Read(string key) { return root.Read(key); }
+        public void CreateIfAbsent(string key,string text) { root.CreateIfAbsent(key,text); }
+    }
+
+    private static void Migration()
+    {
+        root=new Cloud { Child=new Cloud() };
+        var seed=new ReminderDocument();
+        seed.Reminders.Add(new ReminderItem { Id="legacy",Title="Legacy",Active=true,Repeat="daily",
+            DueLocal=ReminderStore.ToValue(new DateTime(2034,5,2,10,0,0)) });
+        string path=Path.Combine(dir,"legacy.sqlite");
+        SqliteReminderStore.Create(path,seed);
+        var db=new SqliteReminderStore(path);
+        var old=new ReminderSyncClient(db,new Legacy());
+        old.ConfirmFirstSync(old.PrepareFirstSync(path+".pre"));
+        old.Synchronize();
+        var frozen=new Dictionary<string,string>(root.Files);
+        var space=db.ReadSyncBinding();
+        Edit(db,"pending",1);
+        var client=new ReminderSyncClient(db,root);
+        Check(!db.SnapshotEnabled() && db.PendingChangeCount()==1,"premature transition");
+        client.PrepareSnapshotTransition(path+".copy",true);
+        var backup=new SqliteReminderStore(path+".copy");
+        Check(!backup.SnapshotEnabled() && backup.PendingChangeCount()==1 && backup.ReadSyncBinding()==space,"bad backup");
+        root.Child.Lose=true;
+        Fails(delegate { client.Synchronize(); });
+        Check(db.PendingChangeCount()==1,"migration acknowledged timeout");
+        root.Child.Lose=false;
+        db=new SqliteReminderStore(path);
+        client=new ReminderSyncClient(db,root);
+        client.Synchronize();
+        Check(db.PendingChangeCount()==0 && db.ReadSyncBinding()==space && root.Child.Files.Count==1,"resume migration");
+        Check(root.Files.Count==frozen.Count && frozen.All(pair=>root.Files[pair.Key]==pair.Value),"legacy changed");
+        var peer=Join("after",false);
+        Check(Read(peer).Reminders.Single().Title=="pendinglegacy","pending state lost");
+        Console.WriteLine("PASS v1 -> v2 migration, binding, verified original, outbox, lost response, untouched legacy");
+        client.Synchronize(); Count();
+        // Produce an offline backlog using the actual transactional journal.
+        using(var sql=new ReminderSqlConnection(path,2))
+        {
+            sql.Exec("BEGIN IMMEDIATE;");
+            var journal=new ReminderSqlSyncJournal(sql);
+            var current=journal.Current("reminders","legacy");
+            var fields=ReminderSyncPayload.DecodeSeries(current);
+            for(int i=1;i<=10000;i++)
+            {
+                fields.Title=i==10000?"pendinglegacy":"Offline "+i;
+                journal.RecordLocal("reminders","legacy",fields.Encode(),true);
+            }
+            sql.Exec("COMMIT;");
+        }
+        Check(db.PendingChangeCount()==10000,"missing backlog");
+        var pass=client.Synchronize();
+        int send=Count();
+        Check(pass.Uploaded==10000&&pass.PendingCount==0&&send==5,"backlog not compacted");
+        client.Synchronize();
+        Check(Count()==2 && root.Child.Files.Count==2,"history-dependent cost");
+        Console.WriteLine("PASS SQLite 10000 queued revisions, 5 operations to publish, 2 idle, two heads");
+    }
+    private static void PocketHub()
+    {
+        string folder=Environment.GetEnvironmentVariable("REMINDER_V2_INTEROP");
+        if(String.IsNullOrEmpty(folder)) return;
+        root=new Cloud { Child=new Cloud() };
+        var space=new ReminderSyncSpace { SpaceId="11111111-1111-4111-8111-111111111111" };
+        root.Files.Add(ReminderSyncSpace.ObjectName,space.Encode());
+        foreach(string file in Directory.GetFiles(folder,"ph2-*.json"))
+        {
+            string raw=File.ReadAllText(file);
+            string name=Path.GetFileName(file);
+            if(ReminderSnapshotV2.Decode(space.SpaceId,name,raw).Writer=="pc") root.Child.Files.Add(name,raw);
+        }
+        Check(root.Child.Files.Count==1,"missing Windows input");
+        var db=Join("interop",false);
+        var before=Read(db);
+        Check(before.Reminders.Count==4,"Windows input slots");
+        foreach(string file in Directory.GetFiles(Path.Combine(folder,"reply"),"ph2-*.json"))
+            root.Child.Files.Add(Path.GetFileName(file),File.ReadAllText(file));
+        var pass=new ReminderSyncClient(db,root).Synchronize();
+        Check(pass.ConflictCount==0&&pass.SkippedOccurrences==0&&pass.PendingCount==0,"Android response conflict");
+        var doc=Read(db);
+        var series=doc.Reminders.Single(r=>r.Id=="as048-pair");
+        Check(series.Title=="\u041e\u0431\u043c\u0435\u043d PocketHub"&&series.Favorite,"Android series fields");
+        foreach(var slot in before.Reminders.Where(r=>r.ParentId==series.Id))
+            Check(doc.Reminders.Any(r=>r.Id==slot.Id&&r.DueLocal==slot.DueLocal&&
+                ReminderStore.IsTaskClosed(r)==ReminderStore.IsTaskClosed(slot)),"slot lost during interop");
+        Console.WriteLine("PASS Windows -> PocketHub Room -> Windows SQLite with title, favorite and three slots");
+    }
+    private static void Run()
+    {
+        dir=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName());
+        Directory.CreateDirectory(dir);
+        AppProfile.Configure(dir);
+        ConfigStore.UseDataDirectory(dir);
+        Check(ConfigStore.DirectoryPath==dir,"test isolation");
+        PocketHub();
+        root=new Cloud { Child=new Cloud() };
+        var a=Join("a",true);
+        var b=Join("b",false);
+        var x=new ReminderSyncClient(a,root);
+        var y=new ReminderSyncClient(b,root);
+        x.Synchronize(); Count();
+        x.Synchronize(); var empty=Count();
+        Edit(a,"updated",4);
+        var sent=x.Synchronize(); var send=Count();
+        var applied=y.Synchronize(); var get=Count();
+        Console.WriteLine("objects={0}+{1}, idle={2}, send4={3}, receive={4}, uploaded={5}, applied={6}",
+            root.Files.Count,root.Child.Files.Count,empty,send,get,sent.Uploaded,applied.Applied);
+        Check(empty==2&&send==5&&get==3&&sent.Uploaded==4&&applied.Applied==4,"cost and delivery");
+        Check(Read(b).Reminders.All(r=>r.Title.StartsWith("updated")),"merged titles");
+        var old=root.Child.Files.Keys.ToList();
+        string restored=Path.Combine(dir,"stale.sqlite");
+        a.CreateSnapshot(restored);
+        Edit(a,"lost",1);
+        root.Child.Lose=true;
+        Fails(delegate { x.Synchronize(); });
+        Check(old.All(k=>root.Child.Files.ContainsKey(k))&&a.PendingChangeCount()==1,"old snapshot/queue lost");
+        root.Child.Lose=false;
+        a=new SqliteReminderStore(Path.Combine(dir,"a.sqlite"));
+        string warning;
+        bool safe;
+        a.Load(out warning,out safe);
+        Check(safe,"reopen");
+        x=new ReminderSyncClient(a,root);
+        root.Child.FailRead=true;
+        Fails(delegate { x.Synchronize(); });
+        Check(a.PendingChangeCount()==1,"cache acknowledged");
+        root.Child.FailRead=false;
+        root.Child.FailDelete=true;
+        Fails(delegate { x.Synchronize(); });
+        Check(a.PendingChangeCount()==0&&root.Child.Files.Count==3,"delete recovery");
+        root.Child.FailDelete=false;
+        x.Synchronize();
+        Check(root.Child.Files.Count==2,"retry created duplicates");
+        var changed=root.Child.Files.Keys.Except(old).Single();
+        var body=root.Child.Files[changed];
+        var stale=new ReminderSyncClient(new SqliteReminderStore(restored),root);
+        Fails(delegate { stale.Synchronize(); });
+        Check(root.Child.Files.Count==2 && root.Child.Files[changed]==body,"restored backup overwrote writer");
+        var fork=ReminderSnapshotV2.Decode(a.ReadSyncBinding(),changed,body);
+        string forkName=fork.Name(body+" ");
+        root.Child.Files.Add(forkName,body+" ");
+        Fails(delegate { y.Synchronize(); });
+        root.Child.Files.Remove(forkName);
+        root.Child.Files[changed]=body+" ";
+        Fails(delegate { y.Synchronize(); });
+        root.Child.Files.Remove(changed);
+        Fails(delegate { y.Synchronize(); });
+        root.Child.Files[changed]=body;
+        y.Synchronize();
+        Check(Read(b).Reminders.Any(r=>r.Title.StartsWith("lost")),"recovery");
+        var c=Join("c",false);
+        Check(Read(c).Reminders.Count==4&&root.Child.Files.Count==3,"third peer");
+        Console.WriteLine("PASS recovery, direct receipts, rollback, fork, missing and corrupt heads, third device");
+        Edit(a,"pc",1);
+        Edit(b,"phone",1);
+        Check(x.Synchronize().Uploaded==1,"initial rename");
+        var blocked=y.Synchronize();
+        Check(blocked.ConflictCount==1&&blocked.PendingCount==1&&blocked.Uploaded==0,"hidden concurrent title loss");
+        var conflict=b.ReadSyncConflicts().Single();
+        Check(conflict.SeriesKind=="fields-1","wrong conflict");
+        var resolution=y.ResolveSeriesConflict(conflict.RecordId,true,conflict.RemoteObject);
+        Check(resolution.Status=="resolved"&&resolution.Pass.ConflictCount==0&&resolution.Pass.PendingCount==0,"recurrent conflict");
+        x.Synchronize();
+        Check(Read(a).Reminders.Any(r=>r.Title.StartsWith("phone")),"resolution missing");
+        var doc=Read(b);
+        var series=doc.Reminders.First(r=>r.Id=="item-1");
+        var first=new DateTime(2035,2,8,10,0,0);
+        ReminderItem advanced;
+        var snooze=MainWindow.DetachFutureSlot(series,first,"reschedule",first.AddMinutes(45),out advanced);
+        doc.Reminders[doc.Reminders.IndexOf(series)]=advanced;
+        doc.Reminders.Add(snooze);
+        b.Save(doc);
+        Edit(a,"independent",2);
+        x.Synchronize();
+        var delivered=y.Synchronize();
+        Check(delivered.ConflictCount==0&&delivered.PendingCount==0&&delivered.Uploaded>0,"snooze conflict");
+        x.Synchronize();
+        Check(Read(a).Reminders.Exists(r=>r.Id==snooze.Id&&r.DueLocal==snooze.DueLocal)&&
+              Read(b).Reminders.Exists(r=>r.Id==series.Id&&r.Title=="independentitem-1"),"lost title or snooze");
+        Console.WriteLine("PASS concurrent title conflict + explicit resolution, independent snooze and title");
+        for(int i=1;i<=2;i++)
+        {
+            var later=Read(b);
+            later.Reminders.Single(r=>r.Id==snooze.Id).DueLocal=ReminderStore.ToValue(first.AddMinutes(45+i));
+            b.Save(later);
+            Check(y.Synchronize().PendingCount==0,"repeat snooze upload");
+        }
+        Check(x.Synchronize().ConflictCount==0 &&
+            Read(a).Reminders.Single(r=>r.Id==snooze.Id).DueLocal==ReminderStore.ToValue(first.AddMinutes(47)),
+            "missing intermediate snooze produced conflict");
+        doc=Read(a);
+        doc.Reminders.RemoveAll(r=>r.Id==series.Id||r.ParentId==series.Id);
+        a.Save(doc);
+        var deletion=x.Synchronize();
+        Check(deletion.ConflictCount==0&&deletion.PendingCount==0,"pending deletion");
+        var deletedB=y.Synchronize();
+        var deletedC=new ReminderSyncClient(c,root).Synchronize();
+        Check(deletedB.ConflictCount==0&&deletedB.SkippedOccurrences==0,"peer rejected observed snooze deletion");
+        Check(deletedC.ConflictCount==0&&deletedC.SkippedOccurrences==0,"offline peer rejected deletion");
+        foreach(var db in new[]{a,b,c}) Check(!Read(db).Reminders.Exists(r=>r.Id==series.Id||r.ParentId==series.Id),"resurrection");
+        Console.WriteLine("PASS deletion after snooze, offline third peer");
+        x.Synchronize(); y.Synchronize();
+        var simultaneous=root.Child.ListNames();
+        Edit(a,"left",1);
+        Edit(b,"right",1);
+        Check(x.Synchronize().Uploaded==1,"first writer");
+        root.Child.DelayedListing=simultaneous;
+        try { Check(y.Synchronize().Uploaded==1,"second writer"); }
+        finally { root.Child.DelayedListing=null; }
+        Fails(delegate { new ReminderSyncClient(c,root).Synchronize(); });
+        Check(x.Synchronize().ConflictCount==1,"missed concurrent publications");
+        conflict=a.ReadSyncConflicts().Single();
+        resolution=x.ResolveSeriesConflict(conflict.RecordId,false,conflict.RemoteObject);
+        Check(resolution.Status=="resolved"&&resolution.Pass.ConflictCount==0,"pending field decision");
+        new ReminderSyncClient(c,root).Synchronize();
+        Check(Read(c).Reminders.Exists(r=>r.Title=="rightitem-0"),"third peer missed resolution");
+        Console.WriteLine("PASS racing publications, third device waits for author's decision");
+        Stress(ReminderSnapshotV2.Decode(a.ReadSyncBinding(),changed,body));
+        Migration();
+    }
+}

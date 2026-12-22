@@ -386,44 +386,6 @@ namespace AppShelf
         }
     }
 
-    // Private document facts, not fields in the v1 action wire schema.
-    [DataContract]
-    internal sealed class ReminderTimeChange
-    {
-        [DataMember(Name = "kind")] internal string Kind { get; private set; }
-        [DataMember(Name = "fromLocal")] internal string From { get; private set; }
-        [DataMember(Name = "toLocal")] internal string To { get; private set; }
-        [DataMember(Name = "changedLocal")] internal string Changed { get; private set; }
-        [DataMember(Name = "captureSpace", EmitDefaultValue = false)] internal string CaptureSpace { get; private set; }
-        internal bool IsNewCapture { get; private set; }
-
-        internal ReminderTimeChange(string kind, string from, string to, string changed,
-            bool isNewCapture = false, string captureSpace = null)
-        {
-            Kind = kind; From = from; To = to; Changed = changed;
-            IsNewCapture = isNewCapture; CaptureSpace = captureSpace;
-        }
-
-        internal ReminderTimeChange SealCapture(string spaceId)
-        {
-            return new ReminderTimeChange(Kind, From, To, Changed, false, spaceId);
-        }
-
-        internal bool Same(ReminderTimeChange other)
-        {
-            return other != null && Kind == other.Kind && From == other.From && To == other.To &&
-                Changed == other.Changed && CaptureSpace == other.CaptureSpace;
-        }
-
-        internal bool IsValid()
-        {
-            DateTime from, to, changed;
-            return (CaptureSpace == null || ReminderStore.IsCanonicalAuditSpace(CaptureSpace)) &&
-                (Kind == "moved" || Kind == "snoozed") && ReminderStore.TryParse(From, out from) &&
-                ReminderStore.TryParse(To, out to) && from != to && ReminderStore.TryParse(Changed, out changed);
-        }
-    }
-
     [DataContract]
     public sealed class ReminderItem
     {
@@ -515,65 +477,16 @@ namespace AppShelf
         [DataMember(Name = "taskSkipped", EmitDefaultValue = false)]
         public bool TaskSkipped;
 
-        // Optional history metadata. Legacy rows may not contain these facts.
         // OriginalDueLocal is the first known planned slot, not a fabricated
         // pre-upgrade date. Skipped forward-moved tasks use their original day.
         [DataMember(Name = "originalDueLocal", EmitDefaultValue = false)]
         public string OriginalDueLocal;
 
-        [DataMember(Name = "timeChanges", EmitDefaultValue = false)]
-        internal ReminderTimeChange[] TimeChanges;
-        // A downloaded chain is advisory and refers only to this exact accepted
-        // immutable head. It never becomes an authored local chain.
-        [DataMember(Name = "timeAuditKey", EmitDefaultValue = false)]
-        internal string TimeAuditKey;
-        [DataMember(Name = "timeAuditSpace", EmitDefaultValue = false)]
-        internal string TimeAuditSpace;
-        internal const int MaxTimeChanges = 32;
-
-        internal void RecordTimeChange(string kind, string previousDue, DateTime now)
-        {
-            var change = new ReminderTimeChange(kind, previousDue, DueLocal, ReminderStore.ToValue(now), true);
-            if (!change.IsValid()) return;
-            var history = new List<ReminderTimeChange>();
-            // Exact contiguous imported facts may remain visible as earlier
-            // local history, but lack CaptureSpace and cannot be re-exported.
-            if (TimeChanges != null && TimeChanges.Length > 0 &&
-                TimeChanges[TimeChanges.Length - 1].To == previousDue)
-            {
-                for (int i = Math.Max(0, TimeChanges.Length - MaxTimeChanges + 1); i < TimeChanges.Length; i++)
-                    history.Add(TimeChanges[i]);
-            }
-            history.Add(change);
-            TimeChanges = history.ToArray();
-            TimeAuditKey = null;
-            TimeAuditSpace = null;
-        }
-
-        internal ReminderTimeChange[] ExportableTimeChanges(string spaceId)
-        {
-            if (!ReminderStore.IsCanonicalAuditSpace(spaceId) || TimeAuditKey != null || TimeChanges == null)
-                return new ReminderTimeChange[0];
-            int first = TimeChanges.Length;
-            while (first > 0 && !TimeChanges[first - 1].IsNewCapture &&
-                TimeChanges[first - 1].CaptureSpace == spaceId) first--;
-            var facts = new ReminderTimeChange[TimeChanges.Length - first];
-            Array.Copy(TimeChanges, first, facts, 0, facts.Length);
-            return facts;
-        }
-
-        internal static bool EqualTimeChanges(ReminderTimeChange[] left, ReminderTimeChange[] right)
-        {
-            if (ReferenceEquals(left, right)) return true;
-            if (left == null || right == null || left.Length != right.Length) return false;
-            for (int i = 0; i < left.Length; i++) if (!left[i].Same(right[i])) return false;
-            return true;
-        }
-
         // Preserve the actual postponed deadline when a skip is assigned to its original day.
         [DataMember(Name = "skippedScheduledDueLocal", EmitDefaultValue = false)]
         public string SkippedScheduledDueLocal;
 
+        // Legacy backup integrity only. Current actions persist closure without a timestamp.
         [DataMember(Name = "completedLocal", EmitDefaultValue = false)]
         public string CompletedLocal;
 
@@ -615,7 +528,6 @@ namespace AppShelf
         {
             ReminderItem copy = (ReminderItem)MemberwiseClone();
             if (ExcludedSlots != null) copy.ExcludedSlots = (string[])ExcludedSlots.Clone();
-            if (TimeChanges != null) copy.TimeChanges = (ReminderTimeChange[])TimeChanges.Clone();
             return copy;
         }
 
@@ -634,9 +546,7 @@ namespace AppShelf
                 OriginalDueLocal == other.OriginalDueLocal && SkippedScheduledDueLocal == other.SkippedScheduledDueLocal && CompletedLocal == other.CompletedLocal &&
                 SkipReason == other.SkipReason && RestoredLocal == other.RestoredLocal && OccurrenceRepeat == other.OccurrenceRepeat &&
                 SyncLocalOnly == other.SyncLocalOnly && AwaitingRestoreCheck == other.AwaitingRestoreCheck &&
-                EqualSlots(ExcludedSlots, other.ExcludedSlots) && TimeAuditKey == other.TimeAuditKey &&
-                TimeAuditSpace == other.TimeAuditSpace &&
-                EqualTimeChanges(TimeChanges, other.TimeChanges);
+                EqualSlots(ExcludedSlots, other.ExcludedSlots);
         }
 
         internal void ApplyFrom(ReminderItem other)
@@ -655,8 +565,6 @@ namespace AppShelf
             SyncLocalOnly = other.SyncLocalOnly;
             AwaitingRestoreCheck = other.AwaitingRestoreCheck;
             ExcludedSlots = other.ExcludedSlots == null ? null : (string[])other.ExcludedSlots.Clone();
-            TimeChanges = other.TimeChanges == null ? null : (ReminderTimeChange[])other.TimeChanges.Clone();
-            TimeAuditKey = other.TimeAuditKey; TimeAuditSpace = other.TimeAuditSpace;
         }
     }
 
@@ -806,26 +714,6 @@ namespace AppShelf
         {
             StoreRevision = revision;
             if (stageOrigin != null) stageOrigin.StoreRevision = revision;
-        }
-
-        internal ReminderDocument SealTimeChangeCaptures(string spaceId,
-            out Dictionary<ReminderItem,ReminderTimeChange[]> accepted)
-        {
-            accepted = new Dictionary<ReminderItem,ReminderTimeChange[]>();
-            ReminderDocument result = null;
-            for (int i = 0; i < Reminders.Count; i++)
-            {
-                var item = Reminders[i];
-                if (item.TimeChanges == null || !Array.Exists(item.TimeChanges, x => x != null && x.IsNewCapture)) continue;
-                if (result == null) result = Stage();
-                var copy = item.Copy();
-                for (int j = 0; j < copy.TimeChanges.Length; j++)
-                    if (copy.TimeChanges[j] != null && copy.TimeChanges[j].IsNewCapture)
-                        copy.TimeChanges[j] = copy.TimeChanges[j].SealCapture(spaceId);
-                result.Reminders[i] = copy;
-                accepted.Add(item, copy.TimeChanges);
-            }
-            return result ?? this;
         }
 
         internal ReminderDocument Stage()
@@ -1018,12 +906,6 @@ namespace AppShelf
             }
         }
 
-        internal static bool IsCanonicalAuditSpace(string value)
-        {
-            Guid parsed;
-            return Guid.TryParseExact(value, "D", out parsed) && parsed.ToString("D") == value;
-        }
-
         internal static bool IsValid(ReminderItem item)
         {
             DateTime date;
@@ -1041,25 +923,6 @@ namespace AppShelf
             if (item.TaskSkipped && (item.Active || item.Repeat != "once" || item.PendingAlert || item.TaskCompleted != false)) return false;
             DateTime metadataDate;
             if (item.OriginalDueLocal != null && (item.Repeat != "once" || !TryParse(item.OriginalDueLocal, out metadataDate))) return false;
-            if ((item.TimeAuditKey == null) != (item.TimeAuditSpace == null)) return false;
-            if (item.TimeAuditKey != null)
-            {
-                if (item.TimeChanges == null || item.TimeAuditKey.Length != 64 ||
-                    !IsCanonicalAuditSpace(item.TimeAuditSpace)) return false;
-                foreach (char c in item.TimeAuditKey)
-                    if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return false;
-            }
-            if (item.TimeChanges != null)
-            {
-                if (item.Repeat != "once" || item.TimeChanges.Length == 0 ||
-                    item.TimeChanges.Length > ReminderItem.MaxTimeChanges) return false;
-                string previous = null;
-                foreach (ReminderTimeChange change in item.TimeChanges)
-                {
-                    if (change == null || !change.IsValid() || (previous != null && previous != change.From)) return false;
-                    previous = change.To;
-                }
-            }
             if (item.SkippedScheduledDueLocal != null && (!item.TaskSkipped || item.OriginalDueLocal != item.DueLocal ||
                 !TryParse(item.SkippedScheduledDueLocal, out metadataDate) || metadataDate.Date <= date.Date)) return false;
             if (item.CompletedLocal != null && (!IsTaskCompleted(item) || !TryParse(item.CompletedLocal, out metadataDate))) return false;
@@ -1105,6 +968,16 @@ namespace AppShelf
             // February 29 is valid as an anchor, even when this occurrence falls in an ordinary year.
             return item.Repeat != "yearly" || (item.RepeatDay ?? date.Day) <=
                 DateTime.DaysInMonth(2000, item.RepeatMonth ?? date.Month);
+        }
+
+        // The same closed run restarted offline on two clients must yield one new identity.
+        internal static string RestartId(string priorId)
+        {
+            using (var hash = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] bytes = hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes("restart:" + priorId));
+                return BitConverter.ToString(bytes, 0, 16).Replace("-", "").ToLowerInvariant();
+            }
         }
 
         internal static bool CanChangeReminderEnabled(ReminderItem item)
@@ -1179,7 +1052,7 @@ namespace AppShelf
         {
             if (IsTaskClosed(item) || item.PendingAlert || item.OnceDeliveryConsumed == true ||
                 item.RestoredLocal != null) return true;
-            // A disabled schedule can have a past date without ever having fired.
+            // This is a sync conflict check, never a block on a confirmed local deletion.
             // A detached occurrence may have been acknowledged without completion.
             DateTime date;
             if ((item.Snoozed || item.MovedByUser) && TryParse(item.OriginalDueLocal, out date) && date <= now)
@@ -1317,10 +1190,34 @@ namespace AppShelf
             AttributeSkippedTask(row);
         }
 
-        // Pure, bounded reconciliation. The caller must commit the staged
-        // document before applying any changes or dismissing any alerts.
-        // Never reconstruct recurrence slots before the accounting boundary.
-        // A stored unfinished task is a known fact even in a partial period.
+        // A past detached result is redundant only after the parent has passed
+        // its original slot. A moved deadline may still lie ahead of the cursor.
+        // The durable sync records and outbox are independent of these rows.
+        private static bool RemoveExpiredSlots(ReminderDocument pending, DateTime cutoff)
+        {
+            var cursors = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+            foreach (var row in pending.Reminders)
+            {
+                DateTime cursor;
+                if (row.Repeat != "once" && !row.AwaitingRestoreCheck && TryParse(row.DueLocal, out cursor))
+                    cursors[row.Id] = cursor;
+            }
+            return pending.Reminders.RemoveAll(delegate(ReminderItem row)
+            {
+                DateTime original, effective, cursor;
+                if (String.IsNullOrEmpty(row.ParentId) || row.PendingAlert || row.AwaitingRestoreCheck ||
+                    !IsTaskClosed(row) || !cursors.TryGetValue(row.ParentId, out cursor) ||
+                    !TryParse(row.OriginalDueLocal, out original) || original >= cutoff || original >= cursor ||
+                    !TryParse(row.SkippedScheduledDueLocal ?? row.DueLocal, out effective) || effective >= cutoff)
+                    return false;
+                // Keep the last delivery state of an automatically elapsed
+                // exception until sync can distinguish it from a pending move.
+                return row.SkipReason != "dayEnded" || (effective == original && !row.Snoozed &&
+                    !row.MovedByUser);
+            }) != 0;
+        }
+
+        // Stage reconciliation before applying changes or dismissing alerts.
         internal static bool PrepareHistoryRollover(ReminderDocument live, DateTime now, int slotBudget,
             out ReminderDocument pending, out bool caughtUp)
         {
@@ -1329,23 +1226,18 @@ namespace AppShelf
             if (slotBudget < 1) throw new ArgumentOutOfRangeException("slotBudget");
             pending = live.Stage();
             caughtUp = true;
-            bool changed = false;
+            bool changed = RemoveExpiredSlots(pending, now.Date);
             DateTime start;
             if (!TryParse(live.HistoryStartedLocal, out start))
             {
                 pending.HistoryStartedLocal = ToValue(now);
-                start = now;
                 changed = true;
             }
             DateTime cutoff = now.Date;
-            // Do not lose stored old one-offs (including pending notifications).
-            // Future/moved items and already closed results remain untouched.
-            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
-            foreach (ReminderItem item in live.Reminders) ids.Add(item.Id);
-            int used = 0;
-            for (int i = 0; i < live.Reminders.Count; i++)
+            // New closures reach the journal before any subsequent pruning.
+            for (int i = 0; i < pending.Reminders.Count; i++)
             {
-                ReminderItem item = live.Reminders[i];
+                ReminderItem item = pending.Reminders[i];
                 if (item.AwaitingRestoreCheck) continue;
                 // Disabled reminders are neither delivered nor implicitly skipped.
                 if (item.ExplicitlyActive == false && !IsTaskClosed(item)) continue;
@@ -1373,48 +1265,14 @@ namespace AppShelf
                     continue;
                 }
                 if (!item.Active) continue;
-                // On upgrade, jump across the unknowable older recurrence
-                // history, but leave today's slots for normal handling.
-                DateTime lower = start < cutoff ? start : cutoff;
-                ReminderItem cursor = item;
-                if (due < lower)
-                {
-                    cursor = AfterOccurrence(cursor, lower.AddSeconds(-1));
-                    if (!TryParse(cursor.DueLocal, out due))
-                        throw new InvalidDataException("Invalid recurrence cursor.");
-                    changed = true;
-                }
-                while (due < cutoff)
-                {
-                    if (used >= slotBudget) { caughtUp = false; break; }
-                    used++;
-                    if (!IsExcludedSlot(cursor, due) && !IsQuietHour(cursor, due))
-                    {
-                        string id = OccurrenceId(cursor, due);
-                        if (ids.Add(id))
-                        {
-                            ReminderItem missed = new ReminderItem
-                            {
-                                Id = id, ParentId = cursor.Id, Title = cursor.Title,
-                                DueLocal = ToValue(due), OriginalDueLocal = ToValue(due),
-                                Repeat = "once", OccurrenceRepeat = cursor.Repeat,
-                                QuietHoursEnabled = cursor.Repeat == "hourly" && cursor.QuietHoursEnabled,
-                                QuietStartHour = cursor.Repeat == "hourly" ? cursor.QuietStartHour : null,
-                                QuietEndHour = cursor.Repeat == "hourly" ? cursor.QuietEndHour : null
-                            };
-                            CloseMissedTask(missed);
-                            if (!IsValid(missed)) throw new InvalidDataException("Invalid missed occurrence.");
-                            pending.Reminders.Add(missed);
-                        }
-                    }
-                    ReminderItem next = AfterOccurrence(cursor, due);
-                    DateTime later;
-                    if (!TryParse(next.DueLocal, out later) || later <= due)
-                        throw new InvalidDataException("Recurring history cursor did not advance.");
-                    cursor = next; due = later;
-                    changed = true;
-                }
+                // Advance directly across missed days, preserving the recurrence anchor,
+                // the first slot today and any open detached exceptions.
+                ReminderItem cursor = AfterOccurrence(item, cutoff.AddSeconds(-1));
+                DateTime advanced;
+                if (!TryParse(cursor.DueLocal, out advanced) || advanced < cutoff)
+                    throw new InvalidDataException("Invalid recurrence cursor.");
                 pending.Reminders[i] = cursor;
+                changed = true;
             }
             return changed;
         }
@@ -1442,15 +1300,7 @@ namespace AppShelf
             var profile=Storage as IProfileReminderStore;
             return profile==null?Storage.Load(out warning,out safeToSave):profile.ReadPersisted(out warning,out safeToSave);
         }
-        // Legacy JSON-only fallback must not pretend to provide indexed history.
-        internal static bool SupportsHistoryQueries { get { return Storage is SqliteProfileReminderStore; } }
-        internal static ReminderHistoryPage QueryHistory(DateTime from,DateTime until,string seriesId,
-            int rowOffset,int seriesOffset,int pageSize,long? expectedRevision)
-        {
-            var profile=Storage as SqliteProfileReminderStore;
-            if(profile==null) throw new NotSupportedException("Indexed reminder history is unavailable.");
-            return profile.QueryHistory(from,until,seriesId,rowOffset,seriesOffset,pageSize,expectedRevision);
-        }
+        internal static bool SupportsFirstMerge { get { return Storage is SqliteProfileReminderStore; } }
 
         internal static string ProfileSignature()
         {
@@ -1562,18 +1412,15 @@ namespace AppShelf
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
             string temp = FilePath + ".tmp";
-            Dictionary<ReminderItem,ReminderTimeChange[]> accepted;
-            ReminderDocument sealedDocument = document.SealTimeChangeCaptures(null, out accepted);
             try
             {
                 using (FileStream stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
-                    new DataContractJsonSerializer(typeof(ReminderDocument)).WriteObject(stream, sealedDocument);
+                    new DataContractJsonSerializer(typeof(ReminderDocument)).WriteObject(stream, document);
                     stream.Flush(true);
                 }
                 if (File.Exists(FilePath)) File.Replace(temp, FilePath, FilePath + ".bak", true);
                 else File.Move(temp, FilePath);
-                foreach (var pair in accepted) pair.Key.TimeChanges = pair.Value;
             }
             finally
             {
@@ -1864,9 +1711,12 @@ namespace AppShelf
                             "The operation will stay in the queue until a cloud version can be verified."));
             string local=SeriesSchedule(row,row.SeriesLocalPayload);
             string remote=SeriesSchedule(row,row.SeriesRemotePayload);
-            string counts=row.OpenOccurrences+row.ClosedOccurrences==0?"":
-                UiLanguage.T("Срабатываний: открытых ","Occurrences: open ")+row.OpenOccurrences+
-                UiLanguage.T(", закрытых "," closed ")+row.ClosedOccurrences+".\n";
+            if((row.SeriesKind??"").StartsWith("fields-",StringComparison.Ordinal))
+                return UiLanguage.T("Одно и то же свойство изменено на двух устройствах. Выберите вариант. Остальные изменения сохранятся.",
+                    "Both devices changed the same field. Choose a version. Other changes will be kept.")+
+                    "\n"+UiLanguage.T("На этом ПК: ","On this PC: ")+local+"\n"+UiLanguage.T("В облаке: ","In the cloud: ")+remote;
+            string counts=row.OpenOccurrences==0 ? "" :
+                UiLanguage.T("Открытых срабатываний: ", "Open occurrences: ") + row.OpenOccurrences + ".\n";
             return Title(row.Title) + "\n" +
                 (row.SeriesKind=="delete"
                     ? UiLanguage.T("Напоминание удалено на другом устройстве","The reminder was deleted on the other device")
@@ -1875,10 +1725,10 @@ namespace AppShelf
                 UiLanguage.T("В облаке: ","In the cloud: ")+remote+"\n"+
                 counts+Common(row)+"\n"+
                 (row.SeriesKind=="delete"
-                    ? UiLanguage.T("Удаление можно принять, если на этом устройстве нет истории срабатываний. «Оставить здесь» сохранит напоминание только на этом устройстве и отключит его синхронизацию.",
-                        "You can accept deletion if this device has no occurrence history. Keep here preserves the reminder on this device only and stops syncing it.")
-                    : UiLanguage.T("Принять облачное расписание: незавершённые срабатывания вне нового расписания будут отменены, закрытая история сохранится. Оставить местное: расписание и история останутся, изменение уйдёт на другие устройства.",
-                        "Accept the cloud schedule: unfinished occurrences outside the new schedule are cancelled and closed history is kept. Keep local: the schedule and history stay and the change is sent to other devices."));
+                    ? UiLanguage.T("При принятии удаления срабатывания будут отменены. «Оставить здесь» сохранит дело только на этом ПК.",
+                        "Accepting deletion cancels its occurrences. Keep here leaves the reminder on this PC only.")
+                    : UiLanguage.T("При выборе облачного расписания незавершённые срабатывания вне него будут отменены. Местный вариант будет отправлен на другие устройства.",
+                        "Accepting the cloud schedule cancels unfinished occurrences outside it. Keeping local sends that schedule to other devices."));
         }
 
         internal static string KeepLabel(SqliteReminderStore.ReminderSyncConflictDisplay row)
@@ -1906,6 +1756,10 @@ namespace AppShelf
                 string when=ReminderStore.TryParse(series.DueLocal,out due)
                     ?due.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture)
                     :series.DueLocal;
+                if((row.SeriesKind??"").StartsWith("fields-",StringComparison.Ordinal))
+                    return Title(series.Title)+" · "+when+" · "+RepeatText(series.Repeat)+" · "+
+                        (series.Active?UiLanguage.T("включено","enabled"):UiLanguage.T("выключено","disabled"))+
+                        (series.Favorite?UiLanguage.T(" · избранное"," · favorite"):"");
                 return UiLanguage.T("расписание ","schedule ")+when+", "+RepeatText(series.Repeat);
             }
             catch(InvalidDataException) { return UiLanguage.T("расписание недоступно","schedule unavailable"); }
@@ -1946,7 +1800,7 @@ namespace AppShelf
         private bool _checkingDueReminders;
         private bool _dueReminderSaveFailed;
         private bool _remindersShuttingDown;
-        private enum ReminderView { Active, History, Today, Week }
+        private enum ReminderView { Active, Today, Week }
         private ReminderView _reminderView;
         // "Active" is the existing list of open records, including disabled ones.
         // Its filters are local to this window and never change the reminder document.
@@ -1961,7 +1815,6 @@ namespace AppShelf
         private Button _reminderDisabledGroup;
         private readonly Dictionary<string, ReminderListRow> _reminderRows =
             new Dictionary<string, ReminderListRow>(StringComparer.Ordinal);
-        private bool _showReminderHistory { get { return _reminderView == ReminderView.History; } }
         private DateTime _planToday;
         private DateTime? _planWeek;
         private DateTime? _selectedPlanDay;
@@ -1974,8 +1827,6 @@ namespace AppShelf
         private Grid _reminderContent;
         private ScrollViewer _weekRailHost;
         private StackPanel _weekRail, _weekDayHeader;
-        private int _reminderHistoryFilter;
-        private int _reminderHistoryLimit = 100;
         private Window _reminderSyncWindow;
         private TextBlock _reminderSyncStatus;
         private TextBlock _reminderSyncHealthText;
@@ -2188,16 +2039,23 @@ namespace AppShelf
                 if (changed)
                 {
                     if (!TrySaveDueReminderDocument(pending)) return false;
-                    int count = _reminderDocument.Reminders.Count;
-                    for (int i = 0; i < count; i++)
+                    if (pending.Reminders.Count != _reminderDocument.Reminders.Count)
+                    {
+                        var retained = new HashSet<string>(pending.Reminders.ConvertAll(row => row.Id), StringComparer.Ordinal);
+                        _reminderDocument.Reminders.RemoveAll(delegate(ReminderItem row)
+                        {
+                            if (retained.Contains(row.Id)) return false;
+                            _dismissedReminderAlertIds.Remove(row.Id);
+                            return true;
+                        });
+                    }
+                    for (int i = 0; i < pending.Reminders.Count; i++)
                     {
                         ReminderItem current = _reminderDocument.Reminders[i];
                         if (Object.ReferenceEquals(current, pending.Reminders[i])) continue;
                         current.ApplyFrom(pending.Reminders[i]);
                         if (ReminderStore.IsTaskClosed(current)) _dismissedReminderAlertIds.Remove(current.Id);
                     }
-                    for (int i = count; i < pending.Reminders.Count; i++)
-                        _reminderDocument.Reminders.Add(pending.Reminders[i]);
                     _reminderDocument.HistoryStartedLocal = pending.HistoryStartedLocal;
                     RefreshReminderViewsAfterMutation();
                 }
@@ -2256,20 +2114,13 @@ namespace AppShelf
         private sealed class ReminderChipSummary
         {
             internal DateTime Day;
-            internal int Completed, Remaining, Overdue;
+            internal int Remaining, Overdue;
             internal DateTime? NextAt;
             internal string NextTitle;
-            internal int Total { get { return Completed + Remaining; } }
-            internal int? Percent { get { return CompletionPercent(Completed, Total); } }
-
             internal string Tally
             {
-                get
-                {
-                    if (Total == 0) return UiLanguage.T("Нет дел на сегодня", "No tasks today");
-                    return String.Format(CultureInfo.CurrentCulture,
-                        UiLanguage.T("Выполнено {0} из {1}", "Completed {0} of {1}"), Completed, Total);
-                }
+                get { return Remaining == 0 ? UiLanguage.T("Нет дел на сегодня", "No tasks today") :
+                    UiLanguage.T("Осталось: ", "Remaining: ") + Remaining; }
             }
             internal string Upcoming
             {
@@ -2287,7 +2138,6 @@ namespace AppShelf
                 get
                 {
                     return UiLanguage.T("Сегодня. ", "Today. ") + Tally +
-                        (Percent.HasValue ? ". " + Percent.Value + "%" : "") +
                         (NextAt.HasValue ? ". " + UiLanguage.T("Ближайшее: ", "Next: ") + Upcoming : "") +
                         (Overdue > 0 ? ". " + OverdueCaption : "");
                 }
@@ -2313,7 +2163,6 @@ namespace AppShelf
             foreach (PlanSlot slot in plan.Days[0].Slots)
             {
                 if (slot.Skipped || slot.Overdue) continue;
-                if (slot.Completed) { summary.Completed++; continue; }
                 summary.Remaining++;
                 // Today's plan is already ordered by due time and stable ID.
                 if (!summary.NextAt.HasValue && slot.Due > now)
@@ -2336,8 +2185,6 @@ namespace AppShelf
             Brush foreground = contrast ? SystemColors.WindowTextBrush : light ? FluentUi.Brush("#192B43") : WhiteBrush;
             Brush muted = contrast ? foreground : light ? FluentUi.Brush("#4E6079") : MutedBrush;
             Brush overdue = contrast ? foreground : light ? FluentUi.Brush("#8D343B") : FluentUi.Brush("#EBA5A7");
-            Brush track = contrast ? SystemColors.GrayTextBrush : light ? FluentUi.Brush("#CDD9E8") : StrokeBrush;
-            Brush fill = contrast ? SystemColors.HighlightBrush : light ? FluentUi.Brush("#277760") : FluentUi.Green;
 
             var contents = new StackPanel { Width = 280 };
             contents.DataContextChanged += delegate(object sender, DependencyPropertyChangedEventArgs e)
@@ -2349,23 +2196,8 @@ namespace AppShelf
                 today.FontWeight = FontWeights.SemiBold;
                 contents.Children.Add(today);
                 var row = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
-                if (summary.Percent.HasValue)
-                {
-                    TextBlock percent = Text(summary.Percent.Value + "%", 12, foreground);
-                    percent.FontWeight = FontWeights.SemiBold;
-                    DockPanel.SetDock(percent, Dock.Right);
-                    row.Children.Add(percent);
-                }
                 row.Children.Add(Text(summary.Tally, 12, muted));
                 contents.Children.Add(row);
-                if (summary.Total > 0)
-                {
-                    var line = new Grid { Height = 4, Background = track, Margin = new Thickness(0, 6, 0, 0) };
-                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(summary.Completed, GridUnitType.Star) });
-                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(summary.Remaining, GridUnitType.Star) });
-                    line.Children.Add(new Border { Background = fill });
-                    contents.Children.Add(line);
-                }
                 if (summary.NextAt.HasValue)
                 {
                     var upcoming = Text(summary.Upcoming, 12, foreground);
@@ -2388,7 +2220,8 @@ namespace AppShelf
                 Content = contents, Placement = System.Windows.Controls.Primitives.PlacementMode.Top,
                 Padding = new Thickness(10, 8, 10, 8),
                 Background = contrast ? SystemColors.WindowBrush : light ? FluentUi.Brush("#F5F8FC") : FluentUi.SurfaceRaised,
-                Foreground = foreground, BorderBrush = track, BorderThickness = new Thickness(1)
+                Foreground = foreground, BorderBrush = contrast ? SystemColors.GrayTextBrush : light ? FluentUi.Brush("#CDD9E8") : StrokeBrush,
+                BorderThickness = new Thickness(1)
             };
             // A native Button owns a normal tooltip, so tab focus and pointer
             // hover work without a separate focus trap or timer.
@@ -2700,14 +2533,18 @@ namespace AppShelf
                     if (!original.SameState(target) || !ReminderStore.IsValid(original)) return false;
                     bool done = ReminderStore.IsTaskClosed(original);
                     DateTime due;
-                    if (!ReminderStore.TryParse(original.DueLocal, out due)) return false;
+                    if (!ReminderStore.TryParse(PlanDueLocal(original), out due)) return false;
                     // Explicit plan actions may replace automatic dayEnded only.
                     // Moving a child reuses its stable ID; no restore/replay in between.
                     bool elapsed = selected != null && original.TaskSkipped && original.SkipReason == "dayEnded" &&
                         ((selected.Overdue && IsOutstandingOneOff(original, due, now)) || action == "reschedule");
                     if (action == "restore" ? !done : (done && !elapsed)) return false;
                     ReminderItem row = original.Copy();
-                    if (elapsed && (action == "complete" || action == "reschedule")) row.SkippedScheduledDueLocal = null;
+                    if (elapsed && (action == "complete" || action == "reschedule"))
+                    {
+                        row.DueLocal = PlanDueLocal(original);
+                        row.SkippedScheduledDueLocal = null;
+                    }
                     bool recurring = original.Repeat != "once";
                     if (selected != null && selected.Due != due)
                     {
@@ -2721,8 +2558,6 @@ namespace AppShelf
                         if (action == "reschedule" && detached.DueLocal == ReminderStore.ToValue(selected.Due)) return true;
                         ApplyHistoryMetadata(detached, action, ReminderStore.ToValue(selected.Due), now);
                         detached.MovedByUser = action == "reschedule" && !planSnooze;
-                        if (action == "reschedule")
-                            detached.RecordTimeChange(planSnooze ? "snoozed" : "moved", ReminderStore.ToValue(selected.Due), now);
                         if (!ReminderStore.IsValid(detached)) return false;
                         pending.Reminders[index] = updated;
                         updates.Add(new KeyValuePair<ReminderItem, ReminderItem>(original, updated));
@@ -2781,9 +2616,6 @@ namespace AppShelf
                     }
                     ApplyHistoryMetadata(row, action, original.DueLocal, now);
                     row.MovedByUser = action == "reschedule" && !planSnooze;
-                    if (action == "reschedule")
-                        row.RecordTimeChange(planSnooze ? "snoozed" : "moved",
-                            original.SkippedScheduledDueLocal ?? original.DueLocal, now);
                     if (!ReminderStore.IsValid(row)) return false;
                     if (recurring)
                     {
@@ -2822,7 +2654,7 @@ namespace AppShelf
             if (action == "reschedule" && row.OriginalDueLocal == null)
                 row.OriginalDueLocal = previousDue;
             row.MovedByUser = false;
-            row.CompletedLocal = action == "complete" ? ReminderStore.ToValue(now) : null;
+            row.CompletedLocal = null;
             row.SkipReason = action == "skip" ? "manual" : null;
             row.RestoredLocal = action == "restore" ? ReminderStore.ToValue(now) : null;
             if (action == "skip") ReminderStore.AttributeSkippedTask(row);
@@ -2973,22 +2805,19 @@ namespace AppShelf
         {
             internal DateTime Date;
             internal readonly List<PlanSlot> Slots = new List<PlanSlot>();
-            internal int Completed;
-            internal int? Percent { get { return CompletionPercent(Completed, Slots.Count); } }
-        }
-
-        private static int? CompletionPercent(int completed, int total)
-        {
-            if (total == 0) return null;
-            if (completed == 0 || completed == total) return completed == 0 ? 0 : 100;
-            return Math.Min(99, Math.Max(1, (int)Math.Round(100.0 * completed / total,
-                MidpointRounding.AwayFromZero)));
         }
 
         internal sealed class ReminderPlan
         {
             internal readonly List<PlanDay> Days = new List<PlanDay>();
             internal readonly List<PlanSlot> Overdue = new List<PlanSlot>();
+        }
+
+        private static string PlanDueLocal(ReminderItem item)
+        {
+            // A legacy day-end rollover can keep the effective deadline in a
+            // separate field while DueLocal has been reset to the scheduled slot.
+            return item.SkipReason == "dayEnded" ? item.SkippedScheduledDueLocal ?? item.DueLocal : item.DueLocal;
         }
 
         private static bool IsOutstandingOneOff(ReminderItem item, DateTime due, DateTime today)
@@ -3037,8 +2866,8 @@ namespace AppShelf
         private static int CompareActiveReminders(ReminderItem x, ReminderItem y, DateTime now)
         {
             DateTime a, b;
-            ReminderStore.TryParse(x.DueLocal, out a);
-            ReminderStore.TryParse(y.DueLocal, out b);
+            ReminderStore.TryParse(PlanDueLocal(x), out a);
+            ReminderStore.TryParse(PlanDueLocal(y), out b);
             return CompareReminderAttention(a, x.Id, ReminderAttentionRank(a, now,
                 ReminderStore.IsTaskCompleted(x), x.TaskSkipped, x.ExplicitlyActive == false),
                 b, y.Id, ReminderAttentionRank(b, now,
@@ -3057,12 +2886,13 @@ namespace AppShelf
             foreach (ReminderItem item in document.Reminders)
             {
                 DateTime due;
-                if (!ReminderStore.TryParse(item.DueLocal, out due) ||
+                if (!ReminderStore.TryParse(PlanDueLocal(item), out due) ||
                     (item.ExplicitlyActive == false && !ReminderStore.IsTaskClosed(item))) continue;
                 if (item.Repeat == "once")
                 {
                     int index = (due.Date - first).Days;
                     bool carry = IsOutstandingOneOff(item, due, today);
+                    if (ReminderStore.IsTaskClosed(item) && !carry) continue;
                     if (index < 0 || index >= plan.Days.Count)
                     {
                         if (!week.HasValue && carry) plan.Overdue.Add(new PlanSlot {
@@ -3072,15 +2902,12 @@ namespace AppShelf
                     PlanDay day = plan.Days[index];
                     PlanSlot slot = new PlanSlot { Expected = item.Copy(), Due = due, ShownOn = today, Overdue = carry };
                     day.Slots.Add(slot);
-                    if (slot.Completed) day.Completed++;
                     continue;
                 }
                 if (!item.Active || due.Date > plan.Days[plan.Days.Count - 1].Date) continue;
                 ReminderItem expected = item.Copy();
                 foreach (PlanDay day in plan.Days)
                 {
-                    // Older dates show recorded history only. Delivery and the
-                    // bounded history reconciliation belong to the existing timer.
                     if (day.Date < today || day.Date < due.Date) continue;
                     foreach (DateTime slot in ProjectReminderSlots(item, day.Date))
                     {
@@ -3115,11 +2942,7 @@ namespace AppShelf
                     ReminderItem detached = DetachFutureSlot(pending.Reminders[index], slot, action, when, out updated);
                     if (detached == null || detached.Id != target.Id) return false;
                     ApplyHistoryMetadata(detached, action, target.DueLocal, now);
-                    if (action == "reschedule")
-                    {
-                        detached.MovedByUser = true;
-                        detached.RecordTimeChange("moved", target.DueLocal, now);
-                    }
+                    detached.MovedByUser = action == "reschedule";
                     if (!ReminderStore.IsValid(detached)) return false;
                     pending.Reminders[index] = updated;
                     pending.Reminders.Add(detached);
@@ -3151,11 +2974,7 @@ namespace AppShelf
                         row.QuietEndHour = row.QuietHoursEnabled ? rule.QuietEndHour : null;
                     }
                     ApplyHistoryMetadata(row, action, original.DueLocal, now);
-                    if (action == "reschedule")
-                    {
-                        row.MovedByUser = true;
-                        row.RecordTimeChange("moved", original.DueLocal, now);
-                    }
+                    row.MovedByUser = action == "reschedule";
                     if (!ReminderStore.IsValid(row)) return false;
                     pending.Reminders[index] = row;
                 }
@@ -3349,53 +3168,10 @@ namespace AppShelf
         }
 
         // Capture on the dispatcher; the plugin worker receives only immutable DTOs.
-        // Include acknowledged unfinished rows and completed rows for this day.
-        // Past-day overdue policy remains separate; project today's recurrence slots without writing.
-        private PluginHistoryResult CreatePluginHistoryResult(PluginHistoryQuery query,DateTime now)
+        // Retain IPC compatibility with existing plugins without exposing closed slots.
+        private PluginHistoryResult CreatePluginHistoryResult(PluginHistoryQuery query, DateTime now)
         {
-            Dispatcher.VerifyAccess();
-            var failure=new PluginHistoryResult {Sequence=query.Sequence,Status="unavailable"};
-            if(_pluginRuntimeStopping || !_remindersCanSave || _reminderDocument==null ||
-                !ReminderStore.SupportsHistoryQueries ||
-                !Object.ReferenceEquals(_historyReconciledDocument,_reminderDocument) ||
-                _historyReconciledDate!=now.Date) return failure;
-            DateTime from,until;
-            if(!PluginProtocolSession.IsValidHistoryQuery(query) ||
-                !PluginProtocolSession.TryHistoryDate(query.From,out from) ||
-                !PluginProtocolSession.TryHistoryDate(query.Until,out until)) return failure;
-            try
-            {
-                long? revision=query.Revision==null?(long?)null:Int64.Parse(query.Revision,CultureInfo.InvariantCulture);
-                var page=ReminderStore.QueryHistory(from,until,query.SeriesId,query.RowOffset,query.SeriesOffset,
-                    PluginHistoryQuery.PageSize,revision);
-                var result=new PluginHistoryResult {Sequence=query.Sequence,Status="ok",
-                    Revision=page.Revision.ToString(CultureInfo.InvariantCulture),HistoryStartedLocal=page.HistoryStartedLocal,
-                    ReconciledUntil=now.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),
-                    Completed=page.Completed,Skipped=page.Skipped,MoreRows=page.MoreRows,MoreSeries=page.MoreSeries,
-                    Days=page.Days.ConvertAll(delegate(ReminderHistoryCount item) {
-                        return new PluginHistoryCount {Key=item.Key,Completed=item.Completed,Skipped=item.Skipped};
-                    }).ToArray(),
-                    Series=page.Series.ConvertAll(delegate(ReminderHistoryCount item) {
-                        if(!PluginProtocolSession.HistoryTextWithin(item.Key,128)) throw new InvalidDataException("Invalid series ID.");
-                        return new PluginHistoryCount {Key=item.Key,Completed=item.Completed,Skipped=item.Skipped};
-                    }).ToArray(),
-                    Rows=page.Rows.ConvertAll(delegate(ReminderItem item) {
-                        if(!PluginProtocolSession.HistoryTextWithin(item.Id,128) ||
-                            !PluginProtocolSession.HistoryTextWithin(item.Title,200) ||
-                            (item.ParentId!=null&&!PluginProtocolSession.HistoryTextWithin(item.ParentId,128)))
-                            throw new InvalidDataException("Invalid history row.");
-                        return new PluginHistoryRow {Id=item.Id,Title=item.Title,DueLocal=item.DueLocal,
-                            OriginalDueLocal=item.OriginalDueLocal,CompletedLocal=item.CompletedLocal,
-                            SkipReason=item.SkipReason,SeriesId=item.ParentId,OccurrenceRepeat=item.OccurrenceRepeat,
-                            Skipped=item.TaskSkipped};
-                    }).ToArray()};
-                using(var buffer=new MemoryStream())
-                    PluginFrame.Write(buffer,new PluginRequest {ApiVersion=1,Id=Int32.MaxValue,
-                        Method="deliverReminderHistory",HistoryResult=result});
-                return result;
-            }
-            catch(ReminderHistoryRevisionException) {failure.Status="stale"; return failure;}
-            catch(Exception error) {ConfigStore.Log(error); return failure;}
+            return new PluginHistoryResult { Sequence = query.Sequence, Status = "unavailable" };
         }
 
         private PluginReminderSnapshot CreatePluginReminderSnapshot(DateTime now)
@@ -3423,7 +3199,7 @@ namespace AppShelf
             {
                 DateTime due;
                 if (!ReminderStore.TryParse(item.DueLocal, out due)) continue;
-                if (item.ExplicitlyActive == false && !ReminderStore.IsTaskClosed(item)) continue;
+                if (item.ExplicitlyActive == false || ReminderStore.IsTaskClosed(item)) continue;
                 bool recurring = item.Repeat != "once";
                 if (!recurring && due.Date != now.Date) continue;
                 if (recurring && (!item.Active || due.Date > now.Date)) continue;
@@ -4220,8 +3996,6 @@ namespace AppShelf
             header.Children.Add(heading);
             var filters = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
             Action<CloudPalette> styleList = AddReminderListTools(heading, title, filters);
-            _reminderHistoryFilter = 0;
-            _reminderHistoryLimit = 100;
             Grid toolbar = new Grid { Margin = new Thickness(0, 10, 0, 0) };
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -4233,8 +4007,7 @@ namespace AppShelf
             Button weekTab = ReminderNavigationTab(UiLanguage.T("Неделя", "Week"), indicator: Dock.Bottom);
             Button activeTab = ReminderNavigationTab(UiLanguage.T("Все", "All"), indicator: Dock.Bottom);
             System.Windows.Automation.AutomationProperties.SetAutomationId(activeTab, "reminder-all");
-            Button historyTab = ReminderNavigationTab(UiLanguage.T("История", "History"), indicator: Dock.Bottom);
-            foreach (Button tab in new[] { todayTab, weekTab, activeTab, historyTab })
+            foreach (Button tab in new[] { todayTab, weekTab, activeTab })
             {
                 tab.Padding = new Thickness(6, 5, 6, 5);
                 tab.Margin = new Thickness(0, 0, 2, 0);
@@ -4251,14 +4024,6 @@ namespace AppShelf
             add.ToolTip = UiLanguage.T("Добавить напоминание", "Add reminder");
             add.Click += delegate { EditReminder(null); };
             actions.Children.Add(add);
-            ComboBox historyFilter = new ComboBox { MinHeight = 33, MinWidth = 150,
-                Margin = new Thickness(0, 0, 6, 0), Visibility = Visibility.Collapsed };
-            historyFilter.Items.Add(UiLanguage.T("Все состояния", "All states"));
-            historyFilter.Items.Add(UiLanguage.T("Выполненные", "Completed"));
-            historyFilter.Items.Add(UiLanguage.T("Пропущенные", "Skipped"));
-            historyFilter.SelectedIndex = 0;
-            actions.Children.Add(historyFilter);
-            // The planning and history views keep their original AppShelf palette.
             var syncPalette = new CloudPalette(true);
             Button sync = ActionButton(String.Empty, false);
             sync.Padding = new Thickness(7, 6, 7, 6);
@@ -4401,7 +4166,6 @@ namespace AppShelf
                 SetReminderNavigationTab(todayTab, _reminderView == ReminderView.Today);
                 SetReminderNavigationTab(weekTab, _reminderView == ReminderView.Week);
                 SetReminderNavigationTab(activeTab, _reminderView == ReminderView.Active);
-                SetReminderNavigationTab(historyTab, _showReminderHistory);
                 bool light = _reminderView == ReminderView.Active && !_reminderListDark;
                 var palette = new CloudPalette(!light);
                 var syncIcon = (System.Windows.Shapes.Path)sync.Content;
@@ -4420,14 +4184,13 @@ namespace AppShelf
                 add.Foreground = light ? palette.AccentText : BackgroundBrush;
                 if (light)
                 {
-                    todayTab.Foreground = weekTab.Foreground = historyTab.Foreground = palette.Secondary;
+                    todayTab.Foreground = weekTab.Foreground = palette.Secondary;
                     activeTab.BorderBrush = activeTab.Foreground = palette.Accent;
                 }
                 styleList(palette);
                 if (_reminderView == ReminderView.Active) viewedList = true;
-                add.Visibility = _showReminderHistory || _reminderView == ReminderView.Week ?
+                add.Visibility = _reminderView == ReminderView.Week ?
                     Visibility.Collapsed : Visibility.Visible;
-                historyFilter.Visibility = _showReminderHistory ? Visibility.Visible : Visibility.Collapsed;
                 arrangeToolbar();
                 UpdateReminderList();
                 if (_reminderView == ReminderView.Active) _reminderScroll.ScrollToVerticalOffset(_reminderListOffset);
@@ -4442,13 +4205,6 @@ namespace AppShelf
                 switchTab();
             };
             activeTab.Click += delegate { _reminderView = ReminderView.Active; switchTab(); };
-            historyTab.Click += delegate { _reminderView = ReminderView.History; switchTab(); };
-            historyFilter.SelectionChanged += delegate
-            {
-                _reminderHistoryFilter = Math.Max(0, historyFilter.SelectedIndex);
-                _reminderHistoryLimit = 100;
-                UpdateReminderList();
-            };
             _weekNavigation = new DockPanel { Visibility = Visibility.Collapsed, MaxWidth = 325,
                 HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 7, 0, 6) };
             DockPanel.SetDock(_weekNavigation, Dock.Top);
@@ -4505,8 +4261,6 @@ namespace AppShelf
                 _openReminderToday = null;
                 _planExpansion.Clear();
                 _planLimits.Clear();
-                _reminderHistoryFilter = 0;
-                _reminderHistoryLimit = 100;
             };
             switchTab();
             dialog.Show();
@@ -4876,40 +4630,17 @@ namespace AppShelf
 
         // The initial slot and latest deadline may survive an upgrade or sync
         // without the intermediate changes. Never present that interval as a log.
-        internal static ReminderTimeChange[] PlanTimeChanges(PlanSlot slot)
-        {
-            var facts = slot.Expected.TimeChanges;
-            string deadline = slot.Expected.SkippedScheduledDueLocal ?? ReminderStore.ToValue(slot.Due);
-            if (facts == null || facts.Length == 0) return new ReminderTimeChange[0];
-            string actual = facts[facts.Length - 1].To;
-            DateTime authorDue;
-            if (slot.Expected.TimeAuditKey != null && ReminderStore.TryParse(actual, out authorDue))
-                actual = ReminderStore.ToValue(authorDue.AddSeconds(-authorDue.Second));
-            return actual == deadline ? facts : new ReminderTimeChange[0];
-        }
-
         internal static string PlanOriginLabel(PlanSlot slot,bool compactDate=false)
         {
             ReminderItem item = slot.Expected;
-            var facts = PlanTimeChanges(slot);
-            ReminderTimeChange latest = facts.Length == 0 ? null : facts[facts.Length - 1];
             DateTime original;
-            if (latest == null && !item.MovedByUser && !item.Snoozed) return null;
-            // The last change starts at the previous deadline, not necessarily
-            // at the scheduled slot. A retained audit can also be truncated.
-            bool knownSlot = ReminderStore.TryParse(item.OriginalDueLocal, out original);
-            if (!knownSlot && (latest == null || !ReminderStore.TryParse(latest.From, out original))) return null;
-            if (latest == null && original == slot.Due) return null;
-            bool showOriginal = knownSlot && latest != null && latest.From != item.OriginalDueLocal;
-            bool moved = latest == null ? item.MovedByUser : latest.Kind == "moved";
+            if ((!item.MovedByUser && !item.Snoozed) ||
+                !ReminderStore.TryParse(item.OriginalDueLocal, out original) || original == slot.Due) return null;
             CultureInfo culture = CultureInfo.GetCultureInfo(UiLanguage.Current);
-            string from = original.ToString(!moved && original.Date == slot.Due.Date
+            string from = original.ToString(!item.MovedByUser && original.Date == slot.Due.Date
                 ? "HH:mm" : compactDate ? "dd.MM, HH:mm" : "d MMMM, HH:mm", culture);
-            string prefix = showOriginal ? UiLanguage.T("Изначально: ", "Originally: ") :
-                moved ? UiLanguage.T("Перенесено с ", "Rescheduled from ") : latest != null
-                ? UiLanguage.T("Отложено с ", "Snoozed from ")
-                : UiLanguage.T("Изначально: ", "Originally: ");
-            return prefix + from;
+            return (item.MovedByUser ? UiLanguage.T("Перенесено с ", "Rescheduled from ")
+                : UiLanguage.T("Отложено с ", "Snoozed from ")) + from;
         }
 
         internal static DateTime? PlanOriginalSlot(PlanSlot slot)
@@ -4927,9 +4658,7 @@ namespace AppShelf
             if (slot.Expected.TaskSkipped)
             {
                 if (ReminderStore.TryParse(slot.Expected.SkippedScheduledDueLocal, out due)) return true;
-                // Same-day skips have no separate skipped date. Only an exact
-                // retained change can independently confirm the last deadline.
-                if (PlanTimeChanges(slot).Length == 0) return false;
+                return false;
             }
             due = slot.Due;
             return true;
@@ -4965,25 +4694,9 @@ namespace AppShelf
                     ? original.Value.ToString("d MMMM yyyy, HH:mm", culture) : UiLanguage.T("неизвестно", "unknown")),
                 UiLanguage.T("Текущее время срабатывания: ", "Current due time: ") + (knownDue
                     ? effective.ToString("d MMMM yyyy, HH:mm", culture) : UiLanguage.T("неизвестно", "unknown")),
-                UiLanguage.T("Переносы и откладывания", "Reschedule and snooze history")
             };
-            var facts = PlanTimeChanges(slot);
-            foreach (ReminderTimeChange fact in facts)
-            {
-                DateTime from, to, changed;
-                if (!ReminderStore.TryParse(fact.From, out from) || !ReminderStore.TryParse(fact.To, out to) ||
-                    !ReminderStore.TryParse(fact.Changed, out changed)) continue;
-                lines.Add(changed.ToString("d MMMM yyyy, HH:mm", culture) + " · " +
-                    (fact.Kind == "moved" ? UiLanguage.T("Перенос", "Rescheduled") : UiLanguage.T("Откладывание", "Snoozed")) +
-                    ": " + from.ToString("d MMMM, HH:mm", culture) + " → " + to.ToString("d MMMM, HH:mm", culture));
-            }
-            if (facts.Length == 0)
-            {
-                string originLabel = PlanOriginLabel(slot);
-                if (originLabel != null) lines.Add(originLabel);
-            }
-            lines.Add(UiLanguage.T("Полная история прошлых изменений недоступна.",
-                "Full history of earlier changes is unavailable."));
+            if (item.MovedByUser || item.Snoozed)
+                lines.Add(item.MovedByUser ? UiLanguage.T("Перенесено", "Rescheduled") : UiLanguage.T("Отложено", "Snoozed"));
             for (int i = 0; i < lines.Count; i++)
             {
                 TextBlock line = Text(lines[i], i == 0 ? 16 : 13, i == 0 || i == 4 ? WhiteBrush : MutedBrush);
@@ -5027,9 +4740,6 @@ namespace AppShelf
                         : UiLanguage.T("Пропустить напоминание", "Skip reminder"),
                         delegate { ApplyPlanAction(slot, "skip"); });
                 AddSelectedDaySkipMenuItem(menu,slot);
-                if (slot.Skipped)
-                    AddPlanMenuItem(menu, "restore", UiLanguage.T("Восстановить", "Restore"),
-                        delegate { ApplyPlanAction(slot, "restore"); });
                 ReminderItem edit = PlanEditTarget(slot);
                 if (edit != null)
                 {
@@ -5135,17 +4845,13 @@ namespace AppShelf
                     };
                 words.Children.Add(provenance);
             }
-            if (_reminderView == ReminderView.Week && (slot.Completed || slot.Skipped))
-                words.Children.Add(Text(slot.Completed ? UiLanguage.T("Выполнено", "Completed") :
-                    UiLanguage.T("Пропущено", "Skipped"), 11, MutedBrush));
             info.Children.Add(words);
             row.Children.Add(info);
 
             if (!slot.Skipped)
             {
-                string label = (slot.Completed ? UiLanguage.T("Отменить выполнение: ", "Undo completion: ") :
-                    UiLanguage.T("Выполнить: ", "Complete: ")) + description;
-                CheckBox mark = new CheckBox { Template = PlanCheckTemplate.Value, IsChecked = slot.Completed,
+                string label = UiLanguage.T("Выполнить: ", "Complete: ") + description;
+                CheckBox mark = new CheckBox { Template = PlanCheckTemplate.Value, IsChecked = false,
                     IsEnabled = _remindersCanSave, ToolTip = label, Width = 34, Height = 34,
                     Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center,
                     FocusVisualStyle = FluentUi.FocusVisualStyleFor(AccentBrush, 8) };
@@ -5154,8 +4860,7 @@ namespace AppShelf
                 System.Windows.Automation.AutomationProperties.SetName(mark, label);
                 System.Windows.Automation.AutomationProperties.SetAutomationId(mark, "plan-check");
                 // TogglePattern and a focused Space also take the safe occurrence path.
-                if (slot.Completed) mark.Unchecked += delegate { ApplyPlanAction(slot, "restore"); };
-                else mark.Checked += delegate { ApplyPlanAction(slot, "complete"); };
+                mark.Checked += delegate { ApplyPlanAction(slot, "complete"); };
                 Grid.SetColumn(mark, 2);
                 row.Children.Add(mark);
             }
@@ -5269,8 +4974,7 @@ namespace AppShelf
 
         private static string PlanTally(PlanDay day)
         {
-            if (!day.Percent.HasValue) return UiLanguage.T("Нет дел", "No tasks");
-            return day.Completed + " / " + day.Slots.Count + " · " + day.Percent.Value + "%";
+            return day.Slots.Count == 0 ? UiLanguage.T("Нет дел", "No tasks") : UiLanguage.T("Дел: ", "Tasks: ") + day.Slots.Count;
         }
 
         private void AddPlanDayHeader(PlanDay day, bool planning)
@@ -5301,12 +5005,6 @@ namespace AppShelf
             date.TextWrapping = TextWrapping.Wrap;
             System.Windows.Automation.AutomationProperties.SetAutomationId(date, "plan-date");
             labels.Children.Add(date);
-            TextBlock progress = Text(PlanTally(day), 12, day.Completed > 0 ? FluentUi.Green : MutedBrush);
-            progress.Margin = new Thickness(0, 2, 0, 0);
-            System.Windows.Automation.AutomationProperties.SetAutomationId(progress, "plan-progress");
-            System.Windows.Automation.AutomationProperties.SetName(progress, day.Percent.HasValue ?
-                UiLanguage.T("Выполнено: ", "Completed: ") + progress.Text : progress.Text);
-            labels.Children.Add(progress);
             header.Children.Add(labels);
             if (planning) _weekDayHeader.Children.Add(header);
             else _remindersList.Children.Add(header);
@@ -5475,26 +5173,10 @@ namespace AppShelf
             if (week) { RenderReminderWeek(plan); return; }
             PlanDay day = plan.Days[0];
             AddPlanDayHeader(day, false);
-            if (day.Slots.Count > 0)
-            {
-                Grid bar = new Grid { Height = 2, Background = StrokeBrush, Margin = new Thickness(0, 0, 0, 5) };
-                bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(day.Completed, GridUnitType.Star) });
-                bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(day.Slots.Count - day.Completed, GridUnitType.Star) });
-                bar.Children.Add(new Border { Background = FluentUi.Green });
-                _remindersList.Children.Add(bar);
-            }
             if (plan.Overdue.Count > 0)
                 AddPlanGroup("overdue", UiLanguage.T("Просроченные", "Overdue"), plan.Overdue.Count.ToString(),
                     plan.Overdue.Count <= 5, false, plan.Overdue);
             AddPlanRows(_remindersList, "active", day.Slots.FindAll(x => !x.Completed && !x.Skipped));
-            List<PlanSlot> completed = day.Slots.FindAll(x => x.Completed);
-            List<PlanSlot> skipped = day.Slots.FindAll(x => x.Skipped);
-            if (completed.Count > 0)
-                AddPlanGroup("done", UiLanguage.T("Выполненные", "Completed"), completed.Count.ToString(),
-                    false, false, completed);
-            if (skipped.Count > 0)
-                AddPlanGroup("skipped", UiLanguage.T("Пропущенные", "Skipped"), skipped.Count.ToString(),
-                    false, false, skipped);
         }
 
         private void RegisterReminderWidget()
@@ -5615,99 +5297,7 @@ namespace AppShelf
             }
             _reminderRows.Clear();
             _remindersList.Children.Clear();
-            if (_reminderView == ReminderView.Today || _reminderView == ReminderView.Week)
-            {
-                RenderReminderPlan(DateTime.Now.Date);
-                return;
-            }
-            List<ReminderItem> reminders = _reminderDocument.Reminders.FindAll(delegate(ReminderItem item)
-            {
-                return ReminderStore.IsTaskClosed(item) && (_reminderHistoryFilter == 0 ||
-                    (_reminderHistoryFilter == 1 && !item.TaskSkipped) || (_reminderHistoryFilter == 2 && item.TaskSkipped));
-            });
-            reminders.Sort(delegate(ReminderItem x, ReminderItem y)
-            {
-                int order = String.CompareOrdinal(y.DueLocal, x.DueLocal);
-                return order != 0 ? order : String.CompareOrdinal(x.Id, y.Id);
-            });
-            var rowPalette = new CloudPalette(true);
-            if (reminders.Count == 0)
-            {
-                TextBlock none = Text(UiLanguage.T("Нет записей истории.", "No history records."), 14, MutedBrush);
-                none.Margin = new Thickness(6, 16, 0, 0);
-                _remindersList.Children.Add(none);
-            }
-            DateTime? previousHistoryDay = null;
-            bool previousUnknownDay = false;
-            var reminderCulture = CultureInfo.GetCultureInfo(UiLanguage.Current);
-            int visibleCount = 0;
-            foreach (ReminderItem item in reminders)
-            {
-                if (visibleCount >= _reminderHistoryLimit) break;
-                visibleCount++;
-                DateTime due;
-                bool hasDue = ReminderStore.TryParse(item.DueLocal, out due);
-                if (hasDue ? previousHistoryDay != due.Date : !previousUnknownDay)
-                {
-                    TextBlock group = Text(hasDue ? due.ToString("d MMMM yyyy, dddd", reminderCulture) :
-                        UiLanguage.T("Дата неизвестна", "Unknown date"), 13, rowPalette.Secondary);
-                    group.FontWeight = FontWeights.SemiBold;
-                    group.Margin = new Thickness(4, 8, 0, 4);
-                    System.Windows.Automation.AutomationProperties.SetAutomationId(group, hasDue ?
-                        "reminder-history-day-" + due.ToString("yyyyMMdd", CultureInfo.InvariantCulture) :
-                        "reminder-history-day-unknown");
-                    _remindersList.Children.Add(group);
-                    previousHistoryDay = hasDue ? (DateTime?)due.Date : null;
-                    previousUnknownDay = !hasDue;
-                }
-                Border card = new Border
-                {
-                    Background = Brushes.Transparent,
-                    BorderBrush = rowPalette.Line, BorderThickness = new Thickness(0, 0, 0, 1),
-                    Padding = new Thickness(4),
-                    MinHeight = 32
-                };
-                card.MouseEnter += delegate { card.Background = rowPalette.Hover; };
-                card.MouseLeave += delegate { card.Background = Brushes.Transparent; };
-                _remindersList.Children.Add(card);
-                ReminderItem expected = item.Copy();
-                ContextMenu taskMenu = ReminderPlanMenu();
-                MenuItem taskAction = new MenuItem { Header = UiLanguage.T("Восстановить дело", "Restore task"),
-                    IsEnabled = _remindersCanSave };
-                taskAction.Click += delegate
-                {
-                    ApplyReminderTaskActions(new ReminderItem[] { expected }, "restore", DateTime.MinValue);
-                };
-                taskMenu.Items.Add(taskAction);
-                card.ContextMenu = taskMenu;
-                DockPanel body = new DockPanel { LastChildFill = true };
-                card.Child = body;
-                StackPanel commands = new StackPanel { Orientation = Orientation.Horizontal,
-                    VerticalAlignment = VerticalAlignment.Center };
-                DockPanel.SetDock(commands, Dock.Right);
-                body.Children.Add(commands);
-                string state = item.TaskSkipped ? UiLanguage.T("Пропущено", "Skipped") : UiLanguage.T("Выполнено", "Completed");
-                string dateText = hasDue ? due.ToString("dd.MM.yyyy HH:mm", CultureInfo.CurrentCulture) :
-                    UiLanguage.T("Дата неизвестна", "Unknown date");
-                string details = dateText + " · " + ReminderStore.RepeatLabel(item) + " · " + state;
-                card.ToolTip = details;
-                TextBlock title = Text(item.Title, 14, rowPalette.Text);
-                title.FontWeight = FontWeights.SemiBold;
-                title.TextTrimming = TextTrimming.CharacterEllipsis;
-                title.VerticalAlignment = VerticalAlignment.Center;
-                title.ToolTip = item.Title + Environment.NewLine + details;
-                BuildCompactReminderHistoryRow(card, body, commands, taskMenu, title, hasDue, due, item, state, rowPalette);
-            }
-            if (visibleCount < reminders.Count)
-            {
-                Button more = ActionButton(UiLanguage.T("Показать ещё", "Show more"), false);
-                more.Click += delegate
-                {
-                    _reminderHistoryLimit = Math.Min(reminders.Count, _reminderHistoryLimit + 100);
-                    UpdateReminderList();
-                };
-                _remindersList.Children.Add(more);
-            }
+            RenderReminderPlan(DateTime.Now.Date);
         }
 
         private MenuItem ActiveReminderMenuItem(string id, string text, Action action)
@@ -5724,12 +5314,12 @@ namespace AppShelf
             internal ReminderItem Root, Shown;
             internal Border Card;
             internal string Time;
-            internal bool Overdue, Dark, CanSave, Protected;
+            internal bool Overdue, Dark, CanSave;
         }
 
         private static bool ReminderListDisabled(ReminderItem item)
         {
-            return ReminderStore.IsTaskCompleted(item) || !ReminderStore.IsReminderEnabled(item);
+            return ReminderStore.IsTaskClosed(item) || !ReminderStore.IsReminderEnabled(item);
         }
 
         private static string ReminderListRepeat(ReminderItem item)
@@ -5765,18 +5355,16 @@ namespace AppShelf
 
         private static string ReminderListTime(ReminderItem root, ReminderItem shown, DateTime now, out DateTime date)
         {
-            bool completed = ReminderStore.IsTaskCompleted(root);
             bool disabled = ReminderListDisabled(root);
-            string value = completed ? root.CompletedLocal : disabled ? root.SyncAnchorLocal ?? root.DueLocal : shown.DueLocal;
+            string value = disabled && root.Repeat != "once" ? root.SyncAnchorLocal ?? root.DueLocal : PlanDueLocal(shown);
             if (!ReminderStore.TryParse(value, out date))
-                return completed ? UiLanguage.T("Выполнено · время неизвестно", "Completed · time unknown") :
-                    UiLanguage.T("Дата неизвестна", "Unknown date");
-            if (!completed && (root.AwaitingRestoreCheck || shown.AwaitingRestoreCheck))
+                return UiLanguage.T("Дата неизвестна", "Unknown date");
+            if (root.AwaitingRestoreCheck || shown.AwaitingRestoreCheck)
                 return UiLanguage.T("Уведомления приостановлены до сверки с облаком",
                     "Alerts paused until checked against the cloud");
             // Only a recurring rule has a configured hour independent of its
             // next day. A one-off would lose its only scheduled date here.
-            if (disabled && !completed && root.Repeat != "once")
+            if (disabled && root.Repeat != "once")
                 return date.ToString("HH:mm", CultureInfo.InvariantCulture);
             return date.Date == now.Date ? UiLanguage.T("Сегодня, ", "Today, ") + date.ToString("HH:mm", CultureInfo.InvariantCulture)
                 : date.ToString("dd.MM.yyyy, HH:mm", CultureInfo.InvariantCulture);
@@ -5793,11 +5381,8 @@ namespace AppShelf
             // One row per schedule. A detached occurrence may be due before its
             // parent's cursor. Keep its time and status separate from the rule.
             var nearest = new Dictionary<string, ReminderItem>(StringComparer.Ordinal);
-            var protectedIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (var item in _reminderDocument.Reminders)
             {
-                if (ReminderStore.HasRecordedOccurrence(item, now))
-                    protectedIds.Add(String.IsNullOrEmpty(item.ParentId) ? item.Id : item.ParentId);
                 if (String.IsNullOrEmpty(item.ParentId) || ReminderStore.IsTaskClosed(item) ||
                     item.ExplicitlyActive == false) continue;
                 ReminderItem previous;
@@ -5812,7 +5397,7 @@ namespace AppShelf
             int total = 0, favorites = 0, inactive = 0;
             foreach (var item in _reminderDocument.Reminders)
             {
-                if (!String.IsNullOrEmpty(item.ParentId) || item.TaskSkipped) continue;
+                if (!String.IsNullOrEmpty(item.ParentId)) continue;
                 bool off = ReminderListDisabled(item);
                 total++;
                 if (item.Favorite) favorites++;
@@ -5871,14 +5456,13 @@ namespace AppShelf
                     string label = ReminderListTime(item, shown, now, out time);
                     bool overdue = section == open && time != DateTime.MinValue && time <= now;
                     if (section == open && time > now && time < _reminderListNext) _reminderListNext = time;
-                    bool protect = protectedIds.Contains(item.Id);
                     ReminderListRow row;
                     if (!_reminderRows.TryGetValue(item.Id, out row) || !row.Root.SameState(item) ||
                         !row.Shown.SameState(shown) || row.Time != label || row.Overdue != overdue ||
-                        row.Dark != _reminderListDark || row.CanSave != _remindersCanSave || row.Protected != protect)
+                        row.Dark != _reminderListDark || row.CanSave != _remindersCanSave)
                     {
                         row = new ReminderListRow { Root = item.Copy(), Shown = shown.Copy(), Time = label,
-                            Overdue = overdue, Dark = _reminderListDark, CanSave = _remindersCanSave, Protected = protect };
+                            Overdue = overdue, Dark = _reminderListDark, CanSave = _remindersCanSave };
                         row.Card = CreateManagedReminder(row, palette);
                     }
                     elements.Add(row.Card);
@@ -5959,13 +5543,11 @@ namespace AppShelf
 
         private static FrameworkElement ReminderListMarker(ReminderListRow row, CloudPalette palette)
         {
-            bool completed = ReminderStore.IsTaskCompleted(row.Root);
             bool moved = row.Shown.MovedByUser;
-            if (!completed && (ReminderListDisabled(row.Root) || (!moved && !row.Shown.Snoozed))) return null;
-            string label = completed ? UiLanguage.T("Выполнено", "Completed") :
-                moved ? UiLanguage.T("Перенесено", "Rescheduled") : UiLanguage.T("Отложено", "Snoozed");
+            if (ReminderListDisabled(row.Root) || (!moved && !row.Shown.Snoozed)) return null;
+            string label = moved ? UiLanguage.T("Перенесено", "Rescheduled") : UiLanguage.T("Отложено", "Snoozed");
             var icon = new System.Windows.Shapes.Path {
-                Data = Geometry.Parse(completed ? "M4,12 L9,17 20,6" : moved ?
+                Data = Geometry.Parse(moved ?
                     "M9,20 H5 Q3,20 3,18 V6 Q3,4 5,4 H19 Q21,4 21,6 V10 M7,2 V6 M17,2 V6 M3,9 H21 " +
                     "M22,17 A5,5 0 1 0 12,17 A5,5 0 1 0 22,17 M17,14 V17 L19,18" :
                     "M20,13 A8,8 0 1 0 4,13 A8,8 0 1 0 20,13 M12,8 V13 L15,15 M2,6 L6,2 M18,2 L22,6 M7,19 L5,22 M17,19 L19,22"),
@@ -5973,8 +5555,7 @@ namespace AppShelf
                 StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
                 Stretch = Stretch.Uniform, Width = 14, Height = 14, ToolTip = label,
                 Margin = new Thickness(0, 2, 5, 0), VerticalAlignment = VerticalAlignment.Top };
-            System.Windows.Automation.AutomationProperties.SetAutomationId(icon,
-                completed ? "reminder-completed" : moved ? "reminder-rescheduled" : "reminder-snoozed");
+            System.Windows.Automation.AutomationProperties.SetAutomationId(icon, moved ? "reminder-rescheduled" : "reminder-snoozed");
             System.Windows.Automation.AutomationProperties.SetName(icon, label);
             return icon;
         }
@@ -6001,21 +5582,19 @@ namespace AppShelf
 
         private void DeleteManagedReminder(ReminderItem expected)
         {
-            DateTime now = DateTime.Now;
-            if (CurrentReminder(expected) == null || ReminderStore.HasRecordedOccurrence(expected, now)) return;
+            if (CurrentReminder(expected) == null) return;
             var children = _reminderDocument.Reminders.FindAll(x => x.ParentId == expected.Id);
-            if (children.Exists(x => ReminderStore.HasRecordedOccurrence(x, now))) return;
             var snapshots = children.ConvertAll(x => x.Copy());
             if (!ConfirmReminderAction(_remindersWindow,
                 UiLanguage.T("Удалить напоминание «", "Delete reminder «") + expected.Title +
-                UiLanguage.T("»?\n\nРасписание и будущие срабатывания будут удалены на всех синхронизируемых устройствах.\n\nЗдесь нет прошлых срабатываний. Проверьте другие устройства. История на них может быть потеряна.",
-                    "»?\n\nThe schedule and future occurrences will be deleted on all synced devices.\n\nNo past occurrences here. Check your other devices. Their history may be lost."),
+                (expected.SyncLocalOnly
+                    ? UiLanguage.T("» на этом устройстве?", "» on this device?")
+                    : UiLanguage.T("» на всех синхронизируемых устройствах?", "» on all synced devices?")),
                 UiLanguage.T("Удалить", "Delete"))) return;
             // The modal dialog can run concurrently with a delivery or a cloud refresh.
-            now = DateTime.Now;
-            if (CurrentReminder(expected) == null || ReminderStore.HasRecordedOccurrence(expected, now) ||
+            if (CurrentReminder(expected) == null ||
                 _reminderDocument.Reminders.FindAll(x => x.ParentId == expected.Id).Count != snapshots.Count ||
-                snapshots.Exists(x => CurrentReminder(x) == null || ReminderStore.HasRecordedOccurrence(x, now))) return;
+                snapshots.Exists(x => CurrentReminder(x) == null)) return;
             var pending = _reminderDocument.Stage();
             pending.Reminders.RemoveAll(x => x.Id == expected.Id || x.ParentId == expected.Id);
             if (!SaveReminders(pending)) return;
@@ -6029,16 +5608,10 @@ namespace AppShelf
         {
             ReminderItem expected = row.Root;
             bool disabled = ReminderListDisabled(expected);
-            bool completed = ReminderStore.IsTaskCompleted(expected);
-            string protection = completed
-                ? UiLanguage.T("Редактирование, включение и удаление недоступны, так как они заменят или удалят запись о выполнении.",
-                    "Editing, enabling or deleting this reminder would replace or remove its completion record.")
-                : UiLanguage.T("Удаление недоступно, так как у напоминания есть прошлые срабатывания.",
-                    "This reminder cannot be deleted because it has past occurrences.");
             var card = new Border { Tag = expected.Id, Background = Brushes.Transparent, BorderBrush = palette.Line,
                 BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 3, 0, 3),
                 MinHeight = 44, Focusable = true, FocusVisualStyle = FluentUi.FocusVisualStyleFor(palette.Accent, 6),
-                Cursor = completed ? Cursors.Arrow : Cursors.Hand };
+                Cursor = Cursors.Hand };
             System.Windows.Automation.AutomationProperties.SetAutomationId(card, "reminder-row");
             System.Windows.Automation.AutomationProperties.SetName(card, expected.Title);
             card.MouseEnter += delegate { card.Background = palette.Hover; };
@@ -6071,7 +5644,7 @@ namespace AppShelf
             title.LineHeight = 19;
             title.MaxHeight = 2 * title.LineHeight;
             title.TextTrimming = TextTrimming.CharacterEllipsis;
-            title.ToolTip = completed ? expected.Title + Environment.NewLine + protection : expected.Title;
+            title.ToolTip = expected.Title;
             System.Windows.Automation.AutomationProperties.SetAutomationId(title, "reminder-title");
             info.Children.Add(title);
             var schedule = new DockPanel();
@@ -6095,12 +5668,12 @@ namespace AppShelf
             System.Windows.Automation.AutomationProperties.SetName(summary, details);
             schedule.Children.Add(summary);
             info.Children.Add(schedule);
-            card.ToolTip = completed ? protection : details;
+            card.ToolTip = details;
 
             Action edit = delegate
             {
                 var live = CurrentReminder(expected);
-                if (live != null && !ReminderStore.IsTaskClosed(live)) EditReminder(live);
+                if (live != null) EditReminder(live);
             };
             card.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
             {
@@ -6119,17 +5692,10 @@ namespace AppShelf
             var editAction = ActiveReminderMenuItem("reminder-edit", UiLanguage.T("Редактировать", "Edit"), edit);
             var toggle = ActiveReminderMenuItem("reminder-toggle", disabled ?
                 UiLanguage.T("Включить", "Enable") : UiLanguage.T("Выключить", "Disable"),
-                delegate { if (!completed) ChangeReminderEnabled(expected, disabled); });
+                delegate { if (disabled && ReminderStore.IsTaskClosed(expected)) edit(); else ChangeReminderEnabled(expected, disabled); });
             var remove = ActiveReminderMenuItem("reminder-delete", UiLanguage.T("Удалить", "Delete"),
-                delegate { if (!row.Protected) DeleteManagedReminder(expected); });
+                delegate { DeleteManagedReminder(expected); });
             remove.Foreground = palette.Wrong;
-            foreach (var command in new[] { editAction, toggle, remove })
-            {
-                if (!completed && !(command == remove && row.Protected)) continue;
-                command.IsEnabled = false;
-                command.ToolTip = protection;
-                ToolTipService.SetShowOnDisabled(command, true);
-            }
             menu.Items.Add(editAction);
             menu.Items.Add(toggle);
             menu.Items.Add(new Separator());
@@ -6142,52 +5708,6 @@ namespace AppShelf
                 }));
             };
             return card;
-        }
-
-        private void BuildCompactReminderHistoryRow(Border row, DockPanel body, StackPanel commands,
-            ContextMenu menu, TextBlock title, bool hasDue, DateTime due, ReminderItem item,
-            string state, CloudPalette palette)
-        {
-            if (hasDue)
-            {
-                PlanSlot detail = new PlanSlot { Expected = item.Copy(), Due = due, ShownOn = DateTime.Now.Date };
-                if (menu.Items.Count > 0) menu.Items.Add(new Separator());
-                AddPlanMenuItem(menu, "details", UiLanguage.T("Сведения о напоминании", "Reminder details"),
-                    delegate { ShowPlanDetails(detail); });
-            }
-            Button more = ReminderPlanIcon("ellipsis", UiLanguage.T("Действия для ", "Actions for ") + item.Title,
-                "history-more");
-            more.Click += delegate
-            {
-                menu.PlacementTarget = more;
-                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-                menu.IsOpen = true;
-            };
-            commands.Children.Add(more);
-            TextBlock time = Text(hasDue ? due.ToString("HH:mm", CultureInfo.CurrentCulture) : "—", 12, palette.Secondary);
-            time.MinWidth = 42;
-            time.VerticalAlignment = VerticalAlignment.Center;
-            time.Margin = new Thickness(0, 0, 5, 0);
-            DockPanel.SetDock(time, Dock.Left);
-            body.Children.Add(time);
-            var status = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(5, 0, 4, 0) };
-            var marker = new System.Windows.Shapes.Path
-            {
-                Data = Geometry.Parse(item.TaskSkipped ? "M4,4 L12,12 M12,4 L4,12" : "M2,8 L6,12 14,4"),
-                Stroke = palette.Secondary, StrokeThickness = 1.7, StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round, Width = 13, Height = 13, Stretch = Stretch.Uniform,
-                Margin = new Thickness(0, 0, 5, 0)
-            };
-            status.Children.Add(marker);
-            TextBlock label = Text(state, 11.5, palette.Secondary);
-            label.VerticalAlignment = VerticalAlignment.Center;
-            status.Children.Add(label);
-            DockPanel.SetDock(status, Dock.Right);
-            body.Children.Add(status);
-            body.Children.Add(title);
-            System.Windows.Automation.AutomationProperties.SetName(row, item.Title);
-            System.Windows.Automation.AutomationProperties.SetItemStatus(row, state);
         }
 
         private void ShowReminderTaskReschedule(ReminderItem expected)
@@ -6268,10 +5788,12 @@ namespace AppShelf
         private void EditReminderAt(ReminderItem existing, DateTime? selectedDate, bool wholeSeries)
         {
             if (!_remindersCanSave) return;
+            bool restart = existing != null && String.IsNullOrEmpty(existing.ParentId) && ReminderStore.IsTaskClosed(existing);
             ReminderItem expected = existing == null ? null : existing.Copy();
             Window owner = _remindersWindow != null ? _remindersWindow : (Window)this;
             string caption = existing == null ? UiLanguage.T("Новое напоминание", "New reminder") :
                 wholeSeries ? UiLanguage.T("Редактировать серию", "Edit series") :
+                restart ? UiLanguage.T("Назначить новый срок", "Set a new due date") :
                 UiLanguage.T("Изменить напоминание", "Edit reminder");
             Window dialog = NewReminderWindow(caption, 440, 360);
             dialog.Owner = owner;
@@ -6573,7 +6095,7 @@ namespace AppShelf
                 }
                 ReminderItem edited = new ReminderItem
                 {
-                    Id = existing == null ? Guid.NewGuid().ToString("N") : existing.Id,
+                    Id = restart ? ReminderStore.RestartId(existing.Id) : existing == null ? Guid.NewGuid().ToString("N") : existing.Id,
                     Title = title.Text.Trim(), DueLocal = ReminderStore.ToValue(chosen),
                     Repeat = recurrence, Active = true, TaskCompleted = false,
                     RepeatWeekdays = recurrence == "custom_weekdays" ? (int?)selectedWeekdays : null,
@@ -6609,14 +6131,33 @@ namespace AppShelf
                     edited.RepeatDay = keepAnchor ? existing.RepeatDay ?? chosen.Day : chosen.Day;
                     if (recurrence == "yearly") edited.RepeatMonth = keepAnchor ? existing.RepeatMonth ?? chosen.Month : chosen.Month;
                 }
+                DateTime priorDue;
+                if (restart && ReminderStore.TryParse(expected.SkippedScheduledDueLocal ?? expected.DueLocal, out priorDue) &&
+                    chosen == priorDue.AddSeconds(-priorDue.Second))
+                {
+                    validation.Text = UiLanguage.T("Назначь новый срок напоминания.", "Choose a new reminder due date.");
+                    validation.Visibility = Visibility.Visible;
+                    return;
+                }
                 ReminderDocument pending = _reminderDocument.Stage();
                 if (edited.Repeat == "once")
                 {
-                    edited.OriginalDueLocal = existing != null && existing.Repeat == "once"
+                    edited.OriginalDueLocal = !restart && existing != null && existing.Repeat == "once"
                         ? existing.OriginalDueLocal ?? existing.DueLocal : edited.DueLocal;
                     edited.OccurrenceRepeat = existing == null ? null : existing.OccurrenceRepeat;
                 }
-                ReminderStore.PreserveReminderIntent(edited, existing);
+                ReminderStore.PreserveReminderIntent(edited, restart ? null : existing);
+                if (restart)
+                {
+                    if (pending.Reminders.Exists(x => x.Id == edited.Id))
+                    {
+                        validation.Text = UiLanguage.T("У этого напоминания уже есть новый срок.", "This reminder already has a new due date.");
+                        validation.Visibility = Visibility.Visible;
+                        return;
+                    }
+                    edited.AwaitingRestoreCheck = existing.AwaitingRestoreCheck;
+                    edited.SyncLocalOnly = existing.SyncLocalOnly;
+                }
                 if (existing == null) pending.Reminders.Add(edited);
                 else
                 {
@@ -6634,6 +6175,11 @@ namespace AppShelf
                 if (existing == null)
                 {
                     _reminderDocument.Reminders.Add(edited);
+                }
+                else if (restart)
+                {
+                    _dismissedReminderAlertIds.Remove(existing.Id);
+                    _reminderDocument.Reminders[_reminderDocument.Reminders.IndexOf(existing)] = edited;
                 }
                 else
                 {
@@ -6755,8 +6301,8 @@ namespace AppShelf
             title.FontWeight = FontWeights.Bold;
             body.Children.Add(title);
             TextBlock help = Text(UiLanguage.T(
-                "Одно и то же срабатывание изменено на двух устройствах. Выберите вариант: он отправится всем устройствам. Расписание серии, история и сами напоминания не удаляются.",
-                "The same occurrence was changed on two devices. The chosen variant is sent to every device. The series schedule, history and reminders are kept."), 12, MutedBrush);
+                "Одно срабатывание изменено на двух устройствах. Выбранный вариант поступит на все устройства.",
+                    "The same occurrence changed on two devices. The selected variant is sent to all devices."), 12, MutedBrush);
             help.TextWrapping = TextWrapping.Wrap;
             help.Margin = new Thickness(0, 6, 0, 12);
             body.Children.Add(help);
@@ -6766,7 +6312,7 @@ namespace AppShelf
                 list.Items.Add(new ListBoxItem {
                     Content = ReminderConflictText.Title(row.Title) + " — " +
                         (row.Kind=="series"
-                            ? (row.SeriesKind!="schedule"
+                            ? ((row.SeriesKind??"").StartsWith("fields-",StringComparison.Ordinal)?UiLanguage.T("одновременные правки","concurrent edits"):row.SeriesKind!="schedule"
                                 ? UiLanguage.T("удаление","deletion")
                                 : UiLanguage.T("расписание","schedule"))
                             : ReminderConflictText.Slot(row.Original)),
@@ -6823,7 +6369,7 @@ namespace AppShelf
                         list.Items.Add(new ListBoxItem {
                             Content = ReminderConflictText.Title(row.Title) + " — " +
                                 (row.Kind=="series"
-                                    ? (row.SeriesKind!="schedule"
+                                    ? ((row.SeriesKind??"").StartsWith("fields-",StringComparison.Ordinal)?UiLanguage.T("одновременные правки","concurrent edits"):row.SeriesKind!="schedule"
                                         ? UiLanguage.T("удаление","deletion")
                                         : UiLanguage.T("расписание","schedule"))
                                     : ReminderConflictText.Slot(row.Original)),
@@ -6871,9 +6417,6 @@ namespace AppShelf
                                 : UiLanguage.T("Принят облачный вариант. ", "The cloud variant is applied. ")) +
                             UiLanguage.T("Получено: ", "Received: ") + (result.Pass == null ? 0 : result.Pass.Applied) +
                             UiLanguage.T(", отправлено: ", ", uploaded: ") + (result.Pass == null ? 0 : result.Pass.Uploaded) + ".";
-                    else if (result.Status == "history-protected")
-                        text = UiLanguage.T("Облачное изменение затронет историю срабатываний на этом устройстве. Выберите местный вариант или решите позже.",
-                            "The cloud change would remove local occurrence history. Keep the local version or decide later.");
                     else if (result.Status == "unsupported")
                         text = UiLanguage.T("Это изменение нельзя сохранить местным. Примите облачный вариант.",
                             "This change cannot be kept locally. Accept the cloud variant.");
@@ -6935,7 +6478,7 @@ namespace AppShelf
         // Network I/O must not hold the profile lock that local UI writes need.
         // Individual database operations still validate the active profile.
 
-        private ReminderSyncPassResult RunConnectedReminderSync(ReminderSyncSettings settings)
+        private ReminderSyncPassResult RunConnectedReminderSync(ReminderSyncSettings settings, bool transition)
         {
             var writer = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store; });
             var client = new ReminderSyncClient(writer, settings.CreateStore(), delegate(Func<SqliteReminderStore,object> op)
@@ -6944,6 +6487,7 @@ namespace AppShelf
                 if (result is ReminderSyncApplyResult) ReloadRemindersAfterCloudSync();
                 return result;
             });
+            if (transition) client.PrepareSnapshotTransition(ReminderSyncBackupPath(),true);
             return client.Synchronize();
         }
 
@@ -6995,10 +6539,23 @@ namespace AppShelf
                         if (manual) SetReminderSyncStatus(UiLanguage.T("Сначала подключите облако.", "Connect a cloud first."), false);
                         return;
                     }
+                    bool transition = !ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.SnapshotEnabled(); });
+                    if (transition)
+                    {
+                        if (!manual) return;
+                        bool confirmed = false;
+                        Dispatcher.Invoke(new Action(delegate {
+                            confirmed = ConfirmReminderAction(_remindersWindow,UiLanguage.T(
+                                "Перейти на обмен снимками? Сначала проверьте резервные копии обоих устройств и облака. Остановите старый обмен на всех устройствах и обновите приложения. AppShelf дополнительно сохранит локальную копию. Старые облачные файлы останутся на месте.",
+                                "Switch to snapshots? First verify backups of both devices and the cloud. Stop legacy sync everywhere and update both apps. AppShelf will also save a local backup. Old cloud files will remain in place."),
+                                UiLanguage.T("Перейти","Switch"));
+                        }));
+                        if (!confirmed) return;
+                    }
                     ReminderSyncHealth.Begin(reason);
                     started = true;
                     SetReminderSyncStatus(UiLanguage.T("Выполняется обмен…", "Synchronizing…"), true);
-                    var result = RunConnectedReminderSync(settings);
+                    var result = RunConnectedReminderSync(settings,transition);
                     ReminderSyncHealth.Record(result, null);
                     ReloadRemindersAfterCloudSync();
                     bool complete = !result.MorePending && result.PendingCount <= 0 &&
@@ -7863,7 +7420,7 @@ namespace AppShelf
             if (_reminderSyncWindow != null) { _reminderSyncWindow.Activate(); return; }
             string profile = ConfigStore.DirectoryPath;
             string bound = null;
-            bool canMerge = ReminderStore.SupportsHistoryQueries;
+            bool canMerge = ReminderStore.SupportsFirstMerge;
             if (canMerge)
             {
                 try { bound = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore s) { return s.ReadSyncBinding(); }); }

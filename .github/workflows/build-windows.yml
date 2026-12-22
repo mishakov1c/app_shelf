@@ -256,7 +256,7 @@ jobs:
           }
 
           if ($env:APPSHELF_REMINDER_MANAGEMENT_CI) {
-            foreach ($name in 'today-wide', 'today-narrow', 'week-wide', 'week-narrow', 'active-wide', 'active-narrow', 'history-wide', 'history-narrow', 'active-menu') {
+            foreach ($name in 'today-wide', 'today-narrow', 'week-wide', 'week-narrow', 'active-wide', 'active-narrow', 'restart', 'active-menu') {
               $file = Join-Path $env:APPSHELF_REMINDER_MANAGEMENT_CI "$name.png"
               if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -lt 300) {
                 throw "Missing reminder management screenshot: $name"

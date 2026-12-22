@@ -2303,8 +2303,6 @@ namespace AppShelf
             private readonly DockPanel header = new DockPanel();
             private readonly Button add, overdue;
             private readonly TextBlock tally = Text("", 12, FluentUi.Green);
-            private readonly ColumnDefinition doneColumn = new ColumnDefinition();
-            private readonly ColumnDefinition restColumn = new ColumnDefinition();
             private readonly StackPanel rows = new StackPanel();
             private readonly StackPanel scrollBody = new StackPanel();
             private readonly ScrollViewer scroll;
@@ -2346,7 +2344,7 @@ namespace AppShelf
                 header.Children.Add(add);
 
                 tally.FontWeight = FontWeights.SemiBold;
-                AutomationProperties.SetAutomationId(tally, "reminder-widget-progress");
+                AutomationProperties.SetAutomationId(tally, "reminder-widget-remaining");
                 Viewbox count = new Viewbox { Height = 15, MaxWidth = 48, StretchDirection = StretchDirection.DownOnly,
                     Child = tally, Margin = new Thickness(2, 0, 4, 0) };
                 DockPanel.SetDock(count, Dock.Right);
@@ -2362,15 +2360,6 @@ namespace AppShelf
                 header.SizeChanged += delegate { caption.Text = header.ActualWidth < 118 ? "↗" : title; };
                 open.Click += delegate { run(delegate { owner.OpenReminderWidgetDay(false); }); };
                 header.Children.Add(open);
-
-                Grid bar = new Grid { Height = 3, Background = StrokeBrush, Margin = new Thickness(1, 1, 1, 3) };
-                bar.ColumnDefinitions.Add(doneColumn);
-                bar.ColumnDefinitions.Add(restColumn);
-                bar.Children.Add(new Border { Background = FluentUi.Green, CornerRadius = new CornerRadius(1) });
-                AutomationProperties.SetAutomationId(bar, "reminder-widget-bar");
-                AutomationProperties.SetName(bar, UiLanguage.T("Прогресс за сегодня", "Today's progress"));
-                DockPanel.SetDock(bar, Dock.Top);
-                body.Children.Add(bar);
 
                 overdue = Command("overdue", "", 23);
                 overdue.HorizontalAlignment = HorizontalAlignment.Left;
@@ -2515,20 +2504,14 @@ namespace AppShelf
                 {
                     tally.Text = "–";
                     tally.ToolTip = UiLanguage.T("Нет данных", "No data");
-                    doneColumn.Width = new GridLength(0);
-                    restColumn.Width = new GridLength(1, GridUnitType.Star);
                     Message((string)tally.ToolTip, MutedBrush);
                     return;
                 }
                 ReminderPlan plan = BuildReminderPlan(owner._reminderDocument, now.Date, null, now);
                 PlanDay day = plan.Days[0];
-                tally.Text = day.Completed.ToString(CultureInfo.InvariantCulture) + "/" +
-                    day.Slots.Count.ToString(CultureInfo.InvariantCulture);
+                tally.Text = day.Slots.Count.ToString(CultureInfo.InvariantCulture);
                 tally.ToolTip = PlanTally(day);
-                AutomationProperties.SetName(tally, UiLanguage.T("Выполнено: ", "Completed: ") + PlanTally(day));
-                doneColumn.Width = new GridLength(day.Completed, GridUnitType.Star);
-                restColumn.Width = new GridLength(Math.Max(day.Slots.Count == 0 ? 1 : 0, day.Slots.Count - day.Completed),
-                    GridUnitType.Star);
+                AutomationProperties.SetName(tally, PlanTally(day));
                 if (plan.Overdue.Count != 0)
                 {
                     string label = UiLanguage.T("Просроченные: ", "Overdue: ") + plan.Overdue.Count;
@@ -3833,7 +3816,6 @@ namespace AppShelf
             private TextBlock clock, date, weather, city, count, timer, music;
             private Button timerToggle;
             private StackPanel tasks;
-            private Grid taskProgress;
             private Grid desktopGrid;
             private WrapPanel indicators, quick;
             private Brush fg, muted, tile, solid, line, accent, hover, pressed, activeSurface, activeFg;
@@ -4702,7 +4684,7 @@ namespace AppShelf
                 Palette();
                 frames.Clear(); mediaButtons.Clear(); snapshot = null;
                 clock = date = weather = city = count = timer = music = null;
-                timerToggle = null; tasks = null; taskProgress = null;
+                timerToggle = null; tasks = null;
                 var root = new DockPanel { LastChildFill = true };
                 var toolbar = Toolbar();
                 DockPanel.SetDock(toolbar, Dock.Top); root.Children.Add(toolbar);
@@ -4852,11 +4834,6 @@ namespace AppShelf
                     open.Content = openRow;
                     open.HorizontalAlignment = HorizontalAlignment.Left; header.Children.Add(open);
                     DockPanel.SetDock(header, Dock.Top); body.Children.Add(header);
-                    taskProgress = new Grid { Height = 3, Background = line, Margin = new Thickness(0, 3, 0, 2) };
-                    taskProgress.ColumnDefinitions.Add(new ColumnDefinition());
-                    taskProgress.ColumnDefinitions.Add(new ColumnDefinition());
-                    taskProgress.Children.Add(new Border { Background = accent, CornerRadius = new CornerRadius(1) });
-                    DockPanel.SetDock(taskProgress, Dock.Top); body.Children.Add(taskProgress);
                     tasks = new StackPanel();
                     var scroll = new ScrollViewer { Content = tasks, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MinHeight = 24, Tag = "FloatingTodayScroll" };
@@ -4993,12 +4970,9 @@ namespace AppShelf
                 if (count == null || home._reminderDocument == null) return;
                 DateTime now = DateTime.Now;
                 var day = BuildReminderPlan(home._reminderDocument, now.Date, null, now).Days[0];
-                count.Text = desktop ? day.Completed + "/" + day.Slots.Count :
-                    UiLanguage.T("Дел: ", "Tasks: ") + day.Slots.FindAll(x => !x.Completed && !x.Skipped).Count;
+                count.Text = PlanTally(day);
                 SetTip(count, PlanTally(day));
                 if (!desktop || tasks == null) return;
-                taskProgress.ColumnDefinitions[0].Width = new GridLength(day.Completed, GridUnitType.Star);
-                taskProgress.ColumnDefinitions[1].Width = new GridLength(Math.Max(day.Slots.Count - day.Completed, day.Slots.Count == 0 ? 1 : 0), GridUnitType.Star);
                 var open = day.Slots.FindAll(x => !x.Completed && !x.Skipped);
                 string key = home._remindersCanSave + "|" + String.Join("|", open.ConvertAll(x => ReminderWidgetEntryId(x) +
                     ":" + x.Due.Ticks + ":" + x.IsLateAt(now) + ":" + (x.Expected.Title ?? "").Length + ":" + x.Expected.Title));

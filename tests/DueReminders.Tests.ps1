@@ -432,15 +432,13 @@ public static class DueReminderTests
             }
             Assert(ApplyTasks(w, "complete", DateTime.MinValue, one.Copy(), series.Copy()), "Future completion batch failed");
             Assert(ReminderStore.IsTaskCompleted(one) && !one.PendingAlert && !one.Active, "Future once not cancelled/completed");
-            DateTime completed;
-            Assert(ReminderStore.TryParse(one.CompletedLocal, out completed) &&
-                Math.Abs((DateTime.Now-completed).TotalSeconds)<30 &&
-                Load().Reminders[0].CompletedLocal==one.CompletedLocal, "Completion time missing or not persisted");
+            Assert(one.CompletedLocal==null && ReminderStore.IsTaskCompleted(Load().Reminders[0]),
+                "Closure not persisted or timestamp retained");
             ReminderItem child = live.Reminders[3];
             Assert(child.ParentId == series.Id && ReminderStore.IsTaskCompleted(child) && child.DueLocal == stale.DueLocal &&
                 series.Active && series.DueLocal == ReminderStore.ToValue(future.AddDays(1)), "Early recurring completion shifted series");
             Assert(child.OccurrenceRepeat=="daily" && child.OriginalDueLocal==stale.DueLocal &&
-                child.CompletedLocal!=null && series.CompletedLocal==null, "Recurring completion metadata incorrect");
+                child.CompletedLocal==null && series.CompletedLocal==null, "Recurring completion metadata incorrect");
             Assert(!ApplyTasks(w, "complete", DateTime.MinValue, stale), "Stale recurring target completed next slot");
             Assert(ApplyTasks(w, "restore", DateTime.MinValue, one.Copy(), child.Copy()), "Restore batch failed");
             Assert(one.Active && child.Active && !ReminderStore.IsTaskCompleted(one) && !ReminderStore.IsTaskCompleted(child) &&
@@ -485,14 +483,14 @@ public static class DueReminderTests
         {
             MethodInfo capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
             PluginReminderSnapshot first=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now});
-            Assert(first.Available && first.Rows.Length==3 && first.Rows[0].Id=="done" && first.Rows[0].Completed &&
-                !first.Rows[1].Completed && !first.Rows[1].Scheduled && first.Rows[2].Scheduled,"incorrect day snapshot");
+            Assert(first.Available && first.Rows.Length==2 && first.Rows[0].Id=="fired" &&
+                !first.Rows[0].Completed && !first.Rows[0].Scheduled && first.Rows[1].Scheduled,"incorrect day snapshot");
             PluginReminderSnapshot same=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now});
             Assert(same.Revision==first.Revision,"unchanged snapshot revision changed");
             ReminderDocument live=(ReminderDocument)Get(w,"_reminderDocument");
             live.Reminders[0].Title="Changed";
             PluginReminderSnapshot changed=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now});
-            Assert(changed.Revision!=first.Revision && first.Rows[2].Title=="Later","revision or immutable snapshot failed");
+            Assert(changed.Revision!=first.Revision && first.Rows[1].Title=="Later","revision or immutable snapshot failed");
             PluginReminderSnapshot tomorrow=(PluginReminderSnapshot)capture.Invoke(w,new object[]{now.AddDays(1)});
             Assert(tomorrow.Rows.Length==1 && tomorrow.Rows[0].SeriesId=="tomorrow" && tomorrow.Rows[0].Projected &&
                 tomorrow.Revision!=changed.Revision,"day rollover");
@@ -538,7 +536,8 @@ public static class DueReminderTests
             action2.Revision=rev(); action2.Action="complete"; action2.Title=null;
             Assert(write(action2).Status=="ok" && ReminderStore.IsTaskCompleted(Load().Reminders[0]),"complete failed");
             action2.Revision=rev(); action2.Action="restore";
-            Assert(write(action2).Status=="ok" && !ReminderStore.IsTaskCompleted(Load().Reminders[0]),"restore failed");
+            Assert(write(action2).Status=="invalid" && ReminderStore.IsTaskCompleted(Load().Reminders[0]),"Closed reminder reactivated without a new deadline");
+            Assert(ApplyTasks(w,"restore",DateTime.MinValue,Load().Reminders[0].Copy()),"Test fixture reset failed");
             action2.Revision=rev(); action2.Action="reschedule"; action2.DueLocal=ReminderStore.ToValue(now.AddDays(4));
             Assert(write(action2).Status=="ok" && Load().Reminders[0].DueLocal==action2.DueLocal,"reschedule failed");
         }
@@ -685,8 +684,8 @@ public static class DueReminderTests
                 saved.Reminders[0].ExcludedSlots.Length==2 && ReminderStore.IsTaskCompleted(saved.Reminders[1]),
                 "mixed batch shifted series or lost completion");
             PluginReminderSnapshot after=snap();
-            Assert(after.Rows.Length==15 &&
-                Array.Exists(after.Rows,delegate(PluginReminderRow item){return item.Id==id10 && !item.Projected && item.Completed;}) &&
+            Assert(after.Rows.Length==12 &&
+                !Array.Exists(after.Rows,x=>x.Id==id10 || x.Id==id9 || x.Id=="once") &&
                 Array.Exists(after.Rows,delegate(PluginReminderRow item){return item.Id==id8 && item.Projected;}),
                 "stable identity after detach");
             Assert(((PluginReminderResult)apply.Invoke(w,new object[]{batch})).Status=="stale","old projection replay accepted");
@@ -826,10 +825,8 @@ public static class DueReminderTests
             ReminderItem once=Load().Reminders.Find(x=>x.Id=="skip-once");
             Assert(once.TaskSkipped && !ReminderStore.IsTaskCompleted(once) && !once.Active && !once.PendingAlert,"skip once not distinct");
             Assert(once.SkipReason=="manual" && once.CompletedLocal==null,"manual skip metadata missing");
-            Assert(act("complete","skip-once")=="rejected","skip counted complete without restore");
-            Assert(act("restore","skip-once")=="ok","restore skip failed");
-            Assert(!Load().Reminders.Find(x=>x.Id=="skip-once").TaskSkipped &&
-                Load().Reminders.Find(x=>x.Id=="skip-once").SkipReason==null,"restore left skipped or skip reason");
+            Assert(act("complete","skip-once")=="invalid" && act("restore","skip-once")=="invalid" &&
+                Load().Reminders.Find(x=>x.Id=="skip-once").TaskSkipped,"Closed occurrence exposed to plugin mutation");
             Assert(!MainWindow.HasOtherSeriesTasksToday(snap(),"skip-once"),"one-time skip shows whole day");
             Assert(MainWindow.HasOtherSeriesTasksToday(snap(),firstId),"hourly series missing whole day option");
             Assert(act("complete",firstId)=="ok","complete projected first");
@@ -840,22 +837,17 @@ public static class DueReminderTests
             }
             Assert(act("skipDay",nextId)=="ok","skip 23 remaining slots failed");
             PluginReminderSnapshot after=snap();
-            Assert(Array.FindAll(after.Rows,x=>x.Skipped).Length==23 && Array.FindAll(after.Rows,x=>x.Completed).Length==1,
-                "skip day altered completed or missed slots");
+            Assert(after.Rows.Length==0,"Closed slots still visible to plugin");
             Assert(Load().Reminders[0].DueLocal==ReminderStore.ToValue(first.AddDays(1)),"next day cadence changed");
             Assert(Load().Reminders.FindAll(x=>x.TaskSkipped && x.SkipReason=="manual" &&
                 x.OccurrenceRepeat=="hourly" && x.OriginalDueLocal==x.DueLocal).Count==23,
                 "projected skip metadata missing");
-            Assert(Load().Reminders.Find(x=>x.Id==firstId).CompletedLocal!=null,
-                "projected completion time missing");
-            Assert(act("restore",nextId)=="ok" && !Array.Find(snap().Rows,x=>x.Id==nextId).Skipped,"restore detached skip failed");
-            Assert(!MainWindow.HasOtherSeriesTasksToday(snap(),nextId),"last unfinished occurrence shows whole day");
-            string anotherId=ReminderStore.OccurrenceId(root,first.AddHours(2));
-            Assert(act("restore",anotherId)=="ok","restore second slot failed");
-            Assert(MainWindow.HasOtherSeriesTasksToday(snap(),nextId),"whole day did not return after restoring another occurrence");
+            Assert(ReminderStore.IsTaskCompleted(Load().Reminders.Find(x=>x.Id==firstId)) &&
+                Load().Reminders.Find(x=>x.Id==firstId).CompletedLocal==null,"Lost closure or retained event timestamp");
+            Assert(act("restore",nextId)=="invalid","Closed skip exposed to plugin mutation");
         }
         finally {w.Close();}
-        Console.WriteLine("PASS: skip/restore, atomic full-day skip, next-day cadence and separate completed state");
+        Console.WriteLine("PASS: skip, atomic full-day skip, next-day cadence and separate completed state");
     }
 
     private static ReminderItem HistoryItem(string id, string repeat, DateTime due)
@@ -963,12 +955,11 @@ public static class DueReminderTests
             string warning; bool safe;
             Assert(storage.Load(out warning,out safe).Reminders.Count==3 && safe && warning==null,"Moved skip fixture load");
             storage.Save(staged);
-            var previous = storage.QueryHistory(yesterday.Date, today, null, 0, 0, 100, null);
-            var current = storage.QueryHistory(today, today.AddDays(1), null, 0, 0, 100, null);
-            Assert(previous.Skipped == 1 && previous.Rows[0].Id == oldSkip.Id &&
-                current.Skipped == 0 && current.Completed == 1, "SQLite history counted wrong day");
+            var persisted=storage.Load(out warning,out safe);
+            Assert(safe && warning==null && persisted.Reminders.Count==3 &&
+                persisted.Reminders.Find(x=>x.Id==oldSkip.Id).SameState(corrected),"SQLite lost skip identity");
         } finally { if (System.IO.File.Exists(dbPath)) System.IO.File.Delete(dbPath); }
-        Console.WriteLine("PASS moved skips: original day, active/completed unchanged, idempotence and SQLite totals");
+        Console.WriteLine("PASS moved skips: original day, active/completed unchanged, idempotence and SQLite identity");
     }
 
     private static void HistoryRollover()
@@ -1002,9 +993,8 @@ public static class DueReminderTests
             "recurring phase changed or today's slots consumed");
         Assert(staged.Reminders[2].SameState(moved) && staged.Reminders[5].SameState(complete) &&
             staged.Reminders[6].SameState(skip),"moved/completed/manual skip changed");
-        // Daily: 3, hourly: 09..21 except detached 10 = 12, known one-offs: 2.
-        Assert(staged.Reminders.FindAll(x=>x.SkipReason=="dayEnded").Count==17 &&
-            staged.Reminders.Count==22,"wrong missed count or quiet/excluded slot generated");
+        Assert(staged.Reminders.FindAll(x=>x.SkipReason=="dayEnded").Count==2 &&
+            staged.Reminders.Count==7,"Generated past occurrences or lost overdue tasks");
         Assert(staged.Reminders.FindAll(x=>x.Id==moved.Id).Count==1 &&
             staged.Reminders.FindAll(x=>x.SkipReason=="dayEnded" &&
                 (x.Active||x.PendingAlert||x.CompletedLocal!=null||!x.TaskSkipped)).Count==0,
@@ -1045,9 +1035,25 @@ public static class DueReminderTests
         DateTime end=new DateTime(2032,3,2,12,0,0);
         Assert(ReminderStore.PrepareHistoryRollover(calendar,end,4096,out staged,out caughtUp)&&caughtUp &&
             staged.Reminders[0].DueLocal=="2032-03-31T10:00:00" &&
-            staged.Reminders.Exists(x=>x.ParentId=="month"&&x.DueLocal=="2032-02-29T10:00:00") &&
-            staged.Reminders.FindAll(x=>x.ParentId=="weekdays").Count==2,
+            staged.Reminders.Count==2 && staged.Reminders[1].DueLocal=="2032-03-02T08:00:00",
             "calendar or weekday reconciliation incorrect");
+        var compact = new ReminderDocument { HistoryStartedLocal=ReminderStore.ToValue(day) };
+        var root = HistoryItem("retention","daily",now.Date.AddHours(18));
+        var expired = HistoryItem("expired","once",day.AddHours(18));
+        expired.Active=false; expired.TaskCompleted=true; expired.ParentId=root.Id;
+        expired.OriginalDueLocal=expired.DueLocal;
+        var held = expired.Copy(); held.Id="effective-future"; held.DueLocal=ReminderStore.ToValue(now.AddDays(1));
+        var early = expired.Copy(); early.Id="original-today"; early.OriginalDueLocal=root.DueLocal;
+        var movedSkip = expired.Copy(); movedSkip.Id="skipped-future"; movedSkip.TaskCompleted=false;
+        movedSkip.TaskSkipped=true; movedSkip.SkipReason="manual"; movedSkip.SkippedScheduledDueLocal=held.DueLocal;
+        var pending = expired.Copy(); pending.Id="pending"; pending.TaskCompleted=false; pending.PendingAlert=true;
+        compact.Reminders.AddRange(new[]{expired,held,root,early,movedSkip,pending});
+        Assert(ReminderStore.PrepareHistoryRollover(compact,now,10,out staged,out caughtUp)&&caughtUp &&
+            compact.Reminders.Count==6 && pending.PendingAlert && staged.Reminders.Count==5 &&
+            staged.Reminders[0].SameState(held) && staged.Reminders[1].SameState(root) &&
+            staged.Reminders[2].SameState(early) && staged.Reminders[3].SameState(movedSkip) &&
+            staged.Reminders[4].Id==pending.Id && staged.Reminders[4].SkipReason=="dayEnded",
+            "Pruning removed a protected slot, skipped a pending transition, or retained an expired result");
         Console.WriteLine("PASS: history rollover, offline slots, quiet hours, moved identity, bounded batches, legacy cutoff and leap calendar");
     }
 
@@ -1073,10 +1079,10 @@ public static class DueReminderTests
                 Assert(!run(now)&&live.Reminders.Count==2&&original.PendingAlert&&File.ReadAllText(ReminderStore.FilePath)==before,
                     "Failed reconciliation changed live or disk state");
             }
-            Assert(run(now)&&live.Reminders.Count==5&&Object.ReferenceEquals(original,live.Reminders[1])&&
+            Assert(run(now)&&live.Reminders.Count==2&&Object.ReferenceEquals(original,live.Reminders[1])&&
                 original.TaskSkipped&&!original.PendingAlert&&Pending(w).Count==0,
                 "Integrated reconciliation did not close old alert or preserve identity");
-            Assert(run(now)&&Load().Reminders.Count==5,"Repeated tick duplicated history");
+            Assert(run(now)&&Load().Reminders.Count==2,"Repeated tick duplicated history");
             Assert(ApplyTasks(w,"restore",DateTime.MinValue,original.Copy())&&original.RestoredLocal!=null&&
                 !ReminderStore.IsTaskClosed(original)&&original.DueLocal==old.DueLocal,
                 "Past restore changed planned date or failed");
@@ -1195,48 +1201,12 @@ public static class DueReminderTests
         watch.Restart(); ReminderDocument loaded=storage.Load(out warning,out safe); watch.Stop(); long read=watch.ElapsedMilliseconds;
         Assert(safe&&warning==null&&loaded.Reminders.Count==document.Reminders.Count&&loaded.HistoryStartedLocal==document.HistoryStartedLocal,"SQLite migration mismatch");
         for(int i=0;i<loaded.Reminders.Count;i++) Assert(loaded.Reminders[i].SameState(document.Reminders[i]),"SQLite row mismatch "+i);
-        // 100k records: two local dates include exactly 80 closed occurrences.
-        var history=storage.QueryHistory(start.Date,start.Date.AddDays(2),null,0,0,7,null);
-        Assert(history.Completed==53&&history.Skipped==27&&history.Days.Count==2&&
-            history.Days[0].Key=="2020-01-01"&&history.Days[0].Skipped==11&&
-            history.Days[1].Completed==32&&history.HistoryStartedLocal==document.HistoryStartedLocal,
-            "History period totals or accounting boundary");
-        Assert(history.Rows.Count==7&&history.Rows[0].SameState(document.Reminders[0])&&history.MoreRows&&
-            history.Series.Count==7&&history.MoreSeries,"History first page");
-        var nextHistory=storage.QueryHistory(start.Date,start.Date.AddDays(2),null,7,7,7,history.Revision);
-        Assert(nextHistory.Rows[0].SameState(document.Reminders[7])&&nextHistory.Revision==history.Revision&&
-            nextHistory.Series[0].Key!=history.Series[6].Key,"History continuation");
-        var singleSeries=storage.QueryHistory(start.Date,start.Date.AddDays(2),"series-0",0,0,100,history.Revision);
-        Assert(singleSeries.Rows.Count==1&&singleSeries.Skipped==1&&singleSeries.Completed==0&&
-            singleSeries.Series.Count==1&&!singleSeries.MoreRows&&!singleSeries.MoreSeries,"History series filter");
-        var emptyHistory=storage.QueryHistory(start.AddYears(10).Date,start.AddYears(10).Date.AddDays(1),null,0,0,100,history.Revision);
-        Assert(emptyHistory.Rows.Count==0&&emptyHistory.Completed==0&&emptyHistory.Skipped==0,"Active cursor counted as history");
-        bool invalidQuery=false;
-        try { storage.QueryHistory(start.Date,start.Date.AddDays(367),null,0,0,7,null); }
-        catch(ArgumentOutOfRangeException) {invalidQuery=true;}
-        Assert(invalidQuery,"Unbounded history period accepted");
-        invalidQuery=false;
-        try { storage.QueryHistory(start.Date,start.Date.AddDays(2),null,7,0,7,null); }
-        catch(ArgumentException) {invalidQuery=true;}
-        Assert(invalidQuery,"Unversioned continuation accepted");
-        var queryWatch=System.Diagnostics.Stopwatch.StartNew();
-        var yearHistory=storage.QueryHistory(start.Date,start.Date.AddDays(366),null,0,0,8,null);
-        queryWatch.Stop(); long yearMs=queryWatch.ElapsedMilliseconds;
-        Assert(yearHistory.Completed+yearHistory.Skipped==17552&&yearHistory.Days.Count==366,"Indexed annual totals");
-        queryWatch.Restart();
-        for(int n=0;n<10;n++)
-            storage.QueryHistory(start.Date,start.Date.AddDays(30),null,0,0,8,yearHistory.Revision);
-        queryWatch.Stop();
-        Console.WriteLine("SQLITE HISTORY QUERY BENCHMARK rows=100000 annualMs="+yearMs+" tenMonthQueriesMs="+queryWatch.ElapsedMilliseconds);
+        // The previous history pages and period totals no longer exist.
+        Assert(typeof(SqliteReminderStore).GetMethod("QueryHistory",Private)==null,"SQLite still exposes user history");
         var stale=new SqliteReminderStore(db); var staleDoc=stale.Load(out warning,out safe); Assert(safe,"Stale test load");
         loaded.Reminders[50000].Title="Изменено";
         watch.Restart(); storage.Save(loaded); watch.Stop(); long save=watch.ElapsedMilliseconds;
         bool refused=false; try { stale.Save(staleDoc); } catch(IOException) { refused=true; }
-        bool staleHistory=false;
-        try { storage.QueryHistory(start.Date,start.Date.AddDays(2),null,7,7,7,history.Revision); }
-        catch(IOException) {staleHistory=true;}
-        Assert(staleHistory,"Mixed history revisions accepted");
-        Console.WriteLine("PASS: indexed history period, day and series aggregates, bounded pages, active exclusion, revision checks");
         Assert(refused,"Stale writer accepted");
         // Transaction cannot acquire a write lock; retry after release must work.
         loaded.Reminders[50001].Title="Повтор";
@@ -1971,7 +1941,7 @@ public static class DueReminderTests
 
     private static void UpgradeDeleteOutbox()
     {
-        foreach(string mode in new[]{"old","old-column","old-rename","unsent","edit","published-edit","skew","peer-edit","completed","skipped","normal"})
+        foreach(string mode in new[]{"old","old-column","old-rename","unsent","edit","published-edit","skew","peer-edit","completed","skipped","old-completed","old-skipped","normal"})
         {
             string folder=Path.Combine(ConfigStore.DirectoryPath,"upgrade-delete-"+mode);
             Directory.CreateDirectory(folder);
@@ -2005,7 +1975,7 @@ public static class DueReminderTests
             }
             document.Reminders.Add(HistoryItem("other","daily",due));
             store.Save(document);
-            if(mode=="old"||mode=="old-rename"||mode=="unsent"||mode=="old-column")
+            if(mode=="old"||mode=="old-rename"||mode=="unsent"||mode=="old-column"||mode=="old-completed"||mode=="old-skipped")
             {
                 using(var db=new ReminderSqlConnection(path,2))
                 {
@@ -2033,10 +2003,11 @@ public static class DueReminderTests
                 cloud.Put(new ReminderSyncEnvelope {Collection="reminders",RecordId=item.Id,DeviceId="phone",
                     Counter=2,SchemaVersion=1,Payload=ReminderSyncSeries.Project(edited).Encode()});
             }
-            if(mode=="completed"||mode=="skipped")
+            string state=mode.Replace("old-","");
+            if(state=="completed"||state=="skipped")
             {
                 var action=new ReminderSlotAction { Id=ReminderStore.OccurrenceId(item,due), Series=item.Id,
-                    Original=item.DueLocal,Effective=mode=="completed"?item.DueLocal:null,State=mode };
+                    Original=item.DueLocal,Effective=state=="completed"?item.DueLocal:null,State=state };
                 cloud.Put(new ReminderSyncEnvelope {Collection="reminder_occurrences",RecordId=action.Id,
                     DeviceId="phone",Counter=30,SchemaVersion=1,Payload=action.Encode()});
             }
@@ -2044,10 +2015,12 @@ public static class DueReminderTests
             client=new ReminderSyncClient(store,cloud);
             var before=store.ReadPendingChanges(10);
             var pass=client.Synchronize();
-            if(mode=="normal")
+            if(mode=="normal"||mode=="completed"||mode=="skipped")
             {
                 Assert(pass.Uploaded==2&&pass.ConflictCount==0&&!store.HasPendingChanges()&&
-                    cloud.FindObjectForRecord(item.Id,false)!=null,"A checked deletion was blocked");
+                    cloud.FindObjectForRecord(item.Id,false)!=null,"A checked deletion was blocked: "+mode);
+                Assert(client.Synchronize().ConflictCount==0 && !store.ReadSnapshot(out rev).Reminders.Exists(row=>row.Id==item.Id),
+                    "Late occurrence resurrected a deleted one-off: "+mode);
                 continue;
             }
             Assert(pass.Uploaded==1&&pass.ConflictCount==1&&cloud.FindObjectForRecord("other",true)!=null,
@@ -2097,8 +2070,8 @@ public static class DueReminderTests
             Assert(restored!=null&&!store.HasPendingChanges()&&cloud.FindObjectForRecord(item.Id,false)==null,
                 "Undo failed to restore the cloud schedule "+mode);
             if(mode=="peer-edit") Assert(restored.Title=="Cloud title","Concurrent rename was lost");
-            if(mode=="completed"||mode=="skipped")
-                Assert(!restored.Active&&(mode=="completed"?restored.TaskCompleted==true:restored.TaskSkipped),
+            if(state=="completed"||state=="skipped")
+                Assert(!restored.Active&&(state=="completed"?restored.TaskCompleted==true:restored.TaskSkipped),
                     "Late occurrence was lost or rearmed "+mode);
         }
         Console.WriteLine("PASS: durable upgrade holds, independent writes, late actions, local edit and reviewed deletion");
@@ -3120,15 +3093,12 @@ public static class DueReminderTests
         Assert(acceptDeleteRow.SeriesKind=="delete"&&
             acceptDeleteRow.RemoteObject==acceptDeleteCloud.FindObjectForRecord("book",false),
             "Higher counter picked a live edit instead of the cloud deletion");
-        Assert(acceptDeleteClient.ResolveSeriesConflict("book",false,acceptDeleteRow.RemoteObject).Status=="history-protected",
-            "Explicit cloud deletion would erase recorded history");
+        Assert(acceptDeleteClient.ResolveSeriesConflict("book",false,acceptDeleteRow.RemoteObject).Status=="resolved",
+            "Closed slots blocked explicit cloud deletion");
         long goneRevision;
         var gone=acceptDeleteStore.ReadSnapshot(out goneRevision);
-        Assert(gone.Reminders.Exists(row=>row.Id=="book")&&gone.Reminders.Exists(row=>row.SameState(goneClosed))&&
-            gone.Reminders.Exists(row=>row.Id==gonePending.Id)&&acceptDeleteStore.ReadSyncConflicts().Count==1,
-            "Declined deletion lost the series, pending occurrence, history or conflict");
-        Assert(acceptDeleteClient.ResolveSeriesConflict("book",true,acceptDeleteRow.RemoteObject).Status=="resolved",
-            "History protection blocked the explicit keep-local decision");
+        Assert(!gone.Reminders.Exists(row=>row.Id=="book"||row.ParentId=="book")&&acceptDeleteStore.ReadSyncConflicts().Count==0,
+            "Deletion retained the series, its exceptions or the conflict");
         // Only an unconsumed future exception. This conflict is still safe to accept.
         string safeFolder=Path.Combine(ConfigStore.DirectoryPath,"series-delete-future-only");
         Directory.CreateDirectory(safeFolder);
@@ -3220,8 +3190,6 @@ public static class DueReminderTests
             var conflict=store.ReadSyncConflicts()[0];
             Assert(conflict.SeriesKind==(deletion?"delete":"schedule")&&
                 store.ReadSnapshot(out revision).Reminders[0].SameState(previous),"Incoming revision replaced delivery history");
-            Assert(client.ResolveSeriesConflict(once.Id,false,conflict.RemoteObject).Status=="history-protected"&&
-                store.ReadSnapshot(out revision).Reminders[0].SameState(previous),"Forced resolution removed the one-off history");
             Assert(client.ResolveSeriesConflict(once.Id,true,conflict.RemoteObject).Status=="resolved",
                 "Keep-local resolution failed for delivered root");
             cloud.Put(remote);
@@ -3658,9 +3626,6 @@ public static class DueReminderTests
                 var row=live.Reminders[0];
                 row.OriginalDueLocal=row.SyncAnchorLocal=once.DueLocal;
                 row.Snoozed=true; row.DueLocal=dueLater;
-                if(mode=="foreign-space")
-                    row.TimeChanges=new[]{new ReminderTimeChange("snoozed",once.DueLocal,dueLater,changed,false,Guid.NewGuid().ToString("D"))};
-                else row.RecordTimeChange("snoozed",once.DueLocal,due.AddMinutes(4));
                 store.Save(live);
                 if(mode=="published") Assert(client.Synchronize().Uploaded==1,"Missing initial snooze");
                 else
@@ -3673,6 +3638,22 @@ public static class DueReminderTests
                         var journal=new ReminderSqlSyncJournal(db);
                         journal.DeleteOutboxEntry("reminder_occurrences",id);
                         journal.DeleteRecord("reminder_occurrences",id);
+                        // Inject a real legacy payload; the current writer must not create this data.
+                        string capture=mode=="foreign-space"?Guid.NewGuid().ToString("D"):journal.BoundSpaceId();
+                        string raw;
+                        using(var read=db.Prepare("SELECT payload FROM reminders WHERE id=?1"))
+                        {
+                            read.Bind(1,once.Id); Assert(read.Next(),"Missing old one-off");
+                            raw=System.Text.Encoding.UTF8.GetString(read.Blob(0));
+                        }
+                        Assert(!raw.Contains("timeChanges"),"The new writer retained an occurrence audit");
+                        raw=raw.Substring(0,raw.Length-1)+",\"timeChanges\":[{\"kind\":\"snoozed\",\"fromLocal\":\""+
+                            once.DueLocal+"\",\"toLocal\":\""+dueLater+"\",\"changedLocal\":\""+changed+
+                            "\",\"captureSpace\":\""+capture+"\"}]}";
+                        using(var write=db.Prepare("UPDATE reminders SET payload=?1 WHERE id=?2"))
+                        {
+                            write.Bind(1,System.Text.Encoding.UTF8.GetBytes(raw)); write.Bind(2,once.Id); write.Run();
+                        }
                         db.Exec("COMMIT;");
                     }
                 }
@@ -4143,7 +4124,7 @@ public static class DueReminderTests
         MainWindow window=null;
         try
         {
-            Assert(ReminderStore.SupportsHistoryQueries,"Active profile lacks history");
+            Assert(ReminderStore.SupportsFirstMerge,"Active profile lacks SQLite support");
             window=Open();
             MethodInfo reconcile=typeof(MainWindow).GetMethod("ReconcileReminderHistory",Private);
             Assert((bool)reconcile.Invoke(window,new object[]{today.AddHours(12)}),"Active profile reconciliation");
@@ -4151,28 +4132,18 @@ public static class DueReminderTests
             var request=new PluginHistoryQuery {Sequence=1,From=from.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture),
                 Until=today.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture)};
             Func<PluginHistoryResult> query=delegate {return (PluginHistoryResult)handler.Invoke(window,new object[]{request,today.AddHours(12)});};
-            var watch=System.Diagnostics.Stopwatch.StartNew();
-            var first=query(); watch.Stop(); long firstMs=watch.ElapsedMilliseconds;
-            Assert(first.Status=="ok"&&first.Completed==5000&&first.Skipped==5000&&first.Rows.Length==8&&
-                first.MoreRows&&first.MoreSeries&&first.HistoryStartedLocal==document.HistoryStartedLocal&&first.ReconciledUntil==request.Until,
-                "Active profile IPC history totals/coverage");
-            request.Revision=first.Revision; request.RowOffset=8; request.SeriesOffset=8;
-            var next=query();
-            Assert(next.Status=="ok"&&next.Revision==first.Revision&&next.Rows[0].Id=="ui-history-8","Active profile IPC continuation");
-            var live=(ReminderDocument)Get(window,"_reminderDocument");
-            Assert(ApplyTasks(window,"restore",DateTime.MinValue,live.Reminders[0].Copy()),"Active profile historical restore");
-            Assert(query().Status=="stale","History IPC accepted stale revision after restore");
-            request.Revision=null; request.RowOffset=0; request.SeriesOffset=0;
-            var refreshed=query();
-            Assert(refreshed.Status=="ok"&&refreshed.Completed==4999&&refreshed.Skipped==5000&&
-                refreshed.Rows[0].Id=="ui-history-1","History IPC did not reflect restore");
+            var first=query();
+            Assert(first.Sequence==request.Sequence&&first.Status=="unavailable"&&first.Rows==null&&
+                first.Series==null&&first.Days==null,"Legacy plugin obtained archived data");
+            var capture=typeof(MainWindow).GetMethod("CreatePluginReminderSnapshot",Private);
+            var snapshot=(PluginReminderSnapshot)capture.Invoke(window,new object[]{today.AddHours(12)});
+            Assert(snapshot.Available&&snapshot.Rows.Length==0,"Plugin snapshot exposed legacy records");
             string warning; bool safe;
             var persisted=ReminderStore.ReadPersisted(out warning,out safe);
-            Assert(safe&&!ReminderStore.IsTaskClosed(persisted.Reminders[0])&&persisted.Reminders[0].RestoredLocal!=null,
-                "Restore was not committed to SQLite");
+            Assert(safe&&persisted.Reminders.Count==document.Reminders.Count&&
+                persisted.Reminders[0].SameState(document.Reminders[0]),"Legacy query altered SQLite");
             Assert(Convert.ToBase64String(legacy)==Convert.ToBase64String(File.ReadAllBytes(json)),"Active profile changed legacy JSON");
-            Console.WriteLine("SQLITE HISTORY UI BENCHMARK rows=10000 firstYearQueryMs="+firstMs);
-            Console.WriteLine("PASS: active SQLite profile history IPC, coverage, paging, restore, stale revision and immutable migration source");
+            Console.WriteLine("PASS: active SQLite profile rejects history IPC and preserves migration source");
         }
         finally
         {
@@ -4283,6 +4254,7 @@ public static class DueReminderTests
         MovedSkipWriteback();
         HistoryRollover();
         IntegratedHistoryRollover();
+        UpgradePendingRollover();
         StorageScale();
         SqliteStorage();
         SqliteProfileTransition();
@@ -4318,7 +4290,6 @@ public static class DueReminderTests
         CloudSyncPocketHubWire();
         DurableOccurrenceQueue();
         DurableSeriesDecisions();
-        UpgradePendingRollover();
         CloudSyncCore();
         ExplicitReminderEnableIntent();
         CommonSyncScheduleProjection();

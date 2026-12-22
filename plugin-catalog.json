@@ -24,8 +24,8 @@
       "repository": "mishakov1c/app_shelf_myday",
       "nameRu": "Мой день",
       "nameEn": "My Day",
-      "descriptionRu": "Дела и напоминания, календарь и статистика выполнения.",
-      "descriptionEn": "Daily tasks, reminders, calendar and completion statistics.",
+      "descriptionRu": "План дня, напоминания и календарь.",
+      "descriptionEn": "Daily tasks, reminders and calendar.",
       "minCore": "2.31.0"
     }
   ]

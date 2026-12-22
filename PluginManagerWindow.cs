@@ -478,7 +478,7 @@ namespace AppShelf
                     case "background": return UiLanguage.T("фоновая работа", "background operation");
                     case "widget": return UiLanguage.T("виджеты", "widgets");
                     case "reminders.read": return UiLanguage.T("чтение напоминаний за сегодня", "read today's reminders");
-                    case "reminders.history": return UiLanguage.T("чтение истории напоминаний", "read reminder history");
+                    case "reminders.history": return UiLanguage.T("устаревшее разрешение, доступ отключён", "retired permission, access disabled");
                     case "reminders.write": return UiLanguage.T("создание и изменение напоминаний", "create and modify reminders");
                     default: return capability;
                 }
