@@ -2,7 +2,7 @@
 
 ## SYNC / REM-001 — текущие снимки напоминаний v2
 
-- [ ] 2.37.0-beta.9: устранение ложного частичного результата для исторических закрытых локальных записей без серии; данные и действительные предупреждения сохраняются. Согласован парный выпуск с PocketHub 1.0.1-beta.5 после проверок; ручная приёмка ожидается.
+- [x] [AppShelf 2.37.0-beta.9](https://github.com/mishakov1c/app_shelf/releases/tag/2.37.0-beta.9) опубликована 22.12.2026 вместе с [PocketHub 1.0.1-beta.5](https://github.com/mishakov1c/PocketHub/releases/tag/v1.0.1-beta.5): устранено ложное предупреждение для старых закрытых локальных записей без серии, данные и действительные предупреждения сохранены. [Релизный CI](https://github.com/mishakov1c/app_shelf/actions/runs/51059888868) PASS, публичный файл и каталог обновления сверены. Ручная приёмка ожидается.
 
 - [x] [AppShelf 2.37.0-beta.8](https://github.com/mishakov1c/app_shelf/releases/tag/2.37.0-beta.8) опубликована 22.12.2026 вместе с [PocketHub 1.0.1-beta.4](https://github.com/mishakov1c/PocketHub/releases/tag/v1.0.1-beta.4). [Релизный CI](https://github.com/mishakov1c/app_shelf/actions/runs/51029053187) PASS, штатный обновлятор beta.7 проверен. Ручная приёмка v2 ожидается.
 
