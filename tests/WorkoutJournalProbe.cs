@@ -680,7 +680,7 @@ public static partial class WorkoutJournalProbe
                 Tagged<Border>(page,"WorkoutSyncCard").IsVisible &&
                 Tagged<Button>(page,"ReminderSyncNow").Content.ToString() == T("Синхронизировать","Sync now") &&
                 Tagged<Button>(page,"WorkoutSyncNow").Content.ToString() == T("Синхронизировать","Sync now") &&
-                Tagged<CheckBox>(page,"ReminderSyncAuto").Content.ToString() == T("Автообмен напоминаний","Automatic reminder sync") &&
+                Tagged<CheckBox>(page,"ReminderSyncAuto").Content.ToString() == T(pinnedPeer ? "Автообмен напоминаний" : "Автосинхронизация","Automatic reminder sync") &&
                 !Logical<PasswordBox>(page).Any(x => x.IsVisible), "one localized section, two sync cards, no credentials");
             inspect(page);
             Click(Caption(page,T("Отмена","Cancel")));
