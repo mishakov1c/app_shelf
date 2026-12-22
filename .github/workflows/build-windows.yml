@@ -40,7 +40,7 @@ jobs:
       - name: Export synthetic reminder actions for the PocketHub round trip
         shell: powershell
         run: |
-          & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\ReminderPanelAudit.Tests.ps1 -OccurrencePair
+          & powershell.exe -NoProfile -STA -File tests\ReminderPanelAudit.Tests.ps1 -OccurrencePair
           if ($LASTEXITCODE -ne 0) { throw "Windows reminder round trip failed" }
 
       - name: Upload only the synthetic Windows exchange
@@ -55,28 +55,28 @@ jobs:
         shell: pwsh
         run: |
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\BottomPanelCapacity.Tests.ps1
+          & $exe -NoProfile -STA -File tests\BottomPanelCapacity.Tests.ps1
           if ($LASTEXITCODE -ne 0) { throw "Adaptive footer capacity regression failed" }
 
       - name: Test plugin package storage (Windows PowerShell 5.1 STA)
         shell: pwsh
         run: |
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\PluginPackages.Tests.ps1
+          & $exe -NoProfile -STA -File tests\PluginPackages.Tests.ps1
           if ($LASTEXITCODE -ne 0) { throw "Plugin package regression failed" }
 
       - name: Test plugin protocol (Windows PowerShell 5.1 STA)
         shell: pwsh
         run: |
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\PluginProtocol.Tests.ps1
+          & $exe -NoProfile -STA -File tests\PluginProtocol.Tests.ps1
           if ($LASTEXITCODE -ne 0) { throw "Plugin protocol regression failed" }
 
       - name: Test real plugin process lifecycle (Windows PowerShell 5.1 STA)
         shell: pwsh
         run: |
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\PluginRuntime.Tests.ps1
+          & $exe -NoProfile -STA -File tests\PluginRuntime.Tests.ps1
           if ($LASTEXITCODE -ne 0) { throw "Plugin runtime regression failed" }
 
       - name: Build demonstration plugin
@@ -111,7 +111,7 @@ jobs:
         shell: pwsh
         run: |
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File .network-compat/tests/NetworkRuntime.Tests.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE"
+          & $exe -NoProfile -STA -File .network-compat/tests/NetworkRuntime.Tests.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE"
           if ($LASTEXITCODE -ne 0) { throw "Independent NetworkPlugin compatibility failed" }
 
       - name: Run full isolated Windows PowerShell 5.1 STA regression tests
@@ -190,7 +190,7 @@ jobs:
             Write-Host "START $($test.Name)"
             $process = New-Object System.Diagnostics.Process
             $process.StartInfo.FileName = $exe
-            $process.StartInfo.Arguments = '-NoProfile -STA -ExecutionPolicy Bypass -File "' + $test.FullName + '"'
+            $process.StartInfo.Arguments = '-NoProfile -STA -File "' + $test.FullName + '"'
             $process.StartInfo.UseShellExecute = $false
             $process.StartInfo.CreateNoWindow = $true
             $process.StartInfo.RedirectStandardOutput = $true
@@ -424,7 +424,7 @@ jobs:
         shell: pwsh
         run: |
           $ps51 = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          & $ps51 -NoProfile -STA -ExecutionPolicy Bypass -File tests\TabataStandaloneCapture.ps1 -OutputDirectory "$env:RUNNER_TEMP\appshelf-tabata-standalone"
+          & $ps51 -NoProfile -STA -File tests\TabataStandaloneCapture.ps1 -OutputDirectory "$env:RUNNER_TEMP\appshelf-tabata-standalone"
 
       - name: Upload optional standalone Tabata evidence
         if: >-
