@@ -5032,10 +5032,12 @@ public static class Package6Tests
                 scroll.ScrollToEnd(); Drain();
                 Assert(scroll.VerticalOffset > 0, "Reminders scrollbar cannot scroll");
                 ScrollInput(scroll, "Reminders list");
-                Click(ButtonNamed(reminders, "История"));
+                foreach (var button in Controls<Button>(reminders))
+                    Assert(Convert.ToString(button.Content) != "История", "Retired reminder history tab returned");
+                Click(ButtonNamed(reminders, "Неделя"));
                 Click(ButtonNamed(reminders, "Все"));
                 scroll.UpdateLayout(); Drain();
-                ScrollInput(scroll, "Reminders list after switching history tab");
+                ScrollInput(scroll, "Reminders list after switching week tab");
                 reminders.Close();
             } finally {
                 window.Close();

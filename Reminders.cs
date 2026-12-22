@@ -6478,10 +6478,10 @@ namespace AppShelf
         // Network I/O must not hold the profile lock that local UI writes need.
         // Individual database operations still validate the active profile.
 
-        private ReminderSyncPassResult RunConnectedReminderSync(ReminderSyncSettings settings, bool transition)
+        private ReminderSyncPassResult RunConnectedReminderSync(IReminderSyncObjectStore objects, bool transition)
         {
             var writer = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store; });
-            var client = new ReminderSyncClient(writer, settings.CreateStore(), delegate(Func<SqliteReminderStore,object> op)
+            var client = new ReminderSyncClient(writer, objects, delegate(Func<SqliteReminderStore,object> op)
             {
                 object result = ReminderStore.WithSyncWriter(op);
                 if (result is ReminderSyncApplyResult) ReloadRemindersAfterCloudSync();
@@ -6540,9 +6540,12 @@ namespace AppShelf
                         return;
                     }
                     bool transition = !ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.SnapshotEnabled(); });
+                    if (transition && !manual) return;
+                    // Validate the saved URL and decrypt credentials locally before
+                    // requesting migration consent. No network request is made here.
+                    var objects = settings.CreateStore();
                     if (transition)
                     {
-                        if (!manual) return;
                         bool confirmed = false;
                         Dispatcher.Invoke(new Action(delegate {
                             confirmed = ConfirmReminderAction(_remindersWindow,UiLanguage.T(
@@ -6555,7 +6558,7 @@ namespace AppShelf
                     ReminderSyncHealth.Begin(reason);
                     started = true;
                     SetReminderSyncStatus(UiLanguage.T("Выполняется обмен…", "Synchronizing…"), true);
-                    var result = RunConnectedReminderSync(settings,transition);
+                    var result = RunConnectedReminderSync(objects,transition);
                     ReminderSyncHealth.Record(result, null);
                     ReloadRemindersAfterCloudSync();
                     bool complete = !result.MorePending && result.PendingCount <= 0 &&
