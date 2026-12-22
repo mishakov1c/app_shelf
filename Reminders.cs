@@ -6539,8 +6539,12 @@ namespace AppShelf
                         if (manual) SetReminderSyncStatus(UiLanguage.T("Сначала подключите облако.", "Connect a cloud first."), false);
                         return;
                     }
-                    bool transition = !ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) { return store.SnapshotEnabled(); });
-                    if (transition && !manual) return;
+                    if (!manual && !ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) {
+                        return store.SnapshotReadyForAutomaticSync();
+                    })) return;
+                    bool transition = manual && !ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) {
+                        return store.SnapshotEnabled();
+                    });
                     // Validate the saved URL and decrypt credentials locally before
                     // requesting migration consent. No network request is made here.
                     var objects = settings.CreateStore();
@@ -6609,12 +6613,16 @@ namespace AppShelf
 
         internal static bool ShouldRetryReminderSync(Exception error)
         {
+            if (error is ReminderMigrationReadException) return false;
             var http = error as ReminderWebDavException;
             return error is IOException && (http == null || (http.Status != 401 && http.Status != 403));
         }
 
         internal static string SafeReminderSyncError(Exception error)
         {
+            if (error is ReminderMigrationReadException)
+                return UiLanguage.T("Не удалось прочитать прежние данные облака за три попытки. Повторите синхронизацию вручную.",
+                    "Could not read the previous cloud data after three attempts. Retry sync manually.");
             if (error is YandexOAuthException) return YandexOAuthMessage(error);
             for (Exception current = error; current != null; current = current.InnerException)
             {

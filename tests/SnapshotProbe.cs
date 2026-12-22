@@ -195,7 +195,20 @@ internal static class SnapshotProbe
         var merged=Read(db);
         root.LegacyReads.Clear();
         root.PersistentTimeout=names[217];
-        Fails(delegate { client.Synchronize(); });
+        bool exhausted=false;
+        try { client.Synchronize(); }
+        catch(ReminderMigrationReadException error)
+        {
+            exhausted=true;
+            Check(!MainWindow.ShouldRetryReminderSync(error) && error.InnerException is IOException,
+                "exhausted migration scheduled a full background retry");
+        }
+        Check(exhausted && !db.SnapshotReadyForAutomaticSync() &&
+            MainWindow.ShouldRetryReminderSync(new IOException("Cloud request timed out.")) &&
+            MainWindow.ShouldRetryReminderSync(new ReminderWebDavException(503)) &&
+            !MainWindow.ShouldRetryReminderSync(new ReminderWebDavException(401)) &&
+            !MainWindow.ShouldRetryReminderSync(new ReminderWebDavException(403)),
+            "migration guard changed ordinary sync retry policy");
         Check(root.LegacyReads.Count==218 && root.LegacyReads[names[217]]==3 &&
             root.LegacyReads.Values.Sum()==220 && Unchanged(root,before) && root.Child.Files.Count==0 &&
             db.ReadPendingChanges(1).Single().SameEnvelope(pending) &&
@@ -210,9 +223,11 @@ internal static class SnapshotProbe
         string warning; bool safe;
         db.Load(out warning,out safe);
         Check(safe&&warning==null,"migration database failed to reopen");
+        Check(db.SnapshotEnabled() && !db.SnapshotReadyForAutomaticSync() && Count()==0,
+            "startup or timer could restart an incomplete legacy scan");
         client=new ReminderSyncClient(db,root);
         ReadWithTimeouts(names,"transition after restart",delegate { client.Synchronize(); });
-        Check(db.PendingChangeCount()==0 && db.LoadSnapshots(space)["phase"]=="active" &&
+        Check(db.PendingChangeCount()==0 && db.LoadSnapshots(space)["phase"]=="active" && db.SnapshotReadyForAutomaticSync() &&
             root.Child.Files.Count==1 && Unchanged(root,before),"migration failed or changed legacy objects");
         root.LegacyReads.Clear();
         client.Synchronize();
@@ -276,7 +291,8 @@ internal static class SnapshotProbe
         var space=db.ReadSyncBinding();
         Edit(db,"pending",1);
         var client=new ReminderSyncClient(db,root);
-        Check(!db.SnapshotEnabled() && db.PendingChangeCount()==1,"premature transition");
+        Check(!db.SnapshotEnabled() && !db.SnapshotReadyForAutomaticSync() && db.PendingChangeCount()==1,
+            "premature transition or automatic v1 exchange");
         client.PrepareSnapshotTransition(path+".copy",true);
         var backup=new SqliteReminderStore(path+".copy");
         Check(!backup.SnapshotEnabled() && backup.PendingChangeCount()==1 && backup.ReadSyncBinding()==space,"bad backup");
@@ -285,9 +301,13 @@ internal static class SnapshotProbe
         Check(db.PendingChangeCount()==1,"migration acknowledged timeout");
         root.Child.Lose=false;
         db=new SqliteReminderStore(path);
+        Check(db.LoadSnapshots(space)["phase"]=="import" && db.SnapshotReadyForAutomaticSync(),
+            "frozen upload lost permission to finish verification after restart");
+        root.LegacyReads.Clear();
         client=new ReminderSyncClient(db,root);
         client.Synchronize();
-        Check(db.PendingChangeCount()==0 && db.ReadSyncBinding()==space && root.Child.Files.Count==1,"resume migration");
+        Check(db.PendingChangeCount()==0 && db.ReadSyncBinding()==space && root.Child.Files.Count==1 &&
+            db.SnapshotReadyForAutomaticSync() && root.LegacyReads.Count==0,"resume migration");
         Check(root.Files.Count==frozen.Count && frozen.All(pair=>root.Files[pair.Key]==pair.Value),"legacy changed");
         var peer=Join("after",false);
         Check(Read(peer).Reminders.Single().Title=="pendinglegacy","pending state lost");

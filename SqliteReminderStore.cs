@@ -2203,12 +2203,33 @@ namespace AppShelf
 
     internal sealed partial class SqliteReminderStore
     {
+        private static bool HasSnapshotTable(ReminderSqlConnection db)
+        {
+            using(var q=db.Prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_v2'"))
+                return q.Next();
+        }
+
         internal bool SnapshotEnabled()
         {
             lock(gate)
             using(var db=new ReminderSqlConnection(path,1))
-            using(var q=db.Prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_v2'"))
-                return q.Next();
+                return HasSnapshotTable(db);
+        }
+
+        // An incomplete legacy read needs an explicit retry, even after restart.
+        // Once a publication is frozen, PublishFrozen can safely verify its
+        // exact contents and receipts without starting the import over.
+        internal bool SnapshotReadyForAutomaticSync()
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,1))
+            {
+                if(!HasSnapshotTable(db)) return false;
+                using(var q=db.Prepare("SELECT 1 FROM sync_v2 WHERE k='phase' AND "+
+                    "(data IN ('join','active') OR (data='import' AND "+
+                    "EXISTS(SELECT 1 FROM sync_v2 WHERE k='target' AND length(data)>0)))"))
+                    return q.Next();
+            }
         }
 
         // Kept with the reminder journal, including the frozen upload and the
@@ -2572,6 +2593,11 @@ namespace AppShelf
         internal static bool IsChangeName(string name) { return name != null && Format.IsMatch(name); }
     }
 
+    internal sealed class ReminderMigrationReadException : IOException
+    {
+        internal ReminderMigrationReadException(IOException error) : base(error.Message,error) { }
+    }
+
     internal sealed class ReminderImmutableSyncTransport
     {
         private readonly IReminderSyncObjectStore store;
@@ -2640,9 +2666,9 @@ namespace AppShelf
                 try { return read(); }
                 catch(IOException error)
                 {
-                    if(!migration || attempt>=2 ||
-                        (error.Message!="Cloud request timed out." &&
+                    if(!migration || (error.Message!="Cloud request timed out." &&
                          error.Message!="Cloud network request failed.")) throw;
+                    if(attempt>=2) throw new ReminderMigrationReadException(error);
                     System.Threading.Thread.Sleep(250*(attempt+1));
                 }
             }
