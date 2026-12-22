@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/50972532645) · release-beta: AppShelf 2.37.0-beta.7 · 2026-12-22 04:30 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/51029053187) · release-beta: AppShelf 2.37.0-beta.8 · 2026-12-22 10:02 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/50972532645) · release-beta: AppShelf 2.37.0-beta.7 · 2026-12-22 04:30 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/50980775578) · docs: record coordinated SYNC beta publication · 2026-12-22 05:25 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
