@@ -4330,6 +4330,19 @@ namespace AppShelf
             db.Exec("CREATE TABLE sync_slot_base(id TEXT PRIMARY KEY,remote TEXT NOT NULL);");
         }
 
+        private static bool IsPastClosedLocalAction(ReminderItem row,ReminderSlotAction action)
+        {
+            DateTime original, due, effective, completed;
+            var today=DateTime.Today;
+            if(!ReminderStore.TryParse(action.Original,out original)||original>=today||
+                !ReminderStore.TryParse(row.DueLocal,out due)||due>=today) return false;
+            if(row.CompletedLocal!=null&&
+                (!ReminderStore.TryParse(row.CompletedLocal,out completed)||completed>=today)) return false;
+            return action.State=="skipped"&&row.TaskSkipped&&action.Effective==null ||
+                action.State=="completed"&&row.TaskCompleted==true&&
+                ReminderStore.TryParse(action.Effective,out effective)&&effective<today;
+        }
+
         private static void MergeSlots(ReminderSqlConnection db,ReminderDocument doc,ReminderSqlSyncJournal journal,
             Dictionary<string,List<ReminderSyncEnvelope>> groups,ReminderSyncApplyResult result,
             IList<ReminderSyncEnvelope> pending)
@@ -4369,8 +4382,12 @@ namespace AppShelf
             // Include pending ancestors only after choosing the cloud winners.
             // A sequence of offline changes can have several unpublished links.
             var queued=new HashSet<string>(StringComparer.Ordinal);
+            var pendingIds=new HashSet<string>(StringComparer.Ordinal);
             foreach(var entry in pending)
             {
+                // Include tombstones and series edits in the history-only
+                // classification. These must never be hidden by a local row.
+                pendingIds.Add(entry.RecordId);
                 if(entry.Collection!=collection||entry.Payload==null) continue;
                 queued.Add(entry.RecordId);
                 keys.Add(entry.RecordId);
@@ -4397,6 +4414,22 @@ namespace AppShelf
                 if(identity==null||blocked.Contains(identity.Series)||blocked.Contains(id)) continue;
                 var series=journal.Current("reminders",identity.Series);
                 if(series!=null&&series.Payload==null&&journal.UsesSnapshots()&&!queued.Contains(id)) continue;
+
+                // Closed standalone rows predating sync were deliberately not
+                // registered as series. Their local Project() action is not an
+                // unprocessed cloud occurrence. Keep the row intact and do not
+                // create a revision, acknowledge an edit or count a skipped
+                // sync action. Anything current, ambiguous, remote, queued,
+                // conflicted or awaiting restore remains on the normal path.
+                if(series==null&&journal.UsesSnapshots()&&remote==null&&baseline==null&&local!=null&&
+                    row!=null&&row.Id==identity.Series&&String.IsNullOrEmpty(row.ParentId)&&
+                    row.Repeat=="once"&&!row.Active&&!row.PendingAlert&&!row.AwaitingRestoreCheck&&
+                    ReminderStore.IsTaskClosed(row)&&!ambiguous.Contains(id)&&
+                    !pendingIds.Contains(id)&&!pendingIds.Contains(identity.Series)&&
+                    !groups.ContainsKey("reminders\n"+identity.Series)&&
+                    journal.FindConflict(id)==null&&journal.FindConflict(identity.Series)==null&&
+                    journal.FindSeriesConflict(identity.Series)==null&&
+                    IsPastClosedLocalAction(row,local)) continue;
                 DateTime original;
                 if(series==null||series.Payload==null||!roots.TryGetValue(identity.Series,out root)||root.SyncLocalOnly||
                     !ReminderStore.TryParse(identity.Original,out original)||

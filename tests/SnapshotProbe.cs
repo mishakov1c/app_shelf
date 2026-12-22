@@ -364,6 +364,65 @@ internal static class SnapshotProbe
                 ReminderStore.IsTaskClosed(r)==ReminderStore.IsTaskClosed(slot)),"slot lost during interop");
         Console.WriteLine("PASS Windows -> PocketHub Room -> Windows SQLite with title, favorite and three slots");
     }
+    private static ReminderItem ClosedStandalone(string id,DateTime due,bool skipped)
+    {
+        return new ReminderItem { Id=id,Title="Synthetic legacy task",Repeat="once",Active=false,
+            DueLocal=ReminderStore.ToValue(due),TaskCompleted=!skipped,TaskSkipped=skipped,
+            SkipReason=skipped?"manual":null,
+            CompletedLocal=skipped?null:ReminderStore.ToValue(due.AddMinutes(12)) };
+    }
+    private static void HistoricalLocalWarning()
+    {
+        root=new Cloud { Child=new Cloud() };
+        var doc=new ReminderDocument();
+        var old=DateTime.Today.AddDays(-3).AddHours(11);
+        var completed=ClosedStandalone("legacy-closed-completed",old,false);
+        var skipped=ClosedStandalone("legacy-closed-skipped",old.AddHours(2),true);
+        doc.Reminders.Add(completed); doc.Reminders.Add(skipped);
+        string path=Path.Combine(dir,"closed-local.sqlite");
+        SqliteReminderStore.Create(path,doc);
+        var db=new SqliteReminderStore(path);
+        var client=new ReminderSyncClient(db,root);
+        client.ConfirmFirstSync(client.PrepareFirstSync(path+".backup"));
+        var initial=Read(db);
+        long beforeRevision; db.ReadSnapshot(out beforeRevision);
+        var result=client.Synchronize();
+        long afterRevision; var after=db.ReadSnapshot(out afterRevision);
+        Check(result.SkippedOccurrences==0&&result.ConflictCount==0&&
+            result.PendingCount==0&&result.Applied==0&&result.Uploaded==0,
+            "historical standalone closure caused partial exchange");
+        Check(beforeRevision==afterRevision&&after.Reminders.Count==2&&
+            initial.Reminders.All(row=>after.Reminders.Single(r=>r.Id==row.Id).SameState(row)),
+            "historical-only classification changed local reminder rows");
+        Check(root.Child.Files.Count==1,"unexpected publication");
+        var head=root.Child.Files.Single();
+        Check(ReminderSnapshotV2.Decode(db.ReadSyncBinding(),head.Key,head.Value).Records.Count==0,
+            "legacy closures incorrectly exported");
+        Check(client.Synchronize().SkippedOccurrences==0,"repeat historical-only warning");
+
+        var action=ReminderSlotAction.Project(completed,completed,old);
+        var incoming=new ReminderSyncEnvelope { Collection="reminder_occurrences",RecordId=action.Id,
+            DeviceId="synthetic-peer",Counter=17,SchemaVersion=1,Payload=action.Encode() };
+        var remotePass=db.ApplyRemoteSeries(new[]{incoming},db.ReadSyncBinding());
+        Check(remotePass.SkippedOccurrences==1,"unmapped remote action warning was suppressed");
+
+        var openCopy=Read(db);
+        openCopy.Reminders.Add(ClosedStandalone("today-closed",DateTime.Today.AddHours(8),false));
+        db.Save(openCopy);
+        Check(client.Synchronize().SkippedOccurrences==1,"current-day closed action warning suppressed");
+
+        using(var sql=new ReminderSqlConnection(path,2))
+        {
+            sql.Exec("BEGIN IMMEDIATE;");
+            var journal=new ReminderSqlSyncJournal(sql);
+            journal.RecordLocal("reminder_occurrences",action.Id,action.Encode());
+            sql.Exec("COMMIT;");
+        }
+        var pendingPass=db.ApplyRemoteSeries(new ReminderSyncEnvelope[0],db.ReadSyncBinding());
+        Check(pendingPass.SkippedOccurrences>=2&&db.PendingChangeCount()==1&&
+            pendingPass.UploadBatch.Count==0,"unmapped queued action warning or queue lost");
+        Console.WriteLine("PASS historical standalone closures stay local without partial status; incoming, current and pending warnings remain");
+    }
     private static void Run()
     {
         dir=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName());
@@ -516,5 +575,6 @@ internal static class SnapshotProbe
         MigrationEntryPoints();
         Stress(ReminderSnapshotV2.Decode(a.ReadSyncBinding(),changed,body));
         Migration();
+        HistoricalLocalWarning();
     }
 }
