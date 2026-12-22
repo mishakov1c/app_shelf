@@ -37,6 +37,9 @@ jobs:
           if ($version -eq '2.37.0-beta.7' -and $env:GITHUB_REF -ne 'refs/heads/feature/as-048-beta') {
             throw 'The SYNC pair must be staged from feature/as-048-beta.'
           }
+          if ($version -eq '2.37.0-beta.8' -and $env:GITHUB_REF -ne 'refs/heads/feature/reminders-v2-beta8') {
+            throw 'The SYNC v2 pair must be staged from feature/reminders-v2-beta8.'
+          }
 
           $core = ($version -split '-')[0]
           $source = Get-Content -LiteralPath VersionInfo.cs -Raw
@@ -69,7 +72,7 @@ jobs:
         run: Build-AppShelf.cmd --no-start --no-pause
 
       - name: Record exact coordinated release build
-        if: env.APP_RELEASE_VERSION == '2.37.0-beta.7'
+        if: env.APP_RELEASE_VERSION == '2.37.0-beta.7' || env.APP_RELEASE_VERSION == '2.37.0-beta.8'
         shell: pwsh
         run: |
           $file = Get-Item -LiteralPath AppShelf.exe -ErrorAction Stop
@@ -257,8 +260,8 @@ jobs:
             }
             Write-Host "Publishing verified beta.11 EXE SHA-256: $publishHash"
           }
-          $paired = $version -in @('2.37.0-beta.6', '2.37.0-beta.7')
-          if ($version -eq '2.37.0-beta.7') {
+          $paired = $version -in @('2.37.0-beta.6', '2.37.0-beta.7', '2.37.0-beta.8')
+          if ($version -in @('2.37.0-beta.7', '2.37.0-beta.8')) {
             $file = Get-Item -LiteralPath AppShelf.exe -ErrorAction Stop
             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
             if ($env:APPSHELF_SYNC_TESTED_SHA256 -notmatch '^[0-9a-fA-F]{64}$' -or
@@ -328,6 +331,7 @@ jobs:
           }
 
       - name: Refresh and verify public update manifest
+        if: env.APP_RELEASE_VERSION != '2.37.0-beta.8'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

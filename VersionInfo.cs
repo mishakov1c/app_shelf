@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.37.0.0")]
 [assembly: AssemblyFileVersion("2.37.0.0")]
-[assembly: AssemblyInformationalVersion("2.37.0-beta.7")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.37.0-beta.7")]
+[assembly: AssemblyInformationalVersion("2.37.0-beta.8")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.37.0-beta.8")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Надёжнее сохраняются изменения напоминаний без сети. Диагностика различает попытку, частичный и полный обмен с облаком. Перед обновлением сделайте резервные копии и обновите устройства вместе с PocketHub 1.0.1-beta.3.")]
+    "Напоминания синхронизируются снимками текущего состояния. История и статистика удалены из интерфейса. Сделайте резервные копии всех устройств и облака, остановите старый обмен и обновите оба приложения перед переходом.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Offline reminder edits are preserved more reliably. Sync diagnostics distinguish attempts, partial and complete exchanges. Back up your devices before updating and install the matching PocketHub 1.0.1-beta.3.")]
+    "Reminders sync using current-state snapshots. User history and statistics have been retired. Back up every device and the cloud, stop legacy sync everywhere and update both apps before switching.")]
