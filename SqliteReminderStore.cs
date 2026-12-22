@@ -2336,13 +2336,11 @@ namespace AppShelf
         }
 
         private static List<ReminderSyncEnvelope> ReadHeads(IReminderSnapshotFolder folder,string space,
-            Dictionary<string,string> heads,Dictionary<string,string> data,IList<ReminderSyncEnvelope> pending,
+            Dictionary<string,string> heads,Dictionary<string,string> data,
             ReminderFieldMerge.Views views=null)
         {
             var all=new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
-            var verify=new HashSet<string>(StringComparer.Ordinal);
             if(views==null) views=new ReminderFieldMerge.Views();
-            if(pending!=null) foreach(var p in pending) verify.Add(p.ObjectName());
             foreach(var name in heads.Values)
             {
                 // Names are content-addressed, but a provider may replace a file
@@ -2378,8 +2376,13 @@ namespace AppShelf
                 if(names!=null && names.Count!=0)
                 {
                     if(identity==null) throw new InvalidDataException("Missing cloud marker.");
-                    return ReadHeads(folder,identity.SpaceId,SelectHeads(names,null),null,null);
+                    return ReadHeads(folder,identity.SpaceId,SelectHeads(names,null),null);
                 }
+                // The preview and confirmation read the same legacy objects as
+                // the transition. Retry a transient failure at that object only.
+                legacy=true;
+                return transport.ReadListedWithReceipts(snapshotRoot.ListNames(),
+                    identity==null?null:identity.SpaceId,null,true);
             }
             legacy=true;
             return transport.ReadAll();
@@ -2434,17 +2437,24 @@ namespace AppShelf
             return receipts.Count;
         }
 
+        private void RequireLegacyProfile()
+        {
+            if(Local(delegate(SqliteReminderStore active){ return active.SnapshotEnabled(); }))
+                throw new IOException("Legacy exchange disabled for a snapshot profile.");
+        }
+
         private IList<ReminderSyncEnvelope> VerifiedInventory(string space)
         {
-            if(snapshotRoot==null) { spaces.RequireBound(space); return transport.ReadAll(); }
+            if(snapshotRoot==null) { RequireLegacyProfile(); spaces.RequireBound(space); return transport.ReadAll(); }
             CheckSnapshotSpace(space);
             var folder=snapshotRoot.SnapshotFolder();
             var state=Local(delegate(SqliteReminderStore active){ return active.LoadSnapshots(space); });
             if(state.ContainsKey("target")) throw new IOException("Finish pending snapshot verification first.");
             var heads=SelectHeads(folder.ListNames(),state);
             var fresh=new Dictionary<string,string>(StringComparer.Ordinal) { { "writer",state["writer"] } };
-            var records=ReadHeads(folder,space,heads,fresh,null);
-            if(state["phase"]=="import") records.AddRange(transport.ReadAll());
+            var records=ReadHeads(folder,space,heads,fresh);
+            if(state["phase"]=="import")
+                records.AddRange(transport.ReadListedWithReceipts(spaces.ListBound(space),space,null,true));
             return records;
         }
 
@@ -2466,7 +2476,6 @@ namespace AppShelf
             if(mine!=null && !(data.ContainsKey("own") && data["own"]==mine) &&
                 !(data.ContainsKey("target") && data["target"]==mine))
                 throw new IOException("Another installation is using this snapshot identity.");
-            CleanSnapshot(folder,data);
             int uploaded=0;
             if(data.ContainsKey("target"))
             {
@@ -2478,7 +2487,10 @@ namespace AppShelf
             var views=new ReminderFieldMerge.Views();
             bool refreshed=false;
             foreach(var head in heads.Values) if(!data.ContainsKey(head)) refreshed=true;
-            var rows=ReadHeads(folder,space,heads,data,pending,views);
+            var rows=ReadHeads(folder,space,heads,data,views);
+            // A failed retirement can leave a second, still valid generation.
+            // Verify the newer one again before retrying its predecessor's removal.
+            CleanSnapshot(folder,data);
             bool migrating=data["phase"]=="import";
             if(migrating)
             {
@@ -2884,6 +2896,7 @@ namespace AppShelf
             string spaceId = Local(delegate(SqliteReminderStore active) { return active.ReadSyncBinding(); });
             if (String.IsNullOrEmpty(spaceId)) throw new InvalidOperationException("Confirm first sync before exchange.");
             if(snapshotRoot!=null) return SynchronizeSnapshots(spaceId);
+            RequireLegacyProfile();
             var pending = Local(delegate(SqliteReminderStore active) { return active.ReadPendingChanges(Int32.MaxValue); });
             var inventory = transport.ReadListedWithReceipts(spaces.ListBound(spaceId), spaceId, pending);
             ReminderTransferMetrics.Emit("merge",0);

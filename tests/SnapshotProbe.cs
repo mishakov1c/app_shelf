@@ -6,13 +6,20 @@ using AppShelf;
 
 internal static class SnapshotProbe
 {
-    private sealed class Cloud : IReminderSnapshotFolder
+    private sealed class Cloud : IReminderSnapshotFolder, IReminderInventoryStore
     {
         internal Dictionary<string,string> Files=new Dictionary<string,string>();
         internal Cloud Child;
         internal bool Lose, FailDelete, FailRead;
         internal HashSet<string> TimeoutOnce = new HashSet<string>();
+        internal string PersistentTimeout;
+        internal Dictionary<string,int> LegacyReads = new Dictionary<string,int>();
+        private readonly string scope=Guid.NewGuid().ToString("D");
+        public string CacheScope { get { return scope; } }
+        public string Validator(string name) { return null; }
+        public string ReadHistory(string name) { return Read(name); }
         internal IList<string> DelayedListing;
+        internal Dictionary<string,string> DelayedReads;
         internal int Requests;
         public IList<string> ListNames() { Requests++; return DelayedListing??Files.Keys.ToList(); }
         public IList<string> ListIfPresent() { return ListNames(); }
@@ -27,9 +34,18 @@ internal static class SnapshotProbe
         public string Read(string name)
         {
             Requests++;
+            if(ReminderSyncWire.IsChangeName(name))
+            {
+                int count;
+                LegacyReads.TryGetValue(name,out count);
+                LegacyReads[name]=count+1;
+            }
             if(FailRead) throw new IOException("read");
-            if(TimeoutOnce.Remove(name)) throw new IOException("Cloud request timed out.");
-            return Files[name];
+            if(TimeoutOnce.Remove(name)||name==PersistentTimeout) throw new IOException("Cloud request timed out.");
+            string body;
+            if(Files.TryGetValue(name,out body) || (DelayedReads!=null && DelayedReads.TryGetValue(name,out body)))
+                return body;
+            throw new IOException("Object no longer available");
         }
         public void CreateIfAbsent(string name,string body)
         {
@@ -107,6 +123,126 @@ internal static class SnapshotProbe
         public IList<string> ListNames() { return root.ListNames(); }
         public string Read(string key) { return root.Read(key); }
         public void CreateIfAbsent(string key,string text) { root.CreateIfAbsent(key,text); }
+    }
+
+    private static bool Unchanged(Cloud cloud,Dictionary<string,string> before)
+    {
+        return before.Count==cloud.Files.Count && before.All(p=>cloud.Files.ContainsKey(p.Key)&&cloud.Files[p.Key]==p.Value);
+    }
+
+    private static void ReadWithTimeouts(string[] names,string phase,Action run)
+    {
+        root.LegacyReads.Clear();
+        foreach(var n in new[]{218,404}) root.TimeoutOnce.Add(names[n-1]);
+        run();
+        Check(root.TimeoutOnce.Count==0 && root.LegacyReads.Count==505 &&
+            names.All(name=>root.LegacyReads[name]==(name==names[217]||name==names[403]?2:1)),
+            phase+" retried more than the failed object or skipped an unvalidated object");
+        Console.WriteLine("PASS {0}: no usable validators, 505 legacy objects + 2 retries",phase);
+    }
+
+    private static void MigrationEntryPoints()
+    {
+        root=new Cloud { Child=new Cloud() };
+        string space=Guid.NewGuid().ToString("D");
+        root.Files[ReminderSyncSpace.ObjectName]=new ReminderSyncSpace { SpaceId=space }.Encode();
+        var remote=new ReminderItem { Id="legacy-remote",Title="Remote",Active=true,Repeat="daily",
+            DueLocal="2035-02-08T10:00:00" };
+        var names=new string[505];
+        for(int n=1;n<=names.Length;n++)
+        {
+            remote.Title="Remote "+n;
+            var row=new ReminderSyncEnvelope { Collection="reminders",RecordId=remote.Id,
+                DeviceId="legacy-phone",Counter=n,SchemaVersion=1,Payload=ReminderSyncSeries.Project(remote).Encode() };
+            names[n-1]=row.ObjectName(); root.Files.Add(names[n-1],row.Encode());
+        }
+        var before=new Dictionary<string,string>(root.Files);
+        var seed=new ReminderDocument();
+        var local=remote.Copy(); local.Id="local-only-before-merge"; local.Title="Offline";
+        seed.Reminders.Add(local);
+        string path=Path.Combine(dir,"migration-entry.sqlite");
+        SqliteReminderStore.Create(path,seed);
+        var db=new SqliteReminderStore(path);
+        var client=new ReminderSyncClient(db,root);
+        root.PersistentTimeout=names[403];
+        Fails(delegate { client.PrepareFirstSync(path+".failed"); });
+        Check(root.LegacyReads.Count==404 && root.LegacyReads[names[403]]==3 &&
+            root.LegacyReads.Values.Sum()==406 && !db.HasSyncBinding() && !db.SnapshotEnabled() &&
+            Read(db).Reminders.Single().SameState(local) && Unchanged(root,before) && root.Child.Files.Count==0,
+            "failed preview changed the source or retried the successful prefix");
+        root.PersistentTimeout=null;
+        ReminderSyncFirstPreview preview=null;
+        ReadWithTimeouts(names,"preview",delegate { preview=client.PrepareFirstSync(path+".original"); });
+        Check(preview.CanProceed && preview.LocalAdditions==1 && preview.RemoteAdditions==1 &&
+            !db.HasSyncBinding() && Read(db).Reminders.Single().SameState(local),"preview changed the profile");
+        // A well-formed replacement under the old object name is still corruption.
+        var changed=ReminderSyncEnvelope.Decode(names[217],before[names[217]]);
+        var replacement=remote.Copy(); replacement.Title="Replaced";
+        changed.Payload=ReminderSyncSeries.Project(replacement).Encode();
+        root.Files[names[217]]=changed.Encode();
+        Fails(delegate { client.ConfirmFirstSync(preview); });
+        Check(!db.HasSyncBinding() && !db.SnapshotEnabled() && Read(db).Reminders.Single().SameState(local) &&
+            root.Child.Files.Count==0,"altered preview was committed");
+        root.Files[names[217]]=before[names[217]];
+        ReadWithTimeouts(names,"confirmation",delegate { client.ConfirmFirstSync(preview); });
+        Check(db.SnapshotEnabled() && db.ReadSyncBinding()==space && db.PendingChangeCount()==1 &&
+            Read(db).Reminders.Single(r=>r.Id==remote.Id).Title==remote.Title,"wrong v1 merge or missing local change");
+        var original=new SqliteReminderStore(path+".original");
+        var transition=new SqliteReminderStore(path+".original.v2.sqlite");
+        Check(!original.HasSyncBinding() && Read(original).Reminders.Single().SameState(local) &&
+            !transition.SnapshotEnabled() && transition.PendingChangeCount()==1,"invalid migration backup");
+        var pending=db.ReadPendingChanges(1).Single();
+        var merged=Read(db);
+        root.LegacyReads.Clear();
+        root.PersistentTimeout=names[217];
+        Fails(delegate { client.Synchronize(); });
+        Check(root.LegacyReads.Count==218 && root.LegacyReads[names[217]]==3 &&
+            root.LegacyReads.Values.Sum()==220 && Unchanged(root,before) && root.Child.Files.Count==0 &&
+            db.ReadPendingChanges(1).Single().SameEnvelope(pending) &&
+            ReminderInitialSeriesSync.SameDocument(merged,Read(db)) && db.LoadSnapshots(space)["phase"]=="import",
+            "persistent import error lost a queued edit, modified data or advanced phase");
+        root.PersistentTimeout=null;
+        var legacy=new ReminderSyncClient(db,new Legacy());
+        Count();
+        Fails(delegate { legacy.Synchronize(); });
+        Check(Count()==0 && db.PendingChangeCount()==1,"old client reached the provider after transition");
+        db=new SqliteReminderStore(path);
+        string warning; bool safe;
+        db.Load(out warning,out safe);
+        Check(safe&&warning==null,"migration database failed to reopen");
+        client=new ReminderSyncClient(db,root);
+        ReadWithTimeouts(names,"transition after restart",delegate { client.Synchronize(); });
+        Check(db.PendingChangeCount()==0 && db.LoadSnapshots(space)["phase"]=="active" &&
+            root.Child.Files.Count==1 && Unchanged(root,before),"migration failed or changed legacy objects");
+        root.LegacyReads.Clear();
+        client.Synchronize();
+        Fails(delegate { legacy.Synchronize(); });
+        string copy=path+".restored";
+        db.CreateSnapshot(copy);
+        var edited=Read(db); edited.Reminders.RemoveAll(r=>r.Id==remote.Id); db.Save(edited);
+        Check(client.Synchronize().PendingCount==0,"imported record deletion was not published");
+        var frozen=new Dictionary<string,string>(root.Child.Files);
+        Fails(delegate { db.RestoreSnapshot(copy); });
+        Fails(delegate { new ReminderSyncClient(new SqliteReminderStore(copy),root).Synchronize(); });
+        string separate=path+".recovery";
+        SqliteReminderStore.Create(separate,new ReminderDocument());
+        var recovery=new SqliteReminderStore(separate);
+        recovery.Load(out warning,out safe);
+        Check(safe&&warning==null,"recovery database failed to open");
+        recovery.RestoreSnapshot(copy);
+        var recovered=new ReminderSyncClient(recovery,root);
+        var conflict=recovered.PrepareFirstSync(separate+".preview");
+        Check(!conflict.CanProceed && conflict.RemoteDeletions==1 &&
+            Read(recovery).Reminders.Single(r=>r.Id==remote.Id).AwaitingRestoreCheck,
+            "restored deleted reminder can deliver or upload before review");
+        bool disconnected=false;
+        Check(db.DisconnectSync(space,delegate { disconnected=true; }) && disconnected && !db.SnapshotEnabled() &&
+            !db.HasSyncBinding() && Read(db).Reminders.Single().Id==local.Id && Unchanged(root.Child,frozen),
+            "disconnect failed or modified remote state");
+        var peer=Join("after-legacy-restore",false);
+        Check(Read(peer).Reminders.Single().Id==local.Id && root.LegacyReads.Count==0 && Unchanged(root,before),
+            "v1 exchange resumed or a restored reminder reappeared");
+        Console.WriteLine("PASS migration failures, durable queue, same-name replacement, old writer rejection, restore and disconnect");
     }
 
     private static void Migration()
@@ -252,6 +388,12 @@ internal static class SnapshotProbe
         Fails(delegate { x.Synchronize(); });
         Check(a.PendingChangeCount()==0&&root.Child.Files.Count==3,"delete recovery");
         root.Child.FailDelete=false;
+        var waiting=root.Child.Files.Keys.Except(old).Single();
+        var verified=root.Child.Files[waiting];
+        root.Child.Files[waiting]=verified+" ";
+        Fails(delegate { x.Synchronize(); });
+        Check(old.All(k=>root.Child.Files.ContainsKey(k)),"retired a valid predecessor before checking the damaged head");
+        root.Child.Files[waiting]=verified;
         x.Synchronize();
         Check(root.Child.Files.Count==2,"retry created duplicates");
         var changed=root.Child.Files.Keys.Except(old).Single();
@@ -328,12 +470,21 @@ internal static class SnapshotProbe
         Console.WriteLine("PASS deletion after snooze, offline third peer");
         x.Synchronize(); y.Synchronize();
         var simultaneous=root.Child.ListNames();
+        var previousHeads=new Dictionary<string,string>(root.Child.Files);
         Edit(a,"left",1);
         Edit(b,"right",1);
         Check(x.Synchronize().Uploaded==1,"first writer");
         root.Child.DelayedListing=simultaneous;
-        try { Check(y.Synchronize().Uploaded==1,"second writer"); }
-        finally { root.Child.DelayedListing=null; }
+        try
+        {
+            // A stale listing alone cannot stand in for reading the actual
+            // object. With a delayed replica both requests can still race.
+            Fails(delegate { y.Synchronize(); });
+            Check(b.PendingChangeCount()==1,"missing head consumed a pending change");
+            root.Child.DelayedReads=previousHeads;
+            Check(y.Synchronize().Uploaded==1,"second writer");
+        }
+        finally { root.Child.DelayedListing=null; root.Child.DelayedReads=null; }
         Fails(delegate { new ReminderSyncClient(c,root).Synchronize(); });
         Check(x.Synchronize().ConflictCount==1,"missed concurrent publications");
         conflict=a.ReadSyncConflicts().Single();
@@ -342,6 +493,7 @@ internal static class SnapshotProbe
         new ReminderSyncClient(c,root).Synchronize();
         Check(Read(c).Reminders.Exists(r=>r.Title=="rightitem-0"),"third peer missed resolution");
         Console.WriteLine("PASS racing publications, third device waits for author's decision");
+        MigrationEntryPoints();
         Stress(ReminderSnapshotV2.Decode(a.ReadSyncBinding(),changed,body));
         Migration();
     }

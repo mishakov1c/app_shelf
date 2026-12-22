@@ -179,7 +179,13 @@ public static partial class IndependentAudit
         }
         var day=MainWindow.BuildReminderPlan(after,moved.Date,null,Now).Days[0];
         var next=MainWindow.BuildReminderPlan(after,snoozed.Date,null,Now).Days[0];
-        Assert(day.Slots.Count==2 && day.Slots.Single(s=>!s.Skipped).Due==moved &&
-            next.Slots.Single().Due==snoozed,"Plan duplicated or lost a returned occurrence");
+        // The skipped slots remain technical suppressions in SQLite (checked
+        // above), but no longer appear alongside outstanding work in the plan.
+        Assert(day.Slots.Count==1 && day.Slots[0].Expected.Id==ids[1] &&
+            !day.Slots[0].Skipped && day.Slots[0].Due==moved &&
+            next.Slots.Count==1 && next.Slots[0].Expected.Id==ids[3] &&
+            !next.Slots[0].Skipped && next.Slots[0].Due==snoozed &&
+            MainWindow.BuildReminderPlan(after,first.Date,null,Now).Days[0].Slots.Count==0,
+            "Plan duplicated, revived or lost a returned occurrence");
     }
 }
