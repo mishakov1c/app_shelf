@@ -11,6 +11,7 @@ internal static class SnapshotProbe
         internal Dictionary<string,string> Files=new Dictionary<string,string>();
         internal Cloud Child;
         internal bool Lose, FailDelete, FailRead;
+        internal HashSet<string> TimeoutOnce = new HashSet<string>();
         internal IList<string> DelayedListing;
         internal int Requests;
         public IList<string> ListNames() { Requests++; return DelayedListing??Files.Keys.ToList(); }
@@ -27,6 +28,7 @@ internal static class SnapshotProbe
         {
             Requests++;
             if(FailRead) throw new IOException("read");
+            if(TimeoutOnce.Remove(name)) throw new IOException("Cloud request timed out.");
             return Files[name];
         }
         public void CreateIfAbsent(string name,string body)
@@ -119,6 +121,21 @@ internal static class SnapshotProbe
         var old=new ReminderSyncClient(db,new Legacy());
         old.ConfirmFirstSync(old.PrepareFirstSync(path+".pre"));
         old.Synchronize();
+        // Transient timeouts after many distinct reads, no validators.
+        var history=new Cloud();
+        var initial=root.Files.First(p=>p.Key.StartsWith("ph1-"));
+        var original=ReminderSyncEnvelope.Decode(initial.Key,initial.Value);
+        for(int n=1;n<=505;n++)
+        {
+            var row=new ReminderSyncEnvelope { Collection=original.Collection, RecordId=original.RecordId,
+                Counter=n, DeviceId=original.DeviceId, SchemaVersion=original.SchemaVersion, Payload=original.Payload };
+            history.Files.Add(row.ObjectName(),row.Encode());
+            if(n==218||n==404) history.TimeoutOnce.Add(row.ObjectName());
+        }
+        var inventory=new ReminderImmutableSyncTransport(history).ReadListedWithReceipts(
+            history.Files.Keys.ToList(),null,null,true);
+        Check(inventory.Count==505&&history.Requests==507&&history.TimeoutOnce.Count==0,
+            "migration restarted history or dropped data");
         var frozen=new Dictionary<string,string>(root.Files);
         var space=db.ReadSyncBinding();
         Edit(db,"pending",1);
@@ -157,10 +174,10 @@ internal static class SnapshotProbe
         Check(db.PendingChangeCount()==10000,"missing backlog");
         var pass=client.Synchronize();
         int send=Count();
-        Check(pass.Uploaded==10000&&pass.PendingCount==0&&send==5,"backlog not compacted");
+        Check(pass.Uploaded==10000&&pass.PendingCount==0&&send==7,"backlog not compacted");
         client.Synchronize();
-        Check(Count()==2 && root.Child.Files.Count==2,"history-dependent cost");
-        Console.WriteLine("PASS SQLite 10000 queued revisions, 5 operations to publish, 2 idle, two heads");
+        Check(Count()==4 && root.Child.Files.Count==2,"history-dependent cost");
+        Console.WriteLine("PASS SQLite 10000 queued revisions, 7 operations to publish, 4 idle, two heads");
     }
     private static void PocketHub()
     {
@@ -211,7 +228,7 @@ internal static class SnapshotProbe
         var applied=y.Synchronize(); var get=Count();
         Console.WriteLine("objects={0}+{1}, idle={2}, send4={3}, receive={4}, uploaded={5}, applied={6}",
             root.Files.Count,root.Child.Files.Count,empty,send,get,sent.Uploaded,applied.Applied);
-        Check(empty==2&&send==5&&get==3&&sent.Uploaded==4&&applied.Applied==4,"cost and delivery");
+        Check(empty==4&&send==7&&get==4&&sent.Uploaded==4&&applied.Applied==4,"cost and delivery");
         Check(Read(b).Reminders.All(r=>r.Title.StartsWith("updated")),"merged titles");
         var old=root.Child.Files.Keys.ToList();
         string restored=Path.Combine(dir,"stale.sqlite");
@@ -254,6 +271,10 @@ internal static class SnapshotProbe
         root.Child.Files[changed]=body;
         y.Synchronize();
         Check(Read(b).Reminders.Any(r=>r.Title.StartsWith("lost")),"recovery");
+        root.Child.Files[changed]=body+" ";
+        Fails(delegate { y.Synchronize(); }); // Previously cached name must still detect overwrite.
+        root.Child.Files[changed]=body;
+        y.Synchronize();
         var c=Join("c",false);
         Check(Read(c).Reminders.Count==4&&root.Child.Files.Count==3,"third peer");
         Console.WriteLine("PASS recovery, direct receipts, rollback, fork, missing and corrupt heads, third device");

@@ -2345,16 +2345,12 @@ namespace AppShelf
             if(pending!=null) foreach(var p in pending) verify.Add(p.ObjectName());
             foreach(var name in heads.Values)
             {
-                string body=null;
-                bool cached=data!=null&&data.TryGetValue(name,out body);
-                if(!cached) body=folder.Read(name);
+                // Names are content-addressed, but a provider may replace a file
+                // under an unchanged name. Read each current head once per pass.
+                // This remains bounded by the device count, not action history.
+                string body=folder.Read(name);
                 var snapshot=ReminderSnapshotV2.Decode(space,name,body);
-                if(cached && verify.Count!=0 && snapshot.Records.Exists(e=>verify.Contains(e.ObjectName())))
-                {
-                    if(folder.Read(name)!=body) throw new IOException("Snapshot changed during receipt verification.");
-                    cached=false;
-                }
-                ReminderTransferMetrics.Emit(cached?"cached":"downloaded",1);
+                ReminderTransferMetrics.Emit("downloaded",1);
                 foreach(var e in snapshot.Records)
                 {
                     views.Observe(snapshot.Writer,e);
@@ -2487,7 +2483,7 @@ namespace AppShelf
             if(migrating)
             {
                 var legacy=spaces.ListBound(space);
-                rows.AddRange(transport.ReadListedWithReceipts(legacy,space,pending));
+                rows.AddRange(transport.ReadListedWithReceipts(legacy,space,pending,true));
             }
             var held=new HashSet<string>(StringComparer.Ordinal);
             foreach(var item in pending) held.Add(item.RecordId);
@@ -2580,7 +2576,7 @@ namespace AppShelf
         }
 
         internal IList<ReminderSyncEnvelope> ReadListedWithReceipts(IList<string> names, string spaceId,
-            IList<ReminderSyncEnvelope> pending)
+            IList<ReminderSyncEnvelope> pending, bool migration=false)
         {
             ReminderTransferMetrics.Emit("read", 0);
             var result = new List<ReminderSyncEnvelope>();
@@ -2608,14 +2604,14 @@ namespace AppShelf
                     // Verify the current object directly, never from cache.
                     if (receipts.TryGetValue(name,out existing))
                     {
-                        VerifyImmutable(existing);
+                        ReadMigrationObject(delegate { VerifyImmutable(existing); return true; },migration);
                         ReminderTransferMetrics.Emit("downloaded",1);
                         result.Add(existing);
                     }
-                    else if (cache != null) result.Add(cache.Get(name, adapter));
+                    else if (cache != null) result.Add(ReadMigrationObject(delegate { return cache.Get(name, adapter); },migration));
                     else
                     {
-                        var body = store.Read(name);
+                        var body = ReadMigrationObject(delegate { return store.Read(name); },migration);
                         ReminderTransferMetrics.Emit("downloaded", 1);
                         result.Add(ReminderSyncEnvelope.Decode(name, body));
                     }
@@ -2623,6 +2619,21 @@ namespace AppShelf
             }
             finally { if (cache != null) cache.Flush(); }
             return result.AsReadOnly();
+        }
+
+        private static T ReadMigrationObject<T>(Func<T> read, bool migration)
+        {
+            for(int attempt=0;;attempt++)
+            {
+                try { return read(); }
+                catch(IOException error)
+                {
+                    if(!migration || attempt>=2 ||
+                        (error.Message!="Cloud request timed out." &&
+                         error.Message!="Cloud network request failed.")) throw;
+                    System.Threading.Thread.Sleep(250*(attempt+1));
+                }
+            }
         }
 
         internal void PutImmutable(ReminderSyncEnvelope envelope)
