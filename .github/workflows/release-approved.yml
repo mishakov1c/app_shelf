@@ -63,6 +63,15 @@ jobs:
         shell: cmd
         run: Build-AppShelf.cmd --no-start --no-pause
 
+      - name: Record exact stable release executable
+        shell: pwsh
+        run: |
+          $file = Get-Item -LiteralPath AppShelf.exe -ErrorAction Stop
+          if ($file.Length -le 0 -or $file.VersionInfo.ProductVersion -ne $env:APP_RELEASE_VERSION) { throw 'Invalid stable candidate.' }
+          $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+          "APPSHELF_STABLE_TESTED_SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Stable candidate SHA-256: $hash"
+
       - name: Run isolated Windows PowerShell 5.1 STA regression tests
         shell: pwsh
         run: |
@@ -73,7 +82,7 @@ jobs:
             Write-Host "START $($test.Name)"
             $process = New-Object System.Diagnostics.Process
             $process.StartInfo.FileName = $exe
-            $process.StartInfo.Arguments = '-NoProfile -STA -ExecutionPolicy Bypass -File "' + $test.FullName + '"'
+            $process.StartInfo.Arguments = '-NoProfile -STA -File "' + $test.FullName + '"'
             $process.StartInfo.UseShellExecute = $false
             $process.StartInfo.CreateNoWindow = $true
             $process.StartInfo.RedirectStandardOutput = $true
@@ -106,14 +115,14 @@ jobs:
         shell: pwsh
         run: |
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File .network-compat/tests/NetworkRuntime.Tests.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE"
+          & $exe -NoProfile -STA -File .network-compat/tests/NetworkRuntime.Tests.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE"
           if ($LASTEXITCODE -ne 0) { throw "Independent NetworkPlugin compatibility failed" }
 
       - name: Verify public update feeds and real downloads independently of REST cooldown
         shell: pwsh
         run: |
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          & $exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/ManualReleaseNetwork.Tests.ps1 -Run
+          & $exe -NoProfile -STA -File tests/ManualReleaseNetwork.Tests.ps1 -Run
           if ($LASTEXITCODE -ne 0) { throw "Public update feed network acceptance failed" }
 
       - name: Verify release executable
@@ -141,14 +150,33 @@ jobs:
           foreach ($asset in $assets) {
             if ((Get-Item -LiteralPath $asset -ErrorAction Stop).Length -le 0) { throw "Empty release asset: $asset" }
           }
-          gh release create "$version" @assets `
-            --latest `
+          $file = Get-Item -LiteralPath AppShelf.exe -ErrorAction Stop
+          $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+          if ($env:APPSHELF_STABLE_TESTED_SHA256 -notmatch '^[0-9a-fA-F]{64}$' -or $hash -ne $env:APPSHELF_STABLE_TESTED_SHA256 -or $file.VersionInfo.ProductVersion -ne $version) { throw 'Refusing unverified stable executable.' }
+          $existing = @(git ls-remote --refs origin "refs/tags/$version")
+          if ($LASTEXITCODE -ne 0 -or $existing.Count -ne 0) { throw 'Refusing an existing or unverifiable stable tag.' }
+          $paired = $version -eq '2.37.0'
+          $options = @('--latest')
+          if ($paired) { $options = @('--draft', '--latest=false') }
+          gh release create "$version" @assets @options `
             --title "AppShelf $version" `
             --notes-file "release-notes.md" `
             --target "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { throw "Stable release publication failed" }
+          if ($paired) {
+            $draft = gh release view "$version" --json isDraft,isPrerelease,targetCommitish,assets | ConvertFrom-Json
+            if (!$draft.isDraft -or $draft.isPrerelease -or $draft.targetCommitish -ne $env:GITHUB_SHA -or $draft.assets.Count -ne $assets.Count) { throw 'Unexpected stable paired draft.' }
+            foreach ($path in $assets) {
+              $item = Get-Item -LiteralPath $path
+              $asset = @($draft.assets | Where-Object name -eq $item.Name)
+              $digest = 'sha256:' + (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()
+              if ($asset.Count -ne 1 -or $asset[0].digest -ne $digest -or $asset[0].size -ne $item.Length) { throw "Stable draft asset mismatch: $path" }
+              Write-Host "$path $digest"
+            }
+          }
 
       - name: Refresh and verify public update manifest
+        if: env.APP_RELEASE_VERSION != '2.37.0'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
