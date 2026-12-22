@@ -317,7 +317,7 @@ jobs:
             $url = 'https://api.github.com/repos/mishakov1c/PocketHub/releases/tags/v1.0.1-beta.3'
             do {
               $result = Invoke-WebRequest -Uri $url -SkipHttpErrorCheck -Headers @{ 'User-Agent' = 'AppShelf release workflow' }
-              if ($result.StatusCode -eq 404) { Start-Sleep -Seconds 20 }
+              if ($result.StatusCode -eq 404) { Start-Sleep -Seconds 45 }
               elseif ($result.StatusCode -ne 200) { throw "Peer release lookup returned HTTP $($result.StatusCode)." }
             } while ($result.StatusCode -eq 404)
             $peer = $result.Content | ConvertFrom-Json
@@ -334,3 +334,23 @@ jobs:
         run: |
           python scripts/publish_update_feed.py --expected-tag "$env:APP_RELEASE_VERSION"
           if ($LASTEXITCODE -ne 0) { throw "Public update manifest publication failed" }
+
+      - name: Verify paired beta through the built-in updater using a disposable cache
+        if: env.APP_RELEASE_VERSION == '2.37.0-beta.7'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          # The contents API may see the manifest before GitHub's public raw CDN.
+          $uri = 'https://raw.githubusercontent.com/mishakov1c/app_shelf/update-feed/releases.json'
+          $visible = $false
+          for ($attempt = 1; $attempt -le 9 -and !$visible; $attempt++) {
+            $feed = Invoke-RestMethod -Uri $uri -TimeoutSec 15
+            $visible = [bool]($feed.releases | Where-Object {
+              $_.tag_name -eq $env:APP_RELEASE_VERSION -and $_.prerelease -and !$_.draft
+            })
+            if (!$visible -and $attempt -lt 9) { Start-Sleep -Seconds 15 }
+          }
+          if (!$visible) { throw 'The new beta is not visible on the public update feed.' }
+          $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          & $exe -NoProfile -STA -File tests/ManualReleaseNetwork.Tests.ps1 -Run -ExpectedBeta $env:APP_RELEASE_VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'Built-in updater beta smoke failed' }
