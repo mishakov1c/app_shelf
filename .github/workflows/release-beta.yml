@@ -48,6 +48,10 @@ jobs:
             throw 'The reminder editors pair must be staged from feature/reminder-editors-release-beta1.'
           }
 
+          if ($version -eq '2.39.0-beta.1' -and $env:GITHUB_REF -ne 'refs/heads/feature/rem001-today-release-beta1') {
+            throw 'The Today pair must be staged from feature/rem001-today-release-beta1.'
+          }
+
           $core = ($version -split '-')[0]
           $source = Get-Content -LiteralPath VersionInfo.cs -Raw
           $expected = 'AssemblyInformationalVersion("' + $version + '")'
@@ -79,7 +83,7 @@ jobs:
         run: Build-AppShelf.cmd --no-start --no-pause
 
       - name: Record exact coordinated release build
-        if: env.APP_RELEASE_VERSION == '2.37.0-beta.7' || env.APP_RELEASE_VERSION == '2.37.0-beta.8' || env.APP_RELEASE_VERSION == '2.37.0-beta.9' || env.APP_RELEASE_VERSION == '2.38.0-beta.1'
+        if: env.APP_RELEASE_VERSION == '2.37.0-beta.7' || env.APP_RELEASE_VERSION == '2.37.0-beta.8' || env.APP_RELEASE_VERSION == '2.37.0-beta.9' || env.APP_RELEASE_VERSION == '2.38.0-beta.1' || env.APP_RELEASE_VERSION == '2.39.0-beta.1'
         shell: pwsh
         run: |
           $file = Get-Item -LiteralPath AppShelf.exe -ErrorAction Stop
@@ -120,6 +124,7 @@ jobs:
             Write-Host "Staged beta.11 release EXE SHA-256: $testedReleaseHash"
           }
           $editorUpgradeVerified = $false
+          $todayUpgradeVerified = $false
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           foreach ($test in $tests) {
@@ -176,7 +181,17 @@ jobs:
               }
               $editorUpgradeVerified = $true
             }
+            if ($env:APP_RELEASE_VERSION -eq '2.39.0-beta.1' -and $test.Name -eq 'ReminderEditorUpgrade.Tests.ps1') {
+              foreach ($marker in @('PASS actual startup 2.38.0', 'PASS actual startup 2.39.0-beta.1',
+                  'PASS exact Today upgrade published 2.38.0 -> candidate 2.39.0-beta.1')) {
+                if (!$out.Result.Contains($marker)) { throw "Missing Today upgrade gate: $marker" }
+              }
+              $todayUpgradeVerified = $true
+            }
             Write-Host "PASS $($test.Name)"
+          }
+          if ($env:APP_RELEASE_VERSION -eq '2.39.0-beta.1' -and !$todayUpgradeVerified) {
+            throw 'The pinned stable-to-Today upgrade gate did not run.'
           }
           if ($env:APP_RELEASE_VERSION -eq '2.38.0-beta.1' -and !$editorUpgradeVerified) {
             throw 'The pinned reminder editor upgrade gate did not run.'
@@ -279,8 +294,8 @@ jobs:
             }
             Write-Host "Publishing verified beta.11 EXE SHA-256: $publishHash"
           }
-          $paired = $version -in @('2.37.0-beta.6', '2.37.0-beta.7', '2.37.0-beta.8', '2.37.0-beta.9', '2.38.0-beta.1')
-          if ($version -in @('2.37.0-beta.7', '2.37.0-beta.8', '2.37.0-beta.9', '2.38.0-beta.1')) {
+          $paired = $version -in @('2.37.0-beta.6', '2.37.0-beta.7', '2.37.0-beta.8', '2.37.0-beta.9', '2.38.0-beta.1', '2.39.0-beta.1')
+          if ($version -in @('2.37.0-beta.7', '2.37.0-beta.8', '2.37.0-beta.9', '2.38.0-beta.1', '2.39.0-beta.1')) {
             $file = Get-Item -LiteralPath AppShelf.exe -ErrorAction Stop
             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
             if ($env:APPSHELF_SYNC_TESTED_SHA256 -notmatch '^[0-9a-fA-F]{64}$' -or
@@ -318,7 +333,7 @@ jobs:
           }
 
       - name: Wait for coordinated publication with PocketHub
-        if: env.APP_RELEASE_VERSION == '2.37.0-beta.6' || env.APP_RELEASE_VERSION == '2.37.0-beta.7' || env.APP_RELEASE_VERSION == '2.38.0-beta.1'
+        if: env.APP_RELEASE_VERSION == '2.37.0-beta.6' || env.APP_RELEASE_VERSION == '2.37.0-beta.7' || env.APP_RELEASE_VERSION == '2.38.0-beta.1' || env.APP_RELEASE_VERSION == '2.39.0-beta.1'
         timeout-minutes: 30
         shell: pwsh
         env:
@@ -333,10 +348,10 @@ jobs:
           } while ($info.isDraft)
           $sha = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$version" --jq .object.sha
           if ($sha -ne $env:GITHUB_SHA) { throw 'Published tag does not match tested commit' }
-          if ($version -in @('2.37.0-beta.7', '2.38.0-beta.1')) {
+          if ($version -in @('2.37.0-beta.7', '2.38.0-beta.1', '2.39.0-beta.1')) {
             # A public AppShelf entry is not sufficient to advertise the paired update.
             # Public peer lookup intentionally does not rely on this repo's GITHUB_TOKEN.
-            $peerTag = if ($version -eq '2.38.0-beta.1') { 'v1.1.0-beta.1' } else { 'v1.0.1-beta.3' }
+            $peerTag = if ($version -eq '2.39.0-beta.1') { 'v1.2.0-beta.1' } elseif ($version -eq '2.38.0-beta.1') { 'v1.1.0-beta.1' } else { 'v1.0.1-beta.3' }
             $peerAsset = 'PocketHub-' + $peerTag.Substring(1) + '.apk'
             $url = 'https://api.github.com/repos/mishakov1c/PocketHub/releases/tags/' + $peerTag
             do {
@@ -367,7 +382,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Public update manifest publication failed" }
 
       - name: Verify paired beta through the built-in updater using a disposable cache
-        if: env.APP_RELEASE_VERSION == '2.37.0-beta.7' || env.APP_RELEASE_VERSION == '2.38.0-beta.1'
+        if: env.APP_RELEASE_VERSION == '2.37.0-beta.7' || env.APP_RELEASE_VERSION == '2.38.0-beta.1' || env.APP_RELEASE_VERSION == '2.39.0-beta.1'
         timeout-minutes: 5
         shell: pwsh
         run: |
