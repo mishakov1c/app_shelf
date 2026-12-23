@@ -156,6 +156,20 @@ public static class ReminderUiTests
         KeyEventArgs args=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(field),0,key){RoutedEvent=Keyboard.PreviewKeyDownEvent};
         field.RaiseEvent(args);Assert(args.Handled,"Spinner did not handle arrow key");Drain();
     }
+    private static FrameworkElement OpenClock(Window d)
+    {
+        Click(Named<Button>(d,"ReminderClock"));
+        foreach (PresentationSource source in PresentationSource.CurrentSources)
+        {
+            if (source.RootVisual == null || source.RootVisual is Window) continue;
+            var list=Visual<ListBox>(source.RootVisual);
+            if (list==null || list.Items.Count!=24) continue;
+            var body=LogicalTreeHelper.GetParent(list);
+            while (body!=null && !(body is Border)) body=LogicalTreeHelper.GetParent(body);
+            if(body!=null) return (FrameworkElement)body;
+        }
+        throw new Exception("Time selection popup missing");
+    }
     private static void Type(TextBox field,Window dialog,string text)
     {
         dialog.Activate();field.Focus();Keyboard.Focus(field);field.SelectAll();
@@ -600,6 +614,77 @@ public static class ReminderUiTests
                 });
                 var saved=Load().Reminders[0];
                 Assert(saved.Id==id && saved.Active,"Re-enable changed identity or remained disabled");Due(saved,Now.AddMinutes(30));
+                var wire=ReminderSyncSeries.Project(saved);
+                Assert(!ReminderSyncSeries.IsLocalOnly(saved) && wire.Active && wire.Id==id &&
+                    wire.DueLocal==saved.DueLocal && ReminderSlotAction.Project(saved,saved,Now.AddMinutes(30))==null,
+                    "Re-enable must sync the new deadline, not a snooze of the old slot");
+            }finally{w.Close();}
+        });
+        Case("REM-001: clock popup applies only its confirmed selection",delegate{
+            MainWindow w=Open();
+            try{
+                Edit(w,null,delegate(Window d){
+                    Fill(d,"daily",new DateTime(2030,2,7,10,31,0));Drain();
+                    var date=Controls<DatePicker>(d)[0].SelectedDate;
+                    foreach(bool apply in new[]{false,true}) {
+                        var popup=OpenClock(d);
+                        var lists=Controls<ListBox>(popup);
+                        Assert(lists.Count==2 && lists[0].SelectedIndex==10 && lists[1].SelectedIndex==31,
+                            "Popup did not restore the current clock");
+                        lists[0].SelectedIndex=23;lists[1].SelectedIndex=59;
+                        Click(Controls<Button>(popup).Find(x=>Object.Equals(x.Tag,apply?"ClockDone":"ClockCancel")));
+                        Assert(Time(d).Text==(apply?"23:59":"10:31") && Controls<DatePicker>(d)[0].SelectedDate==date,
+                            "Clock cancel/confirm affected the wrong fields");
+                    }
+                });
+                Assert(Load().Reminders.Count==0,"Confirming nested popup saved reminder");
+            }finally{w.Close();}
+        });
+        Case("REM-001: concurrent replacement or removal never overwrites another device",delegate{
+            foreach(bool removed in new[]{false,true}){
+                MainWindow w=Open();
+                try{
+                    var item=Item("once",Now.AddDays(1));Live(w).Reminders.Add(item);ReminderStore.Save(Live(w));
+                    Edit(w,item,delegate(Window d) {
+                        Title(d).Text="Local changes";
+                        if(removed) Live(w).Reminders.Remove(item);
+                        else item.Title="Remote edit";
+                        ReminderStore.Save(Live(w));
+                        string persisted=Snapshot(Load());
+                        Click(Button(d,"Сохранить"));
+                        Assert(d.IsVisible && InvalidVisible(d) && Title(d).Text=="Local changes" &&
+                            persisted==Snapshot(Load()) && persisted==Snapshot(Live(w)),
+                            "Stale editor damaged remote version or lost draft");
+                    });
+                }finally{w.Close();}
+            }
+        });
+        Case("REM-001: metadata edits preserve old long title and schedule seconds",delegate{
+            MainWindow w=Open();
+            try{
+                var item=Item("daily",Now.AddDays(-2).AddSeconds(23));
+                item.Title=new string('я',230);
+                Live(w).Reminders.Add(item);ReminderStore.Save(Live(w));
+                Edit(w,item,delegate(Window d) {
+                    Assert(Title(d).Text==item.Title,"Legacy title truncated on open");
+                    Title(d).Text="";Drain();Title(d).Text=item.Title;
+                    Named<CheckBox>(d,"ReminderActive").IsChecked=false;
+                    Click(Button(d,"Сохранить"));
+                });
+                var prior=Load().Reminders[0];
+                Assert(prior.Title.Length==230 && !prior.Active,"Metadata change destroyed earlier text");
+                Due(prior,Now.AddDays(-2).AddSeconds(23));
+            }finally{w.Close();}
+        });
+        Case("REM-001: repeated Save cannot create a duplicate",delegate{
+            MainWindow w=Open();
+            try{
+                Edit(w,null,delegate(Window d){
+                    Fill(d,"once",Now.AddHours(3));
+                    Button save=Button(d,"Сохранить");
+                    Click(save);Click(save);
+                });
+                Assert(Load().Reminders.Count==1 && Live(w).Reminders.Count==1,"Duplicate created");
             }finally{w.Close();}
         });
         Console.WriteLine("Reminder calendar/UI scenarios passed="+passed+"; failed="+failed);

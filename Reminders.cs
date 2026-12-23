@@ -6170,7 +6170,10 @@ namespace AppShelf
                 edited.DueLocal = ReminderStore.ToValue(first);
                 if (Repeat == "once")
                 {
-                    edited.OriginalDueLocal = !restart && existing != null && existing.Repeat == "once"
+                    // This is an explicit change to the root schedule. Retaining its old
+                    // slot would turn the edit into a local snooze in the sync journal.
+                    // A detached occurrence, on the other hand, keeps its parent slot.
+                    edited.OriginalDueLocal = !restart && existing != null && !String.IsNullOrEmpty(existing.ParentId)
                         ? existing.OriginalDueLocal ?? existing.DueLocal : edited.DueLocal;
                     edited.OccurrenceRepeat = existing == null ? null : existing.OccurrenceRepeat;
                 }
