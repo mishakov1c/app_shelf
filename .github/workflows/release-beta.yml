@@ -52,6 +52,10 @@ jobs:
             throw 'The Today pair must be staged from feature/rem001-today-release-beta1.'
           }
 
+          if ($version -eq '2.39.0-beta.2' -and $env:GITHUB_REF -ne 'refs/heads/feature/rem001-today-release-beta2') {
+            throw 'The Today beta.2 pair must be staged from feature/rem001-today-release-beta2.'
+          }
+
           $core = ($version -split '-')[0]
           $source = Get-Content -LiteralPath VersionInfo.cs -Raw
           $expected = 'AssemblyInformationalVersion("' + $version + '")'
@@ -83,7 +87,7 @@ jobs:
         run: Build-AppShelf.cmd --no-start --no-pause
 
       - name: Record exact coordinated release build
-        if: env.APP_RELEASE_VERSION == '2.37.0-beta.7' || env.APP_RELEASE_VERSION == '2.37.0-beta.8' || env.APP_RELEASE_VERSION == '2.37.0-beta.9' || env.APP_RELEASE_VERSION == '2.38.0-beta.1' || env.APP_RELEASE_VERSION == '2.39.0-beta.1'
+        if: env.APP_RELEASE_VERSION == '2.37.0-beta.7' || env.APP_RELEASE_VERSION == '2.37.0-beta.8' || env.APP_RELEASE_VERSION == '2.37.0-beta.9' || env.APP_RELEASE_VERSION == '2.38.0-beta.1' || env.APP_RELEASE_VERSION == '2.39.0-beta.1' || env.APP_RELEASE_VERSION == '2.39.0-beta.2'
         shell: pwsh
         run: |
           $file = Get-Item -LiteralPath AppShelf.exe -ErrorAction Stop
@@ -125,8 +129,17 @@ jobs:
           }
           $editorUpgradeVerified = $false
           $todayUpgradeVerified = $false
+          $todayBeta2UiVerified = $false
+          $todayBeta2BackdropVerified = $false
+          if ($env:APP_RELEASE_VERSION -eq '2.39.0-beta.2') {
+            $env:APPSHELF_TODAY_IMAGES = Join-Path $env:RUNNER_TEMP 'rem001-today-release-beta2'
+            $env:APPSHELF_BACKDROP_EVIDENCE = '1'
+          }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
+          if ($env:APP_RELEASE_VERSION -eq '2.39.0-beta.2' -and $tests.Count -lt 52) {
+            throw 'Missing complete beta.2 regression suite.'
+          }
           foreach ($test in $tests) {
             Write-Host "START $($test.Name)"
             $process = New-Object System.Diagnostics.Process
@@ -188,7 +201,33 @@ jobs:
               }
               $todayUpgradeVerified = $true
             }
+            if ($env:APP_RELEASE_VERSION -eq '2.39.0-beta.2' -and $test.Name -eq 'ReminderEditorUpgrade.Tests.ps1') {
+              foreach ($marker in @('PASS actual startup 2.38.0', 'PASS actual startup 2.39.0-beta.1',
+                  'PASS actual startup 2.39.0-beta.2',
+                  'PASS exact Today upgrade published 2.38.0 -> candidate 2.39.0-beta.2',
+                  'PASS exact Today upgrade published 2.39.0-beta.1 -> candidate 2.39.0-beta.2')) {
+                if (!$out.Result.Contains($marker)) { throw "Missing Today beta.2 upgrade gate: $marker" }
+              }
+              $todayUpgradeVerified = $true
+            }
+            if ($env:APP_RELEASE_VERSION -eq '2.39.0-beta.2' -and $test.Name -eq 'ReminderPanelAudit.Tests.ps1') {
+              if (!$out.Result.Contains('Independent audit passed=79; failed=0')) { throw 'Missing 79 successful Today UI checks.' }
+              $todayBeta2UiVerified = $true
+            }
+            if ($env:APP_RELEASE_VERSION -eq '2.39.0-beta.2' -and $test.Name -eq 'FloatingBackdrop.Tests.ps1') {
+              if (!$out.Result.Contains('PASS pinned beta.14 -> backdrop candidate, nonempty profile') -or
+                  !$out.Result.Contains('PASS floating backdrop contract: independent menus')) {
+                throw 'Missing published upgrade or floating backdrop contract verification.'
+              }
+              $todayBeta2BackdropVerified = $true
+            }
             Write-Host "PASS $($test.Name)"
+          }
+          if ($env:APP_RELEASE_VERSION -eq '2.39.0-beta.2' -and (!$todayUpgradeVerified -or !$todayBeta2BackdropVerified -or !$todayBeta2UiVerified)) {
+            throw 'Missing Today beta.2 upgrade, UI or backdrop contract gate.'
+          }
+          if ($env:APP_RELEASE_VERSION -eq '2.39.0-beta.2') {
+            Write-Host "PASS complete Today beta.2 suite: $($tests.Count) regression files, 79 UI scenarios, both pinned prior releases."
           }
           if ($env:APP_RELEASE_VERSION -eq '2.39.0-beta.1' -and !$todayUpgradeVerified) {
             throw 'The pinned stable-to-Today upgrade gate did not run.'
@@ -234,6 +273,15 @@ jobs:
             ${{ runner.temp }}/appshelf-release-display/display-*.png
             ${{ runner.temp }}/appshelf-release-background/background-*.png
             ${{ runner.temp }}/appshelf-release-floating/floating-*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload exact Today beta.2 synthetic interface screenshots
+        if: env.APP_RELEASE_VERSION == '2.39.0-beta.2'
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Today-Release-beta2-${{ github.sha }}
+          path: ${{ runner.temp }}/rem001-today-release-beta2/today-*.png
           if-no-files-found: error
           retention-days: 14
 
@@ -294,8 +342,8 @@ jobs:
             }
             Write-Host "Publishing verified beta.11 EXE SHA-256: $publishHash"
           }
-          $paired = $version -in @('2.37.0-beta.6', '2.37.0-beta.7', '2.37.0-beta.8', '2.37.0-beta.9', '2.38.0-beta.1', '2.39.0-beta.1')
-          if ($version -in @('2.37.0-beta.7', '2.37.0-beta.8', '2.37.0-beta.9', '2.38.0-beta.1', '2.39.0-beta.1')) {
+          $paired = $version -in @('2.37.0-beta.6', '2.37.0-beta.7', '2.37.0-beta.8', '2.37.0-beta.9', '2.38.0-beta.1', '2.39.0-beta.1', '2.39.0-beta.2')
+          if ($version -in @('2.37.0-beta.7', '2.37.0-beta.8', '2.37.0-beta.9', '2.38.0-beta.1', '2.39.0-beta.1', '2.39.0-beta.2')) {
             $file = Get-Item -LiteralPath AppShelf.exe -ErrorAction Stop
             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
             if ($env:APPSHELF_SYNC_TESTED_SHA256 -notmatch '^[0-9a-fA-F]{64}$' -or
@@ -379,7 +427,7 @@ jobs:
           }
 
       - name: Refresh and verify public update manifest
-        if: env.APP_RELEASE_VERSION != '2.37.0-beta.8' && env.APP_RELEASE_VERSION != '2.37.0-beta.9'
+        if: env.APP_RELEASE_VERSION != '2.37.0-beta.8' && env.APP_RELEASE_VERSION != '2.37.0-beta.9' && env.APP_RELEASE_VERSION != '2.39.0-beta.2'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
