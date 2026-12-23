@@ -40,6 +40,7 @@ try {
         }
         if ($file -eq 'Reminders.cs') {
             $text = $text.Replace('DateTime.Now', 'IndependentAudit.Now')
+            $text = $text.Replace('TimeZoneInfo.Local.IsInvalidTime(', 'IndependentAudit.TestZone.IsInvalidTime(')
             $pattern = 'MessageBox.Show\(this, UiLanguage\.T\("[^"\r\n]*\\n", "[^"\r\n]*\\n"\) \+ error.Message,\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $pattern).Count -ne 2) { throw 'Reminder error boundaries missing.' }
             $text = [regex]::Replace($text, $pattern, 'IndependentAudit.Errors++;')
