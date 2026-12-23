@@ -1,0 +1,99 @@
+# The exact pair passed; the maintainer authorized publication of each ready stable independently.
+name: Verify and refresh exact Today stable update feed
+
+on:
+  push:
+    branches: [release/rem001-today-stable-feed-recovery]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify-and-refresh:
+    if: >-
+      ${{ github.event.head_commit.message == 'refresh-paired-stable-feed: AppShelf 2.39.0' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify exact prior build, pair evidence and public AppShelf stable
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = $env:GITHUB_REPOSITORY
+          $tag = '2.39.0'
+          $sha = '3f9b4f6c7aaff5f57a9436f50ee619f34e92cc8b'
+          $peerSha = '0c288907cd1d3dee540c187192a4c7ee95a6f9c9'
+          $pair = gh run view 51387927255 --json headSha,conclusion,status,jobs | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $pair.headSha -ne $sha -or $pair.status -ne 'completed' -or $pair.conclusion -ne 'success') {
+            throw 'Missing successful exact product pair CI.'
+          }
+          foreach ($name in @('windows-export','android-edit','windows-import')) {
+            $job = @($pair.jobs | Where-Object name -eq $name)
+            if ($job.Count -ne 1 -or $job[0].conclusion -ne 'success') { throw "Missing exact pair gate: $name" }
+          }
+          $source = Get-Content -LiteralPath .github/workflows/reminder-editor-pair.yml -Raw
+          if (!$source.Contains($peerSha) -or !$source.Contains("release/rem001-today-stable")) {
+            throw 'Missing exact Android stable pin.'
+          }
+          $prior = gh run view 51387927093 --json headSha,status,conclusion,jobs | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $prior.headSha -ne $sha -or $prior.status -ne 'completed' -or $prior.conclusion -ne 'success') {
+            throw 'Original release workflow must be complete before refreshing independently.'
+          }
+          foreach ($name in @('Verify release metadata and extract notes','Record exact stable release executable',
+              'Run isolated Windows PowerShell 5.1 STA regression tests','Verify independent NetworkPlugin against this host',
+              'Verify public update feeds and real downloads independently of REST cooldown','Verify release executable',
+              'Build and verify demonstration packages','Publish verified GitHub Release with EXE and demo packages')) {
+            $step = @($prior.jobs.steps | Where-Object name -eq $name)
+            if ($step.Count -ne 1 -or $step[0].conclusion -ne 'success') { throw "Previous exact release verification missing: $name" }
+          }
+          $as = gh api "repos/$repo/releases/494938514" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $as.tag_name -ne $tag -or $as.target_commitish -ne $sha -or $as.draft -or $as.prerelease) {
+            throw 'AppShelf public release is not the verified draft.'
+          }
+          $expected = @{
+            'AppShelf.exe' = @{Digest='sha256:102eca59a4773a675359c18164babe0c422e0947f99e1c61383ed4ab5aa3ca22';Size=2555904}
+            'NotesPlugin-1.0.1.asplugin' = @{Digest='sha256:1106b179082e735cccabf6bed75bf541c56cfabda93874d5ae60f541a3f1d5b1';Size=23677}
+            'StocksPlugin-1.0.0.asplugin' = @{Digest='sha256:e4f8c0de811fe62980f1486ef9992e399793f762971c6f90c355a836e474d55b';Size=21081}
+          }
+          if ($as.assets.Count -ne $expected.Count) { throw 'Unexpected published asset count.' }
+          foreach ($name in $expected.Keys) {
+            $asset = @($as.assets | Where-Object name -eq $name)
+            if ($asset.Count -ne 1 -or $asset[0].digest -ne $expected[$name].Digest -or
+                $asset[0].size -ne $expected[$name].Size -or $asset[0].state -ne 'uploaded') {
+              throw "Published asset identity mismatch: $name"
+            }
+          }
+          $actualRef = gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha
+          if ($LASTEXITCODE -ne 0 -or $actualRef -ne $sha) { throw 'AppShelf tag mismatch.' }
+          $stable = gh api "repos/$repo/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -ne 0 -or $stable -ne '2.39.0') { throw 'New AppShelf stable is not latest.' }
+          # The maintainer approved publishing the already verified Windows stable independently.
+          # The exact Android commit's compatibility is required by the pair CI, not its release visibility.
+          Write-Host "PASS exact tested pair: $sha / $peerSha; AppShelf stable and assets verified."
+          python scripts/publish_update_feed.py --expected-tag $tag
+          if ($LASTEXITCODE -ne 0) { throw 'Public manifest refresh failed.' }
+      - name: Verify real stable and preview channel built-in updaters
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('today-beta-updater-' + [Guid]::NewGuid().ToString('N'))
+          [void][IO.Directory]::CreateDirectory($root)
+          $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          foreach ($baseline in @(
+              @{Version='2.38.0';Hash='8ced6a3167c3436018b6c8530b6f49a547cece167e369e5e60e2ac9e5b8963e4'},
+              @{Version='2.39.0-beta.2';Hash='b647a650e8f7f8bd355e3868d08ba34ac28f2155587ab4d07f270d835a224ffd'},
+              @{Version='2.39.0';Hash='102eca59a4773a675359c18164babe0c422e0947f99e1c61383ed4ab5aa3ca22'})) {
+            $binary = Join-Path $root ($baseline.Version + '.exe')
+            Invoke-WebRequest -Uri ('https://github.com/mishakov1c/app_shelf/releases/download/' + $baseline.Version + '/AppShelf.exe') -TimeoutSec 45 -OutFile $binary
+            & $exe -NoProfile -STA -File tests\PublishedStableTodayUpdater.ps1 -Binary $binary -ExpectedInstalled $baseline.Version -ExpectedBinaryHash $baseline.Hash -ExpectedStableHash '102eca59a4773a675359c18164babe0c422e0947f99e1c61383ed4ab5aa3ca22' -ExpectedStableVersion '2.39.0' -Profile (Join-Path $root ($baseline.Version + '-profile'))
+            if ($LASTEXITCODE -ne 0) { throw "Actual $($baseline.Version) updater verification failed." }
+          }
+
+# Refresh only the verified AppShelf stable feed after the accepted exact pair CI.
