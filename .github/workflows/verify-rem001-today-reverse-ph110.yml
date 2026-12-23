@@ -78,7 +78,7 @@ jobs:
                   for (day in 1L..25L) {
                       val original = ReminderDates.formatStorage(anchor.plusDays(day))
                       val shifted = ReminderDates.formatStorage(anchor.plusDays(day).plusHours(3))
-                      val row = rows.single { it.originalLocal == original }
+                      val row = rows.single { it.originalSlot == original }
                       assertEquals("moved", row.state)
                       assertEquals(shifted, row.effectiveLocal)
                   }
