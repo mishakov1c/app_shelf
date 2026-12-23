@@ -1,0 +1,96 @@
+name: Verify and refresh exact paired Today beta update feed
+
+on:
+  push:
+    branches: [release/rem001-today-beta1-feed-recovery]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify-and-refresh:
+    if: >-
+      ${{ github.event.head_commit.message == 'refresh-paired-beta-feed: AppShelf 2.39.0-beta.1' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify exact prior build, pair evidence and both public releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = $env:GITHUB_REPOSITORY
+          $tag = '2.39.0-beta.1'
+          $sha = '66cae6a66ed0a5be545d05e7d76903d847e62f1e'
+          $peer = 'mishakov1c/PocketHub'
+          $peerTag = 'v1.2.0-beta.1'
+          $peerBase = '1b5d21089bfa46c532392723b622a13065a70789'
+          $peerSha = '83fcc5b7b7807f14823b1cce11b3194eb9a409cc'
+          $pair = gh run view 51333887663 --json headSha,conclusion,status | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $pair.headSha -ne $sha -or $pair.status -ne 'completed' -or $pair.conclusion -ne 'success') {
+            throw 'Missing successful exact product pair CI.'
+          }
+          $prior = gh run view 51333887443 --json headSha,status,jobs | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $prior.headSha -ne $sha -or $prior.status -ne 'completed') {
+            throw 'Original release workflow must be complete before refreshing independently.'
+          }
+          foreach ($name in @('Verify release metadata and extract notes','Record exact coordinated release build',
+              'Run isolated Windows PowerShell 5.1 STA regression tests','Verify independent NetworkPlugin against this host',
+              'Verify public update feeds, real downloads and installed official plugins','Verify release executable',
+              'Build and verify demonstration packages','Publish verified GitHub Release with EXE and demo packages')) {
+            $step = @($prior.jobs.steps | Where-Object name -eq $name)
+            if ($step.Count -ne 1 -or $step[0].conclusion -ne 'success') { throw "Previous exact release verification missing: $name" }
+          }
+          $as = gh api "repos/$repo/releases/494577694" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $as.tag_name -ne $tag -or $as.target_commitish -ne $sha -or $as.draft -or !$as.prerelease) {
+            throw 'AppShelf public release is not the verified draft.'
+          }
+          $asset = @($as.assets | Where-Object name -eq 'AppShelf.exe')
+          if ($asset.Count -ne 1 -or $asset[0].digest -ne 'sha256:e3d5a796202de88d77f574311321967063972f435accb12ab947143484ed1a80' -or $asset[0].size -ne 2553856) {
+            throw 'AppShelf published EXE identity mismatch.'
+          }
+          $actualRef = gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha
+          if ($LASTEXITCODE -ne 0 -or $actualRef -ne $sha) { throw 'AppShelf tag mismatch.' }
+          $stable = gh api "repos/$repo/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -ne 0 -or $stable -ne '2.38.0') { throw 'AppShelf stable channel changed.' }
+          # The only post-pair change on PocketHub must be the release environment branch gate.
+          $header = @{ 'User-Agent'='AppShelf exact paired beta verification' }
+          $compare = Invoke-RestMethod -Uri "https://api.github.com/repos/$peer/compare/$peerBase...$peerSha" -Headers $header
+          if ($compare.ahead_by -ne 1 -or $compare.behind_by -ne 0 -or $compare.merge_base_commit.sha -ne $peerBase -or
+              $compare.files.Count -ne 1 -or $compare.files[0].filename -ne '.github/workflows/android.yml') {
+            throw 'PocketHub changed after the tested product pair.'
+          }
+          $phRef = Invoke-RestMethod -Uri "https://api.github.com/repos/$peer/git/ref/tags/$peerTag" -Headers $header
+          if ($phRef.object.sha -ne $peerSha) { throw 'Unexpected PocketHub public tag.' }
+          $ph = Invoke-RestMethod -Uri "https://api.github.com/repos/$peer/releases/tags/$peerTag" -Headers $header
+          if ($ph.draft -or !$ph.prerelease -or $ph.tag_name -ne $peerTag -or $ph.target_commitish -ne $peerSha) {
+            throw 'PocketHub beta is not the signed peer release.'
+          }
+          $apk = @($ph.assets | Where-Object name -eq 'PocketHub-1.2.0-beta.1.apk')
+          if ($apk.Count -ne 1 -or $apk[0].digest -ne 'sha256:173593786b8fbabf32628fb9da03708ed344de740a0f40aedc70f6f7f18d1a82' -or $apk[0].size -ne 15526043 -or $apk[0].state -ne 'uploaded') {
+            throw 'PocketHub signed APK digest or size mismatch.'
+          }
+          Write-Host "PASS exact tested product pair and published asset identities: $sha / $peerSha."
+          python scripts/publish_update_feed.py --expected-tag $tag
+          if ($LASTEXITCODE -ne 0) { throw 'Public manifest refresh failed.' }
+      - name: Verify real existing and new beta built-in updaters
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('today-beta-updater-' + [Guid]::NewGuid().ToString('N'))
+          [void][IO.Directory]::CreateDirectory($root)
+          $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          foreach ($baseline in @(
+              @{Version='2.38.0';Hash='8ced6a3167c3436018b6c8530b6f49a547cece167e369e5e60e2ac9e5b8963e4'},
+              @{Version='2.39.0-beta.1';Hash='e3d5a796202de88d77f574311321967063972f435accb12ab947143484ed1a80'})) {
+            $binary = Join-Path $root ($baseline.Version + '.exe')
+            Invoke-WebRequest -Uri ('https://github.com/mishakov1c/app_shelf/releases/download/' + $baseline.Version + '/AppShelf.exe') -TimeoutSec 45 -OutFile $binary
+            & $exe -NoProfile -STA -File tests\PublishedTodayBetaUpdater.ps1 -Binary $binary -ExpectedInstalled $baseline.Version -ExpectedBinaryHash $baseline.Hash -ExpectedBetaHash 'e3d5a796202de88d77f574311321967063972f435accb12ab947143484ed1a80' -Profile (Join-Path $root ($baseline.Version + '-profile'))
+            if ($LASTEXITCODE -ne 0) { throw "Actual $($baseline.Version) updater verification failed." }
+          }
