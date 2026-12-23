@@ -2,14 +2,14 @@ name: Reminder editor round trip
 
 on:
   push:
-    branches: [release/rem001-editor-stable, codex/reminder-editors, feature/reminder-editors-release-beta1, codex/rem001-today]
+    branches: [release/rem001-editor-stable, codex/reminder-editors, feature/reminder-editors-release-beta1, codex/rem001-today, feature/rem001-today-release-beta1]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
-  REMINDER_TODAY_PAIR: ${{ github.ref_name == 'codex/rem001-today' && '1' || '0' }}
+  REMINDER_TODAY_PAIR: ${{ (github.ref_name == 'codex/rem001-today' || github.ref_name == 'feature/rem001-today-release-beta1') && '1' || '0' }}
 
 jobs:
   windows-export:
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: mishakov1c/PocketHub
-          ref: ${{ github.ref_name == 'codex/rem001-today' && '735adc30bc3f2077b98f849e40057893c60a59b5' || github.ref_name == 'release/rem001-editor-stable' && '6fd821457dd50f08ee3476e35101bb74573708ca' || 'ca93979e5b6ab3fa7698719c54bdcaccab5d45b0' }}
+          ref: ${{ github.ref_name == 'feature/rem001-today-release-beta1' && '1b5d21089bfa46c532392723b622a13065a70789' || github.ref_name == 'codex/rem001-today' && '735adc30bc3f2077b98f849e40057893c60a59b5' || github.ref_name == 'release/rem001-editor-stable' && '6fd821457dd50f08ee3476e35101bb74573708ca' || 'ca93979e5b6ab3fa7698719c54bdcaccab5d45b0' }}
           persist-credentials: false
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
