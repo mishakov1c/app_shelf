@@ -15,12 +15,28 @@ internal static class ReminderEditorUpgradeProbe
     private static Type Product(string name) { return typeof(AppConfig).Assembly.GetType("AppShelf." + name, true); }
     private static object Invoke(Type type, object target, string name, params object[] args)
     {
-        var method = type.GetMethods(All).Single(m => m.Name == name && m.GetParameters().Length == args.Length);
-        return method.Invoke(target, args);
+        var flags = BindingFlags.Public | BindingFlags.NonPublic |
+            (target == null ? BindingFlags.Static : BindingFlags.Instance);
+        var methods = type.GetMethods(flags).Where(m => m.Name == name && m.GetParameters().Length == args.Length).ToArray();
+        if (methods.Length != 1)
+            throw new MissingMethodException(type.FullName + "." + name + " (" + args.Length +
+                " parameters): expected one method, found " + methods.Length);
+        try { return methods[0].Invoke(target, args); }
+        catch (Exception error) { throw new InvalidOperationException("Upgrade probe call failed: " + methods[0], error); }
     }
     private static object New(Type type, params object[] args)
     {
-        return Activator.CreateInstance(type, All, null, args, null);
+        // Select only the exact instance constructor; a zero-argument type
+        // initializer must not compete with the default instance constructor.
+        // The probe calls this with (), or (string path), on both versions.
+        var signature = args.Select(arg => arg.GetType()).ToArray();
+        var ctor = type.GetConstructor(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+            null, signature, null);
+        if (ctor == null)
+            throw new MissingMethodException(type.FullName + "(" +
+                String.Join(", ", signature.Select(t => t.FullName).ToArray()) + ")");
+        try { return ctor.Invoke(args); }
+        catch (Exception error) { throw new InvalidOperationException("Upgrade probe constructor failed: " + type.FullName, error); }
     }
     private static void Check(bool value, string reason) { if (!value) throw new InvalidDataException(reason); }
     private static string Serialize(object value)
