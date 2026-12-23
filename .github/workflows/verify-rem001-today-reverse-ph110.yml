@@ -1,0 +1,107 @@
+name: Verify old PocketHub reads candidate occurrence snapshot
+on:
+  push:
+    branches: [verify/rem001-today-reverse-ph110]
+    paths: [.github/workflows/verify-rem001-today-reverse-ph110.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  stable-android-reverse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: mishakov1c/PocketHub
+          ref: 6fd821457dd50f08ee3476e35101bb74573708ca
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '9.6.1'
+          cache-read-only: true
+      - uses: actions/download-artifact@v5
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51299527828
+          name: synthetic-pc
+          path: ${{ runner.temp }}/reverse/pc
+      - uses: actions/download-artifact@v5
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51299527828
+          name: synthetic-android
+          path: ${{ runner.temp }}/reverse/android
+      - name: Verify read, write and re-import on exact stable source
+        env:
+          REMINDER_V2_REVERSE: ${{ runner.temp }}/reverse
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "6fd821457dd50f08ee3476e35101bb74573708ca"
+          test "$(find "$REMINDER_V2_REVERSE" -name 'ph2-*.json' | wc -l)" -eq 2
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/src/test/java/dev/mishakov/pockethub/sync/ReminderSnapshotSessionTest.kt")
+          s = p.read_text()
+          marker = "    @Test fun windowsFileToRoomAndBack()"
+          assert s.count(marker) == 1
+          new_test = """
+              @Test fun stableReadsCandidateToday25AndRoundTrips() = runBlocking<Unit> {
+                  val base = File(requireNotNull(System.getenv("REMINDER_V2_REVERSE")))
+                  val pc = File(base, "pc").walkTopDown().filter { it.isFile && SnapshotKey.allows(it.name) }.single()
+                  val android = File(base, "android").walkTopDown().filter { it.isFile && SnapshotKey.allows(it.name) }.single()
+                  val pcRaw = pc.readText()
+                  val androidRaw = android.readText()
+                  assertEquals("pc", JSONObject(pcRaw).getString("writer"))
+                  val space = SyncSpaceIdentity(JSONObject(pcRaw).getString("space"))
+                  assertEquals(space.id, JSONObject(androidRaw).getString("space"))
+                  val cloud = Cloud()
+                  cloud.files[SyncSpaceIdentity.OBJECT_NAME] = space.encode()
+                  cloud.files[pc.name] = pcRaw
+                  cloud.files[android.name] = androidRaw
+                  cloud.hasChild = true
+                  val db = database()
+                  cloud.connect(db)
+                  val id = "today-25"
+                  val imported = requireNotNull(db.reminderDao().getById(id))
+                  assertEquals("25 переносов", imported.title)
+                  val rows = db.occurrenceDao().getForSeries(id)
+                  assertEquals(25, rows.size)
+                  val anchor = java.time.LocalDateTime.parse("2032-04-10T11:00:00")
+                  for (day in 1L..25L) {
+                      val original = ReminderDates.formatStorage(anchor.plusDays(day))
+                      val shifted = ReminderDates.formatStorage(anchor.plusDays(day).plusHours(3))
+                      val row = rows.single { it.originalLocal == original }
+                      assertEquals("moved", row.state)
+                      assertEquals(shifted, row.effectiveLocal)
+                  }
+                  assertEquals(3, db.occurrenceDao().getForSeries("as048-pair").size)
+                  assertEquals(pcRaw, cloud.files[pc.name])
+                  assertEquals(androidRaw, cloud.files[android.name])
+                  assertEquals(0L, db.syncDao().outboxSize())
+                  ReminderRepository(db).save(imported.copy(title = "reverse-stable-write"))
+                  assertTrue(cloud.session(db).synchronize().complete)
+                  assertEquals(rows, db.occurrenceDao().getForSeries(id))
+                  assertEquals(0L, db.syncDao().outboxSize())
+                  val peer = database()
+                  cloud.connect(peer)
+                  assertEquals("reverse-stable-write", peer.reminderDao().getById(id)?.title)
+                  assertEquals(rows, peer.occurrenceDao().getForSeries(id))
+                  assertEquals(0L, peer.syncDao().outboxSize())
+                  println("PASS stable Android: 25 exact candidate future moves read, old edit synchronized and second stable Room reimport preserves 25")
+              }
+
+          """
+          p.write_text(s.replace(marker, new_test + marker))
+          PY
+          test "$(git diff --name-only)" = "app/src/test/java/dev/mishakov/pockethub/sync/ReminderSnapshotSessionTest.kt"
+          bash tools/ci_prepare_robolectric_sdks.sh
+          gradle :app:testDebugUnitTest --no-daemon --tests dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.stableReadsCandidateToday25AndRoundTrips
+          grep -q 'PASS stable Android:' app/build/test-results/testDebugUnitTest/TEST-dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.xml
