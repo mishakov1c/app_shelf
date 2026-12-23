@@ -1,0 +1,56 @@
+name: REM-001 Today mixed stable compatibility
+on:
+  push:
+    branches: [verify/rem001-today-mixed]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mixed:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 123431664097d9e5455bd2fc946184a7678609e4
+          path: stable
+          persist-credentials: false
+      - name: Verify exact successful pair run
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $pair=gh run view 51299527828 --repo mishakov1c/app_shelf --json headSha,conclusion,status | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $pair.headSha -ne '9059d8b8787b569a73a8149c5c839251401c44fe' -or $pair.conclusion -ne 'success' -or $pair.status -ne 'completed') { throw 'Exact pair run not verified' }
+          if ((git -C stable rev-parse HEAD) -ne '123431664097d9e5455bd2fc946184a7678609e4') { throw 'Old source mismatch' }
+          git diff --quiet 9059d8b8787b569a73a8149c5c839251401c44fe -- Reminders.cs SqliteReminderStore.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate product sources changed' }
+      - uses: actions/download-artifact@v5
+        with:
+          name: synthetic-pc
+          path: ${{ runner.temp }}/pair
+          run-id: 51299527828
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v5
+        with:
+          name: synthetic-android
+          path: ${{ runner.temp }}/pair/reply
+          run-id: 51299527828
+          github-token: ${{ github.token }}
+      - name: Verify stable 24 then 25 and old writer behavior
+        shell: powershell
+        run: |
+          & tests\VerifyTodayMixed.ps1 -SourceRoot stable -Phase old -State "$env:RUNNER_TEMP/mixed" -Fixtures "$env:RUNNER_TEMP/pair"
+      - name: Upgrade existing mixed profile and recover all
+        shell: powershell
+        run: |
+          & tests\VerifyTodayMixed.ps1 -SourceRoot . -Phase new -State "$env:RUNNER_TEMP/mixed" -Fixtures "$env:RUNNER_TEMP/pair"
+      - name: Verify old reader refuses unsupported downgrade, new reader retains data
+        shell: powershell
+        run: |
+          & tests\VerifyTodayMixed.ps1 -SourceRoot stable -Phase downgrade -State "$env:RUNNER_TEMP/mixed" -Fixtures "$env:RUNNER_TEMP/pair"
+          & tests\VerifyTodayMixed.ps1 -SourceRoot . -Phase readback -State "$env:RUNNER_TEMP/mixed" -Fixtures "$env:RUNNER_TEMP/pair"
