@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - release/rem001-editor-stable
 
 permissions:
   contents: read
@@ -33,6 +34,7 @@ jobs:
           $matched = [regex]::Match($subject, '^release: AppShelf (\d+\.\d+\.\d+)$')
           if (-not $matched.Success) { throw "Invalid release commit subject: $subject" }
           $version = $matched.Groups[1].Value
+          if ($env:GITHUB_REF -ne 'refs/heads/main' -and ($env:GITHUB_REF -ne 'refs/heads/release/rem001-editor-stable' -or $version -ne '2.38.0')) { throw 'Non-main staging is restricted to the coordinated 2.38.0 draft.' }
 
           $source = Get-Content -LiteralPath VersionInfo.cs -Raw
           $expected = 'AssemblyInformationalVersion("' + $version + '")'
@@ -78,6 +80,7 @@ jobs:
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
+          $editorUpgradeVerified = $false
           foreach ($test in $tests) {
             Write-Host "START $($test.Name)"
             $process = New-Object System.Diagnostics.Process
@@ -90,7 +93,8 @@ jobs:
             [void]$process.Start()
             $out = $process.StandardOutput.ReadToEndAsync()
             $err = $process.StandardError.ReadToEndAsync()
-            if (-not $process.WaitForExit(180000)) {
+            $timeout = if ($test.Name -eq 'ReminderEditorUpgrade.Tests.ps1' -and $env:APP_RELEASE_VERSION -eq '2.38.0') { 300000 } else { 180000 }
+            if (-not $process.WaitForExit($timeout)) {
               $process.Kill()
               $process.WaitForExit()
               Write-Host $out.Result
@@ -100,7 +104,17 @@ jobs:
             Write-Host $out.Result
             Write-Host $err.Result
             if ($process.ExitCode -ne 0) { throw "FAIL $($test.Name) (exit $($process.ExitCode))" }
+            if ($env:APP_RELEASE_VERSION -eq '2.38.0' -and $test.Name -eq 'ReminderEditorUpgrade.Tests.ps1') {
+              foreach ($prior in @('2.37.0','2.38.0-beta.1')) {
+                if (!$out.Result.Contains("PASS exact reminder editor upgrade $prior -> 2.38.0") -or !$out.Result.Contains("PASS actual startup $prior")) { throw "Missing exact upgrade gate from $prior" }
+              }
+              if (!$out.Result.Contains('PASS actual startup 2.38.0')) { throw 'Candidate did not start on upgraded profile.' }
+              $editorUpgradeVerified = $true
+            }
             Write-Host "PASS $($test.Name)"
+          }
+          if ($env:APP_RELEASE_VERSION -eq '2.38.0' -and !$editorUpgradeVerified) {
+            throw 'The pinned reminder editor promotion upgrade gate did not run.'
           }
 
       - name: Check out pinned independent NetworkPlugin for compatibility only
@@ -155,7 +169,7 @@ jobs:
           if ($env:APPSHELF_STABLE_TESTED_SHA256 -notmatch '^[0-9a-fA-F]{64}$' -or $hash -ne $env:APPSHELF_STABLE_TESTED_SHA256 -or $file.VersionInfo.ProductVersion -ne $version) { throw 'Refusing unverified stable executable.' }
           $existing = @(git ls-remote --refs origin "refs/tags/$version")
           if ($LASTEXITCODE -ne 0 -or $existing.Count -ne 0) { throw 'Refusing an existing or unverifiable stable tag.' }
-          $paired = $version -eq '2.37.0'
+          $paired = $version -in @('2.37.0','2.38.0')
           $options = @('--latest')
           if ($paired) { $options = @('--draft', '--latest=false') }
           gh release create "$version" @assets @options `
@@ -176,7 +190,7 @@ jobs:
           }
 
       - name: Refresh and verify public update manifest
-        if: env.APP_RELEASE_VERSION != '2.37.0'
+        if: env.APP_RELEASE_VERSION != '2.37.0' && env.APP_RELEASE_VERSION != '2.38.0'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

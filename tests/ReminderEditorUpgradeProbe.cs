@@ -61,14 +61,26 @@ internal static class ReminderEditorUpgradeProbe
         Check(safe && warning == null, "Profile settings failed to load");
         return config;
     }
-    private static string Snapshot(string folder)
+    private static string Snapshot(string folder, bool customShortcuts)
     {
         var config = ReadSettings();
         Check(config.WeatherCity == "Synthetic reminder editor upgrade" &&
             config.CheckBetaUpdates && !config.ShowWeather && config.RemindersSoundEnabled == false,
             "Existing local settings changed");
         FieldInfo shortcuts = typeof(AppConfig).GetField("ReminderQuickTimes", All);
-        if (shortcuts != null)
+        if (customShortcuts)
+        {
+            Check(shortcuts != null, "Beta shortcut field lost");
+            var actual = (Array)shortcuts.GetValue(config);
+            Check(actual != null && actual.Length == 2, "Custom quick times lost");
+            object first = actual.GetValue(0), second = actual.GetValue(1);
+            var type = first.GetType();
+            Check((string)type.GetField("Kind").GetValue(first) == "after" &&
+                (int)type.GetField("Minutes").GetValue(first) == 17 &&
+                (string)type.GetField("Kind").GetValue(second) == "tomorrow" &&
+                (int)type.GetField("Minutes").GetValue(second) == 485, "Custom quick time order or parameters changed");
+        }
+        else if (shortcuts != null)
             Check(shortcuts.GetValue(config) == null, "Legacy profile must use the default shortcut set");
         var current = Load();
         Check(current.Reminders.Exists(x => x.Id == "monthly" && x.Title.Length == 230 &&
@@ -103,6 +115,7 @@ internal static class ReminderEditorUpgradeProbe
         try
         {
             string phase = args[0], folder = args[1], capture = args[2];
+            bool customShortcuts = args[3] == "2.38.0-beta.1";
             Invoke(typeof(ConfigStore), null, "UseDataDirectory", folder);
             Type backendType = Product("SqliteProfileReminderStore");
             object backend = Invoke(backendType, null, "ForStartup", folder);
@@ -116,6 +129,23 @@ internal static class ReminderEditorUpgradeProbe
                     AutoCheckUpdatesAtStartup = false, AutoCheckCoreUpdates = false,
                     AutoCheckPluginUpdates = false, CheckBetaUpdates = true
                 });
+                if (customShortcuts)
+                {
+                    var config = ReadSettings();
+                    var field = typeof(AppConfig).GetField("ReminderQuickTimes", All);
+                    Check(field != null, "Beta shortcut field unavailable");
+                    Type itemType = field.FieldType.GetElementType();
+                    Array custom = Array.CreateInstance(itemType, 2);
+                    object first = Activator.CreateInstance(itemType), second = Activator.CreateInstance(itemType);
+                    itemType.GetField("Kind").SetValue(first, "after");
+                    itemType.GetField("Minutes").SetValue(first, 17);
+                    itemType.GetField("Kind").SetValue(second, "tomorrow");
+                    itemType.GetField("Minutes").SetValue(second, 485);
+                    custom.SetValue(first, 0);
+                    custom.SetValue(second, 1);
+                    field.SetValue(config, custom);
+                    ConfigStore.Save(config);
+                }
                 var doc = Load();
                 doc.Reminders.Add(new ReminderItem { Id = "monthly", Title = new string('x', 230),
                     DueLocal = "2035-02-28T10:30:00", Repeat = "monthly", RepeatDay = 31,
@@ -140,12 +170,12 @@ internal static class ReminderEditorUpgradeProbe
                 cloud.GetField("Username", All).SetValue(settings, "synthetic");
                 cloud.GetField("ProtectedPassword", All).SetValue(settings, Invoke(Product("ReminderSyncSecret"), null, "Protect", "synthetic-only"));
                 Invoke(cloud, settings, "Save");
-                Snapshot(folder);
+                Snapshot(folder, customShortcuts);
             }
             else if (phase == "capture")
-                File.WriteAllText(capture, Snapshot(folder));
+                File.WriteAllText(capture, Snapshot(folder, customShortcuts));
             else if (phase == "verify")
-                Check(File.ReadAllText(capture) == Snapshot(folder), "Upgrade modified reminders, pending immutable records or cloud settings");
+                Check(File.ReadAllText(capture) == Snapshot(folder, customShortcuts), "Upgrade modified reminders, pending immutable records or cloud settings");
             else throw new ArgumentException("Unexpected phase");
             Console.WriteLine("PASS exact reminder editor upgrade " + phase);
             return 0;

@@ -8,16 +8,13 @@ if ($PSVersionTable.PSEdition -eq 'Core' -or [Threading.Thread]::CurrentThread.A
 }
 $root = Split-Path $PSScriptRoot -Parent
 $candidate = Join-Path $root 'AppShelf.exe'
-if ((Get-Item -LiteralPath $candidate).VersionInfo.ProductVersion -ne '2.38.0-beta.1') {
-    Write-Output 'SKIP: exact stable-to-beta editor transition applies to 2.38.0-beta.1.'
+$candidateVersion = (Get-Item -LiteralPath $candidate).VersionInfo.ProductVersion
+if ($candidateVersion -notin @('2.38.0-beta.1','2.38.0')) {
+    Write-Output 'SKIP: exact reminder editor promotion applies to 2.38.0-beta.1 and 2.38.0.'
     return
 }
 $tmp = Join-Path $env:RUNNER_TEMP ('ReminderEditorUpgrade-' + [Guid]::NewGuid().ToString('N'))
-$stableDir = Join-Path $tmp 'stable'
-$nextDir = Join-Path $tmp 'beta'
-$profile = Join-Path $tmp 'profile'
-$capture = Join-Path $tmp 'stable-state.json'
-foreach ($dir in @($stableDir, $nextDir, $profile)) { [void][IO.Directory]::CreateDirectory($dir) }
+[void][IO.Directory]::CreateDirectory($tmp)
 $fw = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
 function Get-PinnedSha([string]$path) {
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -32,7 +29,7 @@ function Invoke-Probe([string]$dir, [string]$phase) {
     $probe = Join-Path $dir 'ReminderEditorUpgradeProbe.exe'
     & (Join-Path $fw 'csc.exe') /nologo /target:exe /warnaserror+ /codepage:65001 "/out:$probe" "/r:$product" /r:System.Runtime.Serialization.dll /r:System.Xml.dll /r:System.Xaml.dll "/r:${fw}WPF\WindowsBase.dll" "/r:${fw}WPF\PresentationCore.dll" "/r:${fw}WPF\PresentationFramework.dll" "$PSScriptRoot\ReminderEditorUpgradeProbe.cs"
     if ($LASTEXITCODE -ne 0) { throw 'Upgrade fixture probe failed to compile.' }
-    & $probe $phase $profile $capture
+    & $probe $phase $profile $capture $baseline.Version
     if ($LASTEXITCODE -ne 0) { throw "Reminder editor upgrade failed: $phase" }
 }
 function Confirm-Startup([string]$exe) {
@@ -55,23 +52,38 @@ function Confirm-Startup([string]$exe) {
         $process.Dispose()
     }
 }
+$baselines = @(
+    @{Version='2.37.0'; Hash='80c513de68478d6ec1c2b0249bc264a0fe27897b606507b10a2e90e0b57c1703'}
+)
+if ($candidateVersion -eq '2.38.0') {
+    $baselines += @{Version='2.38.0-beta.1'; Hash='9f8cf6dec4e45c66a04023682ae78215f083aa6815fe984dc3273321c19dfa2c'}
+}
 try {
-    $old = Join-Path $stableDir 'AppShelf.exe'
-    Invoke-WebRequest -UseBasicParsing -TimeoutSec 40 -Uri 'https://github.com/mishakov1c/app_shelf/releases/download/2.37.0/AppShelf.exe' -OutFile $old
-    if ((Get-Item -LiteralPath $old).VersionInfo.ProductVersion -ne '2.37.0' -or
-        (Get-PinnedSha $old) -ine '80c513de68478d6ec1c2b0249bc264a0fe27897b606507b10a2e90e0b57c1703') {
-        throw 'Exact stable 2.37.0 pin mismatch.'
+    foreach ($baseline in $baselines) {
+        $caseDir = Join-Path $tmp $baseline.Version
+        $stableDir = Join-Path $caseDir 'previous'
+        $nextDir = Join-Path $caseDir 'candidate'
+        $profile = Join-Path $caseDir 'profile'
+        $capture = Join-Path $caseDir 'previous-state.json'
+        foreach ($dir in @($stableDir, $nextDir, $profile)) { [void][IO.Directory]::CreateDirectory($dir) }
+        $old = Join-Path $stableDir 'AppShelf.exe'
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 40 -Uri ('https://github.com/mishakov1c/app_shelf/releases/download/' + $baseline.Version + '/AppShelf.exe') -OutFile $old
+        if ((Get-Item -LiteralPath $old).VersionInfo.ProductVersion -ne $baseline.Version -or
+            (Get-PinnedSha $old) -ine $baseline.Hash) {
+            throw "Exact prior $($baseline.Version) pin mismatch."
+        }
+        Copy-Item -LiteralPath $candidate -Destination $nextDir
+        $next = Join-Path $nextDir 'AppShelf.exe'
+        if ((Get-PinnedSha $candidate) -ne (Get-PinnedSha $next)) {
+            throw 'Upgrade candidate copy digest mismatch.'
+        }
+        Invoke-Probe $stableDir 'seed'
+        Confirm-Startup $old
+        Invoke-Probe $stableDir 'capture'
+        Confirm-Startup $next
+        Invoke-Probe $nextDir 'verify'
+        Write-Output "PASS exact reminder editor upgrade $($baseline.Version) -> $candidateVersion"
     }
-    Copy-Item -LiteralPath $candidate -Destination $nextDir
-    $next = Join-Path $nextDir 'AppShelf.exe'
-    if ((Get-PinnedSha $candidate) -ne (Get-PinnedSha $next)) {
-        throw 'Upgrade candidate copy digest mismatch.'
-    }
-    Invoke-Probe $stableDir 'seed'
-    Confirm-Startup $old
-    Invoke-Probe $stableDir 'capture'
-    Confirm-Startup $next
-    Invoke-Probe $nextDir 'verify'
 } finally {
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
 }
