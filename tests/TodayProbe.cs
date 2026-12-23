@@ -22,6 +22,7 @@ public static partial class IndependentAudit
         Case("REM-001 A-T3 / R-T2 snooze boundaries and quiet hours", TodayIntervals);
         Case("REM-001 A-T3 / R-T3 exact quiet move and collisions", TodayExactMove);
         Case("REM-001 A-T4 / R-T5 equal deadlines, stale batch and selected day", TodayBatch);
+        Case("REM-001 A-T4 / R-T5 past dayEnded batch and no partial skip", TodayPastBatch);
         Case("REM-001 A-T5 / R-T4 24 and 25 exceptions, migration and cursor pruning", TodayCapacity);
         Case("REM-001 A-T6 / R-T6 read-only clock changes and empty state", TodayClock);
         Case("REM-001 A-T6 DST gap, menu, scroll and midnight guards", TodayRefresh);
@@ -330,6 +331,38 @@ public static partial class IndependentAudit
         });
     }
 
+    private static void TodayPastBatch()
+    {
+        WithTodayWindow(delegate(MainWindow owner)
+        {
+            var doc = Live(owner);
+            var today = Now.Date.AddHours(11);
+            var yesterday = today.AddDays(-1);
+            var root = Item("past-batch", true, "daily", today);
+            root.SyncAnchorLocal = ReminderStore.ToValue(today.AddDays(-4));
+            var earlier = ExceptionRow(root, today.AddDays(-4), yesterday.AddHours(-1), true);
+            var first = ExceptionRow(root, today.AddDays(-3), yesterday, true);
+            var same = ExceptionRow(root, today.AddDays(-2), yesterday, true);
+            var later = ExceptionRow(root, today.AddDays(-1), yesterday.AddHours(1), true);
+            doc.Reminders.AddRange(new[] { root, earlier, first, same, later });
+            ReminderStore.Save(doc);
+            var slot = OpenTodaySlots(doc).Single(x => x.Expected.Id == first.Id);
+            var batch = Call(owner, "PrepareSelectedDaySkip", slot, Now);
+            Assert(batch != null, "Yesterday's exceptions cannot form a selected-day batch");
+            var before = File.ReadAllText(ReminderStore.FilePath);
+            later.SkipReason = "manual";
+            Assert(!(bool)Call(owner, "ApplySelectedDaySkip", batch, Now) &&
+                first.SkipReason == "dayEnded" && same.SkipReason == "dayEnded" &&
+                File.ReadAllText(ReminderStore.FilePath) == before, "A reduced batch was partially committed");
+            later.SkipReason = "dayEnded";
+            batch = Call(owner, "PrepareSelectedDaySkip", slot, Now);
+            Assert((bool)Call(owner, "ApplySelectedDaySkip", batch, Now) && first.SkipReason == "manual" &&
+                same.SkipReason == "manual" && later.SkipReason == "manual" && earlier.SkipReason == "dayEnded" &&
+                OpenTodaySlots(doc).Select(x => x.Expected.Id).SequenceEqual(new[] { earlier.Id, root.Id }) &&
+                root.DueLocal == ReminderStore.ToValue(today), "Yesterday's batch consumed today or missed a coincident target");
+        });
+    }
+
     private static void TodayCapacity()
     {
         var monday = new DateTime(2032, 4, 12, 11, 0, 0);
@@ -485,6 +518,38 @@ public static partial class IndependentAudit
             pending.Reminders[4].SameState(terminal) && pending.Reminders.All(ReminderStore.IsValid) &&
             MainWindow.BuildReminderPlan(pending, now.Date, null, now).TodaySlots().Select(x => x.Expected.Id)
                 .SequenceEqual(new[] { moved.Id, postponed.Id }), "Restore revived expired or lost future explicit actions");
+
+        WithTodayWindow(delegate(MainWindow owner)
+        {
+            DateTime elapsed = Now.Date.AddHours(9);
+            var doc = Live(owner);
+            var daily = Item("off-yesterday", true, "daily", elapsed.AddDays(-1));
+            doc.Reminders.Add(daily);
+            ReminderStore.Save(doc);
+            Now = elapsed.AddDays(-1).AddHours(-1);
+            Call(owner, "ChangeReminderEnabled", daily.Copy(), false);
+            Assert(!daily.Active && daily.ExplicitlyActive == false && doc.Reminders.Count == 1,
+                "Disabling before the first deadline changed the occurrence set");
+            Now = elapsed.AddHours(1);
+            var stale = daily.Copy();
+            Call(owner, "ChangeReminderEnabled", stale, true);
+            Call(owner, "ChangeReminderEnabled", stale, true);
+            Call(owner, "CheckDueReminders"); Drain();
+            string warning; bool safe;
+            var saved = ReminderStore.Load(out warning, out safe);
+            string id = ReminderStore.OccurrenceId(daily, elapsed);
+            var skip = doc.Reminders.Single(x => x.ParentId == daily.Id);
+            var action = ReminderSlotAction.Project(skip, daily, elapsed);
+            Assert(safe && warning == null && saved.Reminders.Count == 2 && doc.Reminders.Count == 2 &&
+                saved.Reminders.Single(x => x.Id == id).SameState(skip) &&
+                daily.Active && daily.DueLocal == ReminderStore.ToValue(elapsed.AddDays(1)) &&
+                daily.SyncAnchorLocal == ReminderStore.ToValue(elapsed.AddDays(-1)) &&
+                skip.Id == id && skip.TaskSkipped && skip.SkipReason == "manual" && !skip.PendingAlert &&
+                skip.OriginalDueLocal == ReminderStore.ToValue(elapsed) && action != null &&
+                action.State == "skipped" && action.Id == id && action.Original == skip.OriginalDueLocal &&
+                OpenTodaySlots(doc).Count == 0 && Get(owner, "_reminderAlertWindow") == null,
+                "Reactivation must export one skipped elapsed slot for Android without materializing old days");
+        });
     }
 
     private static void TodayImages()
@@ -505,6 +570,9 @@ public static partial class IndependentAudit
             moved.OriginalDueLocal = ReminderStore.ToValue(d.AddDays(-1).AddHours(18));
             doc.Reminders.AddRange(new[] { moved, call, daily, milk, tea, book });
             var list = OpenToday(owner);
+            var theme = typeof(MainWindow).GetField("_reminderListDark", Private);
+            theme.SetValue(owner, true);
+            Click(Button(list, "Сегодня"));
             list.Width = 680; list.Height = 530; Drain(); list.UpdateLayout();
             Assert(Controls<CheckBox>(list).Count == 6 && PlanControl<TextBlock>(list, "today-count").Text.Contains("6") &&
                 AutomationProperties.GetName(PlanControl<Button>(list, "overdue")) == "Просроченные · 2" &&
@@ -513,6 +581,7 @@ public static partial class IndependentAudit
             string path = Environment.GetEnvironmentVariable("APPSHELF_TODAY_IMAGES") ?? Artifacts;
             Directory.CreateDirectory(path);
             var content = (FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)list.Content);
+            string dark = list.Background.ToString();
             Picture(content, list.Background, path, "today-plan");
             var menu = OpenPlanMenu(list, daily.Title);
             try { PictureReminderPopup(list, menu, path, "today-menu"); }
@@ -520,7 +589,16 @@ public static partial class IndependentAudit
             list.Width = list.MinWidth; list.Height = list.MinHeight; Drain(); list.UpdateLayout();
             CheckPlanShortcuts(list, daily.Title, true);
             Picture(content, list.Background, path, "today-narrow");
-            foreach (string name in new[] { "today-plan", "today-menu", "today-narrow" })
+            theme.SetValue(owner, false);
+            list.Width = 680; list.Height = 530;
+            Click(Button(list, "Сегодня")); list.UpdateLayout();
+            Assert(list.Background.ToString() != dark && Controls<CheckBox>(list).Count == 6,
+                "Light palette did not apply or changed the visible targets");
+            Picture(content, list.Background, path, "today-light");
+            menu = OpenPlanMenu(list, daily.Title);
+            try { PictureReminderPopup(list, menu, path, "today-light-menu"); }
+            finally { menu.IsOpen = false; Drain(); }
+            foreach (string name in new[] { "today-plan", "today-menu", "today-narrow", "today-light", "today-light-menu" })
                 Assert(new FileInfo(Path.Combine(path, name + ".png")).Length > 1024, "Missing WPF screenshot: " + name);
         });
     }

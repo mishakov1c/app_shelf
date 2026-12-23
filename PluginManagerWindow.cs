@@ -1400,7 +1400,7 @@ namespace AppShelf
                             cancel.ThrowIfCancellationRequested();
                             if (_pluginRuntimeStopping)
                                 return new PluginReminderResult { Sequence = action.Sequence, Status = "unavailable" };
-                            return ApplyPluginReminderAction(action);
+                            return ConfirmPluginReminderAction(action, cancel);
                         }), DispatcherPriority.Normal, cancel).Task.GetAwaiter().GetResult();
                     }, delegate(PluginHistoryQuery query, System.Threading.CancellationToken cancel)
                     {
