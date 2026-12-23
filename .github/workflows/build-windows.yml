@@ -157,6 +157,17 @@ jobs:
           }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
+          if ($env:GITHUB_REF_NAME -eq 'codex/reminder-editors') {
+            # Prioritize the editor regressions without changing suite membership.
+            $tests = @($tests | Sort-Object @{ Expression = {
+              switch ($_.Name) {
+                'ReminderCalendarUi.Tests.ps1' { 0 }
+                'ReminderEditing.Tests.ps1' { 1 }
+                'ReminderPanelAudit.Tests.ps1' { 2 }
+                default { 3 }
+              }
+            } }, Name)
+          }
           $env:APPSHELF_REMINDER_CHIP_ARTIFACTS = Join-Path $env:RUNNER_TEMP 'reminder-indicator-ui'
           $env:APPSHELF_TABATA_STAGE_RENDERS = Join-Path $env:RUNNER_TEMP 'appshelf-tabata-stage-cards'
           if ($env:GITHUB_REF_NAME -in @('feature/main-window-search-indicators', 'feature/main-window-ux-integrated', 'feature/ui2-integrated-20261218', 'codex/as-003-settings')) {

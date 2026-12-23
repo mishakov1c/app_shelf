@@ -221,7 +221,14 @@ public static class ReminderUiTests
             Assert(!caret.IsEmpty&&caret.Height>10&&caret.Top>=viewport.Top-1&&caret.Bottom<=viewport.Bottom+1,"Text clipped: caret="+caret+" host="+viewport);
             Grid clock=Named<Grid>(d,"ReminderTime");Rect clockBounds=clock.TransformToAncestor(d).TransformBounds(new Rect(clock.RenderSize));
             foreach(TextBox input in Time(d).Fields){Rect r=input.TransformToAncestor(d).TransformBounds(new Rect(input.RenderSize));Assert(r.Left>=clockBounds.Left-0.5&&r.Right<=clockBounds.Right+0.5&&r.Bottom<=clockBounds.Bottom+0.5,"Time field clipped at scale "+scale);}
-            foreach(string name in new string[]{"ReminderHoursUp","ReminderHoursDown","ReminderMinutesUp","ReminderMinutesDown"}){Button arrow=Named<Button>(d,name);Rect r=arrow.TransformToAncestor(d).TransformBounds(new Rect(arrow.RenderSize));Assert(arrow.IsVisible&&arrow.ActualHeight>=16&&r.Right<=clockBounds.Right+0.5&&r.Bottom<=clockBounds.Bottom+0.5,"Spinner arrow clipped at scale "+scale);}
+            foreach(string name in new string[]{"ReminderHoursUp","ReminderHoursDown","ReminderMinutesUp","ReminderMinutesDown"}){
+                Button arrow=Named<Button>(d,name);
+                Rect r=arrow.TransformToAncestor(d).TransformBounds(new Rect(arrow.RenderSize));
+                Assert(arrow.IsVisible && arrow.ActualHeight>=16 && r.Right<=clockBounds.Right+0.5 &&
+                    r.Bottom<=clockBounds.Bottom+0.5 && r.Top>=clockBounds.Top-0.5 && r.Left>=clockBounds.Left-0.5,
+                    name+" clipped at scale "+scale+": visible="+arrow.IsVisible+", height="+arrow.ActualHeight+
+                    ", bounds="+r+", clock="+clockBounds);
+            }
             foreach(string text in new string[]{"Сохранить","Отмена"}){
                 Button b=Button(d,text);Rect r=b.TransformToAncestor(d).TransformBounds(new Rect(b.RenderSize));
                 FrameworkElement client=(FrameworkElement)d.Content;Rect bounds=client.TransformToAncestor(d).TransformBounds(new Rect(client.RenderSize));

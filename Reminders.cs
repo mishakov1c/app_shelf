@@ -1492,7 +1492,7 @@ namespace AppShelf
             _theme = theme;
             Name = "ReminderTime";
             MinWidth = 138;
-            MinHeight = 36;
+            MinHeight = 38;
             ColumnDefinitions.Add(new ColumnDefinition());
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
             ColumnDefinitions.Add(new ColumnDefinition());
@@ -1707,10 +1707,6 @@ namespace AppShelf
             Grid part = new Grid();
             part.ColumnDefinitions.Add(new ColumnDefinition());
             part.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
-            // SizeToContent can measure the two star rows with infinite available height.
-            // Each hit area must retain its own height even when the text is very small.
-            part.RowDefinitions.Add(new RowDefinition { MinHeight = 18 });
-            part.RowDefinitions.Add(new RowDefinition { MinHeight = 18 });
             SetColumn(part, column); Children.Add(part);
             TextBox input = new TextBox { Name = name, Text = initial.ToString("D2", CultureInfo.InvariantCulture),
                 MinWidth = 0, MaxLength = 2, Padding = new Thickness(3, 4, 3, 4),
@@ -1718,11 +1714,16 @@ namespace AppShelf
                 ToolTip = label + UiLanguage.T(". Стрелки и колесо изменяют поле; можно вставить ЧЧ:ММ целиком. Границы не меняют дату.", ". Use arrows or wheel; paste HH:mm to set both fields. Limits do not change the date.") };
             _theme.StyleInput(input, label);
             input.Padding = new Thickness(1, 5, 1, 5);
-            SetRowSpan(input, 2); part.Children.Add(input);
+            part.Children.Add(input);
             Button up = Arrow("▴", UiLanguage.T("Увеличить: ", "Increase: ") + label, delegate { Step(input, maximum, 1); });
             Button down = Arrow("▾", UiLanguage.T("Уменьшить: ", "Decrease: ") + label, delegate { Step(input, maximum, -1); });
             up.Name = name + "Up"; down.Name = name + "Down";
-            SetColumn(up, 1); SetColumn(down, 1); SetRow(down, 1); part.Children.Add(up); part.Children.Add(down);
+            // Measure both buttons as one fixed pair inside the auto-sized row.
+            var arrows = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            arrows.Children.Add(up);
+            arrows.Children.Add(down);
+            SetColumn(arrows, 1);
+            part.Children.Add(arrows);
             Action update = delegate
             {
                 int number; bool valid = TryPart(input.Text, maximum, out number);
@@ -1775,7 +1776,7 @@ namespace AppShelf
 
         private Button Arrow(string text, string label, Action action)
         {
-            Button button = new Button { Content = text, MinHeight = 18, MinWidth = 0, Padding = new Thickness(0),
+            Button button = new Button { Content = text, Height = 18, MinHeight = 18, MinWidth = 0, Padding = new Thickness(0),
                 FontSize = 10, Focusable = false, Background = _theme.Surface, Foreground = _theme.Text,
                 BorderBrush = _theme.Line, ToolTip = label, Template = FluentUi.ButtonTemplate(false, 3) };
             System.Windows.Automation.AutomationProperties.SetName(button, label);
