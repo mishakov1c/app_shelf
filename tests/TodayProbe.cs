@@ -32,14 +32,14 @@ public static partial class IndependentAudit
         Case("REM-001 UI-T1-T6 real WPF Today and popup", TodayImages);
     }
 
-    private static void WithTodayWindow(Action<MainWindow> test)
+    private static void WithTodayWindow(Action<MainWindow> test, string language = null)
     {
         DateTime previous = Now;
         MainWindow owner = null;
         try
         {
             Now = TodayDate.AddHours(10);
-            owner = Open();
+            owner = Open(language ?? UiLanguage.Russian);
             test(owner);
         }
         finally { modal = null; if (owner != null) owner.Close(); Drain(); Now = previous; }
@@ -313,7 +313,9 @@ public static partial class IndependentAudit
                 {
                     var day = Controls<DatePicker>(picker).Single();
                     Assert(day.SelectedDate == Now.Date && day.IsVisible, "Move did not start on today");
-                    if (offset > 0) day.SelectedDate = target.Date;
+                    if (offset == 1) day.SelectedDate = target.Date;
+                    if (offset == 43)
+                        ((TextBox)day.Template.FindName("PART_TextBox", day)).Text = target.ToString("d");
                     var time = Controls<ReminderTimePicker>(picker).Single();
                     Controls<TextBox>(time).Single(x => x.Name == "ReminderHours").Text = "16";
                     Controls<TextBox>(time).Single(x => x.Name == "ReminderMinutes").Text = "37";
@@ -677,13 +679,39 @@ public static partial class IndependentAudit
                 picker.Width = 340; Drain(); picker.UpdateLayout();
                 Picture(content, picker.Background, path, name + "-narrow");
             }
-            Click(Button(picker, "Отмена"));
+            Click(Button(picker, UiLanguage.T("Отмена", "Cancel")));
         };
         if (shortcut) Click(PlanControl<Button>(list, "move-today-button", task));
-        else PlanCommand(list, task, "move", "Перенести…");
+        else PlanCommand(list, task, "move", UiLanguage.T("Перенести…", "Move…"));
     }
 
     private static void TodayImages()
+    {
+        var thread = System.Threading.Thread.CurrentThread;
+        CultureInfo previous = thread.CurrentCulture;
+        try
+        {
+            thread.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+            WithTodayWindow(delegate(MainWindow owner)
+            {
+                var daily = Item("exercise", true, "daily", Now.Date.AddHours(15));
+                daily.Title = "Exercise";
+                Live(owner).Reminders.Add(daily);
+                var list = OpenToday(owner);
+                string path = Environment.GetEnvironmentVariable("APPSHELF_TODAY_IMAGES") ?? Artifacts;
+                Directory.CreateDirectory(path);
+                var menu = OpenPlanMenu(list, daily.Title);
+                try { PictureReminderPopup(list, menu, path, "today-en-menu"); }
+                finally { menu.IsOpen = false; Drain(); }
+                MoveImage(list, daily.Title, path, "today-en-move", false);
+            }, UiLanguage.English);
+            thread.CurrentCulture = CultureInfo.GetCultureInfo("ru-RU");
+            TodayRussianImages();
+        }
+        finally { thread.CurrentCulture = previous; }
+    }
+
+    private static void TodayRussianImages()
     {
         WithTodayWindow(delegate(MainWindow owner)
         {
@@ -732,7 +760,7 @@ public static partial class IndependentAudit
             finally { menu.IsOpen = false; Drain(); }
             MoveImage(list, daily.Title, path, "today-light-move", false);
             foreach (string name in new[] { "today-plan", "today-menu", "today-narrow", "today-light", "today-light-menu",
-                "today-move", "today-move-narrow", "today-light-move" })
+                "today-move", "today-move-narrow", "today-light-move", "today-en-menu", "today-en-move" })
                 Assert(new FileInfo(Path.Combine(path, name + ".png")).Length > 1024, "Missing WPF screenshot: " + name);
         });
     }

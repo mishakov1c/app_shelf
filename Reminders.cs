@@ -6544,7 +6544,9 @@ namespace AppShelf
                 TextBlock origin = Text((expected.Repeat != "once" || !String.IsNullOrEmpty(expected.ParentId)
                     ? UiLanguage.T("Только это срабатывание: ", "This occurrence only: ")
                     : UiLanguage.T("Исходное время: ", "Scheduled for: ")) +
-                    slot.Due.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture), 13, palette.Secondary);
+                    (today ? slot.Due.ToString("d", CultureInfo.CurrentCulture) + " " +
+                        slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture) :
+                        slot.Due.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)), 13, palette.Secondary);
                 origin.TextWrapping = TextWrapping.Wrap;
                 panel.Children.Add(origin);
             }
