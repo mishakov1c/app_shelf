@@ -598,7 +598,7 @@ public static class ReminderUiTests
         Case("REM-001: rename overdue and re-enable only with a future due",delegate{
             MainWindow w=Open();
             try{
-            var item=Item("once",Now.AddDays(-3));item.Active=false;item.ExplicitlyActive=false;item.TaskCompleted=false;
+                var item=Item("once",Now.AddDays(-3));item.Active=false;item.ExplicitlyActive=false;item.TaskCompleted=false;
                 Live(w).Reminders.Add(item);ReminderStore.Save(Live(w));
                 string id=item.Id;
                 Edit(w,item,delegate(Window d){ Title(d).Text=new string('я',200);Click(Button(d,"Сохранить")); });

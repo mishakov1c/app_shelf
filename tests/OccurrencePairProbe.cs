@@ -95,7 +95,22 @@ public static partial class IndependentAudit
         byte[] wire = new UTF8Encoding(false,true).GetBytes(String.Join("\n",output)+"\n");
         Assert(PairDigest(wire)=="545E9BCE754BADC8E858BE7E660280601A4B3EDCA88CF8696EE9277D251B51E2",
             "Windows export changed; refresh both halves of the paired exchange");
-        if(!collide) File.WriteAllBytes(Path.Combine(Artifacts,"windows-occurrences.jsonl"),wire);
+        if(!collide)
+        {
+            File.WriteAllBytes(Path.Combine(Artifacts,"windows-occurrences.jsonl"),wire);
+            string exchange=Environment.GetEnvironmentVariable("REMINDER_V2_EXPORT");
+            if(!String.IsNullOrEmpty(exchange))
+            {
+                var records=new List<ReminderSyncEnvelope> { head };
+                foreach(string name in objects.Values)
+                    records.Add(ReminderSyncEnvelope.Decode(name,cloud.Read(name)));
+                const string space="11111111-1111-4111-8111-111111111111";
+                var snapshot=ReminderSnapshotV2.Create(space,"pc",1,records);
+                string body=snapshot.Encode();
+                Directory.CreateDirectory(exchange);
+                File.WriteAllText(Path.Combine(exchange,snapshot.Name(body)),body,new UTF8Encoding(false,true));
+            }
+        }
 
         var before = store.ReadSnapshot(out revision);
         var slots = MainWindow.BuildReminderPlan(before,shared.Date,null,Now).Days[0].Slots;
