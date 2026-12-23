@@ -1542,6 +1542,8 @@ namespace AppShelf
             copy.WidgetGroups = WidgetGroups == null ? null : WidgetGroups.ConvertAll(delegate(PluginWidgetGroupConfig g) { return g == null ? null : g.Copy(); });
             copy.WidgetIndicators = WidgetIndicators == null ? null : WidgetIndicators.ConvertAll(delegate(PluginWidgetPlacementConfig p) { return p == null ? null : p.Copy(); });
             copy.SnoozeQuickMinutes = SnoozeQuickMinutes == null ? null : (int[])SnoozeQuickMinutes.Clone();
+            copy.ReminderQuickTimes = ReminderQuickTimes == null ? null : Array.ConvertAll(ReminderQuickTimes,
+                item => item == null ? null : new ReminderQuickTime { Kind = item.Kind, Minutes = item.Minutes });
             copy.BottomPanelFavorites = BottomPanelFavorites == null ? null : new List<string>(BottomPanelFavorites);
             copy.BottomIndicatorOrder = BottomIndicatorOrder == null ? null : new List<string>(BottomIndicatorOrder);
             copy.BottomPanelCategories = BottomPanelCategories == null ? null : new List<string>(BottomPanelCategories);

@@ -1707,7 +1707,10 @@ namespace AppShelf
             Grid part = new Grid();
             part.ColumnDefinitions.Add(new ColumnDefinition());
             part.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
-            part.RowDefinitions.Add(new RowDefinition()); part.RowDefinitions.Add(new RowDefinition());
+            // SizeToContent can measure the two star rows with infinite available height.
+            // Each hit area must retain its own height even when the text is very small.
+            part.RowDefinitions.Add(new RowDefinition { MinHeight = 18 });
+            part.RowDefinitions.Add(new RowDefinition { MinHeight = 18 });
             SetColumn(part, column); Children.Add(part);
             TextBox input = new TextBox { Name = name, Text = initial.ToString("D2", CultureInfo.InvariantCulture),
                 MinWidth = 0, MaxLength = 2, Padding = new Thickness(3, 4, 3, 4),
@@ -1772,7 +1775,7 @@ namespace AppShelf
 
         private Button Arrow(string text, string label, Action action)
         {
-            Button button = new Button { Content = text, MinHeight = 0, MinWidth = 0, Padding = new Thickness(0),
+            Button button = new Button { Content = text, MinHeight = 18, MinWidth = 0, Padding = new Thickness(0),
                 FontSize = 10, Focusable = false, Background = _theme.Surface, Foreground = _theme.Text,
                 BorderBrush = _theme.Line, ToolTip = label, Template = FluentUi.ButtonTemplate(false, 3) };
             System.Windows.Automation.AutomationProperties.SetName(button, label);
@@ -6294,18 +6297,20 @@ namespace AppShelf
             var palette = new CloudPalette(dark);
             Window dialog = new Window {
                 Owner = _remindersWindow ?? (Window)this, Width = 480, MinWidth = Math.Min(320, SystemParameters.WorkArea.Width),
-                MinHeight = 180, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+                MinHeight = 180, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, WindowStyle = WindowStyle.None,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner, UseLayoutRounding = true };
             FluentUi.PrepareWindow(dialog, dark, false);
             FluentUi.StyleReminderInputs(dialog, dark);
             dialog.Background = palette.Back;
             dialog.Foreground = palette.Text;
+            bool dragging = false;
             dialog.SourceInitialized += delegate { FitReminderEditor(dialog); };
-            dialog.SizeChanged += delegate { FitReminderEditor(dialog); };
-            dialog.LocationChanged += delegate { FitReminderEditor(dialog); };
+            dialog.Loaded += delegate { FitReminderEditor(dialog); };
+            dialog.SizeChanged += delegate { if (!dragging) FitReminderEditor(dialog); };
+            dialog.LocationChanged += delegate { if (!dragging) FitReminderEditor(dialog); };
 
-            DockPanel root = new DockPanel { Margin = new Thickness(20, 10, 20, 10) };
-            dialog.Content = root;
+            DockPanel root = new DockPanel { Margin = new Thickness(19, 5, 19, 9) };
+            dialog.Content = new Border { BorderBrush = palette.Line, BorderThickness = new Thickness(1), Child = root };
             var footer = new Border { Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(0, 10, 0, 0),
                 BorderBrush = palette.Line, BorderThickness = new Thickness(0, 1, 0, 0) };
             var actions = new WrapPanel();
@@ -6324,6 +6329,33 @@ namespace AppShelf
             cancel.Foreground = palette.Text;
             cancel.Margin = new Thickness(0); cancel.MinWidth = 92; cancel.MinHeight = 35;
             actions.Children.Add(cancel);
+            var header = new DockPanel { Margin = new Thickness(-4, 0, -9, 9), Background = Brushes.Transparent };
+            var close = palette.Button("ReminderEditorClose", UiLanguage.T("Закрыть", "Close"), false, true);
+            var cross = (System.Windows.Shapes.Path)FluentUi.MenuGlyph("close");
+            cross.Stroke = palette.Secondary;
+            close.Content = cross;
+            close.MinWidth = 30;
+            close.Margin = new Thickness(0);
+            close.Click += delegate { dialog.Close(); };
+            DockPanel.SetDock(close, Dock.Right);
+            header.Children.Add(close);
+            var heading = Text("", 16, palette.Text);
+            heading.FontWeight = FontWeights.SemiBold;
+            heading.TextWrapping = TextWrapping.Wrap;
+            header.Children.Add(heading);
+            header.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+            {
+                if (close.IsMouseOver || e.LeftButton != MouseButtonState.Pressed) return;
+                e.Handled = true;
+                // Clamping every mouse move to the old work area would trap
+                // the editor on its original monitor.
+                dragging = true;
+                try { dialog.DragMove(); }
+                catch (InvalidOperationException) { }
+                finally { dragging = false; FitReminderEditor(dialog); }
+            };
+            DockPanel.SetDock(header, Dock.Top);
+            root.Children.Add(header);
             var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
             FluentUi.StyleSettingsScroll(scroll);
@@ -6385,8 +6417,9 @@ namespace AppShelf
             var dueError = new StackPanel();
             panel.Children.Add(dueError);
             string pendingInvalidDate = null;
+            Action refresh = delegate { };
             FrameworkElement quick = time.QuickChoices(day, delegate { return DateTime.Now; },
-                delegate { pendingInvalidDate = null; }, _config.ReminderQuickTimes);
+                delegate { pendingInvalidDate = null; refresh(); }, _config.ReminderQuickTimes);
             quick.Margin = new Thickness(0, 9, 0, 0);
             panel.Children.Add(quick);
             var repeatLabel = label(UiLanguage.T("Повтор", "Repeat"));
@@ -6569,6 +6602,7 @@ namespace AppShelf
                     (expected.QuietHoursEnabled && (quietFrom.SelectedIndex != expected.QuietStartHour ||
                     quietUntil.SelectedIndex != expected.QuietEndHour));
             };
+            var displayCulture = CultureInfo.GetCultureInfo(UiLanguage.T("ru-RU", "en-US"));
             bool showValidation = false;
             Func<bool, ReminderItem> validate = delegate(bool submitting)
             {
@@ -6582,6 +6616,7 @@ namespace AppShelf
                     wholeSeries || expected.Repeat != "once" ? UiLanguage.T("Редактирование серии", "Edit series") :
                     UiLanguage.T("Редактирование", "Edit reminder");
                 dialog.Title = "AppShelf — " + caption;
+                heading.Text = caption;
                 status.Visibility = expected != null && !enabled && expected.Repeat == "once" ?
                     Visibility.Visible : Visibility.Collapsed;
                 status.Text = closed ? UiLanguage.T("Завершено", "Completed") : UiLanguage.T("Выключено", "Disabled");
@@ -6597,9 +6632,8 @@ namespace AppShelf
                 DateTime date;
                 TimeSpan clock;
                 bool validDate = TryReminderDate(enteredDate(), out date);
-                bool validTime = time.TryReadTime(out clock);
-                dateHeading.Text = validDate ? dateLabel + " · " +
-                    date.ToString("ddd", CultureInfo.GetCultureInfo(UiLanguage.T("ru-RU", "en-US"))) : dateLabel;
+                bool validTime = submitting ? time.TryGetTime(out clock) : time.TryReadTime(out clock);
+                day.Tag = validDate ? displayCulture.TextInfo.ToTitleCase(date.ToString("ddd", displayCulture)) + "," : null;
                 if (mode == "custom_weekdays" && !daysInitialized && validDate)
                 {
                     daysInitialized = true;
@@ -6617,13 +6651,19 @@ namespace AppShelf
                 bool needsDate = enabling && (!validDate || !validTime || draft.RequiresNewDue(expected, now));
                 save.IsEnabled = !needsDate;
                 bool check = showValidation || submitting;
-                if (check && (String.IsNullOrWhiteSpace(title.Text) || (title.Text.Trim().Length > 200 &&
-                    (expected == null || title.Text != expected.Title))))
+                if (String.IsNullOrWhiteSpace(title.Text) || (title.Text.Trim().Length > 200 &&
+                    (expected == null || title.Text != expected.Title)))
                 {
-                    showError(titleError, title, String.IsNullOrWhiteSpace(title.Text) ?
-                        UiLanguage.T("Введите название.", "Enter a title.") :
-                        UiLanguage.T("В названии допускается до 200 символов.", "The title can have up to 200 characters."), submitting);
-                    return null;
+                    if (check)
+                    {
+                        showError(titleError, title, String.IsNullOrWhiteSpace(title.Text) ?
+                            UiLanguage.T("Введите название.", "Enter a title.") :
+                            UiLanguage.T("В названии допускается до 200 символов.", "The title can have up to 200 characters."), submitting);
+                        return null;
+                    }
+                    // AfterOccurrence validates the entire item, even for a preview.
+                    // Keep the schedule visible while the title is being replaced.
+                    draft.Title = expected == null ? nameLabel : expected.Title;
                 }
                 if (!validDate || !validTime)
                 {
@@ -6693,8 +6733,7 @@ namespace AppShelf
                     {
                         preview.Text = (changed ? UiLanguage.T("Первое срабатывание: ", "First occurrence: ") :
                             UiLanguage.T("Ближайшее срабатывание: ", "Next occurrence: ")) +
-                            first.ToString(first.Year == now.Year ? "ddd, dd.MM, HH:mm" : "ddd, dd.MM.yyyy, HH:mm",
-                                CultureInfo.GetCultureInfo(UiLanguage.T("ru-RU", "en-US")));
+                            first.ToString(first.Year == now.Year ? "ddd, dd.MM, HH:mm" : "ddd, dd.MM.yyyy, HH:mm", displayCulture);
                         preview.Visibility = Visibility.Visible;
                     }
                     if (!ReminderStore.IsValid(edited))
@@ -6717,7 +6756,7 @@ namespace AppShelf
                 return null;
             };
             bool refreshing = false;
-            Action refresh = delegate
+            refresh = delegate
             {
                 if (refreshing) return;
                 refreshing = true;

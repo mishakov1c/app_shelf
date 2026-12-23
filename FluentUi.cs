@@ -2911,9 +2911,16 @@ namespace AppShelf
     <DockPanel>
      <Button x:Name='PART_Button' Content='&#x25A6;' Background='Transparent' BorderBrush='Transparent' Foreground='{TemplateBinding Foreground}' AutomationProperties.Name='__APPSHELF_OPEN_CALENDAR__' ToolTip='__APPSHELF_OPEN_CALENDAR__ (Alt+↓)' DockPanel.Dock='Right' Width='30' Margin='0,2,2,2' MinHeight='0' Padding='0' Focusable='False'/>
      <Popup x:Name='PART_Popup' Placement='Bottom' PlacementTarget='{Binding RelativeSource={RelativeSource TemplatedParent}}' StaysOpen='False' AllowsTransparency='True'/>
+     <TextBlock Name='Weekday' Text='{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}'
+                Margin='9,0,0,0' VerticalAlignment='Center' Foreground='{TemplateBinding Foreground}'/>
      <p:DatePickerTextBox x:Name='PART_TextBox' Background='Transparent' Foreground='{TemplateBinding Foreground}' BorderThickness='0' Padding='8,4' VerticalContentAlignment='Center'/>
     </DockPanel>
-   </Border></ControlTemplate></Setter.Value></Setter>
+   </Border>
+   <ControlTemplate.Triggers>
+    <Trigger Property='Tag' Value='{x:Null}'><Setter TargetName='Weekday' Property='Visibility' Value='Collapsed'/></Trigger>
+    <Trigger Property='IsKeyboardFocusWithin' Value='True'><Setter Property='BorderBrush' Value='#88B8FF'/></Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style TargetType='ComboBoxItem'>
   <Setter Property='Foreground' Value='#F4F7FD'/><Setter Property='Background' Value='#192334'/><Setter Property='Padding' Value='10,6'/><Setter Property='MinHeight' Value='30'/>
