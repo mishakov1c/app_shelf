@@ -13,6 +13,7 @@ using AppShelf;
 public static partial class IndependentAudit
 {
     private static readonly DateTime TodayDate = new DateTime(2026, 12, 23);
+    public static TimeZoneInfo TestZone = TimeZoneInfo.Local;
 
     private static void TodayCases()
     {
@@ -23,6 +24,7 @@ public static partial class IndependentAudit
         Case("REM-001 A-T4 / R-T5 equal deadlines, stale batch and selected day", TodayBatch);
         Case("REM-001 A-T5 / R-T4 24 and 25 exceptions, migration and cursor pruning", TodayCapacity);
         Case("REM-001 A-T6 / R-T6 read-only clock changes and empty state", TodayClock);
+        Case("REM-001 A-T6 DST gap, menu, scroll and midnight guards", TodayRefresh);
         Case("REM-001 Q-T5 / R-T6 restore future intent only", TodayRestore);
         Case("REM-001 UI-T1-T6 real WPF Today and popup", TodayImages);
     }
@@ -117,8 +119,10 @@ public static partial class IndependentAudit
                 !OpenTodaySlots(doc).Any(x => x.Expected.Id == moved.Id) &&
                 daily.DueLocal == ReminderStore.ToValue(day.AddHours(9)), "Wrong child or parent was closed");
             Call(owner, "CheckDueReminders"); Drain();
+            var visible = (HashSet<string>)Get(owner, "_openReminderAlertIds");
             var pending = (List<string>)Get(owner, "_pendingReminderIds");
-            Assert(!pending.Contains(past.Id) && !pending.Contains(moved.Id) && !pending.Contains(delivered.Id),
+            Assert(!pending.Any() && visible.SetEquals(new[] { ReminderStore.OccurrenceId(daily, day.AddHours(9)) }) &&
+                !past.PendingAlert && !moved.PendingAlert && !delivered.PendingAlert,
                 "An old technical marker or delivered row replayed");
         });
     }
@@ -267,12 +271,12 @@ public static partial class IndependentAudit
                 child.DueLocal == ReminderStore.ToValue(exact), "Confirmed quiet time was shifted");
             Now = exact;
             Call(owner, "CheckDueReminders"); Drain();
-            Assert(((List<string>)Get(owner, "_pendingReminderIds")).Contains(id) && !child.Active &&
+            Assert(((HashSet<string>)Get(owner, "_openReminderAlertIds")).SetEquals(new[] { id }) && !child.Active &&
                 series.DueLocal == ReminderStore.ToValue(Now.Date.AddHours(14)), "Exact quiet move did not fire independently");
             var later = OpenTodaySlots(doc).Single(x => x.Due == Now.Date.AddHours(15));
             Assert((bool)Call(owner, "ApplyReminderTaskActionsCore", new[] { later.Expected }, "complete",
                     DateTime.MinValue, true, later, false) &&
-                ((List<string>)Get(owner, "_pendingReminderIds")).SequenceEqual(new[] { id }) &&
+                ((HashSet<string>)Get(owner, "_openReminderAlertIds")).SetEquals(new[] { id }) &&
                 Get(owner, "_reminderAlertWindow") != null, "Early completion removed another visible alert");
         });
     }
@@ -400,6 +404,58 @@ public static partial class IndependentAudit
             next.Favorite = false;
             Call(owner, "UpdateReminderList"); Drain();
             Assert(HasTitle(list, "На сегодня дел нет"), "Empty state depends on favorites");
+        });
+    }
+
+    private static void TodayRefresh()
+    {
+        // Freeze only the zone input to the WPF host. No runner clock settings are changed.
+        var gap = new DateTime(2026, 3, 8, 1, 50, 0);
+        DateTime target;
+        try
+        {
+            TestZone = TimeZoneInfo.FindSystemTimeZoneById("Pacific Standard Time");
+            Assert(!MainWindow.TryReminderSnoozeTime(gap, 15, gap, null, null, out target),
+                "Snooze created a nonexistent local time in the DST gap");
+            TestZone = TimeZoneInfo.Utc;
+            Assert(MainWindow.TryReminderSnoozeTime(gap, 15, gap, null, null, out target) &&
+                target == gap.AddMinutes(15), "Snooze reused the previous zone");
+        }
+        finally { TestZone = TimeZoneInfo.Local; }
+
+        WithTodayWindow(delegate(MainWindow owner)
+        {
+            var doc = Live(owner);
+            for (int n = 0; n < 24; n++)
+                doc.Reminders.Add(Item("scroll-" + n, true, "once", Now.AddHours(1).AddMinutes(n)));
+            var last = doc.Reminders.Last();
+            Window list = OpenToday(owner);
+            list.Height = list.MinHeight; Drain();
+            var menu = OpenPlanMenu(list, last.Title);
+            var scroll = (ScrollViewer)Get(owner, "_reminderScroll");
+            Assert(scroll.VerticalOffset > 0 && menu.IsOpen, "Last slot did not scroll into view");
+            Now = Now.AddMinutes(1);
+            Call(owner, "ProcessReminderTick"); Drain();
+            var more = PlanControl<Button>(list, "more", last.Title);
+            var rect = more.TransformToAncestor(scroll).TransformBounds(new Rect(more.RenderSize));
+            Assert(!menu.IsOpen && scroll.VerticalOffset > 0 && rect.Top >= -1 && rect.Bottom <= scroll.ActualHeight + 1,
+                "A stale popup survived a tick or the selected slot scrolled away");
+            if (list.IsActive)
+                Assert(more.IsKeyboardFocusWithin || Object.ReferenceEquals(System.Windows.Input.FocusManager.GetFocusedElement(list), more),
+                    "Open-menu tick lost focus on the stable occurrence");
+            else Console.WriteLine("Keyboard focus check unavailable on inactive Windows desktop");
+
+            // Exercise only the projection here, without delivering 24 overdue alerts.
+            Now = TodayDate.AddHours(23).AddMinutes(31);
+            Call(owner, "UpdateReminderList"); Drain();
+            var late = SelectedDayPlanMenu(list, last.Id);
+            Assert(PlanMenuItem(late, "snooze") == null && PlanMenuItem(late, "move-today") != null &&
+                PlanMenuItem(late, "move") != null, "At 23:31 only exact moves should remain");
+            Now = TodayDate.AddHours(23).AddMinutes(59);
+            Call(owner, "UpdateReminderList"); Drain();
+            late = SelectedDayPlanMenu(list, last.Id);
+            Assert(PlanMenuItem(late, "move-today") == null && PlanMenuItem(late, "move") != null,
+                "Impossible same-day move exposed in the last minute");
         });
     }
 

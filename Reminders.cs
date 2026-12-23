@@ -3899,7 +3899,7 @@ namespace AppShelf
                             if (!TryPlanSnoozeTarget(slot, chosen.Value, DateTime.Now, out target))
                             {
                                 MessageBox.Show(dialog, UiLanguage.T("Интервал недоступен. Выберите другой срок.",
-                                    "Interval unavailable. Choose another time."), "AppShelf");
+                                    "Interval unavailable. Choose another time."), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                                 return;
                             }
                             if (ConfirmReminderAction(dialog, SnoozeLabel(chosen.Value, target), UiLanguage.T("Отложить", "Snooze")))
