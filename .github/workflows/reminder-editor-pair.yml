@@ -40,7 +40,7 @@ jobs:
         with:
           repository: mishakov1c/PocketHub
           ref: >-
-            ${{ github.ref_name == 'codex/rem001-beta2' && '2939ef3e6837fca5b1c43e3ec39a4a86cb76480a' ||
+            ${{ github.ref_name == 'codex/rem001-beta2' && 'bd9677012f36d6e41b599852826b8c7566eeb9c2' ||
                 github.ref_name == 'feature/rem001-today-release-beta1' && '1b5d21089bfa46c532392723b622a13065a70789' ||
                 github.ref_name == 'codex/rem001-today' && '735adc30bc3f2077b98f849e40057893c60a59b5' ||
                 github.ref_name == 'release/rem001-editor-stable' && '6fd821457dd50f08ee3476e35101bb74573708ca' ||
