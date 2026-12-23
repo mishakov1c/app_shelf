@@ -9,7 +9,8 @@ permissions:
 
 jobs:
   publish-draft:
-    if: ${{ github.event.head_commit.message == 'publish-paired-beta: AppShelf 2.39.0-beta.1' }}
+    if: >-
+      ${{ github.event.head_commit.message == 'publish-paired-beta: AppShelf 2.39.0-beta.1' }}
     runs-on: windows-latest
     timeout-minutes: 5
     permissions:
