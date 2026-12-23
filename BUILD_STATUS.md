@@ -7,7 +7,7 @@
 |---|---|---|---|
 | AppShelf — beta | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/51333887443) · release-beta: AppShelf 2.39.0-beta.1 · 2026-12-23 12:36 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
-| AppShelf — сборка main | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/51261355254) · docs: record AppShelf 2.38.0 and verify its independent update feed · 2026-12-23 05:59 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/51333812421) · ci: pin exact PocketHub Today beta release SHA before advertising update · 2026-12-23 12:36 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | Мой день — релиз | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47999651840) · release-preview: MyDayPlugin 0.2.4 · 2026-12-08 06:07 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
 | Мой день — CI | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf_myday/actions/runs/47999651840) · release-preview: MyDayPlugin 0.2.4 · 2026-12-08 06:07 UTC | [Actions](https://github.com/mishakov1c/app_shelf_myday/actions) |
