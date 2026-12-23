@@ -19,9 +19,15 @@ try {
             $source = $source.Replace($original, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
         }
         if ($file -eq 'Reminders.cs') {
+            # Freeze the local clock so this suite exercises the valid daytime
+            # snooze path even when the runner happens to be near midnight.
+            $source = $source.Replace('DateTime.Now', 'ReminderEditingTests.Now')
             $pattern = 'MessageBox.Show\(this, UiLanguage\.T\("[^"\r\n]*\\n", "[^"\r\n]*\\n"\) \+ error.Message,\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($source, $pattern).Count -ne 2) { throw 'Cannot identify error dialogs.' }
             $source = [regex]::Replace($source, $pattern, 'ReminderEditingTests.SaveError();')
+            # The stale-action warning is modal even in the hidden alert host.
+            # Assert the underlying write failure, unchanged storage and retry below.
+            $source = $source.Replace('MessageBox.Show(dialog, ChangedTaskMessage(), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);', 'ReminderEditingTests.WarnChanged();')
             $modalPattern = '            dialog\.Loaded \+= delegate \{ title\.Focus\(\); title\.CaretIndex = title\.Text\.Length; \};\s*dialog\.ShowDialog\(\);'
             if ([regex]::Matches($source, $modalPattern).Count -ne 1) { throw 'Cannot identify editor boundary.' }
             $source = [regex]::Replace($source, $modalPattern, '            ReminderEditingTests.DriveEditor(dialog);')
@@ -50,11 +56,14 @@ using AppShelf;
 
 public static class ReminderEditingTests
 {
+    public static readonly DateTime Now = DateTime.Today.AddHours(10).AddSeconds(47);
+    private static readonly DateTime Minute = Now.AddSeconds(-47);
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static Action<Window> editorAction;
     private static int failures;
     private static int saveErrors;
     public static void SaveError() { saveErrors++; }
+    public static void WarnChanged() { Console.WriteLine("Alert action was rejected"); }
     public static bool ConfirmDelete() { return true; }
     public static void HideAlert(Window window) { } // Inspect controls without showing notifications.
     public static void DriveEditor(Window window)
@@ -85,9 +94,9 @@ public static class ReminderEditingTests
         {
             ReminderDocument document = new ReminderDocument();
             document.Reminders.Add(new ReminderItem { Id = "original", Title = "Original", Active = true,
-                Repeat = "weekly", DueLocal = ReminderStore.ToValue(DateTime.Now.AddDays(3)) });
+                Repeat = "weekly", DueLocal = ReminderStore.ToValue(Minute.AddDays(7)) });
             document.Reminders.Add(new ReminderItem { Id = "other", Title = "Other", Active = true,
-                Repeat = "daily", DueLocal = ReminderStore.ToValue(DateTime.Now.AddDays(4)) });
+                Repeat = "daily", DueLocal = ReminderStore.ToValue(Minute.AddDays(1)) });
             ReminderStore.Save(document);
         }
         MainWindow window = new MainWindow();
@@ -217,17 +226,21 @@ public static class ReminderEditingTests
         {
             ReminderDocument live = Live(window);
             // Seed durable pending alerts exactly as CheckDueReminders does.
-            live.Reminders.Add(new ReminderItem { Id = "occ-a", ParentId = "original", Title = "Due-A",
-                Active = false, Repeat = "once", DueLocal = ReminderStore.ToValue(DateTime.Now),
+            string a = ReminderStore.OccurrenceId(live.Reminders[0], Minute);
+            string b = ReminderStore.OccurrenceId(live.Reminders[1], Minute);
+            live.Reminders.Add(new ReminderItem { Id = a, ParentId = "original", Title = "Due-A",
+                Active = false, Repeat = "once", DueLocal = ReminderStore.ToValue(Minute),
+                OriginalDueLocal = ReminderStore.ToValue(Minute), OccurrenceRepeat = "weekly",
                 PendingAlert = true, TaskCompleted = false });
-            live.Reminders.Add(new ReminderItem { Id = "occ-b", ParentId = "other", Title = "Due-B",
-                Active = false, Repeat = "once", DueLocal = ReminderStore.ToValue(DateTime.Now),
+            live.Reminders.Add(new ReminderItem { Id = b, ParentId = "other", Title = "Due-B",
+                Active = false, Repeat = "once", DueLocal = ReminderStore.ToValue(Minute),
+                OriginalDueLocal = ReminderStore.ToValue(Minute), OccurrenceRepeat = "daily",
                 PendingAlert = true, TaskCompleted = false });
             ReminderStore.Save(live);
             List<string> names = (List<string>)Get(window, "_pendingReminderNames");
             List<string> ids = (List<string>)Get(window, "_pendingReminderIds");
             names.Add("Due-A"); names.Add("Due-B");
-            ids.Add("occ-a"); ids.Add("occ-b");
+            ids.Add(a); ids.Add(b);
             Call(window, "ShowDueReminderAlert");
             Window alert = (Window)Get(window, "_reminderAlertWindow");
             Button snooze = Controls<Button>(alert).Find(delegate(Button button) { return Convert.ToString(button.Content).StartsWith("10 ", StringComparison.Ordinal); });
@@ -262,7 +275,7 @@ public static class ReminderEditingTests
                     !occurrence.PendingAlert && occurrence.TaskCompleted == false &&
                     !ReminderStore.IsTaskCompleted(occurrence) &&
                     ReminderStore.TryParse(occurrence.DueLocal, out due) &&
-                    Math.Abs((due - DateTime.Now.AddMinutes(10)).TotalSeconds) < 5,
+                    due == Minute.AddMinutes(10),
                     "Snooze failed to update the same occurrence");
             }
             Assert(Live(window).Reminders[0].Repeat == "weekly" &&
@@ -277,9 +290,11 @@ public static class ReminderEditingTests
         try
         {
             ReminderDocument live = Live(window);
-            ReminderItem occurrence = new ReminderItem { Id = "today", ParentId = "other",
+            string id = ReminderStore.OccurrenceId(live.Reminders[1], Minute);
+            ReminderItem occurrence = new ReminderItem { Id = id, ParentId = "other",
                 Title = "Training", Repeat = "once", Active = false,
-                DueLocal = ReminderStore.ToValue(DateTime.Now), PendingAlert = true, TaskCompleted = false };
+                OriginalDueLocal = ReminderStore.ToValue(Minute), OccurrenceRepeat = "daily",
+                DueLocal = ReminderStore.ToValue(Minute), PendingAlert = true, TaskCompleted = false };
             live.Reminders.Add(occurrence);
             ReminderStore.Save(live);
             string originalSchedule = live.Reminders[1].DueLocal;
@@ -287,14 +302,14 @@ public static class ReminderEditingTests
             Assert((bool)Call(window, "SnoozeReminderOccurrences", ids, 10), "First snooze was rejected");
             DateTime firstDue;
             Assert(ReminderStore.TryParse(occurrence.DueLocal, out firstDue) &&
-                Math.Abs((firstDue - DateTime.Now.AddMinutes(10)).TotalSeconds) < 5, "First snooze time is wrong");
+                firstDue == Minute.AddMinutes(10), "First snooze time is wrong");
             occurrence.Active = false;
             ReminderStore.Save(live);
             Assert((bool)Call(window, "SnoozeReminderOccurrences", ids, 15), "Second snooze was rejected");
             DateTime secondDue;
             Assert(ReminderStore.TryParse(occurrence.DueLocal, out secondDue) &&
-                Math.Abs((secondDue - DateTime.Now.AddMinutes(15)).TotalSeconds) < 5 &&
-                occurrence.Active && occurrence.Id == "today" &&
+                secondDue == firstDue.AddMinutes(15) && occurrence.OriginalDueLocal == ReminderStore.ToValue(Minute) &&
+                occurrence.Active && occurrence.Id == id &&
                 occurrence.ParentId == "other" && live.Reminders.Count == 3,
                 "Second snooze duplicated or replaced the occurrence");
             Assert(live.Reminders[1].DueLocal == originalSchedule && live.Reminders[1].Repeat == "daily",

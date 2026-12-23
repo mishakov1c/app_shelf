@@ -363,6 +363,27 @@ internal static class SnapshotProbe
             Check(doc.Reminders.Any(r=>r.Id==slot.Id&&r.DueLocal==slot.DueLocal&&
                 ReminderStore.IsTaskClosed(r)==ReminderStore.IsTaskClosed(slot)),"slot lost during interop");
         Console.WriteLine("PASS Windows -> PocketHub Room -> Windows SQLite with title, favorite and three slots");
+        if(Environment.GetEnvironmentVariable("REMINDER_TODAY_PAIR")=="1")
+        {
+            var schedule=doc.Reminders.Single(r=>r.Id=="today-25");
+            var start=new DateTime(2032,4,10,11,0,0);
+            Check(schedule.DueLocal==ReminderStore.ToValue(start)&&schedule.ExcludedSlots.Length==25,
+                "Android 25-slot snapshot changed the cursor or truncated exclusions");
+            for(int i=1;i<=25;i++)
+            {
+                var original=start.AddDays(i);
+                var id=ReminderStore.OccurrenceId(schedule,original);
+                var row=doc.Reminders.Single(r=>r.Id==id);
+                Check(row.ParentId==schedule.Id&&row.MovedByUser&&row.Active&&
+                    row.OriginalDueLocal==ReminderStore.ToValue(original)&&
+                    row.DueLocal==ReminderStore.ToValue(original.AddHours(3))&&
+                    ReminderStore.IsExcludedSlot(schedule,original),"Lost Android exception "+i);
+            }
+            var retry=new ReminderSyncClient(db,root).Synchronize();
+            Check(retry.PendingCount==0&&retry.ConflictCount==0&&retry.SkippedOccurrences==0&&
+                Read(db).Reminders.Count==30,"Replay duplicated or rejected an Android exception");
+            Console.WriteLine("PASS R-T4 Android Room -> Windows SQLite 25 future exceptions including replay");
+        }
     }
     private static ReminderItem ClosedStandalone(string id,DateTime due,bool skipped)
     {

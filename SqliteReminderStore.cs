@@ -4116,7 +4116,7 @@ namespace AppShelf
                     // known anchor and never infer activation from delivery.
                     Entry old;
                     if(item.Repeat!="once"||!previous.TryGetValue(pair.Key,out old)) continue;
-                    bool open=!ReminderStore.IsTaskClosed(item);
+                    bool open=!ReminderStore.IsTaskClosed(item)||item.SkipReason=="dayEnded";
                     bool title=open&&old.Item.Title!=item.Title;
                     bool active=open&&item.ExplicitlyActive.HasValue&&old.Item.ExplicitlyActive!=item.ExplicitlyActive;
                     if(!title&&!active&&old.Item.Favorite==item.Favorite) continue;
@@ -5381,6 +5381,7 @@ namespace AppShelf
             }
             if(merged.SameState(existing)) return false;
             document.Reminders[root]=merged;
+            ReminderStore.ApplySeriesIntent(document,existing,merged,DateTime.Now);
             result.Updated++;
             return true;
         }

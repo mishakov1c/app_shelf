@@ -2509,12 +2509,14 @@ namespace AppShelf
                 }
                 ReminderPlan plan = BuildReminderPlan(owner._reminderDocument, now.Date, null, now);
                 PlanDay day = plan.Days[0];
-                tally.Text = day.Slots.Count.ToString(CultureInfo.InvariantCulture);
-                tally.ToolTip = PlanTally(day);
-                AutomationProperties.SetName(tally, PlanTally(day));
-                if (plan.Overdue.Count != 0)
+                var all = plan.TodaySlots();
+                tally.Text = all.Count.ToString(CultureInfo.InvariantCulture);
+                tally.ToolTip = TaskCountLabel(all.Count);
+                AutomationProperties.SetName(tally, (string)tally.ToolTip);
+                int lateCount = all.FindAll(x => x.Due <= now).Count;
+                if (lateCount != 0)
                 {
-                    string label = UiLanguage.T("Просроченные: ", "Overdue: ") + plan.Overdue.Count;
+                    string label = UiLanguage.T("Просроченные: ", "Overdue: ") + lateCount;
                     overdue.ToolTip = label;
                     AutomationProperties.SetName(overdue, label);
                     overdue.Content = new Viewbox { StretchDirection = StretchDirection.DownOnly,
@@ -2523,7 +2525,7 @@ namespace AppShelf
                 }
                 foreach (PlanSlot slot in day.Slots)
                     if (!slot.Completed && !slot.Skipped) rows.Children.Add(TaskRow(slot, now));
-                if (rows.Children.Count == 0)
+                if (all.Count == 0)
                     Message(UiLanguage.T("На сегодня дел нет", "No unfinished tasks today"), MutedBrush);
             }
         }
@@ -4969,11 +4971,11 @@ namespace AppShelf
             {
                 if (count == null || home._reminderDocument == null) return;
                 DateTime now = DateTime.Now;
-                var day = BuildReminderPlan(home._reminderDocument, now.Date, null, now).Days[0];
-                count.Text = PlanTally(day);
-                SetTip(count, PlanTally(day));
+                var plan = BuildReminderPlan(home._reminderDocument, now.Date, null, now);
+                var open = plan.TodaySlots();
+                count.Text = TaskCountLabel(open.Count);
+                SetTip(count, count.Text);
                 if (!desktop || tasks == null) return;
-                var open = day.Slots.FindAll(x => !x.Completed && !x.Skipped);
                 string key = home._remindersCanSave + "|" + String.Join("|", open.ConvertAll(x => ReminderWidgetEntryId(x) +
                     ":" + x.Due.Ticks + ":" + x.IsLateAt(now) + ":" + (x.Expected.Title ?? "").Length + ":" + x.Expected.Title));
                 if (key == snapshot) return;
@@ -4997,7 +4999,7 @@ namespace AppShelf
                         home.UpdateFloatingShelves("today");
                     };
                     DockPanel.SetDock(mark, Dock.Left); row.Children.Add(mark);
-                    var time = Text(slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture), 11,
+                    var time = Text(slot.Due.ToString(slot.Overdue ? "dd.MM HH:mm" : "HH:mm", CultureInfo.InvariantCulture), 11,
                         slot.IsLateAt(now) ? LateTimeBrush(light) : muted);
                     DockPanel.SetDock(time, Dock.Right); row.Children.Add(time);
                     var title = BaseButton(label, delegate { home.OpenReminderWidgetOccurrence(slot); });

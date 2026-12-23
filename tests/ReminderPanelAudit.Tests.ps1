@@ -861,7 +861,7 @@ public static partial class IndependentAudit
 
             Call(w, "ShowRemindersWindow"); Drain();
             var list = (Window)Get(w, "_remindersWindow");
-            string onceMove = UiLanguage.T("Перенести напоминание", "Reschedule reminder");
+            string onceMove = UiLanguage.T("Перенести на другую дату", "Move to another date");
             string oneOccurrence = UiLanguage.T("Перенести это срабатывание", "Reschedule this occurrence");
             modal = delegate(Window dialog)
             {
@@ -894,6 +894,7 @@ public static partial class IndependentAudit
             Click(PlanControl<Button>(list, "next"));
             Click(PlanControl<Button>(list, "day-20261214"));
             var slot = MainWindow.BuildReminderPlan(Live(w), day, day).Days[0].Slots.Single(x=>x.Expected.Id==missed.Id);
+            modal = ConfirmCrossingMove(target, "10:00");
             PlanCommand(list, missed.Title, "move", oneOccurrence);
             Assert(missed.Active && missed.TaskCompleted == false && !missed.TaskSkipped && missed.MovedByUser &&
                 missed.DueLocal == ReminderStore.ToValue(target) && missed.OriginalDueLocal == ReminderStore.ToValue(initial) &&
@@ -928,7 +929,7 @@ public static partial class IndependentAudit
             // series. Moving it must advance the cursor exactly once.
             Now = day.AddHours(10).AddMinutes(1);
             Click(Button(list, UiLanguage.T("Сегодня", "Today")));
-            PlanCommand(list, series.Title, "move", oneOccurrence);
+            PlanCommand(list, series.Title, "move", onceMove);
             string id = ReminderStore.OccurrenceId(series, day.AddHours(10));
             var detached = Live(w).Reminders.Find(x => x.Id == id);
             Assert(detached != null && detached.Active && detached.MovedByUser && detached.ParentId == series.Id &&
@@ -1203,7 +1204,11 @@ public static partial class IndependentAudit
             Drain();
             Assert(File.ReadAllText(ReminderStore.FilePath) == unmodified, "Opening details changed the store");
             ReminderItem unchanged = series.Copy();
-            Click(PlanControl<Button>(movedCard, "skip-button"));
+            Click(menu);
+            var skipAction = PlanMenuItem(menu.ContextMenu, "skip");
+            Assert(skipAction != null && skipAction.IsEnabled, "Missing skip for moved slot");
+            menu.ContextMenu.IsOpen = false;
+            skipAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
             Assert(moved.TaskSkipped && series.SameState(unchanged) && !snoozed.TaskSkipped &&
                 doc.Reminders.FindAll(x => x.Id == moved.Id).Count == 1,
                 "Skip must target only the selected moved slot, not its series or neighbors");
@@ -1357,7 +1362,7 @@ public static partial class IndependentAudit
             Assert(series.SameState(original) && doc.Reminders.Find(x => x.ParentId == series.Id) == null,
                 "Confirming an unchanged future time detached a slot");
             DateTime target = thursday.AddHours(17).AddMinutes(35);
-            modal = delegate(Window editor) { SetMove(editor, target); };
+            modal = ConfirmCrossingMove(target, "09:00");
             PlanCommand(list, series.Title, "move", move);
             string movedId = ReminderStore.OccurrenceId(series, tuesday.AddHours(9));
             ReminderItem moved = doc.Reminders.Find(x => x.Id == movedId);
@@ -1483,7 +1488,7 @@ public static partial class IndependentAudit
         ContextMenu snoozeMenu=null;
         foreach(PresentationSource source in PresentationSource.CurrentSources)
         {
-            snoozeMenu=OpenPopupInside(source.RootVisual,"plan-snooze-date");
+            snoozeMenu=OpenPopupInside(source.RootVisual,"plan-snooze-10");
             if(snoozeMenu!=null) break;
         }
         Assert(snoozeMenu!=null&&snoozeMenu.Items.OfType<MenuItem>().Any(x=>AutomationProperties.GetAutomationId(x)=="plan-snooze-10"),
@@ -1718,7 +1723,7 @@ public static partial class IndependentAudit
             var checks = Controls<CheckBox>(card);
             Assert(checks.Count == 17 && ((string)checks[0].ToolTip).Contains(daily.Title) &&
                 ((string)checks[1].ToolTip).Contains("10:01") && ((string)checks[16].ToolTip).Contains("10:16") &&
-                WidgetControl<TextBlock>(card, "remaining").Text == "17" &&
+                WidgetControl<TextBlock>(card, "remaining").Text == "23" &&
                 ((string)WidgetControl<Button>(card, "overdue").ToolTip).EndsWith("6") &&
                 Get(w, "_remindersWindow") == null, "Closed-window refresh, filtering, sorting or totals incorrect");
             string before = File.ReadAllText(ReminderStore.FilePath);
@@ -1766,11 +1771,12 @@ public static partial class IndependentAudit
             }
             Mark(Controls<CheckBox>(card)[0]);
             Assert(daily.Active && daily.DueLocal == ReminderStore.ToValue(day.AddDays(1).AddHours(9)) &&
-                Controls<CheckBox>(card).Count == 16 && WidgetControl<TextBlock>(card, "remaining").Text == "16",
+                Controls<CheckBox>(card).Count == 16 && WidgetControl<TextBlock>(card, "remaining").Text == "22",
                 "Widget completed a whole series or failed to refresh");
             Click(WidgetControl<Button>(card, "open"));
             var list = (Window)Get(w, "_remindersWindow");
-            Assert(Controls<CheckBox>(list).Count==16 && !HasTitle(list, "Audit overdue-1"),
+            Assert(Controls<CheckBox>(list).Count==22 && HasTitle(list, "Audit overdue-1") &&
+                HasTitle(list, "Audit overdue-6"),
                 "Window and widget plans diverged");
             Click(Button(list, UiLanguage.T("Все", "All")));
             Click(WidgetControl<Button>(card, "overdue"));
@@ -1786,17 +1792,18 @@ public static partial class IndependentAudit
             Click(WidgetControl<Button>(card, "add"));
             Assert(Controls<CheckBox>(card).Count == 17 &&
                 ((string)Controls<CheckBox>(card)[0].ToolTip).Contains("Widget quick add") &&
-                WidgetControl<TextBlock>(card, "remaining").Text == "17",
+                WidgetControl<TextBlock>(card, "remaining").Text == "23",
                 "Quick add didn't use the main editor");
             w.Close(); w = Open(language, true, false); Drain();
             ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
             card = ReminderCard(ws);
             Assert(ws.CaptureLayout()[0].Widgets[0].Size == "quarter" &&
-                Controls<CheckBox>(card).Count == 17 && WidgetControl<TextBlock>(card, "remaining").Text == "17",
+                Controls<CheckBox>(card).Count == 17 && WidgetControl<TextBlock>(card, "remaining").Text == "23",
                 "Restart lost placement, size or persisted tasks");
             Now = day.AddDays(1).AddHours(7);
             Call(w, "ProcessReminderTick"); Drain();
-            Assert(WidgetControl<TextBlock>(card, "remaining").Text == "1" &&
+            Assert(WidgetControl<TextBlock>(card, "remaining").Text == "24" &&
+                ((string)WidgetControl<Button>(card, "overdue").ToolTip).EndsWith("23") &&
                 Controls<CheckBox>(card).Count == 1 && Get(w, "_reminderAlertWindow") == null,
                 "Closed-window day rollover is stale or replayed an alert");
             var host = Controls<ContentControl>(ws.CanvasCards()[0].Value).Find(x => Object.ReferenceEquals(x.Content, card));
@@ -2158,7 +2165,8 @@ public static partial class IndependentAudit
             foreach (int minutes in new int[] { 10, 30, 60 })
             {
                 Window alert = (Window)Get(w, "_reminderAlertWindow");
-                Click(Button(alert, minutes == 60 ? "1 ч." : minutes + " мин."));
+                Click(Button(alert, (minutes == 60 ? "1 ч." : minutes + " мин.") +
+                    "  →  " + Now.AddMinutes(minutes).ToString("HH:mm", CultureInfo.InvariantCulture)));
                 Assert(child.Active && child.Id == id && child.ParentId == parent.Id &&
                     Live(w).Reminders.Count == 2 && parent.DueLocal == schedule,
                     "Snooze duplicated occurrence or shifted monthly parent");
@@ -2178,6 +2186,8 @@ public static partial class IndependentAudit
     }
     private static void CleanupOpenAlert()
     {
+        DateTime previous = Now;
+        Now = DateTime.Today.AddHours(10);
         MainWindow w = Open();
         try
         {
@@ -2188,11 +2198,11 @@ public static partial class IndependentAudit
             Call(w, "ShowRemindersWindow");
             Window list = (Window)Get(w, "_remindersWindow");
             Assert(HasTitle(list, Live(w).Reminders[1].Title), "Pending occurrence missing from Today");
-            Click(Button(alert, "10 мин."));
+            Click(Button(alert, "10 мин.  →  10:10"));
             Assert(Get(w, "_reminderAlertWindow") == null && Live(w).Reminders.Count == 2 &&
                 Live(w).Reminders[1].Active, "Cleanup broke snooze in the open alert");
         }
-        finally { w.Close(); }
+        finally { w.Close(); Now = previous; }
     }
     private static void EditOccurrence()
     {
@@ -2284,7 +2294,8 @@ public static partial class IndependentAudit
         Assert(check.IsVisible && more.IsVisible && more.IsTabStop && check.IsTabStop &&
             Object.ReferenceEquals(LogicalTreeHelper.GetParent(check), row),
             "Completion and menu must stay on the selected task");
-        foreach (string id in new[] { "snooze-button", "skip-button" })
+        bool week = Controls<StackPanel>(list).Any(p => AutomationProperties.GetAutomationId(p) == "plan-rail");
+        foreach (string id in new[] { "snooze-button", week ? "skip-button" : "move-today-button" })
         {
             var shortcut = PlanControl<Button>(row, id);
             Assert(shortcut.Visibility == (compact ? Visibility.Collapsed : Visibility.Visible) &&
@@ -2325,7 +2336,7 @@ public static partial class IndependentAudit
             ContextMenu intervals = null;
             foreach (PresentationSource source in PresentationSource.CurrentSources)
             {
-                intervals = OpenPopupInside(source.RootVisual, "plan-snooze-date");
+                intervals = OpenPopupInside(source.RootVisual, "plan-snooze-10");
                 if (intervals != null) break;
             }
             Assert(intervals != null && PlanMenuItem(intervals, "snooze-10") != null &&
@@ -2813,12 +2824,12 @@ public static partial class IndependentAudit
             Call(w, "RefreshReminderViewsAfterMutation"); Drain(); w.UpdateLayout();
 
             string content = TipText(chip);
-            Assert(label.Text == prefix + "6" && label.TextTrimming == TextTrimming.None &&
+            Assert(label.Text == prefix + "8" && label.TextTrimming == TextTrimming.None &&
                 label.TextWrapping == TextWrapping.NoWrap && chip.IsVisible && label.ActualWidth > 30 &&
                 chip.ActualWidth < 140 && label.ActualHeight <= 22,
-                "One-line task count clipped or included skipped, disabled or previous-day reminders");
+                "Task count clipped, lost carry-over or included skipped / disabled rows");
             Assert(!content.Contains(ru ? "Выполнено" : "Completed") && !content.Contains("%") &&
-                content.Contains("14:30 · " + title) && content.Contains(ru ? "Просрочено: 2" : "Overdue: 2") &&
+                content.Contains("14:30 · " + title) && content.Contains(ru ? "Просрочено: 3" : "Overdue: 3") &&
                 !content.Contains(earlier.Title) && !content.Contains(tomorrow.Title), "Wrong denominator, next or overdue");
             Assert(!tip.Children.OfType<Grid>().Any(),"Progress bar still visible");
             var upcoming = Controls<TextBlock>(tip).Find(t => t.Text.Contains(title));
@@ -2826,7 +2837,7 @@ public static partial class IndependentAudit
             Assert(upcoming.TextWrapping == TextWrapping.Wrap && upcoming.TextTrimming == TextTrimming.None &&
                 upcoming.DesiredSize.Height > upcoming.FontSize * 2, "Long next title was trimmed or did not wrap");
             Assert(chip.Focusable && chip.IsTabStop && ToolTipService.GetShowsToolTipOnKeyboardFocus(chip) == true &&
-                System.Windows.Automation.AutomationProperties.GetName(chip) == prefix + "6" &&
+                System.Windows.Automation.AutomationProperties.GetName(chip) == prefix + "8" &&
                 System.Windows.Automation.AutomationProperties.GetHelpText(chip).Contains(title),
                 "Screen reader or keyboard focus does not expose the same summary");
             if (!ru)
@@ -2851,13 +2862,13 @@ public static partial class IndependentAudit
             CheckBox complete = PlanControl<CheckBox>(reminderWindow, "check", title);
             Assert(complete != null, "Today view omitted the next reminder");
             Mark(complete);
-            Assert(((TextBlock)chip.Content).Text == prefix + "5" && !TipText(chip).Contains("%") &&
+            Assert(((TextBlock)chip.Content).Text == prefix + "7" && !TipText(chip).Contains("%") &&
                 TipText(chip).Contains("17:00") && !TipText(chip).Contains(title),
                 "A live completion did not update the open summary and next title");
             reminderWindow.Close(); Drain();
             Now = Now.Date.AddHours(23).AddMinutes(50);
             Call(w, "UpdateReminderChipIfNeeded", Now); Drain();
-            Assert(((TextBlock)chip.Content).Text == prefix + "5" && !TipText(chip).Contains("17:00") &&
+            Assert(((TextBlock)chip.Content).Text == prefix + "7" && !TipText(chip).Contains("17:00") &&
                 !TipText(chip).Contains(tomorrow.Title), "No next time should remain after the last future slot");
         }
         finally { w.Close(); Now = previousClock; }
@@ -2882,7 +2893,7 @@ public static partial class IndependentAudit
                 "Tomorrow leaked before day rollover");
             Now = Now.Date.AddDays(1);
             Call(w, "ProcessReminderTick"); Drain();
-            Assert(((TextBlock)chip.Content).Text == "Дел: 1" && TipText(chip).Contains("09:00 · " + next.Title) &&
+            Assert(((TextBlock)chip.Content).Text == "Дел: 2" && TipText(chip).Contains("09:00 · " + next.Title) &&
                 TipText(chip).Contains("Просрочено: 1") && !TipText(chip).Contains(carried.Title),
                 "Normal reminder tick did not rebuild footer after day change");
         }
@@ -3607,6 +3618,7 @@ public static partial class IndependentAudit
     {
         Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         FluentUi.Install(app);
+        TodayCases();
         Case("Floating views: actual menu, shared state, optional pin, two/one/zero rows and 125/150 placement", FloatingViews);
         Case("Interaction: Add contrast and tooltip close, reminder row, keyboard focus and light floating themes", InteractionStates);
         Case("Unified icons: original Lucide vectors, uniform sizes, hit targets, states, themes and no text glyphs", UnifiedIcons);
@@ -3682,6 +3694,7 @@ public static partial class IndependentAudit
     }
 }
 '@
+    $sources += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'TodayProbe.cs'))
     if ($OccurrencePair) {
         $sources += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'OccurrencePairProbe.cs'))
     }

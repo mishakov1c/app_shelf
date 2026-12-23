@@ -139,7 +139,7 @@ public static class DeliveryProcessCheck {
                     Assert(!Load().Reminders[1].PendingAlert && Load().Reminders[1].TaskCompleted == true &&
                         ReminderStore.IsTaskCompleted(Load().Reminders[1]), "Done did not explicitly complete on disk");
                 } else if (stage == "snooze") {
-                    Button button = Buttons(alert).Find(b => b.ToolTip != null);
+                    Button button = Buttons(alert).Find(b => Convert.ToString(b.Content).StartsWith("10 ", StringComparison.Ordinal));
                     Assert(button != null, "Quick snooze missing");
                     button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     doc = Load();

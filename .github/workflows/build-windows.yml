@@ -157,6 +157,17 @@ jobs:
           }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
+          if ($env:GITHUB_REF_NAME -eq 'codex/rem001-today') {
+            $env:APPSHELF_TODAY_IMAGES = Join-Path $env:RUNNER_TEMP 'rem001-today'
+            $tests = @($tests | Sort-Object @{ Expression = {
+              switch ($_.Name) {
+                'ReminderPanelAudit.Tests.ps1' { 0 }
+                'ReminderEditing.Tests.ps1' { 1 }
+                'DueReminders.Tests.ps1' { 2 }
+                default { 3 }
+              }
+            } }, Name)
+          }
           if ($env:GITHUB_REF_NAME -eq 'codex/reminder-editors') {
             # Prioritize the editor regressions without changing suite membership.
             $tests = @($tests | Sort-Object @{ Expression = {
@@ -323,6 +334,16 @@ jobs:
           if ($tabataImages.Count -ne $tabataFrames.Count) { throw 'Unexpected Tabata evidence image count.' }
 
           if (!$backdropVerified) { throw 'Floating backdrop regression did not run.' }
+
+      - name: Upload actual Today WPF renders from an isolated synthetic profile
+        if: >-
+          ${{ !cancelled() && github.ref_name == 'codex/rem001-today' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Today-WPF-${{ github.sha }}
+          path: ${{ runner.temp }}/rem001-today/today-*.png
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload floating backdrop evidence or explicit desktop limitation (manual visual review)
         if: >-
