@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/51333887443) · release-beta: AppShelf 2.39.0-beta.1 · 2026-12-23 12:36 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/51374397909) · release-beta: AppShelf 2.39.0-beta.2 · 2026-12-23 15:53 UTC | [🔴 Ошибка](https://github.com/mishakov1c/app_shelf/actions/runs/51333887443) · release-beta: AppShelf 2.39.0-beta.1 · 2026-12-23 12:36 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/51333812421) · ci: pin exact PocketHub Today beta release SHA before advertising update · 2026-12-23 12:36 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
