@@ -118,7 +118,7 @@ internal static class ReminderEditorUpgradeProbe
         try
         {
             string phase = args[0], folder = args[1], capture = args[2];
-            bool customShortcuts = args[3] == "2.38.0-beta.1" || args[3] == "2.38.0" || args[3] == "2.39.0-beta.1";
+            bool customShortcuts = args[3] == "2.38.0-beta.1" || args[3] == "2.38.0" || args[3] == "2.39.0-beta.1" || args[3] == "2.39.0-beta.2";
             Invoke(typeof(ConfigStore), null, "UseDataDirectory", folder);
             Type backendType = Product("SqliteProfileReminderStore");
             object backend = Invoke(backendType, null, "ForStartup", folder);

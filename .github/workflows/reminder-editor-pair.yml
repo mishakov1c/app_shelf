@@ -2,14 +2,14 @@ name: Reminder editor round trip
 
 on:
   push:
-    branches: [release/rem001-editor-stable, codex/reminder-editors, feature/reminder-editors-release-beta1, codex/rem001-today, feature/rem001-today-release-beta1, codex/rem001-beta2, feature/rem001-today-release-beta2]
+    branches: [release/rem001-editor-stable, codex/reminder-editors, feature/reminder-editors-release-beta1, codex/rem001-today, feature/rem001-today-release-beta1, codex/rem001-beta2, feature/rem001-today-release-beta2, release/rem001-today-stable]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
-  REMINDER_TODAY_PAIR: ${{ (github.ref_name == 'codex/rem001-today' || github.ref_name == 'feature/rem001-today-release-beta1' || github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'feature/rem001-today-release-beta2') && '1' || '0' }}
+  REMINDER_TODAY_PAIR: ${{ (github.ref_name == 'codex/rem001-today' || github.ref_name == 'feature/rem001-today-release-beta1' || github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'feature/rem001-today-release-beta2' || github.ref_name == 'release/rem001-today-stable') && '1' || '0' }}
 
 jobs:
   windows-export:
@@ -40,7 +40,8 @@ jobs:
         with:
           repository: mishakov1c/PocketHub
           ref: >-
-            ${{ github.ref_name == 'feature/rem001-today-release-beta2' && '427eea1ae838450a1099a506a04c77aececba99a' ||
+            ${{ github.ref_name == 'release/rem001-today-stable' && '0c288907cd1d3dee540c187192a4c7ee95a6f9c9' ||
+                github.ref_name == 'feature/rem001-today-release-beta2' && '427eea1ae838450a1099a506a04c77aececba99a' ||
                 github.ref_name == 'codex/rem001-beta2' && 'bd9677012f36d6e41b599852826b8c7566eeb9c2' ||
                 github.ref_name == 'feature/rem001-today-release-beta1' && '1b5d21089bfa46c532392723b622a13065a70789' ||
                 github.ref_name == 'codex/rem001-today' && '735adc30bc3f2077b98f849e40057893c60a59b5' ||
@@ -66,6 +67,9 @@ jobs:
           REMINDER_V2_INTEROP: ${{ runner.temp }}/editor-pair
         run: |
           git rev-parse HEAD
+          if [[ "$GITHUB_REF_NAME" == "release/rem001-today-stable" ]]; then
+            test "$(git rev-parse HEAD)" = "0c288907cd1d3dee540c187192a4c7ee95a6f9c9"
+          fi
           if [[ "$GITHUB_REF_NAME" == "feature/rem001-today-release-beta2" ]]; then
             test "$(git rev-parse HEAD)" = "427eea1ae838450a1099a506a04c77aececba99a"
           fi

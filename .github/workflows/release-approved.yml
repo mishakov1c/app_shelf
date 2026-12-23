@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - release/rem001-editor-stable
+      - release/rem001-today-stable
 
 permissions:
   contents: read
@@ -34,7 +35,11 @@ jobs:
           $matched = [regex]::Match($subject, '^release: AppShelf (\d+\.\d+\.\d+)$')
           if (-not $matched.Success) { throw "Invalid release commit subject: $subject" }
           $version = $matched.Groups[1].Value
-          if ($env:GITHUB_REF -ne 'refs/heads/main' -and ($env:GITHUB_REF -ne 'refs/heads/release/rem001-editor-stable' -or $version -ne '2.38.0')) { throw 'Non-main staging is restricted to the coordinated 2.38.0 draft.' }
+          if ($env:GITHUB_REF -ne 'refs/heads/main') {
+            $editor = $env:GITHUB_REF -eq 'refs/heads/release/rem001-editor-stable' -and $version -eq '2.38.0'
+            $today = $env:GITHUB_REF -eq 'refs/heads/release/rem001-today-stable' -and $version -eq '2.39.0'
+            if (!$editor -and !$today) { throw 'Non-main staging is restricted to designated coordinated stable drafts.' }
+          }
 
           $source = Get-Content -LiteralPath VersionInfo.cs -Raw
           $expected = 'AssemblyInformationalVersion("' + $version + '")'
@@ -81,6 +86,14 @@ jobs:
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
           $editorUpgradeVerified = $false
+          $todayUpgradeVerified = $false
+          $todayUiVerified = $false
+          $todayBackdropVerified = $false
+          if ($env:APP_RELEASE_VERSION -eq '2.39.0') {
+            if ($tests.Count -lt 52) { throw 'Missing complete Today stable regression suite.' }
+            $env:APPSHELF_TODAY_IMAGES = Join-Path $env:RUNNER_TEMP 'rem001-today-release-stable'
+            $env:APPSHELF_BACKDROP_EVIDENCE = '1'
+          }
           foreach ($test in $tests) {
             Write-Host "START $($test.Name)"
             $process = New-Object System.Diagnostics.Process
@@ -93,7 +106,7 @@ jobs:
             [void]$process.Start()
             $out = $process.StandardOutput.ReadToEndAsync()
             $err = $process.StandardError.ReadToEndAsync()
-            $timeout = if ($test.Name -eq 'ReminderEditorUpgrade.Tests.ps1' -and $env:APP_RELEASE_VERSION -eq '2.38.0') { 300000 } else { 180000 }
+            $timeout = if ($test.Name -eq 'ReminderEditorUpgrade.Tests.ps1' -and $env:APP_RELEASE_VERSION -in @('2.38.0','2.39.0')) { 300000 } else { 180000 }
             if (-not $process.WaitForExit($timeout)) {
               $process.Kill()
               $process.WaitForExit()
@@ -111,11 +124,45 @@ jobs:
               if (!$out.Result.Contains('PASS actual startup 2.38.0')) { throw 'Candidate did not start on upgraded profile.' }
               $editorUpgradeVerified = $true
             }
+            if ($env:APP_RELEASE_VERSION -eq '2.39.0' -and $test.Name -eq 'ReminderEditorUpgrade.Tests.ps1') {
+              foreach ($prior in @('2.38.0','2.39.0-beta.2')) {
+                if (!$out.Result.Contains("PASS exact Today upgrade published $prior -> candidate 2.39.0") -or
+                    !$out.Result.Contains("PASS actual startup $prior")) { throw "Missing exact Today stable upgrade gate from $prior" }
+              }
+              if (!$out.Result.Contains('PASS actual startup 2.39.0')) { throw 'Today stable candidate did not start on upgraded profile.' }
+              $todayUpgradeVerified = $true
+            }
+            if ($env:APP_RELEASE_VERSION -eq '2.39.0' -and $test.Name -eq 'ReminderPanelAudit.Tests.ps1') {
+              if (!$out.Result.Contains('Independent audit passed=79; failed=0')) { throw 'Missing 79 successful Today UI checks.' }
+              $todayUiVerified = $true
+            }
+            if ($env:APP_RELEASE_VERSION -eq '2.39.0' -and $test.Name -eq 'FloatingBackdrop.Tests.ps1') {
+              if (!$out.Result.Contains('PASS pinned beta.14 -> backdrop candidate, nonempty profile') -or
+                  !$out.Result.Contains('PASS floating backdrop contract: independent menus')) {
+                throw 'Missing published upgrade or floating backdrop contract verification.'
+              }
+              $todayBackdropVerified = $true
+            }
             Write-Host "PASS $($test.Name)"
+          }
+          if ($env:APP_RELEASE_VERSION -eq '2.39.0' -and (!$todayUpgradeVerified -or !$todayUiVerified -or !$todayBackdropVerified)) {
+            throw 'Missing Today stable upgrade, UI or backdrop contract gate.'
+          }
+          if ($env:APP_RELEASE_VERSION -eq '2.39.0') {
+            Write-Host "PASS complete Today stable suite: $($tests.Count) regression files, 79 UI scenarios, prior stable and accepted beta.2."
           }
           if ($env:APP_RELEASE_VERSION -eq '2.38.0' -and !$editorUpgradeVerified) {
             throw 'The pinned reminder editor promotion upgrade gate did not run.'
           }
+
+      - name: Upload exact Today stable synthetic interface screenshots
+        if: env.APP_RELEASE_VERSION == '2.39.0'
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Today-Release-stable-${{ github.sha }}
+          path: ${{ runner.temp }}/rem001-today-release-stable/today-*.png
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Check out pinned independent NetworkPlugin for compatibility only
         uses: actions/checkout@v5
@@ -136,7 +183,11 @@ jobs:
         shell: pwsh
         run: |
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          & $exe -NoProfile -STA -File tests/ManualReleaseNetwork.Tests.ps1 -Run
+          if ($env:APP_RELEASE_VERSION -eq '2.39.0') {
+            & $exe -NoProfile -STA -File tests/ManualReleaseNetwork.Tests.ps1 -Run -VerifyInstalledPlugins
+          } else {
+            & $exe -NoProfile -STA -File tests/ManualReleaseNetwork.Tests.ps1 -Run
+          }
           if ($LASTEXITCODE -ne 0) { throw "Public update feed network acceptance failed" }
 
       - name: Verify release executable
@@ -169,7 +220,7 @@ jobs:
           if ($env:APPSHELF_STABLE_TESTED_SHA256 -notmatch '^[0-9a-fA-F]{64}$' -or $hash -ne $env:APPSHELF_STABLE_TESTED_SHA256 -or $file.VersionInfo.ProductVersion -ne $version) { throw 'Refusing unverified stable executable.' }
           $existing = @(git ls-remote --refs origin "refs/tags/$version")
           if ($LASTEXITCODE -ne 0 -or $existing.Count -ne 0) { throw 'Refusing an existing or unverifiable stable tag.' }
-          $paired = $version -in @('2.37.0','2.38.0')
+          $paired = $version -in @('2.37.0','2.38.0','2.39.0')
           $options = @('--latest')
           if ($paired) { $options = @('--draft', '--latest=false') }
           gh release create "$version" @assets @options `
@@ -190,7 +241,7 @@ jobs:
           }
 
       - name: Refresh and verify public update manifest
-        if: env.APP_RELEASE_VERSION != '2.37.0' && env.APP_RELEASE_VERSION != '2.38.0'
+        if: env.APP_RELEASE_VERSION != '2.37.0' && env.APP_RELEASE_VERSION != '2.38.0' && env.APP_RELEASE_VERSION != '2.39.0'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
