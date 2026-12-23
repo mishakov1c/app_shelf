@@ -19,6 +19,14 @@ $profile = Join-Path $tmp 'profile'
 $capture = Join-Path $tmp 'stable-state.json'
 foreach ($dir in @($stableDir, $nextDir, $profile)) { [void][IO.Directory]::CreateDirectory($dir) }
 $fw = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
+function Get-PinnedSha([string]$path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($path)
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
 function Invoke-Probe([string]$dir, [string]$phase) {
     $product = Join-Path $dir 'AppShelf.exe'
     $probe = Join-Path $dir 'ReminderEditorUpgradeProbe.exe'
@@ -51,12 +59,12 @@ try {
     $old = Join-Path $stableDir 'AppShelf.exe'
     Invoke-WebRequest -UseBasicParsing -TimeoutSec 40 -Uri 'https://github.com/mishakov1c/app_shelf/releases/download/2.37.0/AppShelf.exe' -OutFile $old
     if ((Get-Item -LiteralPath $old).VersionInfo.ProductVersion -ne '2.37.0' -or
-        (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ine '80c513de68478d6ec1c2b0249bc264a0fe27897b606507b10a2e90e0b57c1703') {
+        (Get-PinnedSha $old) -ine '80c513de68478d6ec1c2b0249bc264a0fe27897b606507b10a2e90e0b57c1703') {
         throw 'Exact stable 2.37.0 pin mismatch.'
     }
     Copy-Item -LiteralPath $candidate -Destination $nextDir
     $next = Join-Path $nextDir 'AppShelf.exe'
-    if ((Get-FileHash -LiteralPath $candidate).Hash -ne (Get-FileHash -LiteralPath $next).Hash) {
+    if ((Get-PinnedSha $candidate) -ne (Get-PinnedSha $next)) {
         throw 'Upgrade candidate copy digest mismatch.'
     }
     Invoke-Probe $stableDir 'seed'
