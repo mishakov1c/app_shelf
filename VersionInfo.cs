@@ -1,10 +1,10 @@
 // Shared assembly metadata for .NET Framework and .NET 8 build paths.
 using System.Reflection;
-[assembly: AssemblyVersion("2.37.0.0")]
-[assembly: AssemblyFileVersion("2.37.0.0")]
-[assembly: AssemblyInformationalVersion("2.37.0")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.37.0")]
+[assembly: AssemblyVersion("2.38.0.0")]
+[assembly: AssemblyFileVersion("2.38.0.0")]
+[assembly: AssemblyInformationalVersion("2.38.0-beta.1")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.38.0-beta.1")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Обновлён обмен напоминаниями: актуальные снимки устройств, сохранение очереди и защита от повторов. Улучшены список напоминаний, настройки, верхняя панель и фоны. Совместимо с PocketHub 1.0.1; перед первым переходом на новый формат сохраните резервные копии и остановите старый обмен на всех устройствах.")]
+    "Обновлён редактор напоминаний: компактная форма, настраиваемые быстрые кнопки времени, проверка расписания и безопасное назначение нового срока. Прежние данные и формат облачного обмена сохранены. Совместимо с PocketHub 1.1.0-beta.1.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Current-state reminder sync, preserved pending changes and duplicate protection; improved reminder list, settings, header and wallpapers. Compatible with PocketHub 1.0.1. Back up all devices and suspend legacy sync before switching.")]
+    "Updated reminder editor: compact form, configurable quick times, schedule validation, and safe reactivation. Existing data and the reminder sync format are preserved. Compatible with PocketHub 1.1.0-beta.1.")]

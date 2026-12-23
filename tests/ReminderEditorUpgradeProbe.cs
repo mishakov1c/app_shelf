@@ -1,0 +1,139 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using AppShelf;
+
+internal static class ReminderEditorUpgradeProbe
+{
+    private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+    private const string Space = "12345678-1234-4234-8234-123456789abc";
+    private static Type Product(string name) { return typeof(AppConfig).Assembly.GetType("AppShelf." + name, true); }
+    private static object Invoke(Type type, object target, string name, params object[] args)
+    {
+        var method = type.GetMethods(All).Single(m => m.Name == name && m.GetParameters().Length == args.Length);
+        return method.Invoke(target, args);
+    }
+    private static object New(Type type, params object[] args)
+    {
+        return Activator.CreateInstance(type, All, null, args, null);
+    }
+    private static void Check(bool value, string reason) { if (!value) throw new InvalidDataException(reason); }
+    private static string Serialize(object value)
+    {
+        using (var stream = new MemoryStream())
+        {
+            new DataContractJsonSerializer(value.GetType()).WriteObject(stream, value);
+            return Encoding.UTF8.GetString(stream.ToArray());
+        }
+    }
+    private static ReminderDocument Load()
+    {
+        string warning; bool safe;
+        var document = ReminderStore.Load(out warning, out safe);
+        Check(safe && warning == null, "Reminder profile failed to load");
+        return document;
+    }
+    private static AppConfig ReadSettings()
+    {
+        string warning; bool safe;
+        var config = ConfigStore.Load(out warning, out safe);
+        Check(safe && warning == null, "Profile settings failed to load");
+        return config;
+    }
+    private static string Snapshot(string folder)
+    {
+        var config = ReadSettings();
+        Check(config.WeatherCity == "Synthetic reminder editor upgrade" &&
+            config.CheckBetaUpdates && !config.ShowWeather && config.RemindersSoundEnabled == false,
+            "Existing local settings changed");
+        FieldInfo shortcuts = typeof(AppConfig).GetField("ReminderQuickTimes", All);
+        if (shortcuts != null)
+            Check(shortcuts.GetValue(config) == null, "Legacy profile must use the default shortcut set");
+        var current = Load();
+        Check(current.Reminders.Exists(x => x.Id == "monthly" && x.Title.Length == 230 &&
+            x.RepeatDay == 31 && x.Favorite && x.ExcludedSlots != null && x.ExcludedSlots.Contains("2035-03-31T10:30:00")), "Long title, monthly anchor or favorite lost");
+        Check(current.Reminders.Exists(x => x.Id == "inactive" && !x.Active), "Inactive reminder lost");
+        Type dbType = Product("SqliteReminderStore");
+        object db = New(dbType, Path.Combine(folder, "reminders.sqlite"));
+        Check((string)Invoke(dbType, db, "ReadSyncBinding") == Space, "Cloud binding changed");
+        Check((bool)Invoke(dbType, db, "SnapshotEnabled"), "v2 mode was lost");
+        var queue = (IEnumerable)Invoke(dbType, db, "ReadPendingChanges", 100);
+        var changes = new List<string>();
+        foreach (object value in queue)
+            changes.Add(Serialize(value) + "|" + value.GetType().GetField("UnreviewedDelete", All).GetValue(value));
+        int pending = (int)Invoke(dbType, db, "PendingChangeCount");
+        Check(pending > 0 && changes.Count == pending, "Offline queue unavailable");
+        changes.Sort(StringComparer.Ordinal);
+        Type health = Product("ReminderSyncHealth");
+        object state = Invoke(health, null, "Read");
+        Check((bool)health.GetField("Paused", All).GetValue(state), "Automatic sync unexpectedly resumed");
+        Type cloud = Product("ReminderSyncSettings");
+        object settings = Invoke(cloud, null, "Load");
+        Check(settings != null &&
+            (string)cloud.GetField("FolderUrl", All).GetValue(settings) == "https://example.invalid/reminder-fixture" &&
+            (string)cloud.GetField("Username", All).GetValue(settings) == "synthetic" &&
+            (string)cloud.GetProperty("Password", All).GetValue(settings, null) == "synthetic-only", "Cloud connection settings changed");
+        return Serialize(current) + "\n" + String.Join("\n", changes.ToArray()) + "\n" +
+            Serialize(settings);
+    }
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        try
+        {
+            string phase = args[0], folder = args[1], capture = args[2];
+            Invoke(typeof(ConfigStore), null, "UseDataDirectory", folder);
+            Type backendType = Product("SqliteProfileReminderStore");
+            object backend = Invoke(backendType, null, "ForStartup", folder);
+            Invoke(typeof(ReminderStore), null, "SelectBackend", backend);
+            if (phase == "seed")
+            {
+                ConfigStore.Save(new AppConfig {
+                    WeatherCity = "Synthetic reminder editor upgrade", CloseToTray = false,
+                    ShowWeather = false, ShowNetwork = false, RdpKeepAwake = false,
+                    RemindersSoundEnabled = false, AutomaticBackupsEnabled = false,
+                    AutoCheckUpdatesAtStartup = false, AutoCheckCoreUpdates = false,
+                    AutoCheckPluginUpdates = false, CheckBetaUpdates = true
+                });
+                var doc = Load();
+                doc.Reminders.Add(new ReminderItem { Id = "monthly", Title = new string('x', 230),
+                    DueLocal = "2035-02-28T10:30:00", Repeat = "monthly", RepeatDay = 31,
+                    Active = true, Favorite = true, ExcludedSlots = new[] { "2035-03-31T10:30:00" } });
+                doc.Reminders.Add(new ReminderItem { Id = "inactive", Title = "Inactive",
+                    DueLocal = "2035-03-01T09:05:00", Repeat = "once", Active = false,
+                    ExplicitlyActive = false, OnceDeliveryConsumed = false, TaskCompleted = false });
+                ReminderStore.Save(doc);
+                Type dbType = Product("SqliteReminderStore");
+                object db = New(dbType, Path.Combine(folder, "reminders.sqlite"));
+                object[] read = { 0L };
+                var seeded = (ReminderDocument)Invoke(dbType, db, "ReadSnapshot", read);
+                Type dictionaryType = typeof(Dictionary<,>).MakeGenericType(typeof(string), Product("ReminderSyncEnvelope"));
+                Invoke(dbType, db, "CommitInitialSeries", (long)read[0], seeded, Activator.CreateInstance(dictionaryType),
+                    Space, new HashSet<string>(), 0L);
+                Invoke(dbType, db, "BeginSnapshots", Space, Path.Combine(folder, "synthetic-v2-backup.sqlite"), false);
+                // Keep synchronization explicitly paused; this is not a real cloud endpoint or account.
+                Invoke(Product("ReminderSyncHealth"), null, "Pause", true);
+                Type cloud = Product("ReminderSyncSettings");
+                object settings = New(cloud);
+                cloud.GetField("FolderUrl", All).SetValue(settings, "https://example.invalid/reminder-fixture");
+                cloud.GetField("Username", All).SetValue(settings, "synthetic");
+                cloud.GetField("ProtectedPassword", All).SetValue(settings, Invoke(Product("ReminderSyncSecret"), null, "Protect", "synthetic-only"));
+                Invoke(cloud, settings, "Save");
+                Snapshot(folder);
+            }
+            else if (phase == "capture")
+                File.WriteAllText(capture, Snapshot(folder));
+            else if (phase == "verify")
+                Check(File.ReadAllText(capture) == Snapshot(folder), "Upgrade modified reminders, pending immutable records or cloud settings");
+            else throw new ArgumentException("Unexpected phase");
+            Console.WriteLine("PASS exact reminder editor upgrade " + phase);
+            return 0;
+        }
+        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+    }
+}
