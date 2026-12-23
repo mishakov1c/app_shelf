@@ -1,4 +1,4 @@
-name: Publish and verify coordinated stable reminder editor feed
+name: Publish and verify stable reminder editor feed
 
 on:
   workflow_dispatch:
@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   verify:
@@ -17,7 +18,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - name: Verify both exact public stable releases and refresh update feed
+      - name: Verify exact published AppShelf stable and pair CI before refreshing update feed
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -26,17 +27,16 @@ jobs:
           if ($env:EXPECTED_DIGEST -notmatch '^[0-9a-f]{64}$') { throw 'Invalid expected digest.' }
           $version = '2.38.0'
           $sha = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$version" --jq .object.sha
-          if ($LASTEXITCODE -ne 0 -or $sha -ne $env:GITHUB_SHA) { throw 'Dispatch ref is not the released stable commit.' }
+          if ($LASTEXITCODE -ne 0 -or $sha -ne '123431664097d9e5455bd2fc946184a7678609e4') { throw 'Public tag is not the exact released stable commit.' }
           $stable = gh release view "$version" --json isDraft,isPrerelease,assets,targetCommitish | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $stable.isDraft -or $stable.isPrerelease) { throw 'The stable release has not been published.' }
           $asset = @($stable.assets | Where-Object name -eq 'AppShelf.exe')
           if ($asset.Count -ne 1 -or $asset[0].digest -ne "sha256:$env:EXPECTED_DIGEST" -or $asset[0].size -le 0) { throw 'Published EXE did not match the tested digest.' }
-          $peer = Invoke-RestMethod -Uri 'https://api.github.com/repos/mishakov1c/PocketHub/releases/tags/v1.1.0' -Headers @{ 'User-Agent' = 'AppShelf stable release workflow' }
-          $peerRef = Invoke-RestMethod -Uri 'https://api.github.com/repos/mishakov1c/PocketHub/git/ref/tags/v1.1.0' -Headers @{ 'User-Agent' = 'AppShelf stable release workflow' }
-          if ($peer.draft -or $peer.prerelease -or $peer.tag_name -ne 'v1.1.0' -or
-              $peerRef.object.sha -ne '6fd821457dd50f08ee3476e35101bb74573708ca' -or
-              !($peer.assets | Where-Object { $_.name -eq 'PocketHub-1.1.0.apk' -and $_.size -gt 0 -and $_.state -eq 'uploaded' })) {
-            throw 'PocketHub paired stable release is not the verified candidate.'
+          # The maintainer accepted the previously tested pair and approved independent publication.
+          # Require the exact successful pair workflow instead of waiting for the peer release tag.
+          $pair = gh run view 51256867574 --json headSha,conclusion,status | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $pair.headSha -ne $sha -or $pair.status -ne 'completed' -or $pair.conclusion -ne 'success') {
+            throw 'The exact compatible AppShelf and PocketHub pair was not verified.'
           }
           python scripts/publish_update_feed.py --expected-tag "$version"
           if ($LASTEXITCODE -ne 0) { throw 'Public update manifest publication failed.' }
