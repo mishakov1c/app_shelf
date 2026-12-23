@@ -86,6 +86,9 @@ internal static class ReminderEditorUpgradeProbe
         Check(current.Reminders.Exists(x => x.Id == "monthly" && x.Title.Length == 230 &&
             x.RepeatDay == 31 && x.Favorite && x.ExcludedSlots != null && x.ExcludedSlots.Contains("2035-03-31T10:30:00")), "Long title, monthly anchor or favorite lost");
         Check(current.Reminders.Exists(x => x.Id == "inactive" && !x.Active), "Inactive reminder lost");
+        Check(current.Reminders.Exists(x => x.Id == "moved" && x.MovedByUser && x.Active && x.TaskCompleted == false &&
+            x.DueLocal == "2035-04-02T14:00:00" && x.OriginalDueLocal == "2035-04-01T11:00:00"), "Explicit moved occurrence lost");
+        Check(current.Reminders.Exists(x => x.Id == "completed" && !x.Active && x.TaskCompleted == true && !x.PendingAlert), "Previously completed occurrence lost");
         Type dbType = Product("SqliteReminderStore");
         object db = New(dbType, Path.Combine(folder, "reminders.sqlite"));
         Check((string)Invoke(dbType, db, "ReadSyncBinding") == Space, "Cloud binding changed");
@@ -115,7 +118,7 @@ internal static class ReminderEditorUpgradeProbe
         try
         {
             string phase = args[0], folder = args[1], capture = args[2];
-            bool customShortcuts = args[3] == "2.38.0-beta.1";
+            bool customShortcuts = args[3] == "2.38.0-beta.1" || args[3] == "2.38.0";
             Invoke(typeof(ConfigStore), null, "UseDataDirectory", folder);
             Type backendType = Product("SqliteProfileReminderStore");
             object backend = Invoke(backendType, null, "ForStartup", folder);
@@ -153,6 +156,12 @@ internal static class ReminderEditorUpgradeProbe
                 doc.Reminders.Add(new ReminderItem { Id = "inactive", Title = "Inactive",
                     DueLocal = "2035-03-01T09:05:00", Repeat = "once", Active = false,
                     ExplicitlyActive = false, OnceDeliveryConsumed = false, TaskCompleted = false });
+                doc.Reminders.Add(new ReminderItem { Id = "moved", Title = "Moved occurrence",
+                    DueLocal = "2035-04-02T14:00:00", OriginalDueLocal = "2035-04-01T11:00:00",
+                    Repeat = "once", Active = true, MovedByUser = true, TaskCompleted = false });
+                doc.Reminders.Add(new ReminderItem { Id = "completed", Title = "Completed occurrence",
+                    DueLocal = "2035-04-03T10:00:00", Repeat = "once", Active = false,
+                    OnceDeliveryConsumed = true, TaskCompleted = true });
                 ReminderStore.Save(doc);
                 Type dbType = Product("SqliteReminderStore");
                 object db = New(dbType, Path.Combine(folder, "reminders.sqlite"));
