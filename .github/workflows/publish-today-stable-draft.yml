@@ -1,0 +1,108 @@
+name: Publish only the verified Today stable draft
+
+on:
+  push:
+    branches: [release/rem001-today-stable-publish]
+
+permissions:
+  contents: read
+
+jobs:
+  publish-draft:
+    if: >-
+      ${{ github.event.head_commit.message == 'publish-paired-stable: AppShelf 2.39.0' }}
+    runs-on: windows-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: appshelf-release-publication
+      cancel-in-progress: false
+    steps:
+      - name: Validate immutable draft, publish exact assets, verify public metadata
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '2.39.0'
+          $target = '3f9b4f6c7aaff5f57a9436f50ee619f34e92cc8b'
+          $id = 494938514
+          $repo = $env:GITHUB_REPOSITORY
+          $expected = @{
+            'AppShelf.exe' = @{Size=2555904; Digest='sha256:102eca59a4773a675359c18164babe0c422e0947f99e1c61383ed4ab5aa3ca22'}
+            'NotesPlugin-1.0.1.asplugin' = @{Size=23677; Digest='sha256:1106b179082e735cccabf6bed75bf541c56cfabda93874d5ae60f541a3f1d5b1'}
+            'StocksPlugin-1.0.0.asplugin' = @{Size=21081; Digest='sha256:e4f8c0de811fe62980f1486ef9992e399793f762971c6f90c355a836e474d55b'}
+          }
+          $pair = gh run view 51387927255 --repo $repo --json headSha,status,conclusion,workflowName,jobs | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $pair.headSha -ne $target -or $pair.status -ne 'completed' -or
+              $pair.conclusion -ne 'success' -or $pair.workflowName -ne 'Reminder editor round trip') {
+            throw 'Exact paired CI did not pass.'
+          }
+          foreach ($name in @('windows-export','android-edit','windows-import')) {
+            $job = @($pair.jobs | Where-Object name -eq $name)
+            if ($job.Count -ne 1 -or $job[0].conclusion -ne 'success') { throw "Missing exact pair job: $name" }
+          }
+          $prior = gh run view 51387927093 --repo $repo --json headSha,status,conclusion,workflowName,jobs | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $prior.headSha -ne $target -or $prior.status -ne 'completed' -or
+              $prior.conclusion -ne 'success' -or $prior.workflowName -ne 'Publish approved AppShelf release') {
+            throw 'Exact staging CI did not pass.'
+          }
+          foreach ($name in @('Verify release metadata and extract notes','Record exact stable release executable',
+              'Run isolated Windows PowerShell 5.1 STA regression tests','Upload exact Today stable synthetic interface screenshots',
+              'Verify independent NetworkPlugin against this host','Verify public update feeds and real downloads independently of REST cooldown',
+              'Verify release executable','Build and verify demonstration packages',
+              'Publish verified GitHub Release with EXE and demo packages')) {
+            $step = @($prior.jobs.steps | Where-Object name -eq $name)
+            if ($step.Count -ne 1 -or $step[0].conclusion -ne 'success') { throw "Missing exact staging gate: $name" }
+          }
+          function Verify-Release($release, [bool]$draft) {
+            if ($release.id -ne $id -or $release.tag_name -ne $tag -or $release.draft -ne $draft -or
+                $release.prerelease -or $release.target_commitish -ne $target -or $release.assets.Count -ne $expected.Count) {
+              throw 'Unexpected release identity, state, target, or asset count.'
+            }
+            foreach ($name in $expected.Keys) {
+              $asset = @($release.assets | Where-Object name -eq $name)
+              if ($asset.Count -ne 1 -or $asset[0].size -ne $expected[$name].Size -or
+                  $asset[0].digest -ne $expected[$name].Digest -or $asset[0].state -ne 'uploaded') {
+                throw "Unexpected release asset: $name"
+              }
+            }
+          }
+          $release = gh api "repos/$repo/releases/$id" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Draft could not be read.' }
+          Verify-Release $release $true
+          $stable = gh api "repos/$repo/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -ne 0 -or $stable -ne '2.38.0') { throw "Unexpected current stable: $stable" }
+          $existing = @(git ls-remote --refs "https://github.com/$repo.git" "refs/tags/$tag")
+          if ($LASTEXITCODE -ne 0 -or $existing.Count -ne 0) { throw 'Release tag unexpectedly exists or cannot be checked.' }
+          $root = Join-Path $env:RUNNER_TEMP ('verified-today-draft-' + [Guid]::NewGuid().ToString('N'))
+          [void][IO.Directory]::CreateDirectory($root)
+          gh release download $tag --repo $repo --dir $root
+          if ($LASTEXITCODE -ne 0) { throw 'Verified draft download failed.' }
+          foreach ($name in $expected.Keys) {
+            $path = Join-Path $root $name
+            $file = Get-Item -LiteralPath $path
+            $digest = 'sha256:' + (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($file.Length -ne $expected[$name].Size -or $digest -ne $expected[$name].Digest) {
+              throw "Downloaded draft hash or size mismatch: $name"
+            }
+            if ($name -eq 'AppShelf.exe' -and $file.VersionInfo.ProductVersion -ne $tag) {
+              throw 'Unexpected Windows EXE product version.'
+            }
+            Write-Host "Verified $name $($file.Length) $digest"
+          }
+          $release = gh api "repos/$repo/releases/$id" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Draft recheck failed.' }
+          Verify-Release $release $true
+          $published = gh api --method PATCH "repos/$repo/releases/$id" -F draft=false -F prerelease=false -f make_latest=true | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the verified draft failed.' }
+          Verify-Release $published $false
+          $sha = gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha
+          if ($LASTEXITCODE -ne 0 -or $sha -ne $target) { throw 'Published tag mismatch.' }
+          $stable = gh api "repos/$repo/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -ne 0 -or $stable -ne '2.39.0') { throw 'New exact stable is not latest.' }
+          Write-Host "PASS exact verified Today stable published; tag $sha; latest verified."
+
+# Coordinated release authorization received after verification of both signed/checked drafts.
