@@ -33,6 +33,11 @@ $config.GetMethod('UseDataDirectory',$flags).Invoke($null,[object[]]@($Profile))
 function Call([string]$name,[object[]]$argList) {
     $methods=@($update.GetMethods($flags) | Where-Object {$_.Name -eq $name -and $_.GetParameters().Length -eq $argList.Count})
     if ($methods.Count -ne 1) { throw "Unexpected method: $name ($($methods.Count))" }
+    # PS 5.1 wraps objects returned by reflection and pipeline filters.
+    # Strip those wrappers before the .NET binder sees internal API types.
+    for ($i=0; $i -lt $argList.Count; $i++) {
+        if ($null -ne $argList[$i]) { $argList[$i] = $argList[$i].PSObject.BaseObject }
+    }
     return $methods[0].Invoke($null,$argList)
 }
 function Field($value,[string]$name) {
