@@ -21,6 +21,8 @@ public static partial class IndependentAudit
         Case("REM-001 A-T2 eight action columns and series operations", TodayActions);
         Case("REM-001 A-T3 / R-T2 snooze boundaries and quiet hours", TodayIntervals);
         Case("REM-001 A-T3 / R-T3 exact quiet move and collisions", TodayExactMove);
+        Case("REM-001 beta2 move today, tomorrow and later from both entry points", TodayMoveDates);
+        Case("REM-001 beta2 move collision, stale and invalid input", TodayMoveConflict);
         Case("REM-001 A-T4 / R-T5 equal deadlines, stale batch and selected day", TodayBatch);
         Case("REM-001 A-T4 / R-T5 past dayEnded batch and no partial skip", TodayPastBatch);
         Case("REM-001 A-T5 / R-T4 24 and 25 exceptions, migration and cursor pruning", TodayCapacity);
@@ -156,7 +158,10 @@ public static partial class IndependentAudit
                 string id = item.Repeat == "once" ? item.Id : ReminderStore.OccurrenceId(item, slot.Due);
                 var menu = SelectedDayPlanMenu(list, id);
                 menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
-                foreach (string action in new[] { "complete", "snooze", "move-today", "move", "skip", "details",
+                Assert(PlanMenuItem(menu, "move-today") == null &&
+                    menu.Items.OfType<MenuItem>().Count(x => Convert.ToString(x.Header).StartsWith("Перенести")) == 1 &&
+                    Object.Equals(PlanMenuItem(menu, "move").Header, "Перенести…"), "Expected one Move command for " + id);
+                foreach (string action in new[] { "complete", "snooze", "move", "skip", "details",
                     series ? "edit-series" : "edit", "favorite", "disable", "delete" })
                 {
                     var entry = PlanMenuItem(menu, action);
@@ -262,11 +267,11 @@ public static partial class IndependentAudit
                     Drain(); Click(Button(dialog, "Перенести"));
                 }
             };
-            PlanCommand(list, series.Title + " · 11:00", "move-today");
+            PlanCommand(list, series.Title + " · 11:00", "move");
             Assert(confirmations == 1 && File.ReadAllText(ReminderStore.FilePath) == before &&
                 doc.Reminders.Count == 1, "Cancel changed the quiet move");
             accept = true;
-            PlanCommand(list, series.Title + " · 11:00", "move-today");
+            PlanCommand(list, series.Title + " · 11:00", "move");
             var child = doc.Reminders.Single(x => x.Id == id);
             Assert(confirmations == 2 && child.Active && child.MovedByUser &&
                 child.DueLocal == ReminderStore.ToValue(exact), "Confirmed quiet time was shifted");
@@ -279,6 +284,103 @@ public static partial class IndependentAudit
                     DateTime.MinValue, true, later, false) &&
                 ((HashSet<string>)Get(owner, "_openReminderAlertIds")).SetEquals(new[] { id }) &&
                 Get(owner, "_reminderAlertWindow") != null, "Early completion removed another visible alert");
+        });
+    }
+
+    private static void TodayMoveDates()
+    {
+        WithTodayWindow(delegate(MainWindow owner)
+        {
+            var doc = Live(owner);
+            foreach (bool late in new[] { true, false })
+                foreach (int offset in new[] { 0, 1, 43 })
+                {
+                    var item = Item((late ? "late" : "upcoming") + offset, !late, "once", Now.AddHours(late ? -2 : 2));
+                    item.TaskCompleted = false;
+                    item.OnceDeliveryConsumed = late;
+                    doc.Reminders.Add(item);
+                }
+            var list = OpenToday(owner);
+            list.Width = 680; Drain();
+            foreach (var item in doc.Reminders.ToArray())
+            {
+                bool late = item.Id.StartsWith("late");
+                int offset = int.Parse(item.Id.Substring(late ? 4 : 8));
+                var target = Now.Date.AddDays(offset).AddHours(16).AddMinutes(37);
+                string original = item.DueLocal;
+                var others = doc.Reminders.Where(x => x != item).Select(x => x.Copy()).ToArray();
+                modal = delegate(Window picker)
+                {
+                    var day = Controls<DatePicker>(picker).Single();
+                    Assert(day.SelectedDate == Now.Date && day.IsVisible, "Move did not start on today");
+                    if (offset > 0) day.SelectedDate = target.Date;
+                    var time = Controls<ReminderTimePicker>(picker).Single();
+                    Controls<TextBox>(time).Single(x => x.Name == "ReminderHours").Text = "16";
+                    Controls<TextBox>(time).Single(x => x.Name == "ReminderMinutes").Text = "37";
+                    Click(Button(picker, "Перенести"));
+                };
+                if (late == (offset == 1)) Click(PlanControl<Button>(list, "move-today-button", item.Title));
+                else PlanCommand(list, item.Title, "move", "Перенести…");
+                Assert(item.DueLocal == ReminderStore.ToValue(target) && item.MovedByUser && item.Active &&
+                    item.OriginalDueLocal == original && doc.Reminders.Count == 6 &&
+                    others.All(x => x.SameState(doc.Reminders.Single(y => y.Id == x.Id))),
+                    "Incorrect move or another slot changed: " + item.Id);
+            }
+        });
+    }
+
+    private static void TodayMoveConflict()
+    {
+        WithTodayWindow(delegate(MainWindow owner)
+        {
+            var doc = Live(owner);
+            var first = Now.AddHours(1);
+            var series = Item("meeting", true, "hourly", first);
+            series.RepeatHours = 1;
+            doc.Reminders.Add(series);
+            var list = OpenToday(owner);
+            string before = File.ReadAllText(ReminderStore.FilePath);
+            string task = series.Title + " · 11:00";
+            modal = delegate(Window picker)
+            {
+                var input = Controls<DatePicker>(picker).Single();
+                var box = (TextBox)input.Template.FindName("PART_TextBox", input);
+                var time = Controls<ReminderTimePicker>(picker).Single();
+                time.SetTime(Now.AddMinutes(10).TimeOfDay);
+                box.Text = "11:30";
+                Click(Button(picker, "Перенести"));
+                Assert(picker.IsVisible, "Time-only date accepted");
+                box.Text = Now.ToString("d");
+                Controls<TextBox>(time).Single(x => x.Name == "ReminderHours").Text = "24";
+                Click(Button(picker, "Перенести"));
+                Assert(picker.IsVisible, "Invalid time accepted");
+                Click(Button(picker, "Отмена"));
+            };
+            PlanCommand(list, task, "move");
+            bool stale = true;
+            int warnings = 0;
+            modal = delegate(Window dialog)
+            {
+                if (dialog.Title.EndsWith("Подтверждение"))
+                {
+                    warnings++;
+                    Assert(Controls<TextBlock>(dialog).Any(x => x.Text.Contains("Пересечение") && x.Text.Contains("12:00")),
+                        "Missing exact collision warning");
+                    if (stale) series.Favorite = true;
+                    Click(Button(dialog, "Перенести"));
+                }
+                else SetMove(dialog, first.AddHours(1));
+            };
+            PlanCommand(list, task, "move");
+            Assert(warnings == 1 && series.Favorite && doc.Reminders.Count == 1 &&
+                File.ReadAllText(ReminderStore.FilePath) == before, "Stale confirmation wrote to storage");
+            series.Favorite = false;
+            stale = false;
+            PlanCommand(list, task, "move");
+            var id = ReminderStore.OccurrenceId(series, first);
+            Assert(warnings == 2 && doc.Reminders.Count == 2 && doc.Reminders.Single(x => x.Id == id).DueLocal ==
+                ReminderStore.ToValue(first.AddHours(1)) && OpenTodaySlots(doc).Count(x => x.Due == first.AddHours(1)) == 2 &&
+                series.Repeat == "hourly" && series.RepeatHours == 1, "Collision merged slots or changed the schedule");
         });
     }
 
@@ -482,13 +584,22 @@ public static partial class IndependentAudit
             Now = TodayDate.AddHours(23).AddMinutes(31);
             Call(owner, "UpdateReminderList"); Drain();
             var late = SelectedDayPlanMenu(list, last.Id);
-            Assert(PlanMenuItem(late, "snooze") == null && PlanMenuItem(late, "move-today") != null &&
+            Assert(PlanMenuItem(late, "snooze") == null && PlanMenuItem(late, "move-today") == null &&
                 PlanMenuItem(late, "move") != null, "At 23:31 only exact moves should remain");
             Now = TodayDate.AddHours(23).AddMinutes(59);
             Call(owner, "UpdateReminderList"); Drain();
             late = SelectedDayPlanMenu(list, last.Id);
             Assert(PlanMenuItem(late, "move-today") == null && PlanMenuItem(late, "move") != null,
-                "Impossible same-day move exposed in the last minute");
+                "Unified move unavailable in the last minute");
+            modal = delegate(Window picker)
+            {
+                Assert(Controls<DatePicker>(picker).Single().SelectedDate == Now.Date, "Silent midnight rollover");
+                Click(Button(picker, "Перенести"));
+                Assert(picker.IsVisible, "Accepted elapsed last minute");
+                SetMove(picker, Now.Date.AddDays(1).AddMinutes(7));
+            };
+            Click(PlanControl<Button>(list, "move-today-button", last.Title));
+            Assert(last.DueLocal == ReminderStore.ToValue(Now.Date.AddDays(1).AddMinutes(7)), "Midnight move failed");
         });
     }
 
@@ -552,6 +663,26 @@ public static partial class IndependentAudit
         });
     }
 
+    private static void MoveImage(Window list, string task, string path, string name, bool shortcut)
+    {
+        modal = delegate(Window picker)
+        {
+            Assert(Controls<DatePicker>(picker).Single().SelectedDate == Now.Date &&
+                Controls<ReminderTimePicker>(picker).Single().IsVisible, "Missing inline schedule");
+            picker.UpdateLayout();
+            var content = (FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)picker.Content);
+            Picture(content, picker.Background, path, name);
+            if (shortcut)
+            {
+                picker.Width = 340; Drain(); picker.UpdateLayout();
+                Picture(content, picker.Background, path, name + "-narrow");
+            }
+            Click(Button(picker, "Отмена"));
+        };
+        if (shortcut) Click(PlanControl<Button>(list, "move-today-button", task));
+        else PlanCommand(list, task, "move", "Перенести…");
+    }
+
     private static void TodayImages()
     {
         WithTodayWindow(delegate(MainWindow owner)
@@ -586,6 +717,7 @@ public static partial class IndependentAudit
             var menu = OpenPlanMenu(list, daily.Title);
             try { PictureReminderPopup(list, menu, path, "today-menu"); }
             finally { menu.IsOpen = false; Drain(); }
+            MoveImage(list, daily.Title, path, "today-move", true);
             list.Width = list.MinWidth; list.Height = list.MinHeight; Drain(); list.UpdateLayout();
             CheckPlanShortcuts(list, daily.Title, true);
             Picture(content, list.Background, path, "today-narrow");
@@ -598,7 +730,9 @@ public static partial class IndependentAudit
             menu = OpenPlanMenu(list, daily.Title);
             try { PictureReminderPopup(list, menu, path, "today-light-menu"); }
             finally { menu.IsOpen = false; Drain(); }
-            foreach (string name in new[] { "today-plan", "today-menu", "today-narrow", "today-light", "today-light-menu" })
+            MoveImage(list, daily.Title, path, "today-light-move", false);
+            foreach (string name in new[] { "today-plan", "today-menu", "today-narrow", "today-light", "today-light-menu",
+                "today-move", "today-move-narrow", "today-light-move" })
                 Assert(new FileInfo(Path.Combine(path, name + ".png")).Length > 1024, "Missing WPF screenshot: " + name);
         });
     }

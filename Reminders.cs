@@ -5325,13 +5325,6 @@ namespace AppShelf
             dialog.ShowDialog();
         }
 
-        private static bool CanMoveWithinDay(PlanSlot slot, DateTime now)
-        {
-            DateTime day = slot.Due.Date < now.Date ? now.Date : slot.Due.Date;
-            var last = day.AddHours(23).AddMinutes(59);
-            return last > now && (slot.Due != last || last.AddMinutes(-1) > now);
-        }
-
         private void RunPlanSeriesCommand(PlanSlot slot, Action<ReminderItem> command)
         {
             var current = PlanEditTarget(slot);
@@ -5379,13 +5372,10 @@ namespace AppShelf
                 if (HasPlanInterval(slot, now))
                     AddPlanMenuItem(menu, "snooze", UiLanguage.T("Отложить", "Snooze"),
                         delegate { OpenPlanSnooze(slot, more); });
-                if (today && CanMoveWithinDay(slot, now))
-                    AddPlanMenuItem(menu, "move-today", UiLanguage.T("Перенести сегодня", "Move today"),
-                        delegate { OpenMovePicker(slot.Expected, slot, true, false); });
-                AddPlanMenuItem(menu, "move", today ? UiLanguage.T("Перенести на другую дату", "Move to another date") :
+                AddPlanMenuItem(menu, "move", today ? UiLanguage.T("Перенести…", "Move…") :
                     recurring ? UiLanguage.T("Перенести это срабатывание", "Reschedule this occurrence")
                               : UiLanguage.T("Перенести напоминание", "Reschedule reminder"),
-                    delegate { OpenMovePicker(slot.Expected, slot, false, today); });
+                    delegate { OpenMovePicker(slot.Expected, slot, today); });
                 AddPlanMenuItem(menu, "skip", recurring
                     ? UiLanguage.T("Пропустить это срабатывание", "Skip this occurrence")
                     : UiLanguage.T("Пропустить напоминание", "Skip reminder"),
@@ -5574,11 +5564,11 @@ namespace AppShelf
                     Grid.SetColumn(skip, 4);
                     row.Children.Add(skip);
                 }
-                else if (CanMovePlanSlot(slot, now) && CanMoveWithinDay(slot, now))
+                else if (CanMovePlanSlot(slot, now))
                 {
-                    var move = ReminderPlanIcon("calendar-days", UiLanguage.T("Перенести сегодня: ", "Move today: ") +
+                    var move = ReminderPlanIcon("calendar-days", UiLanguage.T("Перенести… ", "Move… ") +
                         description, "move-today-button");
-                    move.Click += delegate { OpenMovePicker(slot.Expected, slot, true, false); };
+                    move.Click += delegate { OpenMovePicker(slot.Expected, slot, true); };
                     Grid.SetColumn(move, 4);
                     row.Children.Add(move);
                 }
@@ -6497,7 +6487,7 @@ namespace AppShelf
 
         private void ShowReminderMoveDialog(ReminderItem expected, PlanSlot slot)
         {
-            OpenMovePicker(expected, slot, false, false);
+            OpenMovePicker(expected, slot, false);
         }
 
         private string MoveWarning(PlanSlot slot, DateTime when)
@@ -6517,26 +6507,36 @@ namespace AppShelf
                 when.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture) + "?";
         }
 
-        private void OpenMovePicker(ReminderItem expected, PlanSlot slot, bool sameDay, bool differentDay)
+        private void OpenMovePicker(ReminderItem expected, PlanSlot slot, bool today)
         {
             if (!_remindersCanSave) return;
-            Window dialog = NewReminderWindow(UiLanguage.T("Перенести срабатывание", "Reschedule occurrence"), 440, sameDay ? 330 : 470);
+            string title = UiLanguage.T("Перенести срабатывание", "Reschedule occurrence");
+            bool dark = !today || _reminderListDark;
+            var palette = new CloudPalette(dark);
+            Window dialog;
+            if (today)
+            {
+                dialog = new Window { Title = "AppShelf — " + title, Width = 480, MinWidth = 320,
+                    SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    UseLayoutRounding = true };
+                FluentUi.PrepareWindow(dialog, dark, false);
+                FluentUi.StyleReminderInputs(dialog, dark);
+                dialog.Background = palette.Back;
+                dialog.Foreground = palette.Text;
+                dialog.SourceInitialized += delegate { FitReminderEditor(dialog); };
+            }
+            else dialog = NewReminderWindow(title, 440, 470);
             dialog.Owner = _remindersWindow ?? (Window)this;
-            StackPanel panel = new StackPanel { Margin = new Thickness(20) };
+            StackPanel panel = new StackPanel { Margin = new Thickness(today ? 16 : 20) };
             ScrollViewer moveScroll = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             FluentUi.StyleSettingsScroll(moveScroll);
             dialog.Content = moveScroll;
             DateTime now = DateTime.Now;
             DateTime initial = slot != null && slot.Due > now ? slot.Due : now.AddHours(1);
-            DateTime baseDate = slot != null && slot.Due.Date > now.Date ? slot.Due.Date : now.Date;
-            if (differentDay) initial = baseDate.AddDays(1).Add(initial.TimeOfDay);
-            if (sameDay)
-            {
-                initial = baseDate.Add(initial.TimeOfDay);
-                if (initial <= now) initial = baseDate.AddHours(23).AddMinutes(59);
-            }
-            TextBlock reminderName = Text(expected.Title, 14, WhiteBrush);
+            if (today && initial.Date != now.Date) initial = now.Date.AddMinutes(1439);
+            TextBlock reminderName = Text(expected.Title, 14, palette.Text);
+            if (today) reminderName.FontWeight = FontWeights.SemiBold;
             reminderName.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(reminderName);
             if (slot != null)
@@ -6544,7 +6544,7 @@ namespace AppShelf
                 TextBlock origin = Text((expected.Repeat != "once" || !String.IsNullOrEmpty(expected.ParentId)
                     ? UiLanguage.T("Только это срабатывание: ", "This occurrence only: ")
                     : UiLanguage.T("Исходное время: ", "Scheduled for: ")) +
-                    slot.Due.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture), 13, MutedBrush);
+                    slot.Due.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture), 13, palette.Secondary);
                 origin.TextWrapping = TextWrapping.Wrap;
                 panel.Children.Add(origin);
             }
@@ -6552,27 +6552,58 @@ namespace AppShelf
                 Language = System.Windows.Markup.XmlLanguage.GetLanguage(CultureInfo.CurrentCulture.IetfLanguageTag),
                 SelectedDate = initial.Date, SelectedDateFormat = DatePickerFormat.Short,
                 Margin = new Thickness(0, 12, 0, 10) };
-            if (!sameDay) panel.Children.Add(day);
-            else panel.Children.Add(Text(baseDate.ToString("d MMMM yyyy", CultureInfo.GetCultureInfo(UiLanguage.Current)), 13, MutedBrush));
-            ReminderTimePicker time = new ReminderTimePicker(initial) { Margin = new Thickness(0, 0, 0, 8) };
-            panel.Children.Add(time);
+            ReminderTimePicker time = new ReminderTimePicker(initial, palette) { Margin = new Thickness(0, 0, 0, 8) };
+            if (today)
+            {
+                var fields = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
+                var dateBox = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
+                var timeBox = new StackPanel();
+                string dateLabel = UiLanguage.T("Дата", "Date");
+                System.Windows.Automation.AutomationProperties.SetName(day, dateLabel);
+                dateBox.Children.Add(palette.Label(dateLabel, 12, palette.Secondary));
+                day.Margin = new Thickness(0, 4, 0, 8);
+                day.MinHeight = 38;
+                dateBox.Children.Add(day);
+                timeBox.Children.Add(palette.Label(UiLanguage.T("Время (ЧЧ:ММ)", "Time (HH:MM)"), 12, palette.Secondary));
+                time.Margin = day.Margin;
+                timeBox.Children.Add(time);
+                fields.Children.Add(dateBox);
+                fields.Children.Add(timeBox);
+                fields.SizeChanged += delegate
+                {
+                    double width = fields.ActualWidth;
+                    dateBox.Width = width < 322 ? Math.Max(0, width - 12) : (width - 12) * 0.55;
+                    timeBox.Width = width < 322 ? width : Math.Floor((width - 12) * 0.45);
+                };
+                panel.Children.Add(fields);
+            }
+            else
+            {
+                panel.Children.Add(day);
+                panel.Children.Add(time);
+            }
             string invalidMoveDate = null;
             day.SelectedDateChanged += delegate { invalidMoveDate = null; };
             day.DateValidationError += delegate(object sender, DatePickerDateValidationErrorEventArgs e)
             { e.ThrowException = false; invalidMoveDate = e.Text; };
-            if (!sameDay) panel.Children.Add(time.QuickChoices(day, delegate { return DateTime.Now; }, delegate { invalidMoveDate = null; }));
-            TextBlock validation = Text("", 12, MutedBrush);
+            if (today) GuardMoveDate(day, delegate(string value) { invalidMoveDate = value; });
+            panel.Children.Add(time.QuickChoices(day, delegate { return DateTime.Now; }, delegate { invalidMoveDate = null; },
+                today ? _config.ReminderQuickTimes : null));
+            TextBlock validation = Text("", 12, today ? palette.Wrong : MutedBrush);
             validation.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(validation);
-            Button save = ActionButton(UiLanguage.T("Перенести", "Reschedule"), true);
+            string moveLabel = UiLanguage.T("Перенести", "Reschedule");
+            Button save = today ? palette.Button("Move", moveLabel, true) : ActionButton(moveLabel, true);
             save.Margin = new Thickness(0, 12, 0, 0);
             save.Click += delegate
             {
-                DateTime date = baseDate;
+                DateTime date;
                 TimeSpan selected;
                 TextBox dateInput = day.Template == null ? null : day.Template.FindName("PART_TextBox", day) as TextBox;
                 string dateText = invalidMoveDate ?? (dateInput == null ? day.Text : dateInput.Text);
-                if ((!sameDay && !DateTime.TryParse(dateText, CultureInfo.CurrentCulture, DateTimeStyles.AllowWhiteSpaces, out date)) ||
+                bool validDate = today ? TryReminderDate(dateText, out date) :
+                    DateTime.TryParse(dateText, CultureInfo.CurrentCulture, DateTimeStyles.AllowWhiteSpaces, out date);
+                if (!validDate ||
                     !time.TryGetTime(out selected) || date.Date.Add(selected) <= DateTime.Now ||
                     TimeZoneInfo.Local.IsInvalidTime(date.Date.Add(selected)))
                 {
@@ -6580,10 +6611,9 @@ namespace AppShelf
                     return;
                 }
                 DateTime chosen = date.Date.Add(selected);
-                if ((differentDay && chosen.Date == baseDate) || (slot != null && chosen == slot.Due))
+                if (slot != null && chosen == slot.Due)
                 {
-                    validation.Text = differentDay ? UiLanguage.T("Выберите другую дату.", "Choose another date.") :
-                        UiLanguage.T("Выберите другое время.", "Choose another time.");
+                    validation.Text = UiLanguage.T("Выберите другое время.", "Choose another time.");
                     return;
                 }
                 if (slot != null && !CanMovePlanSlot(slot, DateTime.Now)) { validation.Text = ChangedTaskMessage(); return; }
@@ -6594,12 +6624,52 @@ namespace AppShelf
                     dialog.Close();
                 else validation.Text = ChangedTaskMessage();
             };
-            panel.Children.Add(save);
-            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
+            string cancelLabel = UiLanguage.T("Отмена", "Cancel");
+            Button cancel = today ? palette.Button("Cancel", cancelLabel, false) : ActionButton(cancelLabel, false);
             cancel.IsCancel = true;
             cancel.Click += delegate { dialog.Close(); };
-            panel.Children.Add(cancel);
+            if (today)
+            {
+                var actions = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 8, 0, 0) };
+                save.Margin = new Thickness(0, 0, 4, 0);
+                cancel.Margin = new Thickness(4, 0, 0, 0);
+                actions.Children.Add(save);
+                actions.Children.Add(cancel);
+                panel.Children.Add(actions);
+            }
+            else
+            {
+                panel.Children.Add(save);
+                panel.Children.Add(cancel);
+            }
             dialog.ShowDialog();
+        }
+
+        // DatePicker otherwise accepts time-only input or drops an invalid suffix on blur.
+        private static void GuardMoveDate(DatePicker day, Action<string> pending)
+        {
+            day.Loaded += delegate
+            {
+                var input = day.Template.FindName("PART_TextBox", day) as TextBox;
+                if (input == null) return;
+                Action guard = delegate
+                {
+                    DateTime date;
+                    string entered = input.Text;
+                    if (TryReminderDate(entered, out date) || String.IsNullOrWhiteSpace(entered)) return;
+                    var previous = day.SelectedDate;
+                    input.Text = previous.HasValue ? previous.Value.ToString("d") : "";
+                    pending(entered);
+                    day.Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (!day.IsLoaded || previous != day.SelectedDate) return;
+                        input.Text = entered;
+                        pending(null);
+                    }));
+                };
+                input.PreviewLostKeyboardFocus += delegate { guard(); };
+                input.PreviewKeyDown += delegate(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) guard(); };
+            };
         }
 
         private void EditReminder(ReminderItem existing)

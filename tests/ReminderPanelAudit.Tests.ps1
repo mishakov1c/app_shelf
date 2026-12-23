@@ -862,7 +862,7 @@ public static partial class IndependentAudit
 
             Call(w, "ShowRemindersWindow"); Drain();
             var list = (Window)Get(w, "_remindersWindow");
-            string onceMove = UiLanguage.T("Перенести на другую дату", "Move to another date");
+            string onceMove = UiLanguage.T("Перенести…", "Move…");
             string oneOccurrence = UiLanguage.T("Перенести это срабатывание", "Reschedule this occurrence");
             modal = delegate(Window dialog)
             {

@@ -157,7 +157,7 @@ jobs:
           }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
-          if ($env:GITHUB_REF_NAME -eq 'codex/rem001-today') {
+          if ($env:GITHUB_REF_NAME -in @('codex/rem001-today','codex/rem001-beta2')) {
             $env:APPSHELF_TODAY_IMAGES = Join-Path $env:RUNNER_TEMP 'rem001-today'
             $tests = @($tests | Sort-Object @{ Expression = {
               switch ($_.Name) {
@@ -337,7 +337,7 @@ jobs:
 
       - name: Upload actual Today WPF renders from an isolated synthetic profile
         if: >-
-          ${{ !cancelled() && github.ref_name == 'codex/rem001-today' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'codex/rem001-today' || github.ref_name == 'codex/rem001-beta2') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Today-WPF-${{ github.sha }}
