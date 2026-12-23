@@ -364,6 +364,12 @@ jobs:
                 !($peer.assets | Where-Object { $_.name -eq $peerAsset -and $_.size -gt 0 -and $_.state -eq 'uploaded' })) {
               throw 'PocketHub paired release metadata did not validate.'
             }
+            if ($version -eq '2.39.0-beta.1') {
+              $peerRef = Invoke-RestMethod -Uri ('https://api.github.com/repos/mishakov1c/PocketHub/git/ref/tags/' + $peerTag) -Headers @{ 'User-Agent' = 'AppShelf release workflow' }
+              if ($peerRef.object.sha -ne '1b5d21089bfa46c532392723b622a13065a70789') {
+                throw 'PocketHub public tag is not the pinned Today release candidate.'
+              }
+            }
             if ($version -eq '2.38.0-beta.1') {
               $peerRef = Invoke-RestMethod -Uri ('https://api.github.com/repos/mishakov1c/PocketHub/git/ref/tags/' + $peerTag) -Headers @{ 'User-Agent' = 'AppShelf release workflow' }
               if ($peerRef.object.sha -ne 'ca93979e5b6ab3fa7698719c54bdcaccab5d45b0') {
