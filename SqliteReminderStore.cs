@@ -4859,7 +4859,7 @@ namespace AppShelf
         internal sealed class ReminderSyncConflictDisplay
         {
             internal string Kind; // occurrence or series
-            internal string RecordId,RemoteObject,Title,Original,Device;
+            internal string RecordId,SeriesId,RemoteObject,Title,Original,Device;
             internal string LocalState,LocalEffective,RemoteState,RemoteEffective;
             internal string LocalChanged,RemoteChanged;
             internal string SeriesKind,SeriesLocalPayload,SeriesRemotePayload;
@@ -4916,6 +4916,7 @@ namespace AppShelf
                     }
                     result.Add(new ReminderSyncConflictDisplay {
                         Kind="occurrence",
+                        SeriesId=seriesId,
                         RecordId=row.RecordId,
                         RemoteObject=row.RemoteObject??"",
                         Title=title,
@@ -4958,6 +4959,7 @@ namespace AppShelf
                     }
                     result.Add(new ReminderSyncConflictDisplay {
                         Kind="series",
+                        SeriesId=row.RecordId,
                         RecordId=row.RecordId,
                         RemoteObject=row.RemoteObject??"",
                         Title=seriesTitle,

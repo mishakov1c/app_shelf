@@ -1813,6 +1813,10 @@ namespace AppShelf
         [DataMember(Name = "snoozeQuickMinutes", EmitDefaultValue = false)]
         public int[] SnoozeQuickMinutes = new int[] { 10, 30, 60 };
 
+        // A missing preference uses the built-in choices. An empty array hides the block.
+        [DataMember(Name = "reminderQuickTimes", EmitDefaultValue = false)]
+        public ReminderQuickTime[] ReminderQuickTimes;
+
         [DataMember(Name = "snoozeLastMinutes", EmitDefaultValue = false)]
         public int SnoozeLastMinutes = 10;
 
@@ -13547,8 +13551,14 @@ namespace AppShelf
             List<UIElement> soundItems = SettingsRange(originalSettings, soundsTitle, soundNote);
             soundItems.Remove(soundsTitle);
             soundItems.Remove(sounds);
+            var quickTimes = ReminderQuickTime.Read(_config.ReminderQuickTimes);
+            Button configureTimes = ActionButton(UiLanguage.T("Быстрый выбор времени напоминания…",
+                "Reminder time shortcuts…"), false);
+            configureTimes.Tag = "ReminderQuickTimes";
+            configureTimes.HorizontalAlignment = HorizontalAlignment.Left;
+            configureTimes.Click += delegate { ConfigureReminderTimes(dialog, quickTimes); };
             AddSettingsSection(accordionRows, "time", UiLanguage.T("Таймеры и напоминания", "Timers and reminders"),
-                new UIElement[] { pomodoro, countdown, soundsTitle, sounds, AdvancedSettings(soundItems, false) },
+                new UIElement[] { pomodoro, countdown, configureTimes, soundsTitle, sounds, AdvancedSettings(soundItems, false) },
                 sections, arrows, headers, toggleSection);
             AddSettingsSection(accordionRows, "sync", UiLanguage.T("Синхронизация", "Synchronization"),
                 new UIElement[] { SyncSettings(dialog) }, sections, arrows, headers, toggleSection);
@@ -13766,6 +13776,7 @@ namespace AppShelf
                 pending.SoundsEnabled = sounds.IsChecked == true;
                 pending.PomodoroSoundEnabled = pomodoroSound.IsChecked == true;
                 pending.RemindersSoundEnabled = reminderSound.IsChecked == true;
+                pending.ReminderQuickTimes = quickTimes.ToArray();
                 pending.CountdownSoundEnabled = countdownSound.IsChecked == true;
                 pending.PomodoroSoundProfile = (string)((ComboBoxItem)pomodoroProfile.SelectedItem).Tag;
                 pending.ReminderSoundProfile = (string)((ComboBoxItem)reminderProfile.SelectedItem).Tag;

@@ -1331,7 +1331,7 @@ public static partial class IndependentAudit
                 HasTitle(list, created.Title), "The new reminder was not saved on the selected date");
             modal = delegate(Window editor)
             {
-                Assert(editor.Title.EndsWith(UiLanguage.T("Редактировать серию", "Edit series")) &&
+                Assert(editor.Title.EndsWith(UiLanguage.T("Редактирование серии", "Edit series")) &&
                     Controls<DatePicker>(editor).Find(p => p.Name == "ReminderDate").SelectedDate == day &&
                     (string)((ComboBoxItem)Controls<ComboBox>(editor).Find(b => b.Name == "ReminderRepeat").SelectedItem).Tag == "daily",
                     "Edit series opened the selected occurrence instead of the entire rule");
@@ -1340,7 +1340,7 @@ public static partial class IndependentAudit
             PlanCommand(list, series.Title, "edit-series", UiLanguage.T("Редактировать серию", "Edit series"));
             modal = delegate(Window editor)
             {
-                Assert(editor.Title.EndsWith(UiLanguage.T("Изменить напоминание", "Edit reminder")) &&
+                Assert(editor.Title.EndsWith(UiLanguage.T("Редактирование", "Edit reminder")) &&
                     Controls<DatePicker>(editor).Find(p => p.Name == "ReminderDate").SelectedDate == tuesday,
                     "One-off opened a series editor");
                 Click(Button(editor, UiLanguage.T("Отмена", "Cancel")));

@@ -2813,14 +2813,16 @@ namespace AppShelf
 
         private static ResourceDictionary _reminderInputs;
         private static string _reminderInputsLocale;
+        private static bool _reminderInputsDark;
 
-        public static void StyleReminderInputs(Window window)
+        public static void StyleReminderInputs(Window window, bool dark = true)
         {
-            if (_reminderInputs == null || _reminderInputsLocale != UiLanguage.Current)
+            if (_reminderInputs == null || _reminderInputsLocale != UiLanguage.Current || _reminderInputsDark != dark)
             {
                 _reminderInputsLocale = UiLanguage.Current;
+                _reminderInputsDark = dark;
                 // Scoped to reminder windows: keep the standard controls and their PART contracts.
-                _reminderInputs = (ResourceDictionary)XamlReader.Parse(@"
+                string markup = @"
 <ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
  xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
  xmlns:p='clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework'>
@@ -2907,7 +2909,7 @@ namespace AppShelf
   <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='DatePicker'>
    <Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='1' CornerRadius='8'>
     <DockPanel>
-     <Button x:Name='PART_Button' Content='&#x25A6;' AutomationProperties.Name='__APPSHELF_OPEN_CALENDAR__' ToolTip='__APPSHELF_OPEN_CALENDAR__ (Alt+↓)' DockPanel.Dock='Right' Width='30' Margin='0,2,2,2' MinHeight='0' Padding='0' Focusable='False'/>
+     <Button x:Name='PART_Button' Content='&#x25A6;' Background='Transparent' BorderBrush='Transparent' Foreground='{TemplateBinding Foreground}' AutomationProperties.Name='__APPSHELF_OPEN_CALENDAR__' ToolTip='__APPSHELF_OPEN_CALENDAR__ (Alt+↓)' DockPanel.Dock='Right' Width='30' Margin='0,2,2,2' MinHeight='0' Padding='0' Focusable='False'/>
      <Popup x:Name='PART_Popup' Placement='Bottom' PlacementTarget='{Binding RelativeSource={RelativeSource TemplatedParent}}' StaysOpen='False' AllowsTransparency='True'/>
      <p:DatePickerTextBox x:Name='PART_TextBox' Background='Transparent' Foreground='{TemplateBinding Foreground}' BorderThickness='0' Padding='8,4' VerticalContentAlignment='Center'/>
     </DockPanel>
@@ -2942,7 +2944,17 @@ namespace AppShelf
     </Popup>
    </Grid></ControlTemplate></Setter.Value></Setter>
  </Style>
-</ResourceDictionary>".Replace("__APPSHELF_OPEN_CALENDAR__", UiLanguage.T("Открыть календарь", "Open calendar")));
+</ResourceDictionary>".Replace("__APPSHELF_OPEN_CALENDAR__", UiLanguage.T("Открыть календарь", "Open calendar"));
+                if (!dark)
+                {
+                    // The popup windows do not inherit the owner's colours.
+                    var colors = new MainWindow.CloudPalette(false);
+                    markup = markup.Replace("#192334", colors.Surface.ToString()).Replace("#34445B", colors.Line.ToString())
+                        .Replace("#F4F7FD", colors.Text.ToString()).Replace("#AABAD0", colors.Secondary.ToString())
+                        .Replace("#30415C", colors.Hover.ToString()).Replace("#88B8FF", colors.Accent.ToString())
+                        .Replace("#0E1420", colors.AccentText.ToString());
+                }
+                _reminderInputs = (ResourceDictionary)XamlReader.Parse(markup);
             }
             window.Resources.MergedDictionaries.Add(_reminderInputs);
             Style dateText = new Style(typeof(DatePickerTextBox), TextBoxStyle());

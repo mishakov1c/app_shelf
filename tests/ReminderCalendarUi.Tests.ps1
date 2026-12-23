@@ -35,6 +35,8 @@ try {
             $text = $text.Replace($anchor, 'Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "AppShelf"')
         }
         if ($file -eq 'Reminders.cs') {
+            $text = $text.Replace('bool dark = CloudDarkTheme(); // Reminder editor', 'bool dark = ReminderUiTests.Dark;')
+            $text = $text.Replace('return dialog.ShowDialog() == true;', 'return ReminderUiTests.ConfirmDiscard();')
             $text = $text.Replace('DateTime.Now', 'ReminderUiTests.Now')
             $text = $text.Replace('            dialog.ShowDialog();', '            ReminderUiTests.Drive(dialog);')
             $pattern = 'MessageBox.Show\(this, UiLanguage\.T\("[^"\r\n]*\\n", "[^"\r\n]*\\n"\) \+ error.Message,\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
@@ -69,6 +71,10 @@ using Calendar = System.Windows.Controls.Calendar;
 public static class ReminderUiTests
 {
     public static DateTime Now = new DateTime(2030,1,31,18,0,0);
+    public static bool Dark = true;
+    private static int discardPrompts;
+    private static bool discard;
+    public static bool ConfirmDiscard() { discardPrompts++; return discard; }
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static int passed, failed, errors, validation;
     private static Action<Window> editor;
@@ -108,7 +114,10 @@ public static class ReminderUiTests
         dialog.Show(); Drain();
         if(!loggedDpi){PresentationSource source=PresentationSource.FromVisual(dialog);if(source!=null&&source.CompositionTarget!=null){Console.WriteLine("Native WPF device scale="+source.CompositionTarget.TransformToDevice.M11.ToString(CultureInfo.InvariantCulture));loggedDpi=true;}}
         try { editor(dialog); }
-        finally { dialog.Close(); Drain(); }
+        finally {
+            if (dialog.IsVisible) Click(Button(dialog,"Отмена"));
+            dialog.Close(); Drain();
+        }
     }
     private static MainWindow Open(bool clear = true)
     {
@@ -276,7 +285,7 @@ public static class ReminderUiTests
         foreach(double s in new double[]{1,1.25,1.5}){double scale=s;Case("rendered editor layout scale "+s,delegate{Layout(scale);});}
         Case("reminder editor uses dark compact vertical scrollbar",delegate{
             MainWindow w=Open();try{Edit(w,null,delegate(Window d){
-                d.Width=d.MinWidth;d.Height=d.MinHeight;d.UpdateLayout();Drain();
+                d.SizeToContent=SizeToContent.Manual;d.Width=d.MinWidth;d.Height=d.MinHeight;d.UpdateLayout();Drain();
                 List<ScrollViewer> viewers=Controls<ScrollViewer>(d);
                 Assert(viewers.Count==1,"Reminder editor scroll viewer missing");
                 ScrollViewer scroll=viewers[0];scroll.ApplyTemplate();scroll.UpdateLayout();Drain();
@@ -400,7 +409,12 @@ public static class ReminderUiTests
                 Paste(hours,"08:45");Assert(Time(d).Text=="08:45","Full time paste did not update both fields");
                 Paste(minutes,"24:00");Assert(Time(d).Text=="08:45","Invalid full time paste changed fields");
                 MouseWheelEventArgs wheel=new MouseWheelEventArgs(Mouse.PrimaryDevice,0,120){RoutedEvent=UIElement.PreviewMouseWheelEvent};
+                d.Activate(); hours.Focus(); Keyboard.Focus(hours);
+                minutes.RaiseEvent(wheel);Assert(!wheel.Handled&&Time(d).Text=="08:45","Wheel changed an unfocused part");
+                minutes.Focus();Keyboard.Focus(minutes);
+                wheel=new MouseWheelEventArgs(Mouse.PrimaryDevice,0,120){RoutedEvent=UIElement.PreviewMouseWheelEvent};
                 minutes.RaiseEvent(wheel);Assert(wheel.Handled&&Time(d).Text=="08:46","Mouse wheel did not step minutes");
+                hours.Focus();Keyboard.Focus(hours);
                 hours.Text="23";wheel=new MouseWheelEventArgs(Mouse.PrimaryDevice,0,120){RoutedEvent=UIElement.PreviewMouseWheelEvent};
                 hours.RaiseEvent(wheel);Assert(Time(d).Text=="23:46"&&Controls<DatePicker>(d)[0].SelectedDate==date,"Wheel crossed hours bound or changed date");
                 Click(Button(d,"Сохранить"));
@@ -439,6 +453,154 @@ public static class ReminderUiTests
         });
         Case("mouse arrow focuses its own numeric field for keyboard continuation",delegate{
             MainWindow w=Open();try{Edit(w,null,delegate(Window d){d.Activate();TextBox hours=Named<TextBox>(d,"ReminderHours"),minutes=Named<TextBox>(d,"ReminderMinutes");minutes.Focus();Keyboard.Focus(minutes);Click(Named<Button>(d,"ReminderHoursUp"));Assert(hours.IsKeyboardFocused,"Clicked spinner did not focus hours");ArrowKey(hours,Key.Up);Assert(hours.Text=="20"&&minutes.Text=="30","Keyboard continuation affected wrong field");});}finally{w.Close();}
+        });
+        Case("REM-001: local quick choices, absence, order and empty array roundtrip", delegate {
+            var defaults = ReminderQuickTime.Read(null);
+            Assert(defaults.Count==10 && defaults[0].Minutes==480 && defaults[5].Minutes==1320 &&
+                defaults[6].Minutes==15 && defaults[9].Kind=="tomorrow","Standard shortcuts changed");
+            var custom = new[] { new ReminderQuickTime {Kind="after",Minutes=120},
+                new ReminderQuickTime {Kind="at",Minutes=485},new ReminderQuickTime {Kind="tomorrow",Minutes=485} };
+            Assert(ReminderQuickTime.Read(new[] {custom[0], custom[0], custom[1], custom[2]}).Count==3,
+                "Equal choices must collapse but distinct kinds must survive");
+            string warning;bool safe;
+            ConfigStore.Save(new AppConfig { ReminderQuickTimes=custom });
+            var saved=ConfigStore.Load(out warning,out safe).ReminderQuickTimes;
+            Assert(safe && saved.Length==3 && saved[0].Kind=="after" && saved[1].Label=="08:05" &&
+                saved[2].Kind=="tomorrow","Custom times did not round-trip");
+            var picker=new ReminderTimePicker(Now);
+            var day=new DatePicker {SelectedDate=Now.Date.AddDays(9)};
+            var block=picker.QuickChoices(day,delegate{return Now;},null,saved);
+            var choices=Controls<Button>(block); TimeSpan clock;
+            Assert(choices.Count==3,"Unexpected shortcuts");
+            Click(choices[1]);Assert(day.SelectedDate==Now.Date.AddDays(9) && picker.TryReadTime(out clock) &&
+                clock==TimeSpan.FromMinutes(485),"Custom clock changed date");
+            Click(choices[0]);Click(choices[0]);
+            Assert(day.SelectedDate==Now.Date && picker.TryReadTime(out clock) &&
+                clock==Now.AddHours(2).TimeOfDay,"Repeated intervals accumulated");
+            Click(choices[2]);Assert(day.SelectedDate==Now.Date.AddDays(1) && picker.TryReadTime(out clock) &&
+                clock==TimeSpan.FromMinutes(485),"Custom tomorrow ignored current day");
+            ConfigStore.Save(new AppConfig { ReminderQuickTimes=new ReminderQuickTime[0] });
+            saved=ConfigStore.Load(out warning,out safe).ReminderQuickTimes;
+            Assert(safe && saved.Length==0 && picker.QuickChoices(day,delegate{return Now;},null,saved).Visibility==Visibility.Collapsed,
+                "Explicit empty shortcuts reverted to defaults or left an empty heading");
+        });
+        Case("REM-001: opening defaults, light theme and discard protection",delegate{
+            MainWindow w=Open();Dark=false;
+            try {
+                int prompts=discardPrompts;
+                Edit(w,null,delegate(Window d) {
+                    Assert(Math.Abs(d.Width-480)<0.01 && d.Background.ToString()==new MainWindow.CloudPalette(false).Back.ToString(),
+                        "Light editor or width mismatch");
+                    Assert(!Controls<CheckBox>(d).Exists(x=>x.Name=="ReminderActive" && x.IsVisible),
+                        "Activity switch visible on creation");
+                    d.Close();Drain();
+                    Assert(!d.IsVisible && discardPrompts==prompts,"Unchanged form asked for confirmation");
+                });
+                Edit(w,null,delegate(Window d) {
+                    Title(d).Text="Unsaved";
+                    d.Close();Drain();
+                    Assert(d.IsVisible && discardPrompts==prompts+1 && Title(d).Text=="Unsaved","Declining discard lost input");
+                    discard=true;d.Close();Drain();
+                    Assert(!d.IsVisible && discardPrompts==prompts+2 && Load().Reminders.Count==0,"Discard saved draft");
+                });
+            } finally { Dark=true;discard=false;w.Close(); }
+        });
+        Case("REM-001: explicit today near midnight",delegate{
+            DateTime before=Now; MainWindow w=Open();
+            try {
+                Now=Now.Date.AddHours(23).AddMinutes(45);
+                Edit(w,null,delegate(Window d) {
+                    Assert(Time(d).Text=="00:15" && Controls<DatePicker>(d)[0].SelectedDate==Now.Date.AddDays(1),
+                        "Ordinary creation lost midnight rollover");
+                });
+                editor=delegate(Window d) {
+                    Assert(Time(d).Text=="23:59" && Controls<DatePicker>(d)[0].SelectedDate==Now.Date,
+                        "Explicit today silently moved");
+                };
+                Call(w,"EditReminderAt",null,Now.Date,false);
+                Now=Now.AddMinutes(14);
+                editor=delegate(Window d) {
+                    Title(d).Text="Late";Click(Button(d,"Сохранить"));
+                    Assert(d.IsVisible && InvalidVisible(d) && Controls<DatePicker>(d)[0].SelectedDate==Now.Date,
+                        "At 23:59 today must require a new date");
+                };
+                Call(w,"EditReminderAt",null,Now.Date,false);
+            } finally {Now=before;w.Close();}
+        });
+        Case("REM-001: hourly defaults, preview, phase, hidden draft and no valid slots",delegate{
+            DateTime before=Now;Now=new DateTime(2026,12,24,10,0,0);
+            MainWindow w=Open();
+            try{
+                Edit(w,null,delegate(Window d) {
+                    double height=d.ActualHeight;
+                    Fill(d,"hourly",Now.Date.AddHours(23));Drain();
+                    var quiet=Named<CheckBox>(d,"ReminderQuietEnabled");
+                    var interval=Named<ComboBox>(d,"ReminderRepeatHours");
+                    var start=Named<ComboBox>(d,"ReminderQuietStart");
+                    var end=Named<ComboBox>(d,"ReminderQuietEnd");
+                    var first=Named<TextBlock>(d,"ReminderFirstDue");
+                    Assert(!start.IsVisible && !end.IsVisible && quiet.IsChecked==false &&
+                        interval.SelectedIndex==0 && interval.Items.Count==24 && !first.IsVisible,"Hourly defaults changed");
+                    quiet.IsChecked=true;Drain();
+                    Assert(start.IsVisible && end.IsVisible && start.SelectedIndex==22 && end.SelectedIndex==9 &&
+                        first.IsVisible && first.Text.Contains("09:00") && d.ActualHeight>height,"First allowed time was not shown");
+                    interval.SelectedIndex=2;Drain();
+                    Assert(first.Text.Contains("11:00"),"Quiet hours changed phase");
+                    interval.SelectedIndex=23;Click(Button(d,"Сохранить"));
+                    Assert(d.IsVisible && InvalidVisible(d),"Accepted schedule without allowed occurrences");
+                    interval.SelectedIndex=0;start.SelectedIndex=12;end.SelectedIndex=12;Click(Button(d,"Сохранить"));
+                    Assert(d.IsVisible && InvalidVisible(d),"Accepted equal quiet hours");
+                    end.SelectedIndex=14;Fill(d,"once",Now.Date.AddHours(12));Drain();
+                    Assert(!start.IsVisible && !first.IsVisible,"Inactive quiet settings leaked");
+                    Fill(d,"hourly",Now.Date.AddHours(12));Drain();
+                    Assert(start.SelectedIndex==12 && end.SelectedIndex==14 && first.Text.Contains("14:00"),
+                        "Daytime range or draft lost");
+                    Click(Button(d,"Сохранить"));
+                });
+                Due(Load().Reminders[0],Now.Date.AddHours(14));
+            }finally{w.Close();Now=before;}
+        });
+        Case("REM-001: manual weekdays survive date and mode changes",delegate{
+            MainWindow w=Open();
+            try{
+                DateTime thursday=new DateTime(2030,2,7,10,30,0);
+                Edit(w,null,delegate(Window d){
+                    Fill(d,"custom_weekdays",thursday);Drain();
+                    var day=Named<CheckBox>(d,"ReminderWeekday3");
+                    Assert(day.IsChecked==true,"Selected weekday not initialized from date");
+                    day.IsChecked=false;Click(Button(d,"Сохранить"));
+                    Assert(d.IsVisible && InvalidVisible(d),"Empty weekdays accepted");
+                    foreach(int i in new[]{0,2,4}) Named<CheckBox>(d,"ReminderWeekday"+i).IsChecked=true;
+                    Fill(d,"daily",thursday.AddDays(3));
+                    Fill(d,"custom_weekdays",thursday);Drain();
+                    var first=Named<TextBlock>(d,"ReminderFirstDue");
+                    Assert(day.IsChecked==false && first.IsVisible && first.Text.Contains("10:30"),"Manual weekdays overwritten");
+                    Click(Button(d,"Сохранить"));
+                });
+                var saved=Load().Reminders[0];
+                Assert(saved.RepeatWeekdays==21,"Weekday mask mismatch");Due(saved,thursday.AddDays(1));
+            }finally{w.Close();}
+        });
+        Case("REM-001: rename overdue and re-enable only with a future due",delegate{
+            MainWindow w=Open();
+            try{
+            var item=Item("once",Now.AddDays(-3));item.Active=false;item.ExplicitlyActive=false;item.TaskCompleted=false;
+                Live(w).Reminders.Add(item);ReminderStore.Save(Live(w));
+                string id=item.Id;
+                Edit(w,item,delegate(Window d){ Title(d).Text=new string('я',200);Click(Button(d,"Сохранить")); });
+                Assert(!item.Active && item.Title.Length==200,"Overdue rename failed or reactivated");Due(item,Now.AddDays(-3));
+                Edit(w,item,delegate(Window d){
+                    Named<CheckBox>(d,"ReminderActive").IsChecked=true;Drain();
+                    var save=Button(d,"Сохранить");
+                    Assert(!save.IsEnabled && !item.Active && Controls<TextBlock>(d).FindAll(t=>t.IsVisible &&
+                        t.Text=="Для включения укажите новый срок").Count==1,"Missing or duplicate deadline prompt");
+                    Click(Named<Button>(d,"QuickAfter30"));
+                    Assert(save.IsEnabled && !item.Active,"Valid draft changed live activity or remained blocked");
+                    Click(save);
+                });
+                var saved=Load().Reminders[0];
+                Assert(saved.Id==id && saved.Active,"Re-enable changed identity or remained disabled");Due(saved,Now.AddMinutes(30));
+            }finally{w.Close();}
         });
         Console.WriteLine("Reminder calendar/UI scenarios passed="+passed+"; failed="+failed);
         app.Shutdown();if(failed!=0)throw new Exception("Reminder calendar/UI failures: "+failed);

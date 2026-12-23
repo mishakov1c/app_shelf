@@ -1431,24 +1431,144 @@ namespace AppShelf
     }
 
     // Two independent bounded numeric fields; all edits stay in the editor until Save succeeds.
+    [DataContract]
+    public sealed class ReminderQuickTime
+    {
+        [DataMember(Name = "kind")] public string Kind;
+        [DataMember(Name = "minutes")] public int Minutes;
+
+        internal bool Valid
+        {
+            get { return Kind == "after" ? Minutes > 0 :
+                (Kind == "at" || Kind == "tomorrow") && Minutes >= 0 && Minutes < 1440; }
+        }
+
+        internal string Label
+        {
+            get
+            {
+                if (Kind == "after")
+                {
+                    if (Minutes == 60) return UiLanguage.T("+1 час", "+1 hour");
+                    return Minutes % 60 == 0 ? "+" + (Minutes / 60) + UiLanguage.T(" ч", " h") :
+                        "+" + Minutes + UiLanguage.T(" мин", " min");
+                }
+                return (Kind == "tomorrow" ? UiLanguage.T("Завтра ", "Tomorrow ") : "") +
+                    TimeSpan.FromMinutes(Minutes).ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+            }
+        }
+
+        internal static List<ReminderQuickTime> Read(ReminderQuickTime[] stored)
+        {
+            var list = new List<ReminderQuickTime>();
+            if (stored == null)
+            {
+                foreach (int hour in new[] { 8, 9, 12, 18, 20, 22 })
+                    list.Add(new ReminderQuickTime { Kind = "at", Minutes = 60 * hour });
+                foreach (int minutes in new[] { 15, 30, 60 })
+                    list.Add(new ReminderQuickTime { Kind = "after", Minutes = minutes });
+                list.Add(new ReminderQuickTime { Kind = "tomorrow", Minutes = 540 });
+                return list;
+            }
+            var seen = new HashSet<string>();
+            foreach (var item in stored)
+                if (item != null && item.Valid && seen.Add(item.Kind + ":" + item.Minutes))
+                    list.Add(item);
+            return list;
+        }
+    }
+
     internal sealed class ReminderTimePicker : Grid
     {
         private readonly TextBox _hours;
         private readonly TextBox _minutes;
 
-        public ReminderTimePicker(DateTime value)
+        private readonly MainWindow.CloudPalette _theme;
+
+        public ReminderTimePicker(DateTime value) : this(value, new MainWindow.CloudPalette(true)) { }
+
+        internal ReminderTimePicker(DateTime value, MainWindow.CloudPalette theme)
         {
+            _theme = theme;
             Name = "ReminderTime";
-            MinWidth = 112;
+            MinWidth = 138;
             MinHeight = 36;
             ColumnDefinitions.Add(new ColumnDefinition());
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
             ColumnDefinitions.Add(new ColumnDefinition());
+            ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
             _hours = AddPart("ReminderHours", UiLanguage.T("Часы (00–23)", "Hours (00–23)"), value.Hour, 23, 0);
-            TextBlock separator = new TextBlock { Text = ":", Foreground = FluentUi.Foreground,
+            TextBlock separator = new TextBlock { Text = ":", Foreground = theme.Text,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             SetColumn(separator, 1); Children.Add(separator);
             _minutes = AddPart("ReminderMinutes", UiLanguage.T("Минуты (00–59), шаг 1 минута", "Minutes (00–59), 1-minute step"), value.Minute, 59, 2);
+            string pick = UiLanguage.T("Выбрать время", "Choose time");
+            Button clock = theme.Button("PickClock", pick, false, true);
+            clock.Name = "ReminderClock";
+            clock.MinWidth = 0;
+            clock.Margin = new Thickness(2, 0, 0, 0);
+            clock.Padding = new Thickness(1);
+            clock.ToolTip = pick;
+            clock.Content = LucideIcons.Icon("clock", 16, theme.Secondary);
+            clock.Click += delegate { ShowClock(clock); };
+            SetColumn(clock, 3);
+            Children.Add(clock);
+        }
+
+        private ListBox ClockColumn(StackPanel container, string label, int count, int selected)
+        {
+            var column = new StackPanel { Margin = new Thickness(3) };
+            column.Children.Add(_theme.Label(label, 12, _theme.Secondary));
+            var list = new ListBox { Width = 88, MaxHeight = 172, Background = _theme.Input,
+                Foreground = _theme.Text, BorderBrush = _theme.Line, Margin = new Thickness(0, 4, 0, 6) };
+            list.Resources[SystemColors.HighlightBrushKey] = _theme.Accent;
+            list.Resources[SystemColors.HighlightTextBrushKey] = _theme.AccentText;
+            System.Windows.Automation.AutomationProperties.SetName(list, label);
+            for (int i = 0; i < count; i++) list.Items.Add(i.ToString("D2", CultureInfo.InvariantCulture));
+            list.SelectedIndex = selected;
+            list.Loaded += delegate { list.ScrollIntoView(list.SelectedItem); };
+            column.Children.Add(list);
+            container.Children.Add(column);
+            return list;
+        }
+
+        private void ShowClock(Button anchor)
+        {
+            TimeSpan current;
+            TryReadTime(out current);
+            var body = new StackPanel();
+            var columns = new StackPanel { Orientation = Orientation.Horizontal };
+            body.Children.Add(columns);
+            ListBox hours = ClockColumn(columns, UiLanguage.T("Часы", "Hours"), 24, current.Hours);
+            ListBox minutes = ClockColumn(columns, UiLanguage.T("Минуты", "Minutes"), 60, current.Minutes);
+            var actions = new StackPanel { Orientation = Orientation.Horizontal };
+            Button ok = _theme.Button("ClockDone", UiLanguage.T("Готово", "Done"), true);
+            Button cancel = _theme.Button("ClockCancel", UiLanguage.T("Отмена", "Cancel"), false);
+            actions.Children.Add(ok);
+            actions.Children.Add(cancel);
+            body.Children.Add(actions);
+            var popup = new System.Windows.Controls.Primitives.Popup {
+                PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+                StaysOpen = false, AllowsTransparency = true,
+                Child = new Border { Child = body, Padding = new Thickness(10), CornerRadius = new CornerRadius(8),
+                    Background = _theme.Back, BorderBrush = _theme.Line, BorderThickness = new Thickness(1) } };
+            KeyboardNavigation.SetTabNavigation(body, KeyboardNavigationMode.Cycle);
+            Action accept = delegate
+            {
+                if (hours.SelectedIndex < 0 || minutes.SelectedIndex < 0) return;
+                SetTime(new TimeSpan(hours.SelectedIndex, minutes.SelectedIndex, 0));
+                popup.IsOpen = false;
+            };
+            ok.Click += delegate { accept(); };
+            cancel.Click += delegate { popup.IsOpen = false; };
+            body.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape) { e.Handled = true; popup.IsOpen = false; }
+                if (e.Key == Key.Enter && !(e.OriginalSource is Button)) { e.Handled = true; accept(); }
+            };
+            popup.Opened += delegate { hours.Focus(); };
+            popup.Closed += delegate { if (body.IsKeyboardFocusWithin) anchor.Focus(); };
+            popup.IsOpen = true;
         }
 
         public void SetTime(TimeSpan value)
@@ -1469,33 +1589,50 @@ namespace AppShelf
 
         // Fixed clock choices keep the selected date. Relative choices explicitly
         // set both date and clock, including a rollover at midnight.
-        internal FrameworkElement QuickChoices(DatePicker date, Func<DateTime> now, Action dateReplaced)
+        internal FrameworkElement QuickChoices(DatePicker date, Func<DateTime> now, Action dateReplaced,
+            ReminderQuickTime[] stored = null)
         {
-            StackPanel panel = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var choices = ReminderQuickTime.Read(stored);
+            StackPanel panel = new StackPanel { Name = "ReminderQuickChoices", Margin = new Thickness(0, 0, 0, 6) };
+            if (choices.Count == 0) { panel.Visibility = Visibility.Collapsed; return panel; }
             panel.Children.Add(new TextBlock { Text = UiLanguage.T("Быстрый выбор времени", "Quick time"),
-                Foreground = FluentUi.Foreground, FontSize = 12, Margin = new Thickness(0, 0, 0, 4) });
-            WrapPanel clocks = new WrapPanel();
-            foreach (int hour in new int[] { 8, 9, 12, 18, 20, 22 })
+                Foreground = _theme.Secondary, FontSize = 12, Margin = new Thickness(0, 0, 0, 4) });
+            WrapPanel row = new WrapPanel();
+            panel.Children.Add(row);
+            int index = 0;
+            foreach (ReminderQuickTime choice in choices)
             {
-                int selected = hour;
-                Button button = QuickButton(hour.ToString("D2", CultureInfo.InvariantCulture) + ":00",
-                    "QuickTime" + hour.ToString(CultureInfo.InvariantCulture),
-                    delegate { SetTime(TimeSpan.FromHours(selected)); });
-                clocks.Children.Add(button);
+                // Keep the six standard clocks together even if more controls would fit.
+                if (index++ == 6 && choice.Kind != "at" && choices.GetRange(0, 6).TrueForAll(x => x.Kind == "at"))
+                {
+                    row = new WrapPanel();
+                    panel.Children.Add(row);
+                }
+                var selected = choice;
+                string name = choice.Kind == "at" ? "QuickTime" + (choice.Minutes / 60) +
+                    (choice.Minutes % 60 == 0 ? "" : "m" + (choice.Minutes % 60)) :
+                    choice.Kind == "after" ? "QuickAfter" + choice.Minutes :
+                    choice.Minutes == 540 ? "QuickTomorrow" : "QuickTomorrow" + choice.Minutes;
+                Button button = _theme.Button(name, choice.Label, false);
+                button.Name = name;
+                button.MinWidth = choice.Kind == "at" ? 66 : choice.Kind == "after" ? 81 : 128;
+                button.MinHeight = 28;
+                button.Margin = new Thickness(0, 0, 5, 5);
+                button.Padding = new Thickness(7, 3, 7, 3);
+                button.BorderBrush = Brushes.Transparent;
+                button.Click += delegate
+                {
+                    if (selected.Kind == "at") SetTime(TimeSpan.FromMinutes(selected.Minutes));
+                    else
+                    {
+                        DateTime current = now();
+                        DateTime target = selected.Kind == "after" ? current.AddMinutes(selected.Minutes) :
+                            current.Date.AddDays(1).AddMinutes(selected.Minutes);
+                        SetRelativeDate(date, target, dateReplaced);
+                    }
+                };
+                row.Children.Add(button);
             }
-            panel.Children.Add(clocks);
-            WrapPanel relative = new WrapPanel();
-            foreach (int minutes in new int[] { 15, 30, 60 })
-            {
-                int selected = minutes;
-                relative.Children.Add(QuickButton(minutes == 60 ? UiLanguage.T("+1 час", "+1 hour") :
-                    "+" + minutes.ToString(CultureInfo.InvariantCulture) + UiLanguage.T(" мин", " min"),
-                    "QuickAfter" + minutes.ToString(CultureInfo.InvariantCulture),
-                    delegate { SetRelativeDate(date, now().AddMinutes(selected), dateReplaced); }));
-            }
-            relative.Children.Add(QuickButton(UiLanguage.T("Завтра 09:00", "Tomorrow 09:00"), "QuickTomorrow",
-                delegate { SetRelativeDate(date, now().Date.AddDays(1).AddHours(9), dateReplaced); }));
-            panel.Children.Add(relative);
             return panel;
         }
 
@@ -1507,16 +1644,6 @@ namespace AppShelf
             if (dateReplaced != null) dateReplaced();
         }
 
-        private static Button QuickButton(string label, string name, Action click)
-        {
-            Button button = new Button { Name = name, Content = label,
-                Margin = new Thickness(0, 0, 5, 5), Padding = new Thickness(8, 3, 8, 3),
-                MinHeight = 27, MinWidth = 0, FontSize = 12 };
-            System.Windows.Automation.AutomationProperties.SetName(button, label);
-            button.Click += delegate { click(); };
-            return button;
-        }
-
         private static bool TryPart(string text, int maximum, out int value)
         {
             value = 0;
@@ -1524,14 +1651,37 @@ namespace AppShelf
                 Int32.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value <= maximum;
         }
 
-        public bool TryGetTime(out TimeSpan value)
+        internal bool TryReadTime(out TimeSpan value)
         {
             value = TimeSpan.Zero;
             int hour, minute;
             if (!TryPart(_hours.Text, 23, out hour) || !TryPart(_minutes.Text, 59, out minute)) return false;
-            _hours.Text = hour.ToString("D2", CultureInfo.InvariantCulture);
-            _minutes.Text = minute.ToString("D2", CultureInfo.InvariantCulture);
             value = new TimeSpan(hour, minute, 0);
+            return true;
+        }
+
+        internal void SetInputError(string message)
+        {
+            foreach (TextBox part in new[] { _hours, _minutes })
+            {
+                System.Windows.Automation.AutomationProperties.SetHelpText(part, message ?? "");
+                part.BorderBrush = String.IsNullOrEmpty(message) ? _theme.Line : _theme.Wrong;
+            }
+        }
+
+        internal void FocusInvalidPart()
+        {
+            int ignored;
+            TextBox target = TryPart(_hours.Text, 23, out ignored) && !TryPart(_minutes.Text, 59, out ignored)
+                ? _minutes : _hours;
+            target.Focus();
+            target.SelectAll();
+        }
+
+        public bool TryGetTime(out TimeSpan value)
+        {
+            if (!TryReadTime(out value)) return false;
+            SetTime(value);
             return true;
         }
 
@@ -1563,7 +1713,8 @@ namespace AppShelf
                 MinWidth = 0, MaxLength = 2, Padding = new Thickness(3, 4, 3, 4),
                 VerticalContentAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center,
                 ToolTip = label + UiLanguage.T(". Стрелки и колесо изменяют поле; можно вставить ЧЧ:ММ целиком. Границы не меняют дату.", ". Use arrows or wheel; paste HH:mm to set both fields. Limits do not change the date.") };
-            System.Windows.Automation.AutomationProperties.SetName(input, label);
+            _theme.StyleInput(input, label);
+            input.Padding = new Thickness(1, 5, 1, 5);
             SetRowSpan(input, 2); part.Children.Add(input);
             Button up = Arrow("▴", UiLanguage.T("Увеличить: ", "Increase: ") + label, delegate { Step(input, maximum, 1); });
             Button down = Arrow("▾", UiLanguage.T("Уменьшить: ", "Decrease: ") + label, delegate { Step(input, maximum, -1); });
@@ -1611,7 +1762,7 @@ namespace AppShelf
             input.PreviewMouseWheel += delegate(object sender, MouseWheelEventArgs e)
             {
                 int number;
-                if (e.Delta == 0 || !TryPart(input.Text, maximum, out number)) return;
+                if (!input.IsKeyboardFocused || e.Delta == 0 || !TryPart(input.Text, maximum, out number)) return;
                 Step(input, maximum, e.Delta > 0 ? 1 : -1);
                 e.Handled = true;
             };
@@ -1619,11 +1770,11 @@ namespace AppShelf
             return input;
         }
 
-        private static Button Arrow(string text, string label, Action action)
+        private Button Arrow(string text, string label, Action action)
         {
             Button button = new Button { Content = text, MinHeight = 0, MinWidth = 0, Padding = new Thickness(0),
-                FontSize = 10, Focusable = false, Background = FluentUi.SurfaceRaised, Foreground = FluentUi.Foreground,
-                BorderBrush = FluentUi.BorderColor, ToolTip = label, Template = FluentUi.ButtonTemplate(false, 3) };
+                FontSize = 10, Focusable = false, Background = _theme.Surface, Foreground = _theme.Text,
+                BorderBrush = _theme.Line, ToolTip = label, Template = FluentUi.ButtonTemplate(false, 3) };
             System.Windows.Automation.AutomationProperties.SetName(button, label);
             button.Click += delegate { action(); };
             return button;
@@ -3643,6 +3794,157 @@ namespace AppShelf
             };
             dialog.Show();
             dialog.Activate();
+        }
+
+        private static void ConfigureReminderTimes(Window owner, List<ReminderQuickTime> settings)
+        {
+            // Work on a second draft. Accepting this window still requires saving Settings.
+            var draft = new List<ReminderQuickTime>(settings);
+            Window choiceWindow = NewReminderWindow(UiLanguage.T("Быстрый выбор времени", "Quick times"), 448, 510);
+            choiceWindow.Owner = owner;
+            var panel = new StackPanel { Margin = new Thickness(18) };
+            choiceWindow.Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var list = new ListBox { Name = "QuickTimeList", Height = 216,
+                Background = TileBrush, Foreground = WhiteBrush, BorderBrush = StrokeBrush,
+                Margin = new Thickness(0, 0, 0, 10) };
+            System.Windows.Automation.AutomationProperties.SetName(list,
+                UiLanguage.T("Кнопки в редакторе", "Buttons in the editor"));
+            panel.Children.Add(list);
+            var tools = new WrapPanel();
+            Button add = ActionButton(UiLanguage.T("Добавить", "Add"), false);
+            Button edit = ActionButton(UiLanguage.T("Изменить", "Edit"), false);
+            Button remove = ActionButton(UiLanguage.T("Удалить", "Remove"), false);
+            Button up = ActionButton("↑", false);
+            Button down = ActionButton("↓", false);
+            up.ToolTip = UiLanguage.T("Переместить выше", "Move up");
+            down.ToolTip = UiLanguage.T("Переместить ниже", "Move down");
+            System.Windows.Automation.AutomationProperties.SetName(up, (string)up.ToolTip);
+            System.Windows.Automation.AutomationProperties.SetName(down, (string)down.ToolTip);
+            Button reset = ActionButton(UiLanguage.T("Восстановить стандартные", "Restore defaults"), false);
+            foreach (Button button in new[] { add, edit, remove, up, down, reset }) tools.Children.Add(button);
+            panel.Children.Add(tools);
+            TextBlock hint = Text(UiLanguage.T("Удалите все кнопки, чтобы скрыть быстрый выбор. Изменения применятся после сохранения настроек.",
+                "Remove all buttons to hide quick times. Changes take effect when you save settings."), 12, MutedBrush);
+            hint.TextWrapping = TextWrapping.Wrap;
+            hint.Margin = new Thickness(0, 6, 0, 14);
+            panel.Children.Add(hint);
+            var actions = new WrapPanel();
+            Button accept = ActionButton(UiLanguage.T("Готово", "Done"), true);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
+            cancel.IsCancel = true;
+            actions.Children.Add(accept);
+            actions.Children.Add(cancel);
+            panel.Children.Add(actions);
+            Action update = delegate
+            {
+                int i = list.SelectedIndex;
+                edit.IsEnabled = remove.IsEnabled = i >= 0;
+                up.IsEnabled = i > 0;
+                down.IsEnabled = i >= 0 && i + 1 < draft.Count;
+            };
+            Action<int> refresh = delegate(int index)
+            {
+                list.Items.Clear();
+                foreach (var choice in draft) list.Items.Add(choice.Label);
+                list.SelectedIndex = Math.Min(index, draft.Count - 1);
+                if (list.SelectedItem != null) list.ScrollIntoView(list.SelectedItem);
+                update();
+            };
+            Action<int> move = delegate(int step)
+            {
+                int i = list.SelectedIndex;
+                var choice = draft[i];
+                draft.RemoveAt(i);
+                draft.Insert(i + step, choice);
+                refresh(i + step);
+            };
+            up.Click += delegate { move(-1); };
+            down.Click += delegate { move(1); };
+            list.SelectionChanged += delegate { update(); };
+            add.Click += delegate
+            {
+                if (EditQuickTime(choiceWindow, draft, -1)) refresh(draft.Count - 1);
+            };
+            edit.Click += delegate
+            {
+                int i = list.SelectedIndex;
+                if (EditQuickTime(choiceWindow, draft, i)) refresh(i);
+            };
+            remove.Click += delegate
+            {
+                int i = list.SelectedIndex;
+                draft.RemoveAt(i);
+                refresh(i);
+            };
+            reset.Click += delegate { draft = ReminderQuickTime.Read(null); refresh(0); };
+            accept.Click += delegate { choiceWindow.DialogResult = true; };
+            refresh(0);
+            if (choiceWindow.ShowDialog() != true) return;
+            settings.Clear();
+            settings.AddRange(draft);
+        }
+
+        private static bool EditQuickTime(Window owner, List<ReminderQuickTime> draft, int index)
+        {
+            var original = index < 0 ? new ReminderQuickTime { Kind = "at", Minutes = 540 } : draft[index];
+            Window editor = NewReminderWindow(UiLanguage.T("Кнопка времени", "Time shortcut"), 400, 284);
+            editor.Owner = owner;
+            var panel = new StackPanel { Margin = new Thickness(18) };
+            editor.Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var kinds = new[] { "at", "after", "tomorrow" };
+            var kind = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 0, 0, 10) };
+            kind.Items.Add(UiLanguage.T("Время выбранного дня", "Time on the selected date"));
+            kind.Items.Add(UiLanguage.T("Через указанное число минут", "Minutes from now"));
+            kind.Items.Add(UiLanguage.T("Время завтра", "Time tomorrow"));
+            kind.SelectedIndex = Array.IndexOf(kinds, original.Kind);
+            System.Windows.Automation.AutomationProperties.SetName(kind, UiLanguage.T("Тип кнопки", "Shortcut type"));
+            panel.Children.Add(kind);
+            var clock = new ReminderTimePicker(DateTime.Today.AddMinutes(original.Kind == "after" ? 540 : original.Minutes));
+            panel.Children.Add(clock);
+            var interval = new TextBox { Text = original.Kind == "after" ? original.Minutes.ToString() : "15" };
+            System.Windows.Automation.AutomationProperties.SetName(interval, UiLanguage.T("Минуты", "Minutes"));
+            panel.Children.Add(interval);
+            var feedback = Text("", 13, MutedBrush);
+            feedback.Margin = new Thickness(0, 8, 0, 12);
+            feedback.TextWrapping = TextWrapping.Wrap;
+            panel.Children.Add(feedback);
+            var actions = new WrapPanel();
+            Button ok = ActionButton(UiLanguage.T("Применить", "Apply"), true);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
+            cancel.IsCancel = true;
+            actions.Children.Add(ok);
+            actions.Children.Add(cancel);
+            panel.Children.Add(actions);
+            ReminderQuickTime candidate = null;
+            Action validate = delegate
+            {
+                if (kind.SelectedIndex < 0) return;
+                bool relative = kind.SelectedIndex == 1;
+                interval.Visibility = relative ? Visibility.Visible : Visibility.Collapsed;
+                clock.Visibility = relative ? Visibility.Collapsed : Visibility.Visible;
+                TimeSpan value;
+                int minutes;
+                if (relative)
+                    Int32.TryParse(interval.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out minutes);
+                else minutes = clock.TryReadTime(out value) ? (int)value.TotalMinutes : -1;
+                candidate = new ReminderQuickTime { Kind = kinds[kind.SelectedIndex], Minutes = minutes };
+                bool duplicate = draft.Exists(x => x != original && x.Kind == candidate.Kind && x.Minutes == minutes);
+                ok.IsEnabled = candidate.Valid && !duplicate;
+                feedback.Foreground = ok.IsEnabled ? AccentBrush : FluentUi.Amber;
+                feedback.Text = duplicate ? UiLanguage.T("Такая кнопка уже есть", "Shortcut already exists") :
+                    candidate.Valid ? candidate.Label : relative ?
+                    UiLanguage.T("Введите целое число минут больше нуля", "Enter a positive whole number of minutes") :
+                    UiLanguage.T("Укажите время от 00:00 до 23:59", "Enter a time from 00:00 to 23:59");
+            };
+            kind.SelectionChanged += delegate { validate(); };
+            interval.TextChanged += delegate { validate(); };
+            clock.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(delegate { validate(); }));
+            ok.Click += delegate { validate(); if (ok.IsEnabled) editor.DialogResult = true; };
+            validate();
+            if (editor.ShowDialog() != true) return false;
+            if (index < 0) draft.Add(candidate);
+            else draft[index] = candidate;
+            return true;
         }
 
         private static Window NewReminderWindow(string title, double width, double height)
@@ -5692,7 +5994,17 @@ namespace AppShelf
             var editAction = ActiveReminderMenuItem("reminder-edit", UiLanguage.T("Редактировать", "Edit"), edit);
             var toggle = ActiveReminderMenuItem("reminder-toggle", disabled ?
                 UiLanguage.T("Включить", "Enable") : UiLanguage.T("Выключить", "Disable"),
-                delegate { if (disabled && ReminderStore.IsTaskClosed(expected)) edit(); else ChangeReminderEnabled(expected, disabled); });
+                delegate
+                {
+                    DateTime due;
+                    if (disabled && (ReminderStore.IsTaskClosed(expected) ||
+                        (expected.Repeat == "once" && ReminderStore.TryParse(expected.DueLocal, out due) && due <= DateTime.Now)))
+                    {
+                        var live = CurrentReminder(expected);
+                        if (live != null) ShowReminderEditor(live, null, false, true);
+                    }
+                    else ChangeReminderEnabled(expected, disabled);
+                });
             var remove = ActiveReminderMenuItem("reminder-delete", UiLanguage.T("Удалить", "Delete"),
                 delegate { DeleteManagedReminder(expected); });
             remove.Foreground = palette.Wrong;
@@ -5785,81 +6097,312 @@ namespace AppShelf
             EditReminderAt(existing, null, false);
         }
 
+        // Keep validation and preview on the same clock and recurrence rules as Save.
+        private sealed class ReminderEditorDraft
+        {
+            internal DateTime Due;
+            internal string Title, Repeat;
+            internal bool Active, Quiet;
+            internal int Weekdays, Hours, Start, End;
+
+            internal bool SameSchedule(ReminderItem source)
+            {
+                DateTime original;
+                return source != null && ReminderStore.TryParse(source.DueLocal, out original) &&
+                    Due == original.AddSeconds(-original.Second) && Repeat == source.Repeat &&
+                    (Repeat != "custom_weekdays" || Weekdays == source.RepeatWeekdays) &&
+                    (Repeat != "hourly" || (Hours == ReminderStore.HourlyInterval(source) &&
+                        Quiet == source.QuietHoursEnabled && (!Quiet ||
+                        (Start == source.QuietStartHour && End == source.QuietEndHour))));
+            }
+
+            internal bool RequiresNewDue(ReminderItem existing, DateTime now)
+            {
+                if (existing == null || !Active || existing.Repeat != "once") return false;
+                DateTime prior;
+                if (!ReminderStore.TryParse(existing.SkippedScheduledDueLocal ?? existing.DueLocal, out prior)) return true;
+                bool closed = ReminderStore.IsTaskClosed(existing);
+                if (!closed && (ReminderStore.IsReminderEnabled(existing) || prior > now)) return false;
+                return Due <= now || Due == prior.AddSeconds(-prior.Second);
+            }
+
+            internal ReminderItem Build(ReminderItem existing, string id, out DateTime first)
+            {
+                first = Due;
+                string name = existing != null && Title == existing.Title ? existing.Title : Title.Trim();
+                bool restart = Active && ReminderStore.IsTaskClosed(existing);
+                if (!restart && SameSchedule(existing))
+                {
+                    // Preserve the actual cursor (including seconds), pending alert, snooze,
+                    // local overrides, exceptions, sync anchor and delivery state on a rename.
+                    var copy = existing.Copy();
+                    if (!ReminderStore.IsTaskClosed(existing) && ReminderStore.IsReminderEnabled(existing) != Active)
+                        copy = ReminderStore.WithReminderEnabled(existing, Active);
+                    copy.Title = name;
+                    return copy;
+                }
+
+                var edited = new ReminderItem {
+                    Id = restart ? ReminderStore.RestartId(existing.Id) : id, Title = name,
+                    Repeat = Repeat, Active = true, TaskCompleted = false,
+                    RepeatWeekdays = Repeat == "custom_weekdays" ? (int?)Weekdays : null,
+                    RepeatHours = Repeat == "hourly" && Hours > 1 ? (int?)Hours : null,
+                    QuietHoursEnabled = Quiet,
+                    QuietStartHour = Quiet ? (int?)Start : null, QuietEndHour = Quiet ? (int?)End : null,
+                    Favorite = existing != null && existing.Favorite,
+                    ParentId = existing == null ? null : existing.ParentId,
+                    ExcludedSlots = existing == null || Repeat == "once" ? null : existing.ExcludedSlots
+                };
+                if (ReminderStore.IsWeekdayRepeat(Repeat))
+                    first = ReminderStore.FirstSelectedWeekday(Due, ReminderStore.WeekdayMask(Repeat, Weekdays));
+                else if (Quiet) first = ReminderStore.FirstAllowedHourly(edited, Due);
+                if (Repeat == "monthly" || Repeat == "yearly")
+                {
+                    DateTime previous;
+                    bool keep = existing != null && existing.Repeat == Repeat &&
+                        ReminderStore.TryParse(existing.DueLocal, out previous) && previous.Date == Due.Date;
+                    edited.RepeatDay = keep ? existing.RepeatDay ?? Due.Day : Due.Day;
+                    if (Repeat == "yearly") edited.RepeatMonth = keep ? existing.RepeatMonth ?? Due.Month : Due.Month;
+                }
+                edited.DueLocal = ReminderStore.ToValue(first);
+                if (Repeat == "once")
+                {
+                    edited.OriginalDueLocal = !restart && existing != null && existing.Repeat == "once"
+                        ? existing.OriginalDueLocal ?? existing.DueLocal : edited.DueLocal;
+                    edited.OccurrenceRepeat = existing == null ? null : existing.OccurrenceRepeat;
+                }
+                else if (ReminderStore.IsExcludedSlot(edited, first))
+                {
+                    edited = ReminderStore.AfterOccurrence(edited, first);
+                    if (!ReminderStore.TryParse(edited.DueLocal, out first))
+                        throw new ArgumentOutOfRangeException("Due");
+                }
+                ReminderStore.PreserveReminderIntent(edited, restart ? null : existing);
+                if (restart)
+                {
+                    edited.AwaitingRestoreCheck = existing.AwaitingRestoreCheck;
+                    edited.SyncLocalOnly = existing.SyncLocalOnly;
+                }
+                if (ReminderStore.IsReminderEnabled(edited) != Active || edited.Active != Active)
+                    edited = ReminderStore.WithReminderEnabled(edited, Active);
+                return edited;
+            }
+        }
+
+        internal static DateTime ReminderEditorInitialDue(DateTime now, DateTime? selectedDate)
+        {
+            DateTime due = now.AddMinutes(30);
+            if (!selectedDate.HasValue) return due;
+            if (selectedDate.Value.Date > now.Date) return selectedDate.Value.Date.AddHours(9);
+            // At 23:59 keep the selected day and prompt for another date.
+            return due.Date == now.Date ? due : now.Date.AddHours(23).AddMinutes(59);
+        }
+
+        internal static bool TryReminderDate(string text, out DateTime value)
+        {
+            var culture = CultureInfo.CurrentCulture;
+            var pattern = culture.DateTimeFormat.ShortDatePattern;
+            string compact = pattern.Replace("dd", "d").Replace("MM", "M");
+            return DateTime.TryParseExact(text, new[] { pattern, compact, "yyyy'-'MM'-'dd" }, culture,
+                DateTimeStyles.AllowWhiteSpaces, out value);
+        }
+
+        private static void FitReminderEditor(Window dialog)
+        {
+            var handle = new System.Windows.Interop.WindowInteropHelper(dialog).Handle;
+            var source = PresentationSource.FromVisual(dialog);
+            if (handle == IntPtr.Zero || source == null || source.CompositionTarget == null) return;
+            var work = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+            var scale = source.CompositionTarget.TransformFromDevice;
+            var bounds = new Rect(scale.Transform(new Point(work.Left, work.Top)),
+                scale.Transform(new Point(work.Right, work.Bottom)));
+            dialog.MinWidth = Math.Min(320, bounds.Width);
+            dialog.MinHeight = Math.Min(180, bounds.Height);
+            dialog.MaxHeight = bounds.Height;
+            dialog.MaxWidth = bounds.Width;
+            dialog.Width = Math.Min(bounds.Width, 480);
+            if (!dialog.IsLoaded || Double.IsNaN(dialog.Top) || Double.IsNaN(dialog.Left)) return;
+            double top = Math.Max(bounds.Top, Math.Min(dialog.Top, bounds.Bottom - dialog.ActualHeight));
+            double left = Math.Max(bounds.Left, Math.Min(dialog.Left, bounds.Right - dialog.Width));
+            if (Math.Abs(dialog.Top - top) > 0.5) dialog.Top = top;
+            if (Math.Abs(dialog.Left - left) > 0.5) dialog.Left = left;
+        }
+
+        private static CheckBox ReminderToggle(string name, string label, bool enabled, CloudPalette palette,
+            ControlTemplate template)
+        {
+            var toggle = new CheckBox {
+                Name = name, Content = label, IsChecked = enabled, Foreground = palette.Text,
+                Background = palette.Secondary, BorderBrush = palette.Accent,
+                HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 30, FontSize = 14,
+                FocusVisualStyle = FluentUi.FocusVisualStyleFor(palette.Accent, 6),
+                Cursor = Cursors.Hand, Template = template };
+            System.Windows.Automation.AutomationProperties.SetName(toggle, label);
+            return toggle;
+        }
+
+        private static ControlTemplate ReminderCheckTemplate(bool weekday)
+        {
+            // Retain native checkbox input, UI Automation and keyboard toggling.
+            string content = weekday ? @"
+ <Border Name='Track' CornerRadius='7' Background='{TemplateBinding Background}' Padding='5,6'>
+  <TextBlock Name='Day' Text='{Binding Content,RelativeSource={RelativeSource TemplatedParent}}'
+             Foreground='{TemplateBinding Foreground}' HorizontalAlignment='Center' VerticalAlignment='Center'/>
+ </Border>" : @"
+ <DockPanel>
+  <Border Name='Track' DockPanel.Dock='Right' Background='{TemplateBinding Background}' Width='39'
+          Height='21' CornerRadius='11' Padding='3' Margin='6,0,0,0'>
+   <Ellipse Name='Knob' Width='15' Height='15' HorizontalAlignment='Left'
+            Fill='{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}'/>
+  </Border>
+  <TextBlock Text='{Binding Content,RelativeSource={RelativeSource TemplatedParent}}'
+             Foreground='{TemplateBinding Foreground}' TextWrapping='Wrap' VerticalAlignment='Center'/>
+ </DockPanel>";
+            string selected = weekday ? @"
+   <Setter TargetName='Day' Property='Foreground' Value='{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}'/>
+   <Setter Property='FontWeight' Value='SemiBold'/>" : @"
+   <Setter TargetName='Knob' Property='HorizontalAlignment' Value='Right'/>";
+            return (ControlTemplate)System.Windows.Markup.XamlReader.Parse(@"
+<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='CheckBox'>
+ <Grid Background='Transparent'>" + content + @"</Grid>
+ <ControlTemplate.Triggers>
+  <Trigger Property='IsChecked' Value='True'>
+   <Setter TargetName='Track' Property='Background' Value='{Binding BorderBrush,RelativeSource={RelativeSource TemplatedParent}}'/>" + selected + @"
+  </Trigger>
+  <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Track' Property='Opacity' Value='0.86'/></Trigger>
+  <Trigger Property='IsPressed' Value='True'><Setter TargetName='Track' Property='Opacity' Value='0.70'/></Trigger>
+ </ControlTemplate.Triggers>
+</ControlTemplate>");
+        }
+
         private void EditReminderAt(ReminderItem existing, DateTime? selectedDate, bool wholeSeries)
         {
+            ShowReminderEditor(existing, selectedDate, wholeSeries, false);
+        }
+
+        private void ShowReminderEditor(ReminderItem existing, DateTime? selectedDate, bool wholeSeries, bool enable)
+        {
             if (!_remindersCanSave) return;
-            bool restart = existing != null && String.IsNullOrEmpty(existing.ParentId) && ReminderStore.IsTaskClosed(existing);
             ReminderItem expected = existing == null ? null : existing.Copy();
-            Window owner = _remindersWindow != null ? _remindersWindow : (Window)this;
-            string caption = existing == null ? UiLanguage.T("Новое напоминание", "New reminder") :
-                wholeSeries ? UiLanguage.T("Редактировать серию", "Edit series") :
-                restart ? UiLanguage.T("Назначить новый срок", "Set a new due date") :
-                UiLanguage.T("Изменить напоминание", "Edit reminder");
-            Window dialog = NewReminderWindow(caption, 440, 360);
-            dialog.Owner = owner;
-            dialog.MinHeight = 280;
-            DockPanel root = new DockPanel { Margin = new Thickness(20) };
+            bool closed = ReminderStore.IsTaskClosed(expected);
+            bool initiallyActive = expected == null || enable || (!closed && ReminderStore.IsReminderEnabled(expected));
+            DateTime due;
+            if (expected == null || !ReminderStore.TryParse(expected.DueLocal, out due))
+                due = ReminderEditorInitialDue(DateTime.Now, selectedDate);
+            string id = expected == null ? Guid.NewGuid().ToString("N") : expected.Id;
+            bool dark = CloudDarkTheme(); // Reminder editor
+            var palette = new CloudPalette(dark);
+            Window dialog = new Window {
+                Owner = _remindersWindow ?? (Window)this, Width = 480, MinWidth = Math.Min(320, SystemParameters.WorkArea.Width),
+                MinHeight = 180, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, UseLayoutRounding = true };
+            FluentUi.PrepareWindow(dialog, dark, false);
+            FluentUi.StyleReminderInputs(dialog, dark);
+            dialog.Background = palette.Back;
+            dialog.Foreground = palette.Text;
+            dialog.SourceInitialized += delegate { FitReminderEditor(dialog); };
+            dialog.SizeChanged += delegate { FitReminderEditor(dialog); };
+            dialog.LocationChanged += delegate { FitReminderEditor(dialog); };
+
+            DockPanel root = new DockPanel { Margin = new Thickness(20, 10, 20, 10) };
             dialog.Content = root;
-            WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-            DockPanel.SetDock(actions, Dock.Bottom);
-            root.Children.Add(actions);
-            ScrollViewer scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            var footer = new Border { Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(0, 10, 0, 0),
+                BorderBrush = palette.Line, BorderThickness = new Thickness(0, 1, 0, 0) };
+            var actions = new WrapPanel();
+            footer.Child = actions;
+            DockPanel.SetDock(footer, Dock.Bottom);
+            root.Children.Add(footer);
+            Button save = ActionButton(UiLanguage.T("Сохранить", "Save"), true);
+            save.IsDefault = true;
+            save.Background = save.BorderBrush = palette.Accent;
+            save.Foreground = palette.AccentText;
+            save.Margin = new Thickness(0, 0, 10, 0);
+            save.MinWidth = 112; save.MinHeight = 35;
+            actions.Children.Add(save);
+            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
+            cancel.Background = palette.Surface; cancel.BorderBrush = palette.Line;
+            cancel.Foreground = palette.Text;
+            cancel.Margin = new Thickness(0); cancel.MinWidth = 92; cancel.MinHeight = 35;
+            actions.Children.Add(cancel);
+            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
             FluentUi.StyleSettingsScroll(scroll);
             root.Children.Add(scroll);
-            StackPanel panel = new StackPanel();
+            var panel = new StackPanel();
             scroll.Content = panel;
-            if (wholeSeries)
+            Func<string, TextBlock> label = delegate(string text)
             {
-                TextBlock scope = Text(UiLanguage.T("Изменения относятся ко всей серии.",
-                    "Changes apply to the whole series."), 13, MutedBrush);
-                scope.TextWrapping = TextWrapping.Wrap;
-                scope.Margin = new Thickness(0, 0, 0, 10);
-                panel.Children.Add(scope);
-            }
-            panel.Children.Add(Text(UiLanguage.T("Текст напоминания", "Reminder text"), 12, MutedBrush));
-            TextBox title = new TextBox { Name = "ReminderTitle", Margin = new Thickness(0, 5, 0, 12), MinHeight = 36,
-                Padding = new Thickness(10, 4, 10, 4), VerticalContentAlignment = VerticalAlignment.Center,
-                FontSize = 14, Text = existing == null ? "" : existing.Title };
+                var block = Text(text, 12, palette.Secondary);
+                block.TextWrapping = TextWrapping.Wrap;
+                block.Margin = new Thickness(0, 0, 0, 4);
+                return block;
+            };
+            TextBlock status = label("");
+            status.Visibility = Visibility.Collapsed;
+            panel.Children.Add(status);
+            string nameLabel = UiLanguage.T("Название", "Title");
+            panel.Children.Add(label(nameLabel));
+            TextBox title = new TextBox { Name = "ReminderTitle", MinHeight = 35, Padding = new Thickness(10, 4, 10, 4),
+                VerticalContentAlignment = VerticalAlignment.Center, FontSize = 14,
+                Background = palette.Surface, Foreground = palette.Text, BorderBrush = palette.Line,
+                CaretBrush = palette.Accent, Text = expected == null ? "" : expected.Title };
+            System.Windows.Automation.AutomationProperties.SetName(title, nameLabel);
             panel.Children.Add(title);
-            Grid schedule = new Grid();
+            var titleError = new StackPanel();
+            panel.Children.Add(titleError);
+
+            var schedule = new Grid { Margin = new Thickness(0, 10, 0, 0) };
             schedule.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
-            schedule.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star), MinWidth = 112 });
+            schedule.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
             schedule.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             schedule.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             panel.Children.Add(schedule);
-            schedule.Children.Add(Text(UiLanguage.T("Дата", "Date"), 12, MutedBrush));
-            DateTime due;
-            if (existing == null || !ReminderStore.TryParse(existing.DueLocal, out due))
-            {
-                DateTime now = DateTime.Now;
-                due = now.AddMinutes(30);
-                if (selectedDate.HasValue)
-                    due = selectedDate.Value.Date > now.Date ? selectedDate.Value.Date.AddHours(9) :
-                        due.Date == now.Date ? due : now.Date.AddHours(23).AddMinutes(59);
-            }
-            DatePicker day = new DatePicker { Name = "ReminderDate", Margin = new Thickness(0, 5, 12, 12),
+            string dateLabel = UiLanguage.T("Дата", "Date");
+            TextBlock dateHeading = label(dateLabel);
+            schedule.Children.Add(dateHeading);
+            var day = new DatePicker { Name = "ReminderDate",
                 Language = System.Windows.Markup.XmlLanguage.GetLanguage(CultureInfo.CurrentCulture.IetfLanguageTag),
                 SelectedDate = due.Date, SelectedDateFormat = DatePickerFormat.Short, MinHeight = 36 };
+            System.Windows.Automation.AutomationProperties.SetName(day, dateLabel);
             Grid.SetRow(day, 1); schedule.Children.Add(day);
-            TextBlock timeLabel = Text(UiLanguage.T("Время (ЧЧ:ММ)", "Time (HH:MM)"), 12, MutedBrush);
+            var timeLabel = label(UiLanguage.T("Время (ЧЧ:ММ)", "Time (HH:MM)"));
             Grid.SetColumn(timeLabel, 1); schedule.Children.Add(timeLabel);
-            ReminderTimePicker time = new ReminderTimePicker(due) { Margin = new Thickness(0, 5, 0, 12) };
+            var time = new ReminderTimePicker(due, palette);
             Grid.SetRow(time, 1); Grid.SetColumn(time, 1); schedule.Children.Add(time);
+            schedule.SizeChanged += delegate
+            {
+                bool wrap = schedule.ActualWidth < Math.Max(316, time.MinWidth * 2.25);
+                if (wrap && schedule.RowDefinitions.Count == 2)
+                {
+                    schedule.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    schedule.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                }
+                day.Margin = new Thickness(0, 0, wrap ? 0 : 12, wrap ? 8 : 0);
+                foreach (UIElement item in schedule.Children) Grid.SetColumnSpan(item, wrap ? 2 : 1);
+                Grid.SetColumn(timeLabel, wrap ? 0 : 1); Grid.SetColumn(time, wrap ? 0 : 1);
+                Grid.SetRow(timeLabel, wrap ? 2 : 0); Grid.SetRow(time, wrap ? 3 : 1);
+            };
+            var dueError = new StackPanel();
+            panel.Children.Add(dueError);
             string pendingInvalidDate = null;
-            panel.Children.Add(time.QuickChoices(day, delegate { return DateTime.Now; }, delegate { pendingInvalidDate = null; }));
-            panel.Children.Add(Text(UiLanguage.T("Повторять", "Repeat"), 12, MutedBrush));
-            ComboBox repeat = new ComboBox { Name = "ReminderRepeat", MinHeight = 36, Margin = new Thickness(0, 5, 0, 0) };
+            FrameworkElement quick = time.QuickChoices(day, delegate { return DateTime.Now; },
+                delegate { pendingInvalidDate = null; }, _config.ReminderQuickTimes);
+            quick.Margin = new Thickness(0, 9, 0, 0);
+            panel.Children.Add(quick);
+            var repeatLabel = label(UiLanguage.T("Повтор", "Repeat"));
+            repeatLabel.Margin = new Thickness(0, 9, 0, 4);
+            panel.Children.Add(repeatLabel);
+            ComboBox repeat = new ComboBox { Name = "ReminderRepeat", MinHeight = 36, FontSize = 14 };
             repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Один раз", "Once"), Tag = "once" });
-            repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Каждые N часов", "Every N hours"), Tag = "hourly" });
+            repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Каждый час", "Every hour"), Tag = "hourly" });
             repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Ежедневно", "Daily"), Tag = "daily" });
             repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Еженедельно", "Weekly"), Tag = "weekly" });
             repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Ежемесячно", "Monthly"), Tag = "monthly" });
             repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Ежегодно", "Yearly"), Tag = "yearly" });
-            repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("По будням (Пн–Пт)", "Weekdays (Mon–Fri)"), Tag = "weekdays" });
-            repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("По выходным (Сб–Вс)", "Weekends (Sat–Sun)"), Tag = "weekends" });
+            repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("По будням", "Weekdays"), Tag = "weekdays" });
+            repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("По выходным", "Weekends"), Tag = "weekends" });
             repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("По выбранным дням недели", "Selected weekdays"), Tag = "custom_weekdays" });
-            string repeatMode = existing == null ? "once" : existing.Repeat;
+            string repeatMode = expected == null ? "once" : expected.Repeat;
             repeat.SelectedIndex = 0;
             for (int i = 0; i < repeat.Items.Count; i++)
             {
@@ -5873,125 +6416,368 @@ namespace AppShelf
             panel.Children.Add(repeat);
             StackPanel weekdayPicker = new StackPanel { Margin = new Thickness(0, 10, 0, 4) };
             weekdayPicker.Visibility = repeatMode == "custom_weekdays" ? Visibility.Visible : Visibility.Collapsed;
-            weekdayPicker.Children.Add(Text(UiLanguage.T("Дни недели", "Days of the week"), 12, MutedBrush));
+            weekdayPicker.Children.Add(Text(UiLanguage.T("Дни недели", "Days of the week"), 12, palette.Secondary));
             WrapPanel dayChoicesPanel = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
             weekdayPicker.Children.Add(dayChoicesPanel);
             string[] dayLabels = { UiLanguage.T("Пн", "Mon"), UiLanguage.T("Вт", "Tue"), UiLanguage.T("Ср", "Wed"), UiLanguage.T("Чт", "Thu"), UiLanguage.T("Пт", "Fri"), UiLanguage.T("Сб", "Sat"), UiLanguage.T("Вс", "Sun") };
             string[] dayNames = { UiLanguage.T("Понедельник", "Monday"), UiLanguage.T("Вторник", "Tuesday"), UiLanguage.T("Среда", "Wednesday"), UiLanguage.T("Четверг", "Thursday"),
                 UiLanguage.T("Пятница", "Friday"), UiLanguage.T("Суббота", "Saturday"), UiLanguage.T("Воскресенье", "Sunday") };
-            int initialMask = existing != null && existing.Repeat == "custom_weekdays" &&
-                existing.RepeatWeekdays.HasValue ? existing.RepeatWeekdays.Value :
-                (1 << ReminderStore.WeekdayIndex(due.DayOfWeek));
-            CheckBox[] weekdayChoices = new CheckBox[7];
+            System.Windows.Automation.AutomationProperties.SetName(repeat, repeatLabel.Text);
+            bool daysInitialized = repeatMode == "custom_weekdays";
+            int initialMask = daysInitialized ? expected.RepeatWeekdays.GetValueOrDefault() : 0;
+            var weekdayChoices = new CheckBox[7];
+            ControlTemplate dayTemplate = ReminderCheckTemplate(true);
             for (int i = 0; i < weekdayChoices.Length; i++)
             {
-                CheckBox choice = new CheckBox
-                {
-                    Content = dayLabels[i], IsChecked = (initialMask & (1 << i)) != 0,
-                    Margin = new Thickness(0, 0, 12, 8), ToolTip = dayNames[i]
-                };
+                var choice = ReminderToggle("ReminderWeekday" + i, dayLabels[i], (initialMask & (1 << i)) != 0,
+                    palette, dayTemplate);
+                choice.Tag = palette.AccentText;
+                choice.Foreground = palette.Text;
+                choice.Background = palette.Surface;
+                choice.MinWidth = 55;
+                choice.Margin = new Thickness(0, 0, 5, 4);
+                choice.ToolTip = dayNames[i];
                 System.Windows.Automation.AutomationProperties.SetName(choice, dayNames[i]);
                 weekdayChoices[i] = choice;
                 dayChoicesPanel.Children.Add(choice);
             }
-            TextBlock weekdayHint = Text(UiLanguage.T("Если дата начала не совпадает с выбранным днём, ", "If the start date is not a selected day, ") +
-                UiLanguage.T("первое срабатывание будет в ближайший выбранный день.", "the first occurrence will be on the next selected day."), 11, MutedBrush);
-            weekdayHint.TextWrapping = TextWrapping.Wrap;
-            weekdayPicker.Children.Add(weekdayHint);
             panel.Children.Add(weekdayPicker);
-
-            StackPanel intervalPanel = new StackPanel { Margin = new Thickness(0, 11, 0, 5) };
-            intervalPanel.Visibility = repeatMode == "hourly" ? Visibility.Visible : Visibility.Collapsed;
-            intervalPanel.Children.Add(Text(UiLanguage.T("Интервал повторения (часов)", "Repeat interval (hours)"), 12, MutedBrush));
-            ComboBox repeatHours = new ComboBox
-            {
-                Name = "ReminderRepeatHours", Width = 100, MinHeight = 35,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 5, 0, 0)
-            };
-            for (int hours = 1; hours <= 24; hours++)
-                repeatHours.Items.Add(new ComboBoxItem
-                {
-                    Content = hours.ToString(CultureInfo.InvariantCulture)
-                });
-            int currentHours = existing != null && existing.Repeat == "hourly"
-                ? ReminderStore.HourlyInterval(existing) : 1;
-            repeatHours.SelectedIndex = Math.Max(1, Math.Min(24, currentHours)) - 1;
+            var hourlyPanel = new StackPanel { Margin = new Thickness(0, 9, 0, 0) };
+            var intervalRow = new Grid();
+            intervalRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            intervalRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+            var intervalPanel = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
+            string intervalName = UiLanguage.T("Интервал", "Interval");
+            intervalPanel.Children.Add(label(intervalName));
+            var repeatHours = new ComboBox { Name = "ReminderRepeatHours", MinHeight = 35 };
+            System.Windows.Automation.AutomationProperties.SetName(repeatHours, intervalName);
+            for (int h = 1; h <= 24; h++)
+                repeatHours.Items.Add(new ComboBoxItem { Content = h == 1 ? UiLanguage.T("1 час", "1 hour") :
+                    h.ToString(CultureInfo.InvariantCulture) + UiLanguage.T(" ч", " h") });
+            repeatHours.SelectedIndex = repeatMode == "hourly" ? ReminderStore.HourlyInterval(expected) - 1 : 0;
             intervalPanel.Children.Add(repeatHours);
-            panel.Children.Add(intervalPanel);
-
-            StackPanel quietPanel = new StackPanel { Margin = new Thickness(0, 11, 0, 5) };
-            quietPanel.Visibility = repeatMode == "hourly" ? Visibility.Visible : Visibility.Collapsed;
-            CheckBox quietEnabled = new CheckBox
-            {
-                Content = UiLanguage.T("Тихие часы (не показывать уведомления)", "Quiet hours (do not show notifications)"),
-                IsChecked = existing != null && existing.Repeat == "hourly"
-                    ? existing.QuietHoursEnabled : true,
-                Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 8)
-            };
-            quietPanel.Children.Add(quietEnabled);
-            WrapPanel quietTimeRow = new WrapPanel();
-            quietPanel.Children.Add(quietTimeRow);
-            quietTimeRow.Children.Add(Text(UiLanguage.T("С", "From"), 12, MutedBrush));
-            ComboBox quietFrom = new ComboBox { Name = "ReminderQuietStart", Width = 92,
-                MinHeight = 35, Margin = new Thickness(8, 0, 12, 0) };
-            quietTimeRow.Children.Add(quietFrom);
-            quietTimeRow.Children.Add(Text(UiLanguage.T("до", "to"), 12, MutedBrush));
-            ComboBox quietUntil = new ComboBox { Name = "ReminderQuietEnd", Width = 92,
-                MinHeight = 35, Margin = new Thickness(8, 0, 0, 0) };
-            quietTimeRow.Children.Add(quietUntil);
+            intervalRow.Children.Add(intervalPanel);
+            ControlTemplate switchTemplate = ReminderCheckTemplate(false);
+            var quietEnabled = ReminderToggle("ReminderQuietEnabled", UiLanguage.T("Тихие часы", "Quiet hours"),
+                repeatMode == "hourly" && expected.QuietHoursEnabled, palette, switchTemplate);
+            quietEnabled.Tag = palette.AccentText;
+            Grid.SetColumn(quietEnabled, 1);
+            intervalRow.Children.Add(quietEnabled);
+            hourlyPanel.Children.Add(intervalRow);
+            var quietRow = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+            quietRow.ColumnDefinitions.Add(new ColumnDefinition());
+            quietRow.ColumnDefinitions.Add(new ColumnDefinition());
+            var startPanel = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
+            var endPanel = new StackPanel { Margin = new Thickness(6, 0, 0, 0) };
+            Grid.SetColumn(endPanel, 1);
+            quietRow.Children.Add(startPanel);
+            quietRow.Children.Add(endPanel);
+            startPanel.Children.Add(label(UiLanguage.T("Начало", "Start")));
+            var endLabel = label("");
+            endPanel.Children.Add(endLabel);
+            var quietFrom = new ComboBox { Name = "ReminderQuietStart", MinHeight = 35 };
+            var quietUntil = new ComboBox { Name = "ReminderQuietEnd", MinHeight = 35 };
+            System.Windows.Automation.AutomationProperties.SetName(quietFrom, UiLanguage.T("Начало тихих часов", "Start of quiet hours"));
+            System.Windows.Automation.AutomationProperties.SetName(quietUntil, UiLanguage.T("Конец тихих часов", "End of quiet hours"));
+            startPanel.Children.Add(quietFrom);
+            endPanel.Children.Add(quietUntil);
             for (int hour = 0; hour < 24; hour++)
             {
-                string label = hour.ToString("D2", CultureInfo.InvariantCulture) + ":00";
-                quietFrom.Items.Add(new ComboBoxItem { Content = label });
-                quietUntil.Items.Add(new ComboBoxItem { Content = label });
+                string clock = hour.ToString("D2", CultureInfo.InvariantCulture) + ":00";
+                quietFrom.Items.Add(new ComboBoxItem { Content = clock });
+                quietUntil.Items.Add(new ComboBoxItem { Content = clock });
             }
-            quietFrom.SelectedIndex = existing != null && existing.QuietStartHour.HasValue &&
-                existing.QuietStartHour.Value >= 0 && existing.QuietStartHour.Value < 24
-                ? existing.QuietStartHour.Value : 22;
-            quietUntil.SelectedIndex = existing != null && existing.QuietEndHour.HasValue &&
-                existing.QuietEndHour.Value >= 0 && existing.QuietEndHour.Value < 24
-                ? existing.QuietEndHour.Value : 9;
-            quietTimeRow.IsEnabled = quietEnabled.IsChecked == true;
-            quietEnabled.Checked += delegate { quietTimeRow.IsEnabled = true; };
-            quietEnabled.Unchecked += delegate { quietTimeRow.IsEnabled = false; };
-            TextBlock quietHint = Text(UiLanguage.T("Срабатывания повторяются через выбранное число часов от начального времени. ", "Occurrences repeat at the selected hourly interval from the start time. ") +
-                UiLanguage.T("Тихие часы пропускаются без изменения интервала и без накопления уведомлений.", "Quiet hours are skipped without changing the interval or accumulating notifications."), 11, MutedBrush);
-            quietHint.TextWrapping = TextWrapping.Wrap;
-            quietHint.Margin = new Thickness(0, 7, 0, 0);
-            quietPanel.Children.Add(quietHint);
-            panel.Children.Add(quietPanel);
-            repeat.SelectionChanged += delegate
+            quietFrom.SelectedIndex = repeatMode == "hourly" ? expected.QuietStartHour ?? 22 : 22;
+            quietUntil.SelectedIndex = repeatMode == "hourly" ? expected.QuietEndHour ?? 9 : 9;
+            hourlyPanel.Children.Add(quietRow);
+            panel.Children.Add(hourlyPanel);
+            var repeatError = new StackPanel();
+            panel.Children.Add(repeatError);
+            var rule = label("");
+            var preview = label("");
+            preview.Name = "ReminderFirstDue";
+            preview.Foreground = palette.Accent;
+            preview.Margin = rule.Margin = new Thickness(0, 7, 0, 0);
+            panel.Children.Add(rule);
+            panel.Children.Add(preview);
+            var active = ReminderToggle("ReminderActive", UiLanguage.T("Активно", "Active"), initiallyActive, palette, switchTemplate);
+            active.Tag = palette.AccentText;
+            active.Margin = new Thickness(0, 7, 0, 0);
+            if (expected != null) panel.Children.Add(active);
+            var saveError = new StackPanel();
+            panel.Children.Add(saveError);
+
+            var validation = Text("", 12, palette.Wrong);
+            validation.Name = "ReminderValidation";
+            validation.TextWrapping = TextWrapping.Wrap;
+            validation.Margin = new Thickness(0, 6, 0, 0);
+            FrameworkElement errorField = null;
+            Action clearError = delegate
             {
-                ComboBoxItem selected = repeat.SelectedItem as ComboBoxItem;
-                string value = selected == null ? "once" : (string)selected.Tag;
-                weekdayPicker.Visibility = value == "custom_weekdays"
-                    ? Visibility.Visible : Visibility.Collapsed;
-                intervalPanel.Visibility = value == "hourly"
-                    ? Visibility.Visible : Visibility.Collapsed;
-                quietPanel.Visibility = value == "hourly"
-                    ? Visibility.Visible : Visibility.Collapsed;
+                if (errorField != null) System.Windows.Automation.AutomationProperties.SetHelpText(errorField, "");
+                if (validation.Parent == dueError)
+                {
+                    day.ClearValue(Control.BorderBrushProperty);
+                    time.SetInputError("");
+                }
+                if (validation.Parent != null) ((Panel)validation.Parent).Children.Remove(validation);
+                errorField = null;
             };
-            TextBlock validation = Text("", 12, FluentUi.Amber);
-            validation.Name = "ReminderValidation"; validation.TextWrapping = TextWrapping.Wrap;
-            validation.Visibility = Visibility.Collapsed; validation.Margin = new Thickness(0, 9, 0, 0);
-            panel.Children.Add(validation);
-            day.SelectedDateChanged += delegate { pendingInvalidDate = null; };
-            day.DateValidationError += delegate(object sender, DatePickerDateValidationErrorEventArgs e)
+            Action<StackPanel, FrameworkElement, string, bool> showError = delegate(StackPanel host, FrameworkElement field, string text, bool focus)
             {
-                e.ThrowException = false;
-                string entered = e.Text;
+                clearError();
+                errorField = field;
+                validation.Text = text;
+                host.Children.Add(validation);
+                System.Windows.Automation.AutomationProperties.SetHelpText(field, text);
+                if (host == dueError)
+                {
+                    day.BorderBrush = palette.Wrong;
+                    time.SetInputError(text);
+                }
+                if (!focus) return;
+                if (field == time) time.FocusInvalidPart();
+                else if (!field.Focus()) field.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+                validation.Dispatcher.BeginInvoke(new Action(delegate { if (validation.IsVisible) validation.BringIntoView(); }));
+            };
+
+            Func<string> currentRepeat = delegate { return (string)((ComboBoxItem)repeat.SelectedItem).Tag; };
+            Func<int> dayMask = delegate
+            {
+                int mask = 0;
+                for (int i = 0; i < weekdayChoices.Length; i++)
+                    if (weekdayChoices[i].IsChecked == true) mask |= 1 << i;
+                return mask;
+            };
+            Func<string> enteredDate = delegate
+            {
+                TextBox input = day.Template == null ? null : day.Template.FindName("PART_TextBox", day) as TextBox;
+                return pendingInvalidDate ?? (input == null ? day.Text : input.Text);
+            };
+            Func<bool> dirty = delegate
+            {
+                DateTime date;
+                TimeSpan clock;
+                if (!TryReminderDate(enteredDate(), out date) || !time.TryReadTime(out clock) ||
+                    date.Date != due.Date || clock != new TimeSpan(due.Hour, due.Minute, 0)) return true;
+                if (title.Text != (expected == null ? "" : expected.Title) || currentRepeat() != repeatMode ||
+                    (active.IsChecked == true) != initiallyActive) return true;
+                if (repeatMode == "custom_weekdays") return dayMask() != initialMask;
+                if (repeatMode != "hourly") return false;
+                return repeatHours.SelectedIndex + 1 != ReminderStore.HourlyInterval(expected) ||
+                    (quietEnabled.IsChecked == true) != expected.QuietHoursEnabled ||
+                    (expected.QuietHoursEnabled && (quietFrom.SelectedIndex != expected.QuietStartHour ||
+                    quietUntil.SelectedIndex != expected.QuietEndHour));
+            };
+            bool showValidation = false;
+            Func<bool, ReminderItem> validate = delegate(bool submitting)
+            {
+                DateTime now = DateTime.Now;
+                string mode = currentRepeat();
+                bool enabled = active.IsChecked == true;
+                bool enabling = expected != null && enabled && (closed ||
+                    (!ReminderStore.IsReminderEnabled(expected) && expected.Repeat == "once" && due <= now));
+                string caption = expected == null ? UiLanguage.T("Новое напоминание", "New reminder") :
+                    enabling ? UiLanguage.T("Назначить новый срок", "Set a new due date") :
+                    wholeSeries || expected.Repeat != "once" ? UiLanguage.T("Редактирование серии", "Edit series") :
+                    UiLanguage.T("Редактирование", "Edit reminder");
+                dialog.Title = "AppShelf — " + caption;
+                status.Visibility = expected != null && !enabled && expected.Repeat == "once" ?
+                    Visibility.Visible : Visibility.Collapsed;
+                status.Text = closed ? UiLanguage.T("Завершено", "Completed") : UiLanguage.T("Выключено", "Disabled");
+                weekdayPicker.Visibility = mode == "custom_weekdays" ? Visibility.Visible : Visibility.Collapsed;
+                hourlyPanel.Visibility = mode == "hourly" ? Visibility.Visible : Visibility.Collapsed;
+                quietRow.Visibility = quietEnabled.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                endLabel.Text = quietFrom.SelectedIndex > quietUntil.SelectedIndex ?
+                    UiLanguage.T("Конец (след. день)", "End (next day)") : UiLanguage.T("Конец", "End");
+                if (repeatHours.SelectedIndex >= 0)
+                    ((ComboBoxItem)repeat.Items[1]).Content = repeatHours.SelectedIndex == 0 ?
+                        UiLanguage.T("Каждый час", "Every hour") :
+                        String.Format(UiLanguage.T("Каждые {0} ч", "Every {0} hours"), repeatHours.SelectedIndex + 1);
+                DateTime date;
+                TimeSpan clock;
+                bool validDate = TryReminderDate(enteredDate(), out date);
+                bool validTime = time.TryReadTime(out clock);
+                dateHeading.Text = validDate ? dateLabel + " · " +
+                    date.ToString("ddd", CultureInfo.GetCultureInfo(UiLanguage.T("ru-RU", "en-US"))) : dateLabel;
+                if (mode == "custom_weekdays" && !daysInitialized && validDate)
+                {
+                    daysInitialized = true;
+                    weekdayChoices[ReminderStore.WeekdayIndex(date.DayOfWeek)].IsChecked = true;
+                }
+
+                var draft = new ReminderEditorDraft {
+                    Title = title.Text, Due = date.Date.Add(clock), Active = enabled, Repeat = mode,
+                    Weekdays = dayMask(), Hours = repeatHours.SelectedIndex + 1,
+                    Quiet = mode == "hourly" && quietEnabled.IsChecked == true,
+                    Start = quietFrom.SelectedIndex, End = quietUntil.SelectedIndex
+                };
+                clearError();
+                preview.Visibility = rule.Visibility = Visibility.Collapsed;
+                bool needsDate = enabling && (!validDate || !validTime || draft.RequiresNewDue(expected, now));
+                save.IsEnabled = !needsDate;
+                bool check = showValidation || submitting;
+                if (check && (String.IsNullOrWhiteSpace(title.Text) || (title.Text.Trim().Length > 200 &&
+                    (expected == null || title.Text != expected.Title))))
+                {
+                    showError(titleError, title, String.IsNullOrWhiteSpace(title.Text) ?
+                        UiLanguage.T("Введите название.", "Enter a title.") :
+                        UiLanguage.T("В названии допускается до 200 символов.", "The title can have up to 200 characters."), submitting);
+                    return null;
+                }
+                if (!validDate || !validTime)
+                {
+                    if (check || needsDate)
+                        showError(dueError, validDate ? (FrameworkElement)time : day,
+                            !validDate ? UiLanguage.T("Введите существующую дату или выберите её в календаре.", "Enter a valid date or use the calendar.") :
+                            UiLanguage.T("Введите время от 00:00 до 23:59.", "Enter a time between 00:00 and 23:59."), submitting);
+                    return null;
+                }
+                if (needsDate)
+                {
+                    showError(dueError, day, UiLanguage.T("Для включения укажите новый срок", "Choose a new due date to enable this reminder"), submitting);
+                    return null;
+                }
+                bool changed = !draft.SameSchedule(expected);
+                if (closed && !enabled && changed)
+                {
+                    if (check) showError(saveError, active, UiLanguage.T("Для нового срока включите напоминание.", "Enable the reminder to set a new due date."), submitting);
+                    return null;
+                }
+                if (changed && draft.Due <= now)
+                {
+                    bool todayEnded = date.Date == now.Date && now.TimeOfDay >= new TimeSpan(23, 59, 0);
+                    if (check || (todayEnded && selectedDate.HasValue))
+                        showError(dueError, day, todayEnded ?
+                            UiLanguage.T("Сегодня не осталось времени. Выберите другую дату.", "No time remains today. Choose another date.") :
+                            UiLanguage.T("Дата и время должны быть в будущем.", "Date and time must be in the future."), submitting);
+                    return null;
+                }
+                if (mode == "custom_weekdays" && draft.Weekdays == 0)
+                {
+                    if (check) showError(repeatError, weekdayChoices[0], UiLanguage.T("Выберите хотя бы один день недели.", "Select at least one weekday."), submitting);
+                    return null;
+                }
+                if (mode == "hourly" && (draft.Hours < 1 || draft.Hours > 24))
+                {
+                    if (check) showError(repeatError, repeatHours, UiLanguage.T("Укажите интервал 1–24 часа.", "Choose an interval of 1–24 hours."), submitting);
+                    return null;
+                }
+                if (draft.Quiet && (draft.Start < 0 || draft.End < 0 || draft.Start == draft.End))
+                {
+                    if (check) showError(repeatError, quietFrom, UiLanguage.T("Начало и конец тихих часов должны различаться.",
+                        "Quiet hours must have different start and end times."), submitting);
+                    return null;
+                }
+                try
+                {
+                    DateTime first;
+                    var edited = draft.Build(expected, id, out first);
+                    if (mode == "monthly" || mode == "yearly")
+                    {
+                        int originalDay = edited.RepeatDay ?? draft.Due.Day;
+                        rule.Text = mode == "monthly" ?
+                            String.Format(UiLanguage.T("Ежемесячно, {0}-го числа", "Monthly on day {0}"), originalDay) :
+                            String.Format(UiLanguage.T("Ежегодно, {0:00}.{1:00}", "Yearly on {1:00}/{0:00}"), originalDay, edited.RepeatMonth ?? first.Month);
+                        if (originalDay != first.Day)
+                            rule.Text += UiLanguage.T(" · в этом месяце ", " · this month ") + first.ToString("d");
+                        rule.Visibility = Visibility.Visible;
+                    }
+                    if (mode != "once" && !changed && draft.Due < now && enabled)
+                    {
+                        var next = ReminderStore.AfterOccurrence(edited, now);
+                        DateTime upcoming;
+                        if (ReminderStore.TryParse(next.DueLocal, out upcoming)) first = upcoming.AddSeconds(-upcoming.Second);
+                    }
+                    if (mode != "once" && first != draft.Due)
+                    {
+                        preview.Text = (changed ? UiLanguage.T("Первое срабатывание: ", "First occurrence: ") :
+                            UiLanguage.T("Ближайшее срабатывание: ", "Next occurrence: ")) +
+                            first.ToString(first.Year == now.Year ? "ddd, dd.MM, HH:mm" : "ddd, dd.MM.yyyy, HH:mm",
+                                CultureInfo.GetCultureInfo(UiLanguage.T("ru-RU", "en-US")));
+                        preview.Visibility = Visibility.Visible;
+                    }
+                    if (!ReminderStore.IsValid(edited))
+                    {
+                        if (check) showError(repeatError, repeat, UiLanguage.T("Проверьте параметры расписания.", "Check the schedule settings."), submitting);
+                        return null;
+                    }
+                    return edited;
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    if (check) showError(dueError, day, UiLanguage.T("Следующий срок вне допустимого диапазона. Выберите более раннюю дату.",
+                        "Next occurrence is out of range. Choose an earlier date."), submitting);
+                }
+                catch (InvalidOperationException)
+                {
+                    if (check) showError(repeatError, repeatHours, UiLanguage.T("Тихие часы исключают все срабатывания. Измените интервал или тихие часы.",
+                        "Quiet hours exclude every occurrence. Adjust the interval or quiet hours."), submitting);
+                }
+                return null;
+            };
+            bool refreshing = false;
+            Action refresh = delegate
+            {
+                if (refreshing) return;
+                refreshing = true;
+                try { validate(false); }
+                finally { refreshing = false; }
+            };
+            repeat.SelectionChanged += delegate { refresh(); };
+            repeatHours.SelectionChanged += delegate { refresh(); };
+            quietFrom.SelectionChanged += delegate { refresh(); };
+            quietUntil.SelectionChanged += delegate { refresh(); };
+            foreach (var choice in weekdayChoices)
+            {
+                choice.Checked += delegate { refresh(); };
+                choice.Unchecked += delegate { refresh(); };
+            }
+            quietEnabled.Checked += delegate { refresh(); };
+            quietEnabled.Unchecked += delegate { refresh(); };
+            active.Checked += delegate { refresh(); };
+            active.Unchecked += delegate { refresh(); };
+            title.TextChanged += delegate { refresh(); };
+            time.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(delegate { refresh(); }));
+            day.SelectedDateChanged += delegate { pendingInvalidDate = null; refresh(); };
+
+            // WPF DatePicker accepts time-only strings or silently strips a time
+            // suffix when it commits on focus loss. Preserve rejected input.
+            Action<string> retainDate = delegate(string entered)
+            {
                 pendingInvalidDate = entered;
-                validation.Text = UiLanguage.T("Укажи существующую дату или выбери её в календаре.", "Enter a valid date or choose one from the calendar.");
-                validation.Visibility = Visibility.Visible;
-                // DatePicker otherwise silently restores its previous valid date after a parse error.
+                showValidation = true;
                 day.Dispatcher.BeginInvoke(new Action(delegate
                 {
                     if (pendingInvalidDate != entered || !dialog.IsLoaded) return;
-                    TextBox input = day.Template.FindName("PART_TextBox", day) as TextBox;
+                    var input = day.Template.FindName("PART_TextBox", day) as TextBox;
                     if (input != null) input.Text = entered;
                     pendingInvalidDate = null;
+                    refresh();
                 }));
+            };
+            day.DateValidationError += delegate(object sender, DatePickerDateValidationErrorEventArgs e)
+            {
+                e.ThrowException = false;
+                retainDate(e.Text);
+            };
+            day.Loaded += delegate
+            {
+                var input = day.Template.FindName("PART_TextBox", day) as TextBox;
+                if (input == null) return;
+                input.CaretBrush = palette.Accent;
+                input.TextChanged += delegate { refresh(); };
+                Action guard = delegate
+                {
+                    DateTime date;
+                    if (String.IsNullOrWhiteSpace(input.Text) || TryReminderDate(input.Text, out date)) return;
+                    string entered = input.Text;
+                    input.Text = day.SelectedDate.HasValue ? day.SelectedDate.Value.ToString("d") : "";
+                    retainDate(entered);
+                };
+                input.PreviewLostKeyboardFocus += delegate { guard(); };
+                input.PreviewKeyDown += delegate(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) guard(); };
+                refresh();
             };
             bool calendarInputHooked = false;
             day.CalendarOpened += delegate
@@ -6017,177 +6803,94 @@ namespace AppShelf
                 calendar.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent,
                     new MouseButtonEventHandler(delegate(object sender, MouseButtonEventArgs e) { commitCalendarDate(e.OriginalSource as DependencyObject); }), true);
             };
-            Button save = ActionButton(UiLanguage.T("Сохранить", "Save"), true);
-            save.IsDefault = true;
-            actions.Children.Add(save);
-            Button cancel = ActionButton(UiLanguage.T("Отмена", "Cancel"), false);
-            cancel.IsCancel = true;
-            actions.Children.Add(cancel);
-            cancel.Click += delegate { dialog.Close(); };
-            bool saved = false;
+            refresh();
+            bool saved = false, saving = false, cancelRequested = false;
+            cancel.Click += delegate { cancelRequested = true; dialog.Close(); };
+            dialog.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key != Key.Escape || day.IsDropDownOpen || repeat.IsDropDownOpen ||
+                    repeatHours.IsDropDownOpen || quietFrom.IsDropDownOpen || quietUntil.IsDropDownOpen) return;
+                e.Handled = true;
+                dialog.Close();
+            };
+            dialog.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
+            {
+                if (saved || cancelRequested) return;
+                if (saving) { e.Cancel = true; return; }
+                if (dirty() && !ConfirmReminderAction(dialog,
+                    UiLanguage.T("Закрыть редактор без сохранения изменений?", "Close the editor and discard your changes?"),
+                    UiLanguage.T("Закрыть", "Discard"))) e.Cancel = true;
+            };
             save.Click += delegate
             {
-                if (saved) return;
-                validation.Visibility = Visibility.Collapsed;
-                TimeSpan selectedTime;
-                if (String.IsNullOrWhiteSpace(title.Text) || title.Text.Trim().Length > 200)
+                if (saved || saving) return;
+                showValidation = true;
+                var edited = validate(true);
+                if (edited == null) return;
+                saving = true;
+                try
                 {
-                    validation.Text = UiLanguage.T("Укажи текст напоминания: от 1 до 200 символов.", "Enter reminder text: 1 to 200 characters.");
-                    validation.Visibility = Visibility.Visible;
-                    return;
-                }
-                TextBox dateInput = day.Template == null ? null : day.Template.FindName("PART_TextBox", day) as TextBox;
-                string enteredDate = pendingInvalidDate ?? (dateInput == null ? day.Text : dateInput.Text);
-                DateTime calendarDate;
-                if (!DateTime.TryParse(enteredDate, CultureInfo.CurrentCulture, DateTimeStyles.AllowWhiteSpaces, out calendarDate))
-                {
-                    validation.Text = UiLanguage.T("Укажи существующую дату или выбери её в календаре.", "Enter a valid date or choose one from the calendar.");
-                    validation.Visibility = Visibility.Visible;
-                    return;
-                }
-                if (!time.TryGetTime(out selectedTime))
-                {
-                    validation.Text = UiLanguage.T("Укажи часы от 00 до 23 и минуты от 00 до 59.", "Enter hours from 00 to 23 and minutes from 00 to 59.");
-                    validation.Visibility = Visibility.Visible;
-                    return;
-                }
-                DateTime chosen = calendarDate.Date.Add(selectedTime);
-                if (chosen <= DateTime.Now)
-                {
-                    validation.Text = UiLanguage.T("Дата и время должны быть в будущем.", "Date and time must be in the future.");
-                    validation.Visibility = Visibility.Visible;
-                    return;
-                }
-                ComboBoxItem mode = repeat.SelectedItem as ComboBoxItem;
-                string recurrence = mode == null ? "once" : (string)mode.Tag;
-                int selectedWeekdays = 0;
-                if (recurrence == "custom_weekdays")
-                {
-                    for (int i = 0; i < weekdayChoices.Length; i++)
-                        if (weekdayChoices[i].IsChecked == true) selectedWeekdays |= 1 << i;
-                    if (selectedWeekdays == 0)
+                    if (!_remindersCanSave || _reminderDocument == null ||
+                        (expected != null && (CurrentReminder(expected) != existing || !existing.SameState(expected))))
                     {
-                        validation.Text = UiLanguage.T("Выбери хотя бы один день недели.", "Select at least one weekday.");
-                        validation.Visibility = Visibility.Visible;
+                        showError(saveError, save, UiLanguage.T("Напоминание изменилось. Закройте и откройте заново.",
+                            "Reminder changed. Close and reopen the editor."), true);
                         return;
                     }
-                }
-                bool quietIsOn = recurrence == "hourly" && quietEnabled.IsChecked == true;
-                if (quietIsOn && quietFrom.SelectedIndex == quietUntil.SelectedIndex)
-                {
-                    validation.Text = UiLanguage.T("Начало и конец тихих часов должны различаться.", "Quiet hours must have different start and end times.");
-                    validation.Visibility = Visibility.Visible;
-                    return;
-                }
-                if (ReminderStore.IsWeekdayRepeat(recurrence))
-                {
-                    try
+                    if (Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) != 0)
                     {
-                        chosen = ReminderStore.FirstSelectedWeekday(chosen,
-                            ReminderStore.WeekdayMask(recurrence, selectedWeekdays));
-                    }
-                    catch (ArgumentOutOfRangeException)
-                    {
-                        validation.Text = UiLanguage.T("Следующий выбранный день выходит за допустимый диапазон дат. Выбери более раннюю дату.", "The next selected day is outside the allowed date range. Choose an earlier date.");
-                        validation.Visibility = Visibility.Visible;
+                        showError(saveError, save, UiLanguage.T("Дождитесь завершения обмена и повторите сохранение.",
+                            "Wait for sync to finish and save again."), true);
                         return;
                     }
-                }
-                ReminderItem edited = new ReminderItem
-                {
-                    Id = restart ? ReminderStore.RestartId(existing.Id) : existing == null ? Guid.NewGuid().ToString("N") : existing.Id,
-                    Title = title.Text.Trim(), DueLocal = ReminderStore.ToValue(chosen),
-                    Repeat = recurrence, Active = true, TaskCompleted = false,
-                    RepeatWeekdays = recurrence == "custom_weekdays" ? (int?)selectedWeekdays : null,
-                    RepeatHours = recurrence == "hourly" && repeatHours.SelectedIndex > 0
-                        ? (int?)(repeatHours.SelectedIndex + 1) : null,
-                    QuietHoursEnabled = quietIsOn,
-                    QuietStartHour = quietIsOn ? (int?)quietFrom.SelectedIndex : null,
-                    QuietEndHour = quietIsOn ? (int?)quietUntil.SelectedIndex : null,
-                    Favorite = existing != null && existing.Favorite,
-                    ParentId = existing == null ? null : existing.ParentId,
-                    ExcludedSlots = existing == null || recurrence == "once" ? null : existing.ExcludedSlots
-                };
-                if (recurrence == "hourly" && quietIsOn)
-                {
-                    try
+                    if (expected != null && ReminderStore.SupportsFirstMerge)
                     {
-                        chosen = ReminderStore.FirstAllowedHourly(edited, chosen);
-                        edited.DueLocal = ReminderStore.ToValue(chosen);
+                        try
+                        {
+                            bool conflict = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
+                            {
+                                foreach (var row in store.ReadSyncConflicts())
+                                    if (row.SeriesId == expected.Id) return true;
+                                return false;
+                            });
+                            if (conflict)
+                            {
+                                showError(saveError, save, UiLanguage.T("Сначала разрешите конфликт этого напоминания.",
+                                    "Resolve the conflict for this reminder first."), true);
+                                return;
+                            }
+                        }
+                        catch (Exception error)
+                        {
+                            ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
+                            showError(saveError, save, UiLanguage.T("Не удалось проверить конфликты обмена. Повторите сохранение.",
+                                "Could not check for sync conflicts. Try saving again."), true);
+                            return;
+                        }
                     }
-                    catch (InvalidOperationException)
+                    var pending = _reminderDocument.Stage();
+                    bool restart = expected != null && edited.Id != expected.Id;
+                    if (restart && pending.Reminders.Exists(x => x.Id == edited.Id))
                     {
-                        validation.Text = UiLanguage.T("При этом интервале все срабатывания попадают в тихие часы. ", "With this interval, all occurrences fall within quiet hours. ") +
-                            UiLanguage.T("Измени время начала, интервал или тихие часы.", "Change the start time, interval or quiet hours.");
-                        validation.Visibility = Visibility.Visible;
+                        showError(saveError, save, UiLanguage.T("У этого напоминания уже есть новый срок.",
+                            "This reminder already has a new due date."), true);
                         return;
                     }
-                }
-                if (recurrence == "monthly" || recurrence == "yearly")
-                {
-                    DateTime previousDate;
-                    bool keepAnchor = existing != null && existing.Repeat == recurrence &&
-                        ReminderStore.TryParse(existing.DueLocal, out previousDate) && previousDate.Date == chosen.Date;
-                    edited.RepeatDay = keepAnchor ? existing.RepeatDay ?? chosen.Day : chosen.Day;
-                    if (recurrence == "yearly") edited.RepeatMonth = keepAnchor ? existing.RepeatMonth ?? chosen.Month : chosen.Month;
-                }
-                DateTime priorDue;
-                if (restart && ReminderStore.TryParse(expected.SkippedScheduledDueLocal ?? expected.DueLocal, out priorDue) &&
-                    chosen == priorDue.AddSeconds(-priorDue.Second))
-                {
-                    validation.Text = UiLanguage.T("Назначь новый срок напоминания.", "Choose a new reminder due date.");
-                    validation.Visibility = Visibility.Visible;
-                    return;
-                }
-                ReminderDocument pending = _reminderDocument.Stage();
-                if (edited.Repeat == "once")
-                {
-                    edited.OriginalDueLocal = !restart && existing != null && existing.Repeat == "once"
-                        ? existing.OriginalDueLocal ?? existing.DueLocal : edited.DueLocal;
-                    edited.OccurrenceRepeat = existing == null ? null : existing.OccurrenceRepeat;
-                }
-                ReminderStore.PreserveReminderIntent(edited, restart ? null : existing);
-                if (restart)
-                {
-                    if (pending.Reminders.Exists(x => x.Id == edited.Id))
+                    if (existing == null) pending.Reminders.Add(edited);
+                    else pending.Reminders[pending.Reminders.IndexOf(existing)] = edited;
+                    if (!SaveReminders(pending)) return;
+                    saved = true;
+                    if (existing == null) _reminderDocument.Reminders.Add(edited);
+                    else
                     {
-                        validation.Text = UiLanguage.T("У этого напоминания уже есть новый срок.", "This reminder already has a new due date.");
-                        validation.Visibility = Visibility.Visible;
-                        return;
+                        if (restart || !edited.PendingAlert) _dismissedReminderAlertIds.Remove(existing.Id);
+                        if (restart) _reminderDocument.Reminders[_reminderDocument.Reminders.IndexOf(existing)] = edited;
+                        else existing.ApplyFrom(edited);
                     }
-                    edited.AwaitingRestoreCheck = existing.AwaitingRestoreCheck;
-                    edited.SyncLocalOnly = existing.SyncLocalOnly;
+                    RefreshReminderViewsAfterMutation();
+                    dialog.Close();
                 }
-                if (existing == null) pending.Reminders.Add(edited);
-                else
-                {
-                    int index = pending.Reminders.IndexOf(existing);
-                    if (index < 0 || !existing.SameState(expected))
-                    {
-                        validation.Text = UiLanguage.T("Напоминание изменилось. Закрой окно и открой его заново.", "Reminder changed. Close and reopen the editor.");
-                        validation.Visibility = Visibility.Visible;
-                        return;
-                    }
-                    pending.Reminders[index] = edited;
-                }
-                if (!SaveReminders(pending)) return;
-                saved = true;
-                if (existing == null)
-                {
-                    _reminderDocument.Reminders.Add(edited);
-                }
-                else if (restart)
-                {
-                    _dismissedReminderAlertIds.Remove(existing.Id);
-                    _reminderDocument.Reminders[_reminderDocument.Reminders.IndexOf(existing)] = edited;
-                }
-                else
-                {
-                    existing.ApplyFrom(edited);
-                    _dismissedReminderAlertIds.Remove(existing.Id);
-                }
-                RefreshReminderViewsAfterMutation();
-                dialog.Close();
+                finally { saving = false; }
             };
             dialog.Loaded += delegate { title.Focus(); title.CaretIndex = title.Text.Length; };
             dialog.ShowDialog();
@@ -7268,7 +7971,7 @@ namespace AppShelf
             catch (Exception) { return true; }
         }
 
-        private sealed class CloudPalette
+        internal sealed class CloudPalette
         {
             internal readonly Brush Back, Surface, Input, Text, Secondary, Line, Accent, AccentText, Hover, Wrong;
             internal CloudPalette(bool dark)
