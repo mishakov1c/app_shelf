@@ -5345,6 +5345,20 @@ namespace AppShelf
             command(current.Copy());
         }
 
+        private MenuItem PlanMenuHeading(string caption, bool title)
+        {
+            // A heading is not a disabled command. Keep the palette's full
+            // contrast and reserve the larger pointer targets for actions.
+            var label = Text(caption, title ? 14 : 12, title ? PlanColors.Text : PlanColors.Accent);
+            label.FontWeight = FontWeights.SemiBold;
+            label.MaxWidth = 300;
+            label.TextWrapping = TextWrapping.Wrap;
+            var heading = new MenuItem { Header = label, Padding = new Thickness(9, 2, 9, 2),
+                Focusable = false, IsTabStop = false, IsHitTestVisible = false, StaysOpenOnClick = true };
+            System.Windows.Automation.AutomationProperties.SetName(heading, caption);
+            return heading;
+        }
+
         private Button PlanMore(PlanSlot slot, string description)
         {
             DateTime now = DateTime.Now;
@@ -5354,9 +5368,8 @@ namespace AppShelf
             Button more = ReminderPlanIcon("ellipsis", UiLanguage.T("Действия: ", "Actions: ") + description, "more");
             if (today)
             {
-                menu.Items.Add(new MenuItem { Header = new TextBlock { Text = description, MaxWidth = 300,
-                    TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold }, IsEnabled = false });
-                menu.Items.Add(new MenuItem { Header = UiLanguage.T("Срабатывание", "Occurrence"), IsEnabled = false });
+                menu.Items.Add(PlanMenuHeading(description, true));
+                menu.Items.Add(PlanMenuHeading(UiLanguage.T("Срабатывание", "Occurrence"), false));
             }
             bool writable = CanMovePlanSlot(slot, now);
             if (writable)
@@ -5387,8 +5400,8 @@ namespace AppShelf
             if (edit != null)
             {
                 menu.Items.Add(new Separator());
-                if (today) menu.Items.Add(new MenuItem { IsEnabled = false, Header = recurring ?
-                    UiLanguage.T("Серия", "Series") : UiLanguage.T("Напоминание", "Reminder") });
+                if (today) menu.Items.Add(PlanMenuHeading(recurring ?
+                    UiLanguage.T("Серия", "Series") : UiLanguage.T("Напоминание", "Reminder"), false));
                 AddPlanMenuItem(menu, recurring ? "edit-series" : "edit",
                     recurring ? UiLanguage.T("Редактировать серию", "Edit series") :
                     UiLanguage.T("Редактировать напоминание", "Edit reminder"),
@@ -5398,6 +5411,10 @@ namespace AppShelf
                     AddPlanMenuItem(menu, "favorite", edit.Favorite ? UiLanguage.T("Убрать из избранного", "Remove from favorites")
                         : UiLanguage.T("Добавить в избранное", "Add to favorites"),
                         delegate { RunPlanSeriesCommand(slot, ToggleReminderFavorite); });
+                    ((MenuItem)menu.Items[menu.Items.Count - 1]).Icon = new System.Windows.Shapes.Path {
+                        Data = Geometry.Parse("M8,1 L10,5.6 15,6.2 11.3,9.6 12.4,15 8,12.4 3.6,15 4.7,9.6 1,6.2 6,5.6 Z"),
+                        Stroke = PlanColors.Secondary, StrokeThickness = 1.3, StrokeLineJoin = PenLineJoin.Round,
+                        Fill = edit.Favorite ? PlanColors.Accent : Brushes.Transparent, Width = 16, Height = 16 };
                     AddPlanMenuItem(menu, "disable", recurring ? UiLanguage.T("Выключить серию", "Disable series") :
                         UiLanguage.T("Выключить напоминание", "Disable reminder"),
                         delegate { RunPlanSeriesCommand(slot, x => ChangeReminderEnabled(x, false)); });
