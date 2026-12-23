@@ -9,10 +9,7 @@ if ($PSVersionTable.PSEdition -eq 'Core' -or [Threading.Thread]::CurrentThread.A
 $root = Split-Path $PSScriptRoot -Parent
 $candidate = Join-Path $root 'AppShelf.exe'
 $candidateVersion = (Get-Item -LiteralPath $candidate).VersionInfo.ProductVersion
-if ($candidateVersion -notin @('2.38.0-beta.1','2.38.0')) {
-    Write-Output 'SKIP: exact reminder editor promotion applies to 2.38.0-beta.1 and 2.38.0.'
-    return
-}
+if ($env:GITHUB_REF_NAME -ne 'verify/rem001-today-upgrade-as' -or $candidateVersion -ne '2.38.0') { throw 'Unexpected verification branch or candidate executable version.' }
 $tmp = Join-Path $env:RUNNER_TEMP ('ReminderEditorUpgrade-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($tmp)
 $fw = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
@@ -53,11 +50,9 @@ function Confirm-Startup([string]$exe) {
     }
 }
 $baselines = @(
-    @{Version='2.37.0'; Hash='80c513de68478d6ec1c2b0249bc264a0fe27897b606507b10a2e90e0b57c1703'}
+    @{Version='2.38.0'; Hash='8ced6a3167c3436018b6c8530b6f49a547cece167e369e5e60e2ac9e5b8963e4'}
 )
-if ($candidateVersion -eq '2.38.0') {
-    $baselines += @{Version='2.38.0-beta.1'; Hash='9f8cf6dec4e45c66a04023682ae78215f083aa6815fe984dc3273321c19dfa2c'}
-}
+Write-Output "Today verification commit $env:GITHUB_SHA; compiled candidate SHA256 $(Get-PinnedSha $candidate)"
 try {
     foreach ($baseline in $baselines) {
         $caseDir = Join-Path $tmp $baseline.Version
@@ -77,12 +72,14 @@ try {
         if ((Get-PinnedSha $candidate) -ne (Get-PinnedSha $next)) {
             throw 'Upgrade candidate copy digest mismatch.'
         }
+        if ((Get-PinnedSha $old) -eq (Get-PinnedSha $next)) { throw 'Candidate executable must not equal previous stable artifact.' }
+        Write-Output "Pinned published stable SHA256 $(Get-PinnedSha $old); copied candidate SHA256 $(Get-PinnedSha $next)"
         Invoke-Probe $stableDir 'seed'
         Confirm-Startup $old
         Invoke-Probe $stableDir 'capture'
         Confirm-Startup $next
         Invoke-Probe $nextDir 'verify'
-        Write-Output "PASS exact reminder editor upgrade $($baseline.Version) -> $candidateVersion"
+        Write-Output "PASS exact Today upgrade published $($baseline.Version) -> candidate $candidateVersion; settings, shortcuts, reminder states, queue and cloud association unchanged"
     }
 } finally {
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
