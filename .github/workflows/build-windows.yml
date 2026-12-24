@@ -357,14 +357,16 @@ jobs:
           if (!$backdropVerified) { throw 'Floating backdrop regression did not run.' }
 
       - name: Verify Inbox shared golden wire fixtures and isolated two-device exchange
-        if: github.ref_name == 'feature/rem002-inbox-win-ed' && startsWith(github.event.head_commit.message, 'test: run full regression')
+        if: >-
+          ${{ github.ref_name == 'feature/rem002-inbox-win-ed' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: powershell
         run: |
           & tests\rem002-golden\InboxGoldenProbe.ps1 -Repo $PWD.Path -Simulation
           if ($LASTEXITCODE -ne 0) { throw 'Inbox shared interchange failed' }
 
       - name: Upload Inbox WPF synthetic screenshots
-        if: ${{ !cancelled() && github.ref_name == 'feature/rem002-inbox-win-ed' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        if: >-
+          ${{ !cancelled() && (github.ref_name == 'feature/rem002-inbox-win-ed') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Inbox-WPF-${{ github.sha }}
