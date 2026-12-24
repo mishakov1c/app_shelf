@@ -657,9 +657,8 @@ public static partial class IndependentAudit
     {
         return PlanControl<StackPanel>(list, "rows-" + key);
     }
-    private static void WeekReadOnlyProjection()
+    private static ReminderDocument SharedWeekFixture(DateTime today)
     {
-        DateTime today = new DateTime(2026,12,23), now = today.AddHours(13).AddMinutes(17);
         var doc = new ReminderDocument();
         var previous = Item("prior",true,"once",today.AddDays(-1).AddHours(17));
         previous.Title = "Позвонить в сервис"; previous.Favorite = true;
@@ -669,11 +668,31 @@ public static partial class IndependentAudit
         var movedOut = MainWindow.DetachFutureSlot(due,today.AddDays(1).AddHours(8),"reschedule",
             today.AddDays(2).AddHours(14),out updated);
         Assert(movedOut != null,"Could not prepare shared Thursday-to-Friday fixture");
+        movedOut.MovedByUser=true;
         var tea = Item("tea",true,"once",today.AddHours(15).AddMinutes(30)); tea.Title = "Чай";
         tea.Snoozed=true; tea.OriginalDueLocal=ReminderStore.ToValue(today.AddHours(12));
         var one = Item("milk",true,"once",today.AddHours(18)); one.Title = "Купить молоко";
         var future = Item("weekend",true,"once",today.AddDays(4).AddHours(17)); future.Title = "План следующей недели";
         doc.Reminders.AddRange(new[]{previous,updated,planned,movedOut,tea,one,future});
+        return doc;
+    }
+
+    private static void AddWeekDenseRows(ReminderDocument doc, DateTime today)
+    {
+        string[] titles={"Проверить документы","Ответить на письмо","Проверить оплату","Забрать заказ",
+            "Обед","Подготовить список покупок","Встреча","Забрать документы","Позвонить маме","Прогулка",
+            "Включить увлажнитель","Подвести итоги"};
+        int[] times={510,555,600,705,750,800,930,960,1140,1200,1230,1290};
+        for(int i=0;i<titles.Length;i++)
+        {
+            var row=Item("loaded-"+i,true,"once",today.AddDays(2).AddMinutes(times[i])); row.Title=titles[i]; doc.Reminders.Add(row);
+        }
+    }
+
+    private static void WeekReadOnlyProjection()
+    {
+        DateTime today = new DateTime(2026,12,23), now = today.AddHours(13).AddMinutes(17);
+        var doc = SharedWeekFixture(today);
         var states = doc.Reminders.Select(x => x.Copy()).ToList();
         var week = MainWindow.BuildWeekPlan(doc,today, today,now);
         Assert(week.Days.Count == 7 && week.Overdue.Count == 2 &&
@@ -685,14 +704,7 @@ public static partial class IndependentAudit
         Assert(MainWindow.BuildWeekPlan(doc,today,today.AddDays(7),now).Overdue.Count == 0 &&
             MainWindow.BuildWeekPlan(doc,today,today.AddDays(-7),now).Days[0].Date == today.AddDays(-2),
             "Future or forbidden past week projection is incorrect");
-        string[] titles={"Проверить документы","Ответить на письмо","Проверить оплату","Забрать заказ",
-            "Обед","Подготовить список покупок","Встреча","Забрать документы","Позвонить маме","Прогулка",
-            "Включить увлажнитель","Подвести итоги"};
-        int[] times={510,555,600,705,750,800,930,960,1140,1200,1230,1290};
-        for(int i=0;i<titles.Length;i++)
-        {
-            var row=Item("loaded-"+i,true,"once",today.AddDays(2).AddMinutes(times[i])); row.Title=titles[i]; doc.Reminders.Add(row);
-        }
+        AddWeekDenseRows(doc,today);
         var loaded=MainWindow.BuildWeekPlan(doc,today,today,now);
         Assert(loaded.Overdue.Count==2 && loaded.Days.Sum(x=>x.Slots.Count)==20 && loaded.Days[4].Slots.Count==15,
             "Shared dense fixture does not match PocketHub 2 + 20");
@@ -700,6 +712,102 @@ public static partial class IndependentAudit
         var dense=MainWindow.BuildWeekPlan(doc,today,today,now);
         Assert(dense.Days[4].Slots.Count==115 && states.All(x=>doc.Reminders.Single(y=>y.Id==x.Id).SameState(x)),
             "Read-only dense projection lost rows or altered legacy flags and identities");
+    }
+
+    private static void SharedWeekEvidence()
+    {
+        DateTime prior=Now, today=new DateTime(2026,12,23);
+        MainWindow w=null;
+        try
+        {
+            Now=today.AddHours(13).AddMinutes(17);
+            w=Open();
+            var doc=Live(w);
+            doc.Reminders.AddRange(SharedWeekFixture(today).Reminders);
+            Assert(doc.Reminders.All(ReminderStore.IsValid),"Shared fixture contains invalid rows");
+            ReminderStore.Save(doc);
+            string before=File.ReadAllText(ReminderStore.FilePath);
+            Call(w,"ShowRemindersWindow"); Drain();
+            var list=(Window)Get(w,"_remindersWindow");
+            list.Width=1190;list.Height=842;
+            typeof(MainWindow).GetField("_reminderListDark",Private).SetValue(w,true);
+            Click(Button(list,"Неделя")); Drain();
+            var path=Environment.GetEnvironmentVariable("APPSHELF_WIDGET_CI_IMAGES");
+            Action<string> capture=delegate(string name)
+            {
+                if(String.IsNullOrEmpty(path)) return;
+                Directory.CreateDirectory(path);
+                var visual=(FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)list.Content);
+                Picture(visual,list.Background,path,"planning-"+name);
+            };
+            Assert(Controls<CheckBox>(list).Count==10 &&
+                Controls<CheckBox>(DayRows(list,"20261223")).Count==3 &&
+                Controls<CheckBox>(DayRows(list,"20261225")).Count==3, "Real list differs from shared 2+8 projection");
+            capture("normal-list-ru-RU");
+            Click(PlanControl<Button>(list,"mode-grid"));
+            Click(PlanControl<Button>(list,"day-20261225"));
+            Assert(PlanControl<Grid>(list,"week-grid").ColumnDefinitions.Count==7 &&
+                Controls<CheckBox>(DayRows(list,"20261225")).Count==3, "Real grid lost independent Friday occurrences");
+            capture("normal-grid-ru-RU");
+
+            AddWeekDenseRows(doc,today); ReminderStore.Save(doc);
+            before=File.ReadAllText(ReminderStore.FilePath);
+            Call(w,"UpdateReminderList"); Drain();
+            Assert(Controls<CheckBox>(DayRows(list,"20261225")).Count==15,
+                "Dense grid details lost one of the 15 open Friday occurrences");
+            capture("loaded-grid-ru-RU");
+            Click(PlanControl<Button>(list,"mode-list"));
+            Assert(Controls<CheckBox>(list).Count==22, "Dense list differs from shared 2+20 projection");
+            capture("loaded-list-ru-RU");
+            Click(PlanControl<Button>(list,"next"));
+            Assert(!Controls<Button>(list).Any(x=>AutomationProperties.GetAutomationId(x)=="plan-overdue"),
+                "Future week exposed the current overdue carry set");
+            capture("future-list-ru-RU");
+            Click(PlanControl<Button>(list,"current"));
+            Click(PlanControl<Button>(list,"mode-grid"));
+            list.Close();Drain();
+            Call(w,"ShowRemindersWindow");Drain();
+            list=(Window)Get(w,"_remindersWindow");
+            typeof(MainWindow).GetField("_reminderListDark",Private).SetValue(w,false);
+            Click(Button(list,"Неделя"));Drain();
+            Assert(PlanControl<Grid>(list,"week-grid").ColumnDefinitions.Count==7 &&
+                (bool)Get(w,"_planGrid"), "Grid preference did not survive reopening");
+            capture("grid-light-ru-RU");
+            Assert(File.ReadAllText(ReminderStore.FilePath)==before &&
+                Get(w,"_reminderAlertWindow")==null &&
+                ((List<string>)Get(w,"_pendingReminderIds")).Count==0,
+                "Navigating views, changing week or reopening wrote reminders / generated alerts");
+        }
+        finally { if(w!=null) w.Close();Now=prior; }
+    }
+
+    private static void WeekWallClockDst()
+    {
+        // A real Windows timezone is used only as a read-only reference, never
+        // installed as the runner's (or user's) local timezone. Identity follows
+        // original local wall time, including spring gap, once during overlap.
+        TimeZoneInfo zone = TimeZoneInfo.FindSystemTimeZoneById("Pacific Standard Time");
+        DateTime spring = new DateTime(2026,3,8);
+        DateTime autumn = new DateTime(2026,11,1);
+        Assert(zone.IsInvalidTime(spring.AddHours(2)) && zone.IsAmbiguousTime(autumn.AddHours(1)),
+            "Reference timezone does not contain the expected 2026 gap and overlap");
+        foreach(DateTime day in new[]{spring,autumn})
+        {
+            var doc = new ReminderDocument();
+            var root = Item("dst",true,"hourly",day.AddHours(1)); root.RepeatHours=1;
+            var before=root.Copy(); doc.Reminders.Add(root);
+            var plan=MainWindow.BuildWeekPlan(doc,day,day,day);
+            var slots=plan.Days.Single(x=>x.Date==day).Slots;
+            Assert(slots.Select(x=>x.Due.Hour).SequenceEqual(Enumerable.Range(1,23)) &&
+                slots.Select(x=>ReminderStore.OccurrenceId(x.Expected,x.Due)).Distinct().Count()==23,
+                "DST cadence lost a wall slot, or overlap fabricated another identity");
+            Assert(slots.Count(x=>x.Due==day.AddHours(1))==1 &&
+                slots.Any(x=>x.Due==day.AddHours(2) &&
+                    ReminderStore.OccurrenceId(x.Expected,x.Due)==ReminderStore.OccurrenceId(root,day.AddHours(2))) &&
+                slots.Any(x=>x.Due==day.AddHours(3) &&
+                    ReminderStore.OccurrenceId(x.Expected,x.Due)==ReminderStore.OccurrenceId(root,day.AddHours(3))) &&
+                root.SameState(before), "Gap or overlap changed original local recurrence identity/state");
+        }
     }
 
     private static void MyDay(string language)
@@ -3720,6 +3828,8 @@ public static partial class IndependentAudit
         Case("Active reminders sort fired unfinished due dates before upcoming, without changing favorites or identity", ReminderAttentionOrder);
         Case("My Day: projection, rollover, empty plan, quiet time, moved slots and weekday masks", MyDayProjection);
         Case("Week: all overdue exactly once, seven days, past clamp, future navigation, dense read-only projection", WeekReadOnlyProjection);
+        Case("Week wall clock DST gap and overlap preserve distinct original slot IDs", WeekWallClockDst);
+        Case("Week shared fixture native 2+8 and 2+20 list/grid, local view preference and no writes", SharedWeekEvidence);
         Case("My Day: Today/Week, completion, isolation and narrow layout (RU)", delegate { MyDay(UiLanguage.Russian); });
         Case("My Day: Today/Week, completion, isolation and narrow layout (EN)", delegate { MyDay(UiLanguage.English); });
         Case("Week: reschedule, stable slot, v1 wire, atomic failure and stale protection (RU)", delegate { PlanMove(UiLanguage.Russian); });

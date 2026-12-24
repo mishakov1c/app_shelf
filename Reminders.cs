@@ -3205,13 +3205,17 @@ namespace AppShelf
             monday = PlanMonday(monday);
             if (monday < current) monday = current;
             ReminderPlan week = BuildReminderPlan(document, today, monday, now);
+            foreach (PlanDay day in week.Days)
+                day.Slots.RemoveAll(x => !ReminderStore.IsValid(x.Expected) ||
+                    (x.Parent != null && !ReminderStore.IsValid(x.Parent)));
             if (monday == current)
             {
                 var overdue = BuildReminderPlan(document, today, null, now).TodaySlots();
                 var ids = new HashSet<string>(StringComparer.Ordinal);
                 foreach (PlanSlot slot in overdue)
                 {
-                    if (!slot.IsLateAt(now)) continue;
+                    if (!slot.IsLateAt(now) || !ReminderStore.IsValid(slot.Expected) ||
+                        (slot.Parent != null && !ReminderStore.IsValid(slot.Parent))) continue;
                     if (!ids.Add(ReminderWidgetEntryId(slot))) continue;
                     slot.Overdue = true;
                     week.Overdue.Add(slot);
@@ -5465,7 +5469,7 @@ namespace AppShelf
             return SystemParameters.HighContrast ? SystemColors.WindowTextBrush : light ? LateTimeLight : LateTimeDark;
         }
 
-        private Border PlanCard(PlanSlot slot, bool gridCard = false)
+        private Border PlanCard(PlanSlot slot)
         {
             string time = slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture);
             string fullTime = slot.Due.ToString(slot.Overdue ? "dd.MM.yyyy HH:mm" : "HH:mm", CultureInfo.InvariantCulture);
@@ -5478,7 +5482,7 @@ namespace AppShelf
             // Use the viewport before scrollbar subtraction so hiding shortcuts
             // cannot make the scrollbar and compact layout oscillate.
             ScrollViewer viewport = _reminderScroll;
-            Func<bool> compactLayout = () => gridCard || (viewport == null ? row.ActualWidth : viewport.ActualWidth) < 390;
+            Func<bool> compactLayout = () => (viewport == null ? row.ActualWidth : viewport.ActualWidth) < 390;
             row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             card.Child = row;
@@ -5732,6 +5736,20 @@ namespace AppShelf
             else _remindersList.Children.Add(header);
         }
 
+        private static Control FindPlanControl(DependencyObject node, string id)
+        {
+            var control = node as Control;
+            if (control != null && System.Windows.Automation.AutomationProperties.GetAutomationId(control) == id)
+                return control;
+            foreach (object child in LogicalTreeHelper.GetChildren(node))
+                if (child is DependencyObject)
+                {
+                    var found = FindPlanControl((DependencyObject)child,id);
+                    if (found != null) return found;
+                }
+            return null;
+        }
+
         private void FocusWeekControl(Panel panel, string id)
         {
             foreach (UIElement child in panel.Children)
@@ -5754,59 +5772,6 @@ namespace AppShelf
         private static string PlanDayId(DateTime date)
         {
             return "plan-day-" + date.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
-        }
-
-        private void SelectPlanDay(DateTime day, bool focus)
-        {
-            if (_reminderView != ReminderView.Week) return;
-            if ((_selectedPlanDay ?? _planToday) != day)
-            {
-                _selectedPlanDay = day;
-                UpdateReminderList();
-                _reminderScroll.ScrollToTop();
-            }
-            if (focus) FocusWeekControl(_weekRail, PlanDayId(day));
-        }
-
-        private Button PlanDateButton(PlanDay day, bool chosen, CultureInfo culture)
-        {
-            bool today = day.Date == _planToday;
-            string name = day.Date.ToString("D", culture) + (today ? UiLanguage.T(" · Сегодня", " · Today") : "") +
-                " · " + PlanTally(day);
-            Button button = ReminderNavigationTab("", true, Dock.Left);
-            SetReminderNavigationTab(button, chosen);
-            button.Padding = new Thickness(5, 3, 4, 3);
-            button.Margin = new Thickness(0, 0, 1, 1);
-            button.MinHeight = 34;
-            button.Background = chosen ? TileBrush : Brushes.Transparent;
-            button.ToolTip = name;
-            System.Windows.Automation.AutomationProperties.SetName(button, name);
-            System.Windows.Automation.AutomationProperties.SetAutomationId(button, PlanDayId(day.Date));
-            DockPanel content = new DockPanel();
-            if (day.Slots.Count != 0)
-            {
-                string countText = day.Slots.Count > 99 ? "99+" : day.Slots.Count.ToString(CultureInfo.InvariantCulture);
-                TextBlock count = Text(countText, 11, MutedBrush);
-                count.Margin = new Thickness(2, 0, 0, 0);
-                DockPanel.SetDock(count, Dock.Right);
-                content.Children.Add(count);
-            }
-            string shortDate = culture.TextInfo.ToTitleCase(day.Date.ToString("ddd", culture)) + " " +
-                day.Date.Day.ToString(CultureInfo.InvariantCulture);
-            TextBlock label = Text(shortDate, 13, today || chosen ? AccentBrush : WhiteBrush);
-            label.TextTrimming = TextTrimming.CharacterEllipsis;
-            content.Children.Add(label);
-            button.Content = content;
-            button.Click += delegate { SelectPlanDay(day.Date, button.IsKeyboardFocusWithin); };
-            button.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
-            {
-                DateTime monday = PlanMonday(day.Date);
-                if (e.Key == Key.Up && day.Date > monday)
-                { e.Handled = true; SelectPlanDay(day.Date.AddDays(-1), true); }
-                if (e.Key == Key.Down && (day.Date - monday).Days < 6)
-                { e.Handled = true; SelectPlanDay(day.Date.AddDays(1), true); }
-            };
-            return button;
         }
 
         private void ShowPlanWeek(DateTime monday)
@@ -5861,7 +5826,6 @@ namespace AppShelf
             System.Windows.Automation.AutomationProperties.SetName(range, range.ToolTip +
                 (currentWeek ? UiLanguage.T(" · текущая неделя", " · current week") : ""));
             System.Windows.Automation.AutomationProperties.SetAutomationId(range, "plan-week-range");
-            nav.Children.Add(range);
             var modes = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             foreach (bool grid in new[] { false, true })
             {
@@ -5870,10 +5834,31 @@ namespace AppShelf
                 SetReminderNavigationTab(b, _planGrid == choice);
                 b.Foreground = _planGrid == choice ? palette.Accent : palette.Secondary;
                 System.Windows.Automation.AutomationProperties.SetAutomationId(b, choice ? "plan-mode-grid" : "plan-mode-list");
-                b.Click += delegate { _planGrid = choice; RenderReminderList(); };
+                b.Padding = new Thickness(5, 2, 5, 2);
+                b.Margin = new Thickness(0,0,1,0);
+                b.Click += delegate
+                {
+                    if (_planGrid == choice) return;
+                    if (!choice && _gridDetail.HasValue) _scrollToWeekDay = _gridDetail;
+                    _planGrid = choice; RenderReminderList();
+                    Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(delegate
+                    {
+                        var target = FindPlanControl(_weekNavigation, choice ? "plan-mode-grid" : "plan-mode-list");
+                        if (target != null) target.Focus();
+                    }));
+                };
                 modes.Children.Add(b);
             }
-            _remindersList.Children.Add(modes);
+            DockPanel.SetDock(modes, Dock.Right);
+            nav.Children.Add(modes);
+            nav.Children.Add(range);
+            string shortRange = range.Text;
+            string longRange = monday.Month == sunday.Month && monday.Year == sunday.Year
+                ? monday.Day.ToString(CultureInfo.CurrentCulture) + "–" +
+                    sunday.ToString(UiLanguage.T("d MMMM yyyy", "d MMM yyyy"), CultureInfo.GetCultureInfo(UiLanguage.Current))
+                : monday.ToString("dd.MM.yyyy") + " – " + sunday.ToString("dd.MM.yyyy");
+            range.SizeChanged += delegate { range.Text = range.ActualWidth > 200 ? longRange : shortRange; };
+
             if (currentWeek && plan.Overdue.Count > 0)
                 AddPlanGroup("overdue", UiLanguage.T("Просроченные", "Overdue"), plan.Overdue.Count.ToString(), true, false, plan.Overdue);
 
@@ -5984,7 +5969,7 @@ namespace AppShelf
             select.Padding = new Thickness(3, 0, 3, 0);
             System.Windows.Automation.AutomationProperties.SetAutomationId(select, PlanDayId(day.Date));
             System.Windows.Automation.AutomationProperties.SetName(select, label.Text);
-            select.Click += delegate { if (grid) { _gridDetail = day.Date; RenderReminderList(); } else panel.BringIntoView(); };
+            select.Click += delegate { _gridDetail = day.Date; if (grid) RenderReminderList(); else panel.BringIntoView(); };
             panel.Children.Add(select);
             return panel;
         }
@@ -6158,7 +6143,15 @@ namespace AppShelf
             RenderReminderPlan(DateTime.Now.Date);
             if (!today) return;
             _reminderScroll.ScrollToVerticalOffset(offset);
-            if (index < 0) return;
+            if (index < 0)
+            {
+                if (_reminderView == ReminderView.Week && action.StartsWith("plan-", StringComparison.Ordinal))
+                {
+                    var target = FindPlanControl(_weekNavigation, action) ?? FindPlanControl(_remindersList, action);
+                    if (target != null && target.IsEnabled) target.Focus();
+                }
+                return;
+            }
             var rows = VisiblePlanRows();
             if (rows.Count == 0) { _reminderScroll.Focus(); return; }
             var selected = rows.Find(x => Object.Equals(x.Tag, previous[index].Tag)) ?? rows[Math.Min(index, rows.Count - 1)];
