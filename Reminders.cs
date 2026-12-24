@@ -6818,6 +6818,17 @@ namespace AppShelf
             var status=Text("",13,palette.Text); status.TextWrapping=TextWrapping.Wrap; panel.Children.Add(status);
             var controls=new WrapPanel { Margin=new Thickness(0,10,0,0) }; panel.Children.Add(controls);
             bool busy=false,closed=false;
+            var commands=new Dictionary<string,Button>(StringComparer.Ordinal);
+            string[] commandKeys={"status","prepare","ready","withdraw","activate","recover"};
+            Action<int> showCommands=delegate(int mask)
+            {
+                for(int i=0;i<commandKeys.Length;i++)
+                {
+                    Button button;
+                    if(commands.TryGetValue(commandKeys[i],out button))
+                        button.Visibility=((mask&(1<<i))!=0||(i==0&&mask==0))?Visibility.Visible:Visibility.Collapsed;
+                }
+            };
             dialog.Closed+=delegate {closed=true;};
             Action<string> run=delegate(string operation)
             {
@@ -6826,37 +6837,51 @@ namespace AppShelf
                 busy=true;controls.IsEnabled=false;status.Text=UiLanguage.T("Проверяем готовность…","Checking readiness…");
                 ThreadPool.QueueUserWorkItem(delegate
                 {
-                    string result=""; Exception issue=null;
+                    string result=""; Exception issue=null; int flags=1;
+                    ReminderSyncClient client=null;
                     try
                     {
                         var settings=ReminderSyncSettings.Load();
                         if(settings==null||!settings.IsConfigured)
                             throw new InvalidOperationException("Sync settings unavailable");
                         var writer=ReminderStore.WithSyncWriter(store=>store);
-                        var client=new ReminderSyncClient(writer,settings.CreateStore(),delegate(Func<SqliteReminderStore,object> action)
+                        client=new ReminderSyncClient(writer,settings.CreateStore(),delegate(Func<SqliteReminderStore,object> action)
                         {
                             object applied=ReminderStore.WithSyncWriter(action);
                             if(applied is ReminderSyncApplyResult) ReloadRemindersAfterCloudSync();
                             return applied;
                         });
-                        if(operation=="status")client.Synchronize();
+                        if(operation=="status")
+                        {
+                            if((client.GetInboxGateActions()&1)!=0)client.Synchronize();
+                        }
                         else if(operation=="prepare")client.PrepareInboxActivation();
                         else if(operation=="ready")client.MarkInboxReady();
                         else if(operation=="withdraw")client.WithdrawInboxReadiness();
                         else if(operation=="activate")client.ActivateInbox();
                         else if(operation=="recover")client.ReviewInboxRecovery();
-                        result=client.GetInboxGateStatus();
                     }
                     catch(Exception error){issue=error;ConfigStore.Log(new IOException(SafeReminderSyncError(error)));}
-                    finally {Interlocked.Exchange(ref _reminderSyncBusy,0);}
+                    finally
+                    {
+                        if(client!=null)
+                        {
+                            try { flags=client.GetInboxGateActions(); result=client.GetInboxGateStatus(); }
+                            catch(Exception error) { if(issue==null)issue=error; }
+                        }
+                        Interlocked.Exchange(ref _reminderSyncBusy,0);
+                    }
                     Dispatcher.BeginInvoke(new Action(delegate
                     {
                         busy=false;
                         if(!closed)
                         {
                             controls.IsEnabled=true;
-                            status.Text=issue==null?TranslateInboxGateStatus(result):UiLanguage.T("Не удалось подтвердить готовность. Данные и очередь сохранены. Проверьте обновления и синхронизацию на всех устройствах.",
-                                "Readiness could not be verified. Data and queue are retained. Check updates and synchronization on all devices.");
+                            showCommands(flags);
+                            string details=TranslateInboxGateStatus(result);
+                            status.Text=issue==null?details:UiLanguage.T("Не удалось подтвердить готовность. Данные и очередь сохранены. Проверьте обновления и синхронизацию на всех устройствах.",
+                                "Readiness could not be verified. Data and queue are retained. Check updates and synchronization on all devices.")+
+                                (String.IsNullOrEmpty(details)?"":"\n\n"+details);
                         }
                         ReloadRemindersAfterCloudSync();
                         UpdateReminderList();
@@ -6873,6 +6898,7 @@ namespace AppShelf
                 string action=command[0];
                 var button=palette.Button("InboxGate-"+action,command[1],action=="activate");
                 button.Margin=new Thickness(0,0,5,5); controls.Children.Add(button);
+                commands.Add(action,button);
                 button.Click+=delegate
                 {
                     if(action=="prepare"||action=="activate"||action=="recover")
@@ -6883,6 +6909,7 @@ namespace AppShelf
                     run(action);
                 };
             }
+            showCommands(1);
             dialog.Loaded+=delegate {run("status");};
             dialog.ShowDialog();
         }
@@ -6891,16 +6918,22 @@ namespace AppShelf
         {
             if (text == "Inbox available locally.") return UiLanguage.T("Inbox доступен локально.","Inbox available locally.");
             if (text == "Inbox requires snapshot synchronization.") return UiLanguage.T("Сначала завершите синхронизацию.","Finish synchronization first.");
-            if (text == "Inbox blocked: incompatible or missing device/control.")
-                return UiLanguage.T("Проверка безопасности не пройдена. Обновите все устройства и повторите проверку. Изменения сохраняются в очереди.", text);
-            if (text == "Inbox active.") return UiLanguage.T("Inbox включён на всех подготовленных устройствах.",text);
+            if (text.StartsWith("Inbox blocked:",StringComparison.Ordinal))
+                return UiLanguage.T("Проверка безопасности не пройдена. Обновите все устройства и повторите проверку. Изменения сохраняются в очереди.",
+                    "Safety check failed. Update all devices and retry. Changes remain in the queue.");
+            if (text == "Inbox active.") return UiLanguage.T("Inbox включён на всех подготовленных устройствах.","Inbox active.");
             if (text == "Inbox activated; final reconciliation pending.")
-                return UiLanguage.T("Inbox включён. Ожидается окончательная проверка обмена.",text);
-            if (text == "Inbox not activated.") return UiLanguage.T("Inbox ещё не включён.",text);
-            if (text.StartsWith("Inbox readiness: ",StringComparison.Ordinal))
-                return UiLanguage.T(text.Replace("Inbox readiness: ","Готовность устройств: ").Replace("Pending ordinary: ","Изменения в очереди: ")
-                    .Replace(", held: ",", новые дела ожидают: ").Replace("Publication unsettled.","Обмен не завершён."),text);
-            return text;
+                return UiLanguage.T("Inbox включён. Ожидается окончательная проверка обмена.","Inbox activated; final reconciliation pending.");
+            return text.Replace("Inbox not activated.",UiLanguage.T("Inbox ещё не включён.","Inbox not activated."))
+                .Replace(" Devices: ",UiLanguage.T(" Устройства: "," Devices: "))
+                .Replace(" (application versions not verified).",UiLanguage.T(" (версии ещё не проверены)."," (application versions not verified)."))
+                .Replace("Inbox readiness: ",UiLanguage.T("Готовность устройств: ","Inbox readiness: "))
+                .Replace("Pending ordinary: ",UiLanguage.T("Изменения в очереди: ","Pending ordinary: "))
+                .Replace(", held: ",UiLanguage.T(", новые дела ожидают: ",", held: "))
+                .Replace(", conflicts: ",UiLanguage.T(", конфликты: ",", conflicts: "))
+                .Replace("Last successful sync: ",UiLanguage.T("Последний успешный обмен: ","Last successful sync: "))
+                .Replace("unknown",UiLanguage.T("неизвестно","unknown"))
+                .Replace("Publication unsettled.",UiLanguage.T("Обмен не завершён.","Publication unsettled."));
         }
 
         private void ShowInboxMutationError()
