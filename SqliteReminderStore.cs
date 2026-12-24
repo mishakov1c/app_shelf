@@ -2695,7 +2695,7 @@ namespace AppShelf
             }
             if(state!=null)
             {
-                state["inbox.prepare"]=prepName;
+                state["inbox.prepare"]=prepName; state["inbox.leader"]=prep.Gate.Leader;
                 if(active!=null) { state["inbox.active"]=activeName; state["inbox.ready"]="false"; }
                 if(state.ContainsKey("inbox.blocked"))
                     throw new InvalidDataException("Inbox gate blocked; recovery review required.");
@@ -2737,11 +2737,42 @@ namespace AppShelf
                 Phase=marker.Gate.Phase,Ready=marker.Gate.Phase=="prepared"&&ready,Proof=new List<string>() };
         }
 
+        // Read-only UI capability flags: check=1, prepare=2, ready=4,
+        // withdraw/cancel=8, activate=16, explicit safety recovery=32.
+        internal int GetInboxGateActions()
+        {
+            string space=Local(delegate(SqliteReminderStore store){return store.ReadSyncBinding();});
+            if(space==null||snapshotRoot==null||
+                !Local(delegate(SqliteReminderStore store){return store.SnapshotEnabled();})) return 0;
+            var state=Local(delegate(SqliteReminderStore store){return store.LoadSnapshots(space);});
+            if(state.ContainsKey("inbox.blocked")) return 32;
+            if(state.ContainsKey("inbox.active")) return 1;
+            if(!state.ContainsKey("inbox.prepare"))
+                return 1|2|(state.ContainsKey("inbox.control.attempted")&&state["inbox.control.attempted"]=="false"?8:0);
+            bool ready=state.ContainsKey("inbox.ready")&&state["inbox.ready"]=="true";
+            if(state.ContainsKey("inbox.withdraw")&&state["inbox.withdraw"]=="true") return 1;
+            int actions=1|(ready?8:4);
+            if(ready&&state.ContainsKey("inbox.leader")&&state["inbox.leader"]==state["writer"])
+            {
+                bool allReady=true; int peers=0;
+                foreach(var pair in state)
+                {
+                    if(!ReminderSnapshotV2.IsName(pair.Key)) continue;
+                    var peer=ReminderSnapshotV2.Decode(space,pair.Key,pair.Value);
+                    if(peer.Control) continue;
+                    peers++;
+                    if(peer.Version!=3||!peer.Gate.Ready||peer.Gate.Phase!="prepared") allReady=false;
+                }
+                if(allReady&&peers>0) actions|=16;
+            }
+            return actions;
+        }
+
         internal string GetInboxGateStatus()
         {
             string space=Local(delegate(SqliteReminderStore active){return active.ReadSyncBinding();});
             if(space==null) return "Inbox available locally.";
-            if(snapshotRoot==null) return "Inbox requires snapshot synchronization.";
+            if(snapshotRoot==null||!Local(delegate(SqliteReminderStore store){return store.SnapshotEnabled();})) return "Inbox requires snapshot synchronization.";
             var state=Local(delegate(SqliteReminderStore active){return active.LoadSnapshots(space);});
             if(state.ContainsKey("inbox.blocked")) return "Inbox blocked: incompatible or missing device/control. Local data and queued changes are retained; update all devices and retry the safety check.";
             if(state.ContainsKey("inbox.active")) return state.ContainsKey("inbox.activeVerified")&&state["inbox.activeVerified"]=="true"?
@@ -2762,7 +2793,16 @@ namespace AppShelf
                 return "Inbox readiness: "+ready+"/"+peers+". Pending ordinary: "+normal+", held: "+(total-normal)+
                     (state.ContainsKey("target")||state.ContainsKey("retire")?". Publication unsettled.":".");
             }
-            return "Inbox not activated.";
+            int known=0;
+            foreach(var pair in state) if(ReminderSnapshotV2.IsName(pair.Key)) known++;
+            int pending=Local(delegate(SqliteReminderStore store){return store.NormalPendingCount();});
+            int all=Local(delegate(SqliteReminderStore store){return store.PendingChangeCount();});
+            int conflicts=Local(delegate(SqliteReminderStore store){return store.ReadSyncConflicts().Count;});
+            string last;
+            state.TryGetValue("inbox.lastSync",out last);
+            return "Inbox not activated. Devices: "+known+" (application versions not verified). Pending ordinary: "+pending+
+                ", held: "+(all-pending)+", conflicts: "+conflicts+". Last successful sync: "+(last??"unknown")+
+                (state.ContainsKey("target")||state.ContainsKey("retire")?". Publication unsettled.":".");
         }
 
         private void AbandonUnsentControl(Dictionary<string,string> state)
@@ -3285,6 +3325,13 @@ namespace AppShelf
                 Applied=applied.Applied, Uploaded=uploaded, PendingCount=Local(delegate(SqliteReminderStore active){return active.PendingChangeCount();}),
                 PublishedSpace=uploaded>0?space:null, MorePending=more, SkippedOccurrences=applied.SkippedOccurrences
             };
+            if(applied.Conflicts.Count==0&&applied.SkippedOccurrences==0&&
+                Local(delegate(SqliteReminderStore store){return store.NormalPendingCount();})==0&&
+                !data.ContainsKey("target")&&!data.ContainsKey("retire"))
+            {
+                data["inbox.lastSync"]=DateTime.UtcNow.ToString("o",CultureInfo.InvariantCulture);
+                PersistSnapshotState(data,null);
+            }
             if(inboxMarker!=null)
                 Local<object>(delegate(SqliteReminderStore store){store.FinishInboxWithdrawal(space); return null;});
             pass.Conflicts.AddRange(applied.Conflicts);
