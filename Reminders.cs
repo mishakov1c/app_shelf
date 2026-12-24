@@ -783,10 +783,10 @@ namespace AppShelf
             };
         }
 
-        internal void HoldRestoredReminders()
+        internal void HoldRestoredReminders(bool holdInbox = true)
         {
             foreach (var row in Reminders)
-                if (!ReminderStore.IsTaskClosed(row)) row.AwaitingRestoreCheck = true;
+                if (!ReminderStore.IsTaskClosed(row) && (holdInbox || !ReminderStore.IsInbox(row))) row.AwaitingRestoreCheck = true;
         }
     }
 
@@ -2633,7 +2633,7 @@ namespace AppShelf
                 {
                     string id = ReminderStore.OccurrenceId(cursor,due);
                     if (ids.Add(id))
-                        missed.Add(new ReminderItem { Id=id, ParentId=cursor.Id, Title=cursor.Title,
+                        missed.Add(new ReminderItem { Id=id, ParentId=cursor.Id, Title=cursor.Title, ScheduleEpoch=cursor.ScheduleEpoch,
                             DueLocal=ReminderStore.ToValue(due), OriginalDueLocal=ReminderStore.ToValue(due),
                             Repeat="once", OccurrenceRepeat="hourly", Active=false, TaskCompleted=false,
                             QuietHoursEnabled=cursor.QuietHoursEnabled, QuietStartHour=cursor.QuietStartHour,

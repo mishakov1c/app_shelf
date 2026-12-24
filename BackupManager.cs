@@ -217,6 +217,15 @@ namespace AppShelf
             public ReminderDocument Document;
         }
 
+        private static bool HoldInboxOnPortableRestore()
+        {
+            if (!ReminderStore.SupportsFirstMerge) return false;
+            // Only a proven unbound local profile may use restored Inbox
+            // immediately; a bound/uncertain profile requires reconciliation.
+            try { return ReminderStore.WithSyncWriter(store => store.HasSyncBinding()); }
+            catch { return true; }
+        }
+
         private static void WriteReminderBackup(Stream output, ReminderDocument reminders)
         {
             if (reminders.Version == 2)
@@ -664,7 +673,7 @@ namespace AppShelf
                 string directory=Path.Combine(root,"before-reminder-import-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,6));
                 ReminderStore.CreateProfileSnapshot(Path.Combine(directory,"reminders.sqlite"));
             }
-            document.HoldRestoredReminders();
+            document.HoldRestoredReminders(HoldInboxOnPortableRestore());
             ReminderStore.Save(document);
         }
 
@@ -1210,7 +1219,7 @@ namespace AppShelf
                         restored.AutomaticBackupQuotaMb = current.AutomaticBackupQuotaMb;
                     }
                     if (restoreConfig) ConfigStore.Save(restored, false);
-                    if (reminders != null) reminders.HoldRestoredReminders();
+                    if (reminders != null) reminders.HoldRestoredReminders(HoldInboxOnPortableRestore());
                     if (reminders != null&&!repairDatabase)
                     {
                         ReminderStore.Save(reminders);
