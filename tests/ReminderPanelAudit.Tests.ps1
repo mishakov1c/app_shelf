@@ -2911,6 +2911,14 @@ public static partial class IndependentAudit
             Assert(w.TaskbarItemInfo == null || w.TaskbarItemInfo.Overlay == null, "Empty plan has badge");
             Call(w, "SetNotificationsMuted", true);
             Assert(w.TaskbarItemInfo == null || w.TaskbarItemInfo.Overlay == null, "Mute alone sets badge");
+
+            // Explicitly configure the chip as in the existing Today indicator
+            // test; the default adaptive panel need not show this indicator.
+            var initialConfig = (AppConfig)Get(w, "_config");
+            initialConfig.BottomPanelMode = "compact";
+            initialConfig.BottomPanelFavorites = new List<string> { "reminders", "timers" };
+            Call(w, "ApplyBottomPanelMode"); Drain(); w.UpdateLayout();
+            Assert(ReminderChip(w) != null, "Fixture footer did not expose reminder chip");
             var doc = Live(w);
             doc.HistoryStartedLocal = ReminderStore.ToValue(Now.Date);
             var carry = Item("badge-carry", false, "once", Now.Date.AddDays(-1).AddHours(18));
@@ -2942,8 +2950,10 @@ public static partial class IndependentAudit
             // Hide the chip using the ordinary panel setting, then exercise the
             // same tick path without opening the reminders window.
             var config = (AppConfig)Get(w, "_config");
-            config.BottomPanelFavorites.Remove("reminders");
-            Call(w, "ApplyBottomPanelMode"); Drain();
+            config.BottomPanelMode = "compact";
+            config.BottomPanelFavorites = new List<string> { "timers" };
+            Call(w, "ApplyBottomPanelMode"); Drain(); w.UpdateLayout();
+            Assert(ReminderChip(w) == null, "Fixture did not hide footer chip");
             Assert(Get(w, "_remindersWindow") == null, "Today must remain closed");
             Now = Now.AddMinutes(16);
             Call(w, "ProcessReminderTick"); Drain();
