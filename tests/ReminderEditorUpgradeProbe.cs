@@ -129,6 +129,35 @@ internal static class ReminderEditorUpgradeProbe
             bool customShortcuts = args[3] == "2.38.0-beta.1" || args[3] == "2.38.0" || args[3] == "2.39.0-beta.1" || args[3] == "2.39.0-beta.2" || args[3] == "2.39.0" || args[3] == "2.40.0-beta.1" || args[3] == "2.40.0" || args[3] == "2.40.1-beta.1" || args[3] == "2.41.0-beta.1" || args[3] == "2.41.0-beta.2";
             bool expectExtraSettings = args[3] == "2.40.0-beta.1" || args[3] == "2.40.0" || args[3] == "2.40.1-beta.1" || args[3] == "2.41.0-beta.1" || args[3] == "2.41.0-beta.2";
             Invoke(typeof(ConfigStore), null, "UseDataDirectory", folder);
+            if (phase == "portable-export-v2")
+            {
+                var row = new ReminderItem { Id="synthetic-epoch", Title="Synthetic converted scheduled task",
+                    DueLocal="2035-06-15T09:00:00", Repeat="once", Active=true,
+                    ExplicitlyActive=true, TaskCompleted=false };
+                typeof(ReminderItem).GetField("Kind",All).SetValue(row,"scheduled");
+                typeof(ReminderItem).GetField("ScheduleEpoch",All).SetValue(row,"2457da08-1b82-4346-b3f6-a3dc4541c84e");
+                var v2=new ReminderDocument { Version=2 }; v2.Reminders.Add(row);
+                string file=capture+".inbox-v2.json";
+                Invoke(Product("BackupManager"),null,"ExportReminders",file,v2);
+                var roundtrip=(ReminderDocument)Invoke(Product("BackupManager"),null,"ImportReminders",file);
+                Check(roundtrip.Version==2&&roundtrip.Reminders.Count==1&&
+                    (string)typeof(ReminderItem).GetField("ScheduleEpoch",All).GetValue(roundtrip.Reminders[0])=="2457da08-1b82-4346-b3f6-a3dc4541c84e",
+                    "V2 portable roundtrip lost converted scheduled generation");
+                Console.WriteLine("PASS candidate portable v2 roundtrip"); return 0;
+            }
+            if (phase == "portable-reject-v2")
+            {
+                bool rejected=false;
+                try { Invoke(Product("BackupManager"),null,"ImportReminders",capture+".inbox-v2.json"); }
+                catch(InvalidOperationException error) {
+                    Exception cause=error;
+                    while(cause.InnerException!=null)cause=cause.InnerException;
+                    rejected=cause is InvalidDataException || cause is System.Runtime.Serialization.SerializationException;
+                    if(!rejected)throw;
+                }
+                Check(rejected,"Old executable silently reinterpreted Inbox-era portable backup");
+                Console.WriteLine("PASS old executable rejects converted schedule v2 portable backup"); return 0;
+            }
             Type backendType = Product("SqliteProfileReminderStore");
             object backend = Invoke(backendType, null, "ForStartup", folder);
             Invoke(typeof(ReminderStore), null, "SelectBackend", backend);

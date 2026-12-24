@@ -130,6 +130,10 @@ try {
         Invoke-Probe $stableDir 'capture'
         Confirm-Startup $next
         Invoke-Probe $nextDir 'verify'
+        if ($candidateVersion -eq '2.42.0-beta.1') {
+            Invoke-Probe $nextDir 'portable-export-v2'
+            Invoke-Probe $stableDir 'portable-reject-v2'
+        }
         Write-Output "PASS exact reminder editor upgrade $($baseline.Version) -> $candidateVersion"
         if ($candidateVersion -in @('2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1','2.40.0','2.40.1-beta.1','2.41.0-beta.1','2.41.0-beta.2','2.42.0-beta.1')) {
             Write-Output "PASS exact Today upgrade published $($baseline.Version) -> candidate $candidateVersion; settings, shortcuts, reminder states, queue and cloud association unchanged"
