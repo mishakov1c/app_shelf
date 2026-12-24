@@ -1,0 +1,34 @@
+name: Verify published AppShelf extra updater
+on:
+  push:
+    branches: [verify/appshelf-extra-beta1-updater]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify public update using exact stable and beta executables
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP ('extra-updater-verify-' + [Guid]::NewGuid().ToString('N'))
+          [void][IO.Directory]::CreateDirectory($root)
+          $stable = Join-Path $root 'stable.exe'
+          $beta = Join-Path $root 'beta.exe'
+          $stableHash = '102eca59a4773a675359c18164babe0c422e0947f99e1c61383ed4ab5aa3ca22'
+          $betaHash = '9649bf934a12935d6d5cc58da4481484375680390b50a36a3756ba5cda532e1f'
+          try {
+            Invoke-WebRequest -Uri 'https://github.com/mishakov1c/app_shelf/releases/download/2.39.0/AppShelf.exe' -TimeoutSec 45 -OutFile $stable
+            Invoke-WebRequest -Uri 'https://github.com/mishakov1c/app_shelf/releases/download/2.40.0-beta.1/AppShelf.exe' -TimeoutSec 45 -OutFile $beta
+            $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+            & $exe -NoProfile -STA -File tests\PublishedExtraUpdater.ps1 -Binary $stable -ExpectedInstalled '2.39.0' -ExpectedBinaryHash $stableHash -ExpectedBetaHash $betaHash -Profile (Join-Path $root 'stable-profile')
+            if ($LASTEXITCODE -ne 0) { throw 'Published stable updater verification failed.' }
+            & $exe -NoProfile -STA -File tests\PublishedExtraUpdater.ps1 -Binary $beta -ExpectedInstalled '2.40.0-beta.1' -ExpectedBinaryHash $betaHash -ExpectedBetaHash $betaHash -Profile (Join-Path $root 'beta-profile')
+            if ($LASTEXITCODE -ne 0) { throw 'Published beta updater verification failed.' }
+          } finally {
+            if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+          }
