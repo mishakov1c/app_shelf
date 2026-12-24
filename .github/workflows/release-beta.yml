@@ -13,7 +13,7 @@ permissions:
 jobs:
   publish:
     if: >-
-      ${{ startsWith(github.event.head_commit.message, 'release-beta: AppShelf ') }}
+      ${{ startsWith(github.event.head_commit.message, 'release-beta: AppShelf ') && !startsWith(github.event.head_commit.message, 'release-beta: AppShelf 2.42.0-beta.1') }}
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -603,3 +603,140 @@ jobs:
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
           & $exe -NoProfile -STA -File tests/ManualReleaseNetwork.Tests.ps1 -Run -ExpectedBeta $env:APP_RELEASE_VERSION
           if ($LASTEXITCODE -ne 0) { throw 'Built-in updater beta smoke failed' }
+
+  inbox-draft:
+    # This compatible Inbox release is private until both independently verified
+    # draft assets are approved by the same release coordinator.
+    if: >-
+      ${{ github.ref_name == 'feature/rem002-inbox-release-beta1' && github.event.head_commit.message == 'release-beta: AppShelf 2.42.0-beta.1' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: appshelf-release-publication
+      cancel-in-progress: false
+    steps:
+      - name: Check out verified Inbox source with release-only workflow
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact green CI and immutable tested executable
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = 'b8b7922ca9ba0d750dee1fac3d27a1aaf957be12'
+          $version = '2.42.0-beta.1'
+          $runId = '51629374097'
+          $jobId = '159584589902'
+          $artifactId = '17786921621'
+          $artifactName = "AppShelf-$candidate"
+          $expectedHash = '0953b42152802fc1a441bec97c33709a30dd3f71eb78e43e3f7d0bf3d2d53e08'
+          $expectedSize = 2640384
+          $expectedArchiveDigest = 'sha256:ee93159a2995bb66c86674c9627edf1bfe5008cb3a2bfdbbb9452f683ac5a293'
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected release checkout.' }
+          $parents = @(git cat-file -p HEAD | Where-Object { $_ -match '^parent ' })
+          $changed = @(git diff-tree --no-commit-id --name-only -r HEAD)
+          if ($LASTEXITCODE -ne 0 -or $parents.Count -ne 1 -or $parents[0] -ne "parent $candidate" -or
+              $changed.Count -ne 1 -or $changed[0] -ne '.github/workflows/release-beta.yml') {
+            throw 'Inbox release must be a workflow-only direct child of the exact tested source.'
+          }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$runId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $candidate -or $run.head_branch -ne 'feature/rem002-inbox-win-ed' -or
+              $run.path -ne '.github/workflows/build-windows.yml' -or $run.status -ne 'completed' -or
+              $run.conclusion -ne 'success') { throw 'Pinned candidate CI not green or identity differs.' }
+          $job = gh api "repos/$env:GITHUB_REPOSITORY/actions/jobs/$jobId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or [string]$job.run_id -ne $runId -or $job.conclusion -ne 'success') {
+            throw 'Pinned Windows candidate job did not pass.'
+          }
+          foreach ($name in @('Build AppShelf with .NET Framework','Verify executable',
+              'Export synthetic reminder actions for the PocketHub round trip',
+              'Run full isolated Windows PowerShell 5.1 STA regression tests',
+              'Verify Inbox shared golden wire fixtures and isolated two-device exchange',
+              'Upload Inbox WPF synthetic screenshots','Upload Windows application')) {
+            $step = @($job.steps | Where-Object { $_.name -eq $name -and $_.conclusion -eq 'success' })
+            if ($step.Count -ne 1) { throw "Missing successful CI step: $name" }
+          }
+          $log = gh run view $runId --job $jobId --log | Out-String
+          if ($LASTEXITCODE -ne 0 -or $log -notmatch [regex]::Escape("Upgrade verification commit $candidate; compiled candidate SHA256 $expectedHash")) {
+            throw 'Tested executable digest was not recorded by the actual pinned upgrade test.'
+          }
+          foreach ($marker in @('PASS exact Today upgrade published 2.40.0 -> candidate 2.42.0-beta.1',
+              'PASS exact Today upgrade published 2.41.0-beta.2 -> candidate 2.42.0-beta.1',
+              'PASS old executable rejects converted schedule v2 portable backup',
+              'Independent audit passed=86; failed=0',
+              'PASS Inbox SQLite v1-to-v2 migration, exact frozen journal/binding/backup',
+              'PASS actual two-peer gate -> Inbox exchange -> stale v2 blocks before mutation/ack, local queue intact')) {
+            if (!$log.Contains($marker)) { throw "Pinned tested artifact lacks gate: $marker" }
+          }
+          $artifact = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$artifactId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or [string]$artifact.id -ne $artifactId -or $artifact.name -ne $artifactName -or
+              $artifact.expired -or $artifact.workflow_run.head_sha -ne $candidate -or
+              [string]$artifact.workflow_run.id -ne $runId -or $artifact.digest -ne $expectedArchiveDigest) {
+            throw 'Expected immutable CI artifact differs or expired.'
+          }
+          $folder = Join-Path $env:RUNNER_TEMP 'rem002-pinned-appshelf'
+          if (Test-Path -LiteralPath $folder) { throw 'Expected a new artifact directory.' }
+          gh run download $runId --name $artifactName --dir $folder
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned artifact download failed.' }
+          $files = @(Get-ChildItem -LiteralPath $folder -File -Recurse)
+          if ($files.Count -ne 1 -or $files[0].Name -ne 'AppShelf.exe' -or
+              $files[0].Length -ne $expectedSize -or $files[0].VersionInfo.ProductVersion -ne $version -or
+              (Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256).Hash -ne $expectedHash) {
+            throw 'Downloaded release executable differs from actually tested candidate.'
+          }
+          "REM002_PINNED_EXE=$($files[0].FullName)" >> $env:GITHUB_ENV
+          "REM002_PINNED_HASH=$expectedHash" >> $env:GITHUB_ENV
+          "REM002_PINNED_SIZE=$expectedSize" >> $env:GITHUB_ENV
+          Write-Host "PASS exact existing tested AppShelf $version $expectedSize SHA256 $expectedHash."
+
+      - name: Create verified private Inbox beta draft only
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '2.42.0-beta.1'
+          $file = Get-Item -LiteralPath $env:REM002_PINNED_EXE -ErrorAction Stop
+          if ($file.Length -ne [long]$env:REM002_PINNED_SIZE -or $file.VersionInfo.ProductVersion -ne $version -or
+              (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $env:REM002_PINNED_HASH) {
+            throw 'Pinned executable changed after verification.'
+          }
+          $existing = @(git ls-remote --refs origin "refs/tags/$version")
+          if ($LASTEXITCODE -ne 0 -or $existing.Count -ne 0) { throw 'Refusing to create a draft over an existing tag.' }
+          $latest = gh release view --json tagName,isDraft,isPrerelease,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $latest.tagName -ne '2.40.0' -or $latest.isDraft -or $latest.isPrerelease) {
+            throw 'Stable channel no longer equals the previously verified 2.40.0.'
+          }
+          $stableAsset = @($latest.assets | Where-Object name -eq 'AppShelf.exe')
+          if ($stableAsset.Count -ne 1 -or
+              $stableAsset[0].digest -ne 'sha256:61339593ae203426527742112cb6c454318b7592f588935e372e4d4595a98a1c') {
+            throw 'Stable asset differs from previously verified release.'
+          }
+          $meta = Get-Content -LiteralPath VersionInfo.cs -Raw
+          $note = [regex]::Match($meta,'AssemblyMetadata\("AppShelf.ReleaseNotes",\s*"([^"]+)"\)')
+          if (!$note.Success -or !$meta.Contains('AssemblyInformationalVersion("2.42.0-beta.1")')) {
+            throw 'Release metadata differs from paired Inbox candidate.'
+          }
+          $notesFile = Join-Path $env:RUNNER_TEMP 'inbox-release-notes.md'
+          [IO.File]::WriteAllText($notesFile,$note.Groups[1].Value,[Text.UTF8Encoding]::new($false))
+          gh release create $version $file.FullName --draft --prerelease --latest=false `
+            --title "AppShelf $version" --notes-file $notesFile --target $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Private Inbox beta draft creation failed.' }
+          $draft = gh release view $version --json isDraft,isPrerelease,targetCommitish,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$draft.isDraft -or !$draft.isPrerelease -or
+              $draft.targetCommitish -ne $env:GITHUB_SHA -or $draft.assets.Count -ne 1) {
+            throw 'Unexpected private Inbox draft metadata.'
+          }
+          $asset = @($draft.assets | Where-Object name -eq 'AppShelf.exe')
+          if ($asset.Count -ne 1 -or $asset[0].size -ne $file.Length -or
+              $asset[0].digest -ne ('sha256:'+$env:REM002_PINNED_HASH.ToLowerInvariant())) {
+            throw 'Private draft asset differs from exact verified CI executable.'
+          }
+          Write-Host "PASS private paired Inbox draft only; target $env:GITHUB_SHA, asset $($asset[0].name) $($asset[0].size) $($asset[0].digest)."
+          Write-Host 'No public update feed was changed.'
