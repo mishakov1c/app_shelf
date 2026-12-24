@@ -138,8 +138,8 @@ internal static class ReminderEditorUpgradeProbe
                 typeof(ReminderItem).GetField("ScheduleEpoch",All).SetValue(row,"2457da08-1b82-4346-b3f6-a3dc4541c84e");
                 var v2=new ReminderDocument { Version=2 }; v2.Reminders.Add(row);
                 string file=capture+".inbox-v2.json";
-                Invoke(Product("BackupManager"),null,"ExportReminders",file,v2);
-                var roundtrip=(ReminderDocument)Invoke(Product("BackupManager"),null,"ImportReminders",file);
+                Invoke(Product("BackupStore"),null,"ExportReminders",file,v2);
+                var roundtrip=(ReminderDocument)Invoke(Product("BackupStore"),null,"ImportReminders",file);
                 Check(roundtrip.Version==2&&roundtrip.Reminders.Count==1&&
                     (string)typeof(ReminderItem).GetField("ScheduleEpoch",All).GetValue(roundtrip.Reminders[0])=="2457da08-1b82-4346-b3f6-a3dc4541c84e",
                     "V2 portable roundtrip lost converted scheduled generation");
@@ -148,7 +148,7 @@ internal static class ReminderEditorUpgradeProbe
             if (phase == "portable-reject-v2")
             {
                 bool rejected=false;
-                try { Invoke(Product("BackupManager"),null,"ImportReminders",capture+".inbox-v2.json"); }
+                try { Invoke(Product("BackupStore"),null,"ImportReminders",capture+".inbox-v2.json"); }
                 catch(InvalidOperationException error) {
                     Exception cause=error;
                     while(cause.InnerException!=null)cause=cause.InnerException;

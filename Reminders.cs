@@ -6839,10 +6839,12 @@ namespace AppShelf
                             if(applied is ReminderSyncApplyResult) ReloadRemindersAfterCloudSync();
                             return applied;
                         });
-                        if(operation=="prepare")client.PrepareInboxActivation();
+                        if(operation=="status")client.Synchronize();
+                        else if(operation=="prepare")client.PrepareInboxActivation();
                         else if(operation=="ready")client.MarkInboxReady();
                         else if(operation=="withdraw")client.WithdrawInboxReadiness();
                         else if(operation=="activate")client.ActivateInbox();
+                        else if(operation=="recover")client.ReviewInboxRecovery();
                         result=client.GetInboxGateStatus();
                     }
                     catch(Exception error){issue=error;ConfigStore.Log(new IOException(SafeReminderSyncError(error)));}
@@ -6853,7 +6855,7 @@ namespace AppShelf
                         if(!closed)
                         {
                             controls.IsEnabled=true;
-                            status.Text=issue==null?result:UiLanguage.T("Не удалось подтвердить готовность. Данные и очередь сохранены. Проверьте обновления и синхронизацию на всех устройствах.",
+                            status.Text=issue==null?TranslateInboxGateStatus(result):UiLanguage.T("Не удалось подтвердить готовность. Данные и очередь сохранены. Проверьте обновления и синхронизацию на всех устройствах.",
                                 "Readiness could not be verified. Data and queue are retained. Check updates and synchronization on all devices.");
                         }
                         ReloadRemindersAfterCloudSync();
@@ -6865,14 +6867,15 @@ namespace AppShelf
                 new[]{"prepare",UiLanguage.T("Начать подготовку","Start preparation")},
                 new[]{"ready",UiLanguage.T("Это устройство готово","This device is ready")},
                 new[]{"withdraw",UiLanguage.T("Отменить готовность","Withdraw readiness")},
-                new[]{"activate",UiLanguage.T("Включить Inbox","Enable Inbox")}})
+                new[]{"activate",UiLanguage.T("Включить Inbox","Enable Inbox")},
+                new[]{"recover",UiLanguage.T("Повторить проверку безопасности","Retry safety check")}})
             {
                 string action=command[0];
                 var button=palette.Button("InboxGate-"+action,command[1],action=="activate");
                 button.Margin=new Thickness(0,0,5,5); controls.Children.Add(button);
                 button.Click+=delegate
                 {
-                    if(action=="prepare"||action=="activate")
+                    if(action=="prepare"||action=="activate"||action=="recover")
                     {
                         if(!ConfirmReminderAction(dialog,UiLanguage.T("Подтверждаете, что обновлены все установки, включая отключённые устройства, и старые версии больше не используются?",
                             "Confirm that every installation, including offline devices, is updated and no old version will be used."),UiLanguage.T("Подтвердить","Confirm")))return;
@@ -6882,6 +6885,22 @@ namespace AppShelf
             }
             dialog.Loaded+=delegate {run("status");};
             dialog.ShowDialog();
+        }
+
+        private static string TranslateInboxGateStatus(string text)
+        {
+            if (text == "Inbox available locally.") return UiLanguage.T("Inbox доступен локально.","Inbox available locally.");
+            if (text == "Inbox requires snapshot synchronization.") return UiLanguage.T("Сначала завершите синхронизацию.","Finish synchronization first.");
+            if (text == "Inbox blocked: incompatible or missing device/control.")
+                return UiLanguage.T("Проверка безопасности не пройдена. Обновите все устройства и повторите проверку. Изменения сохраняются в очереди.", text);
+            if (text == "Inbox active.") return UiLanguage.T("Inbox включён на всех подготовленных устройствах.",text);
+            if (text == "Inbox activated; final reconciliation pending.")
+                return UiLanguage.T("Inbox включён. Ожидается окончательная проверка обмена.",text);
+            if (text == "Inbox not activated.") return UiLanguage.T("Inbox ещё не включён.",text);
+            if (text.StartsWith("Inbox readiness: ",StringComparison.Ordinal))
+                return UiLanguage.T(text.Replace("Inbox readiness: ","Готовность устройств: ").Replace("Pending ordinary: ","Изменения в очереди: ")
+                    .Replace(", held: ",", новые дела ожидают: ").Replace("Publication unsettled.","Обмен не завершён."),text);
+            return text;
         }
 
         private void ShowInboxMutationError()

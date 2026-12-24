@@ -3986,8 +3986,8 @@ public static partial class IndependentAudit
             Assert(ReminderStore.IsInbox(returned)&&returned.ScheduleEpoch!=firstEpoch&&returned.ScheduleEpoch!=scheduledEpoch,"Return did not preserve ID or rotate epoch");
             capture(list,"returned-dark");
             string json=Path.Combine(Artifacts,"inbox-portable.json");
-            BackupManager.ExportReminders(json,Live(w));
-            var portable=BackupManager.ImportReminders(json);
+            BackupStore.ExportReminders(json,Live(w));
+            var portable=BackupStore.ImportReminders(json);
             Assert(portable.Version==2&&portable.Reminders.Count==2&&portable.Reminders.All(ReminderStore.IsInbox),"Portable backup lost Inbox");
             Assert(File.ReadAllText(json).Contains("inboxBackupV2"),"Legacy importer may reinterpret v2 backup");
             typeof(MainWindow).GetField("_reminderListDark",Private).SetValue(w,false); Click(tab); Drain();
