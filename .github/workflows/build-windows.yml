@@ -122,7 +122,7 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/floating-local-views', 'feature/appshell-beta6-candidate', 'feature/appshell-beta7-appearance-aggregate', 'feature/appshell-after-beta8-reminders', 'feature/remove-appshelf-acrylic')) {
             $env:APPSHELF_FLOATING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-floating-views'
           }
-          if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate', 'feature/rem001-week-ed')) {
             $env:APPSHELF_WIDGET_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-widget-images'
           }
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -157,7 +157,7 @@ jobs:
           }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
-          if ($env:GITHUB_REF_NAME -in @('codex/rem001-today','codex/rem001-beta2')) {
+          if ($env:GITHUB_REF_NAME -in @('codex/rem001-today','codex/rem001-beta2','feature/rem001-week-ed')) {
             $env:APPSHELF_TODAY_IMAGES = Join-Path $env:RUNNER_TEMP 'rem001-today'
             $tests = @($tests | Sort-Object @{ Expression = {
               switch ($_.Name) {
@@ -266,7 +266,7 @@ jobs:
             }
           }
           if ($env:APPSHELF_WIDGET_CI_IMAGES) {
-            foreach ($window in 'planning-today-ru-RU', 'planning-week-sidebar-ru-RU') {
+            foreach ($window in 'planning-today-ru-RU', 'planning-week-list-ru-RU', 'planning-week-grid-ru-RU') {
               if (!(Test-Path -LiteralPath (Join-Path $env:APPSHELF_WIDGET_CI_IMAGES "$window.png") -PathType Leaf)) { throw "Missing synthetic window screenshot: $window" }
             }
             foreach ($size in 'compact', 'normal', 'wide', 'wide-light', 'full-title') {
@@ -334,6 +334,16 @@ jobs:
           if ($tabataImages.Count -ne $tabataFrames.Count) { throw 'Unexpected Tabata evidence image count.' }
 
           if (!$backdropVerified) { throw 'Floating backdrop regression did not run.' }
+
+      - name: Upload Week list and grid synthetic screenshots
+        if: >-
+          ${{ !cancelled() && github.ref_name == 'feature/rem001-week-ed' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Week-WPF-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-reminder-widget-images/planning-*.png
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload actual Today WPF renders from an isolated synthetic profile
         if: >-

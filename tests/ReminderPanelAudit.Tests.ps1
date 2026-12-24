@@ -150,7 +150,7 @@ public static partial class IndependentAudit
         FrameworkElement view = (FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)w.Content);
         Picture(view, w.Background, Artifacts, name);
         string output = Environment.GetEnvironmentVariable("APPSHELF_WIDGET_CI_IMAGES");
-        if (!String.IsNullOrEmpty(output) && (name == "myday-today-ru-RU" || name == "planning-week-sidebar-ru-RU"))
+        if (!String.IsNullOrEmpty(output) && (name == "myday-today-ru-RU" || name == "planning-week-list-ru-RU" || name == "planning-week-grid-ru-RU"))
         {
             Directory.CreateDirectory(output);
             Picture(view, w.Background, output, name == "myday-today-ru-RU" ? "planning-today-ru-RU" : name);
@@ -662,13 +662,18 @@ public static partial class IndependentAudit
         DateTime today = new DateTime(2026,12,23), now = today.AddHours(13).AddMinutes(17);
         var doc = new ReminderDocument();
         var previous = Item("prior",true,"once",today.AddDays(-1).AddHours(17));
-        var due = Item("book",true,"daily",today.AddHours(8));
-        var planned = Item("training",true,"weekdays",today.AddHours(15));
-        previous.Favorite = true;
-        var movedOut = Item("moved", true, "once", today.AddDays(2).AddHours(14));
-        var one = Item("milk",true,"once",today.AddHours(18));
-        var future = Item("weekend",true,"once",today.AddDays(4).AddHours(17));
-        doc.Reminders.AddRange(new[]{previous,due,planned,movedOut,one,future});
+        previous.Title = "Позвонить в сервис"; previous.Favorite = true;
+        var due = Item("book",true,"weekdays",today.AddHours(8)); due.Title = "Книга 10 мин";
+        var planned = Item("training",true,"weekdays",today.AddHours(15)); planned.Title = "Зарядка";
+        ReminderItem updated;
+        var movedOut = MainWindow.DetachFutureSlot(due,today.AddDays(1).AddHours(8),"reschedule",
+            today.AddDays(2).AddHours(14),out updated);
+        Assert(movedOut != null,"Could not prepare shared Thursday-to-Friday fixture");
+        var tea = Item("tea",true,"once",today.AddHours(15).AddMinutes(30)); tea.Title = "Чай";
+        tea.Snoozed=true; tea.OriginalDueLocal=ReminderStore.ToValue(today.AddHours(12));
+        var one = Item("milk",true,"once",today.AddHours(18)); one.Title = "Купить молоко";
+        var future = Item("weekend",true,"once",today.AddDays(4).AddHours(17)); future.Title = "План следующей недели";
+        doc.Reminders.AddRange(new[]{previous,updated,planned,movedOut,tea,one,future});
         var states = doc.Reminders.Select(x => x.Copy()).ToList();
         var week = MainWindow.BuildWeekPlan(doc,today, today,now);
         Assert(week.Days.Count == 7 && week.Overdue.Count == 2 &&
@@ -676,13 +681,24 @@ public static partial class IndependentAudit
             week.Days.SelectMany(x=>x.Slots).All(x=>x.Due>now),
             "Current week must collect open prior + same-day overdue once");
         Assert(week.Days[0].Slots.Count == 0 && week.Days[1].Slots.Count == 0 &&
-            week.Days[2].Slots.Count == 2, "Day counts include carry or lost upcoming details");
+            week.Days[2].Slots.Count == 3 && week.Days.Sum(x=>x.Slots.Count)==8, "Day counts include carry or lost upcoming details");
         Assert(MainWindow.BuildWeekPlan(doc,today,today.AddDays(7),now).Overdue.Count == 0 &&
             MainWindow.BuildWeekPlan(doc,today,today.AddDays(-7),now).Days[0].Date == today.AddDays(-2),
             "Future or forbidden past week projection is incorrect");
+        string[] titles={"Проверить документы","Ответить на письмо","Проверить оплату","Забрать заказ",
+            "Обед","Подготовить список покупок","Встреча","Забрать документы","Позвонить маме","Прогулка",
+            "Включить увлажнитель","Подвести итоги"};
+        int[] times={510,555,600,705,750,800,930,960,1140,1200,1230,1290};
+        for(int i=0;i<titles.Length;i++)
+        {
+            var row=Item("loaded-"+i,true,"once",today.AddDays(2).AddMinutes(times[i])); row.Title=titles[i]; doc.Reminders.Add(row);
+        }
+        var loaded=MainWindow.BuildWeekPlan(doc,today,today,now);
+        Assert(loaded.Overdue.Count==2 && loaded.Days.Sum(x=>x.Slots.Count)==20 && loaded.Days[4].Slots.Count==15,
+            "Shared dense fixture does not match PocketHub 2 + 20");
         for(int i=0;i<100;i++) doc.Reminders.Add(Item("dense-"+i,true,"once",today.AddDays(2).AddMinutes(i+600)));
         var dense=MainWindow.BuildWeekPlan(doc,today,today,now);
-        Assert(dense.Days[4].Slots.Count==103 && states.All(x=>doc.Reminders.Single(y=>y.Id==x.Id).SameState(x)),
+        Assert(dense.Days[4].Slots.Count==115 && states.All(x=>doc.Reminders.Single(y=>y.Id==x.Id).SameState(x)),
             "Read-only dense projection lost rows or altered legacy flags and identities");
     }
 
@@ -2399,9 +2415,10 @@ public static partial class IndependentAudit
                         CheckPlanShortcuts(list, favorite.Title, narrow);
                     if (names[index] == "week")
                     {
-                        var title = Controls<TextBlock>(list).Single(x => x.Text == favorite.Title);
+                        var title = Controls<TextBlock>(list).First(x => x.Text == favorite.Title);
                         var check = PlanControl<CheckBox>(list, "check", favorite.Title);
                         var viewport = (ScrollViewer)Get(w, "_reminderScroll");
+                        check.BringIntoView(); Drain();
                         var titleBounds = title.TransformToAncestor(viewport).TransformBounds(new Rect(title.RenderSize));
                         var checkBounds = check.TransformToAncestor(viewport).TransformBounds(new Rect(check.RenderSize));
                         Assert(titleBounds.Width >= 96 && titleBounds.Top >= -0.5 &&
@@ -3711,8 +3728,8 @@ public static partial class IndependentAudit
         Case("Occurrence sync: causal and concurrent same-deadline move vs snooze without schedule rewrite", OccurrenceSameDeadlineKind);
         Case("Today: independent same-name slots, known provenance, unknown legacy and read-only details", OccurrenceProvenance);
         Case("Today: two moved occurrences plus stale series cursor do not create a third slot", OccurrenceTwoMovedSlots);
-        Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (RU)", delegate { WeekPlanning(UiLanguage.Russian); });
-        Case("Week sidebar: date, keyboard, compact scrolling, entire series vs two v1 actions (EN)", delegate { WeekPlanning(UiLanguage.English); });
+        Case("Week list/grid: date, compact scrolling, entire series vs two v1 actions (RU)", delegate { WeekPlanning(UiLanguage.Russian); });
+        Case("Week list/grid: date, compact scrolling, entire series vs two v1 actions (EN)", delegate { WeekPlanning(UiLanguage.English); });
         Case("Reminders widget: actual Add, all sizes, scroll, completion, editor, overdue, reload (RU)", delegate { WidgetDay(UiLanguage.Russian); });
         Case("Reminders widget: actual Add, all sizes, scroll, completion, editor, overdue, reload (EN)", delegate { WidgetDay(UiLanguage.English); });
         Case("Reminders widget: one-line rows, narrow to wide, hover/keyboard and exact occurrence (RU)", delegate { CompactWidgetLayout(UiLanguage.Russian); });

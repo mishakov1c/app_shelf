@@ -6517,7 +6517,7 @@ namespace AppShelf
             };
             card.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
             {
-                if (star.IsMouseOver || e.Handled) return;
+                if (e.Handled) return;
                 e.Handled = true;
                 edit();
             };
