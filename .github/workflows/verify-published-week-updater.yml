@@ -1,0 +1,63 @@
+name: Verify published AppShelf Week beta updater
+# Push this dedicated verification branch only after both draft releases have
+# been published and the coordinated public catalog contains the new versions.
+on:
+  push:
+    branches: [verify/appshelf-week-beta1-updater]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Require the correct publicly released beta and unchanged stable
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = '2.41.0-beta.1'
+          $sha = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$version" --jq .object.sha
+          if ($LASTEXITCODE -ne 0 -or $sha -ne '4788960a5ebcdd9d8957239d28e99631fda03ee1') {
+            throw 'Public tag does not identify the exact tested release commit.'
+          }
+          $betaMeta = gh release view $version --json isDraft,isPrerelease,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $betaMeta.isDraft -or !$betaMeta.isPrerelease) { throw 'Expected paired public beta.' }
+          $asset = @($betaMeta.assets | Where-Object name -eq 'AppShelf.exe')
+          if ($asset.Count -ne 1 -or $asset[0].digest -ne 'sha256:0be123d4afd95a0ab2590a2d1267622d0e14bfa1011c8469bfea0fb21727d05e' -or
+              $asset[0].size -ne 2568192) { throw 'Published beta asset differs from exact release CI.' }
+          $stableMeta = gh release view 2.40.0 --json isDraft,isPrerelease,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $stableMeta.isDraft -or $stableMeta.isPrerelease) { throw 'Expected published stable 2.40.0.' }
+          $stableAsset = @($stableMeta.assets | Where-Object name -eq 'AppShelf.exe')
+          if ($stableAsset.Count -ne 1 -or $stableAsset[0].digest -ne 'sha256:61339593ae203426527742112cb6c454318b7592f588935e372e4d4595a98a1c') {
+            throw 'Stable asset no longer matches the verified prior release.'
+          }
+      - name: Verify actual built-in updater from both pinned previous releases
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP ('week-updater-verify-' + [Guid]::NewGuid().ToString('N'))
+          [void][IO.Directory]::CreateDirectory($root)
+          $stable = Join-Path $root 'stable.exe'
+          $beta = Join-Path $root 'beta.exe'
+          $stableHash = '61339593ae203426527742112cb6c454318b7592f588935e372e4d4595a98a1c'
+          $previousBetaHash = 'f9e8b671b4c3878f2c18188108b0908c77ed5e7bf3432824f30ff7f5a3f8089d'
+          $newBetaHash = '0be123d4afd95a0ab2590a2d1267622d0e14bfa1011c8469bfea0fb21727d05e'
+          try {
+            Invoke-WebRequest -Uri 'https://github.com/mishakov1c/app_shelf/releases/download/2.40.0/AppShelf.exe' -TimeoutSec 45 -OutFile $stable
+            Invoke-WebRequest -Uri 'https://github.com/mishakov1c/app_shelf/releases/download/2.40.1-beta.1/AppShelf.exe' -TimeoutSec 45 -OutFile $beta
+            $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+            & $exe -NoProfile -STA -File tests\PublishedWeekUpdater.ps1 -Binary $stable -ExpectedInstalled '2.40.0' -ExpectedBinaryHash $stableHash -ExpectedBetaHash $newBetaHash -Profile (Join-Path $root 'stable-profile')
+            if ($LASTEXITCODE -ne 0) { throw 'Published stable updater verification failed.' }
+            & $exe -NoProfile -STA -File tests\PublishedWeekUpdater.ps1 -Binary $beta -ExpectedInstalled '2.40.1-beta.1' -ExpectedBinaryHash $previousBetaHash -ExpectedBetaHash $newBetaHash -Profile (Join-Path $root 'beta-profile')
+            if ($LASTEXITCODE -ne 0) { throw 'Published beta updater verification failed.' }
+          } finally {
+            if (Test-Path -LiteralPath $root) {
+              $actual = (Resolve-Path -LiteralPath $root).Path
+              $base = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+              if (!$actual.StartsWith($base, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe runner temporary path.' }
+              Remove-Item -LiteralPath $actual -Recurse -Force
+            }
+          }
