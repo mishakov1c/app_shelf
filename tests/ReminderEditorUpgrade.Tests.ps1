@@ -9,7 +9,7 @@ if ($PSVersionTable.PSEdition -eq 'Core' -or [Threading.Thread]::CurrentThread.A
 $root = Split-Path $PSScriptRoot -Parent
 $candidate = Join-Path $root 'AppShelf.exe'
 $candidateVersion = (Get-Item -LiteralPath $candidate).VersionInfo.ProductVersion
-if ($candidateVersion -notin @('2.38.0-beta.1','2.38.0','2.39.0-beta.1','2.39.0-beta.2','2.39.0')) {
+if ($candidateVersion -notin @('2.38.0-beta.1','2.38.0','2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1')) {
     Write-Output 'SKIP: no pinned reminder editor upgrade for this candidate.'
     return
 }
@@ -73,6 +73,9 @@ if ($candidateVersion -eq '2.39.0') {
         @{Version='2.39.0-beta.2'; Hash='b647a650e8f7f8bd355e3868d08ba34ac28f2155587ab4d07f270d835a224ffd'}
     )
 }
+if ($candidateVersion -eq '2.40.0-beta.1') {
+    $baselines = @(@{Version='2.39.0'; Hash='102eca59a4773a675359c18164babe0c422e0947f99e1c61383ed4ab5aa3ca22'})
+}
 Write-Output "Upgrade verification commit $env:GITHUB_SHA; compiled candidate SHA256 $(Get-PinnedSha $candidate)"
 try {
     foreach ($baseline in $baselines) {
@@ -101,7 +104,7 @@ try {
         Confirm-Startup $next
         Invoke-Probe $nextDir 'verify'
         Write-Output "PASS exact reminder editor upgrade $($baseline.Version) -> $candidateVersion"
-        if ($candidateVersion -in @('2.39.0-beta.1','2.39.0-beta.2','2.39.0')) {
+        if ($candidateVersion -in @('2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1')) {
             Write-Output "PASS exact Today upgrade published $($baseline.Version) -> candidate $candidateVersion; settings, shortcuts, reminder states, queue and cloud association unchanged"
         }
     }
