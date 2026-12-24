@@ -48,6 +48,12 @@ try {
             $rdpConfirm = 'ConfirmCompactAction\((?:this|dialog), UiLanguage\.T\("[^"]+", "Keep awake"\), "monitor-check",.*?UiLanguage\.T\("[^"]+", "Enable"\)\)'
             if ([regex]::Matches($text, $rdpConfirm, 'Singleline').Count -ne 1) { throw 'AntiIdle confirmation boundary missing.' }
             $text = [regex]::Replace($text, $rdpConfirm, '(Package6Tests.ConfirmRdp() == MessageBoxResult.Yes)', 'Singleline')
+            # UI coverage changes scope to local+RDP. The gate is exercised
+            # against the compiled candidate with an injected mock elsewhere;
+            # never let a UI regression send real desktop input.
+            $idleSend = 'RdpKeepAwake.KeepSessionActiveIfIdle(_config, _antiIdleGate);'
+            if ($text.Split(@($idleSend), [StringSplitOptions]::None).Length -ne 2) { throw 'AntiIdle native input boundary missing.' }
+            $text = $text.Replace($idleSend, 'GC.KeepAlive(_antiIdleGate);')
         }
         if ($file -eq 'PluginWidgetView.cs') {
             foreach ($pair in @(
