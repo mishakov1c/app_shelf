@@ -2009,6 +2009,9 @@ namespace AppShelf
         private DateTime _planToday;
         private DateTime? _planWeek;
         private bool _planGrid;
+        // Presentation-only state: one calendar date, not a reminder/series ID.
+        // Keep the choice through re-renders, including temporarily empty days.
+        private readonly HashSet<DateTime> _collapsedWeekDays = new HashSet<DateTime>();
         private DateTime? _gridDetail;
         private DateTime? _scrollToWeekDay;
         private DateTime _widgetPlanDate;
@@ -4799,6 +4802,7 @@ namespace AppShelf
                 _openReminderToday = null;
                 _planExpansion.Clear();
                 _planLimits.Clear();
+                _collapsedWeekDays.Clear();
             };
             switchTab();
             dialog.Show();
@@ -5838,10 +5842,17 @@ namespace AppShelf
             {
                 bool choice = grid;
                 Button b = ReminderNavigationTab(choice ? UiLanguage.T("Сетка", "Grid") : UiLanguage.T("Список", "List"));
-                SetReminderNavigationTab(b, _planGrid == choice);
-                b.Foreground = _planGrid == choice ? palette.Accent : palette.Secondary;
+                bool selected = _planGrid == choice;
+                b.Background = selected ? palette.Hover : Brushes.Transparent;
+                b.BorderBrush = Brushes.Transparent;
+                b.BorderThickness = new Thickness(0);
+                b.Foreground = selected ? palette.Accent : palette.Secondary;
+                System.Windows.Automation.AutomationProperties.SetItemStatus(b, selected
+                    ? UiLanguage.T("Выбрано", "Selected") : String.Empty);
                 System.Windows.Automation.AutomationProperties.SetAutomationId(b, choice ? "plan-mode-grid" : "plan-mode-list");
-                b.Padding = new Thickness(5, 2, 5, 2);
+                b.Padding = new Thickness(7, 2, 7, 2);
+                b.MinHeight = 30;
+                b.VerticalAlignment = VerticalAlignment.Center;
                 b.Margin = new Thickness(0,0,1,0);
                 b.Click += delegate
                 {
@@ -5874,12 +5885,11 @@ namespace AppShelf
             {
                 foreach (PlanDay day in plan.Days)
                 {
-                    var header = WeekDayHeading(day, culture, false);
                     var rows = new StackPanel();
                     string key = day.Date.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
                     System.Windows.Automation.AutomationProperties.SetAutomationId(rows, "plan-rows-" + key);
+                    var header = WeekListDayHeading(day, culture, rows, key);
                     _remindersList.Children.Add(header);
-                    AddPlanRows(rows, "day-" + key, day.Slots);
                     _remindersList.Children.Add(rows);
                     if (_scrollToWeekDay == day.Date)
                     {
@@ -5949,6 +5959,86 @@ namespace AppShelf
             System.Windows.Automation.AutomationProperties.SetAutomationId(detailRows, "plan-rows-" + detailKey);
             AddPlanRows(detailRows, "day-" + detailKey, detail.Slots);
             _remindersList.Children.Add(detailRows);
+        }
+
+        // The calendar grid and its detail heading keep the original rendering.
+        // Only the vertical agenda has separate day cards and disclosure toggles.
+        private Border WeekListDayHeading(PlanDay day, CultureInfo culture, StackPanel rows, string key)
+        {
+            var palette = PlanColors;
+            bool current = day.Date == _planToday;
+            bool hasRows = day.Slots.Count != 0;
+            bool expanded = !_collapsedWeekDays.Contains(day.Date);
+            var panel = new DockPanel();
+            Brush dayAccent = LightToday || SystemParameters.HighContrast ? palette.Hover : FluentUi.Brush("#223F69");
+            var frame = new Border { Background = current ? dayAccent : palette.Surface,
+                CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 6, 0, 3),
+                Padding = new Thickness(3, 0, 3, 0), Child = panel };
+            if (day.Date >= _planToday)
+            {
+                var add = ReminderPlanIcon("plus", UiLanguage.T("Добавить на ", "Add on ") +
+                    day.Date.ToString("d", culture), "add-" + key);
+                add.IsEnabled = _remindersCanSave;
+                DockPanel.SetDock(add, Dock.Right);
+                panel.Children.Add(add);
+                // The add control is a sibling, not an event source inside the
+                // disclosure button; opening the editor must not expand a day.
+                add.Click += delegate { AddOnPlanDay(day.Date); };
+            }
+
+            string name = culture.TextInfo.ToTitleCase(day.Date.ToString("dddd, d MMMM", culture));
+            string tally = hasRows ? day.Slots.Count.ToString() : UiLanguage.T("Нет дел", "No tasks");
+            var label = new DockPanel();
+            var count = Text(tally, 12, palette.Secondary);
+            count.VerticalAlignment = VerticalAlignment.Center;
+            count.Margin = new Thickness(7, 0, 4, 0);
+            count.TextWrapping = TextWrapping.NoWrap;
+            DockPanel.SetDock(count, Dock.Right);
+            label.Children.Add(count);
+            var arrow = Text("", 12, current ? palette.Accent : palette.Secondary);
+            arrow.Width = 17;
+            arrow.VerticalAlignment = VerticalAlignment.Center;
+            if (hasRows) label.Children.Add(arrow);
+            var title = Text(name, 14, current ? palette.Accent : palette.Text);
+            title.FontWeight = FontWeights.SemiBold;
+            title.VerticalAlignment = VerticalAlignment.Center;
+            title.TextWrapping = TextWrapping.Wrap;
+            label.Children.Add(title);
+            var toggle = ReminderNavigationTab("", true);
+            toggle.Content = label;
+            toggle.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            toggle.Background = Brushes.Transparent;
+            toggle.BorderThickness = new Thickness(0);
+            toggle.Padding = new Thickness(3, 0, 3, 0);
+            toggle.Margin = new Thickness(0);
+            toggle.MinHeight = hasRows ? 34 : 30;
+            toggle.Focusable = hasRows;
+            toggle.IsHitTestVisible = hasRows;
+            toggle.Cursor = hasRows ? Cursors.Hand : Cursors.Arrow;
+            System.Windows.Automation.AutomationProperties.SetAutomationId(toggle, PlanDayId(day.Date));
+            System.Windows.Automation.AutomationProperties.SetName(toggle, name + " · " + tally +
+                (current ? UiLanguage.T(" · Сегодня", " · Today") : ""));
+            panel.Children.Add(toggle);
+
+            Action redraw = delegate
+            {
+                arrow.Text = expanded ? "▾" : "▸";
+                System.Windows.Automation.AutomationProperties.SetItemStatus(toggle, !hasRows ? String.Empty : expanded
+                    ? UiLanguage.T("Развёрнуто", "Expanded") : UiLanguage.T("Свёрнуто", "Collapsed"));
+                rows.Children.Clear();
+                rows.Visibility = hasRows && expanded ? Visibility.Visible : Visibility.Collapsed;
+                if (expanded && hasRows) AddPlanRows(rows, "day-" + key, day.Slots);
+            };
+            if (hasRows)
+                toggle.Click += delegate
+                {
+                    expanded = !expanded;
+                    if (expanded) _collapsedWeekDays.Remove(day.Date);
+                    else _collapsedWeekDays.Add(day.Date);
+                    redraw();
+                };
+            redraw();
+            return frame;
         }
 
         private DockPanel WeekDayHeading(PlanDay day, CultureInfo culture, bool grid)

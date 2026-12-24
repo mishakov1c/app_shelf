@@ -787,6 +787,128 @@ public static partial class IndependentAudit
         finally { if(w!=null) w.Close();Now=prior; }
     }
 
+    private static void WeekDisclosureEvidence()
+    {
+        DateTime prior=Now, today=new DateTime(2026,12,23);
+        MainWindow w=null;
+        try
+        {
+            Now=today.AddHours(13).AddMinutes(17);
+            w=Open();
+            Call(w,"ShowRemindersWindow"); Drain();
+            Window list=(Window)Get(w,"_remindersWindow");
+            list.Width=900; list.Height=680;
+            typeof(MainWindow).GetField("_reminderListDark",Private).SetValue(w,true);
+            Click(Button(list,"Неделя"));
+            var scroll=(ScrollViewer)Get(w,"_reminderScroll");
+            Func<string,Button> head=key=>PlanControl<Button>(list,"day-"+key);
+            Action<string,int,bool> verify=delegate(string key,int count,bool expanded)
+            {
+                var heading=head(key);
+                string expected=count==0?"":expanded?"Развёрнуто":"Свёрнуто";
+                Assert(AutomationProperties.GetItemStatus(heading)==expected &&
+                    AutomationProperties.GetName(heading).Contains(" · "+(count==0?"Нет дел":count.ToString())) &&
+                    Controls<TextBlock>(heading).Count(t=>t.Text=="▾"||t.Text=="▸")== (count==0?0:1) &&
+                    Controls<CheckBox>(DayRows(list,key)).Count==(expanded?Math.Min(count,50):0) &&
+                    DayRows(list,key).IsVisible==(count>0&&expanded),
+                    "Wrong disclosure state/count/arrow for "+key+" expected "+count+" "+expanded);
+            };
+            string path=Environment.GetEnvironmentVariable("APPSHELF_WIDGET_CI_IMAGES");
+            Action<string> capture=delegate(string name)
+            {
+                if(String.IsNullOrEmpty(path)) return;
+                Directory.CreateDirectory(path);
+                list.UpdateLayout();
+                var view=(FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)list.Content);
+                Picture(view,list.Background,path,"planning-disclosure-"+name);
+            };
+            verify("20261223",0,false);
+            Assert(!head("20261223").Focusable&&PlanControl<Button>(list,"add-20261223").IsEnabled,
+                "Empty day must be compact without disclosure but still permit creation");
+            capture("empty-week-dark");
+            var doc=Live(w);
+            doc.Reminders.AddRange(SharedWeekFixture(today).Reminders);
+            AddWeekDenseRows(doc,today); ReminderStore.Save(doc);
+            Call(w,"UpdateReminderList"); Drain();
+            verify("20261223",3,true); verify("20261225",15,true);
+            verify("20261221",0,false);
+            var friday=head("20261225");
+            var frame=(Border)((DockPanel)friday.Parent).Parent;
+            var todayFrame=(Border)((DockPanel)head("20261223").Parent).Parent;
+            Assert(frame.CornerRadius.TopLeft>0 && frame.BorderThickness==new Thickness(0) &&
+                !Object.Equals(frame.Background,todayFrame.Background) &&
+                !Object.Equals(frame.Background,Brushes.Transparent),
+                "Distinct rounded neutral/current day background missing");
+            var listMode=PlanControl<Button>(list,"mode-list");
+            Assert(listMode.BorderThickness==new Thickness(0) && listMode.Background!=Brushes.Transparent &&
+                AutomationProperties.GetItemStatus(listMode)=="Выбрано" &&
+                PlanControl<Button>(list,"mode-grid").Background==Brushes.Transparent,
+                "Selection must have compact rounded fill rather than underline");
+            scroll.ScrollToTop(); Drain(); capture("expanded-dark");
+            string unchanged=File.ReadAllText(ReminderStore.FilePath);
+            Click(friday); verify("20261225",15,false); verify("20261223",3,true);
+            Assert(File.ReadAllText(ReminderStore.FilePath)==unchanged,"Disclosure wrote the reminder document");
+            capture("collapsed-dark");
+            modal=delegate(Window editor)
+            {
+                Assert(Controls<DatePicker>(editor).Find(p=>p.Name=="ReminderDate").SelectedDate==today.AddDays(2),
+                    "Collapsed day + lost selected date");
+                Controls<TextBox>(editor).Find(b=>b.Name=="ReminderTitle").Text="Новое дело пятницы";
+                Click(Button(editor,"Сохранить"));
+            };
+            Click(PlanControl<Button>(list,"add-20261225"));
+            verify("20261225",16,false);
+            Assert(doc.Reminders.Any(x=>x.Title=="Новое дело пятницы"&&x.DueLocal==ReminderStore.ToValue(today.AddDays(2).AddHours(9))),
+                "Adding on a collapsed day did not create the correct reminder");
+            modal=delegate(Window editor){SetMove(editor,today.AddDays(2).AddHours(17));};
+            PlanCommand(DayRows(list,"20261223"),"Купить молоко","move");
+            verify("20261223",2,true); verify("20261225",17,false);
+            Assert(!HasTitle(list,"Купить молоко"),"Move into collapsed day exposed a row");
+            Click(head("20261225")); verify("20261225",17,true);
+            Click(head("20261223")); verify("20261223",2,false);
+            modal=delegate(Window editor){SetMove(editor,today.AddHours(18));};
+            PlanCommand(DayRows(list,"20261225"),"Купить молоко","move");
+            verify("20261223",3,false); verify("20261225",16,true);
+            Click(head("20261223")); verify("20261223",3,true);
+            Click(head("20261225")); verify("20261225",16,false);
+            // Keep the scroll viewport on a week that exceeds the visible area,
+            // and exercise the actual callback used after successful cloud apply.
+            list.Height=360; Drain();
+            scroll.Focus(); scroll.ScrollToVerticalOffset(Math.Min(60,scroll.ScrollableHeight)); Drain();
+            double offset=scroll.VerticalOffset;
+            Assert(offset>0,"Scroll test fixture must exceed the viewport");
+            Call(w,"ReloadRemindersAfterCloudSync"); Drain();
+            verify("20261225",16,false); verify("20261223",3,true);
+            Assert(Math.Abs(scroll.VerticalOffset-offset)<1,"Reload reset the Week scroll position");
+            // Grid must ignore the disclosure state but remember List choice.
+            Click(PlanControl<Button>(list,"mode-grid"));
+            Click(PlanControl<Button>(list,"day-20261225"));
+            Assert(PlanControl<Grid>(list,"week-grid").ColumnDefinitions.Count==7 &&
+                Controls<CheckBox>(DayRows(list,"20261225")).Count==16,
+                "List disclosure leaked into grid/detail rows");
+            capture("grid-dark");
+            Click(PlanControl<Button>(list,"mode-list")); verify("20261225",16,false);
+            Click(head("20261225")); verify("20261225",16,true);
+            // At minimum width with a scaled client, verify that toggles, plus
+            // buttons and all row commands remain reachable after bringing each
+            // into view. This avoids pretending CI controls physical DPI.
+            list.Width=900; list.Height=660;
+            ((FrameworkElement)list.Content).LayoutTransform=new ScaleTransform(1.25,1.25);
+            Drain(); ButtonsInside(list);
+            scroll.ScrollToTop(); Drain(); capture("narrow-125-expanded-dark");
+            Click(head("20261225")); verify("20261225",16,false);
+            scroll.ScrollToTop(); Drain(); capture("narrow-125-collapsed-dark");
+            typeof(MainWindow).GetField("_reminderListDark",Private).SetValue(w,false);
+            Click(Button(list,"Неделя")); Drain(); verify("20261225",16,false);
+            capture("narrow-125-collapsed-light");
+            Click(head("20261225")); verify("20261225",16,true);
+            scroll.ScrollToTop(); Drain(); capture("narrow-125-expanded-light");
+            Assert(Get(w,"_reminderAlertWindow")==null&&((List<string>)Get(w,"_pendingReminderIds")).Count==0,
+                "Disclosure, reloading or grid switch replayed a notification");
+        }
+        finally { modal=null; if(w!=null)w.Close(); Now=prior; }
+    }
+
     private static void WeekWallClockDst()
     {
         // A real Windows timezone is used only as a read-only reference, never
@@ -893,7 +1015,7 @@ public static partial class IndependentAudit
             viewport.ScrollToTop(); Drain();
             Picture(list, "myday-week-" + language);
 
-            Click(PlanControl<Button>(list, "day-20261215"));
+            PlanControl<Button>(list, "day-20261215").BringIntoView(); Drain();
             CheckBox tomorrow = PlanControl<CheckBox>(DayRows(list, "20261215"), "check", daily.Title);
             Mark(tomorrow);
             string id = ReminderStore.OccurrenceId(daily, day.AddDays(1).AddHours(9));
@@ -903,10 +1025,10 @@ public static partial class IndependentAudit
                 daily.ExcludedSlots.Length == 1 && daily.ExcludedSlots[0] == child.DueLocal &&
                 Controls<CheckBox>(DayRows(list, "20261215")).Count == 1 &&
                 HasTitle(list, future.Title) && HasTitle(list, once.Title), "Tuesday details or independent Monday slot lost");
-            Click(PlanControl<Button>(list, "day-20261214"));
+            PlanControl<Button>(list, "day-20261214").BringIntoView(); Drain();
             Assert(PlanControl<CheckBox>(DayRows(list, "20261214"), "check", daily.Title).IsChecked == false,
                 "Checking Tuesday also completed Monday");
-            Click(PlanControl<Button>(list, "day-20261215"));
+            PlanControl<Button>(list, "day-20261215").BringIntoView(); Drain();
             Assert(!child.Active && ReminderStore.IsTaskClosed(child) &&
                 Controls<CheckBox>(DayRows(list, "20261215")).Count == 1, "Closed slot returned on reload");
 
@@ -1018,7 +1140,7 @@ public static partial class IndependentAudit
             Click(Button(list, UiLanguage.T("Неделя", "Week")));
             Assert(!PlanControl<Button>(list, "prev").IsEnabled && !HasTitle(list, manual.Title) &&
                 manual.SameState(preserved), "Past navigation or manual skip was revived");
-            Click(PlanControl<Button>(list, "day-20261214"));
+            PlanControl<Button>(list, "day-20261214").BringIntoView(); Drain();
             var slot = MainWindow.BuildReminderPlan(Live(w), day, day).Days[0].Slots.Single(x=>x.Expected.Id==missed.Id);
             modal = ConfirmCrossingMove(target, "10:00");
             PlanCommand(list, missed.Title, "move", oneOccurrence);
@@ -1491,7 +1613,7 @@ public static partial class IndependentAudit
                 moved.DueLocal == ReminderStore.ToValue(target) && moved.ParentId == series.Id &&
                 !Controls<TextBlock>(DayRows(list, "20261215")).Any(t => t.Text == series.Title) && series.DueLocal == original.DueLocal,
                 "Future move changed the series cursor or left the original future slot in the list");
-            Click(PlanControl<Button>(list, "day-20261216"));
+            PlanControl<Button>(list, "day-20261216").BringIntoView(); Drain();
             PlanCommand(DayRows(list, "20261216"), series.Title, "skip", UiLanguage.T("Пропустить это срабатывание", "Skip this occurrence"));
             string skippedId = ReminderStore.OccurrenceId(series, wednesday.AddHours(9));
             ReminderItem skipped = doc.Reminders.Find(x => x.Id == skippedId);
@@ -1503,7 +1625,7 @@ public static partial class IndependentAudit
                 "Skipped occurrence still has a hot completion check");
             CheckPlanningWire(original, series, moved, skipped, language);
 
-            Click(PlanControl<Button>(list, "day-20261217"));
+            PlanControl<Button>(list, "day-20261217").BringIntoView(); Drain();
             Assert(Controls<CheckBox>(DayRows(list, "20261217")).Count == 2 &&
                 Get(w, "_reminderAlertWindow") == null &&
                 ((List<string>)Get(w, "_pendingReminderIds")).Count == 0, "Another Thursday slot was lost or an alert replayed");
@@ -1682,7 +1804,7 @@ public static partial class IndependentAudit
             Assert(todayCommand.IsEnabled&&Convert.ToString(todayCommand.Header).Contains("09:00"),
                 "Today does not expose exact effective range");
             Click(Button(reminders,UiLanguage.T("Неделя","Week")));
-            Click(PlanControl<Button>(reminders,"day-20261215"));
+            PlanControl<Button>(reminders,"day-20261215").BringIntoView(); Drain();
 
             string begin=ReminderStore.OccurrenceId(series,tuesday.AddHours(13));
             string earlier=ReminderStore.OccurrenceId(series,tuesday.AddHours(11));
@@ -1749,7 +1871,7 @@ public static partial class IndependentAudit
                 !Controls<Border>(reminders).Any(x=>Object.Equals(x.Tag,begin)) &&
                 Controls<CheckBox>(card).Count==oldWidgetCount,
                 "Week does not reflect the exact batch or quiet widget day changed");
-            Click(PlanControl<Button>(reminders,"day-20261216"));
+            PlanControl<Button>(reminders,"day-20261216").BringIntoView(); Drain();
             Assert(SelectedDayPlanMenu(reminders,movedOut.Id)!=null&&
                 !Live(w).Reminders.Any(x=>x.Id==earlier)&&
                 ((List<string>)Get(w,"_pendingReminderIds")).Count==0,
@@ -3839,6 +3961,7 @@ public static partial class IndependentAudit
         Case("Week: all overdue exactly once, seven days, past clamp, future navigation, dense read-only projection", WeekReadOnlyProjection);
         Case("Week wall clock DST gap and overlap preserve distinct original slot IDs", WeekWallClockDst);
         Case("Week shared fixture native 2+8 and 2+20 list/grid, local view preference and no writes", SharedWeekEvidence);
+        Case("Week disclosure: contrast, empty, add and two moves, reload/scroll, grid isolation, light/dark and 125%", WeekDisclosureEvidence);
         Case("My Day: Today/Week, completion, isolation and narrow layout (RU)", delegate { MyDay(UiLanguage.Russian); });
         Case("My Day: Today/Week, completion, isolation and narrow layout (EN)", delegate { MyDay(UiLanguage.English); });
         Case("Week: reschedule, stable slot, v1 wire, atomic failure and stale protection (RU)", delegate { PlanMove(UiLanguage.Russian); });
