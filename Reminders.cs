@@ -1,4 +1,4 @@
-// Local reminders for AppShelf. Uses the Windows local clock and does not require cloud services.
+﻿// Local reminders for AppShelf. Uses the Windows local clock and does not require cloud services.
 // Compatible with the .NET Framework C# compiler shipped with Windows.
 using System;
 using System.Collections.Generic;
@@ -2011,7 +2011,6 @@ namespace AppShelf
         private bool _planGrid;
         private DateTime? _gridDetail;
         private DateTime? _scrollToWeekDay;
-        private DateTime? _selectedPlanDay;
         private DateTime _widgetPlanDate;
         private Action _openReminderToday;
         private readonly Dictionary<string, bool> _planExpansion = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -4738,7 +4737,7 @@ namespace AppShelf
             todayTab.Click += delegate { _openReminderToday(); };
             weekTab.Click += delegate
             {
-                _planWeek = _selectedPlanDay = null;
+                _planWeek = null;
                 _gridDetail = _scrollToWeekDay = null;
                 _reminderView = ReminderView.Week;
                 switchTab();
@@ -4795,7 +4794,7 @@ namespace AppShelf
                 _weekRail = _weekDayHeader = null;
                 _reminderView = ReminderView.Active;
                 _planToday = DateTime.MinValue;
-                _planWeek = _selectedPlanDay = null;
+                _planWeek = null;
                 _gridDetail = _scrollToWeekDay = null;
                 _openReminderToday = null;
                 _planExpansion.Clear();
@@ -5777,7 +5776,6 @@ namespace AppShelf
         private void ShowPlanWeek(DateTime monday)
         {
             if (monday < PlanMonday(DateTime.Now)) return;
-            _selectedPlanDay = null;
             _gridDetail = _scrollToWeekDay = null;
             _planWeek = monday == PlanMonday(DateTime.Now) ? (DateTime?)null : monday;
             _planExpansion.Clear();
@@ -5978,7 +5976,6 @@ namespace AppShelf
         {
             if (today != _planToday)
             {
-                if (!_planWeek.HasValue) _selectedPlanDay = null;
                 _planToday = today;
                 _planExpansion.Clear();
                 _planLimits.Clear();
