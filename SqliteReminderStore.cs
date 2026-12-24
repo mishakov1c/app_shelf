@@ -2418,6 +2418,18 @@ namespace AppShelf
                 if(ready&&(Publishable(db,journal.Pending(Int32.MaxValue)).Count!=0||journal.Conflicts().Count!=0||journal.SeriesConflicts().Count!=0||
                     GateValue(db,"target")!=null||GateValue(db,"retire")!=null||GateValue(db,"inbox.blocked")!=null))
                     throw new InvalidOperationException("Reminder changes are not settled.");
+                if(ready)
+                {
+                    long rev;
+                    var document=ReadDocument(db,out rev);
+                    foreach(var row in document.Reminders)
+                    {
+                        DateTime due;
+                        if(!ReminderStore.IsInbox(row)&&(row.PendingAlert||
+                            row.Active&&ReminderStore.TryParse(row.DueLocal,out due)&&due<=DateTime.Now))
+                            throw new InvalidOperationException("Settle due reminders before readiness.");
+                    }
+                }
                 V2Set(db,"inbox.ready",ready?"true":"false");
                 V2Set(db,"inbox.withdraw",ready?"false":"true");
                 db.Exec("COMMIT;");
@@ -2769,6 +2781,17 @@ namespace AppShelf
                         // Exact bytes preserved; retry only if the known heads are unchanged.
                         var currentNames=new List<string>(heads.Values); currentNames.Sort(StringComparer.Ordinal);
                         if(String.Join("\n",currentNames)!=String.Join("\n",exact.Gate.Proof)) throw new InvalidDataException("Inbox control plan inventory changed.");
+                        if(activate&&(!state.ContainsKey("inbox.ready")||state["inbox.ready"]!="true"||
+                            state.ContainsKey("inbox.withdraw")&&state["inbox.withdraw"]=="true"||
+                            Local(delegate(SqliteReminderStore store){return store.NormalPendingCount()!=0;})))
+                            throw new InvalidOperationException("Inbox readiness changed; review retained activation plan.");
+                        Dictionary<string,string> retryHeads;
+                        var retryMarker=CheckInboxGate(folder,state,out retryHeads,true,null,true);
+                        currentNames=new List<string>(retryHeads.Values); currentNames.Sort(StringComparer.Ordinal);
+                        if(String.Join("\n",currentNames)!=String.Join("\n",exact.Gate.Proof)||
+                            activate&&(retryMarker==null||retryMarker.Sequence!=1||retryMarker.Gate.Id!=exact.Gate.Id)||
+                            !activate&&retryMarker!=null)
+                            throw new InvalidDataException("Inbox control plan inventory changed.");
                         folder.CreateIfAbsent(planned,plan);
                     }
                     if(folder.Read(planned)!=plan) throw new IOException("Inbox control verification failed.");
@@ -2782,13 +2805,15 @@ namespace AppShelf
                 if(!activate)
                 {
                     var pass=SynchronizeLocked();
-                    if(Local(delegate(SqliteReminderStore store){return store.NormalPendingCount();})!=0||pass.ConflictCount!=0) throw new InvalidOperationException("Settle reminder sync first.");
+                    if(Local(delegate(SqliteReminderStore store){return store.NormalPendingCount();})!=0||pass.ConflictCount!=0||pass.SkippedOccurrences!=0||pass.MorePending) throw new InvalidOperationException("Settle reminder sync first.");
                     Local(delegate(SqliteReminderStore store){return store.MakeInboxBackup();});
                     state=Local(delegate(SqliteReminderStore store){return store.LoadSnapshots(space);});
                     marker=CheckInboxGate(folder,state,out heads);
                     if(marker!=null) throw new InvalidOperationException("Another device prepared Inbox.");
                 }
                 if(state.ContainsKey("target")||state.ContainsKey("retire")||
+                    activate&&(!state.ContainsKey("inbox.ready")||state["inbox.ready"]!="true"||
+                        state.ContainsKey("inbox.withdraw")&&state["inbox.withdraw"]=="true")||
                     Local(delegate(SqliteReminderStore store){return store.NormalPendingCount()!=0||store.ReadSyncConflicts().Count!=0;}))
                     throw new InvalidOperationException("Settle reminder synchronization first.");
                 var proof=new List<string>(heads.Values); proof.Sort(StringComparer.Ordinal);
@@ -2806,6 +2831,17 @@ namespace AppShelf
                 string body=control.Encode(), target=control.Name(body);
                 state["inbox.control.body"]=body; state["inbox.control.name"]=target;
                 PersistSnapshotState(state,null);
+                Dictionary<string,string> finalHeads;
+                var finalMarker=CheckInboxGate(folder,state,out finalHeads,true,null,true);
+                var finalProof=new List<string>(finalHeads.Values); finalProof.Sort(StringComparer.Ordinal);
+                if(String.Join("\n",finalProof)!=String.Join("\n",proof)||
+                    activate&&(finalMarker==null||finalMarker.Sequence!=1||finalMarker.Gate.Id!=control.Gate.Id)||
+                    !activate&&finalMarker!=null)
+                    throw new IOException("Inbox inventory changed; retain control plan for review.");
+                if(activate&&(!state.ContainsKey("inbox.ready")||state["inbox.ready"]!="true"||
+                    state.ContainsKey("inbox.withdraw")&&state["inbox.withdraw"]=="true"||
+                    Local(delegate(SqliteReminderStore store){return store.NormalPendingCount()!=0;})))
+                    throw new IOException("Inbox readiness changed; retain activation plan.");
                 folder.CreateIfAbsent(target,body);
                 if(folder.Read(target)!=body) throw new IOException("Inbox control verification failed.");
                 CheckInboxGate(folder,state,out heads);
@@ -2852,7 +2888,12 @@ namespace AppShelf
                 Dictionary<string,string> heads;
                 var marker=CheckInboxGate(snapshotRoot.SnapshotFolder(),state,out heads);
                 if(marker==null||marker.Sequence!=1) throw new InvalidOperationException("Inbox is not preparing.");
-                if(ready) SynchronizeLocked();
+                if(ready)
+                {
+                    var settled=SynchronizeLocked();
+                    if(settled.ConflictCount!=0||settled.SkippedOccurrences!=0||settled.MorePending)
+                        throw new InvalidOperationException("Settle reminder synchronization before readiness.");
+                }
                 Local<object>(delegate(SqliteReminderStore store){store.VerifyInboxReady(space,ready); return null;});
                 SynchronizeLocked();
             }
@@ -2957,12 +2998,14 @@ namespace AppShelf
                 throw new InvalidOperationException("Readiness invalidated by a local change.");
             if(!alreadyListed)
             {
+                string earlierAttempt;
+                bool definitelyUnsent=data.TryGetValue("inbox.targetAttempted",out earlierAttempt)&&earlierAttempt=="false";
                 data["inbox.targetAttempted"]="true";
                 PersistSnapshotState(data,null);
                 if(exact.Version==3&&exact.Gate.Ready&&data.ContainsKey("inbox.ready")&&data["inbox.ready"]!="true")
                 {
                     // No provider invocation has occurred within this branch.
-                    data["inbox.targetAttempted"]="false";
+                    if(definitelyUnsent) data["inbox.targetAttempted"]="false";
                     PersistSnapshotState(data,null);
                     throw new InvalidOperationException("Readiness invalidated before publication.");
                 }
@@ -3074,9 +3117,11 @@ namespace AppShelf
             foreach(var head in heads.Values) if(!data.ContainsKey(head)) refreshed=true;
             List<ReminderSyncEnvelope> rows;
             try { rows=ReadHeads(folder,space,heads,data,views,inboxMarker!=null); }
-            catch(InvalidDataException)
+            catch(InvalidDataException error)
             {
-                if(inboxMarker!=null) { data["inbox.blocked"]="true"; PersistSnapshotState(data,null); }
+                if(inboxMarker!=null&&error.Message!="Resolve conflicting reminder fields on an editing device."&&
+                    error.Message!="Conflicting Inbox activation and schedule.")
+                { data["inbox.blocked"]="true"; PersistSnapshotState(data,null); }
                 throw;
             }
             if(inboxMarker==null)
