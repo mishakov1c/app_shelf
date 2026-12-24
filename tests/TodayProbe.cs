@@ -162,20 +162,20 @@ public static partial class IndependentAudit
                     menu.Items.OfType<MenuItem>().Count(x => Convert.ToString(x.Header).StartsWith("Перенести")) == 1 &&
                     Object.Equals(PlanMenuItem(menu, "move").Header, "Перенести…"), "Expected one Move command for " + id);
                 foreach (string action in new[] { "complete", "snooze", "move", "skip", "details",
-                    series ? "edit-series" : "edit", "favorite", "disable", "delete" })
+                    series ? "edit-series" : "edit", "disable", "delete" })
                 {
                     var entry = PlanMenuItem(menu, action);
                     Assert(entry != null && entry.IsEnabled && entry.Visibility == Visibility.Visible,
                         "Missing " + action + " for " + id);
                 }
+                Assert(PlanMenuItem(menu, "favorite") == null, "Legacy favorite action is still exposed");
                 var bulk = PlanMenuItem(menu, "skip-day");
                 Assert((bulk != null && bulk.Visibility == Visibility.Visible) == (item.Id == root.Id || item.Id == late.Id),
                     "Wrong scope for skip through end of day: " + id);
             }
             PlanCommand(list, fired.Title, "complete");
             Assert(fired.TaskCompleted == true && !HasTitle(list, fired.Title), "Delivered one-off not completed");
-            PlanCommand(list, root.Title, "favorite");
-            Assert(root.Favorite && !moved.Favorite, "Favorite applied to a single child");
+            Assert(!root.Favorite && !moved.Favorite, "Completing a task unexpectedly altered the legacy favorite flags");
             string before = File.ReadAllText(ReminderStore.FilePath);
             modal = delegate(Window dialog) { Click(Button(dialog, "Отмена")); };
             PlanCommand(list, root.Title, "delete");

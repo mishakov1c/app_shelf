@@ -329,9 +329,8 @@ public static class ReminderEditingTests
             StackPanel list = (StackPanel)Get(window, "_remindersList");
             Border row = (Border)list.Children[0];
             List<Button> actions = Controls<Button>(row);
-            Assert(row.ContextMenu != null && actions.Count == 1 &&
-                System.Windows.Automation.AutomationProperties.GetAutomationId(actions[0]) == "reminder-favorite" &&
-                Controls<CheckBox>(row).Count == 0, "Only the favorite action should appear inline on desktop");
+            Assert(row.ContextMenu != null && actions.Count == 0 &&
+                Controls<CheckBox>(row).Count == 0, "Reminder inline favorites must be absent without losing its context menu");
             MenuItem remove = null;
             foreach (object child in row.ContextMenu.Items)
             {

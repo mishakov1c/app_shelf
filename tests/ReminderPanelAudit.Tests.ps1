@@ -275,10 +275,8 @@ public static partial class IndependentAudit
                             title.TextTrimming == TextTrimming.CharacterEllipsis &&
                             Convert.ToString(title.ToolTip).StartsWith(item.Title, StringComparison.Ordinal),
                             "Long title must have two lines and an accessible tooltip");
-                    var favorite = Controls<Button>(card).Single();
-                    Assert(AutomationProperties.GetAutomationId(favorite) == "reminder-favorite" &&
-                        favorite.TranslatePoint(new Point(), card).X + favorite.ActualWidth <= text.Left + .5 &&
-                        Controls<CheckBox>(card).Count == 0, "Favorite overlaps the schedule or row controls duplicated");
+                    Assert(Controls<Button>(card).Count == 0 && Controls<CheckBox>(card).Count == 0,
+                        "Removed favorite or duplicate row controls are exposed");
                 }
                 ButtonsInside(list);
             }
@@ -335,11 +333,11 @@ public static partial class IndependentAudit
             Func<string,string> count = key => Controls<TextBlock>(find("filter-" + key)).Last().Text;
             search.Text = "ОПЛАТИТЬ"; Drain();
             Assert(ManagedCards(rows).Count == 2 && !HasTitle(list, other.Title), "Live title search failed");
-            foreach (string key in new[] { "favorites", "disabled" })
+            foreach (string key in new[] { "disabled" })
             {
                 filter(key);
                 Assert(ManagedCards(rows).Count == 1 && HasTitle(list, key == "disabled" ? off.Title : first.Title) &&
-                    count("all") == "3" && count("favorites") == "1" && count("disabled") == "1",
+                    count("all") == "3" && count("disabled") == "1",
                     "Query changed totals or selected wrong activity: " + key);
             }
             filter("all");
@@ -367,12 +365,12 @@ public static partial class IndependentAudit
                 HasTitle(list, "Нет выключенных напоминаний"), "Menu did not refresh the disabled tab");
             filter("all");
             Assert(ManagedCards(rows).Count == 3, "Enabled row did not rejoin active results");
-            filter("favorites");
-            Click(find("favorite"));
-            Assert(!first.Favorite && !HasTitle(list, first.Title) && HasTitle(list, "Нет избранных напоминаний"), "Star did not refresh favorites");
+            Assert(HasTitle(list, first.Title) && first.Favorite &&
+                !Controls<Button>(list).Any(x => AutomationProperties.GetAutomationId(x) == "reminder-favorite" ||
+                    AutomationProperties.GetAutomationId(x) == "reminder-filter-favorites"), "Favorite UI or legacy favorite loss");
             string warning; bool writable;
             var saved = ReminderStore.Load(out warning, out writable);
-            Assert(writable && !saved.Reminders.Single(x => x.Id == first.Id).Favorite &&
+            Assert(writable && saved.Reminders.Single(x => x.Id == first.Id).Favorite &&
                 ReminderStore.IsReminderEnabled(saved.Reminders.Single(x => x.Id == off.Id)),
                 "Changes did not persist in the isolated profile");
             Click(Button(list, "Сегодня"));
@@ -432,8 +430,8 @@ public static partial class IndependentAudit
                 summary("future-0").Text == "Сегодня, 00:54", "Midnight failed to refresh absolute and relative times");
             Click(tool("disabled-group"));
             Assert(!HasTitle(list, off.Title) && ManagedCards(list).Count == 25, "Disabled group did not collapse");
-            Click(tool("filter-favorites"));
-            Assert(ManagedCards(list).Count == 25 && HasTitle(list, off.Title), "Disabled favorite is missing");
+            Assert(ManagedCards(list).Count == 25 && !HasTitle(list, off.Title) && off.Favorite,
+                "Collapsing disabled rows or legacy favorite state failed");
             var scroll = (ScrollViewer)Get(w, "_reminderScroll");
             list.Height = 440; list.UpdateLayout(); Drain();
             scroll.ScrollToVerticalOffset(150); Drain(); list.UpdateLayout();
@@ -474,7 +472,7 @@ public static partial class IndependentAudit
             click.RoutedEvent = UIElement.MouseLeftButtonUpEvent;
             card("future-4").RaiseEvent(click); Drain();
             Assert(editorCount == 1 && query.IsVisible && query.Text == "переименовано" &&
-                ManagedCards(list).Count == 1 && Get(w, "_reminderListFilter").ToString() == "Favorites" &&
+                ManagedCards(list).Count == 1 && Get(w, "_reminderListFilter").ToString() == "All" &&
                 doc.Reminders.Single(x => x.Id == "future-4").Active,
                 "Editor return changed the query, activity or active tab");
             modal = null;
@@ -485,7 +483,7 @@ public static partial class IndependentAudit
             var reopened = (TextBox)Get(w, "_reminderSearch");
             var restored = (ScrollViewer)Get(w, "_reminderScroll");
             Assert(!reopened.IsVisible && reopened.Text == "" && !popup.IsOpen &&
-                Get(w, "_reminderListFilter").ToString() == "Favorites" && ManagedCards(list).Count == 25 &&
+                Get(w, "_reminderListFilter").ToString() == "All" && ManagedCards(list).Count == 25 &&
                 Math.Abs(restored.VerticalOffset - offset) < 2,
                 "Reopen must restore tab and pre-search offset only: " + restored.VerticalOffset + " vs " + offset);
             Click(tool("filter-all"));
@@ -624,7 +622,7 @@ public static partial class IndependentAudit
         // Exercise the real ToggleButton transition, not just its routed event.
         typeof(CheckBox).GetMethod("OnClick", Private).Invoke(box, null); Drain();
     }
-    private static ContextMenu OpenPlanMenu(Window list, string task)
+    private static ContextMenu OpenPlanMenu(DependencyObject list, string task)
     {
         Button button = PlanControl<Button>(list, "more", task);
         button.BringIntoView();
@@ -645,7 +643,7 @@ public static partial class IndependentAudit
         }
         return null;
     }
-    private static void PlanCommand(Window list, string task, string id, string caption = null)
+    private static void PlanCommand(DependencyObject list, string task, string id, string caption = null)
     {
         ContextMenu menu = OpenPlanMenu(list, task);
         MenuItem selected = PlanMenuItem(menu, id);
@@ -659,6 +657,35 @@ public static partial class IndependentAudit
     {
         return PlanControl<StackPanel>(list, "rows-" + key);
     }
+    private static void WeekReadOnlyProjection()
+    {
+        DateTime today = new DateTime(2026,12,23), now = today.AddHours(13).AddMinutes(17);
+        var doc = new ReminderDocument();
+        var previous = Item("prior",true,"once",today.AddDays(-1).AddHours(17));
+        var due = Item("book",true,"daily",today.AddHours(8));
+        var planned = Item("training",true,"weekdays",today.AddHours(15));
+        previous.Favorite = true;
+        var movedOut = Item("moved", true, "once", today.AddDays(2).AddHours(14));
+        var one = Item("milk",true,"once",today.AddHours(18));
+        var future = Item("weekend",true,"once",today.AddDays(4).AddHours(17));
+        doc.Reminders.AddRange(new[]{previous,due,planned,movedOut,one,future});
+        var states = doc.Reminders.Select(x => x.Copy()).ToList();
+        var week = MainWindow.BuildWeekPlan(doc,today, today,now);
+        Assert(week.Days.Count == 7 && week.Overdue.Count == 2 &&
+            week.Overdue.Select(x=>x.Expected.Id).SequenceEqual(new[]{"prior","book"}) &&
+            week.Days.SelectMany(x=>x.Slots).All(x=>x.Due>now),
+            "Current week must collect open prior + same-day overdue once");
+        Assert(week.Days[0].Slots.Count == 0 && week.Days[1].Slots.Count == 0 &&
+            week.Days[2].Slots.Count == 2, "Day counts include carry or lost upcoming details");
+        Assert(MainWindow.BuildWeekPlan(doc,today,today.AddDays(7),now).Overdue.Count == 0 &&
+            MainWindow.BuildWeekPlan(doc,today,today.AddDays(-7),now).Days[0].Date == today.AddDays(-2),
+            "Future or forbidden past week projection is incorrect");
+        for(int i=0;i<100;i++) doc.Reminders.Add(Item("dense-"+i,true,"once",today.AddDays(2).AddMinutes(i+600)));
+        var dense=MainWindow.BuildWeekPlan(doc,today,today,now);
+        Assert(dense.Days[4].Slots.Count==103 && states.All(x=>doc.Reminders.Single(y=>y.Id==x.Id).SameState(x)),
+            "Read-only dense projection lost rows or altered legacy flags and identities");
+    }
+
     private static void MyDay(string language)
     {
         DateTime previous = Now, day = new DateTime(2026, 12, 14);
@@ -716,47 +743,21 @@ public static partial class IndependentAudit
             Picture(list, "myday-today-" + language);
             Click(Button(list, week));
             Assert(Controls<Button>(list).FindAll(b =>
-                (System.Windows.Automation.AutomationProperties.GetAutomationId(b) ?? "").StartsWith("plan-day-", StringComparison.Ordinal)).Count == 7 &&
-                DayRows(list, "20261214").IsVisible && !HasTitle(list, future.Title), "Wrong initial day");
-            StackPanel rail = PlanControl<StackPanel>(list, "rail");
-            Assert(rail.Children.Count == 7 && Controls<System.Windows.Shapes.Ellipse>(rail).Count == 0,
-                "Missing compact sidebar rows or old progress rings still present");
-            double edge = 0;
-            foreach (Button dateButton in rail.Children)
-            {
-                var chrome = (Border)dateButton.Template.FindName("TabChrome", dateButton);
-                var dayLine = (Border)dateButton.Template.FindName("TabIndicator", dateButton);
-                var dayHost = (Border)dateButton.Template.FindName("TabContentHost", dateButton);
-                bool chosenDay = System.Windows.Automation.AutomationProperties.GetAutomationId(dateButton) == "plan-day-20261214";
-                Assert(chrome.CornerRadius == new CornerRadius(6) && chrome.BorderThickness == new Thickness(0) &&
-                    dayHost.BorderThickness == new Thickness(2, 0, 0, 0) && dayLine != null &&
-                    dayLine.CornerRadius == new CornerRadius(0) && !dayLine.IsHitTestVisible &&
-                    dayLine.Background == dateButton.BorderBrush && (dayLine.Background != Brushes.Transparent) == chosenDay,
-                    "Only the selected day should have a straight left indicator");
-                Rect dayStripe = dayLine.TransformToAncestor(dateButton).TransformBounds(new Rect(dayLine.RenderSize));
-                Assert(dayStripe.Width == 2 && Math.Abs(dayStripe.Left) < 0.01 && Math.Abs(dayStripe.Top) < 0.01 &&
-                    Math.Abs(dayStripe.Bottom - dateButton.ActualHeight) < 0.01, "Day indicator geometry: " + dayStripe);
-                Rect cell = dateButton.TransformToAncestor(rail).TransformBounds(new Rect(dateButton.RenderSize));
-                Assert(cell.Top >= edge - 0.5 && cell.Left < 1 && cell.Right <= rail.ActualWidth + 0.5 &&
-                    cell.Width >= 66 && cell.Height >= 32 && dateButton.Focusable && dateButton.IsEnabled,
-                    "Week sidebar overlaps or clips at narrow 150%: " + cell);
-                edge = cell.Bottom;
-            }
-            Assert(System.Windows.Automation.AutomationProperties.GetItemStatus(
-                PlanControl<Button>(list, "day-20261214", today)) == UiLanguage.T("Выбрано", "Selected"),
-                "Current day not selected by default");
+                (AutomationProperties.GetAutomationId(b) ?? "").StartsWith("plan-day-", StringComparison.Ordinal)).Count == 7 &&
+                DayRows(list, "20261214").IsVisible && HasTitle(list, future.Title) && HasTitle(list, late.Title),
+                "Week list does not expose all seven days and carry-over");
+            Assert(!PlanControl<Button>(list, "prev").IsEnabled, "Previous week navigation must be blocked");
             ButtonsInside(list);
             Click(PlanControl<Button>(list, "next"));
-            Assert(PlanControl<Button>(list, "day-20261221") != null, "Next week missing");
-            Click(PlanControl<Button>(list, "prev"));
-            Click(PlanControl<Button>(list, "prev"));
-            Assert(PlanControl<Button>(list, "day-20261207") != null, "Previous week missing");
+            Assert(PlanControl<Button>(list, "day-20261221") != null && !HasTitle(list, late.Title),
+                "Next week is missing or includes carry-over");
             Click(PlanControl<Button>(list, "current"));
+            Assert(!PlanControl<Button>(list, "prev").IsEnabled, "Current week did not restore navigation");
             Assert(File.ReadAllText(ReminderStore.FilePath) == before && Get(w, "_reminderAlertWindow") == null &&
                 ((List<string>)Get(w, "_pendingReminderIds")).Count == 0, "Browsing generated deliveries or wrote reminders");
             typeof(MainWindow).GetField("_remindersCanSave", Private).SetValue(w, false);
             Call(w, "UpdateReminderList"); Drain();
-            Assert(!PlanControl<CheckBox>(list, "check", daily.Title).IsEnabled, "Read-only plan exposed a live check");
+            Assert(!PlanControl<CheckBox>(DayRows(list, "20261214"), "check", daily.Title).IsEnabled, "Read-only plan exposed a live check");
             typeof(MainWindow).GetField("_remindersCanSave", Private).SetValue(w, true);
             Call(w, "UpdateReminderList"); Drain();
             viewport.ScrollToTop(); Drain();
@@ -771,11 +772,7 @@ public static partial class IndependentAudit
                 daily.Active && daily.DueLocal == ReminderStore.ToValue(day.AddHours(9)) &&
                 daily.ExcludedSlots.Length == 1 && daily.ExcludedSlots[0] == child.DueLocal &&
                 Controls<CheckBox>(DayRows(list, "20261215")).Count == 1 &&
-                HasTitle(list, future.Title) && !HasTitle(list, once.Title), "Tuesday details or isolated status lost");
-            Assert(System.Windows.Automation.AutomationProperties.GetItemStatus(PlanControl<Button>(list,
-                "day-20261214", today)) == "" && System.Windows.Automation.AutomationProperties.GetItemStatus(
-                PlanControl<Button>(list, "day-20261215")) == UiLanguage.T("Выбрано", "Selected"),
-                "Current and selected day conflated");
+                HasTitle(list, future.Title) && HasTitle(list, once.Title), "Tuesday details or independent Monday slot lost");
             Click(PlanControl<Button>(list, "day-20261214"));
             Assert(PlanControl<CheckBox>(DayRows(list, "20261214"), "check", daily.Title).IsChecked == false,
                 "Checking Tuesday also completed Monday");
@@ -863,7 +860,7 @@ public static partial class IndependentAudit
             Call(w, "ShowRemindersWindow"); Drain();
             var list = (Window)Get(w, "_remindersWindow");
             string onceMove = UiLanguage.T("Перенести…", "Move…");
-            string oneOccurrence = UiLanguage.T("Перенести это срабатывание", "Reschedule this occurrence");
+            string oneOccurrence = UiLanguage.T("Перенести…", "Move…");
             modal = delegate(Window dialog)
             {
                 SetMove(dialog, Now.AddMinutes(-1));
@@ -889,10 +886,8 @@ public static partial class IndependentAudit
             Assert(!File.ReadAllText(ReminderStore.FilePath).Contains("timeChanges"),
                 "A new move created an archive of past changes");
             Click(Button(list, UiLanguage.T("Неделя", "Week")));
-            Click(PlanControl<Button>(list, "prev"));
-            Click(PlanControl<Button>(list, "day-20261212"));
-            Assert(!HasTitle(list, manual.Title) && manual.SameState(preserved), "Manual skip was revived");
-            Click(PlanControl<Button>(list, "next"));
+            Assert(!PlanControl<Button>(list, "prev").IsEnabled && !HasTitle(list, manual.Title) &&
+                manual.SameState(preserved), "Past navigation or manual skip was revived");
             Click(PlanControl<Button>(list, "day-20261214"));
             var slot = MainWindow.BuildReminderPlan(Live(w), day, day).Days[0].Slots.Single(x=>x.Expected.Id==missed.Id);
             modal = ConfirmCrossingMove(target, "10:00");
@@ -1272,35 +1267,19 @@ public static partial class IndependentAudit
                     System.Windows.Automation.AutomationProperties.GetAutomationId(p) == "plan-rail"),
                 "Today must be a compact list without a hidden sidebar");
             Click(Button(list, UiLanguage.T("Неделя", "Week")));
-            Button monday = PlanControl<Button>(list, "day-20261214");
-            monday.Focus();
-            KeyEventArgs down = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(monday), 0, Key.Down)
-                { RoutedEvent = Keyboard.PreviewKeyDownEvent };
-            monday.RaiseEvent(down);
-            Drain();
-            Button selectedDay = PlanControl<Button>(list, "day-20261215");
-            Assert(down.Handled && DayRows(list, "20261215").IsVisible &&
-                Object.ReferenceEquals(FocusManager.GetFocusedElement(FocusManager.GetFocusScope(selectedDay)), selectedDay),
-                "Down did not select and restore focus in the sidebar");
-            Assert(PlanControl<TextBlock>(list, "date").FontSize >= 20 && File.ReadAllText(ReminderStore.FilePath) == unmodified,
-                "Selecting a day wrote to the store or lacks its large date");
-
+            Assert(Controls<Button>(list).Count(x => (AutomationProperties.GetAutomationId(x) ?? "").StartsWith("plan-day-")) == 7 &&
+                DayRows(list, "20261215").IsVisible && File.ReadAllText(ReminderStore.FilePath) == unmodified,
+                "Seven day headings or read-only projection missing");
             var scroll = (ScrollViewer)Get(w, "_reminderScroll");
-            var railHost = (ScrollViewer)Get(w, "_weekRailHost");
-            Button add = PlanControl<Button>(list, "add-selected");
+            Button add = PlanControl<Button>(list, "add-20261215");
             foreach (double scale in new[] { 1.25, 1.5 })
             {
                 list.Width = 900; list.Height = 600;
                 ((FrameworkElement)list.Content).LayoutTransform = new ScaleTransform(scale, scale);
                 Drain(); list.UpdateLayout();
-                var rail = PlanControl<StackPanel>(list, "rail");
-                Assert(railHost.TransformToAncestor((Visual)list.Content).TransformBounds(new Rect(railHost.RenderSize)).Right <
-                    scroll.TransformToAncestor((Visual)list.Content).TransformBounds(new Rect(scroll.RenderSize)).Left &&
-                    rail.Children.Count == 7 && scroll.ScrollableHeight > 0, "Fixed rail and independently scrolling list missing");
-                double left = railHost.VerticalOffset;
+                Assert(scroll.ScrollableHeight > 0, "Dense weekly list does not scroll");
                 scroll.ScrollToBottom(); Drain();
-                Assert(scroll.VerticalOffset > 0 && railHost.VerticalOffset == left && add.IsVisible,
-                    "Scrolling the selected day displaced the sidebar or the add action");
+                Assert(scroll.VerticalOffset > 0 && add.IsVisible, "The weekly list is clipped");
                 ButtonsInside(list);
                 foreach (Button menu in Controls<Button>(scroll))
                 {
@@ -1322,7 +1301,15 @@ public static partial class IndependentAudit
                 title.TransformToAncestor(rows).TransformBounds(new Rect(title.RenderSize)).Left <
                 mark.TransformToAncestor(rows).TransformBounds(new Rect(mark.RenderSize)).Left,
                 "Time, title and checkmark lost their distinct columns");
-            Picture(list, "planning-week-sidebar-" + language);
+            Picture(list, "planning-week-list-" + language);
+            Click(PlanControl<Button>(list, "mode-grid"));
+            Assert(PlanControl<Grid>(list, "week-grid").ColumnDefinitions.Count == 7 &&
+                !PlanControl<Button>(list, "prev").IsEnabled, "Grid must have seven columns and retain current week");
+            Click(PlanControl<Button>(list, "day-20261215"));
+            Assert(Controls<CheckBox>(DayRows(list, "20261215")).Count == 19, "Grid selection lost dense day rows");
+            Picture(list, "planning-week-grid-" + language);
+            Click(PlanControl<Button>(list, "mode-list"));
+            add = PlanControl<Button>(list, "add-20261215");
 
             modal = delegate(Window editor)
             {
@@ -1343,7 +1330,7 @@ public static partial class IndependentAudit
                     "Edit series opened the selected occurrence instead of the entire rule");
                 Click(Button(editor, UiLanguage.T("Отмена", "Cancel")));
             };
-            PlanCommand(list, series.Title, "edit-series", UiLanguage.T("Редактировать серию", "Edit series"));
+            PlanCommand(DayRows(list, "20261215"), series.Title, "edit-series", UiLanguage.T("Редактировать серию", "Edit series"));
             modal = delegate(Window editor)
             {
                 Assert(editor.Title.EndsWith(UiLanguage.T("Редактирование", "Edit reminder")) &&
@@ -1353,26 +1340,26 @@ public static partial class IndependentAudit
             };
             PlanCommand(list, once.Title, "edit", UiLanguage.T("Редактировать напоминание", "Edit reminder"));
 
-            string move = UiLanguage.T("Перенести это срабатывание", "Reschedule this occurrence");
+            string move = UiLanguage.T("Перенести…", "Move…");
             modal = delegate(Window editor)
             {
                 Assert(Controls<DatePicker>(editor)[0].SelectedDate == tuesday, "The later slot was not preselected");
                 SetMove(editor, tuesday.AddHours(9));
             };
-            PlanCommand(list, series.Title, "move", move);
+            PlanCommand(DayRows(list, "20261215"), series.Title, "move", move);
             Assert(series.SameState(original) && doc.Reminders.Find(x => x.ParentId == series.Id) == null,
                 "Confirming an unchanged future time detached a slot");
             DateTime target = thursday.AddHours(17).AddMinutes(35);
             modal = ConfirmCrossingMove(target, "09:00");
-            PlanCommand(list, series.Title, "move", move);
+            PlanCommand(DayRows(list, "20261215"), series.Title, "move", move);
             string movedId = ReminderStore.OccurrenceId(series, tuesday.AddHours(9));
             ReminderItem moved = doc.Reminders.Find(x => x.Id == movedId);
             Assert(moved != null && moved.Active && moved.OriginalDueLocal == ReminderStore.ToValue(tuesday.AddHours(9)) &&
                 moved.DueLocal == ReminderStore.ToValue(target) && moved.ParentId == series.Id &&
-                !HasTitle(list, series.Title) && series.DueLocal == original.DueLocal,
+                !Controls<TextBlock>(DayRows(list, "20261215")).Any(t => t.Text == series.Title) && series.DueLocal == original.DueLocal,
                 "Future move changed the series cursor or left the original future slot in the list");
             Click(PlanControl<Button>(list, "day-20261216"));
-            PlanCommand(list, series.Title, "skip", UiLanguage.T("Пропустить это срабатывание", "Skip this occurrence"));
+            PlanCommand(DayRows(list, "20261216"), series.Title, "skip", UiLanguage.T("Пропустить это срабатывание", "Skip this occurrence"));
             string skippedId = ReminderStore.OccurrenceId(series, wednesday.AddHours(9));
             ReminderItem skipped = doc.Reminders.Find(x => x.Id == skippedId);
             Assert(skipped != null && skipped.TaskSkipped && skipped.SkipReason == "manual" &&
@@ -1387,9 +1374,8 @@ public static partial class IndependentAudit
             Assert(Controls<CheckBox>(DayRows(list, "20261217")).Count == 2 &&
                 Get(w, "_reminderAlertWindow") == null &&
                 ((List<string>)Get(w, "_pendingReminderIds")).Count == 0, "Another Thursday slot was lost or an alert replayed");
-            Click(PlanControl<Button>(list, "prev"));
-            Assert(!PlanControl<Button>(list, "add-selected").IsEnabled,
-                "The planner allows creating in a past date without changing that date explicitly");
+            Assert(!PlanControl<Button>(list, "prev").IsEnabled,
+                "The planner allows opening past weeks");
         }
         finally { modal = null; if (w != null) w.Close(); Now = previous; }
     }
@@ -2295,8 +2281,7 @@ public static partial class IndependentAudit
         Assert(check.IsVisible && more.IsVisible && more.IsTabStop && check.IsTabStop &&
             Object.ReferenceEquals(LogicalTreeHelper.GetParent(check), row),
             "Completion and menu must stay on the selected task");
-        bool week = Controls<StackPanel>(list).Any(p => AutomationProperties.GetAutomationId(p) == "plan-rail");
-        foreach (string id in new[] { "snooze-button", week ? "skip-button" : "move-today-button" })
+        foreach (string id in new[] { "snooze-button", "move-today-button" })
         {
             var shortcut = PlanControl<Button>(row, id);
             Assert(shortcut.Visibility == (compact ? Visibility.Collapsed : Visibility.Visible) &&
@@ -3717,6 +3702,7 @@ public static partial class IndependentAudit
         Case("Main list: search, filters, toggles, persistence and bounds in dark mode", delegate { MainListTools(true); });
         Case("Active reminders sort fired unfinished due dates before upcoming, without changing favorites or identity", ReminderAttentionOrder);
         Case("My Day: projection, rollover, empty plan, quiet time, moved slots and weekday masks", MyDayProjection);
+        Case("Week: all overdue exactly once, seven days, past clamp, future navigation, dense read-only projection", WeekReadOnlyProjection);
         Case("My Day: Today/Week, completion, isolation and narrow layout (RU)", delegate { MyDay(UiLanguage.Russian); });
         Case("My Day: Today/Week, completion, isolation and narrow layout (EN)", delegate { MyDay(UiLanguage.English); });
         Case("Week: reschedule, stable slot, v1 wire, atomic failure and stale protection (RU)", delegate { PlanMove(UiLanguage.Russian); });
