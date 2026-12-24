@@ -1,4 +1,4 @@
-# Windows PowerShell 5.1 -STA. Real WPF/isolated HKCU key; no sounds or production Run writes.
+﻿# Windows PowerShell 5.1 -STA. Real WPF/isolated HKCU key; no sounds or production Run writes.
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -eq 'Core' -or [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'Use Windows PowerShell 5.1 -STA.' }
 $root = Split-Path $PSScriptRoot -Parent

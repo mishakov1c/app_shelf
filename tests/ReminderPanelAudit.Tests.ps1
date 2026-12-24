@@ -1,4 +1,4 @@
-# Windows PowerShell 5.1 -STA. Independent package audit: isolated storage, no monitors,
+﻿# Windows PowerShell 5.1 -STA. Independent package audit: isolated storage, no monitors,
 # startup registry writes, audio, live websites, or production Program.Main.
 param([switch]$OccurrencePair)
 $ErrorActionPreference = 'Stop'
