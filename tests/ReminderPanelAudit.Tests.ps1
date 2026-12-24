@@ -2517,7 +2517,7 @@ public static partial class IndependentAudit
     {
         var tabs = (WrapPanel)LogicalTreeHelper.GetParent(selected);
         tabs.UpdateLayout();
-        Assert(tabs.Children.Count == 3, "Expected Today, Week and All");
+        Assert(tabs.Children.Count == 4, "Expected Today, Week, All and Inbox");
         foreach (Button tab in tabs.Children)
         {
             CheckInteractionLayers(tab, "TabState", "Reminder tab lost hover, press or keyboard focus");
@@ -3927,11 +3927,95 @@ public static partial class IndependentAudit
         }
     }
 
+    private static void InboxNativeLifecycle()
+    {
+        DateTime previous=Now;
+        MainWindow w=null;
+        try
+        {
+            Now=new DateTime(2026,12,24,13,17,0);
+            w=Open(); Call(w,"ShowRemindersWindow"); Drain();
+            Window list=(Window)Get(w,"_remindersWindow");
+            list.Width=640; list.Height=700;
+            typeof(MainWindow).GetField("_reminderListDark",Private).SetValue(w,true);
+            var tab=(Button)Get(w,"_inboxTab"); Click(tab);
+            TextBox input=(TextBox)Get(w,"_inboxInput");
+            Button add=(Button)Get(w,"_inboxAdd");
+            Assert(input.IsVisible&&!add.IsEnabled,"Inbox quick add unavailable or empty title allowed");
+            string path=Environment.GetEnvironmentVariable("APPSHELF_INBOX_CI_IMAGES");
+            Action<Window,string> capture=delegate(Window view,string name) {
+                if(String.IsNullOrEmpty(path))return;
+                Directory.CreateDirectory(path); view.UpdateLayout();
+                Picture((FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)view.Content),view.Background,path,"inbox-"+name);
+            };
+            capture(list,"empty-dark");
+            input.Text="   "; Assert(!add.IsEnabled,"Whitespace task accepted");
+            input.Text="Купить фильтр"; Click(add);
+            Assert(input.Text==""&&Live(w).Reminders.Count==1,"Quick-add did not clear or added duplicate");
+            input.Text="Посмотреть документы";
+            var source=PresentationSource.FromVisual(input);
+            Assert(source!=null,"Inbox input lacks real WPF presentation source");
+            input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,source,0,Key.Enter) { RoutedEvent=Keyboard.PreviewKeyDownEvent }); Drain();
+            Assert(input.Text==""&&Live(w).Reminders.Count==2,"Enter did not add exactly one Inbox task");
+            var first=Live(w).Reminders.First(x=>x.Title=="Купить фильтр");
+            string id=first.Id, firstEpoch=first.ScheduleEpoch;
+            Assert(Live(w).Version==2 && Live(w).Reminders.All(x=>ReminderStore.IsInbox(x)&&!x.Active&&x.DueLocal==null&&ReminderStore.IsValid(x)),"Inbox persisted as scheduled reminders");
+            Assert(MainWindow.BuildReminderPlan(Live(w),Now.Date,null,Now).TodaySlots().Count==0,"Inbox leaked into Today");
+            Assert(MainWindow.BuildReminderPlan(Live(w),Now.Date,Now.Date,Now).Days.All(d=>d.Slots.Count==0),"Inbox leaked into Week");
+            capture(list,"populated-dark");
+            var ordered=Controls<Border>(list).Where(x=>AutomationProperties.GetAutomationId(x)=="inbox-row").ToList();
+            Assert(ordered.Count==2 && (string)ordered[0].Tag==id,"Inbox order mismatch");
+            var more=PlanControl<Button>(ordered[0],"inbox-more");
+            Click(more); var down=PlanMenuItem(more.ContextMenu,"inbox-down");
+            Assert(down!=null,"Inbox move down missing");
+            more.ContextMenu.IsOpen=false; down.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
+            ordered=Controls<Border>(list).Where(x=>AutomationProperties.GetAutomationId(x)=="inbox-row").ToList();
+            Assert((string)ordered[1].Tag==id,"Inbox order did not move down");
+            var calendar=PlanControl<Button>(ordered[1],"inbox-calendar");
+            Click(calendar);
+            Assert(PlanMenuItem(calendar.ContextMenu,"inbox-schedule-today")!=null&&PlanMenuItem(calendar.ContextMenu,"inbox-schedule-custom")!=null,"Incomplete schedule menu");
+            var tomorrow=PlanMenuItem(calendar.ContextMenu,"inbox-schedule-tomorrow");
+            calendar.ContextMenu.IsOpen=false; tomorrow.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
+            var scheduled=Live(w).Reminders.Single(x=>x.Id==id);
+            Assert(!ReminderStore.IsInbox(scheduled)&&scheduled.Active&&scheduled.DueLocal==ReminderStore.ToValue(Now.Date.AddDays(1).AddHours(9))&&scheduled.ScheduleEpoch!=firstEpoch,"Assign did not retain ID or create new epoch");
+            Assert(Live(w).Reminders.Count==2,"Schedule duplicated task");
+            string scheduledEpoch=scheduled.ScheduleEpoch;
+            modal=delegate(Window d) { Click(Button(d,"В Inbox")); };
+            Assert((bool)Call(w,"ReturnToInbox",scheduled.Copy()),"Return to Inbox failed");
+            var returned=Live(w).Reminders.Single(x=>x.Id==id);
+            Assert(ReminderStore.IsInbox(returned)&&returned.ScheduleEpoch!=firstEpoch&&returned.ScheduleEpoch!=scheduledEpoch,"Return did not preserve ID or rotate epoch");
+            capture(list,"returned-dark");
+            string json=Path.Combine(Artifacts,"inbox-portable.json");
+            BackupManager.ExportReminders(json,Live(w));
+            var portable=BackupManager.ImportReminders(json);
+            Assert(portable.Version==2&&portable.Reminders.Count==2&&portable.Reminders.All(ReminderStore.IsInbox),"Portable backup lost Inbox");
+            Assert(File.ReadAllText(json).Contains("inboxBackupV2"),"Legacy importer may reinterpret v2 backup");
+            typeof(MainWindow).GetField("_reminderListDark",Private).SetValue(w,false); Click(tab); Drain();
+            list.Width=390; capture(list,"narrow-light");
+            var row=Controls<Border>(list).First(x=>AutomationProperties.GetAutomationId(x)=="inbox-row");
+            var check=Controls<CheckBox>(row).Single(x=>AutomationProperties.GetAutomationId(x)=="inbox-complete");
+            Mark(check);
+            Assert(Live(w).Reminders.Count==1,"Inbox completion did not remove exactly one task");
+            modal=delegate(Window editor) {
+                Controls<TextBox>(editor).Single(x=>x.Name=="ReminderTitle").Text="Дело из редактора";
+                Click(Controls<Button>(editor).Single(x=>AutomationProperties.GetAutomationId(x)=="reminder-inbox-mode"));
+                capture(editor,"editor-inbox-light");
+                Click(Button(editor,"Сохранить"));
+            };
+            Call(w,"ShowReminderEditor",null,null,false,false); Drain();
+            Assert(Live(w).Reminders.Count==2&&Live(w).Reminders.Any(x=>x.Title=="Дело из редактора"&&ReminderStore.IsInbox(x)),"Editor Inbox mode did not save");
+            // Rebuild the same UI through the normal main list entry.
+            Click(Button(list,"Все")); Drain(); capture(list,"all-light");
+            Assert(Controls<Border>(list).Count(x=>AutomationProperties.GetAutomationId(x)=="inbox-row")==2,"All did not expose the Inbox group");
+        }
+        finally { modal=null; if(w!=null)w.Close(); Drain(); Now=previous; }
+    }
     public static void Run()
     {
         Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         FluentUi.Install(app);
         TodayCases();
+        Case("REM-002 Inbox: native quick add, order, due conversion, backup, completion and editor", InboxNativeLifecycle);
         Case("Floating views: actual menu, shared state, optional pin, two/one/zero rows and 125/150 placement", FloatingViews);
         Case("Interaction: Add contrast and tooltip close, reminder row, keyboard focus and light floating themes", InteractionStates);
         Case("Unified icons: original Lucide vectors, uniform sizes, hit targets, states, themes and no text glyphs", UnifiedIcons);

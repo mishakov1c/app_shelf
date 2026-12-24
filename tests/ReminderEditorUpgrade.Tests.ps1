@@ -9,7 +9,7 @@ if ($PSVersionTable.PSEdition -eq 'Core' -or [Threading.Thread]::CurrentThread.A
 $root = Split-Path $PSScriptRoot -Parent
 $candidate = Join-Path $root 'AppShelf.exe'
 $candidateVersion = (Get-Item -LiteralPath $candidate).VersionInfo.ProductVersion
-if ($candidateVersion -notin @('2.38.0-beta.1','2.38.0','2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1','2.40.0','2.40.1-beta.1','2.41.0-beta.1','2.41.0-beta.2')) {
+if ($candidateVersion -notin @('2.38.0-beta.1','2.38.0','2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1','2.40.0','2.40.1-beta.1','2.41.0-beta.1','2.41.0-beta.2','2.42.0-beta.1')) {
     Write-Output 'SKIP: no pinned reminder editor upgrade for this candidate.'
     return
 }
@@ -88,6 +88,12 @@ if ($candidateVersion -eq '2.41.0-beta.2') {
         @{Version='2.41.0-beta.1'; Hash='0be123d4afd95a0ab2590a2d1267622d0e14bfa1011c8469bfea0fb21727d05e'}
     )
 }
+if ($candidateVersion -eq '2.42.0-beta.1') {
+    $baselines = @(
+        @{Version='2.40.0'; Hash='61339593ae203426527742112cb6c454318b7592f588935e372e4d4595a98a1c'},
+        @{Version='2.41.0-beta.2'; Hash='dd35ef5eb4cf71325a2ae76fc5f5f3dadf457b18649633da0be05dbe80dd64ea'}
+    )
+}
 if ($candidateVersion -eq '2.40.1-beta.1') {
     $baselines = @(@{Version='2.40.0'; Hash='61339593ae203426527742112cb6c454318b7592f588935e372e4d4595a98a1c'})
 }
@@ -125,7 +131,7 @@ try {
         Confirm-Startup $next
         Invoke-Probe $nextDir 'verify'
         Write-Output "PASS exact reminder editor upgrade $($baseline.Version) -> $candidateVersion"
-        if ($candidateVersion -in @('2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1','2.40.0','2.40.1-beta.1','2.41.0-beta.1','2.41.0-beta.2')) {
+        if ($candidateVersion -in @('2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1','2.40.0','2.40.1-beta.1','2.41.0-beta.1','2.41.0-beta.2','2.42.0-beta.1')) {
             Write-Output "PASS exact Today upgrade published $($baseline.Version) -> candidate $candidateVersion; settings, shortcuts, reminder states, queue and cloud association unchanged"
         }
     }

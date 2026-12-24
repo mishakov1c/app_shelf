@@ -210,18 +210,51 @@ namespace AppShelf
             public override void Write(byte[] buffer,int offset,int count) { throw new NotSupportedException(); }
         }
 
+        [DataContract]
+        private sealed class ReminderBackupV2
+        {
+            [DataMember(Name = "inboxBackupV2", IsRequired = true)]
+            public ReminderDocument Document;
+        }
+
+        private static void WriteReminderBackup(Stream output, ReminderDocument reminders)
+        {
+            if (reminders.Version == 2)
+                new DataContractJsonSerializer(typeof(ReminderBackupV2)).WriteObject(output,
+                    new ReminderBackupV2 { Document = reminders });
+            else new DataContractJsonSerializer(typeof(ReminderDocument)).WriteObject(output, reminders);
+        }
+
         private static ReminderDocument ReadReminders(Stream stream, long length)
         {
             ReminderInput bounded=new ReminderInput(stream,length);
-            ReminderDocument reminders = (ReminderDocument)new DataContractJsonSerializer(
-                typeof(ReminderDocument)).ReadObject(bounded);
-            bounded.Finish();
+            // V2 portable exports deliberately do not expose a top-level
+            // reminders array: an older importer must reject, not strip epochs.
+            ReminderDocument reminders;
+            using (var content = new MemoryStream())
+            {
+                bounded.CopyTo(content);
+                bounded.Finish();
+                content.Position = 0;
+                reminders = (ReminderDocument)new DataContractJsonSerializer(
+                    typeof(ReminderDocument)).ReadObject(content);
+                if (reminders != null && reminders.Reminders == null)
+                {
+                    content.Position = 0;
+                    var extended = (ReminderBackupV2)new DataContractJsonSerializer(
+                        typeof(ReminderBackupV2)).ReadObject(content);
+                    reminders = extended == null || extended.Document == null || extended.Document.Version != 2
+                        ? null : extended.Document;
+                }
+                else if (reminders != null && reminders.Version != 1)
+                    throw new InvalidDataException("Invalid portable reminder backup envelope.");
+            }
             if (reminders == null || reminders.Reminders == null || reminders.Reminders.Count > MaxReminderRows ||
-                !ReminderStore.ValidHistoryBoundary(reminders))
+                (reminders.Version != 1 && reminders.Version != 2) || !ReminderStore.ValidHistoryBoundary(reminders))
                 throw new InvalidDataException(UiLanguage.T("Некорректный файл reminders.json.", "Invalid reminders.json file."));
             foreach (ReminderItem item in reminders.Reminders)
             {
-                if (!ReminderStore.IsValid(item))
+                if (!ReminderStore.IsValid(item) || (reminders.Version == 1 && (ReminderStore.IsInbox(item) || item.ScheduleEpoch != null)))
                     throw new InvalidDataException(UiLanguage.T("Некорректная запись напоминания.", "Invalid reminder entry."));
             }
             return reminders;
@@ -438,7 +471,8 @@ namespace AppShelf
                     using (ZipArchive archive = new ZipArchive(output, ZipArchiveMode.Create, true))
                     {
                         StoreDocument(archive, "apps.json", portable);
-                        if (Includes(components, BackupComponents.Reminders)) StoreDocument(archive, "reminders.json", reminders);
+                        if (Includes(components, BackupComponents.Reminders))
+                        { using (Stream target = archive.CreateEntry("reminders.json", CompressionLevel.Optimal).Open()) WriteReminderBackup(target, reminders); }
                         if (collections != null) StoreDocument(archive, "Collections/collections.json", collections);
                         if (pluginBackup != null)
                         {
@@ -527,7 +561,7 @@ namespace AppShelf
             {
                 using (FileStream output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
-                    new DataContractJsonSerializer(typeof(ReminderDocument)).WriteObject(output, reminders);
+                    WriteReminderBackup(output, reminders);
                     output.Flush(true);
                 }
                 using (FileStream input = File.OpenRead(temp)) ReadReminders(input, input.Length);
@@ -563,6 +597,9 @@ namespace AppShelf
                     string warning; bool safe;
                     ReminderDocument document=ReminderStore.ReadPersisted(out warning,out safe);
                     if(!safe) throw new InvalidDataException(warning);
+                    if(document.Version != 1)
+                        throw new InvalidOperationException(UiLanguage.T("После использования Inbox возврат к старой версии не поддерживается.",
+                            "Downgrading after using Inbox is not supported."));
                     ReminderStore.CreateProfileSnapshot(Path.Combine(stage,"reminders.sqlite"));
                     string json=Path.Combine(stage,"AppShelf-reminders.json");
                     ExportReminders(json,document);

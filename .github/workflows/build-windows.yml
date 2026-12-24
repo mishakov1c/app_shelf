@@ -125,6 +125,9 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate', 'feature/rem001-week-ed', 'feature/rem001-week-beta2-ed')) {
             $env:APPSHELF_WIDGET_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-widget-images'
           }
+          if ($env:GITHUB_REF_NAME -eq 'feature/rem002-inbox-win-ed') {
+            $env:APPSHELF_INBOX_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-inbox-images'
+          }
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
           if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/appshelf-beta5-aggregate')) {
             $env:APPSHELF_CLOUD_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-cloud-developer-fixture'
@@ -343,7 +346,24 @@ jobs:
               }
             }
           }
+          if ($env:APPSHELF_INBOX_CI_IMAGES) {
+            foreach ($name in @('empty-dark','populated-dark','returned-dark','narrow-light','editor-inbox-light','all-light')) {
+              $png = Join-Path $env:APPSHELF_INBOX_CI_IMAGES "inbox-$name.png"
+              if (!(Test-Path -LiteralPath $png -PathType Leaf) -or (Get-Item -LiteralPath $png).Length -lt 1024) {
+                throw "Missing actual Inbox WPF screenshot: $name"
+              }
+            }
+          }
           if (!$backdropVerified) { throw 'Floating backdrop regression did not run.' }
+
+      - name: Upload Inbox WPF synthetic screenshots
+        if: ${{ !cancelled() && github.ref_name == 'feature/rem002-inbox-win-ed' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-Inbox-WPF-${{ github.sha }}
+          path: ${{ runner.temp }}/appshelf-inbox-images/inbox-*.png
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload Week list and grid synthetic screenshots
         if: >-

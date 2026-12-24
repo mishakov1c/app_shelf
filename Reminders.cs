@@ -399,6 +399,17 @@ namespace AppShelf
         [DataMember(Name = "dueLocal")]
         public string DueLocal;
 
+        // Missing kind is the exact legacy scheduled representation. Inbox
+        // has no due date and no local delivery flag.
+        [DataMember(Name = "kind", EmitDefaultValue = false)]
+        public string Kind;
+
+        [DataMember(Name = "inboxRank", EmitDefaultValue = false)]
+        public string InboxRank;
+
+        [DataMember(Name = "scheduleEpoch", EmitDefaultValue = false)]
+        public string ScheduleEpoch;
+
         // once, hourly, daily, weekly, monthly, yearly, weekdays, weekends, custom_weekdays
         [DataMember(Name = "repeat")]
         public string Repeat = "once";
@@ -535,6 +546,7 @@ namespace AppShelf
         {
             return other != null && Id == other.Id && Title == other.Title &&
                 DueLocal == other.DueLocal && Repeat == other.Repeat && Active == other.Active &&
+                Kind == other.Kind && InboxRank == other.InboxRank && ScheduleEpoch == other.ScheduleEpoch &&
                 Favorite == other.Favorite && ExplicitlyActive == other.ExplicitlyActive && OnceDeliveryConsumed == other.OnceDeliveryConsumed &&
                 SyncAnchorLocal == other.SyncAnchorLocal &&
                 RepeatDay == other.RepeatDay && RepeatMonth == other.RepeatMonth &&
@@ -552,6 +564,7 @@ namespace AppShelf
         internal void ApplyFrom(ReminderItem other)
         {
             Title = other.Title; DueLocal = other.DueLocal; Repeat = other.Repeat;
+            Kind = other.Kind; InboxRank = other.InboxRank; ScheduleEpoch = other.ScheduleEpoch;
             Favorite = other.Favorite; ExplicitlyActive = other.ExplicitlyActive; OnceDeliveryConsumed = other.OnceDeliveryConsumed;
             SyncAnchorLocal = other.SyncAnchorLocal;
             Active = other.Active; RepeatDay = other.RepeatDay; RepeatMonth = other.RepeatMonth;
@@ -900,14 +913,49 @@ namespace AppShelf
         {
             using (System.Security.Cryptography.SHA256 hash = System.Security.Cryptography.SHA256.Create())
             {
-                byte[] bytes = System.Text.Encoding.UTF8.GetBytes(series.Id.Length.ToString(CultureInfo.InvariantCulture) +
-                    ":" + series.Id + ":" + ToValue(slot));
+                string value = series.ScheduleEpoch == null
+                    ? series.Id.Length.ToString(CultureInfo.InvariantCulture) + ":" + series.Id + ":" + ToValue(slot)
+                    : "inbox-occurrence-v1\n" + series.Id + "\n" + series.ScheduleEpoch + "\n" + ToValue(slot);
+                byte[] bytes = System.Text.Encoding.UTF8.GetBytes(value);
                 return "occ-" + BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
             }
         }
 
+        internal static bool IsInbox(ReminderItem item)
+        {
+            return item != null && item.Kind == "inbox";
+        }
+
+        internal static bool IsValidInboxRank(string value, out long rank)
+        {
+            return Int64.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out rank) &&
+                rank.ToString(CultureInfo.InvariantCulture) == value;
+        }
+
+        internal static bool IsValidScheduleEpoch(string value)
+        {
+            Guid parsed;
+            return value != null && Guid.TryParseExact(value, "D", out parsed) && parsed.ToString("D") == value;
+        }
+
         internal static bool IsValid(ReminderItem item)
         {
+            if (item == null || String.IsNullOrWhiteSpace(item.Id) || String.IsNullOrWhiteSpace(item.Title)) return false;
+            if (IsInbox(item))
+            {
+                long rank;
+                return IsValidInboxRank(item.InboxRank, out rank) && IsValidScheduleEpoch(item.ScheduleEpoch) &&
+                    item.DueLocal == null && item.Repeat == "once" && !item.Active && item.ExplicitlyActive == true &&
+                    item.TaskCompleted == false && !item.TaskSkipped && !item.PendingAlert && !item.OnceDeliveryConsumed.HasValue &&
+                    item.SyncAnchorLocal == null && item.OriginalDueLocal == null && item.SkippedScheduledDueLocal == null &&
+                    item.ParentId == null && !item.Snoozed && !item.MovedByUser && item.CompletedLocal == null &&
+                    item.SkipReason == null && item.RestoredLocal == null && item.OccurrenceRepeat == null &&
+                    item.ExcludedSlots == null && !item.RepeatDay.HasValue && !item.RepeatMonth.HasValue &&
+                    !item.RepeatWeekdays.HasValue && !item.RepeatHours.HasValue && !item.QuietHoursEnabled &&
+                    !item.QuietStartHour.HasValue && !item.QuietEndHour.HasValue;
+            }
+            if ((item.Kind != null && item.Kind != "scheduled") || item.InboxRank != null ||
+                (item.ScheduleEpoch != null && !IsValidScheduleEpoch(item.ScheduleEpoch))) return false;
             DateTime date;
             if (item == null || String.IsNullOrWhiteSpace(item.Id) || String.IsNullOrWhiteSpace(item.Title) ||
                 !TryParse(item.DueLocal, out date) ||
@@ -984,7 +1032,7 @@ namespace AppShelf
 
         internal static bool CanChangeReminderEnabled(ReminderItem item)
         {
-            return item != null && String.IsNullOrEmpty(item.ParentId) &&
+            return item != null && !IsInbox(item) && String.IsNullOrEmpty(item.ParentId) &&
                 (!IsTaskClosed(item) || item.SkipReason == "dayEnded");
         }
 
@@ -1075,7 +1123,7 @@ namespace AppShelf
 
         internal static bool IsTaskCompleted(ReminderItem item)
         {
-            return item != null && !item.TaskSkipped && !item.Active && item.Repeat == "once" &&
+            return item != null && !IsInbox(item) && !item.TaskSkipped && !item.Active && item.Repeat == "once" &&
                 (item.TaskCompleted ?? !item.PendingAlert);
         }
 
@@ -1274,7 +1322,7 @@ namespace AppShelf
             for (int i = 0; i < pending.Reminders.Count; i++)
             {
                 ReminderItem item = pending.Reminders[i];
-                if (item.AwaitingRestoreCheck) continue;
+                if (IsInbox(item) || item.AwaitingRestoreCheck) continue;
                 // Disabled reminders are neither delivered nor implicitly skipped.
                 if (item.ExplicitlyActive == false && !IsTaskClosed(item)) continue;
                 // Correct previously stored skips even when the postponed due date is today.
@@ -1412,11 +1460,11 @@ namespace AppShelf
             {
                 ReminderDocument data = (ReminderDocument)new DataContractJsonSerializer(
                     typeof(ReminderDocument)).ReadObject(stream);
-                if (data == null || data.Reminders == null || !ReminderStore.ValidHistoryBoundary(data))
+                if (data == null || data.Reminders == null || (data.Version != 1 && data.Version != 2) || !ReminderStore.ValidHistoryBoundary(data))
                     throw new InvalidDataException(UiLanguage.T("Повреждён список напоминаний.", "Reminder list is corrupt."));
                 foreach (ReminderItem item in data.Reminders)
                 {
-                    if (!ReminderStore.IsValid(item))
+                    if (!ReminderStore.IsValid(item) || (data.Version == 1 && (ReminderStore.IsInbox(item) || item.ScheduleEpoch != null)))
                         throw new InvalidDataException(UiLanguage.T("В файле напоминаний есть некорректная запись.", "The reminder file contains an invalid entry."));
                 }
                 return data;
@@ -1991,13 +2039,18 @@ namespace AppShelf
         private bool _checkingDueReminders;
         private bool _dueReminderSaveFailed;
         private bool _remindersShuttingDown;
-        private enum ReminderView { Active, Today, Week }
+        private enum ReminderView { Active, Today, Week, Inbox }
         private ReminderView _reminderView;
         // "Active" is the existing list of open records, including disabled ones.
         // Its filters are local to this window and never change the reminder document.
         private enum ReminderListFilter { All, Disabled }
         private ReminderListFilter _reminderListFilter;
         private TextBox _reminderSearch;
+        private TextBox _inboxInput;
+        private Button _inboxTab, _inboxAdd, _inboxReadiness;
+        private FrameworkElement _inboxQuick;
+        private TextBlock _inboxPlaceholder, _inboxError;
+        private Action _arrangeReminderToolbar;
         private bool _reminderListDark = true;
         private bool _reminderDisabledExpanded = true;
         private double _reminderListOffset;
@@ -2295,11 +2348,26 @@ namespace AppShelf
             if (_reminderAlertWindow != null) _reminderAlertWindow.Close();
         }
 
+        private bool CanEditScheduledReminder()
+        {
+            if (!_remindersCanSave) return false;
+            if (!ReminderStore.SupportsFirstMerge) return true;
+            try { return ReminderStore.WithSyncWriter(store => store.CanEditReminder()); }
+            catch (Exception error) { ConfigStore.Log(new IOException(SafeReminderSyncError(error))); return false; }
+        }
+
         private bool SaveReminders(ReminderDocument pending)
         {
             if (!_remindersCanSave)
             {
                 MessageBox.Show(this, UiLanguage.T("Сохранение напоминаний заблокировано из-за ошибки хранилища.", "Saving reminders is disabled due to a storage error."),
+                    "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            if (!CanEditScheduledReminder())
+            {
+                MessageBox.Show(this, UiLanguage.T("Изменения временно приостановлены. Завершите подготовку Inbox или отмените готовность.",
+                    "Changes are temporarily paused. Finish Inbox preparation or withdraw readiness."),
                     "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }
@@ -2554,7 +2622,7 @@ namespace AppShelf
                 {
                     ReminderItem item = _reminderDocument.Reminders[i];
                     DateTime date;
-                    if (item.AwaitingRestoreCheck || !item.Active || !ReminderStore.TryParse(item.DueLocal, out date) || date > now) continue;
+                    if (ReminderStore.IsInbox(item) || item.AwaitingRestoreCheck || !item.Active || !ReminderStore.TryParse(item.DueLocal, out date) || date > now) continue;
                     // A manually snoozed hourly occurrence is now repeat=once,
                     // but it must still respect its parent's quiet period.
                     if (!ParentAllowsDelivery(item)) continue;
@@ -2624,6 +2692,7 @@ namespace AppShelf
                         ReminderItem occurrence = new ReminderItem
                         {
                             Id = occurrenceId, ParentId = item.Id,
+                            ScheduleEpoch = item.ScheduleEpoch,
                             Title = item.Title, DueLocal = ReminderStore.ToValue(firedAt),
                             Repeat = "once", Active = false, PendingAlert = true, TaskCompleted = false,
                             OriginalDueLocal = ReminderStore.ToValue(firedAt), OccurrenceRepeat = item.Repeat,
@@ -2670,7 +2739,7 @@ namespace AppShelf
             DateTime now = DateTime.Now;
             foreach (ReminderItem item in _reminderDocument.Reminders)
             {
-                if (item.AwaitingRestoreCheck || !item.PendingAlert || !ParentAllowsDelivery(item) || SnoozedAlertInQuietHours(item, now)) continue;
+                if (ReminderStore.IsInbox(item) || item.AwaitingRestoreCheck || !item.PendingAlert || !ParentAllowsDelivery(item) || SnoozedAlertInQuietHours(item, now)) continue;
                 DateTime due;
                 if (_reminderDocument.HistoryStartedLocal != null && ReminderStore.TryParse(item.DueLocal,out due) && due.Date < now.Date) continue;
                 if (_openReminderAlertIds.Contains(item.Id) || _pendingReminderIds.Contains(item.Id) ||
@@ -2719,7 +2788,7 @@ namespace AppShelf
         // new date or current time: rescheduling one occurrence cannot shift the series.
         private bool CanWriteSeries(string id)
         {
-            if (!_remindersCanSave || Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) != 0) return false;
+            if (!CanEditScheduledReminder() || Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) != 0) return false;
             if (!ReminderStore.SupportsFirstMerge) return true;
             try
             {
@@ -2765,7 +2834,7 @@ namespace AppShelf
                     int index = _reminderDocument.Reminders.FindIndex(delegate(ReminderItem candidate) { return candidate.Id == target.Id; });
                     if (index < 0) return false;
                     ReminderItem original = _reminderDocument.Reminders[index];
-                    if (!original.SameState(target) || !ReminderStore.IsValid(original) || original.AwaitingRestoreCheck ||
+                    if (ReminderStore.IsInbox(original) || !original.SameState(target) || !ReminderStore.IsValid(original) || original.AwaitingRestoreCheck ||
                         !CanWriteSeries(String.IsNullOrEmpty(target.ParentId) ? target.Id : target.ParentId)) return false;
                     bool done = ReminderStore.IsTaskClosed(original);
                     DateTime due;
@@ -2815,6 +2884,7 @@ namespace AppShelf
                         row = new ReminderItem
                         {
                             Id = occurrenceId, ParentId = original.Id,
+                            ScheduleEpoch = original.ScheduleEpoch,
                             Title = original.Title, DueLocal = original.DueLocal, Repeat = "once",
                             OriginalDueLocal = original.DueLocal, OccurrenceRepeat = original.Repeat,
                             QuietHoursEnabled = original.Repeat == "hourly" && original.QuietHoursEnabled,
@@ -2968,6 +3038,7 @@ namespace AppShelf
                 ReminderItem detached = new ReminderItem
                 {
                     Id = ReminderStore.OccurrenceId(series, slot), ParentId = series.Id, Title = series.Title,
+                    ScheduleEpoch = series.ScheduleEpoch,
                     Repeat = "once", DueLocal = ReminderStore.ToValue(slot), Active = false,
                     OriginalDueLocal = ReminderStore.ToValue(slot), OccurrenceRepeat = series.Repeat,
                     TaskCompleted = action == "complete", TaskSkipped = action == "skip",
@@ -3149,7 +3220,7 @@ namespace AppShelf
             foreach (ReminderItem item in document.Reminders)
             {
                 DateTime due;
-                if (!ReminderStore.TryParse(PlanDueLocal(item), out due) ||
+                if (ReminderStore.IsInbox(item) || !ReminderStore.TryParse(PlanDueLocal(item), out due) ||
                     item.ExplicitlyActive == false) continue;
                 if (item.Repeat == "once")
                 {
@@ -3312,7 +3383,7 @@ namespace AppShelf
 
         private bool SavePluginReminders(ReminderDocument pending)
         {
-            if (!_remindersCanSave) return false;
+            if (!CanEditScheduledReminder()) return false;
             try { ReminderStore.Save(pending); QueueReminderSync(); return true; }
             catch (Exception error) { ConfigStore.Log(error); return false; }
         }
@@ -3331,6 +3402,7 @@ namespace AppShelf
                 {
                     Id = existing == null ? Guid.NewGuid().ToString("N") : existing.Id,
                     Title = request.Title.Trim(), Repeat = rule.Repeat, Active = true, TaskCompleted = false,
+                    Kind = existing == null ? null : existing.Kind, ScheduleEpoch = existing == null ? null : existing.ScheduleEpoch,
                     DueLocal = ReminderStore.ToValue(chosen), RepeatHours = rule.RepeatHours,
                     RepeatWeekdays = rule.RepeatWeekdays, QuietHoursEnabled = rule.QuietStartHour.HasValue,
                     QuietStartHour = rule.QuietStartHour, QuietEndHour = rule.QuietEndHour,
@@ -3449,6 +3521,7 @@ namespace AppShelf
                     index = pending.Reminders.FindIndex(delegate(ReminderItem candidate) { return candidate.Id == targetId; });
                     if (index < 0) return result;
                     ReminderItem target = pending.Reminders[index];
+                    if (ReminderStore.IsInbox(target)) return result;
                     if (request.Action == "editSchedule")
                     {
                         if (!target.Active || !String.IsNullOrEmpty(target.ParentId) || target.PendingAlert) return result;
@@ -3815,6 +3888,19 @@ namespace AppShelf
                 return;
             }
             _openReminderAlertIds.UnionWith(ids);
+            var alertEpochs = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string alertId in ids)
+            {
+                var row = _reminderDocument.Reminders.Find(x => x.Id == alertId);
+                if (row != null) alertEpochs[alertId] = row.ScheduleEpoch;
+            }
+            Func<string,bool> currentAlert = delegate(string alertId)
+            {
+                var row = _reminderDocument.Reminders.Find(x => x.Id == alertId);
+                string epoch;
+                return row != null && !ReminderStore.IsInbox(row) && alertEpochs.TryGetValue(alertId,out epoch) &&
+                    row.ScheduleEpoch == epoch && row.PendingAlert;
+            };
             PlayNotificationSound(NotificationKind.Reminder);
             try
             {
@@ -3887,7 +3973,7 @@ namespace AppShelf
                 foreach (string id in ids.ToArray())
                 {
                     ReminderItem item = _reminderDocument.Reminders.Find(delegate(ReminderItem row) { return row.Id == id; });
-                    if (item == null || !item.PendingAlert || !ParentAllowsDelivery(item) || ReminderStore.IsTaskCompleted(item))
+                    if (item == null || !currentAlert(id) || !ParentAllowsDelivery(item) || ReminderStore.IsTaskCompleted(item))
                         completed(id, alertCards[id]);
                     else { alertTitles[id].Text = item.Title; updateSkipOptions(id, snapshot); refreshIntervals[id](); }
                 }
@@ -3921,7 +4007,7 @@ namespace AppShelf
                 done.Margin = new Thickness(0, 0, 9, 7);
                 done.Click += delegate
                 {
-                    if (!ids.Contains(occurrenceId)) return;
+                    if (!ids.Contains(occurrenceId) || !currentAlert(occurrenceId)) return;
                     if (!CompleteReminderTask(occurrenceId))
                     {
                         MessageBox.Show(dialog,
@@ -3936,7 +4022,7 @@ namespace AppShelf
                 skip.Margin = new Thickness(0, 0, 9, 7);
                 skip.Click += delegate
                 {
-                    if (!ids.Contains(occurrenceId)) return;
+                    if (!ids.Contains(occurrenceId) || !currentAlert(occurrenceId)) return;
                     if (!SkipReminderFromAlert(occurrenceId, false))
                         MessageBox.Show(dialog, UiLanguage.T("Не удалось пропустить дело.", "Could not skip task."), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                 };
@@ -3946,7 +4032,7 @@ namespace AppShelf
                 skipDay.Margin = new Thickness(0, 0, 9, 7);
                 skipDay.Click += delegate
                 {
-                    if (!ids.Contains(occurrenceId)) return;
+                    if (!ids.Contains(occurrenceId) || !currentAlert(occurrenceId)) return;
                     if (!SkipReminderFromAlert(occurrenceId, true))
                         MessageBox.Show(dialog, UiLanguage.T("Не удалось пропустить дела на сегодня.", "Could not skip today's tasks."), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                 };
@@ -3964,7 +4050,7 @@ namespace AppShelf
                     if (slot == null) return;
                     Action<int, DateTime> apply = delegate(int minutes, DateTime shown)
                     {
-                        if (!ids.Contains(occurrenceId) || !CommitAlertSnooze(slot, minutes, shown))
+                        if (!ids.Contains(occurrenceId) || !currentAlert(occurrenceId) || !CommitAlertSnooze(slot, minutes, shown))
                             MessageBox.Show(dialog, ChangedTaskMessage(), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                     };
                     foreach (int value in ReminderQuickIntervals(_config))
@@ -4548,8 +4634,10 @@ namespace AppShelf
             Button todayTab = ReminderNavigationTab(UiLanguage.T("Сегодня", "Today"), indicator: Dock.Bottom);
             Button weekTab = ReminderNavigationTab(UiLanguage.T("Неделя", "Week"), indicator: Dock.Bottom);
             Button activeTab = ReminderNavigationTab(UiLanguage.T("Все", "All"), indicator: Dock.Bottom);
+            Button inboxTab = _inboxTab = ReminderNavigationTab("Inbox 0", indicator: Dock.Bottom);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(inboxTab, "reminder-inbox");
             System.Windows.Automation.AutomationProperties.SetAutomationId(activeTab, "reminder-all");
-            foreach (Button tab in new[] { todayTab, weekTab, activeTab })
+            foreach (Button tab in new[] { todayTab, weekTab, inboxTab, activeTab })
             {
                 tab.Padding = new Thickness(6, 5, 6, 5);
                 tab.Margin = new Thickness(0, 0, 2, 0);
@@ -4698,15 +4786,18 @@ namespace AppShelf
                 actions.Margin = wrap ? new Thickness(0, 6, 0, 0) : new Thickness(12, 0, 0, 0);
             };
             toolbar.SizeChanged += delegate { arrangeToolbar(); };
+            _arrangeReminderToolbar = arrangeToolbar;
             header.Children.Add(filters);
             Border separator = new Border { Height = 1, Background = StrokeBrush,
                 Margin = new Thickness(0, 8, 0, 0) };
             header.Children.Add(separator);
+            header.Children.Add(CreateInboxQuickInput());
             Action switchTab = delegate
             {
                 SetReminderNavigationTab(todayTab, _reminderView == ReminderView.Today);
                 SetReminderNavigationTab(weekTab, _reminderView == ReminderView.Week);
                 SetReminderNavigationTab(activeTab, _reminderView == ReminderView.Active);
+                SetReminderNavigationTab(inboxTab, _reminderView == ReminderView.Inbox);
                 bool light = !_reminderListDark;
                 var palette = new CloudPalette(!light);
                 var syncIcon = (System.Windows.Shapes.Path)sync.Content;
@@ -4724,13 +4815,15 @@ namespace AppShelf
                 add.Foreground = light ? palette.AccentText : BackgroundBrush;
                 if (light)
                 {
-                    todayTab.Foreground = activeTab.Foreground = weekTab.Foreground = palette.Secondary;
+                    todayTab.Foreground = activeTab.Foreground = weekTab.Foreground = inboxTab.Foreground = palette.Secondary;
                     Button currentTab = _reminderView == ReminderView.Active ? activeTab :
-                        _reminderView == ReminderView.Week ? weekTab : todayTab;
+                        _reminderView == ReminderView.Week ? weekTab : _reminderView == ReminderView.Inbox ? inboxTab : todayTab;
                     currentTab.BorderBrush = currentTab.Foreground = palette.Accent;
                 }
                 styleList(palette);
-                add.Visibility = Visibility.Visible;
+                add.Visibility = _reminderView == ReminderView.Inbox ? Visibility.Collapsed : Visibility.Visible;
+                _inboxQuick.Visibility = _reminderView == ReminderView.Inbox ? Visibility.Visible : Visibility.Collapsed;
+                StyleInboxQuickInput(palette);
                 arrangeToolbar();
                 UpdateReminderList();
                 if (_reminderView == ReminderView.Active) _reminderScroll.ScrollToVerticalOffset(_reminderListOffset);
@@ -4744,6 +4837,11 @@ namespace AppShelf
                 _gridDetail = _scrollToWeekDay = null;
                 _reminderView = ReminderView.Week;
                 switchTab();
+            };
+            inboxTab.Click += delegate
+            {
+                _reminderView = ReminderView.Inbox; switchTab();
+                if (_inboxInput.IsEnabled) _inboxInput.Focus();
             };
             activeTab.Click += delegate { _reminderView = ReminderView.Active; switchTab(); };
             _weekNavigation = new DockPanel { Visibility = Visibility.Collapsed,
@@ -4789,6 +4887,9 @@ namespace AppShelf
                 _remindersWindow = null;
                 _remindersList = null;
                 _reminderSearch = null;
+                _inboxInput = null; _inboxTab = _inboxAdd = _inboxReadiness = null;
+                _inboxQuick = null; _inboxPlaceholder = _inboxError = null;
+                _arrangeReminderToolbar = null;
                 _reminderListFilter = ReminderListFilter.All;
                 _reminderScroll = null;
                 _weekNavigation = null;
@@ -4810,9 +4911,10 @@ namespace AppShelf
 
         private bool ParentAllowsDelivery(ReminderItem row)
         {
+            if (row == null || ReminderStore.IsInbox(row)) return false;
             if (String.IsNullOrEmpty(row.ParentId)) return row.ExplicitlyActive != false;
             var parent = _reminderDocument.Reminders.Find(x => x.Id == row.ParentId);
-            return parent != null && parent.Active && !parent.AwaitingRestoreCheck &&
+            return parent != null && !ReminderStore.IsInbox(parent) && parent.Active && !parent.AwaitingRestoreCheck &&
                 parent.ExplicitlyActive != false && parent.Repeat != "once";
         }
 
@@ -4832,6 +4934,7 @@ namespace AppShelf
                     string original = ReminderStore.ToValue(planned);
                     pending.Reminders.Add(new ReminderItem {
                         Id = id, ParentId = next.Id, Title = next.Title, Repeat = "once", OccurrenceRepeat = next.Repeat,
+                        ScheduleEpoch = next.ScheduleEpoch,
                         DueLocal = original, OriginalDueLocal = original, TaskSkipped = true, TaskCompleted = false,
                         Active = false, SkipReason = "manual"
                     });
@@ -5422,6 +5525,9 @@ namespace AppShelf
                     : UiLanguage.T("Пропустить напоминание", "Skip reminder"),
                     delegate { ApplyPlanAction(slot, "skip"); });
                 AddSelectedDaySkipMenuItem(menu, slot);
+                if (!recurring && EligibleForInbox(slot.Expected))
+                    AddPlanMenuItem(menu, "to-inbox", UiLanguage.T("В Inbox", "Move to Inbox"),
+                        delegate { if (!ReturnToInbox(slot.Expected)) ShowInboxMutationError(); });
             }
             else if (today)
                 menu.Items.Add(new MenuItem { Header = UiLanguage.T("Сохранение недоступно", "Saving unavailable"), IsEnabled = false });
@@ -6230,6 +6336,12 @@ namespace AppShelf
         {
             if (_remindersList == null || _reminderDocument == null) return;
             UpdateWeekChrome();
+            UpdateInboxChrome();
+            if (_reminderView == ReminderView.Inbox)
+            {
+                RenderInboxList();
+                return;
+            }
             if (_reminderView == ReminderView.Active)
             {
                 RenderManagedReminders(DateTime.Now);
@@ -6375,7 +6487,7 @@ namespace AppShelf
             int total = 0, inactive = 0;
             foreach (var item in _reminderDocument.Reminders)
             {
-                if (!String.IsNullOrEmpty(item.ParentId)) continue;
+                if (!String.IsNullOrEmpty(item.ParentId) || ReminderStore.IsInbox(item)) continue;
                 bool off = ReminderListDisabled(item);
                 total++;
                 if (off) inactive++;
@@ -6417,6 +6529,20 @@ namespace AppShelf
                 _reminderDisabledGroup.IsEnabled = query.Length == 0;
                 System.Windows.Automation.AutomationProperties.SetItemStatus(_reminderDisabledGroup,
                     expanded ? UiLanguage.T("Развёрнуто", "Expanded") : UiLanguage.T("Свёрнуто", "Collapsed"));
+            }
+            if (_reminderListFilter == ReminderListFilter.All)
+            {
+                var inbox = OrderedInbox(_reminderDocument).FindAll(x => query.Length == 0 ||
+                    x.Title.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0);
+                if (inbox.Count != 0)
+                {
+                    elements.Add(InboxGroupHeading("Inbox", inbox.Count.ToString(), palette));
+                    string[] order = OrderedInbox(_reminderDocument).ConvertAll(x=>x.Id).ToArray();
+                    bool writable = CanMutateInbox();
+                    foreach (var row in inbox) elements.Add(CreateInboxRow(row, false, palette, order, writable));
+                    if (open.Count != 0)
+                        elements.Add(InboxGroupHeading(UiLanguage.T("Запланированные", "Scheduled"), "", palette));
+                }
             }
             foreach (var section in new[] { open, disabled })
             {
@@ -6521,6 +6647,612 @@ namespace AppShelf
             System.Windows.Automation.AutomationProperties.SetAutomationId(icon, moved ? "reminder-rescheduled" : "reminder-snoozed");
             System.Windows.Automation.AutomationProperties.SetName(icon, label);
             return icon;
+        }
+
+        private FrameworkElement CreateInboxQuickInput()
+        {
+            var panel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 12, 0, 2) };
+            var line = new Grid();
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            panel.Children.Add(line);
+            var inputHost = new Grid { Margin = new Thickness(0, 0, 8, 0) };
+            _inboxInput = new TextBox { MinHeight = 36, FontSize = 14, VerticalContentAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(10, 4, 10, 4), Name = "InboxQuickTitle" };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(_inboxInput, "inbox-quick-title");
+            System.Windows.Automation.AutomationProperties.SetName(_inboxInput,
+                UiLanguage.T("Название нового дела", "New task title"));
+            inputHost.Children.Add(_inboxInput);
+            _inboxPlaceholder = Text(UiLanguage.T("Название нового дела…", "New task title…"), 14, PlanColors.Secondary);
+            _inboxPlaceholder.Margin = new Thickness(11, 0, 0, 0);
+            _inboxPlaceholder.VerticalAlignment = VerticalAlignment.Center;
+            _inboxPlaceholder.IsHitTestVisible = false;
+            inputHost.Children.Add(_inboxPlaceholder);
+            line.Children.Add(inputHost);
+            _inboxAdd = ActionButton("+", true);
+            _inboxAdd.Margin = new Thickness(0);
+            _inboxAdd.Width = 44; _inboxAdd.MinHeight = 36;
+            _inboxAdd.FontSize = 21;
+            System.Windows.Automation.AutomationProperties.SetAutomationId(_inboxAdd, "inbox-quick-add");
+            System.Windows.Automation.AutomationProperties.SetName(_inboxAdd, UiLanguage.T("Добавить дело", "Add task"));
+            Grid.SetColumn(_inboxAdd, 1); line.Children.Add(_inboxAdd);
+            _inboxError = Text("", 12, PlanColors.Wrong);
+            _inboxError.TextWrapping = TextWrapping.Wrap;
+            _inboxError.Margin = new Thickness(0, 4, 0, 0);
+            _inboxError.Visibility = Visibility.Collapsed;
+            panel.Children.Add(_inboxError);
+            _inboxReadiness = ActionButton(UiLanguage.T("Подготовить Inbox…", "Prepare Inbox…"), false);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(_inboxReadiness, "inbox-readiness");
+            _inboxReadiness.Margin = new Thickness(0, 4, 0, 0);
+            _inboxReadiness.HorizontalAlignment = HorizontalAlignment.Left;
+            _inboxReadiness.Visibility = Visibility.Collapsed;
+            _inboxReadiness.Click += delegate { ShowInboxReadiness(); };
+            panel.Children.Add(_inboxReadiness);
+            bool submitting = false;
+            Action submit = delegate
+            {
+                if (submitting || String.IsNullOrWhiteSpace(_inboxInput.Text)) return;
+                submitting = true;
+                try
+                {
+                    if (CreateInboxTask(_inboxInput.Text))
+                    {
+                        _inboxInput.Clear();
+                        _inboxError.Visibility = Visibility.Collapsed;
+                    }
+                    else ShowInboxMutationError();
+                    if (_inboxInput.IsEnabled) _inboxInput.Focus();
+                }
+                finally { submitting = false; }
+            };
+            _inboxInput.TextChanged += delegate
+            {
+                _inboxPlaceholder.Visibility = _inboxInput.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                _inboxAdd.IsEnabled = _inboxInput.IsEnabled && !String.IsNullOrWhiteSpace(_inboxInput.Text);
+            };
+            _inboxInput.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key != Key.Enter) return;
+                e.Handled = true;
+                submit();
+            };
+            _inboxAdd.Click += delegate { submit(); };
+            _inboxQuick = panel;
+            return panel;
+        }
+
+        private void StyleInboxQuickInput(CloudPalette palette)
+        {
+            palette.StyleInput(_inboxInput, UiLanguage.T("Название нового дела", "New task title"));
+            _inboxInput.Background = palette.Surface; _inboxInput.Foreground = palette.Text;
+            _inboxInput.BorderBrush = palette.Line; _inboxInput.CaretBrush = palette.Accent;
+            _inboxPlaceholder.Foreground = palette.Secondary;
+            _inboxAdd.Background = _inboxAdd.BorderBrush = palette.Accent;
+            _inboxAdd.Foreground = palette.AccentText;
+            _inboxError.Foreground = palette.Wrong;
+        }
+
+        private void UpdateInboxChrome()
+        {
+            if (_inboxTab == null || _reminderDocument == null) return;
+            string caption = "Inbox " + OrderedInbox(_reminderDocument).Count.ToString(CultureInfo.CurrentCulture);
+            if (!Object.Equals(_inboxTab.Content, caption))
+            {
+                _inboxTab.Content = caption;
+                System.Windows.Automation.AutomationProperties.SetName(_inboxTab, caption);
+                if (_arrangeReminderToolbar != null) _arrangeReminderToolbar();
+            }
+            if (_reminderView != ReminderView.Inbox) return;
+            bool available = CanMutateInbox();
+            _inboxInput.IsEnabled = available;
+            _inboxAdd.IsEnabled = available && !String.IsNullOrWhiteSpace(_inboxInput.Text);
+            _inboxReadiness.Visibility = available ? Visibility.Collapsed : Visibility.Visible;
+            if (!available)
+            {
+                _inboxError.Text = InboxBlockedMessage();
+                _inboxError.Visibility = Visibility.Visible;
+            }
+            else if (_inboxError.Text == InboxBlockedMessage()) _inboxError.Visibility = Visibility.Collapsed;
+        }
+
+        private void ShowInboxReadiness()
+        {
+            var palette=PlanColors;
+            var dialog=new Window { Title=UiLanguage.T("Подготовка Inbox","Inbox readiness"), Width=510, MinWidth=320,
+                SizeToContent=SizeToContent.Height, Owner=_remindersWindow??(Window)this,
+                WindowStartupLocation=WindowStartupLocation.CenterOwner, ResizeMode=ResizeMode.NoResize };
+            FluentUi.PrepareWindow(dialog,!LightToday,false);
+            dialog.Background=palette.Back; dialog.Foreground=palette.Text;
+            var panel=new StackPanel { Margin=new Thickness(18) };
+            var scroll=new ScrollViewer { Content=panel, VerticalScrollBarVisibility=ScrollBarVisibility.Auto, MaxHeight=560 };
+            FluentUi.StyleSettingsScroll(scroll); dialog.Content=scroll;
+            var caption=Text(UiLanguage.T("Inbox на всех устройствах","Inbox on every device"),18,palette.Text);
+            caption.FontWeight=FontWeights.SemiBold; panel.Children.Add(caption);
+            var guide=Text(UiLanguage.T("Обновите все устройства, включая те, которые сейчас не в сети. Завершите обмен и разрешите конфликты. Подготовка проверит готовность; старая версия на отключённом устройстве может сохранить прежнее уведомление. После начала подготовки возврат к старым версиям невозможен.",
+                "Update every device, including offline devices. Finish synchronization and resolve conflicts. Readiness will be checked; an old offline device may retain its former alert. Downgrading is not supported after preparation starts."),13,palette.Secondary);
+            guide.TextWrapping=TextWrapping.Wrap; guide.Margin=new Thickness(0,8,0,10); panel.Children.Add(guide);
+            var status=Text("",13,palette.Text); status.TextWrapping=TextWrapping.Wrap; panel.Children.Add(status);
+            var controls=new WrapPanel { Margin=new Thickness(0,10,0,0) }; panel.Children.Add(controls);
+            bool busy=false,closed=false;
+            dialog.Closed+=delegate {closed=true;};
+            Action<string> run=delegate(string operation)
+            {
+                if(busy || Interlocked.CompareExchange(ref _reminderSyncBusy,1,0)!=0)
+                {status.Text=UiLanguage.T("Дождитесь завершения обмена.","Wait for sync to finish.");return;}
+                busy=true;controls.IsEnabled=false;status.Text=UiLanguage.T("Проверяем готовность…","Checking readiness…");
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    string result=""; Exception issue=null;
+                    try
+                    {
+                        var settings=ReminderSyncSettings.Load();
+                        if(settings==null||!settings.IsConfigured)
+                            throw new InvalidOperationException("Sync settings unavailable");
+                        var writer=ReminderStore.WithSyncWriter(store=>store);
+                        var client=new ReminderSyncClient(writer,settings.CreateStore(),delegate(Func<SqliteReminderStore,object> action)
+                        {
+                            object applied=ReminderStore.WithSyncWriter(action);
+                            if(applied is ReminderSyncApplyResult) ReloadRemindersAfterCloudSync();
+                            return applied;
+                        });
+                        if(operation=="prepare")client.PrepareInboxActivation();
+                        else if(operation=="ready")client.MarkInboxReady();
+                        else if(operation=="withdraw")client.WithdrawInboxReadiness();
+                        else if(operation=="activate")client.ActivateInbox();
+                        result=client.GetInboxGateStatus();
+                    }
+                    catch(Exception error){issue=error;ConfigStore.Log(new IOException(SafeReminderSyncError(error)));}
+                    finally {Interlocked.Exchange(ref _reminderSyncBusy,0);}
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        busy=false;
+                        if(!closed)
+                        {
+                            controls.IsEnabled=true;
+                            status.Text=issue==null?result:UiLanguage.T("Не удалось подтвердить готовность. Данные и очередь сохранены. Проверьте обновления и синхронизацию на всех устройствах.",
+                                "Readiness could not be verified. Data and queue are retained. Check updates and synchronization on all devices.");
+                        }
+                        ReloadRemindersAfterCloudSync();
+                        UpdateReminderList();
+                    }));
+                });
+            };
+            foreach(var command in new[]{new[]{"status",UiLanguage.T("Проверить","Check")},
+                new[]{"prepare",UiLanguage.T("Начать подготовку","Start preparation")},
+                new[]{"ready",UiLanguage.T("Это устройство готово","This device is ready")},
+                new[]{"withdraw",UiLanguage.T("Отменить готовность","Withdraw readiness")},
+                new[]{"activate",UiLanguage.T("Включить Inbox","Enable Inbox")}})
+            {
+                string action=command[0];
+                var button=palette.Button("InboxGate-"+action,command[1],action=="activate");
+                button.Margin=new Thickness(0,0,5,5); controls.Children.Add(button);
+                button.Click+=delegate
+                {
+                    if(action=="prepare"||action=="activate")
+                    {
+                        if(!ConfirmReminderAction(dialog,UiLanguage.T("Подтверждаете, что обновлены все установки, включая отключённые устройства, и старые версии больше не используются?",
+                            "Confirm that every installation, including offline devices, is updated and no old version will be used."),UiLanguage.T("Подтвердить","Confirm")))return;
+                    }
+                    run(action);
+                };
+            }
+            dialog.Loaded+=delegate {run("status");};
+            dialog.ShowDialog();
+        }
+
+        private void ShowInboxMutationError()
+        {
+            string message = !CanMutateInbox() ? InboxBlockedMessage() :
+                UiLanguage.T("Не удалось сохранить изменение. Повторите действие.", "Could not save the change. Try again.");
+            if (_reminderView == ReminderView.Inbox && _inboxError != null)
+            {
+                _inboxError.Text = message;
+                _inboxError.Visibility = Visibility.Visible;
+            }
+            else MessageBox.Show(_remindersWindow ?? this, message, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        private Border InboxGroupHeading(string name, string tally, CloudPalette palette)
+        {
+            var panel = new DockPanel { Margin = new Thickness(8, 5, 8, 5) };
+            if (tally.Length != 0)
+            {
+                var count = Text(tally, 12, palette.Secondary);
+                count.VerticalAlignment = VerticalAlignment.Center;
+                DockPanel.SetDock(count, Dock.Right); panel.Children.Add(count);
+            }
+            var title = Text(name, 14, palette.Text); title.FontWeight = FontWeights.SemiBold;
+            panel.Children.Add(title);
+            return new Border { Background = palette.Surface, CornerRadius = new CornerRadius(6),
+                Margin = new Thickness(0, 5, 0, 3), Child = panel };
+        }
+
+        private void RenderInboxList()
+        {
+            var scroll = _reminderScroll;
+            double offset = scroll == null ? 0 : scroll.VerticalOffset;
+            _reminderRows.Clear();
+            _remindersList.Children.Clear();
+            var palette = PlanColors;
+            var rows = OrderedInbox(_reminderDocument);
+            if (rows.Count == 0)
+            {
+                var label = Text(UiLanguage.T("Здесь будут дела без срока", "Tasks without a due date go here"), 14, palette.Secondary);
+                label.Margin = new Thickness(4, 12, 4, 0);
+                _remindersList.Children.Add(label);
+            }
+            else
+            {
+                var order=rows.ConvertAll(x=>x.Id).ToArray();
+                bool writable=CanMutateInbox();
+                foreach (var row in rows) _remindersList.Children.Add(CreateInboxRow(row,true,palette,order,writable));
+            }
+            if (scroll != null) scroll.ScrollToVerticalOffset(offset);
+        }
+
+        private static DateTime? InboxTodayDue(DateTime now)
+        {
+            DateTime target = now.AddMinutes(30);
+            target = target.Date.AddHours(target.Hour).AddMinutes(target.Minute);
+            if (target.Date != now.Date) target = now.Date.AddMinutes(1439);
+            return target > now && !TimeZoneInfo.Local.IsInvalidTime(target) ? (DateTime?)target : null;
+        }
+
+        private void OpenInboxScheduleMenu(ReminderItem expected, Button calendar)
+        {
+            if (!CanMutateInbox() || CurrentReminder(expected) == null) { ShowInboxMutationError(); return; }
+            var menu = ReminderPlanMenu();
+            menu.Items.Add(PlanMenuHeading(UiLanguage.T("Назначить срок", "Set due date"), true));
+            DateTime now = DateTime.Now;
+            var today = InboxTodayDue(now);
+            var tomorrow = now.Date.AddDays(1).AddHours(9);
+            Action<DateTime> assign = delegate(DateTime due)
+            {
+                if (!AssignInboxTask(expected, due)) ShowInboxMutationError();
+            };
+            if (today.HasValue)
+                AddPlanMenuItem(menu, "inbox-schedule-today", UiLanguage.T("Сегодня", "Today") +
+                    "    " + today.Value.ToString("HH:mm"), delegate { assign(today.Value); });
+            else menu.Items.Add(new MenuItem {
+                Header = UiLanguage.T("Сегодня: нет будущего времени", "Today: no future time"), IsEnabled = false });
+            AddPlanMenuItem(menu, "inbox-schedule-tomorrow", UiLanguage.T("Завтра", "Tomorrow") + "    09:00",
+                delegate { assign(tomorrow); });
+            AddPlanMenuItem(menu, "inbox-schedule-custom", UiLanguage.T("Выбрать дату и время…", "Choose date and time…"),
+                delegate { OpenMovePicker(expected, null, true); });
+            calendar.ContextMenu = menu;
+            menu.PlacementTarget = calendar;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        private void EditInboxTitle(ReminderItem expected)
+        {
+            if (!CanMutateInbox() || CurrentReminder(expected) == null) { ShowInboxMutationError(); return; }
+            var palette = PlanColors;
+            string caption = UiLanguage.T("Изменить название", "Rename task");
+            var dialog = new Window { Title = "AppShelf — " + caption, Width = 440, MinWidth = 320,
+                SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = _remindersWindow ?? (Window)this, ResizeMode = ResizeMode.NoResize };
+            FluentUi.PrepareWindow(dialog, !LightToday, false);
+            dialog.Background = palette.Back; dialog.Foreground = palette.Text;
+            var body = new StackPanel { Margin = new Thickness(18) }; dialog.Content = body;
+            var title = new TextBox { Text = expected.Title, MinHeight = 36, FontSize = 14, Name = "InboxRenameTitle" };
+            palette.StyleInput(title, UiLanguage.T("Название", "Title")); body.Children.Add(title);
+            var err = Text("",12,palette.Wrong); err.TextWrapping = TextWrapping.Wrap; body.Children.Add(err);
+            var row = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) }; body.Children.Add(row);
+            var save = palette.Button("InboxRenameSave", UiLanguage.T("Сохранить", "Save"), true);
+            var cancel = palette.Button("InboxRenameCancel", UiLanguage.T("Отмена", "Cancel"), false);
+            save.IsDefault = true; cancel.IsCancel = true;
+            row.Children.Add(save); row.Children.Add(cancel);
+            cancel.Click += delegate { dialog.Close(); };
+            save.Click += delegate
+            {
+                var live = CurrentReminder(expected);
+                if (live == null || !CanMutateInbox() || String.IsNullOrWhiteSpace(title.Text))
+                {
+                    err.Text = String.IsNullOrWhiteSpace(title.Text) ? UiLanguage.T("Введите название", "Enter a title") : ChangedTaskMessage();
+                    return;
+                }
+                if (title.Text.Trim() == live.Title) { dialog.Close(); return; }
+                var pending = _reminderDocument.Stage(); var copy = live.Copy(); copy.Title = title.Text.Trim();
+                pending.Reminders[pending.Reminders.IndexOf(live)] = copy;
+                if (CommitInboxDocument(pending)) dialog.Close(); else err.Text = ChangedTaskMessage();
+            };
+            dialog.Loaded += delegate { title.SelectAll(); title.Focus(); };
+            dialog.ShowDialog();
+        }
+
+        private sealed class InboxDrag
+        {
+            internal ReminderItem Expected;
+            internal string[] Order;
+        }
+        private const string InboxDragFormat = "AppShelf.REM002.Inbox.Row";
+
+        private Border CreateInboxRow(ReminderItem item, bool drag, CloudPalette palette, string[] order, bool canEdit)
+        {
+            var expected = item.Copy();
+            var card = new Border { Tag = item.Id, MinHeight = 40, Padding = new Thickness(0, 2, 0, 2),
+                BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = palette.Line, Background = Brushes.Transparent };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(card, "inbox-row");
+            System.Windows.Automation.AutomationProperties.SetName(card, item.Title);
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(drag ? 28 : 5) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            for (int i = 0; i < 3; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+            card.Child = grid;
+            bool writable = canEdit && !item.AwaitingRestoreCheck;
+            var title = Text(item.Title, 14, palette.Text);
+            title.VerticalAlignment = VerticalAlignment.Center; title.TextWrapping = TextWrapping.Wrap;
+            title.TextTrimming = TextTrimming.CharacterEllipsis; title.LineHeight = 19;
+            title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight; title.MaxHeight = 38;
+            title.ToolTip = item.Title; title.Margin = new Thickness(3,0,5,0);
+            Grid.SetColumn(title,1); grid.Children.Add(title);
+            title.MouseLeftButtonUp += delegate { if (writable) EditInboxTitle(expected); };
+
+            var check = new CheckBox { Template = LightToday ? CreatePlanCheckTemplate(22, palette.Accent, palette.Secondary, palette.Hover, palette.Line) :
+                PlanCheckTemplate.Value, IsChecked = false, Width = 34, Height = 34,
+                IsEnabled = writable, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
+            check.FocusVisualStyle = FluentUi.FocusVisualStyleFor(palette.Accent,8);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(check,"inbox-complete");
+            System.Windows.Automation.AutomationProperties.SetName(check,UiLanguage.T("Выполнить: ", "Complete: ")+item.Title);
+            check.Checked += delegate { if (!RemoveInboxTask(expected,false)) { check.IsChecked = false; ShowInboxMutationError(); } };
+            Grid.SetColumn(check,2); grid.Children.Add(check);
+            var calendar = ReminderPlanIcon("calendar-days", UiLanguage.T("Назначить срок: ", "Set due date: ")+item.Title,"inbox-calendar");
+            calendar.IsEnabled = writable;
+            calendar.Content = LucideIcons.Icon("calendar-days",17,palette.Accent);
+            calendar.Click += delegate { OpenInboxScheduleMenu(expected,calendar); };
+            Grid.SetColumn(calendar,3); grid.Children.Add(calendar);
+            var more = ReminderPlanIcon("ellipsis",UiLanguage.T("Действия: ", "Actions: ")+item.Title,"inbox-more");
+            var menu = ReminderPlanMenu();
+            AddPlanMenuItem(menu,"inbox-rename",UiLanguage.T("Изменить название", "Rename"),delegate { EditInboxTitle(expected); });
+            int index = Array.IndexOf(order,item.Id);
+            if(index>0) AddPlanMenuItem(menu,"inbox-up",UiLanguage.T("Выше", "Move up"),
+                delegate { if(!ReorderInboxTask(expected,order,index-1)) ShowInboxMutationError(); });
+            if(index>=0 && index<order.Length-1) AddPlanMenuItem(menu,"inbox-down",UiLanguage.T("Ниже", "Move down"),
+                delegate { if(!ReorderInboxTask(expected,order,index+1)) ShowInboxMutationError(); });
+            menu.Items.Add(new Separator());
+            AddPlanMenuItem(menu,"inbox-delete",UiLanguage.T("Удалить", "Delete"),delegate { RemoveInboxTask(expected,true); });
+            ((MenuItem)menu.Items[menu.Items.Count-1]).Foreground=palette.Wrong;
+            more.IsEnabled=writable; more.ContextMenu=menu;
+            more.Click+=delegate { menu.PlacementTarget=more; menu.IsOpen=true; };
+            card.ContextMenu=menu;
+            Grid.SetColumn(more,4); grid.Children.Add(more);
+
+            if(drag)
+            {
+                var grip=LucideIcons.Icon("grip-vertical",17,palette.Secondary);
+                var handle=new Border { Background=Brushes.Transparent, Child=grip, Cursor=writable?Cursors.SizeNS:Cursors.Arrow,
+                    Width=28, Height=34, VerticalAlignment=VerticalAlignment.Center };
+                System.Windows.Automation.AutomationProperties.SetName(handle,UiLanguage.T("Перетащить: ", "Drag: ")+item.Title);
+                grid.Children.Add(handle);
+                Point? start=null;
+                handle.PreviewMouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e) { if(writable)start=e.GetPosition(handle); };
+                handle.PreviewMouseLeftButtonUp+=delegate { start=null; };
+                handle.PreviewMouseMove+=delegate(object sender,MouseEventArgs e)
+                {
+                    if(!start.HasValue || e.LeftButton!=MouseButtonState.Pressed) {start=null;return;}
+                    Point point=e.GetPosition(handle);
+                    if(Math.Abs(point.Y-start.Value.Y)<SystemParameters.MinimumVerticalDragDistance &&
+                       Math.Abs(point.X-start.Value.X)<SystemParameters.MinimumHorizontalDragDistance) return;
+                    start=null;
+                    if(!CanMutateInbox() || CurrentReminder(expected)==null)return;
+                    DragDrop.DoDragDrop(handle,new DataObject(InboxDragFormat,new InboxDrag{Expected=expected,Order=order}),DragDropEffects.Move);
+                };
+                Action reset=delegate {card.BorderBrush=palette.Line;card.BorderThickness=new Thickness(0,0,0,1);};
+                card.AllowDrop=writable;
+                card.DragOver+=delegate(object sender,DragEventArgs e)
+                {
+                    var data=e.Data.GetDataPresent(InboxDragFormat,false)?e.Data.GetData(InboxDragFormat,false) as InboxDrag:null;
+                    e.Effects=data==null||data.Expected.Id==expected.Id?DragDropEffects.None:DragDropEffects.Move;
+                    if(e.Effects==DragDropEffects.Move)
+                    {
+                        card.BorderBrush=palette.Accent;
+                        card.BorderThickness=e.GetPosition(card).Y<card.ActualHeight/2?new Thickness(0,2,0,1):new Thickness(0,0,0,2);
+                        if(_reminderScroll!=null)
+                        {
+                            double y=e.GetPosition(_reminderScroll).Y;
+                            if(y<35)_reminderScroll.LineUp();
+                            else if(y>_reminderScroll.ViewportHeight-35)_reminderScroll.LineDown();
+                        }
+                    }
+                    e.Handled=true;
+                };
+                card.DragLeave+=delegate {reset();};
+                card.Drop+=delegate(object sender,DragEventArgs e)
+                {
+                    reset(); e.Handled=true;
+                    var data=e.Data.GetDataPresent(InboxDragFormat,false)?e.Data.GetData(InboxDragFormat,false) as InboxDrag:null;
+                    if(data==null||data.Expected.Id==expected.Id)return;
+                    int from=Array.IndexOf(data.Order,data.Expected.Id), to=Array.IndexOf(data.Order,expected.Id);
+                    if(from<0||to<0){ShowInboxMutationError();return;}
+                    int position=to+(e.GetPosition(card).Y>=card.ActualHeight/2?1:0)-(from<to?1:0);
+                    if(!ReorderInboxTask(data.Expected,data.Order,position))ShowInboxMutationError();
+                };
+            }
+            return card;
+        }
+
+        private const long InboxRankStep = 1024L;
+
+        private static List<ReminderItem> OrderedInbox(ReminderDocument document, string excluding = null)
+        {
+            var rows = document.Reminders.FindAll(x => ReminderStore.IsInbox(x) && x.Id != excluding &&
+                ReminderStore.IsValid(x));
+            rows.Sort(delegate(ReminderItem a, ReminderItem b)
+            {
+                long ar, br;
+                ReminderStore.IsValidInboxRank(a.InboxRank, out ar);
+                ReminderStore.IsValidInboxRank(b.InboxRank, out br);
+                int order = ar.CompareTo(br);
+                return order == 0 ? String.CompareOrdinal(a.Id, b.Id) : order;
+            });
+            return rows;
+        }
+
+        // Work on staged copies only. Rebalance is rank-only and atomic.
+        private static string RankForInboxInsertion(ReminderDocument pending, string excluding, int position)
+        {
+            var rows = OrderedInbox(pending, excluding);
+            if (position < 0 || position > rows.Count) throw new ArgumentOutOfRangeException("position");
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                decimal? lo = position == 0 ? (decimal?)null :
+                    Decimal.Parse(rows[position - 1].InboxRank, CultureInfo.InvariantCulture);
+                decimal? hi = position == rows.Count ? (decimal?)null :
+                    Decimal.Parse(rows[position].InboxRank, CultureInfo.InvariantCulture);
+                decimal rank = !lo.HasValue && !hi.HasValue ? InboxRankStep :
+                    !lo.HasValue ? hi.Value - InboxRankStep :
+                    !hi.HasValue ? lo.Value + InboxRankStep :
+                    lo.Value + Decimal.Floor((hi.Value - lo.Value) / 2);
+                if (rank >= Int64.MinValue && rank <= Int64.MaxValue &&
+                    (!lo.HasValue || rank > lo.Value) && (!hi.HasValue || rank < hi.Value))
+                    return ((long)rank).ToString(CultureInfo.InvariantCulture);
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    var copy = rows[i].Copy();
+                    copy.InboxRank = checked((i + 1L) * InboxRankStep).ToString(CultureInfo.InvariantCulture);
+                    pending.Reminders[pending.Reminders.IndexOf(rows[i])] = copy;
+                    rows[i] = copy;
+                }
+            }
+            throw new InvalidOperationException("Inbox rank interval cannot be allocated.");
+        }
+
+        private static ReminderItem NewInboxItem(string id, string title, string rank, ReminderItem previous = null)
+        {
+            return new ReminderItem { Id = id, Title = title.Trim(), Kind = "inbox", InboxRank = rank,
+                ScheduleEpoch = Guid.NewGuid().ToString("D"), Repeat = "once", Active = false,
+                ExplicitlyActive = true, TaskCompleted = false, Favorite = previous != null && previous.Favorite };
+        }
+
+        private static ReminderItem ScheduleInboxItem(ReminderItem previous, string title, DateTime due)
+        {
+            return new ReminderItem { Id = previous.Id, Title = title.Trim(), Kind = "scheduled",
+                ScheduleEpoch = Guid.NewGuid().ToString("D"), Active = true, ExplicitlyActive = true,
+                Repeat = "once", DueLocal = ReminderStore.ToValue(due), OriginalDueLocal = ReminderStore.ToValue(due),
+                SyncAnchorLocal = ReminderStore.ToValue(due), OnceDeliveryConsumed = false, TaskCompleted = false,
+                Favorite = previous.Favorite };
+        }
+
+        private bool CanMutateInbox()
+        {
+            if (!_remindersCanSave || _reminderDocument == null ||
+                Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) != 0) return false;
+            if (!ReminderStore.SupportsFirstMerge) return true;
+            try { return ReminderStore.WithSyncWriter(store => store.CanEditInbox()); }
+            catch (Exception error) { ConfigStore.Log(new IOException(SafeReminderSyncError(error))); return false; }
+        }
+
+        private string InboxBlockedMessage()
+        {
+            return UiLanguage.T("Inbox недоступен. Завершите синхронизацию и убедитесь, что все устройства обновлены перед включением Inbox.",
+                "Inbox is unavailable. Finish synchronization and ensure all devices are updated before enabling Inbox.");
+        }
+
+        private bool CommitInboxDocument(ReminderDocument pending)
+        {
+            if (!CanMutateInbox()) return false;
+            var previous = _reminderDocument.Reminders;
+            foreach (var row in previous)
+            {
+                var next = pending.Reminders.Find(x => x.Id == row.Id);
+                if ((next == null || !row.SameState(next)) && !CanWriteSeries(row.Id)) return false;
+            }
+            pending.Version = 2;
+            if (!SaveReminders(pending)) return false;
+            // Preserve live object identities for existing editors; replace only
+            // changed state after the transaction (including journal) succeeds.
+            var old = new Dictionary<string, ReminderItem>(StringComparer.Ordinal);
+            foreach (var row in previous) old.Add(row.Id, row);
+            _reminderDocument.Version = pending.Version;
+            previous.Clear();
+            foreach (var row in pending.Reminders)
+            {
+                ReminderItem live;
+                if (old.TryGetValue(row.Id, out live))
+                {
+                    if (live.ScheduleEpoch != row.ScheduleEpoch || ReminderStore.IsInbox(row))
+                        _dismissedReminderAlertIds.Remove(row.Id);
+                    if (!Object.ReferenceEquals(live, row)) live.ApplyFrom(row);
+                    previous.Add(live);
+                }
+                else previous.Add(row);
+            }
+            RefreshReminderViewsAfterMutation();
+            return true;
+        }
+
+        private bool CreateInboxTask(string name)
+        {
+            if (String.IsNullOrWhiteSpace(name) || !CanMutateInbox()) return false;
+            var pending = _reminderDocument.Stage();
+            pending.Reminders.Add(NewInboxItem(Guid.NewGuid().ToString("N"), name,
+                RankForInboxInsertion(pending, null, OrderedInbox(pending).Count)));
+            return CommitInboxDocument(pending);
+        }
+
+        private static bool EligibleForInbox(ReminderItem row)
+        {
+            return row != null && !ReminderStore.IsInbox(row) && ReminderStore.IsValid(row) &&
+                row.Repeat == "once" && String.IsNullOrEmpty(row.ParentId) && !row.AwaitingRestoreCheck &&
+                !row.SyncLocalOnly && row.ExplicitlyActive != false &&
+                (!ReminderStore.IsTaskClosed(row) || row.SkipReason == "dayEnded") &&
+                (ReminderStore.IsReminderEnabled(row) || row.PendingAlert ||
+                    row.TaskCompleted == false && row.OnceDeliveryConsumed == true || row.SkipReason == "dayEnded");
+        }
+
+        private bool ReturnToInbox(ReminderItem expected)
+        {
+            if (!CanMutateInbox() || !EligibleForInbox(expected) || CurrentReminder(expected) == null) return false;
+            if (!ConfirmReminderAction(_remindersWindow, UiLanguage.T("Перенести в Inbox? Срок и уведомление будут отменены.",
+                "Move to Inbox? The due date and notification will be cancelled."), UiLanguage.T("В Inbox", "Move to Inbox"))) return true;
+            var live = CurrentReminder(expected);
+            if (live == null || !EligibleForInbox(live) || !CanMutateInbox()) return false;
+            var pending = _reminderDocument.Stage();
+            pending.Reminders[pending.Reminders.IndexOf(live)] = NewInboxItem(live.Id, live.Title,
+                RankForInboxInsertion(pending, null, OrderedInbox(pending).Count), live);
+            return CommitInboxDocument(pending);
+        }
+
+        private bool AssignInboxTask(ReminderItem expected, DateTime due)
+        {
+            if (!CanMutateInbox() || !ReminderStore.IsInbox(expected) || due <= DateTime.Now ||
+                due.Second != 0 || due.Millisecond != 0 || TimeZoneInfo.Local.IsInvalidTime(due)) return false;
+            var live = CurrentReminder(expected);
+            if (live == null || live.AwaitingRestoreCheck) return false;
+            var pending = _reminderDocument.Stage();
+            pending.Reminders[pending.Reminders.IndexOf(live)] = ScheduleInboxItem(live, live.Title, due);
+            return CommitInboxDocument(pending);
+        }
+
+        private bool RemoveInboxTask(ReminderItem expected, bool confirm)
+        {
+            if (!CanMutateInbox() || !ReminderStore.IsInbox(expected) || CurrentReminder(expected) == null) return false;
+            if (confirm && !ConfirmReminderAction(_remindersWindow,
+                UiLanguage.T("Удалить дело «", "Delete task «") + expected.Title + "»?",
+                UiLanguage.T("Удалить", "Delete"))) return false;
+            var live = CurrentReminder(expected);
+            if (live == null) return false;
+            var pending = _reminderDocument.Stage();
+            pending.Reminders.Remove(live);
+            return CommitInboxDocument(pending);
+        }
+
+        private bool ReorderInboxTask(ReminderItem expected, string[] order, int position)
+        {
+            if (!CanMutateInbox() || CurrentReminder(expected) == null || !ReminderStore.IsInbox(expected)) return false;
+            var rows = OrderedInbox(_reminderDocument);
+            if (rows.Count != order.Length) return false;
+            for (int i = 0; i < order.Length; i++) if (rows[i].Id != order[i]) return false;
+            int current = rows.FindIndex(x => x.Id == expected.Id);
+            if (current < 0 || position < 0 || position >= rows.Count || current == position) return current == position;
+            var pending = _reminderDocument.Stage();
+            var live = CurrentReminder(expected);
+            var copy = live.Copy();
+            copy.InboxRank = RankForInboxInsertion(pending, live.Id, position);
+            pending.Reminders[pending.Reminders.IndexOf(live)] = copy;
+            return CommitInboxDocument(pending);
         }
 
         private ReminderItem CurrentReminder(ReminderItem expected)
@@ -6648,6 +7380,9 @@ namespace AppShelf
                 delegate { DeleteManagedReminder(expected); });
             remove.Foreground = palette.Wrong;
             menu.Items.Add(editAction);
+            if (!disabled && EligibleForInbox(expected))
+                menu.Items.Add(ActiveReminderMenuItem("reminder-to-inbox", UiLanguage.T("В Inbox", "Move to Inbox"),
+                    delegate { if (!ReturnToInbox(expected)) ShowInboxMutationError(); }));
             menu.Items.Add(toggle);
             menu.Items.Add(new Separator());
             menu.Items.Add(remove);
@@ -6691,7 +7426,9 @@ namespace AppShelf
         private void OpenMovePicker(ReminderItem expected, PlanSlot slot, bool today)
         {
             if (!_remindersCanSave) return;
-            string title = UiLanguage.T("Перенести срабатывание", "Reschedule occurrence");
+            bool inbox = ReminderStore.IsInbox(expected);
+            string title = inbox ? UiLanguage.T("Назначить срок", "Set due date") :
+                UiLanguage.T("Перенести срабатывание", "Reschedule occurrence");
             bool dark = !today || _reminderListDark;
             var palette = new CloudPalette(dark);
             Window dialog;
@@ -6714,8 +7451,8 @@ namespace AppShelf
             FluentUi.StyleSettingsScroll(moveScroll);
             dialog.Content = moveScroll;
             DateTime now = DateTime.Now;
-            DateTime initial = slot != null && slot.Due > now ? slot.Due : now.AddHours(1);
-            if (today && (slot == null || slot.Due <= now) && initial.Date != now.Date)
+            DateTime initial = inbox ? InboxTodayDue(now) ?? now.Date.AddDays(1).AddHours(9) : slot != null && slot.Due > now ? slot.Due : now.AddHours(1);
+            if (!inbox && today && (slot == null || slot.Due <= now) && initial.Date != now.Date)
                 initial = now.Date.AddMinutes(1439);
             TextBlock reminderName = Text(expected.Title, 14, palette.Text);
             if (today) reminderName.FontWeight = FontWeights.SemiBold;
@@ -6778,7 +7515,7 @@ namespace AppShelf
                 12, today ? palette.Wrong : MutedBrush);
             validation.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(validation);
-            string moveLabel = UiLanguage.T("Перенести", "Reschedule");
+            string moveLabel = inbox ? UiLanguage.T("Назначить срок", "Set due date") : UiLanguage.T("Перенести", "Reschedule");
             Button save = today ? palette.Button("Move", moveLabel, true) : ActionButton(moveLabel, true);
             save.Margin = new Thickness(0, 12, 0, 0);
             save.Click += delegate
@@ -6803,6 +7540,12 @@ namespace AppShelf
                     return;
                 }
                 if (slot != null && !CanMovePlanSlot(slot, DateTime.Now)) { validation.Text = ChangedTaskMessage(); return; }
+                if (inbox)
+                {
+                    if (AssignInboxTask(expected, chosen)) dialog.Close();
+                    else validation.Text = ChangedTaskMessage();
+                    return;
+                }
                 string warning = MoveWarning(slot, chosen);
                 if (warning.Length != 0 && !ConfirmReminderAction(dialog, warning, UiLanguage.T("Перенести", "Reschedule"))) return;
                 if (warning != MoveWarning(slot, chosen)) { validation.Text = ChangedTaskMessage(); return; }
@@ -6916,6 +7659,8 @@ namespace AppShelf
                     QuietHoursEnabled = Quiet,
                     QuietStartHour = Quiet ? (int?)Start : null, QuietEndHour = Quiet ? (int?)End : null,
                     Favorite = existing != null && existing.Favorite,
+                    Kind = existing == null || restart ? null : existing.Kind,
+                    ScheduleEpoch = existing == null || restart ? null : existing.ScheduleEpoch,
                     ParentId = existing == null ? null : existing.ParentId,
                     ExcludedSlots = existing == null || Repeat == "once" ? null : existing.ExcludedSlots
                 };
@@ -7151,12 +7896,32 @@ namespace AppShelf
             var titleError = new StackPanel();
             panel.Children.Add(titleError);
 
+            bool initialInbox = ReminderStore.IsInbox(expected), inboxMode = initialInbox;
+            bool showMode = expected == null || initialInbox || EligibleForInbox(expected);
+            var selector = new StackPanel { Margin = new Thickness(0, 9, 0, 0),
+                Visibility = showMode ? Visibility.Visible : Visibility.Collapsed };
+            panel.Children.Add(selector);
+            selector.Children.Add(label(UiLanguage.T("Срок", "Due")));
+            var modeChoices = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+            selector.Children.Add(modeChoices);
+            var scheduledChoice = palette.Button("ReminderScheduledMode", UiLanguage.T("По расписанию", "Scheduled"), false);
+            var inboxChoice = palette.Button("ReminderInboxMode", UiLanguage.T("Без срока · Inbox", "No due date · Inbox"), false);
+            scheduledChoice.Margin = new Thickness(0, 0, 4, 0);
+            inboxChoice.Margin = new Thickness(4, 0, 0, 0);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(scheduledChoice, "reminder-scheduled-mode");
+            System.Windows.Automation.AutomationProperties.SetAutomationId(inboxChoice, "reminder-inbox-mode");
+            modeChoices.Children.Add(scheduledChoice); modeChoices.Children.Add(inboxChoice);
+            var inboxHint = label("");
+            inboxHint.Margin = new Thickness(0, 6, 0, 0);
+            selector.Children.Add(inboxHint);
+            var scheduledFields = new StackPanel();
+            panel.Children.Add(scheduledFields);
             var schedule = new Grid { Margin = new Thickness(0, 10, 0, 0) };
             schedule.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
             schedule.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
             schedule.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             schedule.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            panel.Children.Add(schedule);
+            scheduledFields.Children.Add(schedule);
             string dateLabel = UiLanguage.T("Дата", "Date");
             TextBlock dateHeading = label(dateLabel);
             schedule.Children.Add(dateHeading);
@@ -7183,16 +7948,16 @@ namespace AppShelf
                 Grid.SetRow(timeLabel, wrap ? 2 : 0); Grid.SetRow(time, wrap ? 3 : 1);
             };
             var dueError = new StackPanel();
-            panel.Children.Add(dueError);
+            scheduledFields.Children.Add(dueError);
             string pendingInvalidDate = null;
             Action refresh = delegate { };
             FrameworkElement quick = time.QuickChoices(day, delegate { return DateTime.Now; },
                 delegate { pendingInvalidDate = null; refresh(); }, _config.ReminderQuickTimes);
             quick.Margin = new Thickness(0, 9, 0, 0);
-            panel.Children.Add(quick);
+            scheduledFields.Children.Add(quick);
             var repeatLabel = label(UiLanguage.T("Повтор", "Repeat"));
             repeatLabel.Margin = new Thickness(0, 9, 0, 4);
-            panel.Children.Add(repeatLabel);
+            scheduledFields.Children.Add(repeatLabel);
             ComboBox repeat = new ComboBox { Name = "ReminderRepeat", MinHeight = 36, FontSize = 14 };
             repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Один раз", "Once"), Tag = "once" });
             repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("Каждый час", "Every hour"), Tag = "hourly" });
@@ -7204,6 +7969,7 @@ namespace AppShelf
             repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("По выходным", "Weekends"), Tag = "weekends" });
             repeat.Items.Add(new ComboBoxItem { Content = UiLanguage.T("По выбранным дням недели", "Selected weekdays"), Tag = "custom_weekdays" });
             string repeatMode = expected == null ? "once" : expected.Repeat;
+            if (initialInbox) repeat.IsEnabled = false;
             repeat.SelectedIndex = 0;
             for (int i = 0; i < repeat.Items.Count; i++)
             {
@@ -7214,7 +7980,7 @@ namespace AppShelf
                     break;
                 }
             }
-            panel.Children.Add(repeat);
+            scheduledFields.Children.Add(repeat);
             StackPanel weekdayPicker = new StackPanel { Margin = new Thickness(0, 10, 0, 4) };
             weekdayPicker.Visibility = repeatMode == "custom_weekdays" ? Visibility.Visible : Visibility.Collapsed;
             weekdayPicker.Children.Add(Text(UiLanguage.T("Дни недели", "Days of the week"), 12, palette.Secondary));
@@ -7242,7 +8008,7 @@ namespace AppShelf
                 weekdayChoices[i] = choice;
                 dayChoicesPanel.Children.Add(choice);
             }
-            panel.Children.Add(weekdayPicker);
+            scheduledFields.Children.Add(weekdayPicker);
             var hourlyPanel = new StackPanel { Margin = new Thickness(0, 9, 0, 0) };
             var intervalRow = new Grid();
             intervalRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -7291,20 +8057,20 @@ namespace AppShelf
             quietFrom.SelectedIndex = repeatMode == "hourly" ? expected.QuietStartHour ?? 22 : 22;
             quietUntil.SelectedIndex = repeatMode == "hourly" ? expected.QuietEndHour ?? 9 : 9;
             hourlyPanel.Children.Add(quietRow);
-            panel.Children.Add(hourlyPanel);
+            scheduledFields.Children.Add(hourlyPanel);
             var repeatError = new StackPanel();
-            panel.Children.Add(repeatError);
+            scheduledFields.Children.Add(repeatError);
             var rule = label("");
             var preview = label("");
             preview.Name = "ReminderFirstDue";
             preview.Foreground = palette.Accent;
             preview.Margin = rule.Margin = new Thickness(0, 7, 0, 0);
-            panel.Children.Add(rule);
-            panel.Children.Add(preview);
+            scheduledFields.Children.Add(rule);
+            scheduledFields.Children.Add(preview);
             var active = ReminderToggle("ReminderActive", UiLanguage.T("Активно", "Active"), initiallyActive, palette, switchTemplate);
             active.Tag = palette.AccentText;
             active.Margin = new Thickness(0, 7, 0, 0);
-            if (expected != null) panel.Children.Add(active);
+            if (expected != null) scheduledFields.Children.Add(active);
             var saveError = new StackPanel();
             panel.Children.Add(saveError);
 
@@ -7357,6 +8123,8 @@ namespace AppShelf
             };
             Func<bool> dirty = delegate
             {
+                if (inboxMode != initialInbox) return true;
+                if (inboxMode) return title.Text != (expected == null ? "" : expected.Title);
                 DateTime date;
                 TimeSpan clock;
                 if (!TryReminderDate(enteredDate(), out date) || !time.TryReadTime(out clock) ||
@@ -7374,6 +8142,36 @@ namespace AppShelf
             bool showValidation = false;
             Func<bool, ReminderItem> validate = delegate(bool submitting)
             {
+                scheduledFields.Visibility = inboxMode ? Visibility.Collapsed : Visibility.Visible;
+                scheduledChoice.Background = inboxMode ? palette.Surface : palette.Hover;
+                scheduledChoice.Foreground = inboxMode ? palette.Secondary : palette.Accent;
+                inboxChoice.Background = inboxMode ? palette.Hover : palette.Surface;
+                inboxChoice.Foreground = inboxMode ? palette.Accent : palette.Secondary;
+                inboxChoice.IsEnabled = CanMutateInbox();
+                inboxHint.Visibility = inboxMode || !inboxChoice.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+                inboxHint.Text = !inboxChoice.IsEnabled ? InboxBlockedMessage() : expected != null && !initialInbox ?
+                    UiLanguage.T("Срок и уведомление будут отменены.", "The due date and notification will be cancelled.") :
+                    UiLanguage.T("Дело появится в Inbox без уведомления.", "The task will appear in Inbox without an alert.");
+                System.Windows.Automation.AutomationProperties.SetItemStatus(scheduledChoice,inboxMode?"":UiLanguage.T("Выбрано","Selected"));
+                System.Windows.Automation.AutomationProperties.SetItemStatus(inboxChoice,inboxMode?UiLanguage.T("Выбрано","Selected"):"");
+                if (inboxMode)
+                {
+                    string titleText = expected == null ? UiLanguage.T("Новое напоминание", "New reminder") : UiLanguage.T("Редактирование", "Edit reminder");
+                    dialog.Title = "AppShelf — " + titleText; heading.Text = titleText;
+                    status.Visibility = Visibility.Collapsed;
+                    clearError(); save.IsEnabled = CanMutateInbox();
+                    if (String.IsNullOrWhiteSpace(title.Text))
+                    {
+                        if (submitting || showValidation) showError(titleError,title,UiLanguage.T("Введите название.", "Enter a title."),submitting);
+                        return null;
+                    }
+                    if (!save.IsEnabled) return null;
+                    if (initialInbox)
+                    {
+                        var copy = expected.Copy(); copy.Title = title.Text.Trim(); return copy;
+                    }
+                    return NewInboxItem(id,title.Text,"1024",expected);
+                }
                 DateTime now = DateTime.Now;
                 string mode = currentRepeat();
                 bool enabled = active.IsChecked == true;
@@ -7480,7 +8278,14 @@ namespace AppShelf
                 try
                 {
                     DateTime first;
-                    var edited = draft.Build(expected, id, out first);
+                    ReminderItem edited;
+                    if (initialInbox)
+                    {
+                        first = draft.Due;
+                        if (first <= now || TimeZoneInfo.Local.IsInvalidTime(first)) return null;
+                        edited = ScheduleInboxItem(expected,draft.Title,first);
+                    }
+                    else edited = draft.Build(expected, id, out first);
                     if (mode == "monthly" || mode == "yearly")
                     {
                         int originalDay = edited.RepeatDay ?? draft.Due.Day;
@@ -7531,6 +8336,8 @@ namespace AppShelf
                 try { validate(false); }
                 finally { refreshing = false; }
             };
+            scheduledChoice.Click += delegate { inboxMode = false; refresh(); FitReminderEditor(dialog); };
+            inboxChoice.Click += delegate { if (CanMutateInbox()) { inboxMode = true; refresh(); FitReminderEditor(dialog); } };
             repeat.SelectionChanged += delegate { refresh(); };
             repeatHours.SelectionChanged += delegate { refresh(); };
             quietFrom.SelectionChanged += delegate { refresh(); };
@@ -7678,6 +8485,30 @@ namespace AppShelf
                         }
                     }
                     var pending = _reminderDocument.Stage();
+                    if (ReminderStore.IsInbox(edited) || initialInbox)
+                    {
+                        if (!CanMutateInbox())
+                        {
+                            showError(saveError,save,InboxBlockedMessage(),true);
+                            return;
+                        }
+                        if (ReminderStore.IsInbox(edited) && !initialInbox)
+                        {
+                            if (expected != null && (!EligibleForInbox(expected) ||
+                                !ConfirmReminderAction(dialog,UiLanguage.T("Срок и уведомление будут отменены. Перенести в Inbox?",
+                                    "The due date and notification will be cancelled. Move to Inbox?"),UiLanguage.T("В Inbox","Move to Inbox"))))
+                                return;
+                            if (expected != null && CurrentReminder(expected)!=existing)
+                            { showError(saveError,save,ChangedTaskMessage(),true); return; }
+                            pending = _reminderDocument.Stage();
+                            edited.InboxRank = RankForInboxInsertion(pending,null,OrderedInbox(pending).Count);
+                        }
+                        if (existing == null) pending.Reminders.Add(edited);
+                        else pending.Reminders[pending.Reminders.IndexOf(existing)] = edited;
+                        if (!CommitInboxDocument(pending))
+                        { showError(saveError,save,ChangedTaskMessage(),true); return; }
+                        saved = true; dialog.Close(); return;
+                    }
                     bool restart = expected != null && edited.Id != expected.Id;
                     if (restart && pending.Reminders.Exists(x => x.Id == edited.Id))
                     {
@@ -7801,8 +8632,9 @@ namespace AppShelf
         private void ReleaseReminderSyncBusy()
         {
             Interlocked.Exchange(ref _reminderSyncBusy, 0);
-            if (Dispatcher.CheckAccess()) RefreshReminderConflictButton();
-            else Dispatcher.BeginInvoke(new Action(RefreshReminderConflictButton));
+            Action refresh=delegate { RefreshReminderConflictButton(); if (_reminderView == ReminderView.Inbox) RenderReminderList(); };
+            if (Dispatcher.CheckAccess()) refresh();
+            else Dispatcher.BeginInvoke(refresh);
         }
 
         private void ShowReminderConflictWindow(Window owner)
