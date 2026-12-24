@@ -436,8 +436,6 @@ namespace AppShelf
                     if(!seen.Add(field)) throw new InvalidDataException("Duplicate series field.");
                     switch(field)
                     {
-                        case "id":
-                        case "title":
                         case "kind":
                         case "inboxRank":
                         case "scheduleEpoch":
@@ -454,6 +452,8 @@ namespace AppShelf
                         case "dueLocal":
                             if(type=="null"&&envelope.SchemaVersion==2) { reader.ReadElementContentAsString(); break; }
                             goto case "repeat";
+                        case "id":
+                        case "title":
                         case "repeat":
                         case "fieldRevisions":
                             if(type!="string") throw new InvalidDataException("Expected a series text field.");
@@ -636,6 +636,7 @@ namespace AppShelf
                     if(i<origin.Length && (x[i]==origin[i]||Compare(y[i],origin[i])<=0)) continue;
                     if(!Knows(writer,local.RecordId,y[i]) && !Knows(Author(y[i]),local.RecordId,x[i])) mask|=1<<i;
                 }
+                if(a.IsInbox!=b.IsInbox&&(mask&6)!=0) mask|=6;
                 return mask;
             }
 
@@ -664,7 +665,7 @@ namespace AppShelf
                     }
                     if(current.Count<2) continue;
                     bool derived;
-                    var combined=Merge(values,out derived);
+                    var combined=Merge(values,out derived,true);
                     var winners=Revisions(combined,ReminderSyncPayload.DecodeSeries(combined));
                     foreach(var row in current.Values)
                     {
@@ -698,7 +699,7 @@ namespace AppShelf
                 if(latest==null||ReminderSyncClient.Compare(entry,latest)>0) latest=entry;
             return latest;
         }
-        internal static ReminderSyncEnvelope Merge(IList<ReminderSyncEnvelope> entries,out bool derived)
+        internal static ReminderSyncEnvelope Merge(IList<ReminderSyncEnvelope> entries,out bool derived,bool conflictProbe=false)
         {
             derived=false;
             var latest=Latest(entries);
@@ -732,7 +733,23 @@ namespace AppShelf
                     if(order==0&&candidate.InboxRank!=rank) throw new InvalidDataException("Inconsistent rank revision.");
                     if(order>0) { rank=candidate.InboxRank; rankClock=candidate.RankRevision; }
                 }
-                if(!winners[2].Active) throw new InvalidDataException("Conflicting Inbox activation and schedule.");
+                if(!winners[2].Active)
+                {
+                    if(!conflictProbe) throw new InvalidDataException("Conflicting Inbox activation and schedule.");
+                    // Only conflict inspection may construct this coherent projection; never publish it.
+                    winners[2]=schedule;
+                    clocks[2]=null;
+                    foreach(var candidateEnvelope in entries)
+                    {
+                        var candidate=ReminderSyncPayload.DecodeSeries(candidateEnvelope);
+                        if(candidate.IsInbox&&candidate.ScheduleEpoch==schedule.ScheduleEpoch)
+                        {
+                            string stamp=Revisions(candidateEnvelope,candidate)[2];
+                            if(clocks[2]==null||Compare(stamp,clocks[2])>0) clocks[2]=stamp;
+                        }
+                    }
+                    same=false;
+                }
                 if(rank==null) throw new InvalidDataException("Missing rank.");
             }
             same=same&&newest.InboxRank==rank&&newest.RankRevision==rankClock;
@@ -2061,7 +2078,7 @@ namespace AppShelf
             if(Version==3)
             {
                 if(Gate==null||!ReminderSyncSeries.CanonicalEpoch(Gate.Id)||String.IsNullOrWhiteSpace(Gate.Leader)||
-                    Gate.Leader.StartsWith("inbox-control:",StringComparison.Ordinal)||Gate.Proof==null||
+                    Gate.Leader.Length>256||Gate.Leader.StartsWith("inbox-control:",StringComparison.Ordinal)||Gate.Proof==null||
                     (Gate.Phase!="prepared"&&Gate.Phase!="active")||Gate.Proof.Count>512)
                     throw new InvalidDataException("Invalid Inbox gate.");
                 string prev=null;
@@ -2077,7 +2094,8 @@ namespace AppShelf
                 if(Control)
                 {
                     if(Records.Count!=0||Seen.Count!=0||Gate.Ready||
-                        (Gate.Phase=="prepared"?Sequence!=1:Sequence!=2))
+                        (Gate.Phase=="prepared"?Sequence!=1:Sequence!=2)||
+                        (Gate.Phase=="active"&&!proofOwners.Contains(Hash(Gate.Leader))))
                         throw new InvalidDataException("Invalid control body.");
                 }
                 else if(Gate.Proof.Count!=0||(Gate.Phase=="active"&&Gate.Ready))
@@ -2325,7 +2343,7 @@ namespace AppShelf
 
         private static bool CanEditInbox(ReminderSqlConnection db)
         {
-            return !Bound(db)||(GateValue(db,"inbox.active")!=null&&GateValue(db,"inbox.blocked")==null&&
+            return !Bound(db)||(GateValue(db,"inbox.activeVerified")=="true"&&GateValue(db,"inbox.active")!=null&&GateValue(db,"inbox.blocked")==null&&
                 GateValue(db,"inbox.ready")!="true");
         }
 
@@ -2337,7 +2355,56 @@ namespace AppShelf
         internal bool CanEditReminder()
         {
             lock(gate) using(var db=new ReminderSqlConnection(path,1))
-                return GateValue(db,"inbox.ready")!="true"&&GateValue(db,"inbox.blocked")==null;
+                return GateValue(db,"inbox.ready")!="true"&&GateValue(db,"inbox.withdraw")!="true"&&GateValue(db,"inbox.blocked")==null;
+        }
+
+        private static bool InboxHeld(ReminderSqlConnection db,string id)
+        {
+            if(GateValue(db,"inbox.active")!=null) return false;
+            using(var t=db.Prepare("SELECT 1 FROM sqlite_master WHERE name='sync_inbox_held' AND type='table'"))
+                if(!t.Next()) return false;
+            using(var q=db.Prepare("SELECT 1 FROM sync_inbox_held WHERE id=?1"))
+            { q.Bind(1,id); return q.Next(); }
+        }
+
+        private static bool InboxHeld(ReminderSqlConnection db,ReminderSyncEnvelope row)
+        {
+            if(row.Collection=="reminders") return InboxHeld(db,row.RecordId);
+            var slot=ReminderSlotAction.Decode(row);
+            return slot!=null&&InboxHeld(db,slot.Series);
+        }
+
+        private static List<ReminderSyncEnvelope> Publishable(ReminderSqlConnection db,IList<ReminderSyncEnvelope> all)
+        {
+            var held=new HashSet<string>(StringComparer.Ordinal);
+            if(GateValue(db,"inbox.active")==null)
+            {
+                bool hasTable;
+                using(var t=db.Prepare("SELECT 1 FROM sqlite_master WHERE name='sync_inbox_held' AND type='table'")) hasTable=t.Next();
+                if(hasTable) using(var q=db.Prepare("SELECT id FROM sync_inbox_held"))
+                    while(q.Next()) held.Add(q.StringValue(0));
+            }
+            if(held.Count==0) return new List<ReminderSyncEnvelope>(all);
+            var rows=new List<ReminderSyncEnvelope>();
+            foreach(var row in all)
+            {
+                var action=row.Collection=="reminder_occurrences"?ReminderSlotAction.Decode(row):null;
+                if(!held.Contains(row.RecordId)&&(action==null||!held.Contains(action.Series))) rows.Add(row);
+            }
+            return rows;
+        }
+
+        internal int NormalPendingCount()
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("BEGIN IMMEDIATE;");
+                var journal=new ReminderSqlSyncJournal(db);
+                var count=Publishable(db,journal.Pending(Int32.MaxValue)).Count;
+                db.Exec("COMMIT;");
+                return count;
+            }
         }
 
         internal void VerifyInboxReady(string space,bool ready)
@@ -2348,10 +2415,30 @@ namespace AppShelf
                 db.Exec("BEGIN IMMEDIATE;");
                 var journal=new ReminderSqlSyncJournal(db);
                 journal.RequireSpace(space);
-                if(ready&&(journal.Pending(1).Count!=0||journal.Conflicts().Count!=0||journal.SeriesConflicts().Count!=0||
+                if(ready&&(Publishable(db,journal.Pending(Int32.MaxValue)).Count!=0||journal.Conflicts().Count!=0||journal.SeriesConflicts().Count!=0||
                     GateValue(db,"target")!=null||GateValue(db,"retire")!=null||GateValue(db,"inbox.blocked")!=null))
                     throw new InvalidOperationException("Reminder changes are not settled.");
                 V2Set(db,"inbox.ready",ready?"true":"false");
+                V2Set(db,"inbox.withdraw",ready?"false":"true");
+                db.Exec("COMMIT;");
+            }
+        }
+
+        internal void FinishInboxWithdrawal(string space)
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("BEGIN IMMEDIATE;");
+                var journal=new ReminderSqlSyncJournal(db); journal.RequireSpace(space);
+                string own=GateValue(db,"own");
+                if(own!=null&&GateValue(db,"target")==null)
+                {
+                    string body=GateValue(db,own);
+                    var exact=ReminderSnapshotV2.Decode(space,own,body);
+                    if(exact.Version==3&&!exact.Gate.Ready&&GateValue(db,"inbox.ready")!="true")
+                        V2Set(db,"inbox.withdraw","false");
+                }
                 db.Exec("COMMIT;");
             }
         }
@@ -2440,6 +2527,9 @@ namespace AppShelf
                 journal.RequireSpace(data["space"]);
                 using(var q=db.Prepare("SELECT data FROM sync_v2 WHERE k='writer'"))
                     if(!q.Next()||q.StringValue(0)!=data["writer"]) throw new IOException("Snapshot profile changed.");
+                if(GateValue(db,"inbox.ready")=="false"&&data.ContainsKey("inbox.ready")&&data["inbox.ready"]=="true")
+                    data["inbox.ready"]="false";
+                if(GateValue(db,"inbox.withdraw")=="true") data["inbox.withdraw"]="true";
                 db.Exec("DELETE FROM sync_v2;");
                 foreach(var p in data) V2Set(db,p.Key,p.Value);
                 if(receipts!=null)
@@ -2511,7 +2601,7 @@ namespace AppShelf
         }
 
         private static ReminderSnapshotV2 ValidateInboxGate(IReminderSnapshotFolder folder,string space,
-            IList<string> names,Dictionary<string,string> heads,Dictionary<string,string> state)
+            IList<string> names,Dictionary<string,string> heads,Dictionary<string,string> state,bool verifyNoGatePeers=false)
         {
             string controlOwner=ReminderSnapshotV2.Hash("inbox-control:"+space);
             ReminderSnapshotV2 prep=null, active=null;
@@ -2534,6 +2624,9 @@ namespace AppShelf
             if(prep==null)
             {
                 if(active!=null) throw new InvalidDataException("Inbox prepare marker missing.");
+                if(verifyNoGatePeers) foreach(string name in heads.Values)
+                    if(ReminderSnapshotV2.Decode(space,name,folder.Read(name)).Version!=2)
+                        throw new InvalidDataException("Inbox snapshot without control.");
                 return null;
             }
             if(active!=null && (active.Gate.Id!=prep.Gate.Id||active.Gate.Leader!=prep.Gate.Leader))
@@ -2548,8 +2641,11 @@ namespace AppShelf
             {
                 long seq;
                 string owner=ReminderSnapshotV2.Owner(name,out seq);
+                long currentSeq;
                 if(!heads.ContainsKey(owner)||(active!=null&&!proof.ContainsKey(owner)))
                     throw new InvalidDataException("Known device missing from Inbox proof.");
+                ReminderSnapshotV2.Owner(heads[owner],out currentSeq);
+                if(currentSeq<seq||currentSeq==seq&&heads[owner]!=name) throw new InvalidDataException("Baseline rolled back.");
             }
             foreach(var pair in proof)
             {
@@ -2589,20 +2685,22 @@ namespace AppShelf
         }
 
         private ReminderSnapshotV2 CheckInboxGate(IReminderSnapshotFolder folder,Dictionary<string,string> state,
-            out Dictionary<string,string> heads)
+            out Dictionary<string,string> heads,bool mutation=false,IList<string> observedNames=null)
         {
             try
             {
-                var names=folder.ListNames();
+                var names=observedNames??folder.ListNames();
                 heads=SelectHeads(names,state);
-                var marker=ValidateInboxGate(folder,state["space"],names,heads,state);
+                var marker=ValidateInboxGate(folder,state["space"],names,heads,state,mutation);
                 if(marker!=null) PersistSnapshotState(state,null);
                 return marker;
             }
-            catch
+            catch(Exception error)
             {
                 // Do not erase queues or frozen bytes; first observation of incompatibility freezes edits.
-                if(state.ContainsKey("inbox.prepare")||state.ContainsKey("inbox.active"))
+                if((state.ContainsKey("inbox.prepare")||state.ContainsKey("inbox.active"))&&
+                    (error is InvalidDataException||error is FileNotFoundException||error.Message=="Missing reminder snapshot."||
+                     error.Message=="Reminder snapshot rollback."))
                 {
                     state["inbox.blocked"]="true";
                     PersistSnapshotState(state,null);
@@ -2624,9 +2722,24 @@ namespace AppShelf
             if(snapshotRoot==null) return "Inbox requires snapshot synchronization.";
             var state=Local(delegate(SqliteReminderStore active){return active.LoadSnapshots(space);});
             if(state.ContainsKey("inbox.blocked")) return "Inbox blocked: incompatible or missing device/control.";
-            if(state.ContainsKey("inbox.active")) return "Inbox active.";
-            if(state.ContainsKey("inbox.prepare")) return state.ContainsKey("inbox.ready")&&state["inbox.ready"]=="true"?
-                "Device ready; waiting for others.":"Inbox preparation: device not ready.";
+            if(state.ContainsKey("inbox.active")) return state.ContainsKey("inbox.activeVerified")&&state["inbox.activeVerified"]=="true"?
+                "Inbox active.":"Inbox activated; final reconciliation pending.";
+            if(state.ContainsKey("inbox.prepare"))
+            {
+                int peers=0, ready=0;
+                foreach(var entry in state)
+                {
+                    if(!ReminderSnapshotV2.IsName(entry.Key)) continue;
+                    var body=ReminderSnapshotV2.Decode(space,entry.Key,entry.Value);
+                    if(body.Control) continue;
+                    peers++;
+                    if(body.Version==3 && body.Gate.Ready) ready++;
+                }
+                int normal=Local(delegate(SqliteReminderStore db){return db.NormalPendingCount();});
+                int total=Local(delegate(SqliteReminderStore db){return db.PendingChangeCount();});
+                return "Inbox readiness: "+ready+"/"+peers+". Pending ordinary: "+normal+", held: "+(total-normal)+
+                    (state.ContainsKey("target")||state.ContainsKey("retire")?". Publication unsettled.":".");
+            }
             return "Inbox not activated.";
         }
 
@@ -2666,14 +2779,14 @@ namespace AppShelf
                 if(!activate)
                 {
                     var pass=SynchronizeLocked();
-                    if(pass.PendingCount!=0||pass.ConflictCount!=0) throw new InvalidOperationException("Settle reminder sync first.");
+                    if(Local(delegate(SqliteReminderStore store){return store.NormalPendingCount();})!=0||pass.ConflictCount!=0) throw new InvalidOperationException("Settle reminder sync first.");
                     Local(delegate(SqliteReminderStore store){return store.MakeInboxBackup();});
                     state=Local(delegate(SqliteReminderStore store){return store.LoadSnapshots(space);});
                     marker=CheckInboxGate(folder,state,out heads);
                     if(marker!=null) throw new InvalidOperationException("Another device prepared Inbox.");
                 }
                 if(state.ContainsKey("target")||state.ContainsKey("retire")||
-                    Local(delegate(SqliteReminderStore store){return store.PendingChangeCount()!=0||store.ReadSyncConflicts().Count!=0;}))
+                    Local(delegate(SqliteReminderStore store){return store.NormalPendingCount()!=0||store.ReadSyncConflicts().Count!=0;}))
                     throw new InvalidOperationException("Settle reminder synchronization first.");
                 var proof=new List<string>(heads.Values); proof.Sort(StringComparer.Ordinal);
                 if(folder.ListNames().Count>510) throw new InvalidOperationException("Insufficient snapshot capacity.");
@@ -2699,7 +2812,7 @@ namespace AppShelf
         }
 
         internal void PrepareInboxActivation() { ChangeInboxControl(false); }
-        internal void ActivateInbox() { ChangeInboxControl(true); }
+        internal void ActivateInbox() { ChangeInboxControl(true); Synchronize(); }
         internal void MarkInboxReady() { SetInboxReady(true); }
         internal void WithdrawInboxReadiness() { SetInboxReady(false); }
         private void SetInboxReady(bool ready)
@@ -2712,6 +2825,7 @@ namespace AppShelf
                 Dictionary<string,string> heads;
                 var marker=CheckInboxGate(snapshotRoot.SnapshotFolder(),state,out heads);
                 if(marker==null||marker.Sequence!=1) throw new InvalidOperationException("Inbox is not preparing.");
+                if(ready) SynchronizeLocked();
                 Local<object>(delegate(SqliteReminderStore store){store.VerifyInboxReady(space,ready); return null;});
                 SynchronizeLocked();
             }
@@ -2783,9 +2897,9 @@ namespace AppShelf
                 ReminderSnapshotV2.Owner(data["own"],out next)!=owner || next!=checked(seq+1) ||
                 !data.ContainsKey(data["own"])) throw new InvalidDataException("Unverified snapshot retirement.");
             Dictionary<string,string> gateHeads;
-            CheckInboxGate(folder,data,out gateHeads);
+            CheckInboxGate(folder,data,out gateHeads,true);
             folder.Retire(old);
-            CheckInboxGate(folder,data,out gateHeads);
+            CheckInboxGate(folder,data,out gateHeads,true);
             data.Remove("retire");
             PersistSnapshotState(data,null);
         }
@@ -2807,14 +2921,18 @@ namespace AppShelf
                 receipts.Add(receipt);
             }
             Dictionary<string,string> before;
-            var marker=CheckInboxGate(folder,data,out before);
-            if(marker!=null&&(exact.Version!=3||exact.Gate.Id!=marker.Gate.Id||exact.Gate.Phase!=marker.Gate.Phase))
+            var marker=CheckInboxGate(folder,data,out before,true);
+            if(marker!=null&&!(marker.Sequence==1&&exact.Version==2&&alreadyListed)&&
+                (exact.Version!=3||exact.Gate.Id!=marker.Gate.Id||exact.Gate.Phase!=marker.Gate.Phase))
                 throw new IOException("Frozen snapshot must be reconciled with Inbox gate.");
+            if(exact.Version==3&&exact.Gate.Ready&&!alreadyListed&&
+                Local(delegate(SqliteReminderStore store){var local=store.LoadSnapshots(data["space"]); return local.ContainsKey("inbox.withdraw")&&local["inbox.withdraw"]=="true";}))
+                throw new InvalidOperationException("Readiness invalidated by a local change.");
             if(!alreadyListed) folder.CreateIfAbsent(name,body);
             ReminderTransferMetrics.Emit("verify",0);
             if(folder.Read(name)!=body) throw new IOException("Snapshot confirmation failed.");
             Dictionary<string,string> after;
-            CheckInboxGate(folder,data,out after);
+            CheckInboxGate(folder,data,out after,true);
             string old;
             if(data.TryGetValue("own",out old))
             {
@@ -2845,7 +2963,7 @@ namespace AppShelf
             var state=Local(delegate(SqliteReminderStore active){ return active.LoadSnapshots(space); });
             if(state.ContainsKey("target")) throw new IOException("Finish pending snapshot verification first.");
             Dictionary<string,string> heads;
-            var marker=CheckInboxGate(folder,state,out heads);
+            var marker=CheckInboxGate(folder,state,out heads,true);
             var fresh=new Dictionary<string,string>(StringComparer.Ordinal) { { "writer",state["writer"] } };
             var records=ReadHeads(folder,space,heads,fresh,null,marker!=null);
             if(state["phase"]=="import")
@@ -2866,7 +2984,7 @@ namespace AppShelf
                 names=folder.ListNames();
             }
             Dictionary<string,string> heads;
-            var inboxMarker=CheckInboxGate(folder,data,out heads);
+            var inboxMarker=CheckInboxGate(folder,data,out heads,false,names);
             string writer=data["writer"], owner=ReminderSnapshotV2.Hash(writer), mine;
             heads.TryGetValue(owner,out mine);
             if(mine!=null && !(data.ContainsKey("own") && data["own"]==mine) &&
@@ -2878,7 +2996,7 @@ namespace AppShelf
                 uploaded=PublishFrozen(folder,data,mine==data["target"]);
                 heads[owner]=data["own"];
             }
-            var pending=Local(delegate(SqliteReminderStore active){ return active.ReadPendingChanges(Int32.MaxValue); });
+            var pending=Local(delegate(SqliteReminderStore active){ return active.ReadSnapshotPendingChanges(); });
             ReminderTransferMetrics.Emit("found",heads.Count);
             var views=new ReminderFieldMerge.Views();
             bool refreshed=false;
@@ -2898,6 +3016,18 @@ namespace AppShelf
             var held=new HashSet<string>(StringComparer.Ordinal);
             foreach(var item in pending) held.Add(item.RecordId);
             ReminderTransferMetrics.Emit("merge",0);
+            if(inboxMarker!=null)
+            {
+                Dictionary<string,string> checkedHeads;
+                var check=CheckInboxGate(folder,data,out checkedHeads,true);
+                if(check==null||check.Gate.Id!=inboxMarker.Gate.Id||check.Sequence!=inboxMarker.Sequence||
+                    checkedHeads.Count!=heads.Count) throw new IOException("Inbox inventory changed; retry.");
+                foreach(var pair in heads)
+                {
+                    string name;
+                    if(!checkedHeads.TryGetValue(pair.Key,out name)||name!=pair.Value) throw new IOException("Inbox inventory changed; retry.");
+                }
+            }
             var applied=Local(delegate(SqliteReminderStore active){ return active.ApplyRemoteSeries(rows,space,views); });
             ReminderTransferMetrics.Emit("applied",applied.Applied);
             ReminderTransferMetrics.Emit("conflicts",applied.Conflicts.Count);
@@ -2959,10 +3089,19 @@ namespace AppShelf
                 uploaded+=PublishFrozen(folder,data,false);
             }
             else if(refreshed) PersistSnapshotState(data,null);
+            if(inboxMarker!=null&&inboxMarker.Sequence==2&&applied.Conflicts.Count==0&&
+                !data.ContainsKey("target")&&!data.ContainsKey("retire")&&
+                Local(delegate(SqliteReminderStore store){return store.PendingChangeCount();})==0)
+            {
+                data["inbox.activeVerified"]="true";
+                PersistSnapshotState(data,null);
+            }
             var pass=new ReminderSyncPassResult {
                 Applied=applied.Applied, Uploaded=uploaded, PendingCount=Local(delegate(SqliteReminderStore active){return active.PendingChangeCount();}),
                 PublishedSpace=uploaded>0?space:null, MorePending=more, SkippedOccurrences=applied.SkippedOccurrences
             };
+            if(inboxMarker!=null)
+                Local<object>(delegate(SqliteReminderStore store){store.FinishInboxWithdrawal(space); return null;});
             pass.Conflicts.AddRange(applied.Conflicts);
             return pass;
         }
@@ -3041,6 +3180,7 @@ namespace AppShelf
                 }
             }
             finally { if (cache != null) cache.Flush(); }
+            foreach(var entry in result) if(entry.SchemaVersion!=1) throw new InvalidDataException("Invalid legacy generation.");
             return result.AsReadOnly();
         }
 
@@ -3061,6 +3201,7 @@ namespace AppShelf
 
         internal void PutImmutable(ReminderSyncEnvelope envelope)
         {
+            if(envelope.SchemaVersion!=1) throw new InvalidDataException("Inbox generations require active snapshot transport.");
             string name = envelope.ObjectName();
             store.CreateIfAbsent(name, envelope.Encode());
             VerifyImmutable(envelope);
@@ -3068,6 +3209,7 @@ namespace AppShelf
 
         private void VerifyImmutable(ReminderSyncEnvelope envelope)
         {
+            if(envelope.SchemaVersion!=1) throw new InvalidDataException("Invalid legacy generation.");
             string name = envelope.ObjectName();
             ReminderTransferMetrics.Emit("verify", 0);
             if (!store.Read(name).Equals(envelope.Encode(), StringComparison.Ordinal))
@@ -3259,6 +3401,13 @@ namespace AppShelf
             var observed = spaces.Inspect();
             bool legacy;
             var inventory = ReadInitialInventory(observed,out legacy);
+            if(snapshotRoot==null)
+            {
+                long currentRevision;
+                var local=store.ReadSnapshot(out currentRevision);
+                if(local.Reminders.Exists(row=>ReminderStore.IsInbox(row)||row.ScheduleEpoch!=null))
+                    throw new InvalidOperationException("Inbox requires snapshot transport.");
+            }
             var plan = ReminderInitialSeriesSync.Prepare(store, backupPath, inventory);
             int occurrences = 0, deletions = 0;
             var latest = new Dictionary<string, ReminderSyncEnvelope>(StringComparer.Ordinal);
@@ -4417,7 +4566,7 @@ namespace AppShelf
             // not an edit based on a stale live snapshot. The active writer
             // still checks its own current revision and advances it on commit.
             restored.StoreRevision=null;
-            if(!rollback) restored.HoldRestoredReminders();
+            if(!rollback) restored.HoldRestoredReminders(ReadSyncBinding()!=null);
             Save(restored);
         }
 
@@ -4476,6 +4625,12 @@ namespace AppShelf
                     ReminderSyncSeries series=ReminderSyncSeries.Project(row);
                     series.ToLocalCandidate();
                     journal.RecordLocal("reminders",row.Id,series.Encode(),true);
+                    if(series.WireSchema==2)
+                    {
+                        db.Exec("CREATE TABLE IF NOT EXISTS sync_inbox_held(id TEXT PRIMARY KEY NOT NULL);");
+                        using(var hold=db.Prepare("INSERT INTO sync_inbox_held VALUES(?1)"))
+                        { hold.Bind(1,row.Id); hold.Run(); }
+                    }
                 }
                 journal.EnsureClock();
                 journal.BindSpace(spaceId);
@@ -4651,7 +4806,7 @@ namespace AppShelf
                 long currentRevision;
                 if(journal.Pending(1).Count!=0||HasUnsharedSlot(ReadDocument(db,out currentRevision),journal))
                 { db.Exec("ROLLBACK;"); return false; }
-                db.Exec("DROP TABLE IF EXISTS sync_v2_base; DROP TABLE IF EXISTS sync_v2; DELETE FROM sync_connection; DELETE FROM sync_records; DELETE FROM sync_clock; "+
+                db.Exec("DROP TABLE IF EXISTS sync_v2_base; DROP TABLE IF EXISTS sync_v2; DROP TABLE IF EXISTS sync_inbox_held; DELETE FROM sync_connection; DELETE FROM sync_records; DELETE FROM sync_clock; "+
                     "DROP TABLE IF EXISTS sync_slot_base; DELETE FROM sync_conflicts; DELETE FROM sync_series_conflicts;");
                 clearCredentials();
                 db.Exec("COMMIT;");
@@ -4683,6 +4838,19 @@ namespace AppShelf
                 IList<ReminderSyncEnvelope> pending=journal.Pending(limit);
                 db.Exec("COMMIT;");
                 return pending;
+            }
+        }
+
+        internal IList<ReminderSyncEnvelope> ReadSnapshotPendingChanges()
+        {
+            lock(gate)
+            using(var db=new ReminderSqlConnection(path,2))
+            {
+                db.Exec("BEGIN IMMEDIATE;");
+                var journal=new ReminderSqlSyncJournal(db);
+                IList<ReminderSyncEnvelope> result=Publishable(db,journal.Pending(Int32.MaxValue));
+                db.Exec("COMMIT;");
+                return result;
             }
         }
 
@@ -4790,7 +4958,7 @@ namespace AppShelf
             {
                 if(row.Repeat!="once"||ReminderStore.IsInbox(row)) continue;
                 ReminderItem parent;
-                if(!roots.TryGetValue(String.IsNullOrEmpty(row.ParentId)?row.Id:row.ParentId,out parent)) continue;
+                if(!roots.TryGetValue(String.IsNullOrEmpty(row.ParentId)?row.Id:row.ParentId,out parent)||InboxHeld(db,parent.Id)) continue;
                 DateTime slot;
                 string original=row.OriginalDueLocal??(parent==row?row.SyncAnchorLocal??row.DueLocal:null);
                 if(!ReminderStore.TryParse(original,out slot)||slot.Second!=0) continue;
@@ -5064,8 +5232,11 @@ namespace AppShelf
                 PrepareSlotMigration(db,actualRevision);
                 var journal=new ReminderSqlSyncJournal(db);
                 journal.RequireSpace(spaceId);
-                var pending=journal.Pending(Int32.MaxValue);
-                RequireCompleteHistory(journal,all,pending);
+                var fullPending=journal.Pending(Int32.MaxValue);
+                RequireCompleteHistory(journal,all,fullPending);
+                var pending=Publishable(db,fullPending);
+                foreach(var incoming in all.Values)
+                    if(InboxHeld(db,incoming)) throw new InvalidDataException("Held local Inbox conflicts with cloud identity.");
                 var groups=new Dictionary<string,List<ReminderSyncEnvelope>>(StringComparer.Ordinal);
                 foreach(var entry in all.Values)
                 {
@@ -5161,7 +5332,7 @@ namespace AppShelf
                 ReminderTransferMetrics.Emit("queue",0);
                 int limit=views==null?101:Int32.MaxValue;
                 result.UploadBatch=ReminderSyncClient.SelectUploadBatch(
-                    journal.Pending(result.Conflicts.Count==0&&result.SkippedOccurrences==0?limit:Int32.MaxValue),
+                    Publishable(db,journal.Pending(Int32.MaxValue)),
                     result.Conflicts,limit,result.CheckedSlots);
                 if(result.Changed)
                 {
@@ -5587,7 +5758,7 @@ namespace AppShelf
                 }
                 if(current!=null) mergeGroup.Add(current);
                 bool derived;
-                var merged=ReminderFieldMerge.Merge(mergeGroup,out derived);
+                var merged=ReminderFieldMerge.Merge(mergeGroup,out derived,fields);
                 string mergedPayload=merged==null?null:merged.Payload;
                 if(!fields&&!String.Equals(mergedPayload,stored.RemotePayload,StringComparison.Ordinal))
                 { db.Exec("COMMIT;"); return "stale"; }
@@ -5613,7 +5784,7 @@ namespace AppShelf
                 }
                 else if(keepLocal)
                 {
-                    if(local==null) { db.Exec("COMMIT;"); return "unsupported"; }
+                    if(local==null||(mergedPayload==null&&ReminderStore.IsInbox(local))) { db.Exec("COMMIT;"); return "unsupported"; }
                     journal.DeleteOutboxEntry("reminders",recordId);
                     journal.DeleteRecord("reminders",recordId);
                     if(mergedPayload==null)
@@ -5866,17 +6037,22 @@ namespace AppShelf
                     foreach(var pair in snapshot)
                     {
                         Entry changed;
-                        if((ReminderStore.IsInbox(pair.Value.Item)||pair.Value.Item.ScheduleEpoch!=null)&&
-                           (!next.TryGetValue(pair.Key,out changed)||!pair.Value.Item.SameState(changed.Item))) inboxChanged=true;
+                        if(!next.TryGetValue(pair.Key,out changed))
+                        { if(ReminderStore.IsInbox(pair.Value.Item)) inboxChanged=true; }
+                        else if((ReminderStore.IsInbox(pair.Value.Item)||ReminderStore.IsInbox(changed.Item)||
+                            pair.Value.Item.ScheduleEpoch!=changed.Item.ScheduleEpoch)&&!pair.Value.Item.SameState(changed.Item)) inboxChanged=true;
                     }
                     foreach(var pair in next)
                     {
                         Entry prior;
-                        if((ReminderStore.IsInbox(pair.Value.Item)||pair.Value.Item.ScheduleEpoch!=null)&&
-                           (!snapshot.TryGetValue(pair.Key,out prior)||!pair.Value.Item.SameState(prior.Item))) inboxChanged=true;
+                        if(!snapshot.TryGetValue(pair.Key,out prior)&&ReminderStore.IsInbox(pair.Value.Item)) inboxChanged=true;
                     }
                     if(inboxChanged&&!CanEditInbox(db)) throw new InvalidOperationException("Inbox changes not permitted before verified activation.");
-                    if(GateValue(db,"inbox.ready")=="true") V2Set(db,"inbox.ready","false");
+                    if(GateValue(db,"inbox.ready")=="true")
+                    {
+                        V2Set(db,"inbox.ready","false");
+                        V2Set(db,"inbox.withdraw","true");
+                    }
                     // Recovery can need the old on-disk payload. Both writes
                     // are part of the same transaction and roll back together.
                     if(journal!=null&&journal.HasHistory()) JournalLocalChanges(db,journal,snapshot,next);

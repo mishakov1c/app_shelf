@@ -330,10 +330,10 @@ internal static class SnapshotProbe
         Check(db.PendingChangeCount()==10000,"missing backlog");
         var pass=client.Synchronize();
         int send=Count();
-        Check(pass.Uploaded==10000&&pass.PendingCount==0&&send==7,"backlog not compacted");
+        Check(pass.Uploaded==10000&&pass.PendingCount==0&&send==19,"backlog not compacted");
         client.Synchronize();
         Check(Count()==4 && root.Child.Files.Count==2,"history-dependent cost");
-        Console.WriteLine("PASS SQLite 10000 queued revisions, 7 operations to publish, 4 idle, two heads");
+        Console.WriteLine("PASS SQLite 10000 queued revisions, 19 operations to publish (12 gate safety checks), 4 idle, two heads");
     }
     private static void PocketHub()
     {
@@ -464,7 +464,7 @@ internal static class SnapshotProbe
         var applied=y.Synchronize(); var get=Count();
         Console.WriteLine("objects={0}+{1}, idle={2}, send4={3}, receive={4}, uploaded={5}, applied={6}",
             root.Files.Count,root.Child.Files.Count,empty,send,get,sent.Uploaded,applied.Applied);
-        Check(empty==4&&send==7&&get==4&&sent.Uploaded==4&&applied.Applied==4,"cost and delivery");
+        Check(empty==4&&send==19&&get==4&&sent.Uploaded==4&&applied.Applied==4,"cost and delivery");
         Check(Read(b).Reminders.All(r=>r.Title.StartsWith("updated")),"merged titles");
         var old=root.Child.Files.Keys.ToList();
         string restored=Path.Combine(dir,"stale.sqlite");
