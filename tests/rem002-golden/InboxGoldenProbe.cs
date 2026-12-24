@@ -13,19 +13,22 @@ internal static class InboxGoldenProbe
         internal readonly Dictionary<string,string> Files = new Dictionary<string,string>(StringComparer.Ordinal);
         internal readonly List<string> Creates = new List<string>(), Retired = new List<string>();
         internal Cloud Child;
-        internal bool BlockCreate;
+        internal bool BlockCreate, DelayListAfterCreate;
+        internal IList<string> DelayedNames;
         private readonly string scope=Guid.NewGuid().ToString("D");
         public string CacheScope {get{return scope;}}
         public string Validator(string name){return null;}
         public string ReadHistory(string name){return Read(name);}
-        public IList<string> ListNames(){return Files.Keys.ToList();}
+        public IList<string> ListNames(){return DelayedNames??Files.Keys.ToList();}
         public IList<string> ListIfPresent(){return ListNames();}
         public IReminderSnapshotFolder SnapshotFolder(){return Child;}
         public void EnsureFolder(){}
         public string Read(string name){string x;if(!Files.TryGetValue(name,out x))throw new IOException("missing");return x;}
         public void CreateIfAbsent(string name,string body){
             Creates.Add(name); if(BlockCreate)throw new IOException("synthetic interruption");
-            string previous;if(Files.TryGetValue(name,out previous)&&previous!=body)throw new IOException("collision"); Files[name]=body;
+            string previous;if(Files.TryGetValue(name,out previous)&&previous!=body)throw new IOException("collision");
+            if(DelayListAfterCreate&&!Files.ContainsKey(name)){DelayedNames=Files.Keys.ToList();DelayListAfterCreate=false;}
+            Files[name]=body;
         }
         public void Retire(string name){Retired.Add(name);Files.Remove(name);}
     }
@@ -137,12 +140,24 @@ internal static class InboxGoldenProbe
         x.MarkInboxReady();y.MarkInboxReady();x.ActivateInbox();y.Synchronize();x.Synchronize();
         Check(a.CanEditInbox()&&b.CanEditInbox(),"active inbox available");
         string rid="00000000-0000-4000-8000-000000000001", epoch="00000000-0000-4000-8000-000000000011";
-        var doc=Read(a);doc.Reminders.Add(new ReminderItem{Id=rid,Title="Inbox synthetic",Kind="inbox",DueLocal=null,
-            Repeat="once",Active=false,ExplicitlyActive=true,InboxRank="1024",ScheduleEpoch=epoch});
+        var doc=Read(a);doc.Version=2;doc.Reminders.Add(new ReminderItem{Id=rid,Title="Inbox synthetic",Kind="inbox",DueLocal=null,
+            Repeat="once",Active=false,ExplicitlyActive=true,TaskCompleted=false,InboxRank="1024",ScheduleEpoch=epoch});
         a.Save(doc);x.Synchronize();y.Synchronize();
         var remote=Read(b).Reminders.Single(r=>r.Id==rid);
         Check(remote.Kind=="inbox"&&remote.DueLocal==null&&remote.InboxRank=="1024"&&remote.ScheduleEpoch==epoch,"remote inbox data");
-        var pending=Read(a);pending.Reminders.Single(r=>r.Id==rid).Title="Queued local rename";a.Save(pending);
+        var pending=Read(a);pending.Reminders.Single(r=>r.Id==rid).Title="Stale active listing";a.Save(pending);
+        int heldBefore=a.ReadPendingChanges(Int32.MaxValue).Count;
+        Check(heldBefore>0,"pending before stale active listing");
+        root.Child.Retired.Clear();root.Child.DelayListAfterCreate=true;
+        Check(Rejected(()=>x.Synchronize()),"gated exact PUT+GET with stale inventory acknowledged");
+        Check(a.ReadPendingChanges(Int32.MaxValue).Count==heldBefore&&root.Child.Retired.Count==0&&
+            a.LoadSnapshots(a.ReadSyncBinding()).ContainsKey("target"),"gated stale listing consumed receipt/frozen plan or retired predecessor");
+        root.Child.DelayedNames=null;
+        x.Synchronize();y.Synchronize();
+        Check(a.ReadPendingChanges(Int32.MaxValue).Count==0&&
+            Read(b).Reminders.Single(r=>r.Id==rid).Title=="Stale active listing","fresh gated retry did not converge");
+        Console.WriteLine("PASS active gated stale listing holds queue and frozen bytes until verified inventory");
+        pending=Read(a);pending.Reminders.Single(r=>r.Id==rid).Title="Queued local rename";a.Save(pending);
         int pendingBefore=a.ReadPendingChanges(Int32.MaxValue).Count;Check(pendingBefore>0,"pending before stale v2");
         string space=ReminderSyncSpace.Decode(root.Files[ReminderSyncSpace.ObjectName]).SpaceId;
         string staleWriter="late-old-device";

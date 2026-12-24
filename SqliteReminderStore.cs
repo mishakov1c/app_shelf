@@ -3093,6 +3093,8 @@ namespace AppShelf
             Dictionary<string,string> before;
             var marker=CheckInboxGate(folder,data,out before,true,null,!alreadyListed);
             if(marker!=null&&!(marker.Sequence==1&&exact.Version==2&&alreadyListed)&&
+                !(marker.Sequence==2&&alreadyListed&&exact.Version==3&&exact.Gate.Ready&&
+                    exact.Gate.Phase=="prepared"&&exact.Gate.Id==marker.Gate.Id&&marker.Gate.Proof.Contains(name))&&
                 (exact.Version!=3||exact.Gate.Id!=marker.Gate.Id||exact.Gate.Phase!=marker.Gate.Phase))
                 throw new IOException("Frozen snapshot must be reconciled with Inbox gate.");
             if(exact.Version==3&&exact.Gate.Ready&&!alreadyListed&&
@@ -3116,7 +3118,28 @@ namespace AppShelf
             ReminderTransferMetrics.Emit("verify",0);
             if(folder.Read(name)!=body) throw new IOException("Snapshot confirmation failed.");
             Dictionary<string,string> after;
-            CheckInboxGate(folder,data,out after,true);
+            var postMarker=CheckInboxGate(folder,data,out after,true);
+            string listedHead;
+            after.TryGetValue(ReminderSnapshotV2.Hash(data["writer"]),out listedHead);
+            bool listedExact=listedHead==name;
+            if(marker!=null||postMarker!=null)
+            {
+                // A gated publication must be visible in the same verified
+                // inventory before receipts can acknowledge local changes.
+                if(!listedExact||marker==null||postMarker==null||
+                    marker.Sequence!=postMarker.Sequence||marker.Gate.Id!=postMarker.Gate.Id||
+                    marker.Gate.Leader!=postMarker.Gate.Leader)
+                    throw new IOException("Inbox publication inventory changed; retry exact verification.");
+            }
+            else if(!listedExact)
+            {
+                // Existing v2 replicas may list the previous own head despite
+                // exact successful PUT+GET. Preserve the proven receipt but
+                // never retire its predecessor until the listing is fresh.
+                string previous;
+                data.TryGetValue("own",out previous);
+                if(listedHead!=previous) throw new IOException("Unexpected writer head after publication.");
+            }
             string old;
             if(data.TryGetValue("own",out old))
             {
@@ -3129,7 +3152,7 @@ namespace AppShelf
             data.Remove("target"); data.Remove("frozen"); data.Remove("receipts"); data.Remove("inbox.targetAttempted");
             PersistSnapshotState(data,receipts);
             ReminderTransferMetrics.Emit("uploaded",receipts.Count);
-            CleanSnapshot(folder,data);
+            if(listedExact) CleanSnapshot(folder,data);
             return receipts.Count;
         }
 

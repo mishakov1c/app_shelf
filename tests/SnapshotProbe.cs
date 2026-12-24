@@ -575,6 +575,7 @@ internal static class SnapshotProbe
         Edit(b,"right",1);
         Check(x.Synchronize().Uploaded==1,"first writer");
         root.Child.DelayedListing=simultaneous;
+        string deferredRetire=null;
         try
         {
             // A stale listing alone cannot stand in for reading the actual
@@ -583,6 +584,9 @@ internal static class SnapshotProbe
             Check(b.PendingChangeCount()==1,"missing head consumed a pending change");
             root.Child.DelayedReads=previousHeads;
             Check(y.Synchronize().Uploaded==1,"second writer");
+            var acknowledged=b.LoadSnapshots(b.ReadSyncBinding());
+            Check(b.PendingChangeCount()==0&&acknowledged.TryGetValue("retire",out deferredRetire)&&
+                root.Child.Files.ContainsKey(deferredRetire),"legacy delayed listing retired predecessor prematurely");
         }
         finally { root.Child.DelayedListing=null; root.Child.DelayedReads=null; }
         Fails(delegate { new ReminderSyncClient(c,root).Synchronize(); });
@@ -592,7 +596,10 @@ internal static class SnapshotProbe
         Check(resolution.Status=="resolved"&&resolution.Pass.ConflictCount==0,"pending field decision");
         new ReminderSyncClient(c,root).Synchronize();
         Check(Read(c).Reminders.Exists(r=>r.Title=="rightitem-0"),"third peer missed resolution");
-        Console.WriteLine("PASS racing publications, third device waits for author's decision");
+        y.Synchronize();
+        Check(!b.LoadSnapshots(b.ReadSyncBinding()).ContainsKey("retire")&&!root.Child.Files.ContainsKey(deferredRetire),
+            "fresh listing did not finish deferred retirement");
+        Console.WriteLine("PASS racing publications, deferred retirement and third device waits for author's decision");
         MigrationEntryPoints();
         Stress(ReminderSnapshotV2.Decode(a.ReadSyncBinding(),changed,body));
         Migration();
