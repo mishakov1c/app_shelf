@@ -2,8 +2,8 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.40.0.0")]
 [assembly: AssemblyFileVersion("2.40.0.0")]
-[assembly: AssemblyInformationalVersion("2.40.0-beta.1")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.40.0-beta.1")]
+[assembly: AssemblyInformationalVersion("2.40.0")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.40.0")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
     "Антипростой поддерживает локальный компьютер и RDP с выбором клавиши и интервала. Создание групп перенесено в «+ Добавить». AppShelf запоминает состояние уведомлений и показывает оранжевую отметку на значке панели задач, когда уведомления отключены.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",

@@ -7,6 +7,7 @@ on:
       - main
       - release/rem001-editor-stable
       - release/rem001-today-stable
+      - release/appshelf-extra-stable
 
 permissions:
   contents: read
@@ -38,7 +39,8 @@ jobs:
           if ($env:GITHUB_REF -ne 'refs/heads/main') {
             $editor = $env:GITHUB_REF -eq 'refs/heads/release/rem001-editor-stable' -and $version -eq '2.38.0'
             $today = $env:GITHUB_REF -eq 'refs/heads/release/rem001-today-stable' -and $version -eq '2.39.0'
-            if (!$editor -and !$today) { throw 'Non-main staging is restricted to designated coordinated stable drafts.' }
+            $extra = $env:GITHUB_REF -eq 'refs/heads/release/appshelf-extra-stable' -and $version -eq '2.40.0'
+            if (!$editor -and !$today -and !$extra) { throw 'Non-main publication is restricted to designated approved versions.' }
           }
 
           $source = Get-Content -LiteralPath VersionInfo.cs -Raw
@@ -89,6 +91,11 @@ jobs:
           $todayUpgradeVerified = $false
           $todayUiVerified = $false
           $todayBackdropVerified = $false
+          $extraUpgradeVerified = $false
+          $extraAntiIdleVerified = $false
+          $extraMuteVerified = $false
+          $extraTodayVerified = $false
+          if ($env:APP_RELEASE_VERSION -eq '2.40.0' -and $tests.Count -lt 53) { throw 'Missing complete AppShelf regression suite.' }
           if ($env:APP_RELEASE_VERSION -eq '2.39.0') {
             if ($tests.Count -lt 52) { throw 'Missing complete Today stable regression suite.' }
             $env:APPSHELF_TODAY_IMAGES = Join-Path $env:RUNNER_TEMP 'rem001-today-release-stable'
@@ -106,7 +113,7 @@ jobs:
             [void]$process.Start()
             $out = $process.StandardOutput.ReadToEndAsync()
             $err = $process.StandardError.ReadToEndAsync()
-            $timeout = if ($test.Name -eq 'ReminderEditorUpgrade.Tests.ps1' -and $env:APP_RELEASE_VERSION -in @('2.38.0','2.39.0')) { 300000 } else { 180000 }
+            $timeout = if ($test.Name -eq 'ReminderEditorUpgrade.Tests.ps1' -and $env:APP_RELEASE_VERSION -in @('2.38.0','2.39.0','2.40.0')) { 300000 } else { 180000 }
             if (-not $process.WaitForExit($timeout)) {
               $process.Kill()
               $process.WaitForExit()
@@ -143,7 +150,30 @@ jobs:
               }
               $todayBackdropVerified = $true
             }
+            if ($env:APP_RELEASE_VERSION -eq '2.40.0' -and $test.Name -eq 'ReminderEditorUpgrade.Tests.ps1') {
+              foreach ($prior in @('2.39.0','2.40.0-beta.1')) {
+                if (!$out.Result.Contains("PASS actual startup $prior") -or !$out.Result.Contains("PASS exact Today upgrade published $prior -> candidate 2.40.0")) { throw "Missing extra stable upgrade gate from $prior" }
+              }
+              if (!$out.Result.Contains('PASS actual startup 2.40.0')) { throw 'Candidate did not start on upgraded profile.' }
+              $extraUpgradeVerified = $true
+            }
+            if ($env:APP_RELEASE_VERSION -eq '2.40.0' -and $test.Name -eq 'AntiIdleGroup.Tests.ps1') {
+              if (!$out.Result.Contains('PASS antiidle and add-group regression')) { throw 'Missing antiidle and add-group gate.' }
+              $extraAntiIdleVerified = $true
+            }
+            if ($env:APP_RELEASE_VERSION -eq '2.40.0' -and $test.Name -eq 'StartupSound.Tests.ps1') {
+              if (!$out.Result.Contains('PASS persistent mute and taskbar overlay across restart without suppressed backlog replay')) { throw 'Missing persistent mute and overlay gate.' }
+              $extraMuteVerified = $true
+            }
+            if ($env:APP_RELEASE_VERSION -eq '2.40.0' -and $test.Name -eq 'ReminderPanelAudit.Tests.ps1') {
+              if (!$out.Result.Contains('Independent audit passed=79; failed=0')) { throw 'Missing 79 successful Today UI checks.' }
+              $extraTodayVerified = $true
+            }
             Write-Host "PASS $($test.Name)"
+          }
+          if ($env:APP_RELEASE_VERSION -eq '2.40.0') {
+            if (!$extraUpgradeVerified -or !$extraAntiIdleVerified -or !$extraMuteVerified -or !$extraTodayVerified) { throw 'Missing extra stable gates.' }
+            Write-Host "PASS complete extra stable suite: $($tests.Count) regression files, 79 UI scenarios, both pinned upgrades."
           }
           if ($env:APP_RELEASE_VERSION -eq '2.39.0' -and (!$todayUpgradeVerified -or !$todayUiVerified -or !$todayBackdropVerified)) {
             throw 'Missing Today stable upgrade, UI or backdrop contract gate.'
@@ -183,7 +213,7 @@ jobs:
         shell: pwsh
         run: |
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          if ($env:APP_RELEASE_VERSION -eq '2.39.0') {
+          if ($env:APP_RELEASE_VERSION -in @('2.39.0','2.40.0')) {
             & $exe -NoProfile -STA -File tests/ManualReleaseNetwork.Tests.ps1 -Run -VerifyInstalledPlugins
           } else {
             & $exe -NoProfile -STA -File tests/ManualReleaseNetwork.Tests.ps1 -Run

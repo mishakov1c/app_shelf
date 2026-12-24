@@ -61,12 +61,20 @@ internal static class ReminderEditorUpgradeProbe
         Check(safe && warning == null, "Profile settings failed to load");
         return config;
     }
-    private static string Snapshot(string folder, bool customShortcuts)
+    private static string Snapshot(string folder, bool customShortcuts, bool expectExtraSettings)
     {
         var config = ReadSettings();
         Check(config.WeatherCity == "Synthetic reminder editor upgrade" &&
             config.CheckBetaUpdates && !config.ShowWeather && config.RemindersSoundEnabled == false,
             "Existing local settings changed");
+        if (expectExtraSettings)
+        {
+            Check((bool?)typeof(AppConfig).GetField("NotificationsMuted", All).GetValue(config) == true &&
+                (string)typeof(AppConfig).GetField("AntiIdleScope", All).GetValue(config) == "both" &&
+                (int)typeof(AppConfig).GetField("AntiIdleKey", All).GetValue(config) == 19 &&
+                (int)typeof(AppConfig).GetField("AntiIdleSeconds", All).GetValue(config) == 120 && !config.RdpKeepAwake,
+                "Existing mute or antiidle settings changed (native input stays disabled)");
+        }
         FieldInfo shortcuts = typeof(AppConfig).GetField("ReminderQuickTimes", All);
         if (customShortcuts)
         {
@@ -118,7 +126,8 @@ internal static class ReminderEditorUpgradeProbe
         try
         {
             string phase = args[0], folder = args[1], capture = args[2];
-            bool customShortcuts = args[3] == "2.38.0-beta.1" || args[3] == "2.38.0" || args[3] == "2.39.0-beta.1" || args[3] == "2.39.0-beta.2" || args[3] == "2.39.0";
+            bool customShortcuts = args[3] == "2.38.0-beta.1" || args[3] == "2.38.0" || args[3] == "2.39.0-beta.1" || args[3] == "2.39.0-beta.2" || args[3] == "2.39.0" || args[3] == "2.40.0-beta.1";
+            bool expectExtraSettings = args[3] == "2.40.0-beta.1";
             Invoke(typeof(ConfigStore), null, "UseDataDirectory", folder);
             Type backendType = Product("SqliteProfileReminderStore");
             object backend = Invoke(backendType, null, "ForStartup", folder);
@@ -147,6 +156,15 @@ internal static class ReminderEditorUpgradeProbe
                     custom.SetValue(first, 0);
                     custom.SetValue(second, 1);
                     field.SetValue(config, custom);
+                    ConfigStore.Save(config);
+                }
+                if (expectExtraSettings)
+                {
+                    var config = ReadSettings();
+                    typeof(AppConfig).GetField("NotificationsMuted", All).SetValue(config, (bool?)true);
+                    typeof(AppConfig).GetField("AntiIdleScope", All).SetValue(config, "both");
+                    typeof(AppConfig).GetField("AntiIdleKey", All).SetValue(config, 19);
+                    typeof(AppConfig).GetField("AntiIdleSeconds", All).SetValue(config, 120);
                     ConfigStore.Save(config);
                 }
                 var doc = Load();
@@ -179,12 +197,12 @@ internal static class ReminderEditorUpgradeProbe
                 cloud.GetField("Username", All).SetValue(settings, "synthetic");
                 cloud.GetField("ProtectedPassword", All).SetValue(settings, Invoke(Product("ReminderSyncSecret"), null, "Protect", "synthetic-only"));
                 Invoke(cloud, settings, "Save");
-                Snapshot(folder, customShortcuts);
+                Snapshot(folder, customShortcuts, expectExtraSettings);
             }
             else if (phase == "capture")
-                File.WriteAllText(capture, Snapshot(folder, customShortcuts));
+                File.WriteAllText(capture, Snapshot(folder, customShortcuts, expectExtraSettings));
             else if (phase == "verify")
-                Check(File.ReadAllText(capture) == Snapshot(folder, customShortcuts), "Upgrade modified reminders, pending immutable records or cloud settings");
+                Check(File.ReadAllText(capture) == Snapshot(folder, customShortcuts, expectExtraSettings), "Upgrade modified reminders, pending immutable records or cloud settings");
             else throw new ArgumentException("Unexpected phase");
             Console.WriteLine("PASS exact reminder editor upgrade " + phase);
             return 0;
