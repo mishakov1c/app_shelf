@@ -44,7 +44,7 @@ function Field($value,[string]$name) {
     return $value.GetType().GetField($name,$instanceFlags).GetValue($value)
 }
 if ((Call 'InstalledVersionText' @()) -ne $ExpectedInstalled) { throw 'Updater did not identify its published version.' }
-$target='2.40.0-beta.1'
+$target='2.40.1-beta.1'
 $found=$null
 for ($attempt=1; $attempt -le 6; $attempt++) {
     $stable=Call 'CheckManually' @($false)
