@@ -1,4 +1,4 @@
-﻿// Windows RDP idle prevention and read-only legacy network settings validation.
+﻿// Windows idle prevention and read-only legacy network settings validation.
 using System;
 using System.Drawing;
 using System.IO;
@@ -8,52 +8,201 @@ using System.Runtime.InteropServices;
 
 namespace AppShelf
 {
+    // A user-selected keep-awake feature, not a policy override. Native input
+    // is allowed only for an active, unlocked default interactive desktop.
     internal static class RdpKeepAwake
     {
-        private const int SmRemoteSession = 0x1000;
-        private const byte VkF15 = 0x7E;
-        private const uint KeyEventFKeyUp = 0x0002;
+        internal const int DefaultKey = 15;
+        internal const int DefaultSeconds = 50;
+        internal static readonly int[] AllowedSeconds = { 15, 30, 50, 60, 120, 300, 600 };
+        private const int WtsConnectState = 8, WtsClientProtocolType = 16;
+        private const int WtsCurrentSession = -1;
+        private const int WtsActive = 0;
+        private const ushort LocalProtocol = 0, RdpProtocol = 2;
+        private const uint DesktopReadObjects = 1, KeyEventFKeyUp = 2;
+        private const int UoiName = 2;
+
+        internal static string NormalizeScope(string scope)
+        {
+            // Old profiles have only rdpKeepAwake. Never expand their scope.
+            return scope == "local" || scope == "both" ? scope : "rdp";
+        }
+
+        internal static int NormalizeKey(int key)
+        {
+            return key >= 13 && key <= 24 ? key : DefaultKey;
+        }
+
+        internal static int NormalizeSeconds(int seconds)
+        {
+            return Array.IndexOf(AllowedSeconds, seconds) >= 0 ? seconds : DefaultSeconds;
+        }
+
+        internal static bool ScopeAllows(string scope, bool remote)
+        {
+            scope = NormalizeScope(scope);
+            return scope == "both" || (remote ? scope == "rdp" : scope == "local");
+        }
+
+        // Pure and injectable so tests never send system-wide input. Reset on
+        // configuration changes, and throttle attempts even if Windows ignores
+        // the synthetic key and GetLastInputInfo does not advance.
+        internal sealed class Gate
+        {
+            private uint lastAttempt;
+            internal Gate(uint now) { Reset(now); }
+            internal void Reset(uint now) { lastAttempt = now; }
+
+            internal bool TryPulse(bool enabled, string scope, int key, int seconds,
+                bool remote, bool permitted, uint lastInput, uint now, Action<byte> send)
+            {
+                uint interval = (uint)(NormalizeSeconds(seconds) * 1000);
+                if (!enabled || !permitted || !ScopeAllows(scope, remote) || send == null ||
+                    unchecked(now - lastInput) < interval || unchecked(now - lastAttempt) < interval)
+                    return false;
+                lastAttempt = now;
+                send((byte)(0x70 + NormalizeKey(key) - 1));
+                return true;
+            }
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct LastInputInfo
         {
-            public uint CbSize;
-            public uint DwTime;
+            public uint CbSize, DwTime;
         }
 
-        [DllImport("user32.dll")]
-        private static extern int GetSystemMetrics(int index);
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetLastInputInfo(ref LastInputInfo input);
         [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int virtualKey);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint desiredAccess);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetUserObjectInformation(IntPtr handle, int index,
+            System.Text.StringBuilder info, uint length, out uint needed);
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CloseDesktop(IntPtr desktop);
+        [DllImport("user32.dll")]
         private static extern void keybd_event(byte virtualKey, byte scan, uint flags, UIntPtr extra);
+        [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool WTSQuerySessionInformation(IntPtr server, int session, int infoClass,
+            out IntPtr buffer, out uint bytes);
+        [DllImport("wtsapi32.dll")]
+        private static extern void WTSFreeMemory(IntPtr buffer);
 
-        public static bool IsRemoteSession()
+        private static bool TryReadSessionValue(int infoClass, int length, out int value)
         {
-            // SESSIONNAME also detects RDP sessions in older Windows deployments.
-            string name = Environment.GetEnvironmentVariable("SESSIONNAME") ?? "";
-            return name.StartsWith("RDP-", StringComparison.OrdinalIgnoreCase) ||
-                   GetSystemMetrics(SmRemoteSession) != 0;
+            value = 0;
+            IntPtr buffer = IntPtr.Zero;
+            uint bytes;
+            try
+            {
+                if (!WTSQuerySessionInformation(IntPtr.Zero, WtsCurrentSession, infoClass, out buffer, out bytes)
+                    || buffer == IntPtr.Zero || bytes < length) return false;
+                value = length == 2 ? (ushort)Marshal.ReadInt16(buffer) : Marshal.ReadInt32(buffer);
+                return true;
+            }
+            finally { if (buffer != IntPtr.Zero) WTSFreeMemory(buffer); }
         }
 
-        public static void KeepSessionActiveIfIdle()
+        internal static bool TryGetSession(out bool remote)
         {
-            // Never send simulated input to a local interactive session.
-            if (!IsRemoteSession()) return;
+            remote = false;
+            int state, protocol;
+            if (!Environment.UserInteractive ||
+                !TryReadSessionValue(WtsConnectState, 4, out state) || state != WtsActive ||
+                !TryReadSessionValue(WtsClientProtocolType, 2, out protocol) ||
+                (protocol != LocalProtocol && protocol != RdpProtocol)) return false;
+            remote = protocol == RdpProtocol;
+            return true;
+        }
+
+        private static bool IsDefaultInputDesktop()
+        {
+            IntPtr desktop = OpenInputDesktop(0, false, DesktopReadObjects);
+            if (desktop == IntPtr.Zero) return false;
+            try
+            {
+                System.Text.StringBuilder name = new System.Text.StringBuilder(128);
+                uint needed;
+                return GetUserObjectInformation(desktop, UoiName, name, (uint)(name.Capacity * 2), out needed)
+                    && String.Equals(name.ToString(), "Default", StringComparison.OrdinalIgnoreCase);
+            }
+            finally { CloseDesktop(desktop); }
+        }
+
+        private static bool PositivePolicyValue(string path, string name)
+        {
+            object value = Microsoft.Win32.Registry.GetValue(path, name, null);
+            if (value == null) return false;
+            long numeric;
+            return !Int64.TryParse(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture), out numeric)
+                || numeric > 0;
+        }
+
+        private static bool HasEnforcedIdlePolicy(bool remote)
+        {
+            // Do not use generated input to defeat an administrator's
+            // explicit inactivity lock/disconnect settings. Read only.
+            const string machine = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
+            const string rdpMachine = @"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services";
+            const string rdpUser = @"HKEY_CURRENT_USER\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services";
+            const string saver = @"HKEY_CURRENT_USER\SOFTWARE\Policies\Microsoft\Windows\Control Panel\Desktop";
+            return PositivePolicyValue(machine, "InactivityTimeoutSecs") ||
+                (remote && (PositivePolicyValue(rdpMachine, "MaxIdleTime") || PositivePolicyValue(rdpUser, "MaxIdleTime"))) ||
+                (PositivePolicyValue(saver, "ScreenSaveActive") &&
+                 PositivePolicyValue(saver, "ScreenSaverIsSecure") &&
+                 PositivePolicyValue(saver, "ScreenSaveTimeOut"));
+        }
+
+        internal static bool IsEligibleDesktop(bool remote)
+        {
+            return !HasEnforcedIdlePolicy(remote) && IsDefaultInputDesktop();
+        }
+
+        private static bool CanSendKey(bool remote, int key)
+        {
+            bool currentRemote;
+            if (!TryGetSession(out currentRemote) || currentRemote != remote ||
+                !IsEligibleDesktop(remote) || GetForegroundWindow() == IntPtr.Zero)
+                return false;
+            int virtualKey = 0x70 + NormalizeKey(key) - 1;
+            foreach (int held in new int[] { 0x10, 0x11, 0x12, 0x5B, 0x5C, virtualKey })
+                if ((GetAsyncKeyState(held) & 0x8000) != 0) return false;
+            return true;
+        }
+
+        internal static void KeepSessionActiveIfIdle(AppConfig config, Gate gate)
+        {
+            if (!config.RdpKeepAwake || gate == null) return;
             LastInputInfo input = new LastInputInfo();
             input.CbSize = (uint)Marshal.SizeOf(typeof(LastInputInfo));
             if (!GetLastInputInfo(ref input)) return;
-            uint elapsed = unchecked((uint)Environment.TickCount - input.DwTime);
-            if (elapsed < 40000) return;
-
-            // A rarely-used virtual key: down/up, no text typed or mouse movement.
-            // A server policy may still disconnect; Windows can ignore synthetic input.
-            keybd_event(VkF15, 0, 0, UIntPtr.Zero);
-            keybd_event(VkF15, 0, KeyEventFKeyUp, UIntPtr.Zero);
+            uint now = unchecked((uint)Environment.TickCount);
+            if (unchecked(now - input.DwTime) < (uint)(NormalizeSeconds(config.AntiIdleSeconds) * 1000)) return;
+            bool remote;
+            if (!TryGetSession(out remote) || !ScopeAllows(config.AntiIdleScope, remote) ||
+                !CanSendKey(remote, config.AntiIdleKey)) return;
+            gate.TryPulse(true, config.AntiIdleScope, config.AntiIdleKey, config.AntiIdleSeconds,
+                remote, true, input.DwTime, now, delegate(byte virtualKey)
+                {
+                    // Recheck immediately before touching input; no focus
+                    // changes, keyboard shortcuts or system settings edits.
+                    if (!CanSendKey(remote, config.AntiIdleKey)) return;
+                    if (!GetLastInputInfo(ref input) || unchecked((uint)Environment.TickCount - input.DwTime) <
+                        (uint)(NormalizeSeconds(config.AntiIdleSeconds) * 1000)) return;
+                    keybd_event(virtualKey, 0, 0, UIntPtr.Zero);
+                    keybd_event(virtualKey, 0, KeyEventFKeyUp, UIntPtr.Zero);
+                });
         }
     }
-
     // Pure validation for the one-time transfer of historical apps.json fields.
     internal static class LegacyNetworkTargets
     {

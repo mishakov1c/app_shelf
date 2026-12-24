@@ -45,8 +45,8 @@ try {
             $settings = '(?s)(private void ShowSettings\(\).*?)bool\? savedSettings = dialog.ShowDialog\(\);'
             if ([regex]::Matches($text, $settings).Count -ne 1) { throw 'Settings boundary missing.' }
             $text = [regex]::Replace($text, $settings, '$1bool? savedSettings = Package6Tests.Settings(dialog);')
-            $rdpConfirm = 'ConfirmCompactAction\((?:this|dialog), UiLanguage\.T\("[^"]+", "RDP keep-awake"\), "monitor-check",.*?UiLanguage\.T\("[^"]+", "Enable"\)\)'
-            if ([regex]::Matches($text, $rdpConfirm, 'Singleline').Count -ne 2) { throw 'RDP confirmation boundaries missing.' }
+            $rdpConfirm = 'ConfirmCompactAction\((?:this|dialog), UiLanguage\.T\("[^"]+", "Keep awake"\), "monitor-check",.*?UiLanguage\.T\("[^"]+", "Enable"\)\)'
+            if ([regex]::Matches($text, $rdpConfirm, 'Singleline').Count -ne 1) { throw 'AntiIdle confirmation boundary missing.' }
             $text = [regex]::Replace($text, $rdpConfirm, '(Package6Tests.ConfirmRdp() == MessageBoxResult.Yes)', 'Singleline')
         }
         if ($file -eq 'PluginWidgetView.cs') {
@@ -3341,7 +3341,8 @@ public static class Package6Tests
                 MenuItem tools = Menu(menu, "Инструменты");
                 Assert(quick.Icon != null && tools.Icon != null &&
                     Menu(menu, "Напоминания").Icon != null &&
-                    Menu(menu, "Создать группу").Icon != null &&
+                    Menu(AddMenu, "Создать группу").Icon != null &&
+                    !Controls<MenuItem>(menu).Exists(m => Convert.ToString(m.Header) == "Создать группу") &&
                     Menu(menu, "Настройки…").Icon != null && Menu(menu, "О программе").Icon != null,
                     "Menu icons missing");
                 Assert(!Controls<MenuItem>(quick).Exists(m => Convert.ToString(m.Header) == "Нижняя панель") &&
@@ -3354,7 +3355,7 @@ public static class Package6Tests
                     Menu(quick, "Поверх остальных окон").IsCheckable, "Quick switches missing");
                 Assert(Menu(tools, "Открыть папку «Пуск»") != null &&
                     Menu(tools, "Экспорт / импорт данных…") != null &&
-                    Menu(tools, "RDP-антипростой").IsCheckable, "Tool entries missing");
+                    Menu(tools, "Антипростой").IsCheckable, "Tool entries missing");
                 Call(w, "SetAppSounds", false);
                 Assert(Live(w).SoundsEnabled == false && Load().SoundsEnabled == false,
                     "Sound toggle not saved");
@@ -3486,7 +3487,7 @@ public static class Package6Tests
         });
         Case("RDP confirmation, rollback and both settings entry points", delegate {
             Seed("normal", 1); MainWindow w = Open(); try {
-                MenuItem tools = Menu(Tools(w), "Инструменты"), rdp = Menu(tools, "RDP-антипростой");
+                MenuItem tools = Menu(Tools(w), "Инструменты"), rdp = Menu(tools, "Антипростой");
                 int confirmations = rdpConfirmations;
                 rdpAnswer = MessageBoxResult.No; rdp.IsChecked = true; Click(rdp);
                 Assert(rdpConfirmations == confirmations + 1 && !rdp.IsChecked && !Live(w).RdpKeepAwake,
@@ -3500,19 +3501,66 @@ public static class Package6Tests
                 rdp.IsChecked = true; Click(rdp);
                 Assert(rdp.IsChecked && Load().RdpKeepAwake, "Confirmed RDP enable not saved");
                 settings = delegate(Window d) {
-                    Assert(Check(d, "Не давать простаивать").IsChecked == true, "Full settings stale after quick RDP change");
-                    Check(d, "Не давать простаивать").IsChecked = false;
+                    Assert(Check(d, "Включить антипростой").IsChecked == true, "Full settings stale after quick RDP change");
+                    Check(d, "Включить антипростой").IsChecked = false;
                     Click(ButtonNamed(d, "Сохранить"));
                 };
                 Call(w, "ShowSettings"); OpenMenu(tools);
                 Assert(!rdp.IsChecked && !Load().RdpKeepAwake, "Quick RDP state stale after full save");
                 confirmations = rdpConfirmations; rdpAnswer = MessageBoxResult.No;
                 settings = delegate(Window d) {
-                    Check(d, "Не давать простаивать").IsChecked = true; Click(ButtonNamed(d, "Сохранить"));
+                    Check(d, "Включить антипростой").IsChecked = true; Click(ButtonNamed(d, "Сохранить"));
                 };
                 Call(w, "ShowSettings");
                 Assert(rdpConfirmations == confirmations + 1 && !Load().RdpKeepAwake,
                     "Full settings bypass RDP confirmation");
+            } finally { w.Close(); }
+        });
+        Case("AntiIdle scope, F13-F24 choices, interval and declined expansion/changes", delegate {
+            Seed("normal", 1); MainWindow w = Open(); try {
+                rdpAnswer = MessageBoxResult.Yes;
+                int confirmations = rdpConfirmations;
+                settings = delegate(Window d) {
+                    ComboBox scope = Controls<ComboBox>(d).Find(c => Object.Equals(c.Tag, "AntiIdleScope"));
+                    ComboBox keys = Controls<ComboBox>(d).Find(c => Object.Equals(c.Tag, "AntiIdleKey"));
+                    ComboBox interval = Controls<ComboBox>(d).Find(c => Object.Equals(c.Tag, "AntiIdleSeconds"));
+                    Assert(scope != null && keys != null && interval != null && scope.Items.Count == 3 &&
+                        keys.Items.Count == 12 && interval.Items.Count == RdpKeepAwake.AllowedSeconds.Length,
+                        "AntiIdle options missing");
+                    Assert(Object.Equals(((ComboBoxItem)scope.SelectedItem).Tag, "rdp") &&
+                        Object.Equals(((ComboBoxItem)keys.SelectedItem).Tag, 15) &&
+                        Object.Equals(((ComboBoxItem)interval.SelectedItem).Tag, 50), "Old-profile defaults incorrect");
+                    scope.SelectedIndex = 2; keys.SelectedIndex = 11; interval.SelectedIndex = 4;
+                    Check(d, "Включить антипростой").IsChecked = true;
+                    Click(ButtonNamed(d, "Сохранить"));
+                };
+                Call(w, "ShowSettings");
+                AppConfig confirmed = Load();
+                Assert(rdpConfirmations == confirmations + 1 && confirmed.RdpKeepAwake && confirmed.AntiIdleScope == "both" &&
+                    confirmed.AntiIdleKey == 24 && confirmed.AntiIdleSeconds == 120, "Settings did not persist explicit choice");
+                confirmations = rdpConfirmations; rdpAnswer = MessageBoxResult.No;
+                settings = delegate(Window d) {
+                    ComboBox scope = Controls<ComboBox>(d).Find(c => Object.Equals(c.Tag, "AntiIdleScope"));
+                    ComboBox keys = Controls<ComboBox>(d).Find(c => Object.Equals(c.Tag, "AntiIdleKey"));
+                    ComboBox interval = Controls<ComboBox>(d).Find(c => Object.Equals(c.Tag, "AntiIdleSeconds"));
+                    Assert(Object.Equals(((ComboBoxItem)scope.SelectedItem).Tag, "both") &&
+                        Object.Equals(((ComboBoxItem)keys.SelectedItem).Tag, 24) &&
+                        Object.Equals(((ComboBoxItem)interval.SelectedItem).Tag, 120), "Saved options lost on reopen");
+                    scope.SelectedIndex = 1; keys.SelectedIndex = 0; interval.SelectedIndex = 1;
+                    Click(ButtonNamed(d, "Сохранить"));
+                };
+                Call(w, "ShowSettings");
+                AppConfig declined = Load();
+                Assert(rdpConfirmations == confirmations + 1 && declined.RdpKeepAwake &&
+                    declined.AntiIdleScope == "both" && declined.AntiIdleKey == 24 && declined.AntiIdleSeconds == 120,
+                    "Declining an AntiIdle change did not preserve prior options");
+                settings = delegate(Window d) {
+                    Controls<ComboBox>(d).Find(c => Object.Equals(c.Tag, "AntiIdleScope")).SelectedIndex = 0;
+                    Click(ButtonNamed(d, "Отмена"));
+                };
+                Call(w, "ShowSettings");
+                Assert(Load().AntiIdleScope == "both" && rdpConfirmations == confirmations + 1,
+                    "Cancel persisted AntiIdle draft");
             } finally { w.Close(); }
         });
         Case("closing module windows preserves running timers and background services", delegate {
@@ -4321,7 +4369,7 @@ public static class Package6Tests
                         Body(d, "appearance-panel").Visibility == Visibility.Visible,
                         "Reopen ignored the saved Bottom panel subsection");
                     Assert(Controls<CheckBox>(Body(d, "appearance-tiles")).Contains(Check(d, "Группировка приложений")) &&
-                        Controls<CheckBox>(Body(d, "windows")).Contains(Check(d, "Не давать простаивать")) &&
+                        Controls<CheckBox>(Body(d, "windows")).Contains(Check(d, "Включить антипростой")) &&
                         Controls<Button>(Body(d, "collections")).Contains(ButtonNamed(d, "Управление плагинами…")) &&
                         Controls<CheckBox>(Body(d, "weather")).Contains(Check(d, "Показывать погоду")) &&
                         Controls<CheckBox>(Body(d, "time")).Contains(Check(d, "Включить звуки")) &&

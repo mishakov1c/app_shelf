@@ -1874,6 +1874,14 @@ namespace AppShelf
         [DataMember(Name = "rdpKeepAwake", EmitDefaultValue = false)]
         public bool RdpKeepAwake;
 
+        // Missing/invalid scope is deliberately RDP-only for old profiles.
+        [DataMember(Name = "antiIdleScope", EmitDefaultValue = false)]
+        public string AntiIdleScope;
+        [DataMember(Name = "antiIdleKey", EmitDefaultValue = false)]
+        public int AntiIdleKey;
+        [DataMember(Name = "antiIdleSeconds", EmitDefaultValue = false)]
+        public int AntiIdleSeconds;
+
         // Logical WPF window coordinates in DIPs, not physical pixels.
         // Separately tracked from tile positions; omitted in older configs.
         [DataMember(Name = "windowPlacementSaved", EmitDefaultValue = false)]
@@ -4315,6 +4323,8 @@ namespace AppShelf
         private FrameworkElement _countdownDurationPicker;
         private WrapPanel _countdownPresets;
         private DispatcherTimer _rdpTimer;
+        private readonly RdpKeepAwake.Gate _antiIdleGate =
+            new RdpKeepAwake.Gate(unchecked((uint)Environment.TickCount));
         private bool _pomodoroRunning;
         private bool _pomodoroPaused;
         private int _pomodoroPhase; // 0 = work, 1 = short break, 2 = long break
@@ -4838,8 +4848,9 @@ namespace AppShelf
             addContent.Children.Add(plusIcon);
             addContent.Children.Add(addLabel);
             add.Content = addContent;
-            add.ToolTip = UiLanguage.T("Добавить приложение, сайт или виджет (Ctrl+O — выбрать файл)", "Add an app, website or widget (Ctrl+O — choose a file)");
+            add.ToolTip = UiLanguage.T("Добавить приложение, сайт, папку, группу или виджет (Ctrl+O — выбрать файл)", "Add an app, website, folder, group or widget (Ctrl+O — choose a file)");
             ContextMenu addMenu = new ContextMenu();
+            addMenu.Name = "MainAddMenu";
             MenuItem addProgram = new MenuItem { Header = UiLanguage.T("Приложение или ярлык…", "Application or shortcut…"), Icon = FluentUi.MenuGlyph("app-window") };
             addProgram.Click += delegate { AddFromDialog(); };
             addMenu.Items.Add(addProgram);
@@ -4849,6 +4860,14 @@ namespace AppShelf
             MenuItem addFolder = new MenuItem { Header = UiLanguage.T("Папку…", "Folder…"), Icon = FluentUi.MenuGlyph("folder") };
             addFolder.Click += delegate { AddFolderFromDialog(); };
             addMenu.Items.Add(addFolder);
+            addMenu.Items.Add(new Separator());
+            _newGroupMenuItem = new MenuItem
+            {
+                Name = "CreateGroupMenuItem", Header = UiLanguage.T("Создать группу", "Create group"), Icon = FluentUi.MenuGlyph("folder-plus"),
+                IsEnabled = _config.GroupingEnabled
+            };
+            _newGroupMenuItem.Click += delegate { CreateGroup(); };
+            addMenu.Items.Add(_newGroupMenuItem);
             addMenu.Items.Add(new Separator());
             MenuItem addBuiltIn = new MenuItem { Header = UiLanguage.T("Встроенный виджет", "Built-in widget"), Icon = FluentUi.MenuGlyph("layout-grid") };
             MenuItem addWeather = new MenuItem { Header = UiLanguage.T("Погода", "Weather"), Icon = FluentUi.MenuGlyph("cloud-sun") };
@@ -4874,6 +4893,7 @@ namespace AppShelf
             addMenu.Items.Add(addWidget);
             addMenu.Opened += delegate
             {
+                _newGroupMenuItem.IsEnabled = _config.GroupingEnabled;
                 addBuiltIn.IsEnabled = addWidget.IsEnabled = _canSave && WidgetsInFreeLayout();
                 addWeather.IsEnabled = addBuiltIn.IsEnabled && _pluginWidgets.CanAddCore(CoreWidgetSource.Weather);
                 addWeather.IsChecked = _pluginWidgets.Contains(CoreWidgetSource.Id, CoreWidgetSource.Weather);
@@ -5008,6 +5028,7 @@ namespace AppShelf
             commandRow.Children.Add(rightCommands);
 
             ContextMenu tools = new ContextMenu();
+            tools.Name = "MainToolsMenu";
             AddFloatingViewCommands(tools);
             tools.Items.Add(new Separator());
             MenuItem reminders = new MenuItem { Header = UiLanguage.T("Напоминания", "Reminders"), Icon = FluentUi.MenuGlyph("list-checks") };
@@ -5039,13 +5060,7 @@ namespace AppShelf
             pluginManager.Click += delegate { ShowPluginManager(this); };
             tools.Items.Add(pluginManager);
             tools.Items.Add(new Separator());
-            _newGroupMenuItem = new MenuItem
-            {
-                Header = UiLanguage.T("Создать группу", "Create group"), Icon = FluentUi.MenuGlyph("folder-plus"),
-                IsEnabled = _config.GroupingEnabled
-            };
-            _newGroupMenuItem.Click += delegate { CreateGroup(); };
-            tools.Items.Add(_newGroupMenuItem);
+
             MenuItem gallery = new MenuItem
             {
                 Header = UiLanguage.T("Выбрать фон…", "Choose background…"), Icon = FluentUi.MenuGlyph("image")
@@ -5150,7 +5165,7 @@ namespace AppShelf
             MenuItem backup = new MenuItem { Header = UiLanguage.T("Экспорт / импорт данных…", "Export / import data…"), Icon = FluentUi.MenuGlyph("archive") };
             backup.Click += delegate { ShowBackupMenuWindow(); };
             utilities.Items.Add(backup);
-            MenuItem rdpTool = new MenuItem { Header = UiLanguage.T("RDP-антипростой", "Keep RDP active"), IsCheckable = true, Icon = FluentUi.MenuGlyph("monitor-check") };
+            MenuItem rdpTool = new MenuItem { Header = UiLanguage.T("Антипростой", "Keep awake"), IsCheckable = true, Icon = FluentUi.MenuGlyph("monitor-check") };
             rdpTool.Click += delegate { SetRdpKeepAwake(rdpTool.IsChecked); rdpTool.IsChecked = _config.RdpKeepAwake; };
             utilities.Items.Add(rdpTool);
             utilities.SubmenuOpened += delegate { rdpTool.IsChecked = _config.RdpKeepAwake; };
@@ -5223,7 +5238,7 @@ namespace AppShelf
             _pomodoro = Text(UiLanguage.T("Помодоро: 25:00", "Pomodoro: 25:00"), 12, WhiteBrush);
             _countdownText = Text(UiLanguage.T("Таймер: 00:05:00", "Timer: 00:05:00"), 12, WhiteBrush);
             _timersText = Text(UiLanguage.T("Таймеры", "Timers"), 12, WhiteBrush);
-            _rdpStatus = Text(UiLanguage.T("RDP: проверяем…", "RDP: checking…"), 12, MutedBrush);
+            _rdpStatus = Text(UiLanguage.T("Антипростой: проверяем…", "Keep awake: checking…"), 12, MutedBrush);
             _weatherChip = FluentUi.Chip(_weather, FluentUi.Amber, true);
             _pomodoroChip = FluentUi.Chip(_pomodoro, FluentUi.Green, true);
             _countdownChip = FluentUi.Chip(_countdownText, FluentUi.Amber, true);
@@ -5233,7 +5248,7 @@ namespace AppShelf
             _pomodoroChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("pomodoro"); };
             _countdownChip.ToolTip = UiLanguage.T("Нажми, чтобы открыть обычный таймер.", "Click to open the countdown timer.");
             _countdownChip.MouseLeftButtonUp += delegate { ToggleBottomModuleWindow("countdown"); };
-            _rdpChip.ToolTip = UiLanguage.T("Режим антипростоя RDP. Нажми, чтобы открыть настройки.", "RDP keep-awake. Click to open settings.");
+            _rdpChip.ToolTip = UiLanguage.T("Антипростой. Нажми, чтобы открыть настройки.", "Keep awake. Click to open settings.");
             _rdpChip.MouseLeftButtonUp += delegate { ShowSettingsSection("windows"); };
             _weatherChip.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("ToolTip")
             {
@@ -5987,9 +6002,9 @@ namespace AppShelf
             _pomodoroTimer.Tick += delegate { TickPomodoro(); };
             _pomodoroTimer.Start();
             UpdateCountdownAvailability();
-            _rdpTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(50) };
+            _rdpTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _rdpTimer.Tick += delegate { TickRdpKeepAwake(); };
-            _rdpTimer.Start();
+            ResetAntiIdleTimer();
             StartReminderTimer();
             UpdatePomodoroUi();
             UpdateCountdownUi();
@@ -6401,7 +6416,7 @@ namespace AppShelf
                 case "timers": return UiLanguage.T("Таймеры", "Timers");
                 case "pomodoro": return UiLanguage.T("Помодоро", "Pomodoro");
                 case "countdown": return UiLanguage.T("Таймер", "Timer");
-                case "rdp": return "RDP";
+                case "rdp": return UiLanguage.T("Антипростой", "Keep awake");
                 default: return UiLanguage.T("Напоминания", "Reminders");
             }
         }
@@ -9515,13 +9530,14 @@ namespace AppShelf
         {
             if (!_canSave) { ShowSaveDisabled(); return; }
             if (enabled == _config.RdpKeepAwake) return;
-            if (enabled && !ConfirmCompactAction(this, UiLanguage.T("Антипростой RDP", "RDP keep-awake"), "monitor-check",
-                UiLanguage.T("AppShelf будет отправлять F15 при бездействии только внутри RDP-сеанса. Это не отменяет серверные политики.",
-                    "AppShelf sends F15 during inactivity only within an RDP session. This does not override server policies."),
-                UiLanguage.T("Включить", "Enable"))) return;
+            if (enabled && !ConfirmAntiIdle(_config.AntiIdleScope, _config.AntiIdleKey, _config.AntiIdleSeconds)) return;
             AppConfig pending = _config.Copy();
             pending.RdpKeepAwake = enabled;
-            if (SaveConfigChanges(pending)) UpdateRdpStatus();
+            if (SaveConfigChanges(pending))
+            {
+                UpdateMonitorVisibility();
+                UpdateRdpStatus();
+            }
         }
 
         private void SetGrouping(bool enabled)
@@ -12048,18 +12064,57 @@ namespace AppShelf
             return input;
         }
 
+        private static string AntiIdleScopeLabel(string scope)
+        {
+            switch (RdpKeepAwake.NormalizeScope(scope))
+            {
+                case "local": return UiLanguage.T("Локальный компьютер", "Local computer");
+                case "both": return UiLanguage.T("Локальный компьютер и RDP", "Local computer and RDP");
+                default: return UiLanguage.T("Только RDP", "RDP only");
+            }
+        }
+
+        private bool ConfirmAntiIdle(string scope, int key, int seconds)
+        {
+            string message = String.Format(UiLanguage.T(
+                "AppShelf будет нажимать F{0} при бездействии от {1} с. Область: {2}. Это может влиять на открытое приложение. Системные блокировки и политики остаются в силе.",
+                "AppShelf sends F{0} after {1} seconds of inactivity. Scope: {2}. This may affect the foreground application. System locks and policies remain in force."),
+                RdpKeepAwake.NormalizeKey(key), RdpKeepAwake.NormalizeSeconds(seconds), AntiIdleScopeLabel(scope));
+            return ConfirmCompactAction(this, UiLanguage.T("Антипростой", "Keep awake"), "monitor-check", message, UiLanguage.T("Включить", "Enable"));
+        }
+
+        private void ResetAntiIdleTimer()
+        {
+            _antiIdleGate.Reset(unchecked((uint)Environment.TickCount));
+            if (_rdpTimer == null) return;
+            if (_config.RdpKeepAwake && _canSave) _rdpTimer.Start();
+            else _rdpTimer.Stop();
+        }
+
         private void UpdateRdpStatus()
         {
             if (_rdpStatus == null) return;
-            if (!_config.RdpKeepAwake) _rdpStatus.Text = UiLanguage.T("RDP: выключено", "RDP: disabled");
-            else if (!RdpKeepAwake.IsRemoteSession()) _rdpStatus.Text = UiLanguage.T("RDP: не удалённый сеанс", "RDP: not a remote session");
-            else _rdpStatus.Text = UiLanguage.T("RDP: антипростой включён", "RDP: keep-awake enabled");
+            string status;
+            if (!_config.RdpKeepAwake) status = UiLanguage.T("Антипростой: выключен", "Keep awake: off");
+            else
+            {
+                bool remote;
+                bool available = false;
+                try { available = RdpKeepAwake.TryGetSession(out remote) && RdpKeepAwake.IsEligibleDesktop(remote); }
+                catch (Exception) { remote = false; }
+                if (!_canSave || !available) status = UiLanguage.T("Антипростой: недоступен", "Keep awake: unavailable");
+                else if (!RdpKeepAwake.ScopeAllows(_config.AntiIdleScope, remote))
+                    status = UiLanguage.T("Антипростой: пауза", "Keep awake: paused");
+                else status = remote ? UiLanguage.T("Антипростой: RDP", "Keep awake: RDP")
+                    : UiLanguage.T("Антипростой: локальный", "Keep awake: local");
+            }
+            if (_rdpStatus.Text != status) _rdpStatus.Text = status;
         }
 
         private void TickRdpKeepAwake()
         {
-            if (!_config.RdpKeepAwake) return;
-            try { RdpKeepAwake.KeepSessionActiveIfIdle(); }
+            if (!_config.RdpKeepAwake || !_canSave) return;
+            try { RdpKeepAwake.KeepSessionActiveIfIdle(_config, _antiIdleGate); }
             catch (Exception ex) { ConfigStore.Log(ex); }
             UpdateRdpStatus();
         }
@@ -12832,20 +12887,66 @@ namespace AppShelf
                 Foreground = WhiteBrush, Margin = new Thickness(0, 0, 0, 11)
             };
             layout.Children.Add(countdown);
-            TextBlock sessionTitle = Text(UiLanguage.T("УДАЛЁННЫЙ СЕАНС", "REMOTE SESSION"), 11, AccentBrush);
+            TextBlock sessionTitle = Text(UiLanguage.T("АНТИПРОСТОЙ", "KEEP AWAKE"), 11, AccentBrush);
             sessionTitle.FontWeight = FontWeights.SemiBold;
             sessionTitle.Margin = new Thickness(0, 7, 0, 10);
             layout.Children.Add(sessionTitle);
             CheckBox rdp = new CheckBox
             {
-                Content = UiLanguage.T("Не давать простаивать RDP-сеансу (только внутри RDP)", "Keep RDP session awake (within RDP only)"),
+                Content = UiLanguage.T("Включить антипростой", "Enable keep awake"),
+                Tag = "AntiIdleEnabled",
                 IsChecked = _config.RdpKeepAwake, Foreground = WhiteBrush,
-                Margin = new Thickness(0, 0, 0, 5)
+                Margin = new Thickness(0, 0, 0, 8)
             };
             layout.Children.Add(rdp);
-            TextBlock rdpNote = Text(UiLanguage.T("Режим отправляет F15 при бездействии раз в ~50 с. Может не отменять политики сервера.", "Sends F15 during inactivity approximately every 50 seconds. May not override server policies."), 11, MutedBrush);
+            TextBlock idleScopeLabel = Text(UiLanguage.T("Где применять", "Scope"), 12, MutedBrush);
+            layout.Children.Add(idleScopeLabel);
+            ComboBox idleScope = new ComboBox { Tag = "AntiIdleScope", MinHeight = 33, Margin = new Thickness(0, 4, 0, 10) };
+            foreach (string scope in new string[] { "rdp", "local", "both" })
+            {
+                ComboBoxItem item = new ComboBoxItem { Tag = scope, Content = AntiIdleScopeLabel(scope) };
+                idleScope.Items.Add(item);
+                if (scope == RdpKeepAwake.NormalizeScope(_config.AntiIdleScope)) idleScope.SelectedItem = item;
+            }
+            FluentUi.StyleComboBox(idleScope);
+            System.Windows.Automation.AutomationProperties.SetLabeledBy(idleScope, idleScopeLabel);
+            layout.Children.Add(idleScope);
+            Grid idleParameters = new Grid { Margin = new Thickness(0, 0, 0, 9) };
+            idleParameters.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            idleParameters.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            StackPanel idleKeyColumn = new StackPanel { Margin = new Thickness(0, 0, 5, 0) };
+            StackPanel idleSecondsColumn = new StackPanel { Margin = new Thickness(5, 0, 0, 0) };
+            TextBlock idleKeyLabel = Text(UiLanguage.T("Клавиша", "Key"), 12, MutedBrush);
+            TextBlock idleSecondsLabel = Text(UiLanguage.T("Интервал бездействия", "Idle interval"), 12, MutedBrush);
+            idleKeyLabel.TextWrapping = idleSecondsLabel.TextWrapping = TextWrapping.Wrap;
+            ComboBox idleKey = new ComboBox { Tag = "AntiIdleKey", MinHeight = 33, Margin = new Thickness(0, 4, 0, 0) };
+            for (int key = 13; key <= 24; key++)
+            {
+                string label = "F" + key + (key == RdpKeepAwake.DefaultKey ? UiLanguage.T(" (по умолчанию)", " (default)") : "");
+                ComboBoxItem item = new ComboBoxItem { Tag = key, Content = label };
+                idleKey.Items.Add(item);
+                if (key == RdpKeepAwake.NormalizeKey(_config.AntiIdleKey)) idleKey.SelectedItem = item;
+            }
+            ComboBox idleSeconds = new ComboBox { Tag = "AntiIdleSeconds", MinHeight = 33, Margin = new Thickness(0, 4, 0, 0) };
+            foreach (int seconds in RdpKeepAwake.AllowedSeconds)
+            {
+                ComboBoxItem item = new ComboBoxItem { Tag = seconds, Content = seconds + UiLanguage.T(" сек", " sec") };
+                idleSeconds.Items.Add(item);
+                if (seconds == RdpKeepAwake.NormalizeSeconds(_config.AntiIdleSeconds)) idleSeconds.SelectedItem = item;
+            }
+            FluentUi.StyleComboBox(idleKey);
+            FluentUi.StyleComboBox(idleSeconds);
+            System.Windows.Automation.AutomationProperties.SetLabeledBy(idleKey, idleKeyLabel);
+            System.Windows.Automation.AutomationProperties.SetLabeledBy(idleSeconds, idleSecondsLabel);
+            idleKeyColumn.Children.Add(idleKeyLabel); idleKeyColumn.Children.Add(idleKey);
+            idleSecondsColumn.Children.Add(idleSecondsLabel); idleSecondsColumn.Children.Add(idleSeconds);
+            Grid.SetColumn(idleSecondsColumn, 1);
+            idleParameters.Children.Add(idleKeyColumn); idleParameters.Children.Add(idleSecondsColumn);
+            layout.Children.Add(idleParameters);
+            TextBlock rdpNote = Text(UiLanguage.T("Нажатие только при бездействии. Не переключает окна. Системные блокировки и политики остаются в силе.",
+                "Sends input only when idle. Does not switch windows. System locks and policies remain in force."), 11, MutedBrush);
             rdpNote.TextWrapping = TextWrapping.Wrap;
-            rdpNote.Margin = new Thickness(16, 0, 0, 10);
+            rdpNote.Margin = new Thickness(0, 0, 0, 10);
             layout.Children.Add(rdpNote);
             TextBlock cityLabel = Text(UiLanguage.T("Город", "City"), 12, MutedBrush);
             layout.Children.Add(cityLabel);
@@ -13582,7 +13683,7 @@ namespace AppShelf
 
             List<UIElement> windowsItems = SettingsRange(originalSettings, startupTitle, startupNote);
             windowsItems.AddRange(new UIElement[] { tray, topmostSetting, languageLabel, languageSetting, languageHint,
-                AdvancedSettings(new UIElement[] { sessionTitle, rdp, rdpNote, note }, requestedSection == "windows") });
+                AdvancedSettings(new UIElement[] { sessionTitle, rdp, idleScopeLabel, idleScope, idleParameters, rdpNote, note }, requestedSection == "windows") });
             AddSettingsSection(accordionRows, "windows", UiLanguage.T("Запуск и язык", "Startup and language"),
                 windowsItems, sections, arrows, headers, toggleSection);
             AddSettingsSection(accordionRows, "appearance", UiLanguage.T("Внешний вид", "Appearance"),
@@ -13739,13 +13840,20 @@ namespace AppShelf
                 bool changedCity = !String.Equals(_config.WeatherCity, city.Text.Trim(), StringComparison.Ordinal);
                 string selectedProvider = (string)((ComboBoxItem)weatherProvider.SelectedItem).Tag;
                 bool changedProvider = _config.WeatherProvider != selectedProvider;
-                if (rdp.IsChecked == true && !_config.RdpKeepAwake)
+                string selectedIdleScope = RdpKeepAwake.NormalizeScope((string)((ComboBoxItem)idleScope.SelectedItem).Tag);
+                int selectedIdleKey = RdpKeepAwake.NormalizeKey((int)((ComboBoxItem)idleKey.SelectedItem).Tag);
+                int selectedIdleSeconds = RdpKeepAwake.NormalizeSeconds((int)((ComboBoxItem)idleSeconds.SelectedItem).Tag);
+                bool idleEnabled = rdp.IsChecked == true;
+                bool idleChanged = selectedIdleScope != RdpKeepAwake.NormalizeScope(_config.AntiIdleScope) ||
+                    selectedIdleKey != RdpKeepAwake.NormalizeKey(_config.AntiIdleKey) ||
+                    selectedIdleSeconds != RdpKeepAwake.NormalizeSeconds(_config.AntiIdleSeconds);
+                if (idleEnabled && (!_config.RdpKeepAwake || idleChanged) &&
+                    !ConfirmAntiIdle(selectedIdleScope, selectedIdleKey, selectedIdleSeconds))
                 {
-                    if (!ConfirmCompactAction(this, UiLanguage.T("Антипростой RDP", "RDP keep-awake"), "monitor-check",
-                        UiLanguage.T("AppShelf будет отправлять F15 при бездействии только внутри RDP-сеанса. Это может влиять на приложения и не отменяет серверные политики.",
-                            "AppShelf sends F15 during inactivity only within an RDP session. This may affect applications and does not override server policies."),
-                        UiLanguage.T("Включить", "Enable")))
-                        rdp.IsChecked = false;
+                    idleEnabled = _config.RdpKeepAwake;
+                    selectedIdleScope = _config.AntiIdleScope;
+                    selectedIdleKey = _config.AntiIdleKey;
+                    selectedIdleSeconds = _config.AntiIdleSeconds;
                 }
                 AppConfig pending = _config.Copy();
                 pending.WeatherProvider = selectedProvider;
@@ -13793,7 +13901,10 @@ namespace AppShelf
                 pending.ShowCollections = collectionsSetting.IsChecked == true;
                 pending.ShowWorkoutJournal = workoutSetting.IsChecked == true;
                 pending.ShowShoppingLists = shoppingSetting.IsChecked == true;
-                pending.RdpKeepAwake = rdp.IsChecked == true;
+                pending.RdpKeepAwake = idleEnabled;
+                pending.AntiIdleScope = selectedIdleScope;
+                pending.AntiIdleKey = selectedIdleKey;
+                pending.AntiIdleSeconds = selectedIdleSeconds;
                 pending.SettingsLastSection = selectedSettingsSection;
                 pending.InterfaceLanguage = UiLanguage.Normalize((string)((ComboBoxItem)languageSetting.SelectedItem).Tag);
                 pending.GroupingEnabled = groupingSetting.IsChecked == true;
@@ -13964,7 +14075,13 @@ namespace AppShelf
                  FreeCanvasLayout.NormalizeViewportMode(_config.CanvasViewportMode) != FreeCanvasLayout.NormalizeViewportMode(pending.CanvasViewportMode) ||
                  HasCanvasMonitorLayout(_config) != HasCanvasMonitorLayout(pending)))
                 ClearFullscreenCanvasSnapshot();
+            bool antiIdleChanged = _config == null ||
+                _config.RdpKeepAwake != pending.RdpKeepAwake ||
+                RdpKeepAwake.NormalizeScope(_config.AntiIdleScope) != RdpKeepAwake.NormalizeScope(pending.AntiIdleScope) ||
+                RdpKeepAwake.NormalizeKey(_config.AntiIdleKey) != RdpKeepAwake.NormalizeKey(pending.AntiIdleKey) ||
+                RdpKeepAwake.NormalizeSeconds(_config.AntiIdleSeconds) != RdpKeepAwake.NormalizeSeconds(pending.AntiIdleSeconds);
             _config = pending;
+            if (antiIdleChanged) ResetAntiIdleTimer();
             return true;
         }
 
