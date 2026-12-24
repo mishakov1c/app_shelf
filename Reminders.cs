@@ -1,4 +1,4 @@
-﻿// Local reminders for AppShelf. Uses the Windows local clock and does not require cloud services.
+// Local reminders for AppShelf. Uses the Windows local clock and does not require cloud services.
 // Compatible with the .NET Framework C# compiler shipped with Windows.
 using System;
 using System.Collections.Generic;
@@ -587,6 +587,22 @@ namespace AppShelf
         [DataMember(Name = "favorite", EmitDefaultValue = false)] public bool Favorite;
         [DataMember(Name = "fieldRevisions", EmitDefaultValue = false)] public string FieldRevisions;
 
+        internal string Kind, InboxRank, ScheduleEpoch, RankRevision;
+        internal bool IsInbox { get { return Kind=="inbox"; } }
+        internal int WireSchema { get { return ScheduleEpoch==null?1:2; } }
+        internal static bool CanonicalEpoch(string value)
+        {
+            Guid id;
+            return Guid.TryParseExact(value,"D",out id)&&value==id.ToString("D");
+        }
+        internal static bool CanonicalRank(string value)
+        {
+            long rank;
+            return Int64.TryParse(value,System.Globalization.NumberStyles.AllowLeadingSign,
+                System.Globalization.CultureInfo.InvariantCulture,out rank)&&
+                value==rank.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         // Local delivery history and unmapped occurrence actions stay on this
         // device. They are never converted into an invented series edit.
         internal static bool IsLocalOnly(ReminderItem row)
@@ -610,6 +626,9 @@ namespace AppShelf
             if (row.Repeat == "once" && (row.Snoozed ||
                 (row.OriginalDueLocal != null && row.OriginalDueLocal != row.DueLocal)))
                 throw new InvalidDataException("One-off occurrence requires explicit exception mapping.");
+            if (ReminderStore.IsInbox(row))
+                return new ReminderSyncSeries { Id=row.Id, Title=row.Title, Kind="inbox",
+                    InboxRank=row.InboxRank, ScheduleEpoch=row.ScheduleEpoch, Favorite=row.Favorite, Repeat="once", Active=true };
             string anchor = row.SyncAnchorLocal ?? row.DueLocal;
             DateTime date, cursor;
             if (!ReminderStore.TryParse(anchor, out date) || date.Second != 0 ||
@@ -622,7 +641,7 @@ namespace AppShelf
                 (day.HasValue && date.Day != Math.Min(day.Value, DateTime.DaysInMonth(date.Year,date.Month))))
                 throw new InvalidDataException("Inconsistent calendar anchor.");
             return new ReminderSyncSeries {
-                Id=row.Id, Title=row.Title, Favorite=row.Favorite, DueLocal=anchor, Repeat=row.Repeat,
+                Id=row.Id, Title=row.Title, Kind=row.ScheduleEpoch==null?null:"scheduled", ScheduleEpoch=row.ScheduleEpoch, Favorite=row.Favorite, DueLocal=anchor, Repeat=row.Repeat,
                 Active=row.ExplicitlyActive ?? row.Active, RepeatDay=day, RepeatMonth=month,
                 HourInterval=row.Repeat=="hourly" ? (int?)ReminderStore.HourlyInterval(row) : null,
                 RepeatWeekdays=row.Repeat=="custom_weekdays" ? row.RepeatWeekdays : null,
@@ -635,6 +654,20 @@ namespace AppShelf
         // sync transaction. No delivery state or local history comes from the wire.
         internal ReminderItem ToLocalCandidate()
         {
+            if(IsInbox)
+            {
+                if(DueLocal!=null || Repeat!="once" || !Active || RepeatDay.HasValue ||
+                    RepeatMonth.HasValue || HourInterval.HasValue || RepeatWeekdays.HasValue ||
+                    QuietStartHour.HasValue || QuietEndHour.HasValue || !CanonicalRank(InboxRank) ||
+                    !CanonicalEpoch(ScheduleEpoch))
+                    throw new InvalidDataException("Invalid Inbox payload.");
+                var inbox=new ReminderItem { Id=Id, Title=Title, Kind="inbox", InboxRank=InboxRank,
+                    ScheduleEpoch=ScheduleEpoch, Favorite=Favorite, Repeat="once", Active=false, ExplicitlyActive=true, TaskCompleted=false };
+                if(!ReminderStore.IsValid(inbox)) throw new InvalidDataException("Invalid Inbox reminder.");
+                return inbox;
+            }
+            if(Kind!=null && (Kind!="scheduled"||!CanonicalEpoch(ScheduleEpoch)||InboxRank!=null||RankRevision!=null))
+                throw new InvalidDataException("Invalid scheduled generation.");
             if ((Repeat != "monthly" && Repeat != "yearly" && RepeatDay.HasValue) ||
                 (Repeat != "yearly" && RepeatMonth.HasValue) ||
                 (Repeat == "hourly" ? !HourInterval.HasValue : HourInterval.HasValue) ||
@@ -643,7 +676,7 @@ namespace AppShelf
                 (Repeat != "hourly" && QuietStartHour.HasValue))
                 throw new InvalidDataException("Unsupported series field combination.");
             var row = new ReminderItem {
-                Id = Id, Title = Title, DueLocal = DueLocal, SyncAnchorLocal = DueLocal,
+                Id = Id, Title = Title, Kind=Kind, ScheduleEpoch=ScheduleEpoch, DueLocal = DueLocal, SyncAnchorLocal = DueLocal,
                 Repeat = Repeat, Active = Active, Favorite = Favorite, ExplicitlyActive = Active,
                 OnceDeliveryConsumed = Repeat == "once" ? (bool?)false : null,
                 TaskCompleted = Repeat == "once" ? (bool?)false : null,
@@ -686,7 +719,18 @@ namespace AppShelf
             using (MemoryStream stream = new MemoryStream())
             {
                 new DataContractJsonSerializer(typeof(ReminderSyncSeries)).WriteObject(stream,this);
-                return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+                string json=System.Text.Encoding.UTF8.GetString(stream.ToArray());
+                if(WireSchema==1) return json;
+                if(!CanonicalEpoch(ScheduleEpoch)||Kind!="inbox"&&Kind!="scheduled")
+                    throw new InvalidDataException("Invalid generation.");
+                // These canonical fields have restricted alphabets; nulls are explicit.
+                if(InboxRank!=null&&!CanonicalRank(InboxRank)) throw new InvalidDataException("Invalid rank.");
+                if(RankRevision!=null && RankRevision.IndexOfAny(new[]{'\\','"', '\r','\n'})>=0)
+                    throw new InvalidDataException("Invalid rank revision.");
+                return json.Substring(0,json.Length-1)+",\"kind\":\""+Kind+"\",\"inboxRank\":"+
+                    (InboxRank==null?"null":"\""+InboxRank+"\"")+",\"scheduleEpoch\":\""+ScheduleEpoch+
+                    "\",\"rankRevision\":"+(RankRevision==null?"null":"\""+RankRevision+"\"")+"}";
+
             }
         }
     }
