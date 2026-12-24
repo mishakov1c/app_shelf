@@ -27,6 +27,7 @@ public static partial class IndependentAudit
         Case("REM-001 A-T4 / R-T5 past dayEnded batch and no partial skip", TodayPastBatch);
         Case("REM-001 A-T5 / R-T4 24 and 25 exceptions, migration and cursor pruning", TodayCapacity);
         Case("REM-001 A-T6 / R-T6 read-only clock changes and empty state", TodayClock);
+        Case("REM-001 empty overdue block 0→1→0 in Today, Week list and Week grid", OverdueBlockVisibility);
         Case("REM-001 A-T6 DST gap, menu, scroll and midnight guards", TodayRefresh);
         Case("REM-001 Q-T5 / R-T6 restore future intent only", TodayRestore);
         Case("REM-001 UI-T1-T6 real WPF Today and popup", TodayImages);
@@ -542,6 +543,88 @@ public static partial class IndependentAudit
             Call(owner, "UpdateReminderList"); Drain();
             Assert(HasTitle(list, "На сегодня дел нет"), "Empty state depends on favorites");
         });
+    }
+
+    private static void OverdueBlockVisibility()
+    {
+        foreach (string mode in new[] { "today", "week-list", "week-grid" })
+        {
+            string currentMode = mode;
+            WithTodayWindow(delegate(MainWindow owner)
+            {
+                var doc = Live(owner);
+                var due = Item("overdue-transition", true, "once", Now.AddMinutes(1));
+                due.Title = "Проверить просрочку";
+                var later = Item("future-keep", true, "once", Now.AddHours(2));
+                later.Title = "Купить молоко";
+                doc.Reminders.AddRange(new[] { due, later });
+                var list = OpenToday(owner);
+                typeof(MainWindow).GetField("_reminderListDark", Private).SetValue(owner, true);
+                Click(Button(list, "Сегодня"));
+                list.Width = 1024; list.Height = 700;
+                if (currentMode != "today")
+                {
+                    Click(Button(list, "Неделя"));
+                    if (currentMode == "week-grid") Click(PlanControl<Button>(list, "mode-grid"));
+                }
+                Drain(); list.UpdateLayout();
+                Func<List<Button>> overdueHeaders = () => Controls<Button>(list).FindAll(x =>
+                    AutomationProperties.GetAutomationId(x) == "plan-overdue");
+                Action<int,int> verify = delegate(int overdue, int total)
+                {
+                    var headings = overdueHeaders();
+                    Assert(headings.Count == (overdue == 0 ? 0 : 1),
+                        currentMode + ": empty or duplicated overdue block, count " + overdue);
+                    Assert(!Controls<TextBlock>(list).Any(x => x.Text == "Просроченные") || overdue == 1,
+                        currentMode + ": lingering empty overdue label");
+                    if (overdue != 0)
+                        Assert(headings.Single().IsVisible && AutomationProperties.GetName(headings.Single()) == "Просроченные · 1",
+                            currentMode + ": due-now overdue count/visibility incorrect");
+                    Assert(Controls<CheckBox>(list).Count == total &&
+                        HasTitle(list, later.Title) && !HasTitle(list, "На сегодня дел нет"),
+                        currentMode + ": block visibility hid remaining open work or exposed false empty state");
+                    if (currentMode == "today")
+                    {
+                        Assert(PlanControl<TextBlock>(list,"today-count").Text.EndsWith(total.ToString()) &&
+                            AutomationProperties.GetName(PlanControl<Button>(list,"upcoming")).EndsWith((total-overdue).ToString()),
+                            "Today total or upcoming count changed with the block");
+                    }
+                    else
+                    {
+                        var day = PlanControl<Button>(list,"day-20261223");
+                        Assert(AutomationProperties.GetName(day).Contains(" · " + (total-overdue) + " · Сегодня"),
+                            currentMode + ": day count incorrectly includes the overdue item");
+                    }
+                };
+                string path = Environment.GetEnvironmentVariable("APPSHELF_TODAY_IMAGES") ?? Artifacts;
+                Directory.CreateDirectory(path);
+                Action<string> capture = delegate(string transition)
+                {
+                    var content = (FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)list.Content);
+                    Picture(content, list.Background, path, "overdue-" + currentMode + "-" + transition);
+                };
+                verify(0, 2);
+                string unchanged = File.ReadAllText(ReminderStore.FilePath);
+                capture("before");
+                typeof(MainWindow).GetField("_remindersCanSave", Private).SetValue(owner, false);
+                Now = Now.AddMinutes(1);
+                Call(owner, "ProcessReminderTick"); Drain();
+                verify(1, 2);
+                Assert(File.ReadAllText(ReminderStore.FilePath) == unchanged,
+                    currentMode + ": merely becoming overdue required a write");
+                capture("due");
+                typeof(MainWindow).GetField("_remindersCanSave", Private).SetValue(owner, true);
+                Call(owner, "UpdateReminderList"); Drain();
+                Mark(PlanControl<CheckBox>(list, "check", due.Title));
+                verify(0, 1);
+                Assert(due.TaskCompleted == true && later.Active && !ReminderStore.IsTaskClosed(later),
+                    currentMode + ": completion of the last overdue item altered the future item");
+                capture("after");
+                foreach (string suffix in new[] { "before", "due", "after" })
+                    Assert(new FileInfo(Path.Combine(path, "overdue-" + currentMode + "-" + suffix + ".png")).Length > 1024,
+                        "Missing real WPF transition screenshot " + currentMode + " " + suffix);
+            });
+        }
     }
 
     private static void TodayRefresh()

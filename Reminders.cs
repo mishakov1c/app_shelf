@@ -6021,7 +6021,8 @@ namespace AppShelf
             }
             var overdue = slots.FindAll(x => x.Due <= now);
             var upcoming = slots.FindAll(x => x.Due > now);
-            AddPlanGroup("overdue", UiLanguage.T("Просроченные", "Overdue"), overdue.Count.ToString(), true, false, overdue);
+            if (overdue.Count > 0)
+                AddPlanGroup("overdue", UiLanguage.T("Просроченные", "Overdue"), overdue.Count.ToString(), true, false, overdue);
             AddPlanGroup("upcoming", UiLanguage.T("Предстоящие", "Upcoming"), upcoming.Count.ToString(), true, false, upcoming);
         }
 
