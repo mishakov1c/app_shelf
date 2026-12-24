@@ -1796,6 +1796,11 @@ namespace AppShelf
         [DataMember(Name = "soundsEnabled", EmitDefaultValue = false)]
         public bool? SoundsEnabled = true;
 
+        // Local delivery preference. Missing in old profiles means notifications
+        // are enabled. Nullable so an explicit unmute is persisted as false.
+        [DataMember(Name = "notificationsMuted", EmitDefaultValue = false)]
+        public bool? NotificationsMuted;
+
         [DataMember(Name = "pomodoroSoundEnabled", EmitDefaultValue = false)]
         public bool? PomodoroSoundEnabled = true;
 
@@ -4511,6 +4516,9 @@ namespace AppShelf
 
             string warning;
             _config = ConfigStore.Load(out warning, out _canSave);
+            // Restore before building either notification surface or starting any
+            // producer (reminder recovery, timers, plugins, update monitors).
+            _notificationsMuted = _config.NotificationsMuted == true;
             _displayPreferences = ShelfDisplayPreferences.Read();
             _startDisplayInTray = startInTray;
             _tabataEngine.Reset(_config.TabataSettings ?? TabataIntervals.Standard);
@@ -5425,6 +5433,13 @@ namespace AppShelf
         {
             Dispatcher.VerifyAccess();
             if (_notificationsMuted == muted) return;
+            AppConfig pending = _config.Copy();
+            pending.NotificationsMuted = muted;
+            if (!SaveConfigChanges(pending))
+            {
+                RefreshNotificationMuteControls();
+                return;
+            }
             _notificationsMuted = muted;
             unchecked { _notificationMuteGeneration++; }
             if (muted)
@@ -5449,8 +5464,35 @@ namespace AppShelf
             RefreshNotificationMuteControls();
         }
 
+        // WPF owns the native taskbar overlay lifecycle, including a recreated
+        // taskbar button. Keep the original application icon intact. The shell
+        // may omit overlays in small-icon configurations; never fake an icon
+        // by forcing a hidden window into the taskbar.
+        private static readonly DrawingImage NotificationMuteBadge = CreateNotificationMuteBadge();
+
+        private static DrawingImage CreateNotificationMuteBadge()
+        {
+            DrawingGroup drawing = new DrawingGroup();
+            using (DrawingContext context = drawing.Open())
+            {
+                // 16 DIP overlay, dark contrasting ring and a clear minus.
+                context.DrawEllipse(new SolidColorBrush(Color.FromRgb(16, 21, 30)), null,
+                    new Point(8, 8), 8, 8);
+                context.DrawEllipse(FluentUi.Amber, null, new Point(8, 8), 6.5, 6.5);
+                context.DrawRectangle(new SolidColorBrush(Color.FromRgb(55, 33, 12)), null,
+                    new Rect(4, 7, 8, 2));
+            }
+            DrawingImage image = new DrawingImage(drawing);
+            image.Freeze();
+            return image;
+        }
+
         private void RefreshNotificationMuteControls()
         {
+            if (TaskbarItemInfo == null && _notificationsMuted)
+                TaskbarItemInfo = new System.Windows.Shell.TaskbarItemInfo();
+            if (TaskbarItemInfo != null)
+                TaskbarItemInfo.Overlay = _notificationsMuted ? NotificationMuteBadge : null;
             if (_trayMuteMenu != null) _trayMuteMenu.Checked = _notificationsMuted;
             if (_footerMuteButton == null) return;
             string label = _notificationsMuted

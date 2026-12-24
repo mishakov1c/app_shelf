@@ -914,6 +914,84 @@ public static class StartupSoundTests
                 Assert(System.Windows.Automation.AutomationProperties.GetName(button) == off, "Accessible state missing");
             } finally { w.Close(); }
         });
+        Case("persistent mute and taskbar overlay across restart without suppressed backlog replay", delegate {
+            Seed(false);
+            Assert(!Load().NotificationsMuted.HasValue && !File.ReadAllText(ConfigStore.FilePath).Contains("notificationsMuted"),
+                "Legacy profile unexpectedly specifies a notification mute state");
+            MainWindow first = Open(false, false);
+            try
+            {
+                Assert(!(bool)Get(first, "_notificationsMuted") && (first.TaskbarItemInfo == null || first.TaskbarItemInfo.Overlay == null),
+                    "Old profile should default to enabled notifications and a plain icon");
+                ImageSource originalIcon = first.Icon;
+                Click((Button)Get(first, "_footerMuteButton"));
+                Assert(Load().NotificationsMuted == true && first.TaskbarItemInfo != null && first.TaskbarItemInfo.Overlay != null,
+                    "Footer click did not persist mute or set taskbar overlay");
+                var badge = first.TaskbarItemInfo.Overlay;
+                Assert(badge.IsFrozen && badge.Width == 16 && badge.Height == 16 && Object.ReferenceEquals(originalIcon, first.Icon),
+                    "Taskbar overlay dimensions/identity invalid or original icon changed");
+                Call(first, "EnterShelfFullscreen"); Drain();
+                Assert(Object.ReferenceEquals(badge, first.TaskbarItemInfo.Overlay), "Fullscreen lost taskbar overlay");
+                Call(first, "ExitShelfFullscreen"); Drain();
+                Call(first, "ShowMiniShelf"); Drain();
+                Assert(Object.ReferenceEquals(badge, first.TaskbarItemInfo.Overlay), "Floating display lost mute indicator state");
+                Call(first, "SelectMainDisplay"); Drain();
+                Assert(Object.ReferenceEquals(badge, first.TaskbarItemInfo.Overlay), "Restore main display lost taskbar overlay");
+            }
+            finally { ForceExit(first); Drain(); }
+
+            // Seed one overdue synthetic reminder before startup. The loaded
+            // mute state must be established before the first recovery/tick.
+            ReminderDocument doc = new ReminderDocument();
+            doc.Reminders.Add(new ReminderItem { Id = "persisted-muted-probe", Title = "Muted startup",
+                DueLocal = ReminderStore.ToValue(DateTime.Now.AddSeconds(-5)), Repeat = "once", Active = true });
+            ReminderStore.Save(doc);
+            int p = PomodoroSounds, r = ReminderSounds, b = Balloons;
+            MainWindow second = Open(true, false);
+            try
+            {
+                Forms.NotifyIcon tray = (Forms.NotifyIcon)Get(second, "_trayIcon");
+                Forms.ToolStripMenuItem mute = (Forms.ToolStripMenuItem)tray.ContextMenuStrip.Items["AppShelfTrayMute"];
+                Assert((bool)Get(second, "_notificationsMuted") && mute.Checked &&
+                    second.TaskbarItemInfo != null && second.TaskbarItemInfo.Overlay != null,
+                    "Restart did not restore all mute surfaces");
+                Assert(!second.IsVisible && !second.ShowInTaskbar, "Mute overlay forced hidden startup to show");
+                Call(second, "ProcessReminderTick"); Drain();
+                ReminderDocument current = (ReminderDocument)Get(second, "_reminderDocument");
+                ReminderItem fired = current.Reminders.Find(delegate(ReminderItem row) { return row.Id == "persisted-muted-probe"; });
+                Assert(fired != null && !fired.Active && fired.PendingAlert && !ReminderStore.IsTaskClosed(fired),
+                    "Muted startup changed or discarded the due reminder");
+                Assert(Get(second, "_reminderAlertWindow") == null && p == PomodoroSounds && r == ReminderSounds && b == Balloons,
+                    "Muted startup leaked delivery");
+                Call(second, "ShowMainDisplayWindow"); Drain();
+                Assert(second.ShowInTaskbar && second.TaskbarItemInfo.Overlay != null, "Restored taskbar button lost overlay state");
+                Call(second, "HideMainDisplay"); Drain();
+                mute.PerformClick(); Drain();
+                Assert(!second.IsVisible && !(bool)Get(second, "_notificationsMuted") && !mute.Checked &&
+                    second.TaskbarItemInfo.Overlay == null && Load().NotificationsMuted.HasValue && Load().NotificationsMuted == false,
+                    "Unmute was not persisted, did not clear overlay, or forced the main window open");
+                Call(second, "RecoverUnacknowledgedReminders"); Drain();
+                Assert(Get(second, "_reminderAlertWindow") == null && p == PomodoroSounds && r == ReminderSounds && b == Balloons,
+                    "Unmute replayed suppressed startup notifications");
+            }
+            finally { ForceExit(second); Drain(); }
+            // Clear only the synthetic fixture before reopening the unmuted
+            // profile; ordinary unacknowledged reminders retain existing recovery.
+            ReminderStore.Save(new ReminderDocument());
+            MainWindow third = Open(false, false);
+            try
+            {
+                Assert(Load().NotificationsMuted == false && !(bool)Get(third, "_notificationsMuted") &&
+                    (third.TaskbarItemInfo == null || third.TaskbarItemInfo.Overlay == null),
+                    "Explicitly enabled notification state did not survive restart");
+                Forms.NotifyIcon tray = (Forms.NotifyIcon)Get(third, "_trayIcon");
+                Assert(!((Forms.ToolStripMenuItem)tray.ContextMenuStrip.Items["AppShelfTrayMute"]).Checked,
+                    "Unmuted restart tray state is incorrect");
+                Assert((bool)Call(third, "DeliverNotification", new NotificationRequest(NotificationKind.Plugin, 6000, "Probe", "Enabled"), false)
+                    && Balloons == b + 1, "Unmuted restart did not enable notification delivery");
+            }
+            finally { ForceExit(third); Drain(); }
+        });
         Case("session mute suppresses every balloon, sound and pending reminder without completing it", delegate {
             Seed(false); MainWindow w = Open(true, false); try {
                 AppConfig c = Live(w); c.SoundsEnabled = true; c.PomodoroSoundEnabled = true; c.RemindersSoundEnabled = true; c.CountdownSoundEnabled = true;
