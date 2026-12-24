@@ -1,0 +1,44 @@
+name: REM-002 native cross-platform wire (test-only)
+on:
+  push:
+    branches: ['test/rem002-native-interop-e0135a4']
+permissions:
+  contents: read
+jobs:
+  native-wire:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact candidate source
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor e0135a4320ce01b704c7e65d4b1fd99473c86060 HEAD
+          if ($LASTEXITCODE -ne 0) {throw 'Wrong candidate ancestor'}
+          $changed=@(git diff --name-only e0135a4320ce01b704c7e65d4b1fd99473c86060 HEAD)
+          foreach ($path in $changed) {
+            if ($path -ne '.github/workflows/build-windows.yml' -and $path -ne '.github/workflows/rem002-native-wire.yml' -and !$path.StartsWith('tests/rem002-native/')) {throw "Unexpected product change: $path"}
+          }
+      - name: Run Windows-native emit and optional peer consumption
+        shell: pwsh
+        run: |
+          $test=Join-Path $PWD.Path 'tests/rem002-native'
+          $peer=Join-Path $test 'peer'
+          if (Test-Path -LiteralPath $peer) {
+            & (Join-Path $test 'NativeInboxExchangeProbe.ps1') -Repo $PWD.Path -Peer $peer
+          } else {
+            & (Join-Path $test 'NativeInboxExchangeProbe.ps1') -Repo $PWD.Path
+          }
+          [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+          Get-ChildItem (Join-Path $test 'native-output') -Recurse -Filter 'ph2-*.json' -File | ForEach-Object {
+            $raw=[IO.File]::ReadAllText($_.FullName,[Text.UTF8Encoding]::new($false,$true))
+            Write-Output ("WIRE-FILE|"+$_.Directory.Name+"|"+$_.Name+"|"+$raw)
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: REM002-Windows-native-wire
+          path: tests/rem002-native/native-output/**/ph2-*.json
+          if-no-files-found: error
