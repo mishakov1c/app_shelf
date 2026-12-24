@@ -61,7 +61,7 @@ jobs:
           REMINDER_V2_INTEROP: ${{ runner.temp }}/editor-pair
         run: |
           git rev-parse HEAD
-          test "\" = "1a2577f500a1074c8b31e17f25256216d03f8c5b"
+          test "$(git rev-parse HEAD)" = "1a2577f500a1074c8b31e17f25256216d03f8c5b"
           bash tools/ci_prepare_robolectric_sdks.sh
           gradle :app:testDebugUnitTest --no-daemon --tests dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.windowsFileToRoomAndBack --tests dev.mishakov.pockethub.ui.ReminderWeekAgendaTest
           test "$(find "$REMINDER_V2_INTEROP/reply" -name 'ph2-*.json' | wc -l)" -eq 1
