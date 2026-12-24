@@ -1,0 +1,97 @@
+name: REM-001 Week candidate round trip
+
+on:
+  push:
+    branches: [verify/rem001-week-pair]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REMINDER_TODAY_PAIR: '1'
+
+jobs:
+  windows-export:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 0a51bd9f43a6077eefce13f6435e5442211cc7af
+          persist-credentials: false
+      - name: Export the synthetic series and three actions from AppShelf
+        shell: powershell
+        env:
+          REMINDER_V2_EXPORT: ${{ runner.temp }}/editor-pair
+        run: |
+          & powershell.exe -NoProfile -STA -File tests\ReminderPanelAudit.Tests.ps1 -OccurrencePair
+          if ($LASTEXITCODE -ne 0) { throw "AppShelf export failed" }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: synthetic-pc
+          path: ${{ runner.temp }}/editor-pair/ph2-*.json
+          if-no-files-found: error
+          retention-days: 1
+
+  android-edit:
+    needs: windows-export
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: mishakov1c/PocketHub
+          ref: 1a2577f500a1074c8b31e17f25256216d03f8c5b
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '9.6.1'
+          cache-read-only: true
+      - uses: actions/download-artifact@v5
+        with:
+          name: synthetic-pc
+          path: ${{ runner.temp }}/editor-pair
+      - name: Apply the edit in Room and return a new snapshot
+        env:
+          REMINDER_V2_INTEROP: ${{ runner.temp }}/editor-pair
+        run: |
+          git rev-parse HEAD
+          test "\" = "1a2577f500a1074c8b31e17f25256216d03f8c5b"
+          bash tools/ci_prepare_robolectric_sdks.sh
+          gradle :app:testDebugUnitTest --no-daemon --tests dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.windowsFileToRoomAndBack --tests dev.mishakov.pockethub.ui.ReminderWeekAgendaTest
+          test "$(find "$REMINDER_V2_INTEROP/reply" -name 'ph2-*.json' | wc -l)" -eq 1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: synthetic-android
+          path: ${{ runner.temp }}/editor-pair/reply/ph2-*.json
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-import:
+    needs: android-edit
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 0a51bd9f43a6077eefce13f6435e5442211cc7af
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: synthetic-pc
+          path: ${{ runner.temp }}/editor-pair
+      - uses: actions/download-artifact@v5
+        with:
+          name: synthetic-android
+          path: ${{ runner.temp }}/editor-pair/reply
+      - name: Verify the returned title, favorite, slots and empty queue in SQLite
+        shell: powershell
+        env:
+          REMINDER_V2_INTEROP: ${{ runner.temp }}/editor-pair
+        run: |
+          & powershell.exe -NoProfile -STA -File tests\ReminderSnapshot.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw "AppShelf round trip failed" }
