@@ -5737,6 +5737,7 @@ namespace AppShelf
 
         private static Control FindPlanControl(DependencyObject node, string id)
         {
+            if (node == null) return null;
             var control = node as Control;
             if (control != null && System.Windows.Automation.AutomationProperties.GetAutomationId(control) == id)
                 return control;
@@ -5801,6 +5802,12 @@ namespace AppShelf
             System.Windows.Automation.AutomationProperties.SetAutomationId(next, "plan-next");
             prev.IsEnabled = !currentWeek;
             next.IsEnabled = sunday <= DateTime.MaxValue.Date.AddDays(-7);
+            foreach (Button arrow in new[]{prev,next})
+            {
+                arrow.Background = Brushes.Transparent;
+                arrow.BorderBrush = Brushes.Transparent;
+                ((System.Windows.Shapes.Path)arrow.Content).Stroke = palette.Text;
+            }
             prev.Click += delegate { ShowPlanWeek(monday.AddDays(-7)); FocusWeekControl(nav, monday.AddDays(-7) == current ? "plan-next" : "plan-prev"); };
             next.Click += delegate { ShowPlanWeek(monday.AddDays(7)); FocusWeekControl(nav, "plan-next"); };
             nav.Children.Add(prev);
@@ -5813,8 +5820,11 @@ namespace AppShelf
                 nav.Children.Add(reset);
                 reset.Click += delegate { ShowPlanWeek(PlanMonday(DateTime.Now)); FocusWeekControl(nav, "plan-next"); };
             }
-            var range = Text(monday.ToString(monday.Year == sunday.Year ? "dd.MM" : "dd.MM.yy", CultureInfo.InvariantCulture) +
-                " – " + sunday.ToString("dd.MM.yy", CultureInfo.InvariantCulture), 14,
+            string dateRange = monday.Month == sunday.Month && monday.Year == sunday.Year
+                ? monday.ToString("dd", CultureInfo.InvariantCulture) + "–" + sunday.ToString("dd.MM.yy", CultureInfo.InvariantCulture)
+                : monday.ToString(monday.Year == sunday.Year ? "dd.MM" : "dd.MM.yy", CultureInfo.InvariantCulture)
+                    + "–" + sunday.ToString("dd.MM.yy", CultureInfo.InvariantCulture);
+            var range = Text(dateRange, 14,
                 currentWeek ? palette.Accent : palette.Text);
             range.FontWeight = FontWeights.SemiBold;
             range.VerticalAlignment = VerticalAlignment.Center;
@@ -6662,7 +6672,9 @@ namespace AppShelf
             if (today) GuardMoveDate(day, delegate(string value) { invalidMoveDate = value; });
             panel.Children.Add(time.QuickChoices(day, delegate { return DateTime.Now; }, delegate { invalidMoveDate = null; },
                 today ? _config.ReminderQuickTimes : null));
-            TextBlock validation = Text("", 12, today ? palette.Wrong : MutedBrush);
+            TextBlock validation = Text(initial <= now && today ?
+                UiLanguage.T("На сегодня нет допустимого будущего времени. Выберите другую дату.", "No future time remains today. Select another date.") : "",
+                12, today ? palette.Wrong : MutedBrush);
             validation.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(validation);
             string moveLabel = UiLanguage.T("Перенести", "Reschedule");

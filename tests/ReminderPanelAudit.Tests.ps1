@@ -727,9 +727,15 @@ public static partial class IndependentAudit
             Assert(doc.Reminders.All(ReminderStore.IsValid),"Shared fixture contains invalid rows");
             ReminderStore.Save(doc);
             string before=File.ReadAllText(ReminderStore.FilePath);
+            // Existing profile may remember the old Favorites filter and reopen it.
+            File.WriteAllText(Path.Combine(ConfigStore.DirectoryPath,"reminders-list-ui.json"),
+                "{\"Tab\":\"Favorites\",\"Expanded\":true,\"Offset\":0,\"ReopenList\":true}");
             Call(w,"ShowRemindersWindow"); Drain();
             var list=(Window)Get(w,"_remindersWindow");
             list.Width=1190;list.Height=842;
+            Assert(AutomationProperties.GetItemStatus(Button(list,"Сегодня"))=="Выбрано" &&
+                !Controls<Button>(list).Any(x=>AutomationProperties.GetAutomationId(x)=="reminder-filter-favorites"),
+                "Legacy favorite preference did not safely fall back to Today");
             typeof(MainWindow).GetField("_reminderListDark",Private).SetValue(w,true);
             Click(Button(list,"Неделя")); Drain();
             var path=Environment.GetEnvironmentVariable("APPSHELF_WIDGET_CI_IMAGES");
@@ -1467,7 +1473,10 @@ public static partial class IndependentAudit
             string move = UiLanguage.T("Перенести…", "Move…");
             modal = delegate(Window editor)
             {
-                Assert(Controls<DatePicker>(editor)[0].SelectedDate == tuesday, "The later slot was not preselected");
+                TimeSpan prefill;
+                Assert(Controls<DatePicker>(editor)[0].SelectedDate == tuesday &&
+                    Controls<ReminderTimePicker>(editor)[0].TryGetTime(out prefill) && prefill==TimeSpan.FromHours(9),
+                    "The later slot's exact date and time were not preselected");
                 SetMove(editor, tuesday.AddHours(9));
             };
             PlanCommand(DayRows(list, "20261215"), series.Title, "move", move);
