@@ -157,7 +157,7 @@ jobs:
           }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
-          if ($env:GITHUB_REF_NAME -in @('codex/rem001-today','codex/rem001-beta2','feature/rem001-week-ed','fix/rem001-hide-empty-overdue-win')) {
+          if ($env:GITHUB_REF_NAME -in @('codex/rem001-today','codex/rem001-beta2','feature/rem001-week-ed','fix/rem001-hide-empty-overdue-win','prepare/rem001-week-beta1')) {
             $env:APPSHELF_TODAY_IMAGES = Join-Path $env:RUNNER_TEMP 'rem001-today'
             $tests = @($tests | Sort-Object @{ Expression = {
               switch ($_.Name) {
@@ -347,7 +347,7 @@ jobs:
 
       - name: Upload overdue-block transition WPF evidence
         if: >-
-          ${{ !cancelled() && github.ref_name == 'fix/rem001-hide-empty-overdue-win' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'fix/rem001-hide-empty-overdue-win' || github.ref_name == 'prepare/rem001-week-beta1') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Overdue-Block-WPF-${{ github.sha }}
