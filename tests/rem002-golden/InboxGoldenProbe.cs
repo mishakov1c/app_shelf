@@ -79,6 +79,17 @@ internal static class InboxGoldenProbe
         Check(chosen.InboxRank=="2048"&&chosen.ScheduleEpoch=="00000000-0000-4000-8000-000000000013","stale rank epoch");
         var final=ReminderFieldMerge.Merge(new[]{Envelope(records["deleted"]),Envelope(records["staleLive"])},out derived);
         Check(final.Payload==null,"tombstone dominates live later counter");
+        var v2Delete=Envelope(records["deleted"]); v2Delete.SchemaVersion=2;
+        var tombstoneSnapshot=ReminderSnapshotV2.Create(space,v2Delete.DeviceId,1,new List<ReminderSyncEnvelope>{v2Delete});
+        Check(Rejected(()=>tombstoneSnapshot.Encode()),"legacy v2 snapshot accepted extended tombstone");
+        tombstoneSnapshot.Version=3;
+        tombstoneSnapshot.Gate=new ReminderSnapshotV2.InboxGate { Id="00000000-0000-4000-8000-000000000019",
+            Phase="active",Leader=v2Delete.DeviceId,Ready=false,Proof=new List<string>() };
+        string extendedBody=tombstoneSnapshot.Encode();
+        var extendedRead=ReminderSnapshotV2.Decode(space,tombstoneSnapshot.Name(extendedBody),extendedBody);
+        Check(extendedRead.Records.Count==1&&extendedRead.Records[0].SchemaVersion==2&&
+            extendedRead.Records[0].Payload==null,"active v3 snapshot lost extended tombstone");
+        Console.WriteLine("PASS schema2 tombstones only accepted by active v3 snapshot, legacy v2 rejects");
         var oldOcc=ReminderSlotAction.Decode(Envelope(records["oldOccurrence"]));
         Check(oldOcc!=null,"old occurrence decode");
         var exp=Obj(Obj(manifest["mergeExpectations"])["sameSlotNewEpoch"]);

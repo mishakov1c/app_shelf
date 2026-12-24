@@ -3962,6 +3962,11 @@ public static partial class IndependentAudit
             Assert(Live(w).Version==2 && Live(w).Reminders.All(x=>ReminderStore.IsInbox(x)&&!x.Active&&x.DueLocal==null&&ReminderStore.IsValid(x)),"Inbox persisted as scheduled reminders");
             Assert(MainWindow.BuildReminderPlan(Live(w),Now.Date,null,Now).TodaySlots().Count==0,"Inbox leaked into Today");
             Assert(MainWindow.BuildReminderPlan(Live(w),Now.Date,Now.Date,Now).Days.All(d=>d.Slots.Count==0),"Inbox leaked into Week");
+            Call(w,"CheckDueReminders"); Call(w,"RecoverUnacknowledgedReminders"); Drain();
+            Assert(Live(w).Reminders.Count==2&&Live(w).Reminders.All(x=>!x.PendingAlert&&!x.Active),"Scheduler attempted Inbox delivery");
+            var todayDue=typeof(MainWindow).GetMethod("InboxTodayDue",BindingFlags.NonPublic|BindingFlags.Static);
+            Assert((DateTime?)todayDue.Invoke(null,new object[]{Now.Date.AddHours(23).AddMinutes(40)})==Now.Date.AddMinutes(1439)&&
+                todayDue.Invoke(null,new object[]{Now.Date.AddMinutes(1439).AddSeconds(1)})==null,"Inbox Today midnight rule failed");
             capture(list,"populated-dark");
             var ordered=Controls<Border>(list).Where(x=>AutomationProperties.GetAutomationId(x)=="inbox-row").ToList();
             Assert(ordered.Count==2 && (string)ordered[0].Tag==id,"Inbox order mismatch");
@@ -3971,9 +3976,13 @@ public static partial class IndependentAudit
             more.ContextMenu.IsOpen=false; down.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
             ordered=Controls<Border>(list).Where(x=>AutomationProperties.GetAutomationId(x)=="inbox-row").ToList();
             Assert((string)ordered[1].Tag==id,"Inbox order did not move down");
+            var staleOrder=new[]{id,Live(w).Reminders.Single(x=>x.Id!=id).Id};
+            Assert(!(bool)Call(w,"ReorderInboxTask",Live(w).Reminders.Single(x=>x.Id==id).Copy(),staleOrder,0),
+                "Concurrent stale drag order silently overwrote newer order");
             var calendar=PlanControl<Button>(ordered[1],"inbox-calendar");
             Click(calendar);
             Assert(PlanMenuItem(calendar.ContextMenu,"inbox-schedule-today")!=null&&PlanMenuItem(calendar.ContextMenu,"inbox-schedule-custom")!=null,"Incomplete schedule menu");
+            if(!String.IsNullOrEmpty(path))PictureReminderPopup(list,calendar.ContextMenu,path,"inbox-schedule-dark");
             var tomorrow=PlanMenuItem(calendar.ContextMenu,"inbox-schedule-tomorrow");
             calendar.ContextMenu.IsOpen=false; tomorrow.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
             var scheduled=Live(w).Reminders.Single(x=>x.Id==id);
@@ -3998,6 +4007,7 @@ public static partial class IndependentAudit
             Assert(Live(w).Reminders.Count==1,"Inbox completion did not remove exactly one task");
             modal=delegate(Window editor) {
                 Controls<TextBox>(editor).Single(x=>x.Name=="ReminderTitle").Text="Дело из редактора";
+                capture(editor,"editor-scheduled-light");
                 Click(Controls<Button>(editor).Single(x=>AutomationProperties.GetAutomationId(x)=="reminder-inbox-mode"));
                 capture(editor,"editor-inbox-light");
                 Click(Button(editor,"Сохранить"));
