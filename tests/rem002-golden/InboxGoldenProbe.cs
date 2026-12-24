@@ -99,7 +99,7 @@ internal static class InboxGoldenProbe
             foreach(string name in ((object[])item["files"]).Cast<string>()) cloud.Files[name]=File.ReadAllText(Path.Combine(directory,name),new UTF8Encoding(false,true));
             var names=cloud.ListNames(); var heads=(Dictionary<string,string>)select.Invoke(null,new object[]{names,null});
             ReminderSnapshotV2 gate=null;
-            bool blocked=Rejected(()=>{gate=(ReminderSnapshotV2)validate.Invoke(null,new object[]{cloud,space,names,heads,null});});
+            bool blocked=Rejected(()=>{gate=(ReminderSnapshotV2)validate.Invoke(null,new object[]{cloud,space,names,heads,null,true});});
             Check(blocked==expected.StartsWith("block",StringComparison.Ordinal),"inventory "+label+" expected "+expected);
             if(!blocked) Check(expected=="normal-v2"?gate==null:gate!=null&&gate.Gate.Phase==(expected.StartsWith("prepared")?"prepared":"active"),"phase "+label);
             inventory++;

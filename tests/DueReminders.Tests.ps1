@@ -4008,10 +4008,14 @@ public static class DueReminderTests
         Assert(deletion.SameEnvelope(ReminderSyncEnvelope.Decode(expected,deletion.Encode())),
             "Tombstone changed during round-trip");
         Assert(!change.SameEnvelope(deletion),"Different payloads at one immutable revision were accepted as equal");
+        var extendedDeletion=ReminderSyncEnvelope.Decode(expected,fromPhone.Replace("\"schemaVersion\":1","\"schemaVersion\":2"));
+        Assert(extendedDeletion.SchemaVersion==2&&extendedDeletion.Payload==null&&
+            extendedDeletion.SameEnvelope(ReminderSyncEnvelope.Decode(expected,extendedDeletion.Encode())),
+            "Schema2 tombstone could not round-trip in v3 transport");
         foreach(string bad in new[]{
             fromPhone.Replace("42","\"42\""),
             fromPhone.Replace("42","42.0"),
-            fromPhone.Replace("\"schemaVersion\":1","\"schemaVersion\":2"),
+            fromPhone.Replace("\"schemaVersion\":1","\"schemaVersion\":3"),
             fromPhone.Replace(",\"payload\":null",""),
             fromPhone.Replace("\"counter\":42","\"counter\":42,\"counter\":42")
         })
