@@ -2,7 +2,8 @@
       [Parameter(Mandatory=$true)][string]$ExpectedInstalled,
       [Parameter(Mandatory=$true)][string]$ExpectedBinaryHash,
       [Parameter(Mandatory=$true)][string]$Profile,
-      [Parameter(Mandatory=$true)][string]$ExpectedBetaHash)
+      [Parameter(Mandatory=$true)][string]$ExpectedBetaHash,
+      [Parameter(Mandatory=$true)][long]$ExpectedBetaSize)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'This verification is CI-only.'
@@ -44,7 +45,7 @@ function Field($value,[string]$name) {
     return $value.GetType().GetField($name,$instanceFlags).GetValue($value)
 }
 if ((Call 'InstalledVersionText' @()) -ne $ExpectedInstalled) { throw 'Updater did not identify its published version.' }
-$target='2.41.0-beta.1'
+$target='2.41.0-beta.2'
 $found=$null
 for ($attempt=1; $attempt -le 6; $attempt++) {
     $stable=Call 'CheckManually' @($false)
@@ -59,7 +60,7 @@ for ($attempt=1; $attempt -le 6; $attempt++) {
     $betaVersions=@((Field $preview 'Releases') | ForEach-Object { Field $_ 'VersionText' })
     Write-Output "Exact $ExpectedInstalled updater attempt $attempt stable=$($stableVersions -join ',') beta=$($betaVersions -join ',')"
     # Stable must offer the exact newest stable 2.40.0, not the Week beta.
-    # On installed 2.40.1-beta.1, the old beta may be appended for repeat
+    # On installed 2.41.0-beta.1, the old beta may be appended for repeat
     # downloading its own version; it must never replace the stable selection.
     if ($stableVersions.Count -lt 1 -or $stableVersions[0] -ne '2.40.0' -or
         $stableVersions -contains $target -or
@@ -94,7 +95,7 @@ try {
     if ((Hash $dest) -ne $ExpectedBetaHash -or
         [Diagnostics.FileVersionInfo]::GetVersionInfo($dest).ProductVersion -ne $target -or
         [IO.FileInfo]::new($dest).Length -ne (Field $release 'Size') -or
-        [IO.FileInfo]::new($dest).Length -ne 2568192) {
+        [IO.FileInfo]::new($dest).Length -ne $ExpectedBetaSize) {
         throw 'Actual updater download digest, version or length mismatch.'
     }
     Write-Output "PASS actual published $ExpectedInstalled stable remains 2.40.0 and built-in beta updater downloaded verified $target."

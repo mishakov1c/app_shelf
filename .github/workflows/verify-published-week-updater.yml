@@ -1,9 +1,9 @@
-name: Verify published AppShelf Week beta updater
+name: Verify published AppShelf Week beta.2 updater
 # Push this dedicated verification branch only after both draft releases have
 # been published and the coordinated public catalog contains the new versions.
 on:
   push:
-    branches: [verify/appshelf-week-beta1-updater]
+    branches: [verify/appshelf-week-beta2-updater]
 permissions:
   contents: read
 jobs:
@@ -19,16 +19,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $version = '2.41.0-beta.1'
+          $version = '2.41.0-beta.2'
           $sha = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$version" --jq .object.sha
-          if ($LASTEXITCODE -ne 0 -or $sha -ne '4788960a5ebcdd9d8957239d28e99631fda03ee1') {
+          if ($LASTEXITCODE -ne 0 -or $sha -ne '4a4373d60197cfab5c97a70d8b2fb8b7c777f62b') {
             throw 'Public tag does not identify the exact tested release commit.'
           }
           $betaMeta = gh release view $version --json isDraft,isPrerelease,assets | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $betaMeta.isDraft -or !$betaMeta.isPrerelease) { throw 'Expected paired public beta.' }
           $asset = @($betaMeta.assets | Where-Object name -eq 'AppShelf.exe')
-          if ($asset.Count -ne 1 -or $asset[0].digest -ne 'sha256:0be123d4afd95a0ab2590a2d1267622d0e14bfa1011c8469bfea0fb21727d05e' -or
-              $asset[0].size -ne 2568192) { throw 'Published beta asset differs from exact release CI.' }
+          if ($asset.Count -ne 1 -or $asset[0].digest -ne 'sha256:dd35ef5eb4cf71325a2ae76fc5f5f3dadf457b18649633da0be05dbe80dd64ea' -or
+              $asset[0].size -ne 2570240) { throw 'Published beta asset differs from exact release CI.' }
+          $latest = gh release view --json tagName,isDraft,isPrerelease | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $latest.tagName -ne '2.40.0' -or $latest.isDraft -or $latest.isPrerelease) {
+            throw 'Latest stable changed during beta publication.'
+          }
           $stableMeta = gh release view 2.40.0 --json isDraft,isPrerelease,assets | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $stableMeta.isDraft -or $stableMeta.isPrerelease) { throw 'Expected published stable 2.40.0.' }
           $stableAsset = @($stableMeta.assets | Where-Object name -eq 'AppShelf.exe')
@@ -43,15 +47,15 @@ jobs:
           $stable = Join-Path $root 'stable.exe'
           $beta = Join-Path $root 'beta.exe'
           $stableHash = '61339593ae203426527742112cb6c454318b7592f588935e372e4d4595a98a1c'
-          $previousBetaHash = 'f9e8b671b4c3878f2c18188108b0908c77ed5e7bf3432824f30ff7f5a3f8089d'
-          $newBetaHash = '0be123d4afd95a0ab2590a2d1267622d0e14bfa1011c8469bfea0fb21727d05e'
+          $previousBetaHash = '0be123d4afd95a0ab2590a2d1267622d0e14bfa1011c8469bfea0fb21727d05e'
+          $newBetaHash = 'dd35ef5eb4cf71325a2ae76fc5f5f3dadf457b18649633da0be05dbe80dd64ea'
           try {
             Invoke-WebRequest -Uri 'https://github.com/mishakov1c/app_shelf/releases/download/2.40.0/AppShelf.exe' -TimeoutSec 45 -OutFile $stable
-            Invoke-WebRequest -Uri 'https://github.com/mishakov1c/app_shelf/releases/download/2.40.1-beta.1/AppShelf.exe' -TimeoutSec 45 -OutFile $beta
+            Invoke-WebRequest -Uri 'https://github.com/mishakov1c/app_shelf/releases/download/2.41.0-beta.1/AppShelf.exe' -TimeoutSec 45 -OutFile $beta
             $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-            & $exe -NoProfile -STA -File tests\PublishedWeekUpdater.ps1 -Binary $stable -ExpectedInstalled '2.40.0' -ExpectedBinaryHash $stableHash -ExpectedBetaHash $newBetaHash -Profile (Join-Path $root 'stable-profile')
+            & $exe -NoProfile -STA -File tests\PublishedWeekUpdater.ps1 -Binary $stable -ExpectedInstalled '2.40.0' -ExpectedBinaryHash $stableHash -ExpectedBetaHash $newBetaHash -ExpectedBetaSize 2570240 -Profile (Join-Path $root 'stable-profile')
             if ($LASTEXITCODE -ne 0) { throw 'Published stable updater verification failed.' }
-            & $exe -NoProfile -STA -File tests\PublishedWeekUpdater.ps1 -Binary $beta -ExpectedInstalled '2.40.1-beta.1' -ExpectedBinaryHash $previousBetaHash -ExpectedBetaHash $newBetaHash -Profile (Join-Path $root 'beta-profile')
+            & $exe -NoProfile -STA -File tests\PublishedWeekUpdater.ps1 -Binary $beta -ExpectedInstalled '2.41.0-beta.1' -ExpectedBinaryHash $previousBetaHash -ExpectedBetaHash $newBetaHash -ExpectedBetaSize 2570240 -Profile (Join-Path $root 'beta-profile')
             if ($LASTEXITCODE -ne 0) { throw 'Published beta updater verification failed.' }
           } finally {
             if (Test-Path -LiteralPath $root) {
