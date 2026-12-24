@@ -5811,12 +5811,10 @@ namespace AppShelf
             prev.Click += delegate { ShowPlanWeek(monday.AddDays(-7)); FocusWeekControl(nav, monday.AddDays(-7) == current ? "plan-next" : "plan-prev"); };
             next.Click += delegate { ShowPlanWeek(monday.AddDays(7)); FocusWeekControl(nav, "plan-next"); };
             nav.Children.Add(prev);
-            DockPanel.SetDock(next, Dock.Right);
             nav.Children.Add(next);
             if (!currentWeek)
             {
                 Button reset = ReminderPlanIcon("calendar-days", UiLanguage.T("К текущей неделе", "Go to current week"), "current");
-                DockPanel.SetDock(reset, Dock.Right);
                 nav.Children.Add(reset);
                 reset.Click += delegate { ShowPlanWeek(PlanMonday(DateTime.Now)); FocusWeekControl(nav, "plan-next"); };
             }
@@ -5828,7 +5826,8 @@ namespace AppShelf
                 currentWeek ? palette.Accent : palette.Text);
             range.FontWeight = FontWeights.SemiBold;
             range.VerticalAlignment = VerticalAlignment.Center;
-            range.TextAlignment = TextAlignment.Center;
+            range.TextAlignment = TextAlignment.Left;
+            range.Margin = new Thickness(6,0,3,0);
             range.TextTrimming = TextTrimming.CharacterEllipsis;
             range.ToolTip = monday.ToString("dd.MM.yyyy") + " – " + sunday.ToString("dd.MM.yyyy");
             System.Windows.Automation.AutomationProperties.SetName(range, range.ToolTip +
@@ -5965,18 +5964,29 @@ namespace AppShelf
                 panel.Children.Add(add);
                 add.Click += delegate { AddOnPlanDay(day.Date); };
             }
-            var label = Text(name + " · " + (day.Slots.Count == 0 ? UiLanguage.T("Нет дел", "No tasks") : day.Slots.Count.ToString()),
-                grid ? 12 : 14, day.Date == _planToday ? PlanColors.Accent : PlanColors.Text);
+            string tally = day.Slots.Count == 0 ? UiLanguage.T("Нет дел", "No tasks") : day.Slots.Count.ToString();
+            var label = Text(grid ? name + " · " + tally : name, grid ? 12 : 14,
+                day.Date == _planToday ? PlanColors.Accent : PlanColors.Text);
             label.FontWeight = FontWeights.SemiBold;
             label.VerticalAlignment = VerticalAlignment.Center;
             label.TextWrapping = TextWrapping.Wrap;
-            var select = ReminderNavigationTab("");
+            if (!grid)
+            {
+                var count = Text(tally,12,PlanColors.Secondary);
+                count.VerticalAlignment = VerticalAlignment.Center;
+                count.Margin = new Thickness(7,0,7,0);
+                DockPanel.SetDock(count,Dock.Right);
+                panel.Children.Add(count);
+                panel.Background = day.Date == _planToday ? PlanColors.Hover : Brushes.Transparent;
+            }
+            var select = ReminderNavigationTab("", true);
             select.Content = label;
-            select.HorizontalContentAlignment = HorizontalAlignment.Left;
+            select.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             select.BorderThickness = new Thickness(0);
             select.Padding = new Thickness(3, 0, 3, 0);
             System.Windows.Automation.AutomationProperties.SetAutomationId(select, PlanDayId(day.Date));
-            System.Windows.Automation.AutomationProperties.SetName(select, label.Text);
+            System.Windows.Automation.AutomationProperties.SetName(select, name + " · " + tally +
+                (day.Date == _planToday ? UiLanguage.T(" · Сегодня", " · Today") : ""));
             select.Click += delegate { _gridDetail = day.Date; if (grid) RenderReminderList(); else panel.BringIntoView(); };
             panel.Children.Add(select);
             return panel;
