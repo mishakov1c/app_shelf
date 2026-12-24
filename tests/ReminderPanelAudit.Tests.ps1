@@ -848,7 +848,11 @@ public static partial class IndependentAudit
             string unchanged=File.ReadAllText(ReminderStore.FilePath);
             Click(friday); verify("20261225",15,false); verify("20261223",3,true);
             Assert(File.ReadAllText(ReminderStore.FilePath)==unchanged,"Disclosure wrote the reminder document");
-            capture("collapsed-dark");
+            // Also close the visible Wednesday heading so the rendered evidence
+            // unmistakably shows a collapsed group, not an offscreen Friday.
+            Click(head("20261223")); verify("20261223",3,false);
+            scroll.ScrollToTop(); Drain(); capture("collapsed-dark");
+            Click(head("20261223")); verify("20261223",3,true);
             modal=delegate(Window editor)
             {
                 Assert(Controls<DatePicker>(editor).Find(p=>p.Name=="ReminderDate").SelectedDate==today.AddDays(2),
@@ -886,7 +890,8 @@ public static partial class IndependentAudit
             Assert(PlanControl<Grid>(list,"week-grid").ColumnDefinitions.Count==7 &&
                 Controls<CheckBox>(DayRows(list,"20261225")).Count==16,
                 "List disclosure leaked into grid/detail rows");
-            capture("grid-dark");
+            list.Width=1190; list.Height=842; Drain();
+            scroll.ScrollToTop(); Drain(); capture("grid-dark");
             Click(PlanControl<Button>(list,"mode-list")); verify("20261225",16,false);
             Click(head("20261225")); verify("20261225",16,true);
             // At minimum width with a scaled client, verify that toggles, plus
@@ -897,11 +902,14 @@ public static partial class IndependentAudit
             Drain(); ButtonsInside(list);
             scroll.ScrollToTop(); Drain(); capture("narrow-125-expanded-dark");
             Click(head("20261225")); verify("20261225",16,false);
+            Click(head("20261223")); verify("20261223",3,false);
             scroll.ScrollToTop(); Drain(); capture("narrow-125-collapsed-dark");
             typeof(MainWindow).GetField("_reminderListDark",Private).SetValue(w,false);
             Click(Button(list,"Неделя")); Drain(); verify("20261225",16,false);
-            capture("narrow-125-collapsed-light");
+            verify("20261223",3,false);
+            scroll.ScrollToTop(); Drain(); capture("narrow-125-collapsed-light");
             Click(head("20261225")); verify("20261225",16,true);
+            Click(head("20261223")); verify("20261223",3,true);
             scroll.ScrollToTop(); Drain(); capture("narrow-125-expanded-light");
             Assert(Get(w,"_reminderAlertWindow")==null&&((List<string>)Get(w,"_pendingReminderIds")).Count==0,
                 "Disclosure, reloading or grid switch replayed a notification");
