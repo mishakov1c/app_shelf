@@ -1,4 +1,4 @@
-﻿// AppShelf - native WPF launcher for Windows.
+// AppShelf - native WPF launcher for Windows.
 // Compatible with C# 5 / .NET Framework 4.8 and .NET 8 WPF.
 using System;
 using System.Collections.Generic;
@@ -5483,31 +5483,37 @@ namespace AppShelf
         // taskbar button. Keep the original application icon intact. The shell
         // may omit overlays in small-icon configurations; never fake an icon
         // by forcing a hidden window into the taskbar.
-        private static readonly DrawingImage NotificationMuteBadge = CreateNotificationMuteBadge();
+        private static readonly DrawingImage ReminderOverdueBadge = CreateReminderOverdueBadge();
 
-        private static DrawingImage CreateNotificationMuteBadge()
+        private static DrawingImage CreateReminderOverdueBadge()
         {
             DrawingGroup drawing = new DrawingGroup();
             using (DrawingContext context = drawing.Open())
             {
-                // 16 DIP overlay, dark contrasting ring and a clear minus.
+                // 16 DIP overlay, dark contrasting ring and an exclamation mark.
                 context.DrawEllipse(new SolidColorBrush(Color.FromRgb(16, 21, 30)), null,
                     new Point(8, 8), 8, 8);
                 context.DrawEllipse(FluentUi.Amber, null, new Point(8, 8), 6.5, 6.5);
-                context.DrawRectangle(new SolidColorBrush(Color.FromRgb(55, 33, 12)), null,
-                    new Rect(4, 7, 8, 2));
+                var ink = new SolidColorBrush(Color.FromRgb(55, 33, 12));
+                context.DrawRectangle(ink, null, new Rect(7, 4, 2, 5));
+                context.DrawEllipse(ink, null, new Point(8, 11), 1, 1);
             }
             DrawingImage image = new DrawingImage(drawing);
             image.Freeze();
             return image;
         }
 
+        private void RefreshReminderOverdueBadge(int overdue)
+        {
+            if (TaskbarItemInfo == null && overdue > 0)
+                TaskbarItemInfo = new System.Windows.Shell.TaskbarItemInfo();
+            var overlay = overdue > 0 ? ReminderOverdueBadge : null;
+            if (TaskbarItemInfo != null && !Object.ReferenceEquals(TaskbarItemInfo.Overlay, overlay))
+                TaskbarItemInfo.Overlay = overlay;
+        }
+
         private void RefreshNotificationMuteControls()
         {
-            if (TaskbarItemInfo == null && _notificationsMuted)
-                TaskbarItemInfo = new System.Windows.Shell.TaskbarItemInfo();
-            if (TaskbarItemInfo != null)
-                TaskbarItemInfo.Overlay = _notificationsMuted ? NotificationMuteBadge : null;
             if (_trayMuteMenu != null) _trayMuteMenu.Checked = _notificationsMuted;
             if (_footerMuteButton == null) return;
             string label = _notificationsMuted

@@ -1,4 +1,4 @@
-﻿# Windows PowerShell 5.1 -STA. Independent package audit: isolated storage, no monitors,
+# Windows PowerShell 5.1 -STA. Independent package audit: isolated storage, no monitors,
 # startup registry writes, audio, live websites, or production Program.Main.
 param([switch]$OccurrencePair)
 $ErrorActionPreference = 'Stop'
@@ -2901,6 +2901,59 @@ public static partial class IndependentAudit
         finally { w.Close(); Now = previousClock; }
     }
 
+    private static void TaskbarOverdueBadgeLifecycle()
+    {
+        DateTime previousClock = Now;
+        Now = new DateTime(2027, 1, 16, 12, 0, 0);
+        MainWindow w = Open();
+        try
+        {
+            Assert(w.TaskbarItemInfo == null || w.TaskbarItemInfo.Overlay == null, "Empty plan has badge");
+            Call(w, "SetNotificationsMuted", true);
+            Assert(w.TaskbarItemInfo == null || w.TaskbarItemInfo.Overlay == null, "Mute alone sets badge");
+            var doc = Live(w);
+            doc.HistoryStartedLocal = ReminderStore.ToValue(Now.Date);
+            var carry = Item("badge-carry", false, "once", Now.Date.AddDays(-1).AddHours(18));
+            carry.ExplicitlyActive = true; carry.TaskCompleted = false;
+            var due = Item("badge-today", false, "once", Now.AddMinutes(-10));
+            due.ExplicitlyActive = true; due.PendingAlert = true; due.TaskCompleted = false;
+            var skipped = Item("badge-skipped", false, "once", Now.AddHours(-2));
+            skipped.TaskSkipped = true; skipped.SkipReason = "manual";
+            var disabled = ReminderStore.WithReminderEnabled(Item("badge-off", true, "once", Now.AddMinutes(-5)), false);
+            doc.Reminders.AddRange(new[] { carry, due, skipped, disabled });
+            ReminderStore.Save(doc);
+            Call(w, "RefreshReminderViewsAfterMutation"); Drain();
+            Assert(w.TaskbarItemInfo != null && w.TaskbarItemInfo.Overlay != null, "Open overdue plan has no badge");
+            var badge = w.TaskbarItemInfo.Overlay;
+            Assert(TipText(ReminderChip(w)).Contains("Просрочено: 2"), "Wrong initial open-overdue count");
+
+            Assert((bool)Call(w, "SnoozeReminderOccurrences", new List<string> { due.Id }, 15), "Snooze failed");
+            Assert(Object.ReferenceEquals(badge, w.TaskbarItemInfo.Overlay) &&
+                TipText(ReminderChip(w)).Contains("Просрочено: 1"), "Snoozing one erased the other debt");
+            var carrySlot = MainWindow.BuildReminderPlan(Live(w), Now.Date, null, Now).Overdue.Find(x => x.Expected.Id == carry.Id);
+            Assert(carrySlot != null && (bool)Call(w, "ApplyReminderTaskActionsCore", new[] { carrySlot.Expected },
+                "complete", DateTime.MinValue, true, carrySlot, false), "Completion of carry failed");
+            Assert(w.TaskbarItemInfo.Overlay == null, "Badge did not clear with no overdue work");
+            Call(w, "SetNotificationsMuted", false);
+            Assert(w.TaskbarItemInfo.Overlay == null, "Unmute changed empty badge");
+            Call(w, "SetNotificationsMuted", true);
+            Assert(w.TaskbarItemInfo.Overlay == null, "Mute changed empty badge");
+
+            // Hide the chip using the ordinary panel setting, then exercise the
+            // same tick path without opening the reminders window.
+            var config = (AppConfig)Get(w, "_config");
+            config.BottomPanelFavorites.Remove("reminders");
+            Call(w, "ApplyBottomPanelMode"); Drain();
+            Assert(Get(w, "_remindersWindow") == null, "Today must remain closed");
+            Now = Now.AddMinutes(16);
+            Call(w, "ProcessReminderTick"); Drain();
+            Assert(Object.ReferenceEquals(badge, w.TaskbarItemInfo.Overlay), "A due snooze did not restore the badge");
+            Call(w, "SetNotificationsMuted", false);
+            Assert(Object.ReferenceEquals(badge, w.TaskbarItemInfo.Overlay), "Unmute hid an overdue badge");
+        }
+        finally { w.Close(); Now = previousClock; }
+    }
+
     private sealed class IndicatorCloud : IReminderSyncObjectStore
     {
         private readonly Dictionary<string, string> files = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -3675,6 +3728,7 @@ public static partial class IndependentAudit
         Case("reminder indicator: count, full tooltip, keyboard and completion (EN, 150%)", delegate { ReminderChipToday(UiLanguage.English); });
         Case("reminder indicator: midnight changes both count context and next slot", ReminderChipDayBoundary);
         Case("reminder indicator: SQLite updates after synthetic cloud exchange", ReminderChipReloadAfterSync);
+        Case("AS-055 taskbar overdue lifecycle independent of mute and footer", TaskbarOverdueBadgeLifecycle);
         foreach (string kind in new string[] { "quick", "custom", "confirm", "alert", "week" })
             foreach (bool minimum in new bool[] { false, true })
             {

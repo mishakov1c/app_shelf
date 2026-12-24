@@ -1,10 +1,10 @@
 // Shared assembly metadata for .NET Framework and .NET 8 build paths.
 using System.Reflection;
-[assembly: AssemblyVersion("2.40.0.0")]
-[assembly: AssemblyFileVersion("2.40.0.0")]
-[assembly: AssemblyInformationalVersion("2.40.0")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.40.0")]
+[assembly: AssemblyVersion("2.40.1.0")]
+[assembly: AssemblyFileVersion("2.40.1.0")]
+[assembly: AssemblyInformationalVersion("2.40.1-beta.1")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.40.1-beta.1")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Антипростой поддерживает локальный компьютер и RDP с выбором клавиши и интервала. Создание групп перенесено в «+ Добавить». AppShelf запоминает состояние уведомлений и показывает оранжевую отметку на значке панели задач, когда уведомления отключены.")]
+    "Оранжевая отметка на значке панели задач теперь показывает наличие просроченных напоминаний. Когда все просроченные дела закрыты или перенесены на будущее, отметка исчезает. Колокольчик по-прежнему сохраняет своё состояние независимо.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Keep-awake supports local and RDP sessions with a selectable key and interval. Create group moved to Add. AppShelf remembers the notification mute state and marks its taskbar icon in amber when muted.")]
+    "The amber taskbar badge now indicates overdue reminders. It clears when all overdue tasks are closed or moved to the future. Notification mute remains independently persistent.")]

@@ -2348,12 +2348,15 @@ namespace AppShelf
             }
         }
 
+        // Shared projection for the Today chip and taskbar badge, independent of
+        // whether the footer chip is currently present in the display mode.
+        private ReminderChipSummary _reminderChipSummary;
+
         private void UpdateReminderChip() { UpdateReminderChipAt(DateTime.Now); }
 
         private void UpdateReminderChipIfNeeded(DateTime now)
         {
-            if (_remindersChipText == null) return;
-            ReminderChipSummary previous = _remindersChipText.Tag as ReminderChipSummary;
+            ReminderChipSummary previous = _reminderChipSummary;
             if (previous == null || previous.Day != now.Date ||
                 (previous.NextAt.HasValue && previous.NextAt.Value <= now))
                 UpdateReminderChipAt(now);
@@ -2361,7 +2364,7 @@ namespace AppShelf
 
         private void UpdateReminderChipAt(DateTime now)
         {
-            if (_remindersChipText == null || _reminderDocument == null) return;
+            if (_reminderDocument == null) return;
             ReminderPlan plan = BuildReminderPlan(_reminderDocument, now.Date, null);
             var summary = new ReminderChipSummary { Day = now.Date, Overdue = plan.Overdue.Count, Remaining = plan.Overdue.Count };
             foreach (PlanSlot slot in plan.Days[0].Slots)
@@ -2376,6 +2379,9 @@ namespace AppShelf
                     summary.NextTitle = slot.Expected.Title;
                 }
             }
+            _reminderChipSummary = summary;
+            RefreshReminderOverdueBadge(summary.Overdue);
+            if (_remindersChipText == null) return;
             _remindersChipText.Text = UiLanguage.T("Дел: ", "Tasks: ") + summary.Remaining;
             _remindersChipText.ToolTip = summary.Description;
             _remindersChipText.Tag = summary;

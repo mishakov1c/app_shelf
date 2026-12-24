@@ -87,7 +87,7 @@ jobs:
         run: Build-AppShelf.cmd --no-start --no-pause
 
       - name: Record exact release build
-        if: env.APP_RELEASE_VERSION == '2.37.0-beta.7' || env.APP_RELEASE_VERSION == '2.37.0-beta.8' || env.APP_RELEASE_VERSION == '2.37.0-beta.9' || env.APP_RELEASE_VERSION == '2.38.0-beta.1' || env.APP_RELEASE_VERSION == '2.39.0-beta.1' || env.APP_RELEASE_VERSION == '2.39.0-beta.2' || env.APP_RELEASE_VERSION == '2.40.0-beta.1'
+        if: env.APP_RELEASE_VERSION == '2.37.0-beta.7' || env.APP_RELEASE_VERSION == '2.37.0-beta.8' || env.APP_RELEASE_VERSION == '2.37.0-beta.9' || env.APP_RELEASE_VERSION == '2.38.0-beta.1' || env.APP_RELEASE_VERSION == '2.39.0-beta.1' || env.APP_RELEASE_VERSION == '2.39.0-beta.2' || env.APP_RELEASE_VERSION == '2.40.0-beta.1' || env.APP_RELEASE_VERSION == '2.40.1-beta.1'
         shell: pwsh
         run: |
           $file = Get-Item -LiteralPath AppShelf.exe -ErrorAction Stop
@@ -141,7 +141,7 @@ jobs:
           }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
-          if ($env:APP_RELEASE_VERSION -eq '2.40.0-beta.1' -and $tests.Count -lt 53) { throw 'Missing complete AppShelf regression suite.' }
+          if ($env:APP_RELEASE_VERSION -in @('2.40.0-beta.1','2.40.1-beta.1') -and $tests.Count -lt 53) { throw 'Missing complete AppShelf regression suite.' }
           if ($env:APP_RELEASE_VERSION -eq '2.39.0-beta.2' -and $tests.Count -lt 52) {
             throw 'Missing complete beta.2 regression suite.'
           }
@@ -226,6 +226,17 @@ jobs:
               }
               $todayBeta2BackdropVerified = $true
             }
+            if ($env:APP_RELEASE_VERSION -eq '2.40.1-beta.1' -and $test.Name -eq 'ReminderEditorUpgrade.Tests.ps1') {
+              foreach ($marker in @('PASS actual startup 2.40.0','PASS actual startup 2.40.1-beta.1','PASS exact Today upgrade published 2.40.0 -> candidate 2.40.1-beta.1')) {
+                if (!$out.Result.Contains($marker)) { throw "Missing AS-055 upgrade gate: $marker" }
+              }
+              $extraUpgradeVerified = $true
+            }
+            if ($env:APP_RELEASE_VERSION -eq '2.40.1-beta.1' -and $test.Name -eq 'ReminderPanelAudit.Tests.ps1') {
+              if (!$out.Result.Contains('PASS AS-055 taskbar overdue lifecycle independent of mute and footer') -or
+                  !$out.Result.Contains('Independent audit passed=80; failed=0')) { throw 'Missing AS-055 and full Today UI checks.' }
+              $extraTodayVerified = $true
+            }
             if ($env:APP_RELEASE_VERSION -eq '2.40.0-beta.1' -and $test.Name -eq 'ReminderEditorUpgrade.Tests.ps1') {
               foreach ($marker in @('PASS actual startup 2.39.0', 'PASS actual startup 2.40.0-beta.1',
                   'PASS exact Today upgrade published 2.39.0 -> candidate 2.40.0-beta.1')) {
@@ -233,11 +244,11 @@ jobs:
               }
               $extraUpgradeVerified = $true
             }
-            if ($env:APP_RELEASE_VERSION -eq '2.40.0-beta.1' -and $test.Name -eq 'AntiIdleGroup.Tests.ps1') {
+            if ($env:APP_RELEASE_VERSION -in @('2.40.0-beta.1','2.40.1-beta.1') -and $test.Name -eq 'AntiIdleGroup.Tests.ps1') {
               if (!$out.Result.Contains('PASS antiidle and add-group regression')) { throw 'Missing antiidle and add-group gate.' }
               $extraAntiIdleVerified = $true
             }
-            if ($env:APP_RELEASE_VERSION -eq '2.40.0-beta.1' -and $test.Name -eq 'StartupSound.Tests.ps1') {
+            if ($env:APP_RELEASE_VERSION -in @('2.40.0-beta.1','2.40.1-beta.1') -and $test.Name -eq 'StartupSound.Tests.ps1') {
               if (!$out.Result.Contains('PASS persistent mute and taskbar overlay across restart without suppressed backlog replay')) { throw 'Missing persistent mute and overlay gate.' }
               $extraMuteVerified = $true
             }
@@ -247,7 +258,7 @@ jobs:
             }
             Write-Host "PASS $($test.Name)"
           }
-          if ($env:APP_RELEASE_VERSION -eq '2.40.0-beta.1' -and (!$extraUpgradeVerified -or !$extraAntiIdleVerified -or !$extraMuteVerified -or !$extraTodayVerified)) {
+          if ($env:APP_RELEASE_VERSION -in @('2.40.0-beta.1','2.40.1-beta.1') -and (!$extraUpgradeVerified -or !$extraAntiIdleVerified -or !$extraMuteVerified -or !$extraTodayVerified)) {
             throw 'Missing extra beta gates.'
           }
           if ($env:APP_RELEASE_VERSION -eq '2.39.0-beta.2' -and (!$todayUpgradeVerified -or !$todayBeta2BackdropVerified -or !$todayBeta2UiVerified)) {
@@ -370,7 +381,7 @@ jobs:
             Write-Host "Publishing verified beta.11 EXE SHA-256: $publishHash"
           }
           $paired = $version -in @('2.37.0-beta.6', '2.37.0-beta.7', '2.37.0-beta.8', '2.37.0-beta.9', '2.38.0-beta.1', '2.39.0-beta.1', '2.39.0-beta.2')
-          if ($version -in @('2.37.0-beta.7', '2.37.0-beta.8', '2.37.0-beta.9', '2.38.0-beta.1', '2.39.0-beta.1', '2.39.0-beta.2', '2.40.0-beta.1')) {
+          if ($version -in @('2.37.0-beta.7', '2.37.0-beta.8', '2.37.0-beta.9', '2.38.0-beta.1', '2.39.0-beta.1', '2.39.0-beta.2', '2.40.0-beta.1', '2.40.1-beta.1')) {
             $file = Get-Item -LiteralPath AppShelf.exe -ErrorAction Stop
             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
             if ($env:APPSHELF_SYNC_TESTED_SHA256 -notmatch '^[0-9a-fA-F]{64}$' -or
@@ -378,7 +389,7 @@ jobs:
               throw 'The coordinated draft must contain the exact regression-tested release build.'
             }
           }
-          if ($paired -or $version -in @('2.36.0-beta.7', '2.36.0-beta.8', '2.36.0-beta.9', '2.36.0-beta.10', '2.36.0-beta.11', '2.40.0-beta.1')) {
+          if ($paired -or $version -in @('2.36.0-beta.7', '2.36.0-beta.8', '2.36.0-beta.9', '2.36.0-beta.10', '2.36.0-beta.11', '2.40.0-beta.1', '2.40.1-beta.1')) {
             $existing = @(git ls-remote --refs origin "refs/tags/$version")
             if ($LASTEXITCODE -ne 0 -or $existing.Count -ne 0) {
               throw "Refusing to publish over an existing or unverifiable $version tag."
@@ -463,7 +474,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Public update manifest publication failed" }
 
       - name: Verify beta through the built-in updater using a disposable cache
-        if: env.APP_RELEASE_VERSION == '2.37.0-beta.7' || env.APP_RELEASE_VERSION == '2.38.0-beta.1' || env.APP_RELEASE_VERSION == '2.39.0-beta.1' || env.APP_RELEASE_VERSION == '2.40.0-beta.1'
+        if: env.APP_RELEASE_VERSION == '2.37.0-beta.7' || env.APP_RELEASE_VERSION == '2.38.0-beta.1' || env.APP_RELEASE_VERSION == '2.39.0-beta.1' || env.APP_RELEASE_VERSION == '2.40.0-beta.1' || env.APP_RELEASE_VERSION == '2.40.1-beta.1'
         timeout-minutes: 5
         shell: pwsh
         run: |

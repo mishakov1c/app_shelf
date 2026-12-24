@@ -1,4 +1,4 @@
-﻿# Windows PowerShell 5.1 -STA. Real WPF/isolated HKCU key; no sounds or production Run writes.
+# Windows PowerShell 5.1 -STA. Real WPF/isolated HKCU key; no sounds or production Run writes.
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -eq 'Core' -or [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'Use Windows PowerShell 5.1 -STA.' }
 $root = Split-Path $PSScriptRoot -Parent
@@ -925,18 +925,9 @@ public static class StartupSoundTests
                     "Old profile should default to enabled notifications and a plain icon");
                 ImageSource originalIcon = first.Icon;
                 Click((Button)Get(first, "_footerMuteButton"));
-                Assert(Load().NotificationsMuted == true && first.TaskbarItemInfo != null && first.TaskbarItemInfo.Overlay != null,
-                    "Footer click did not persist mute or set taskbar overlay");
-                var badge = first.TaskbarItemInfo.Overlay;
-                Assert(badge.IsFrozen && badge.Width == 16 && badge.Height == 16 && Object.ReferenceEquals(originalIcon, first.Icon),
-                    "Taskbar overlay dimensions/identity invalid or original icon changed");
-                Call(first, "EnterShelfFullscreen"); Drain();
-                Assert(Object.ReferenceEquals(badge, first.TaskbarItemInfo.Overlay), "Fullscreen lost taskbar overlay");
-                Call(first, "ExitShelfFullscreen"); Drain();
-                Call(first, "ShowMiniShelf"); Drain();
-                Assert(Object.ReferenceEquals(badge, first.TaskbarItemInfo.Overlay), "Floating display lost mute indicator state");
-                Call(first, "SelectMainDisplay"); Drain();
-                Assert(Object.ReferenceEquals(badge, first.TaskbarItemInfo.Overlay), "Restore main display lost taskbar overlay");
+                Assert(Load().NotificationsMuted == true && (first.TaskbarItemInfo == null || first.TaskbarItemInfo.Overlay == null)
+                    && Object.ReferenceEquals(originalIcon, first.Icon),
+                    "Footer click did not persist mute or incorrectly marked an empty reminder plan");
             }
             finally { ForceExit(first); Drain(); }
 
@@ -964,12 +955,24 @@ public static class StartupSoundTests
                 Assert(Get(second, "_reminderAlertWindow") == null && p == PomodoroSounds && r == ReminderSounds && b == Balloons,
                     "Muted startup leaked delivery");
                 Call(second, "ShowMainDisplayWindow"); Drain();
-                Assert(second.ShowInTaskbar && second.TaskbarItemInfo.Overlay != null, "Restored taskbar button lost overlay state");
+                Assert(second.ShowInTaskbar && second.TaskbarItemInfo.Overlay != null, "Restored taskbar button lost overdue overlay");
+                var badge = second.TaskbarItemInfo.Overlay;
+                ImageSource originalIcon = second.Icon;
+                Assert(badge.IsFrozen && badge.Width == 16 && badge.Height == 16,
+                    "Taskbar overlay must be a frozen 16 DIP badge");
+                Call(second, "EnterShelfFullscreen"); Drain();
+                Assert(Object.ReferenceEquals(badge, second.TaskbarItemInfo.Overlay), "Fullscreen lost taskbar overlay");
+                Call(second, "ExitShelfFullscreen"); Drain();
+                Call(second, "ShowMiniShelf"); Drain();
+                Assert(Object.ReferenceEquals(badge, second.TaskbarItemInfo.Overlay), "Floating display lost overdue indicator");
+                Call(second, "SelectMainDisplay"); Drain();
+                Assert(Object.ReferenceEquals(badge, second.TaskbarItemInfo.Overlay) && Object.ReferenceEquals(originalIcon, second.Icon),
+                    "Restore main display lost overlay or original icon changed");
                 Call(second, "HideMainDisplay"); Drain();
                 mute.PerformClick(); Drain();
                 Assert(!second.IsVisible && !(bool)Get(second, "_notificationsMuted") && !mute.Checked &&
-                    second.TaskbarItemInfo.Overlay == null && Load().NotificationsMuted.HasValue && Load().NotificationsMuted == false,
-                    "Unmute was not persisted, did not clear overlay, or forced the main window open");
+                    Object.ReferenceEquals(badge, second.TaskbarItemInfo.Overlay) && Load().NotificationsMuted.HasValue && Load().NotificationsMuted == false,
+                    "Unmute was not persisted, changed the overdue overlay, or forced the main window open");
                 Call(second, "RecoverUnacknowledgedReminders"); Drain();
                 Assert(Get(second, "_reminderAlertWindow") == null && p == PomodoroSounds && r == ReminderSounds && b == Balloons,
                     "Unmute replayed suppressed startup notifications");
