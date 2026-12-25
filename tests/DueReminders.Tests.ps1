@@ -30,6 +30,7 @@ try {
     $sources += @'
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.IO;
 using System.Reflection;
 using System.Windows;
@@ -2037,11 +2038,18 @@ public static class DueReminderTests
                 "Outbox content changed "+mode);
             if(mode=="edit"||mode=="published-edit"||mode=="skew")
             {
-                Assert(store.ReadSnapshot(out rev).Reminders[0].Title=="Local title"&&
-                    client.ResolveSeriesConflict(item.Id,true,conflict.RemoteObject).Status=="resolved"&&
-                    store.ReadSnapshot(out rev).Reminders[0].SyncLocalOnly,"Lost pending local edit");
-                Assert(client.Synchronize().ConflictCount==0&&store.ReadSnapshot(out rev).Reminders[0].Title=="Local title",
-                    "Replaying a resolved delete lost the kept rename "+mode);
+                string restoredId=ExpectedConflictRestoreId(item.Id);
+                Assert(store.ReadSnapshot(out rev).Reminders.Find(r=>r.Id==item.Id).Title=="Local title"&&
+                    client.ResolveSeriesConflict(item.Id,true,conflict.RemoteObject).Status=="resolved","Lost pending local edit");
+                var restoredDocument=store.ReadSnapshot(out rev);
+                Assert(!restoredDocument.Reminders.Exists(r=>r.Id==item.Id||r.ParentId==item.Id)&&
+                    restoredDocument.Reminders.Count(r=>r.Id==restoredId&&r.Title=="Local title"&&!r.SyncLocalOnly)==1&&
+                    CurrentJournalRecord(path,"reminders",item.Id).Payload==null&&cloud.FindObjectForRecord(restoredId,true)!=null&&
+                    restoredDocument.Reminders.Exists(r=>r.Id=="other"),
+                    "Verified deletion restore lost selected rename or unrelated reminder, resurrected old identity, or stayed local-only");
+                Assert(client.Synchronize().ConflictCount==0&&store.ReadSnapshot(out rev).Reminders.Count(
+                    r=>r.Id==restoredId&&r.Title=="Local title"&&!r.SyncLocalOnly)==1,
+                    "Replaying a resolved deletion lost or duplicated the restored rename "+mode);
                 continue;
             }
             Assert(cloud.FindObjectForRecord(item.Id,false)==null,"Deletion escaped to cloud "+mode);
@@ -2444,7 +2452,7 @@ public static class DueReminderTests
             "Other device did not apply the chosen variant");
         Assert(pair.A.Synchronize().Uploaded==0,"Resolved action echoed");
 
-        // Accept-cloud keeps the cloud action and drops only the local one.
+        // Accept-cloud chooses the displayed action and publishes a newer causal decision, never an old immutable rewrite.
         var accept=CreateConflictPair(Path.Combine(root,"accept"),morning);
         Assert(accept.B.Synchronize().ConflictCount==1,"Accept fixture did not conflict");
         var acceptRow=accept.Phone.ReadSyncConflicts()[0];
@@ -2452,12 +2460,21 @@ public static class DueReminderTests
         var accepted=accept.B.ResolveConflict(acceptRow.RecordId,false,acceptRow.RemoteObject);
         Assert(accepted.Status=="resolved"&&accept.Phone.ReadSyncConflicts().Count==0,
             "Accept-cloud did not clear the conflict");
-        Assert(accept.Cloud.Names().Count==cloudCount,"Accept-cloud wrote to the cloud");
+        Assert(accepted.Pass!=null&&accepted.Pass.Uploaded==1&&accept.Cloud.Names().Count==cloudCount+1,
+            "Accept-cloud must publish exactly one authoritative choice");
+        var choiceEnvelope=CurrentJournalRecord(Path.Combine(accept.Folder,"phone.sqlite"),"reminder_occurrences",accept.Id);
+        var choiceAction=ReminderSlotAction.Decode(choiceEnvelope);
+        Assert(choiceEnvelope.Counter>Math.Max(acceptRow.LocalCounter,acceptRow.RemoteCounter)&&
+            choiceEnvelope.DeviceId==acceptRow.LocalDevice&&choiceAction.BaseCounter==acceptRow.RemoteCounter.ToString()&&
+            choiceAction.BaseDevice==acceptRow.Device,"Accept-cloud choice lacks a fresh causal origin");
         long acceptRev;
         var phoneLive=accept.Phone.ReadSnapshot(out acceptRev);
         var chosen=phoneLive.Reminders.Find(delegate(ReminderItem item){return item.Id==accept.Id;});
         Assert(chosen!=null&&chosen.DueLocal==ReminderStore.ToValue(morning.AddMinutes(784))&&chosen.TaskCompleted!=true,
             "Accept-cloud did not apply the cloud action");
+        Assert(accept.A.Synchronize().ConflictCount==0&&
+            CurrentJournalRecord(Path.Combine(accept.Folder,"pc.sqlite"),"reminder_occurrences",accept.Id).SameEnvelope(choiceEnvelope),
+            "Other device did not observe the authoritative accepted variant");
         var pcUnchanged=accept.Pc.ReadSnapshot(out acceptRev);
         Assert(pcUnchanged.Reminders.Find(delegate(ReminderItem item){return item.Id==accept.Id;}).DueLocal==
             ReminderStore.ToValue(morning.AddMinutes(784)),"Accept-cloud changed the other device");
@@ -2532,6 +2549,13 @@ public static class DueReminderTests
         Assert(offline.B.ResolveConflict(offlineRow.RecordId,true,offlineRow.RemoteObject).Status=="resolved",
             "Conflict could not be resolved after reconnect");
         Console.WriteLine("PASS: occurrence conflicts are described, resolvable both ways and survive restart or offline");
+    }
+
+    private static string ExpectedConflictRestoreId(string oldId)
+    {
+        using(var hash=System.Security.Cryptography.SHA256.Create())
+            return "restore-"+BitConverter.ToString(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(
+                "reminder-conflict-restore-v1\n"+oldId))).Replace("-","").ToLowerInvariant();
     }
 
     private static ReminderSyncEnvelope CurrentJournalRecord(string path,string collection,string id)
@@ -2995,7 +3019,7 @@ public static class DueReminderTests
         Assert(ReminderSyncPayload.DecodeSeries(keptEnvelope).Repeat=="daily",
             "Keep-local series decision did not upload the local schedule");
 
-        // Accept the cloud schedule: closed history stays, the open exception is retired.
+        // Accept the cloud schedule: closed history stays, incompatible old open exceptions are explicitly retired.
         string acceptFolder=Path.Combine(ConfigStore.DirectoryPath,"series-conflict-accept");
         Directory.CreateDirectory(acceptFolder);
         ReminderItem acceptBook,acceptClosed,acceptPending;
@@ -3016,10 +3040,13 @@ public static class DueReminderTests
         var acceptedLive=acceptStore.ReadSnapshot(out acceptRevision);
         Assert(acceptedLive.Reminders.Find(delegate(ReminderItem row){return row.Id=="book";}).Repeat=="weekly"&&
             acceptedLive.Reminders.Find(delegate(ReminderItem row){return row.Id==closed.Id;})!=null&&
-            acceptedLive.Reminders.Find(delegate(ReminderItem row){return row.Id==pending.Id;})==null,
+            !acceptedLive.Reminders.Exists(row=>row.Id==pending.Id&&(!ReminderStore.IsTaskClosed(row)||row.Active||row.PendingAlert)),
             "Accepted schedule did not keep history or retire the pending exception");
+        Assert(acceptClient.Synchronize().ConflictCount==0&&!acceptStore.ReadSnapshot(out acceptRevision).Reminders.Exists(
+            row=>row.Id==pending.Id&&(!ReminderStore.IsTaskClosed(row)||row.Active||row.PendingAlert)),
+            "Replay rearmed an incompatible old firing");
 
-        // Deletion: keep locally without uploading, then accept on a fresh profile.
+        // Deletion: preserve the visible local version as a deterministic synchronized successor, then accept on a fresh profile.
         string deleteFolder=Path.Combine(ConfigStore.DirectoryPath,"series-conflict-delete");
         Directory.CreateDirectory(deleteFolder);
         ReminderItem deleteBook,deleteClosed,deletePending;
@@ -3035,43 +3062,51 @@ public static class DueReminderTests
         Assert(deleteClient.Synchronize().ConflictCount==1,"Remote deletion was not a conflict");
         var deleteRow=deleteStore.ReadSyncConflicts()[0];
         var keptLocal=deleteClient.ResolveSeriesConflict("book",true,deleteRow.RemoteObject);
-        Assert(keptLocal.Status=="resolved","Keep-here deletion decision failed");
-        long deleteRevision;
+        Assert(keptLocal.Status=="resolved","Keep-local deletion decision failed");
+        long deleteRevision;string restoredBookId=ExpectedConflictRestoreId("book");
         var deleteLive=deleteStore.ReadSnapshot(out deleteRevision);
-        var localOnly=deleteLive.Reminders.Find(delegate(ReminderItem row){return row.Id=="book";});
-        Assert(localOnly!=null&&localOnly.SyncLocalOnly,"Kept deletion did not mark the series local-only");
+        var restoredBook=deleteLive.Reminders.Find(row=>row.Id==restoredBookId);
+        var oldBookTombstone=CurrentJournalRecord(Path.Combine(deleteFolder,"live.sqlite"),"reminders","book");
+        Assert(restoredBook!=null&&!restoredBook.SyncLocalOnly&&restoredBook.Repeat=="daily"&&
+            deleteLive.Reminders.Count(row=>row.Id==restoredBookId)==1&&
+            !deleteLive.Reminders.Exists(row=>row.Id=="book"||row.ParentId=="book")&&
+            oldBookTombstone!=null&&oldBookTombstone.Payload==null&&deleteCloud.FindObjectForRecord(restoredBookId,true)!=null,
+            "Verified deletion did not synchronize a single restored root or resurrected the old identity");
         var quiet=deleteClient.Synchronize();
-        Assert(quiet.ConflictCount==0&&quiet.Uploaded==0,"Local-only series was uploaded or conflicted again");
-        // An ordinary editor rebuilds the row without the local-only flag.
-        var edited=localOnly.Copy();
-        edited.SyncLocalOnly=false; edited.Title="Книга после правки";
-        ReminderStore.PreserveReminderIntent(edited,localOnly);
+        Assert(quiet.ConflictCount==0&&quiet.Uploaded==0,"Restored root echoed or conflicted again");
+        // An ordinary editor must keep the successor synchronized, not revive the deleted identity.
+        var edited=restoredBook.Copy();
+        edited.Title="Книга после правки";
+        ReminderStore.PreserveReminderIntent(edited,restoredBook);
         var editDocument=deleteStore.ReadSnapshot(out deleteRevision);
-        int editIndex=editDocument.Reminders.FindIndex(delegate(ReminderItem row){return row.Id=="book";});
+        int editIndex=editDocument.Reminders.FindIndex(row=>row.Id==restoredBookId);
         editDocument.Reminders[editIndex]=edited;
         deleteStore.Save(editDocument);
-        Assert(deleteStore.ReadSnapshot(out deleteRevision).Reminders.Find(
-            delegate(ReminderItem row){return row.Id=="book";}).SyncLocalOnly,
-            "Editing a kept series lost its local-only state");
+        Assert(!deleteStore.ReadSnapshot(out deleteRevision).Reminders.Find(row=>row.Id==restoredBookId).SyncLocalOnly,
+            "Editing a restored series made it local-only");
         var afterEdit=deleteClient.Synchronize();
-        Assert(afterEdit.ConflictCount==0&&afterEdit.Uploaded==0&&deleteStore.ReadSnapshot(out deleteRevision)
-            .Reminders.Exists(delegate(ReminderItem row){return row.Id=="book";}),
-            "Editing a kept series returned it to synchronization");
+        var liveCloud=ReminderSyncEnvelope.Decode(deleteCloud.FindObjectForRecord(restoredBookId,true),
+            deleteCloud.Read(deleteCloud.FindObjectForRecord(restoredBookId,true)));
+        Assert(afterEdit.ConflictCount==0&&afterEdit.Uploaded==1&&ReminderSyncPayload.DecodeSeries(liveCloud).Title==edited.Title&&
+            CurrentJournalRecord(Path.Combine(deleteFolder,"live.sqlite"),"reminders","book").Payload==null&&
+            !deleteStore.ReadSnapshot(out deleteRevision).Reminders.Exists(row=>row.Id=="book"||row.ParentId=="book"),
+            "Editing a restored series did not publish the successor or recreated the deleted identity");
 
         Assert(deleteStore.DisconnectSync(deleteStore.ReadSyncBinding(),delegate { }),
-            "The kept series blocked disconnect");
+            "The restored series blocked disconnect");
         var reconnect=deleteClient.PrepareFirstSync(Path.Combine(deleteFolder,"reconnect.sqlite"));
         Assert(reconnect.CanProceed&&reconnect.RemoteAdditions==0,
-            "The old cloud deletion blocked a kept series or scheduled it for upload");
+            "The old cloud deletion blocked the synchronized successor");
         deleteClient.ConfirmFirstSync(reconnect);
         deleteCloud.Put(new ReminderSyncEnvelope { Collection="reminders",RecordId="book",DeviceId="tablet",
             Counter=250,SchemaVersion=1,Payload=null });
         var reconnected=deleteClient.Synchronize();
+        var afterReconnect=deleteStore.ReadSnapshot(out deleteRevision);
         Assert(reconnected.ConflictCount==0&&reconnected.Uploaded==0&&
-            deleteStore.ReadSnapshot(out deleteRevision).Reminders.Exists(delegate(ReminderItem row) {
-                return row.Id=="book"&&row.SyncLocalOnly&&row.Title==edited.Title;
-            }),"Reconnecting lost the local series, uploaded it or reopened a resolved deletion");
-        Console.WriteLine("PASS: kept series stays local when reconnecting and receiving another deletion");
+            afterReconnect.Reminders.Count(row=>row.Id==restoredBookId&&!row.SyncLocalOnly&&row.Title==edited.Title)==1&&
+            !afterReconnect.Reminders.Exists(row=>row.Id=="book"||row.ParentId=="book"),
+            "Reconnecting lost the restored series, duplicated it, or reopened a resolved deletion");
+        Console.WriteLine("PASS: verified deletion successor remains synchronized when editing, reconnecting and receiving another tombstone");
 
         string acceptDeleteFolder=Path.Combine(ConfigStore.DirectoryPath,"series-conflict-delete-accept");
         Directory.CreateDirectory(acceptDeleteFolder);
@@ -3194,18 +3229,26 @@ public static class DueReminderTests
                 "Keep-local resolution failed for delivered root");
             cloud.Put(remote);
             Assert(client.Synchronize().ConflictCount==0,"An old cloud object reopened a resolved conflict");
-            var kept=store.ReadSnapshot(out revision).Reminders[0];
-            Assert(kept.SyncLocalOnly==deletion&&kept.Favorite==previous.Favorite&&!kept.Active&&kept.TaskCompleted==completed&&
+            string expectedId=deletion?ExpectedConflictRestoreId(once.Id):once.Id;
+            var kept=store.ReadSnapshot(out revision).Reminders.Single(r=>r.Id==expectedId);
+            Assert(!kept.SyncLocalOnly&&kept.Favorite==previous.Favorite&&!kept.Active&&!kept.PendingAlert&&kept.TaskCompleted==completed&&
                 kept.DueLocal==once.DueLocal&&kept.CompletedLocal==previous.CompletedLocal,
-                "Old replay rearmed or overwrote the local one-off");
+                "Old replay rearmed or overwrote the selected one-off");
+            if(deletion)
+            {
+                Assert(!store.ReadSnapshot(out revision).Reminders.Exists(r=>r.Id==once.Id||r.ParentId==once.Id)&&
+                    CurrentJournalRecord(path,"reminders",once.Id).Payload==null&&cloud.FindObjectForRecord(expectedId,true)!=null,
+                    "Explicit restoration resurrected deleted identity or retained local-only state");
+            }
             if(deletion && completed)
             {
                 var keptDocument=store.ReadSnapshot(out revision);
-                keptDocument.Reminders[0].Favorite=!kept.Favorite;
+                keptDocument.Reminders.Single(r=>r.Id==expectedId).Favorite=!kept.Favorite;
                 store.Save(keptDocument);
-                Assert(client.Synchronize().Uploaded==0&&CurrentJournalRecord(path,"reminders",once.Id).Payload==null&&
-                    !store.ReadSnapshot(out revision).Reminders[0].Active,
-                    "A local favorite after an accepted tombstone recreated the deleted cloud reminder");
+                Assert(client.Synchronize().Uploaded==1&&CurrentJournalRecord(path,"reminders",once.Id).Payload==null&&
+                    !store.ReadSnapshot(out revision).Reminders.Single(r=>r.Id==expectedId).Active&&
+                    !store.ReadSnapshot(out revision).Reminders.Exists(r=>r.Id==once.Id),
+                    "A favorite edit must publish the restored successor without recreating the deleted cloud reminder");
             }
         }
         Console.WriteLine("PASS: delivered and completed one-offs survive deletion, rescheduling and replay");
@@ -3582,11 +3625,14 @@ public static class DueReminderTests
         Assert(held.PendingCount==1&&held.Uploaded==0&&held.ConflictCount==1&&a.Synchronize().PendingCount==1,
             "Conflicting deletion lost or uploaded the pending action");
         var decision=a.ResolveSeriesConflict(third.Id,true,sender.ReadSyncConflicts()[0].RemoteObject);
-        var kept=sender.ReadSnapshot(out rev).Reminders.Find(x=>x.Id==third.Id);
-        Assert(decision.Status=="resolved"&&decision.Pass.PendingCount==0&&decision.Pass.Uploaded==0&&kept.SyncLocalOnly&&
-            ReminderStore.IsTaskCompleted(kept)&&kept.CompletedLocal==completed.CompletedLocal&&
-            a.Synchronize().ConflictCount==0,"Explicit local-only decision lost history or stranded an action");
-        Console.WriteLine("PASS: activation and favorite on snoozed one-offs, checked deletion and explicit local-only history");
+        string restoredThirdId=ExpectedConflictRestoreId(third.Id);
+        var kept=sender.ReadSnapshot(out rev).Reminders.Find(x=>x.Id==restoredThirdId);
+        Assert(decision.Status=="resolved"&&decision.Pass.PendingCount==0&&decision.Pass.Uploaded>0&&kept!=null&&!kept.SyncLocalOnly&&
+            ReminderStore.IsTaskCompleted(kept)&&kept.CompletedLocal==completed.CompletedLocal&&!kept.Active&&!kept.PendingAlert&&
+            !sender.ReadSnapshot(out rev).Reminders.Exists(x=>x.Id==third.Id||x.ParentId==third.Id)&&
+            CurrentJournalRecord(path,"reminders",third.Id).Payload==null&&cloud.FindObjectForRecord(restoredThirdId,true)!=null&&
+            a.Synchronize().ConflictCount==0,"Explicit restored successor lost selected completion, stranded an action or rearmed old identity");
+        Console.WriteLine("PASS: activation and favorite on snoozed one-offs, checked deletion and explicit synchronized completion restoration");
     }
 
     private static void UpgradePendingRollover()
@@ -3694,8 +3740,15 @@ public static class DueReminderTests
                     Assert(kept.BaseCounter=="70"&&kept.BaseDevice=="phone"&&kept.Effective==dueLater,
                         "Explicit post-rollover decision lost its causal origin");
                 }
-                else Assert(ReminderStore.IsTaskCompleted(store.ReadSnapshot(out revision).Reminders[0])&&
-                    cloud.WriteAttempts==writes,"Accepting the phone completion overwrote it");
+                else
+                {
+                    var acceptedAction=CurrentJournalRecord(path,"reminder_occurrences",id);
+                    var terminal=ReminderSlotAction.Decode(acceptedAction);
+                    Assert(ReminderStore.IsTaskCompleted(store.ReadSnapshot(out revision).Reminders[0])&&
+                        cloud.WriteAttempts==writes+1&&acceptedAction.Counter>foreign.Counter&&terminal.State=="completed"&&
+                        terminal.BaseCounter==foreign.Counter.ToString()&&terminal.BaseDevice==foreign.DeviceId,
+                        "Accepting the phone completion did not publish a single causal decision or lost its state");
+                }
             }
             else Assert(pass.ConflictCount==0&&pass.PendingCount==0&&pass.Uploaded==(mode=="offline"?1:0)&&
                 store.ReadSnapshot(out revision).Reminders[0].SkipReason=="dayEnded","Rollover changed history "+mode);

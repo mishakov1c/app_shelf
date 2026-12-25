@@ -5563,7 +5563,7 @@ namespace AppShelf
             ReminderSyncEnvelope remote,ReminderSyncEnvelope baseline,ReminderSlotAction local,ReminderItem row,
             IList<ReminderSyncEnvelope> pending,Dictionary<string,List<ReminderSyncEnvelope>> groups,string id)
         {
-            if(views==null||!views.InspectingHistoricalCloud||series==null||series.Payload==null||
+            if((journal.UsesSnapshots()&&(views==null||!views.InspectingHistoricalCloud))||series==null||series.Payload==null||
                 journal.FindSeriesConflict(series.RecordId)!=null||journal.FindSeriesConflict(id)!=null) return false;
             var rule=ReminderSyncPayload.DecodeSeries(series).ToLocalCandidate();
             var root=doc.Reminders.Find(x=>x.Id==series.RecordId&&String.IsNullOrEmpty(x.ParentId));
@@ -5758,7 +5758,7 @@ namespace AppShelf
                     var shownLocal=local??prior;
                     if(shownLocal!=null&&remote!=null&&
                         (incoming==null||!ReminderSlotAction.Same(shownLocal,incoming)))
-                    { AddSlotConflict(journal,result,id,"Occurrence is outside the current schedule.",shownLocal,remote,baseline); continue; }
+                    { result.SkippedOccurrences++; AddSlotConflict(journal,result,id,"Occurrence is outside the current schedule.",shownLocal,remote,baseline); continue; }
                     result.SkippedOccurrences++; continue;
                 }
                 if(local!=null) result.CheckedSlots.Add(id);
@@ -5976,7 +5976,7 @@ namespace AppShelf
             ReminderSyncEnvelope previous,ReminderSyncEnvelope next,Dictionary<string,List<ReminderSyncEnvelope>> groups,
             IList<ReminderSyncEnvelope> pending,ReminderFieldMerge.Views views)
         {
-            if(views==null||!views.InspectingHistoricalCloud||previous==null||previous.Payload==null||
+            if((journal.UsesSnapshots()&&(views==null||!views.InspectingHistoricalCloud))||previous==null||previous.Payload==null||
                 next==null||next.Payload==null) return false;
             var root=doc.Reminders.Find(x=>x.Id==next.RecordId&&String.IsNullOrEmpty(x.ParentId));
             if(root==null||root.SyncLocalOnly||root.AwaitingRestoreCheck) return false;
@@ -6005,7 +6005,7 @@ namespace AppShelf
                     new List<ReminderSyncEnvelope>(pending).Exists(e=>e.RecordId==action.Id)) return false;
                 var winner=ReminderFieldMerge.Latest(history);
                 var closed=ReminderSlotAction.Decode(winner);
-                if(!TerminalAction(closed)||!closed.HasOrigin||winner.DeviceId!=next.DeviceId||winner.Counter<=next.Counter||
+                if(!TerminalAction(closed)||!closed.HasOrigin||winner.Counter<=known.Counter||
                     !IsCausallyBefore(known.Counter,known.DeviceId,winner,groups,known)) return false;
                 foreach(var e in history)
                     if(!winner.SameEnvelope(e)&&!ReminderSlotAction.Same(closed,ReminderSlotAction.Decode(e))&&
@@ -6599,6 +6599,7 @@ namespace AppShelf
             bool delivered=successor.Repeat=="once"&&!ReminderStore.IsInbox(successor)&&
                 ReminderStore.HasRecordedOccurrence(original,DateTime.Now);
             var actions=new List<ReminderSlotAction>();
+            var completion=new Dictionary<string,string>(StringComparer.Ordinal);
             foreach(var row in doc.Reminders)
             {
                 if(row.Id!=original.Id&&row.ParentId!=original.Id) continue;
@@ -6611,6 +6612,7 @@ namespace AppShelf
                         Original=ReminderStore.ToValue(slot),Effective=ReminderStore.ToValue(slot),State="moved",ScheduleEpoch=original.ScheduleEpoch};
                 if(action==null||!SlotBelongs(successor,action)) continue;
                 action.Series=id; action.Id=ReminderStore.OccurrenceId(successor,slot);
+                if(action.State=="completed"&&row.CompletedLocal!=null) completion[action.Id]=row.CompletedLocal;
                 actions.Add(action);
             }
             // The old record is dead in the cloud. Only explicit, selected
@@ -6626,6 +6628,12 @@ namespace AppShelf
             {
                 ReminderItem existing=successor.Repeat=="once"?successor:null;
                 if(!action.Install(doc,successor,existing)) throw new InvalidDataException("Cannot restore the selected occurrence.");
+                string completed;
+                if(completion.TryGetValue(action.Id,out completed))
+                {
+                    var selectedRow=existing??doc.Reminders.Find(row=>row.Id==action.Id);
+                    if(selectedRow!=null) selectedRow.CompletedLocal=completed;
+                }
                 journal.RecordLocal("reminder_occurrences",action.Id,action.WithOrigin(null,ReminderStore.ToValue(DateTime.Now)).Encode());
             }
             return true;
@@ -6785,10 +6793,29 @@ namespace AppShelf
                         {
                             // Undo only the exact unpublished deletion, not
                             // earlier local edits waiting for their own receipt.
+                            ReminderSyncEnvelope prior=null;
+                            foreach(var queued in journal.Pending(Int32.MaxValue))
+                            {
+                                if(queued.Collection!="reminders"||queued.RecordId!=recordId||queued.SameEnvelope(current)) continue;
+                                if(queued.Payload==null||queued.Counter>=current.Counter)
+                                { db.Exec("COMMIT;"); return "stale"; }
+                                prior=queued;
+                            }
                             if(!journal.RemoveExactPending(current)) throw new InvalidDataException("Queued choice changed.");
                             journal.DeleteRecord("reminders",recordId);
-                            var accepted=journal.RecordLocal("reminders",recordId,remote.Payload,true,true);
-                            journal.RememberBase(remote);
+                            ReminderSyncEnvelope accepted;
+                            if(prior!=null)
+                            {
+                                // The reviewed operation was deletion, not
+                                // the independent earlier offline edit.
+                                journal.ApplyRemote(prior,delegate {});
+                                accepted=prior;
+                            }
+                            else
+                            {
+                                accepted=journal.RecordLocal("reminders",recordId,remote.Payload,true,true);
+                                journal.RememberBase(remote);
+                            }
                             var restored=ReminderSyncPayload.DecodeSeries(accepted).ToLocalCandidate();
                             restored.AwaitingRestoreCheck=true;
                             document.Reminders.Add(restored);
