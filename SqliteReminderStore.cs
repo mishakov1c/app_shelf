@@ -5617,7 +5617,7 @@ namespace AppShelf
             if(!groups.TryGetValue("reminders\n"+id,out roots)) return false;
             bool derived;
             var root=ReminderFieldMerge.Merge(roots,out derived);
-            if(root==null||root.Payload==null||root.DeviceId!=terminal.DeviceId||root.Counter<=terminal.Counter||
+            if(root==null||root.Payload==null||root.DeviceId!=terminal.DeviceId||
                 journal.FindConflict(id)!=null||journal.FindSeriesConflict(id)!=null||new List<ReminderSyncEnvelope>(pending).Exists(e=>e.RecordId==id)) return false;
             var rule=ReminderSyncPayload.DecodeSeries(root);
             if(derived||roots.Exists(e=>e.Payload==null||!ReminderFieldMerge.SameContent(rule,ReminderSyncPayload.DecodeSeries(e)))) return false;
@@ -5632,7 +5632,8 @@ namespace AppShelf
             var opened=ReminderSlotAction.Decode(chosen);
             if(opened==null||(opened.State!="snoozed"&&opened.State!="moved")||opened.Series!=id||
                 opened.Original!=rule.DueLocal||opened.Effective!=rule.DueLocal||opened.ScheduleEpoch!=rule.ScheduleEpoch||
-                chosen.DeviceId!=terminal.DeviceId||chosen.Counter<=root.Counter||
+                chosen.DeviceId!=terminal.DeviceId||
+                !(chosen.Counter-root.Counter==1&&(root.Counter-terminal.Counter==1||terminal.Counter-chosen.Counter==1))||
                 journal.FindConflict(nextId)!=null||journal.FindSeriesConflict(nextId)!=null||
                 new List<ReminderSyncEnvelope>(pending).Exists(e=>e.RecordId==nextId)) return false;
             return !actions.Exists(e=>!ReminderSlotAction.Same(opened,ReminderSlotAction.Decode(e)));
