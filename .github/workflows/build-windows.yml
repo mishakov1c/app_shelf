@@ -2,6 +2,7 @@ name: Build Windows application
 
 on:
   push:
+    branches-ignore: ['test/rem002-native-interop-beta2-134aacd']
   pull_request:
   workflow_dispatch:
 
