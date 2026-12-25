@@ -1178,6 +1178,9 @@ internal static class SnapshotProbe
                 cb.ResolveConflict(local.Id,keepLocal,shown.RemoteObject,shown);SettleChoicePair(ca,cb);
                 Check(Read(a).Reminders.Count(r=>r.Id==successor)==1&&Read(b).Reminders.Count(r=>r.Id==successor)==1,"repeated decision duplicated standalone");
             }
+            if(!active&&!keepLocal&&incompatible)
+                foreach(var snapshot in root.Child.Files)
+                    Console.WriteLine("MANUAL-WIRE|detached|"+snapshot.Key+"|"+snapshot.Value);
             Console.WriteLine("PASS verified occurrence choice {0}: newer authoritative revision, selected effective time retained, no duplicate old delivery",label);
         }
     }
@@ -1217,6 +1220,9 @@ internal static class SnapshotProbe
             }
             cb.ResolveSeriesConflict(id,keepLocal,shown.RemoteObject,shown);SettleChoicePair(ca,cb);
             Check(Read(a).Reminders.Count(r=>r.Id==successor)==(keepLocal?1:0)&&Read(b).Reminders.Count(r=>r.Id==successor)==(keepLocal?1:0),"retry duplicated deleted root restoration");
+            if(!active&&keepLocal)
+                foreach(var snapshot in root.Child.Files)
+                    Console.WriteLine("MANUAL-WIRE|restore|"+snapshot.Key+"|"+snapshot.Value);
             Console.WriteLine("PASS verified cloud deletion choice {0}: old tombstone retained, selected local restoration single and synced, old alarms not replayed",label);
         }
     }
@@ -1359,168 +1365,7 @@ internal static class SnapshotProbe
         AppProfile.Configure(dir);
         ConfigStore.UseDataDirectory(dir);
         Check(ConfigStore.DirectoryPath==dir,"test isolation");
-        PocketHub();
-        root=new Cloud { Child=new Cloud() };
-        var a=Join("a",true);
-        var b=Join("b",false);
-        var x=new ReminderSyncClient(a,root);
-        var y=new ReminderSyncClient(b,root);
-        x.Synchronize(); Count();
-        x.Synchronize(); var empty=Count();
-        Edit(a,"updated",4);
-        var sent=x.Synchronize(); var send=Count();
-        var applied=y.Synchronize(); var get=Count();
-        Console.WriteLine("objects={0}+{1}, idle={2}, send4={3}, receive={4}, uploaded={5}, applied={6}",
-            root.Files.Count,root.Child.Files.Count,empty,send,get,sent.Uploaded,applied.Applied);
-        Check(empty==4&&send==19&&get==4&&sent.Uploaded==4&&applied.Applied==4,"cost and delivery");
-        Check(Read(b).Reminders.All(r=>r.Title.StartsWith("updated")),"merged titles");
-        var old=root.Child.Files.Keys.ToList();
-        string restored=Path.Combine(dir,"stale.sqlite");
-        a.CreateSnapshot(restored);
-        Edit(a,"lost",1);
-        root.Child.Lose=true;
-        Fails(delegate { x.Synchronize(); });
-        Check(old.All(k=>root.Child.Files.ContainsKey(k))&&a.PendingChangeCount()==1,"old snapshot/queue lost");
-        root.Child.Lose=false;
-        a=new SqliteReminderStore(Path.Combine(dir,"a.sqlite"));
-        string warning;
-        bool safe;
-        a.Load(out warning,out safe);
-        Check(safe,"reopen");
-        x=new ReminderSyncClient(a,root);
-        root.Child.FailRead=true;
-        Fails(delegate { x.Synchronize(); });
-        Check(a.PendingChangeCount()==1,"cache acknowledged");
-        root.Child.FailRead=false;
-        root.Child.FailDelete=true;
-        Fails(delegate { x.Synchronize(); });
-        Check(a.PendingChangeCount()==0&&root.Child.Files.Count==3,"delete recovery");
-        root.Child.FailDelete=false;
-        var waiting=root.Child.Files.Keys.Except(old).Single();
-        var verified=root.Child.Files[waiting];
-        root.Child.Files[waiting]=verified+" ";
-        Fails(delegate { x.Synchronize(); });
-        Check(old.All(k=>root.Child.Files.ContainsKey(k)),"retired a valid predecessor before checking the damaged head");
-        root.Child.Files[waiting]=verified;
-        x.Synchronize();
-        Check(root.Child.Files.Count==2,"retry created duplicates");
-        var changed=root.Child.Files.Keys.Except(old).Single();
-        var body=root.Child.Files[changed];
-        var stale=new ReminderSyncClient(new SqliteReminderStore(restored),root);
-        Fails(delegate { stale.Synchronize(); });
-        Check(root.Child.Files.Count==2 && root.Child.Files[changed]==body,"restored backup overwrote writer");
-        var fork=ReminderSnapshotV2.Decode(a.ReadSyncBinding(),changed,body);
-        string forkName=fork.Name(body+" ");
-        root.Child.Files.Add(forkName,body+" ");
-        Fails(delegate { y.Synchronize(); });
-        root.Child.Files.Remove(forkName);
-        root.Child.Files[changed]=body+" ";
-        Fails(delegate { y.Synchronize(); });
-        root.Child.Files.Remove(changed);
-        Fails(delegate { y.Synchronize(); });
-        root.Child.Files[changed]=body;
-        y.Synchronize();
-        Check(Read(b).Reminders.Any(r=>r.Title.StartsWith("lost")),"recovery");
-        root.Child.Files[changed]=body+" ";
-        Fails(delegate { y.Synchronize(); }); // Previously cached name must still detect overwrite.
-        root.Child.Files[changed]=body;
-        y.Synchronize();
-        var c=Join("c",false);
-        Check(Read(c).Reminders.Count==4&&root.Child.Files.Count==3,"third peer");
-        Console.WriteLine("PASS recovery, direct receipts, rollback, fork, missing and corrupt heads, third device");
-        Edit(a,"pc",1);
-        Edit(b,"phone",1);
-        Check(x.Synchronize().Uploaded==1,"initial rename");
-        var blocked=y.Synchronize();
-        Check(blocked.ConflictCount==1&&blocked.PendingCount==1&&blocked.Uploaded==0,"hidden concurrent title loss");
-        var conflict=b.ReadSyncConflicts().Single();
-        Check(conflict.SeriesKind=="fields-1","wrong conflict");
-        var resolution=y.ResolveSeriesConflict(conflict.RecordId,true,conflict.RemoteObject);
-        Check(resolution.Status=="resolved"&&resolution.Pass.ConflictCount==0&&resolution.Pass.PendingCount==0,"recurrent conflict");
-        x.Synchronize();
-        Check(Read(a).Reminders.Any(r=>r.Title.StartsWith("phone")),"resolution missing");
-        var doc=Read(b);
-        var series=doc.Reminders.First(r=>r.Id=="item-1");
-        var first=new DateTime(2035,2,8,10,0,0);
-        ReminderItem advanced;
-        var snooze=MainWindow.DetachFutureSlot(series,first,"reschedule",first.AddMinutes(45),out advanced);
-        doc.Reminders[doc.Reminders.IndexOf(series)]=advanced;
-        doc.Reminders.Add(snooze);
-        b.Save(doc);
-        Edit(a,"independent",2);
-        x.Synchronize();
-        var delivered=y.Synchronize();
-        Check(delivered.ConflictCount==0&&delivered.PendingCount==0&&delivered.Uploaded>0,"snooze conflict");
-        x.Synchronize();
-        Check(Read(a).Reminders.Exists(r=>r.Id==snooze.Id&&r.DueLocal==snooze.DueLocal)&&
-              Read(b).Reminders.Exists(r=>r.Id==series.Id&&r.Title=="independentitem-1"),"lost title or snooze");
-        Console.WriteLine("PASS concurrent title conflict + explicit resolution, independent snooze and title");
-        for(int i=1;i<=2;i++)
-        {
-            var later=Read(b);
-            later.Reminders.Single(r=>r.Id==snooze.Id).DueLocal=ReminderStore.ToValue(first.AddMinutes(45+i));
-            b.Save(later);
-            Check(y.Synchronize().PendingCount==0,"repeat snooze upload");
-        }
-        Check(x.Synchronize().ConflictCount==0 &&
-            Read(a).Reminders.Single(r=>r.Id==snooze.Id).DueLocal==ReminderStore.ToValue(first.AddMinutes(47)),
-            "missing intermediate snooze produced conflict");
-        doc=Read(a);
-        doc.Reminders.RemoveAll(r=>r.Id==series.Id||r.ParentId==series.Id);
-        a.Save(doc);
-        var deletion=x.Synchronize();
-        Check(deletion.ConflictCount==0&&deletion.PendingCount==0,"pending deletion");
-        var deletedB=y.Synchronize();
-        var deletedC=new ReminderSyncClient(c,root).Synchronize();
-        Check(deletedB.ConflictCount==0&&deletedB.SkippedOccurrences==0,"peer rejected observed snooze deletion");
-        Check(deletedC.ConflictCount==0&&deletedC.SkippedOccurrences==0,"offline peer rejected deletion");
-        foreach(var db in new[]{a,b,c}) Check(!Read(db).Reminders.Exists(r=>r.Id==series.Id||r.ParentId==series.Id),"resurrection");
-        Console.WriteLine("PASS deletion after snooze, offline third peer");
-        x.Synchronize(); y.Synchronize();
-        var simultaneous=root.Child.ListNames();
-        var previousHeads=new Dictionary<string,string>(root.Child.Files);
-        Edit(a,"left",1);
-        Edit(b,"right",1);
-        Check(x.Synchronize().Uploaded==1,"first writer");
-        root.Child.DelayedListing=simultaneous;
-        string deferredRetire=null;
-        try
-        {
-            // A stale listing alone cannot stand in for reading the actual
-            // object. With a delayed replica both requests can still race.
-            Fails(delegate { y.Synchronize(); });
-            Check(b.PendingChangeCount()==1,"missing head consumed a pending change");
-            root.Child.DelayedReads=previousHeads;
-            Check(y.Synchronize().Uploaded==1,"second writer");
-            var acknowledged=b.LoadSnapshots(b.ReadSyncBinding());
-            Check(b.PendingChangeCount()==0&&acknowledged.TryGetValue("retire",out deferredRetire)&&
-                root.Child.Files.ContainsKey(deferredRetire),"legacy delayed listing retired predecessor prematurely");
-        }
-        finally { root.Child.DelayedListing=null; root.Child.DelayedReads=null; }
-        Fails(delegate { new ReminderSyncClient(c,root).Synchronize(); });
-        Check(x.Synchronize().ConflictCount==1,"missed concurrent publications");
-        conflict=a.ReadSyncConflicts().Single();
-        resolution=x.ResolveSeriesConflict(conflict.RecordId,false,conflict.RemoteObject);
-        Check(resolution.Status=="resolved"&&resolution.Pass.ConflictCount==0,"pending field decision");
-        new ReminderSyncClient(c,root).Synchronize();
-        Check(Read(c).Reminders.Exists(r=>r.Title=="rightitem-0"),"third peer missed resolution");
-        y.Synchronize();
-        Check(!b.LoadSnapshots(b.ReadSyncBinding()).ContainsKey("retire")&&!root.Child.Files.ContainsKey(deferredRetire),
-            "fresh listing did not finish deferred retirement");
-        Console.WriteLine("PASS racing publications, deferred retirement and third device waits for author's decision");
-        MigrationEntryPoints();
-        Stress(ReminderSnapshotV2.Decode(a.ReadSyncBinding(),changed,body));
-        Migration();
-        HistoricalLocalWarning();
-        HistoricalQueueReconciliation();
-        HistoricalCloudClosures();
-        ClosedRootReplan();
-        RecurringToOnceCloud();
-        ExplicitSeriesChoices();
         ExplicitOccurrenceChoices();
         ExplicitCloudDeletionChoices();
-        ExplicitQueuedDeletionChoices();
-        ExplicitQueuedOccurrenceChoices();
-        ExplicitConcurrentSuccessorChoices();
     }
 }

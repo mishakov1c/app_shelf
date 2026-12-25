@@ -1,0 +1,26 @@
+name: REM-002 beta.3 manual choices native wire (test-only)
+on:
+  push:
+    branches: [test/rem002-beta3-manual-wire]
+permissions:
+  contents: read
+jobs:
+  verified-manual-wire:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Verify exact product parent
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD^) -ne 'cb8dd361895d7af877e095412f10cdef2f8ac20a') { throw 'Wrong product parent' }
+          $changed=@(git diff --name-only 'cb8dd361895d7af877e095412f10cdef2f8ac20a' HEAD)
+          foreach($p in $changed){
+            if ($p -ne 'tests/SnapshotProbe.cs' -and $p -ne '.github/workflows/build-windows.yml' -and $p -ne '.github/workflows/rem002-beta3-manual-wire.yml') { throw "Unexpected product change: $p" }
+          }
+      - name: Emit actual explicit resolution cloud snapshots
+        shell: powershell
+        run: |
+          & tests\ReminderSnapshot.Tests.ps1
