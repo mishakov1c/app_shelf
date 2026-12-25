@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/51709859013) · release-beta: AppShelf 2.42.0-beta.2 · 2026-12-25 02:31 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/51728903760) · release-beta: AppShelf 2.42.0-beta.2 · 2026-12-25 05:03 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/51709859013) · release-beta: AppShelf 2.42.0-beta.2 · 2026-12-25 02:31 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/51726766224) · test: run full regression for the anti-idle footer presentation · 2026-12-25 04:45 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
