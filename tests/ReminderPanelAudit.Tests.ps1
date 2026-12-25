@@ -2118,6 +2118,11 @@ public static partial class IndependentAudit
                 AutomationProperties.GetName(WidgetControl<TextBlock>(x,"title"))=="Audit dc-carry-2");
             var action=WidgetControl<Button>(row,"open-row");
             WidgetMouse(row,UIElement.MouseEnterEvent);Click(action);Drain();
+            Assert(action.ContextMenu.IsOpen && row.ContextMenu==action.ContextMenu &&
+                Controls<MenuItem>(action.ContextMenu).Any(x=>AutomationProperties.GetAutomationId(x)=="plan-complete"),
+                "Carried row lacks exact occurrence actions in the shared popup");
+            action.ContextMenu.IsOpen=false; Drain();
+            WidgetTitleClick(WidgetControl<TextBlock>(row,"title")); Drain();
             var list=(Window)Get(w,"_remindersWindow");
             var target=Controls<Border>(list).Single(x=>AutomationProperties.GetAutomationId(x)=="plan-task-row"&&Object.Equals(x.Tag,"dc-carry-2"));
             Assert(target.Focusable&&target.BorderThickness==new Thickness(1)&&Get(w,"_reminderView").ToString()=="Today",
@@ -2127,7 +2132,14 @@ public static partial class IndependentAudit
             AssertWidgetToday(w,card,6,1);
             Assert(Controls<TextBlock>(card).Any(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-title"&&
                 AutomationProperties.GetName(x)=="Audit dc-carry-2"),"Earlier overdue task disappeared when a different task was completed");
-            Mark(Controls<CheckBox>(card).Single(x=>Convert.ToString(x.ToolTip).Contains("Audit dc-carry-2")));
+            var carriedRow=Controls<Grid>(card).Single(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-row"&&
+                AutomationProperties.GetName(WidgetControl<TextBlock>(x,"title"))=="Audit dc-carry-2");
+            var carriedMore=WidgetControl<Button>(carriedRow,"open-row");
+            WidgetMouse(carriedRow,UIElement.MouseEnterEvent); Click(carriedMore);
+            Controls<MenuItem>(carriedMore.ContextMenu).Single(x=>AutomationProperties.GetAutomationId(x)=="plan-complete")
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            carriedMore.ContextMenu.IsOpen=false; Drain();
+            Assert(Get(w,"_remindersWindow")==null,"Compact menu action unexpectedly opened the planner");
             AssertWidgetToday(w,card,5,0);
             Assert(!Controls<TextBlock>(card).Any(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-title"&&
                 AutomationProperties.GetName(x)=="Audit dc-carry-2")&&
@@ -2168,6 +2180,14 @@ public static partial class IndependentAudit
             var disabled=Item("dc-disabled",false,"once",day.AddHours(14));disabled.ExplicitlyActive=false;
             doc.Reminders.AddRange(new[]{closed,disabled});
             refresh();AssertWidgetToday(w,card,3,3);capture("reminder-widget-dc1-past-only");
+            foreach(var marked in Controls<Grid>(card).Where(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-row")) {
+                var title=WidgetControl<TextBlock>(marked,"title");
+                string tip=((TextBlock)((ToolTip)title.ToolTip).Content).Text;
+                var marker=Controls<StackPanel>(marked).Single(x=>AutomationProperties.GetAutomationId(x)=="compact-plan-markers");
+                bool changed=tip.Contains("Перенесено с")||tip.Contains("Отложено с");
+                if(changed) Assert(marker.Children.Count==2 && tip.Contains("Фактический срок:"),
+                    "Compact marker or provenance tooltip missing for detached occurrence");
+            }
             // The old-date projection must remain non-empty even when the only
             // open item is an explicitly moved or an explicitly deferred occurrence.
             var allPast=doc.Reminders.ToList();
@@ -2233,8 +2253,14 @@ public static partial class IndependentAudit
         element.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = route });
         Drain();
     }
+    private static void WidgetTitleClick(TextBlock title)
+    {
+        title.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+    }
     private static bool WidgetHits(Button action, FrameworkElement inside)
     {
+        if (!action.IsHitTestVisible || action.ActualWidth <= 0) return false;
         var point = action.TranslatePoint(new Point(action.ActualWidth / 2, action.ActualHeight / 2), inside);
         DependencyObject hit = inside.InputHitTest(point) as DependencyObject;
         return hit != null && (Object.ReferenceEquals(action, hit) || action.IsAncestorOf(hit));
@@ -2418,9 +2444,9 @@ public static partial class IndependentAudit
             Assert(!WidgetHits(rowAction, card), "An invisible row action intercepts input");
             WidgetMouse(firstRow, UIElement.MouseEnterEvent);
             Assert(rowAction.Opacity == 1 && rowAction.IsHitTestVisible && WidgetHits(rowAction, card) &&
-                original == firstRow.RenderSize && stableTitle == WidgetBounds(activeTitle, firstRow) &&
+                original == firstRow.RenderSize && stableTitle.Width >= WidgetBounds(activeTitle, firstRow).Width &&
                 stableClock == WidgetBounds(activeClock, firstRow),
-                "WPF pointer enter did not reveal the row action at its real hit target without reflow");
+                "WPF pointer enter did not disclose an action without altering row height or clock");
             var wideHeader = WidgetControl<DockPanel>(card, "header");
             WidgetMouse(firstRow, UIElement.MouseLeaveEvent);
             Assert(rowAction.Opacity == 0 && !rowAction.IsHitTestVisible && !WidgetHits(rowAction, card),
@@ -2460,7 +2486,15 @@ public static partial class IndependentAudit
             Drain();
             Assert(targetAction.Opacity == 0 && !WidgetHits(targetAction, card), "Leaving the row focus didn't hide its action");
             // A real WPF button raises this same Click for Enter/Space.
-            Click(targetAction);
+            Click(targetAction); Drain();
+            var popup=targetAction.ContextMenu;
+            Assert(popup.IsOpen && targetRow.ContextMenu==popup &&
+                Controls<MenuItem>(popup).Any(x=>AutomationProperties.GetAutomationId(x)=="plan-edit-series"),
+                "Compact row action did not display the applicable recurring occurrence menu");
+            if (language==UiLanguage.Russian && !String.IsNullOrEmpty(shots))
+                PictureReminderPopup(w,popup,shots,"reminder-widget-shared-occurrence-menu");
+            popup.IsOpen=false; Drain();
+            WidgetTitleClick(WidgetControl<TextBlock>(targetRow,"title")); Drain();
             var reminders = (Window)Get(w, "_remindersWindow");
             var selected = FocusManager.GetFocusedElement(reminders) as Border;
             string expected = ReminderStore.OccurrenceId(series, Now.AddMinutes(3));
@@ -3840,6 +3874,19 @@ public static partial class IndependentAudit
                 row.Style != null && row.Style.Triggers.Count != 0,
                 "Hover is not a whole reminder row");
             CheckInteractionLayers(checks[0], "Ring", "Desktop ring lost hover, press or keyboard focus");
+            var floatingMore=Controls<Button>(row).Single(x=>AutomationProperties.GetAutomationId(x)=="floating-reminder-more");
+            WidgetMouse((Grid)row.Child, UIElement.MouseEnterEvent);
+            Click(floatingMore); Drain();
+            Assert(floatingMore.ContextMenu.IsOpen &&
+                Controls<MenuItem>(floatingMore.ContextMenu).Any(x=>AutomationProperties.GetAutomationId(x)=="plan-complete"),
+                "Compact view lacks the shared occurrence action popup");
+            string compactEvidence=Environment.GetEnvironmentVariable("APPSHELF_WIDGET_CI_IMAGES");
+            if(!String.IsNullOrEmpty(compactEvidence)) {
+                Directory.CreateDirectory(compactEvidence);
+                Picture((FrameworkElement)desktop.Content,desktop.Background,compactEvidence,"reminder-widget-floating-hover");
+                PictureReminderPopup(desktop,floatingMore.ContextMenu,compactEvidence,"reminder-widget-floating-menu");
+            }
+            floatingMore.ContextMenu.IsOpen=false; Drain();
             Assert(ToolTipService.GetShowOnDisabled(checks[0]) &&
                 ToolTipService.GetShowsToolTipOnKeyboardFocus(checks[0]) == true, "Reminder action lost its accessible tooltip");
             var redraw = typeof(MainWindow.FloatingShelfView).GetMethod("Changed", Private);

@@ -2405,7 +2405,9 @@ namespace AppShelf
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 // Leave room for the focus/hover action without moving the title
                 // or the trailing clock when the action becomes visible.
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+                var actions = new ColumnDefinition { Width = new GridLength(0) };
+                row.ColumnDefinitions.Add(actions);
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 // Carried deadlines need their actual calendar date as well as the clock.
                 // Today's rows keep exactly the previous width; allow only old dates to size to text.
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = slot.Overdue ? GridLength.Auto : new GridLength(32), MinWidth = 32 });
@@ -2446,7 +2448,7 @@ namespace AppShelf
                 // Accessible text remains complete even when the title is
                 // visually ellipsized. Wrap the hover text, not the row.
                 Brush hintText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : WhiteBrush;
-                TextBlock hint = Text(description, 13, hintText);
+                TextBlock hint = Text(CompactPlanHint(slot, description), 13, hintText);
                 hint.MaxWidth = 290;
                 hint.TextWrapping = TextWrapping.Wrap;
                 title.ToolTip = new ToolTip {
@@ -2458,38 +2460,24 @@ namespace AppShelf
                 AutomationProperties.SetName(title, slot.Expected.Title);
                 Grid.SetColumn(title, 1);
                 row.Children.Add(title);
+                title.Cursor = Cursors.Hand;
+                title.MouseLeftButtonUp += delegate { run(delegate { owner.OpenReminderWidgetOccurrence(slot); }); };
                 TextBlock clock = Text(time, 11, late ? LateTimeBrush(false) : QuietTime);
                 clock.TextAlignment = TextAlignment.Right;
                 clock.Margin = new Thickness(0, 0, 1, 0);
-                Grid.SetColumn(clock, 3);
+                Grid.SetColumn(clock, 4);
+                clock.ToolTip = CompactPlanHint(slot, description);
+                var markers = CompactPlanMarkers(slot, QuietTime);
+                Grid.SetColumn(markers, 3); row.Children.Add(markers);
                 AutomationProperties.SetAutomationId(clock, "reminder-widget-time");
                 row.Children.Add(clock);
 
-                Button show = Command("open-row", UiLanguage.T("Открыть в напоминаниях: ", "Open in Reminders: ") + description, 22);
-                show.Content = Text("↗", 13, AccentBrush);
+                Button show = Command("open-row", UiLanguage.T("Действия: ", "Actions: ") + description, 24);
+                show.Content = LucideIcons.Icon("ellipsis", 14, QuietTime);
                 show.VerticalAlignment = VerticalAlignment.Center;
-                show.Opacity = 0;
-                show.IsHitTestVisible = false;
                 Grid.SetColumn(show, 2);
                 row.Children.Add(show);
-                bool pointerInside = false, keyboardInside = false;
-                Action affordance = delegate
-                {
-                    bool visible = pointerInside || keyboardInside;
-                    show.Opacity = visible ? 1 : 0;
-                    show.IsHitTestVisible = visible;
-                };
-                row.MouseEnter += delegate { pointerInside = true; affordance(); };
-                row.MouseLeave += delegate { pointerInside = false; affordance(); };
-                KeyboardFocusChangedEventHandler focus = delegate(object sender, KeyboardFocusChangedEventArgs e)
-                {
-                    Visual target = e.NewFocus as Visual;
-                    keyboardInside = target != null && (Object.ReferenceEquals(target, row) || row.IsAncestorOf(target));
-                    affordance();
-                };
-                row.AddHandler(Keyboard.GotKeyboardFocusEvent, focus, true);
-                row.AddHandler(Keyboard.LostKeyboardFocusEvent, focus, true);
-                show.Click += delegate { run(delegate { owner.OpenReminderWidgetOccurrence(slot); }); };
+                owner.AttachCompactPlanMenu(row, show, actions, markers, slot, description, DarkPlan.Value);
                 return new Border { Child = row, CornerRadius = new CornerRadius(6),
                     Style = FluentUi.HoverSurfaceStyle(FluentUi.HoverLayer) };
             }
@@ -4980,13 +4968,20 @@ namespace AppShelf
                 SetTip(count, count.Text);
                 if (!desktop || tasks == null) return;
                 string key = home._remindersCanSave + "|" + String.Join("|", open.ConvertAll(x => ReminderWidgetEntryId(x) +
-                    ":" + x.Due.Ticks + ":" + x.IsLateAt(now) + ":" + (x.Expected.Title ?? "").Length + ":" + x.Expected.Title));
+                    ":" + x.Due.Ticks + ":" + x.IsLateAt(now) + ":" + (x.Expected.Title ?? "").Length + ":" + x.Expected.Title + ":" + x.Expected.Repeat + ":" + x.Expected.ParentId +
+                    ":" + x.Expected.MovedByUser + ":" + x.Expected.Snoozed + ":" + x.Expected.OriginalDueLocal));
                 if (key == snapshot) return;
                 snapshot = key; tasks.Children.Clear();
                 if (open.Count == 0) tasks.Children.Add(Text(UiLanguage.T("На сегодня дел нет", "Nothing left today"), 12, muted));
                 foreach (PlanSlot slot in open)
                 {
-                    var row = new DockPanel { MinHeight = 25 };
+                    var row = new Grid { Height = 25, Background = Brushes.Transparent };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    var actions = new ColumnDefinition { Width = new GridLength(0) };
+                    row.ColumnDefinitions.Add(actions);
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                     var rowSurface = new Border { Child = row, CornerRadius = new CornerRadius(6),
                         Style = FluentUi.HoverSurfaceStyle(hover), Tag = "FloatingTaskRow" };
                     string label = slot.Expected.Title;
@@ -5001,17 +4996,31 @@ namespace AppShelf
                             mark.IsChecked = false;
                         home.UpdateFloatingShelves("today");
                     };
-                    DockPanel.SetDock(mark, Dock.Left); row.Children.Add(mark);
+                    Grid.SetColumn(mark, 0); row.Children.Add(mark);
                     var time = Text(slot.Due.ToString(slot.Overdue ? "dd.MM HH:mm" : "HH:mm", CultureInfo.InvariantCulture), 11,
                         slot.IsLateAt(now) ? LateTimeBrush(light) : muted);
-                    DockPanel.SetDock(time, Dock.Right); row.Children.Add(time);
+                    Grid.SetColumn(time, 4); row.Children.Add(time);
                     var title = BaseButton(label, delegate { home.OpenReminderWidgetOccurrence(slot); });
                     title.Template = FlatReminderLink(false);
                     title.BorderThickness = new Thickness(0); title.Background = Brushes.Transparent;
                     title.HorizontalContentAlignment = HorizontalAlignment.Left; title.MinHeight = 23;
                     title.Content = new TextBlock { Text = label, Foreground = fg, TextTrimming = TextTrimming.CharacterEllipsis,
                         FontSize = 12, TextWrapping = TextWrapping.NoWrap };
-                    row.Children.Add(title); tasks.Children.Add(rowSurface);
+                    string description = time.Text + " · " + label;
+                    string tooltip = CompactPlanHint(slot, description);
+                    SetTip(title, tooltip); SetTip(time, tooltip);
+                    Grid.SetColumn(title, 1); row.Children.Add(title);
+                    var markers = CompactPlanMarkers(slot, muted);
+                    Grid.SetColumn(markers, 3); row.Children.Add(markers);
+                    var more = BaseButton(UiLanguage.T("Действия: ", "Actions: ") + description, delegate {});
+                    more.Content = LucideIcons.Icon("ellipsis", 14, muted);
+                    more.Height = 25; more.Margin = new Thickness(0);
+                    AutomationProperties.SetAutomationId(more, "floating-reminder-more");
+                    Grid.SetColumn(more, 2); row.Children.Add(more);
+                    home.AttachCompactPlanMenu(row, more, actions, markers, slot, description,
+                        (light ? LightPlan : DarkPlan).Value);
+                    rowSurface.ContextMenu = more.ContextMenu;
+                    tasks.Children.Add(rowSurface);
                 }
             }
         }

@@ -3630,7 +3630,7 @@ namespace AppShelf
                     if (request.Action == "skipDay")
                     {
                         var selection = PrepareSelectedDaySkip(slot, now);
-                        if (selection == null || !ConfirmDaySkip(_remindersWindow, selection)) return rejected;
+                        if (selection == null || !ConfirmDaySkip(ReminderDialogOwner(), selection)) return rejected;
                     }
                     else
                     {
@@ -5343,7 +5343,7 @@ namespace AppShelf
             item.Click += delegate
             {
                 var selection = pending;
-                if (selection == null || !ConfirmDaySkip(_remindersWindow, selection)) return;
+                if (selection == null || !ConfirmDaySkip(ReminderDialogOwner(), selection)) return;
                 if (!ApplySelectedDaySkip(selection, DateTime.Now)) ShowPlanFailure(slot);
             };
             menu.Items.Add(item);
@@ -5440,13 +5440,25 @@ namespace AppShelf
                 "The occurrence has changed. Refresh the list.");
         }
 
+        private Window ReminderDialogOwner()
+        {
+            if (_remindersWindow != null && _remindersWindow.IsVisible) return _remindersWindow;
+            foreach (Window window in Application.Current.Windows)
+                if (window.IsVisible && window.IsActive) return window;
+            return this;
+        }
+
         private void ShowPlanFailure(PlanSlot slot)
         {
-            if (_remindersList == null) return;
             UpdateReminderList();
             string reason = !CanWriteSeries(slot.SeriesId)
                 ? UiLanguage.T("Сохранение недоступно. Проверьте хранилище и конфликты синхронизации.",
                     "Cannot save. Check storage and sync conflicts.") : ChangedTaskMessage();
+            if (_remindersList == null || _remindersWindow == null || !_remindersWindow.IsVisible)
+            {
+                MessageBox.Show(reason, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             var error = Text(reason, 13, LightToday ? PlanColors.Wrong : FluentUi.Amber);
             error.TextWrapping = TextWrapping.Wrap;
             error.Margin = new Thickness(0, 0, 0, 8);
@@ -5478,10 +5490,10 @@ namespace AppShelf
             return button;
         }
 
-        private ContextMenu ReminderPlanMenu()
+        private ContextMenu ReminderPlanMenu(CloudPalette palette = null)
         {
             var menu = new ContextMenu();
-            var colors = PlanColors;
+            var colors = palette ?? PlanColors;
             FluentUi.ApplyMenuTheme(menu, colors.Surface, colors.Text, colors.Line, colors.Secondary, colors.Accent, colors.Hover);
             return menu;
         }
@@ -5535,8 +5547,9 @@ namespace AppShelf
         private void AddPlanMenuItem(ContextMenu menu, string id, string text, Action command)
         {
             MenuItem item = new MenuItem { Header = text };
-            if (_reminderView == ReminderView.Today || _reminderView == ReminderView.Week)
+            if (_reminderView == ReminderView.Today || _reminderView == ReminderView.Week || menu.Tag is CloudPalette)
             {
+                CloudPalette palette = menu.Tag as CloudPalette ?? PlanColors;
                 string icon = null;
                 switch (id)
                 {
@@ -5550,7 +5563,7 @@ namespace AppShelf
                     case "disable": icon = "bell-off"; break;
                     case "delete": icon = "trash-2"; break;
                 }
-                if (icon != null) item.Icon = LucideIcons.Icon(icon, 16, id == "delete" ? PlanColors.Wrong : PlanColors.Secondary);
+                if (icon != null) item.Icon = LucideIcons.Icon(icon, 16, id == "delete" ? palette.Wrong : palette.Secondary);
             }
             System.Windows.Automation.AutomationProperties.SetAutomationId(item, "plan-" + id);
             System.Windows.Automation.AutomationProperties.SetName(item, text);
@@ -5597,7 +5610,7 @@ namespace AppShelf
         private void ShowPlanDetails(PlanSlot slot)
         {
             Window dialog = NewReminderWindow(UiLanguage.T("Сведения о напоминании", "Reminder details"), 440, 340);
-            dialog.Owner = _remindersWindow ?? (Window)this;
+            dialog.Owner = ReminderDialogOwner();
             StackPanel panel = new StackPanel { Margin = new Thickness(20) };
             ScrollViewer scroll = new ScrollViewer { Content = panel,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -5649,18 +5662,19 @@ namespace AppShelf
             if (current == null || !CanMovePlanSlot(slot, DateTime.Now)) { ShowPlanFailure(slot); return; }
             if (!CanWriteSeries(current.Id))
             {
-                MessageBox.Show(_remindersWindow, UiLanguage.T("Дождитесь окончания обмена и разрешите конфликты напоминания.",
+                MessageBox.Show(ReminderDialogOwner(), UiLanguage.T("Дождитесь окончания обмена и разрешите конфликты напоминания.",
                     "Wait for sync and resolve any reminder conflicts."), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             command(current.Copy());
         }
 
-        private MenuItem PlanMenuHeading(string caption, bool title)
+        private MenuItem PlanMenuHeading(string caption, bool title, CloudPalette palette = null)
         {
             // A heading is not a disabled command. Keep the palette's full
             // contrast and reserve the larger pointer targets for actions.
-            var label = Text(caption, title ? 14 : 12, title ? PlanColors.Text : PlanColors.Accent);
+            var colors = palette ?? PlanColors;
+            var label = Text(caption, title ? 14 : 12, title ? colors.Text : colors.Accent);
             label.FontWeight = FontWeights.SemiBold;
             label.MaxWidth = 300;
             label.TextWrapping = TextWrapping.Wrap;
@@ -5672,22 +5686,31 @@ namespace AppShelf
 
         private Button PlanMore(PlanSlot slot, string description)
         {
+            var button = ReminderPlanIcon("ellipsis", UiLanguage.T("Действия: ", "Actions: ") + description, "more");
+            ConfigurePlanMore(slot, description, button, false, PlanColors);
+            return button;
+        }
+
+        // The same occurrence menu is used by Today, Week and compact surfaces.
+        // The compact entry must not depend on which tab was last open.
+        private void ConfigurePlanMore(PlanSlot slot, string description, Button more, bool compact, CloudPalette palette)
+        {
             DateTime now = DateTime.Now;
-            bool today = _reminderView == ReminderView.Today || _reminderView == ReminderView.Week;
+            bool today = compact || _reminderView == ReminderView.Today || _reminderView == ReminderView.Week;
             bool recurring = slot.Expected.Repeat != "once" || !String.IsNullOrEmpty(slot.Expected.ParentId);
-            ContextMenu menu = ReminderPlanMenu();
-            Button more = ReminderPlanIcon("ellipsis", UiLanguage.T("Действия: ", "Actions: ") + description, "more");
+            ContextMenu menu = ReminderPlanMenu(palette);
+            if (compact) menu.Tag = palette;
             if (today)
             {
-                menu.Items.Add(PlanMenuHeading(description, true));
-                menu.Items.Add(PlanMenuHeading(UiLanguage.T("Срабатывание", "Occurrence"), false));
+                menu.Items.Add(PlanMenuHeading(description, true, palette));
+                menu.Items.Add(PlanMenuHeading(UiLanguage.T("Срабатывание", "Occurrence"), false, palette));
             }
             bool writable = CanMovePlanSlot(slot, now);
             bool toInbox = writable && !recurring && EligibleForInbox(slot.Expected);
             if (writable)
             {
                 AddPlanMenuItem(menu, "complete", UiLanguage.T("Выполнить дело", "Complete task"),
-                    delegate { ApplyPlanAction(slot, "complete"); });
+                    delegate { ApplyPlanMenuAction(slot, "complete", compact); });
                 if (HasPlanInterval(slot, now))
                     AddPlanMenuItem(menu, "snooze", UiLanguage.T("Отложить", "Snooze"),
                         delegate { OpenPlanSnooze(slot, more); });
@@ -5698,7 +5721,7 @@ namespace AppShelf
                 AddPlanMenuItem(menu, "skip", recurring
                     ? UiLanguage.T("Пропустить это срабатывание", "Skip this occurrence")
                     : UiLanguage.T("Пропустить напоминание", "Skip reminder"),
-                    delegate { ApplyPlanAction(slot, "skip"); });
+                    delegate { ApplyPlanMenuAction(slot, "skip", compact); });
                 AddSelectedDaySkipMenuItem(menu, slot);
             }
             else if (today)
@@ -5710,7 +5733,7 @@ namespace AppShelf
             {
                 menu.Items.Add(new Separator());
                 if (today) menu.Items.Add(PlanMenuHeading(recurring ?
-                    UiLanguage.T("Серия", "Series") : UiLanguage.T("Напоминание", "Reminder"), false));
+                    UiLanguage.T("Серия", "Series") : UiLanguage.T("Напоминание", "Reminder"), false, palette));
                 if (edit != null) AddPlanMenuItem(menu, recurring ? "edit-series" : "edit",
                     recurring ? UiLanguage.T("Редактировать серию", "Edit series") :
                     UiLanguage.T("Редактировать напоминание", "Edit reminder"),
@@ -5729,7 +5752,7 @@ namespace AppShelf
                     AddPlanMenuItem(menu, "delete", recurring ? UiLanguage.T("Удалить всю серию", "Delete entire series") :
                         UiLanguage.T("Удалить напоминание", "Delete reminder"),
                         delegate { RunPlanSeriesCommand(slot, DeleteManagedReminder); });
-                    ((MenuItem)menu.Items[menu.Items.Count - 1]).Foreground = PlanColors.Wrong;
+                    ((MenuItem)menu.Items[menu.Items.Count - 1]).Foreground = palette.Wrong;
                 }
             }
             more.ContextMenu = menu;
@@ -5744,7 +5767,69 @@ namespace AppShelf
                 menu.ClearValue(ContextMenu.PlacementTargetProperty);
                 menu.ClearValue(ContextMenu.PlacementProperty);
             };
-            return more;
+        }
+
+        private void ApplyPlanMenuAction(PlanSlot slot, string action, bool compact)
+        {
+            if (!compact) { ApplyPlanAction(slot, action); return; }
+            if (!ApplyReminderTaskActionsCore(new[] { slot.Expected }, action, DateTime.MinValue, true, slot))
+                ShowPlanFailure(slot);
+        }
+
+        private static string CompactPlanHint(PlanSlot slot, string description)
+        {
+            var lines = new List<string> { description };
+            string origin = PlanOriginLabel(slot, true);
+            if (origin != null) lines.Add(origin);
+            if (slot.Expected.Repeat != "once" || !String.IsNullOrEmpty(slot.Expected.ParentId))
+                lines.Add(UiLanguage.T("Повторяющееся напоминание", "Recurring reminder"));
+            if (origin != null)
+                lines.Add(UiLanguage.T("Фактический срок: ", "Actual due: ") +
+                    slot.Due.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture));
+            return String.Join("\n", lines);
+        }
+
+        private static StackPanel CompactPlanMarkers(PlanSlot slot, Brush muted)
+        {
+            var markers = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (slot.Expected.Repeat != "once" || !String.IsNullOrEmpty(slot.Expected.ParentId))
+                markers.Children.Add(LucideIcons.Icon("rotate-ccw", 11, muted));
+            if (slot.Expected.MovedByUser || slot.Expected.Snoozed)
+                markers.Children.Add(LucideIcons.Icon(slot.Expected.MovedByUser ? "arrow-right" : "clock", 11, muted));
+            markers.Margin = new Thickness(2, 0, 2, 0);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(markers, "compact-plan-markers");
+            return markers;
+        }
+
+        // No invisible action space, but keep the focusable button in the keyboard order.
+        private void AttachCompactPlanMenu(Grid row, Button more, ColumnDefinition actionColumn, StackPanel markers,
+            PlanSlot slot, string description, CloudPalette palette)
+        {
+            ConfigurePlanMore(slot, description, more, true, palette);
+            row.ContextMenu = more.ContextMenu;
+            bool pointer = false, keyboard = false;
+            Action show = delegate
+            {
+                bool visible = pointer || keyboard || more.ContextMenu.IsOpen;
+                more.Opacity = visible ? 1 : 0;
+                more.IsHitTestVisible = visible;
+                actionColumn.Width = new GridLength(visible ? 24 : 0);
+                markers.Visibility = markers.Children.Count > 0 && row.ActualWidth >= 220 ? Visibility.Visible : Visibility.Collapsed;
+            };
+            row.MouseEnter += delegate { pointer = true; show(); };
+            row.MouseLeave += delegate { pointer = false; show(); };
+            row.SizeChanged += delegate { show(); };
+            KeyboardFocusChangedEventHandler focus = delegate(object sender, KeyboardFocusChangedEventArgs e)
+            {
+                Visual target = e.NewFocus as Visual;
+                keyboard = target != null && (Object.ReferenceEquals(target, row) || row.IsAncestorOf(target));
+                show();
+            };
+            row.AddHandler(Keyboard.GotKeyboardFocusEvent, focus, true);
+            row.AddHandler(Keyboard.LostKeyboardFocusEvent, focus, true);
+            more.ContextMenu.Opened += delegate { show(); };
+            more.ContextMenu.Closed += delegate { show(); };
+            show();
         }
 
         private static readonly Brush LateTimeDark = FluentUi.Brush("#FFB0AD");
@@ -7491,7 +7576,7 @@ namespace AppShelf
         private bool ReturnToInbox(ReminderItem expected)
         {
             if (!CanEditInboxGate() || !EligibleForInbox(expected) || CurrentReminder(expected) == null) return false;
-            if (!ConfirmReminderAction(_remindersWindow, UiLanguage.T("Перенести в Inbox? Срок и уведомление будут сняты.",
+            if (!ConfirmReminderAction(ReminderDialogOwner(), UiLanguage.T("Перенести в Inbox? Срок и уведомление будут сняты.",
                 "Move to Inbox? The due date and notification will be cancelled."), UiLanguage.T("В Inbox", "Move to Inbox"))) return true;
             if (Interlocked.CompareExchange(ref _reminderSyncBusy,0,0)!=0 && !WaitForReminderExchange()) return true;
             var live = CurrentReminder(expected);
@@ -7555,7 +7640,7 @@ namespace AppShelf
             var children = _reminderDocument.Reminders.FindAll(x => x.ParentId == expected.Id);
             var snapshots = children.ConvertAll(x => x.Copy());
             bool series = expected.Repeat != "once";
-            if (!ConfirmReminderAction(_remindersWindow,
+            if (!ConfirmReminderAction(ReminderDialogOwner(),
                 (series ? UiLanguage.T("Удалить всю серию «", "Delete the entire series «") :
                     UiLanguage.T("Удалить напоминание «", "Delete reminder «")) + expected.Title +
                 (expected.SyncLocalOnly
@@ -7569,7 +7654,7 @@ namespace AppShelf
                 _reminderDocument.Reminders.FindAll(x => x.ParentId == expected.Id).Count != snapshots.Count ||
                 snapshots.Exists(x => CurrentReminder(x) == null) || !CanWriteSeries(expected.Id))
             {
-                MessageBox.Show(_remindersWindow, ChangedTaskMessage(), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(ReminderDialogOwner(), ChangedTaskMessage(), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             var pending = _reminderDocument.Stage();
@@ -7731,7 +7816,7 @@ namespace AppShelf
                 dialog.SourceInitialized += delegate { FitReminderEditor(dialog); };
             }
             else dialog = NewReminderWindow(title, 440, 470);
-            dialog.Owner = _remindersWindow ?? (Window)this;
+            dialog.Owner = ReminderDialogOwner();
             StackPanel panel = new StackPanel { Margin = new Thickness(today ? 16 : 20) };
             ScrollViewer moveScroll = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -8096,7 +8181,7 @@ namespace AppShelf
             bool dark = CloudDarkTheme(); // Reminder editor
             var palette = new CloudPalette(dark);
             Window dialog = new Window {
-                Owner = _remindersWindow ?? (Window)this, Width = 480, MinWidth = Math.Min(320, SystemParameters.WorkArea.Width),
+                Owner = ReminderDialogOwner(), Width = 480, MinWidth = Math.Min(320, SystemParameters.WorkArea.Width),
                 MinHeight = 180, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, WindowStyle = WindowStyle.None,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner, UseLayoutRounding = true };
             FluentUi.PrepareWindow(dialog, dark, false);
