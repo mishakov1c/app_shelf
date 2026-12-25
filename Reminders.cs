@@ -5442,9 +5442,10 @@ namespace AppShelf
 
         private Window ReminderDialogOwner()
         {
-            if (_remindersWindow != null && _remindersWindow.IsVisible) return _remindersWindow;
-            foreach (Window window in Application.Current.Windows)
-                if (window.IsVisible && window.IsActive) return window;
+            // Preserve the editor's original ownership, including isolated STA
+            // callers without a global Application. Only a visible compact shelf
+            // can replace the main window when no planner window is open.
+            if (_remindersWindow != null) return _remindersWindow;
             if (_desktopShelf != null && _desktopShelf.IsVisible) return _desktopShelf;
             return this;
         }

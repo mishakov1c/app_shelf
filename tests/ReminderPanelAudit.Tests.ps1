@@ -2108,19 +2108,27 @@ public static partial class IndependentAudit
             };
             Action refresh=delegate { ReminderStore.Save(doc);Call(w,"UpdateReminderList");Drain(); };
             AssertWidgetToday(w,card,0,0);
-            for(int i=0;i<5;i++)doc.Reminders.Add(Item("dc-current-"+i,true,"once",day.AddHours(10).AddMinutes(i)));
-            var todayLate=Item("dc-today-late",true,"once",day.AddHours(7));doc.Reminders.Add(todayLate);
-            var earlierCarry=Item("dc-carry-2",false,"once",day.AddDays(-2).AddHours(12));
+            string[] taskNames={"Выпить витамины","Полить цветы","Проверить почту","Забрать заказ",
+                "Подготовить документы для встречи с бухгалтерией"};
+            for(int i=0;i<5;i++)
+            {
+                var task=Item("dc-current-"+i,true,i==0?"daily":"once",day.AddHours(10).AddMinutes(i));
+                task.Title=taskNames[i];doc.Reminders.Add(task);
+            }
+            var todayLate=Item("dc-today-late",true,"once",day.AddHours(7));todayLate.Title="Оплатить интернет";doc.Reminders.Add(todayLate);
+            var earlierCarry=Item("dc-carry-2",false,"once",day.AddDays(-2).AddHours(12));earlierCarry.Title="Позвонить в сервис";
             earlierCarry.TaskSkipped=true;earlierCarry.TaskCompleted=false;earlierCarry.SkipReason="dayEnded";doc.Reminders.Add(earlierCarry);
             refresh();AssertWidgetToday(w,card,7,2);capture("reminder-widget-dc1-ordinary");
             // Exact row selection through the actual widget, not a guessed index.
             var row=Controls<Grid>(card).Single(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-row"&&
-                AutomationProperties.GetName(WidgetControl<TextBlock>(x,"title"))=="Audit dc-carry-2");
+                AutomationProperties.GetName(WidgetControl<TextBlock>(x,"title"))=="Позвонить в сервис");
             var action=WidgetControl<Button>(row,"open-row");
             WidgetMouse(row,UIElement.MouseEnterEvent);Click(action);Drain();
             Assert(action.ContextMenu.IsOpen && row.ContextMenu==action.ContextMenu &&
                 Controls<MenuItem>(action.ContextMenu).Any(x=>AutomationProperties.GetAutomationId(x)=="plan-complete"),
                 "Carried row lacks exact occurrence actions in the shared popup");
+            if(!String.IsNullOrEmpty(evidence))
+                PictureReminderPopup(w,action.ContextMenu,evidence,"reminder-widget-ordinary-popup");
             action.ContextMenu.IsOpen=false; Drain();
             WidgetTitleClick(WidgetControl<TextBlock>(row,"title")); Drain();
             var list=(Window)Get(w,"_remindersWindow");
@@ -2128,12 +2136,12 @@ public static partial class IndependentAudit
             Assert(target.Focusable&&target.BorderThickness==new Thickness(1)&&Get(w,"_reminderView").ToString()=="Today",
                 "Carried widget row did not navigate to its exact Today occurrence");
             list.Close();Drain();
-            Mark(Controls<CheckBox>(card).Single(x=>Convert.ToString(x.ToolTip).Contains("Audit dc-today-late")));
+            Mark(Controls<CheckBox>(card).Single(x=>Convert.ToString(x.ToolTip).Contains("Оплатить интернет")));
             AssertWidgetToday(w,card,6,1);
             Assert(Controls<TextBlock>(card).Any(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-title"&&
-                AutomationProperties.GetName(x)=="Audit dc-carry-2"),"Earlier overdue task disappeared when a different task was completed");
+                AutomationProperties.GetName(x)=="Позвонить в сервис"),"Earlier overdue task disappeared when a different task was completed");
             var carriedRow=Controls<Grid>(card).Single(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-row"&&
-                AutomationProperties.GetName(WidgetControl<TextBlock>(x,"title"))=="Audit dc-carry-2");
+                AutomationProperties.GetName(WidgetControl<TextBlock>(x,"title"))=="Позвонить в сервис");
             var carriedMore=WidgetControl<Button>(carriedRow,"open-row");
             WidgetMouse(carriedRow,UIElement.MouseEnterEvent); Click(carriedMore);
             Controls<MenuItem>(carriedMore.ContextMenu).Single(x=>AutomationProperties.GetAutomationId(x)=="plan-complete")
@@ -2142,7 +2150,7 @@ public static partial class IndependentAudit
             Assert(Get(w,"_remindersWindow")==null,"Compact menu action unexpectedly opened the planner");
             AssertWidgetToday(w,card,5,0);
             Assert(!Controls<TextBlock>(card).Any(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-title"&&
-                AutomationProperties.GetName(x)=="Audit dc-carry-2")&&
+                AutomationProperties.GetName(x)=="Позвонить в сервис")&&
                 Live(w).Reminders.Single(x=>x.Id=="dc-carry-2").TaskCompleted==true,"Completing carried task did not save only the exact row");
             // A high-cardinality plan uses the same visible count and remains scrollable.
             doc=Live(w);doc.Reminders.Clear();

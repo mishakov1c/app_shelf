@@ -184,6 +184,18 @@ jobs:
             # Fail fast on the affected snapshot regression without changing suite membership.
             $tests = @($tests | Sort-Object @{ Expression = { if ($_.Name -eq 'ReminderSnapshot.Tests.ps1') { 0 } else { 1 } } }, Name)
           }
+          if ($env:GITHUB_REF_NAME -eq 'feature/rem001-compact-pc-ed-20261225') {
+            # Fail fast on the edited native routes, retain all suite members.
+            $tests = @($tests | Sort-Object @{ Expression = {
+              switch ($_.Name) {
+                'ReminderEditing.Tests.ps1' { 0 }
+                'ReminderPanelAudit.Tests.ps1' { 1 }
+                'ReminderEditorUpgrade.Tests.ps1' { 2 }
+                'ReminderSnapshot.Tests.ps1' { 3 }
+                default { 4 }
+              }
+            } }, Name)
+          }
           if ($env:GITHUB_REF_NAME -eq 'codex/reminder-editors') {
             # Prioritize the editor regressions without changing suite membership.
             $tests = @($tests | Sort-Object @{ Expression = {
